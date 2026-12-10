@@ -1,12 +1,13 @@
 // spec/localInference/textAndEmbeddings.md, "Story: Answer from the model I chose"; spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/agent/models/binding.md, "No text handler is ever served by a model on the device"; spec/localInference/speechRoute.md, "The owner's speech key speaks first, then a usable hosted account, then this device"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ModuleRefused, type AgentModule, type AgentPlugin, type LaunchDocument, type ModuleContext, type ModuleFactory } from "@elizaos/agent-host"
-import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { ModelType, type IAgentRuntime, type PiiScrubParams } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { curatedModels, type Catalog } from "./catalog.vibe"
 import { EmbeddingRefused, embedText, embeddingsOwnedBy } from "./embeddings.vibe"
 import { InferenceEngine, type InstalledModel } from "./engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "./models.vibe"
+import { createLocalPiiRecognizerService, PII_ROUTER_ENABLED_SETTING, PiiScrubRefused, scrubPiiLocally } from "./pii.vibe"
 import { localInferenceRoutes } from "./routes.vibe"
 import { SpeechInputRefused, speakLocally, transcribeLocally } from "./speech.vibe"
 
@@ -43,6 +44,14 @@ function audioOf(params: unknown): Uint8Array | undefined {
   return params.audio instanceof Uint8Array ? params.audio : params.audio instanceof ArrayBuffer ? new Uint8Array(params.audio) : undefined
 }
 
+function scrubParamsOf(params: unknown): PiiScrubParams | undefined {
+  if (typeof params !== "object" || params === null) return undefined
+  const record = params as Record<string, unknown>
+  if (typeof record.text !== "string" || typeof record.rulesetVersion !== "string") return undefined
+  if (!Array.isArray(record.candidateSpans) || !record.candidateSpans.every((item) => typeof item === "string")) return undefined
+  return record as unknown as PiiScrubParams
+}
+
 function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models: LocalModelsApi, engine: InferenceEngine.Shape): void {
   const serve = <A, E>(work: A!E!InferenceEngine, params: unknown) => runPromise(Effect.provideService(work, InferenceEngine, engine), { signal: signalOf(params) })
   const owner = embeddingsOwnedBy({
@@ -57,6 +66,21 @@ function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models
       return text === undefined ? Promise.reject(new EmbeddingRefused({ reason: "malformed-input" })) : serve(embedText(models, text), params)
     }, localInferenceProvider, localPriority, { local: true, displayModel: embedder.model.name })
     Effect.runFork(Effect.catch(engine.warmEmbedding(embedder), (failure) => logWarning("The local embedding model could not be warmed", { model: embedder.model.name, reason: failure.reason })))
+  }
+  const piiDetector: InstalledModel | undefined = Effect.runSync(models.piiDetectorModel())
+  if (piiDetector !== undefined) {
+    const routerEnabled = settingOn(runtime, PII_ROUTER_ENABLED_SETTING)
+    const piiRouter = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
+    runtime.registerModel(ModelType.PII_SCRUB, (_agent, params: unknown) => {
+      const parsed = scrubParamsOf(params)
+      return parsed === undefined
+        ? Promise.reject(new PiiScrubRefused({ reason: "malformed-input" }))
+        : serve(scrubPiiLocally(models, parsed, { routerEnabled }), params)
+    }, localInferenceProvider, localPriority, { local: true, displayModel: piiDetector.model.name })
+    Effect.runFork(Effect.catch(
+      engine.warmPii(piiRouter !== undefined ? { detector: piiDetector, router: piiRouter } : { detector: piiDetector }),
+      (failure) => logWarning("The local PII detector could not be warmed", { model: piiDetector.model.name, reason: failure.reason }),
+    ))
   }
   runtime.registerModel(ModelType.TEXT_TO_SPEECH, (_agent, params: unknown) => {
     const text = textOf(params)
@@ -76,10 +100,12 @@ export effect function localInferencePlugin(engine: InferenceEngine.Shape, host:
   if (launch.embeddings === "local" && space !== undefined && launch.embeddingDimensions !== undefined && launch.embeddingDimensions !== space.dimensions) {
     throw new ModuleRefused({ module: localInferencePluginName, reason: `the launch asks for ${launch.embeddingDimensions}-dimensional embeddings and the local model writes ${space.dimensions}` })
   }
+  const piiDetector = try models.piiDetectorModel()
   return {
     name: localInferencePluginName,
-    description: "Curated models on this device, local embeddings when the launch asks for them, and on-device speech",
+    description: "Curated models on this device, local embeddings when the launch asks for them, on-device PII redaction, and on-device speech",
     routes: localInferenceRoutes(models, engine),
+    ...(piiDetector !== undefined ? { services: [createLocalPiiRecognizerService(models, engine)] } : {}),
     init: (_config, runtime) => registerHandlers(runtime, launch, models, engine),
     dispose: () => runPromise(models.close()),
   } satisfies AgentPlugin

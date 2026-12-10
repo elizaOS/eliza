@@ -2,11 +2,41 @@
 import { embeddingVerdict, endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
 import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.vibe"
 
-export type Capability = "text" | "embedding" | "synthesis" | "transcription" | "endOfTurn"
+export type Capability = "text" | "embedding" | "pii" | "synthesis" | "transcription" | "endOfTurn"
 
 export error EngineUnavailable { capability: Capability; reason: string }
 
 export error EngineFailed { capability: Capability; reason: string }
+
+export type PiiScanMode = "recall_first" | "argmax"
+
+export interface PiiModels {
+  readonly router?: InstalledModel
+  readonly detector: InstalledModel
+}
+
+export interface PiiScanRequest {
+  readonly router?: InstalledModel
+  readonly detector: InstalledModel
+  readonly text: string
+  readonly routeThreshold?: number
+  readonly nerThreshold?: number
+  readonly mode?: PiiScanMode
+}
+
+export interface PiiDetectedSpan {
+  readonly kind: string
+  readonly value: string
+  readonly start: number
+  readonly end: number
+  readonly score: number
+}
+
+export interface PiiScanResult {
+  readonly routed: boolean
+  readonly routeScores?: readonly number[]
+  readonly spans: readonly PiiDetectedSpan[]
+}
 
 export interface VectorSpace {
   readonly spaceModel: string
@@ -48,6 +78,8 @@ export service AndroidInferenceEngine {
   unload(): void!!
   warmEmbedding(model: InstalledModel): void!(EngineUnavailable | EngineFailed)
   embed(model: InstalledModel, text: string): EngineVector!(EngineUnavailable | EngineFailed)
+  warmPii(models: PiiModels): void!(EngineUnavailable | EngineFailed)
+  scanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed)
   speechReady(): SpeechReadiness!!
   synthesize(text: string): Pcm!(EngineUnavailable | EngineFailed)
   transcribe(audio: Pcm): string!(EngineUnavailable | EngineFailed)
@@ -58,6 +90,19 @@ schema Refused { readonly ok: false; readonly code: string; readonly error: stri
 schema Done { readonly ok: true }
 schema Ready { readonly ok: true; readonly synthesis: boolean; readonly transcription: boolean }
 schema Vector { readonly ok: true; readonly embedding: readonly number[] }
+schema PiiWireSpan {
+  readonly kind: string
+  readonly value: string
+  readonly startByte: number
+  readonly endByte: number
+  readonly score: number
+}
+schema PiiReply {
+  readonly ok: true
+  readonly routed: boolean
+  readonly routeScores?: readonly number[]
+  readonly spans: readonly PiiWireSpan[]
+}
 schema Speech { readonly ok: true; readonly sampleRate: number; readonly pcmBase64: string }
 schema Transcript { readonly ok: true; readonly text: string }
 const Score = Schema.Union([
@@ -91,6 +136,58 @@ effect function embedding(model: InstalledModel) {
   return { space, request: { file, sha256: pinned.sha256, dimensions: space.dimensions, pooling: POOLING[space.pooling] } }
 }
 
+effect function pinnedGguf(model: InstalledModel, capability: Capability) {
+  const file = model.files.find((one) => one.endsWith(".gguf"))
+  if (file === undefined) throw new EngineUnavailable({ capability, reason: `${model.model.name} has no GGUF file` })
+  const source = model.model.source
+  const pinned = source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
+  if (pinned === undefined) throw new EngineUnavailable({ capability, reason: `${model.model.name} has no pinned digest` })
+  return { file, sha256: pinned.sha256 }
+}
+
+effect function piiModelRequest(models: PiiModels) {
+  const detector = try pinnedGguf(models.detector, "pii")
+  const router = models.router === undefined ? undefined : try pinnedGguf(models.router, "pii")
+  return {
+    file: detector.file,
+    sha256: detector.sha256,
+    ...(router === undefined ? {} : { routerFile: router.file, routerSha256: router.sha256 }),
+  }
+}
+
+function utf8ByteOffsetsToUtf16(text: string): Map<number, number> {
+  const offsets = new Map<number, number>()
+  let bytePos = 0
+  let utf16Pos = 0
+  offsets.set(0, 0)
+  while (utf16Pos < text.length) {
+    const code = text.codePointAt(utf16Pos) ?? 0
+    const utf16Width = code > 0xffff ? 2 : 1
+    const utf8Width = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4
+    bytePos += utf8Width
+    utf16Pos += utf16Width
+    offsets.set(bytePos, utf16Pos)
+  }
+  return offsets
+}
+
+function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Type)[]): PiiDetectedSpan[] {
+  if (wireSpans.length === 0) return []
+  const offsets = utf8ByteOffsetsToUtf16(text)
+  const spans: PiiDetectedSpan[] = []
+  for (const span of wireSpans) {
+    if (!Number.isSafeInteger(span.startByte) || !Number.isSafeInteger(span.endByte) || span.endByte <= span.startByte) continue
+    if (!Number.isFinite(span.score)) continue
+    const start = offsets.get(span.startByte)
+    const end = offsets.get(span.endByte)
+    if (start === undefined || end === undefined || end <= start) continue
+    const slice = text.slice(start, end)
+    if (slice !== span.value) continue
+    spans.push({ kind: span.kind, value: slice, start, end, score: span.score })
+  }
+  return spans
+}
+
 effect function synthesized(socket: string, text: string) {
   const reply = try ask(socket, "synthesis", { op: "synthesize", text }, Speech)
   const samples = floatsFromBase64(reply.pcmBase64)
@@ -122,6 +219,26 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
       }
       return { values: reply.embedding, space }
     },
+    warmPii: (models) => effect {
+      const request = try piiModelRequest(models)
+      try ask(socket, "pii", { op: "warmPii", ...request }, Done)
+    },
+    scanPii: (request) => effect {
+      const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
+      const reply = try ask(socket, "pii", {
+        op: "scanPii",
+        ...modelFields,
+        text: request.text,
+        ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
+        ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
+        ...(request.mode === undefined ? {} : { mode: request.mode }),
+      }, PiiReply)
+      return {
+        routed: reply.routed,
+        ...(reply.routeScores === undefined ? {} : { routeScores: reply.routeScores }),
+        spans: decodePiiSpans(request.text, reply.spans),
+      }
+    },
     speechReady: effect () => map(ask(socket, "synthesis", { op: "capabilities" }, Ready), (reply) => speechReadiness(true, reply.synthesis, reply.transcription)) catch () => speechReadiness(false, false, false),
     synthesize: (text) => synthesized(socket, text),
     transcribe: (audio) => map(ask(socket, "transcription", { op: "transcribe", sampleRate: audio.sampleRate, pcmBase64: floatsToBase64(audio.samples) }, Transcript), (reply) => reply.text),
@@ -132,3 +249,7 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
 export function androidInferenceLayer(socket: string) {
   return Layer.succeed(AndroidInferenceEngine, androidInferenceEngine(socket))
 }
+
+export const desktopInferenceEngine = androidInferenceEngine
+
+export const desktopInferenceLayer = androidInferenceLayer

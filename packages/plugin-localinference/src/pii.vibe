@@ -1,0 +1,238 @@
+// spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import {
+  CachingEntityRecognizer,
+  canonicalKind,
+  hasNonLatinScript,
+  mintSurrogate,
+  PII_ENTITY_RECOGNIZER_SERVICE,
+  Service,
+  type EntitySpan,
+  type IAgentRuntime,
+  type PiiEntityRecognizer,
+  type PiiEntityRecognizerService,
+  type PiiScrubParams,
+  type PiiScrubResult,
+  type PiiScrubVerdict,
+  type ServiceClass,
+} from "@elizaos/core"
+import { InferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel, type PiiScanMode, type PiiScanResult } from "./engine.vibe"
+import type { LocalModelsApi } from "./models.vibe"
+
+export const PII_ROUTER_ENABLED_SETTING = "ELIZA_LOCAL_PII_ROUTER_ENABLED"
+
+export error PiiScrubRefused { reason: "no-model" | "malformed-input" }
+
+export interface LocalPiiOptions {
+  readonly routerEnabled?: boolean
+  readonly routeThreshold?: number
+  readonly nerThreshold?: number
+  readonly mode?: PiiScanMode
+  readonly maxCacheEntries?: number
+}
+
+const DEFAULT_NER_THRESHOLD = 0.35
+const DEFAULT_SCAN_MODE: PiiScanMode = "recall_first"
+
+function isSettingEnabled(runtime: IAgentRuntime, key: string): boolean {
+  const value = runtime.getSetting(key)
+  return typeof value === "string"
+    ? ["1", "true", "yes"].includes(value.trim().toLowerCase())
+    : value === true
+}
+
+function echoesSpan(replacement: string, span: string): boolean {
+  const rep = replacement.trim().toLowerCase()
+  const raw = span.trim().toLowerCase()
+  return rep.length === 0 || rep === raw || rep.includes(raw)
+}
+
+function nonEchoingSurrogate(salt: string, kind: string, span: string): string {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const candidate = mintSurrogate(salt, kind, span, attempt)
+    if (!echoesSpan(candidate, span)) return candidate
+  }
+  return `PII-REF-${span.length}-${mintSurrogate(salt, "other", span, 99)}`
+}
+
+interface TextRange {
+  readonly start: number
+  readonly end: number
+}
+
+function occurrencesOf(text: string, needle: string): TextRange[] {
+  const out: TextRange[] = []
+  if (needle.length === 0) return out
+  let offset = 0
+  while (offset <= text.length - needle.length) {
+    const index = text.indexOf(needle, offset)
+    if (index === -1) break
+    out.push({ start: index, end: index + needle.length })
+    offset = index + 1
+  }
+  return out
+}
+
+function mergeRanges(ranges: readonly TextRange[]): TextRange[] {
+  if (ranges.length <= 1) return [...ranges]
+  const sorted = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)
+  const merged: TextRange[] = [sorted[0] as TextRange]
+  for (let i = 1; i < sorted.length; i += 1) {
+    const next = sorted[i] as TextRange
+    const last = merged[merged.length - 1] as TextRange
+    if (next.start <= last.end) {
+      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, next.end) }
+    } else {
+      merged.push(next)
+    }
+  }
+  return merged
+}
+
+function isFullyCovered(ranges: readonly TextRange[], merged: readonly TextRange[]): boolean {
+  return ranges.length > 0 && ranges.every((range) => merged.some((cover) => cover.start <= range.start && cover.end >= range.end))
+}
+
+function hasAnyOverlap(ranges: readonly TextRange[], merged: readonly TextRange[]): boolean {
+  return ranges.some((range) => merged.some((cover) => range.start < cover.end && cover.start < range.end))
+}
+
+export effect function scanPiiLocally(
+  models: LocalModelsApi,
+  text: string,
+  options: LocalPiiOptions = {},
+): { readonly detector: InstalledModel; readonly result: PiiScanResult }!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
+  const engine = try InferenceEngine
+  const detector = try models.piiDetectorModel()
+  if (detector === undefined) throw new PiiScrubRefused({ reason: "no-model" })
+  if (!text.isWellFormed()) throw new PiiScrubRefused({ reason: "malformed-input" })
+  const useRouter = options.routerEnabled === true && !hasNonLatinScript(text)
+  const router = useRouter ? try models.piiRouterModel() : undefined
+  const result = try engine.scanPii({
+    ...(router !== undefined ? { router } : {}),
+    detector,
+    text,
+    ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
+    nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
+    mode: options.mode ?? DEFAULT_SCAN_MODE,
+  })
+  return { detector, result }
+}
+
+export function createLocalPiiRecognizer(
+  models: LocalModelsApi,
+  engine: InferenceEngine.Shape,
+  options: LocalPiiOptions = {},
+): CachingEntityRecognizer {
+  const inner: PiiEntityRecognizer = {
+    name: "local-inference-pii",
+    recognize(text: string): Promise<EntitySpan[]> {
+      if (!text) return Promise.resolve([])
+      const work = Effect.provideService(
+        effect {
+          return (
+            map(scanPiiLocally(models, text, options), ({ result }): EntitySpan[] =>
+              result.spans.map((span): EntitySpan => ({
+                kind: canonicalKind(span.kind),
+                value: span.value,
+                start: span.start,
+                end: span.end,
+                score: span.score,
+              })),
+            ) catch effect (failure) => {
+              if (failure._tag === "PiiScrubRefused") return []
+              throw failure
+            }
+          )
+        },
+        InferenceEngine,
+        engine,
+      )
+      return runPromise(work)
+    },
+  }
+  return new CachingEntityRecognizer(inner, {
+    maxEntries: options.maxCacheEntries,
+    cacheKeyPrefix: `${options.routerEnabled === true ? "r1" : "r0"}:${options.mode ?? DEFAULT_SCAN_MODE}:${options.nerThreshold ?? DEFAULT_NER_THRESHOLD}`,
+  })
+}
+
+export function createLocalPiiRecognizerService(
+  models: LocalModelsApi,
+  engine: InferenceEngine.Shape,
+  options: LocalPiiOptions = {},
+): ServiceClass {
+  return class LocalPiiRecognizerService extends Service implements PiiEntityRecognizerService {
+    static serviceType = PII_ENTITY_RECOGNIZER_SERVICE
+    capabilityDescription = "On-device PII entity recognizer backed by local inference"
+    private readonly recognizer: CachingEntityRecognizer
+
+    constructor(runtime?: IAgentRuntime) {
+      super(runtime)
+      const routerEnabled = options.routerEnabled ?? (runtime ? isSettingEnabled(runtime, PII_ROUTER_ENABLED_SETTING) : false)
+      this.recognizer = createLocalPiiRecognizer(models, engine, { ...options, routerEnabled })
+    }
+
+    static async start(runtime: IAgentRuntime): Promise<LocalPiiRecognizerService> {
+      return new LocalPiiRecognizerService(runtime)
+    }
+
+    getRecognizer(): PiiEntityRecognizer {
+      return this.recognizer
+    }
+
+    async stop(): Promise<void> {
+      this.recognizer.clear()
+    }
+  }
+}
+
+export effect function scrubPiiLocally(
+  models: LocalModelsApi,
+  params: PiiScrubParams,
+  options: LocalPiiOptions = {},
+): PiiScrubResult!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
+  const { detector, result } = try scanPiiLocally(models, params.text, options)
+  const verdicts: PiiScrubVerdict[] = []
+  const emitted = new Set<string>()
+  const piiRawRanges: TextRange[] = []
+
+  const sortedSpans = [...result.spans].sort((a, b) => b.value.length - a.value.length || a.start - b.start)
+  for (const span of sortedSpans) {
+    const trimmed = span.value.trim()
+    if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(span.value)) continue
+    const ranges = occurrencesOf(params.text, span.value)
+    if (piiRawRanges.length > 0 && isFullyCovered(ranges, mergeRanges(piiRawRanges))) continue
+    emitted.add(trimmed)
+    const kind = canonicalKind(span.kind)
+    verdicts.push({
+      span: span.value,
+      kind: "pii",
+      replacement: nonEchoingSurrogate(params.rulesetVersion, kind, span.value),
+    })
+    for (const range of ranges) piiRawRanges.push(range)
+  }
+
+  const mergedPii = mergeRanges(piiRawRanges)
+  for (const candidate of params.candidateSpans) {
+    const trimmed = candidate.trim()
+    if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(candidate)) continue
+    const ranges = occurrencesOf(params.text, candidate)
+    if (isFullyCovered(ranges, mergedPii)) continue
+    emitted.add(trimmed)
+    if (hasAnyOverlap(ranges, mergedPii)) {
+      verdicts.push({
+        span: candidate,
+        kind: "pii",
+        replacement: nonEchoingSurrogate(params.rulesetVersion, "other", candidate),
+      })
+    } else {
+      verdicts.push({ span: candidate, kind: "safe" })
+    }
+  }
+
+  return {
+    modelId: detector.model.name,
+    rulesetVersion: params.rulesetVersion,
+    verdicts,
+  }
+}

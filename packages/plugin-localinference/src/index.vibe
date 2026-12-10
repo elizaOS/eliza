@@ -3,12 +3,17 @@ export { curatedModels, isCatalogId, modelNamed, type Catalog, type CatalogId, t
 export { EmbeddingRefused, embedText, embeddingsOwnedBy, type EmbeddingChoice } from "./embeddings.vibe"
 export {
   EngineFailed, EngineUnavailable, InferenceEngine,
-  type Capability, type EndOfTurnScore, type EngineVector, type InstalledModel, type Pcm, type SpeechReadiness,
+  type Capability, type EndOfTurnScore, type EngineVector, type InstalledModel, type Pcm,
+  type PiiDetectedSpan, type PiiModels, type PiiScanMode, type PiiScanRequest, type PiiScanResult, type SpeechReadiness,
 } from "./engine.vibe"
 export {
   AssignmentsUnreadable, DownloadFailed, Rejected, openLocalModels, slotNamed, slotNames,
   type LocalModelsApi, type ModelView, type ModelsView, type SlotName,
 } from "./models.vibe"
+export {
+  PII_ROUTER_ENABLED_SETTING, PiiScrubRefused, createLocalPiiRecognizer, createLocalPiiRecognizerService, scanPiiLocally, scrubPiiLocally,
+  type LocalPiiOptions,
+} from "./pii.vibe"
 export { localInferenceModule, localInferencePlugin, localInferencePluginName, localInferenceProvider } from "./plugin.vibe"
 export { endOfTurnPath, localInferenceRoutes } from "./routes.vibe"
 export { SpeechInputRefused, speakLocally, transcribeLocally } from "./speech.vibe"

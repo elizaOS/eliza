@@ -117,9 +117,11 @@ final class ElizaLocalInferenceTests: XCTestCase {
     // MARK: - 1. Catalog Integrity & Hardware Fit
 
     func testPinnedCatalogMatchesCrossPlatformManifest() {
-        XCTAssertEqual(LocalLlmCatalog.entries.count, 4)
+        XCTAssertEqual(LocalLlmCatalog.entries.count, 6)
         XCTAssertEqual(LocalLlmCatalog.defaultModelId, "gemma-4-e2b-it-q4")
         XCTAssertEqual(LocalLlmCatalog.defaultEmbeddingId, "bge-small-en-v1.5")
+        XCTAssertEqual(LocalLlmCatalog.defaultPiiRouterId, "bert-tiny-pii-router")
+        XCTAssertEqual(LocalLlmCatalog.defaultPiiDetectorId, "nym-pii-multilingual-small")
 
         let expectedPins: [(id: String, sha256: String, size: Int64, family: LocalModelFamily, role: LocalModelRole)] = [
             (
@@ -149,6 +151,20 @@ final class ElizaLocalInferenceTests: XCTestCase {
                 67_308_128,
                 .embedding,
                 .embedding
+            ),
+            (
+                "bert-tiny-pii-router",
+                "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294",
+                12_933_824,
+                .bert,
+                .piiRouter
+            ),
+            (
+                "nym-pii-multilingual-small",
+                "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
+                154_836_832,
+                .modernBert,
+                .piiDetector
             ),
         ]
 

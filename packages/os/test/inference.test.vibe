@@ -1,6 +1,9 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"
 import { assert, it } from "@effect/vitest"
-import { androidInferenceEngine, androidInferenceLayer, AndroidInferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel } from "../src/inference/index.vibe"
+import {
+  androidInferenceEngine, androidInferenceLayer, AndroidInferenceEngine, desktopInferenceLayer,
+  type EngineFailed, type EngineUnavailable, type InstalledModel,
+} from "../src/inference/index.vibe"
 import { bgeModel as bge } from "./support/inference-host.ts"
 
 module host {
@@ -36,8 +39,22 @@ module host {
   function answer(request: Record<string, unknown>): unknown {
     switch (request.op) {
       case "capabilities": return { ok: true, synthesis: true, transcription: true }
-      case "load": case "unload": case "warmEmbedding": return { ok: true }
+      case "load": case "unload": case "warmEmbedding": case "warmPii": return { ok: true }
       case "embed": return { ok: true, embedding: [0.6, 0.8] }
+      case "scanPii": {
+        const text = String(request.text ?? "")
+        const target = "佐藤花子"
+        const idx = text.indexOf(target)
+        if (idx < 0) return { ok: true, routed: true, spans: [] }
+        const startByte = Buffer.byteLength(text.slice(0, idx), "utf8")
+        const endByte = startByte + Buffer.byteLength(target, "utf8")
+        return {
+          ok: true,
+          routed: true,
+          routeScores: [0.05, 0.95],
+          spans: [{ kind: "GIVEN_NAME", value: target, startByte, endByte, score: 0.97 }],
+        }
+      }
       case "synthesize": return { ok: true, sampleRate: 24000, pcmBase64: floatsToBase64(new Float32Array([0.25, -0.5])) }
       case "transcribe": return { ok: true, text: ` heard ${heard(String(request.pcmBase64)).length} samples at ${String(request.sampleRate)} ` }
       case "endOfTurn": return { ok: true, available: true, milli: String(request.transcript).endsWith(".") ? 820 : 310 }
@@ -153,4 +170,41 @@ it.live("Embed, speak and transcribe through the app's inference host, and read 
       absentScore: false,
     },
   ))
+})
+
+it.live("Warm and scan PII over UDS with UTF-8 byte-to-UTF-16 offset conversion and pinned digest checks (spec/os/agentService/inference.md, \"Story: Embed, speak and transcribe on my phone through my app alone\")", () => effect {
+  const running = try promise(() => startHost())
+  const detector: InstalledModel = {
+    model: {
+      name: "nym-pii-multilingual-small",
+      source: {
+        kind: "pinned",
+        files: [{ path: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9" }],
+      },
+    },
+    directory: "/data/models/model4",
+    files: ["/data/models/model4/nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"],
+  }
+  const text = "🚀 連絡先: 佐藤花子 (東京)"
+  const result = try ensuring(effect {
+    provide desktopInferenceLayer(running.path) {
+      const engine = try AndroidInferenceEngine
+      const warmed = try outcome(engine.warmPii({ detector }))
+      const scanned = try outcome(engine.scanPii({ detector, text, nerThreshold: 0.35, mode: "recall_first" }))
+      const unpinned = try outcome(engine.scanPii({ detector: bundled, text }))
+      return { warmed, scanned, unpinned }
+    }
+  }, promise(() => running.close()))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.warmed, { value: undefined })
+    assert.strictEqual(result.unpinned.failed, "EngineUnavailable: eliza-1-2b has no pinned digest")
+    const value = result.scanned.value!
+    assert.strictEqual(value.routed, true)
+    assert.strictEqual(value.spans.length, 1)
+    const span = value.spans[0]!
+    assert.strictEqual(span.kind, "GIVEN_NAME")
+    assert.strictEqual(span.value, "佐藤花子")
+    assert.strictEqual(text.slice(span.start, span.end), "佐藤花子")
+  })
 })

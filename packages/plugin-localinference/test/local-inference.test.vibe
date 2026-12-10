@@ -3,13 +3,17 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { LaunchDocument } from "@elizaos/agent"
 import type { LocalRoute } from "@elizaos/agent-host"
-import { AgentRuntime, BGE_SMALL_VECTOR_SPACE, getEmbeddingVectorSpace, ModelType } from "@elizaos/core"
+import {
+  AgentRuntime, assertValidScrubResult, BGE_SMALL_VECTOR_SPACE, getEmbeddingVectorSpace, ModelType,
+  PII_ENTITY_RECOGNIZER_SERVICE, privacyPlugin, withOwnerReplyScope, type PiiScrubResult,
+} from "@elizaos/core"
 import { HttpClient } from "effect/http"
 import { instances, modelOf } from "../gen/localInference__models.effect.vibe"
 import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe"
 import { embedText } from "../src/embeddings.vibe"
-import { EngineFailed, InferenceEngine, type InstalledModel } from "../src/engine.vibe"
+import { EngineFailed, InferenceEngine, type InstalledModel, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
+import { PII_ROUTER_ENABLED_SETTING } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
@@ -26,11 +30,21 @@ import { digestOf, hub } from "./support/hub.ts"
 const textWeights = "chat model text weights"
 const voiceWeights = "chat model voice weights"
 const embeddingWeights = "local embedding weights"
+const piiRouterWeights = "local pii router weights"
+const piiDetectorWeights = "local pii detector weights"
 const testCatalog: Catalog = {
   model1: { ...curatedModels.model1, source: { kind: "bundle", manifestUrl: "https://hub.test/e2b/eliza-1.manifest.json", fileBase: "https://hub.test/e2b" } },
   model2: {
     ...curatedModels.model2,
     source: { kind: "pinned", files: [{ path: "bge-small-en-v1.5-f16.gguf", url: "https://hub.test/bge-small-en-v1.5-f16.gguf", sha256: digestOf(embeddingWeights) }] },
+  },
+  model3: {
+    ...curatedModels.model3,
+    source: { kind: "pinned", files: [{ path: "bert-tiny-pii-router-q8_0.gguf", url: "https://hub.test/bert-tiny-pii-router-q8_0.gguf", sha256: digestOf(piiRouterWeights) }] },
+  },
+  model4: {
+    ...curatedModels.model4,
+    source: { kind: "pinned", files: [{ path: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", url: "https://hub.test/nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: digestOf(piiDetectorWeights) }] },
   },
 }
 const manifest = (passed: boolean) => JSON.stringify({
@@ -47,7 +61,13 @@ effect function holdLoad(name: string) {
 
 function fakeEngine() {
   const calls: string[] = []
-  const controls = { pooling: "ClsPooling" as "ClsPooling" | "MeanPooling", failLoad: false, holdLoad: undefined as LoadHold | undefined }
+  const scanRequests: PiiScanRequest[] = []
+  const controls = {
+    pooling: "ClsPooling" as "ClsPooling" | "MeanPooling",
+    failLoad: false,
+    holdLoad: undefined as LoadHold | undefined,
+    piiScanner: ((_request: PiiScanRequest): readonly PiiDetectedSpan[] => []) as (request: PiiScanRequest) => readonly PiiDetectedSpan[],
+  }
   const engine: InferenceEngine.Shape = {
     effect load(model: InstalledModel) {
       calls.push(`load ${model.model.name} ${model.files.length}`)
@@ -65,6 +85,12 @@ function fakeEngine() {
       calls.push(`embed ${model.model.name} ${text}`)
       return { values: Array.from({ length: 384 }, (_, index) => index === 0 ? 3 : index === 1 ? 4 : 0), space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 384, pooling: controls.pooling } }
     },
+    effect warmPii(models) { calls.push(`warmPii ${models.detector.model.name}${models.router ? `+${models.router.model.name}` : ""}`) },
+    effect scanPii(request: PiiScanRequest) {
+      scanRequests.push(request)
+      calls.push(`scanPii ${request.detector.model.name}${request.router ? `+${request.router.model.name}` : ""}`)
+      return { routed: true, spans: controls.piiScanner(request) }
+    },
     effect speechReady() { return { synthesis: true, transcription: true } },
     effect synthesize(text: string) {
       calls.push(`speak ${text}`)
@@ -73,7 +99,7 @@ function fakeEngine() {
     effect transcribe(audio) { return ` heard ${audio.samples.length} samples at ${audio.sampleRate} ` },
     effect scoreEndOfTurn(transcript: string) { return { available: true, complete: transcript.endsWith("."), probability: 0.9 } },
   }
-  return { engine, calls, controls }
+  return { engine, calls, scanRequests, controls }
 }
 
 effect function settled(models: LocalModelsApi, id: CatalogId) {
@@ -113,7 +139,9 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     const { fs, path, state, modelsDirectory } = try modelState("local-inference-models-")
     const assignmentsFile = path.join(state, "local-inference", "assignments.json")
     const models = try openLocalModels(state, testCatalog)
-    assert.deepStrictEqual((try models.view()).models.map((model) => [model.name, model.install]), [["eliza-1-2b", "absent"], ["bge-small-en-v1.5", "absent"]])
+    assert.deepStrictEqual((try models.view()).models.map((model) => [model.name, model.install]), [
+      ["eliza-1-2b", "absent"], ["bge-small-en-v1.5", "absent"], ["bert-tiny-pii-router", "absent"], ["nym-pii-multilingual-small", "absent"],
+    ])
 
     published.serve("https://hub.test/bge-small-en-v1.5-f16.gguf", "tampered weights")
     try models.download("model2")
@@ -164,7 +192,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     controls.holdLoad = undefined
     assert.deepStrictEqual((try models.view()).active, { model: "eliza-1-2b", status: "ready", servesText: true })
     try models.assign("EmbeddingSlot", "model2")
-    assert.deepStrictEqual((try models.view()).models.map((model) => model.slots), [["TEXT_SMALL", "TEXT_LARGE", "TEXT_TO_SPEECH", "TRANSCRIPTION"], ["TEXT_EMBEDDING"]])
+    assert.deepStrictEqual((try models.view()).models.map((model) => model.slots), [["TEXT_SMALL", "TEXT_LARGE", "TEXT_TO_SPEECH", "TRANSCRIPTION"], ["TEXT_EMBEDDING"], [], []])
     try models.deactivate()
     controls.failLoad = true
     assert.strictEqual(try activated(models, "model1"), "ActiveFailed")
@@ -174,7 +202,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
 
     const reopened = try openLocalModels(state, testCatalog)
     assert.deepStrictEqual((try reopened.view()).models.map((model) => [model.install, model.evalsPassed, model.slots]), [
-      ["installed", true, ["TEXT_SMALL", "TEXT_LARGE", "TEXT_TO_SPEECH", "TRANSCRIPTION"]], ["installed", true, ["TEXT_EMBEDDING"]],
+      ["installed", true, ["TEXT_SMALL", "TEXT_LARGE", "TEXT_TO_SPEECH", "TRANSCRIPTION"]], ["installed", true, ["TEXT_EMBEDDING"]], ["absent", false, []], ["absent", false, []],
     ])
 
     try fs.writeFileString(assignmentsFile, "{ not json")
@@ -209,7 +237,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     try fs.writeFileString(path.join(modelsDirectory, "eliza-1-2b"), "not a directory")
     const damaged = try openLocalModels(state, testCatalog)
     const damagedView = try damaged.view()
-    assert.deepStrictEqual([damagedView.models.map((model) => model.install), damagedView.unreadable, damagedView.active.model], [["unreadable", "absent"], "ENOTDIR", null])
+    assert.deepStrictEqual([damagedView.models.map((model) => model.install), damagedView.unreadable, damagedView.active.model], [["unreadable", "absent", "absent", "absent"], "ENOTDIR", null])
     assert.strictEqual(try refusalOf(damaged.download("model1")), "Rejected")
     assert.strictEqual(try refusalOf(damaged.activate("model1")), "Rejected")
     try damaged.download("model2")
@@ -221,7 +249,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     try fs.writeFileString(modelsDirectory, "not a directory")
     const unopened = try openLocalModels(state, testCatalog)
     const unopenedView = try unopened.view()
-    assert.deepStrictEqual([unopenedView.models.map((model) => model.install), unopenedView.assignmentsReadable, typeof unopenedView.unreadable], [["unreadable", "unreadable"], false, "string"])
+    assert.deepStrictEqual([unopenedView.models.map((model) => model.install), unopenedView.assignmentsReadable, typeof unopenedView.unreadable], [["unreadable", "unreadable", "unreadable", "unreadable"], false, "string"])
     assert.strictEqual(try refusalOf(unopened.download("model2")), "Rejected")
     assert.isUndefined(try unopened.embeddingModel())
 
@@ -229,7 +257,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     try fs.makeDirectory(path.join(stagedState, "local-inference", "models", "bge-small-en-v1.5-f16.gguf"), { recursive: true })
     const staged = try openLocalModels(stagedState, testCatalog)
     const stagedView = try staged.view()
-    assert.deepStrictEqual([stagedView.models.map((model) => model.install), typeof stagedView.unreadable], [["absent", "unreadable"], "string"])
+    assert.deepStrictEqual([stagedView.models.map((model) => model.install), typeof stagedView.unreadable], [["absent", "unreadable", "absent", "absent"], "string"])
     assert.strictEqual(try refusalOf(staged.download("model2")), "Rejected")
     assert.isUndefined(try staged.embeddingModel())
     try staged.close()
@@ -477,4 +505,137 @@ it.effect('Share a transcript only as its consent allows, keeping the original i
   const cleanRedacted = try cleanTranscript.redact("OwnerRequester")
   assert.strictEqual(cleanRedacted.variant, "TextVariant")
   assert.isUndefined((try cleanTranscript.variant())?.audio)
+})
+
+it.live('Auto-assign staged local PII detector, redact personal details and credentials across cached turns, bypass optional router on non-Latin text, and pass fail-closed PII_SCRUB validation (spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  const published = hub()
+  const { engine, calls, scanRequests, controls } = fakeEngine()
+  controls.piiScanner = (request) => {
+    const spans: PiiDetectedSpan[] = []
+    const add = (kind: string, value: string) => {
+      const start = request.text.indexOf(value)
+      if (start >= 0) spans.push({ kind, value, start, end: start + value.length, score: 0.94 })
+    }
+    add("GIVEN_NAME", "Nadia")
+    add("SSN", "123-45-6789")
+    add("MEDICAL_RECORD_NUMBER", "MRN-88421")
+    add("API_KEY", "sk-live-secret-99887766")
+    add("GIVEN_NAME", "佐藤花子")
+    return spans
+  }
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
+    const { fs, path, state, modelsDirectory } = try modelState("local-inference-pii-")
+    try fs.makeDirectory(modelsDirectory, { recursive: true })
+    try fs.writeFileString(path.join(modelsDirectory, "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"), piiDetectorWeights)
+    try fs.writeFileString(path.join(modelsDirectory, "bert-tiny-pii-router-q8_0.gguf"), piiRouterWeights)
+
+    const opened = try openLocalModels(state, testCatalog)
+    assert.deepStrictEqual((try opened.view()).models[3].slots, ["PII_DETECTOR"])
+    assert.deepStrictEqual((try opened.view()).models[2].slots, [])
+    try opened.assign("PiiRouterSlot", "model3")
+    assert.strictEqual(try refusalOf(opened.assign("TextLargeSlot", "model4")), "Rejected")
+    try opened.close()
+
+    const launch = try Schema.decodeUnknownEffect(LaunchDocument)({
+      schema: 1, character: { name: "Eliza", system: "You are Eliza." }, policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } },
+      model: { backend: "none" }, embeddings: "none", callerRole: "owner",
+    })
+    const plugin = try localInferencePlugin(engine, { launch, stateDirectory: state }, testCatalog)
+    const seenPrompts: string[] = []
+    const runtime = try Effect.try(() => new AgentRuntime({
+      character: { name: "Eliza", bio: [], settings: { [PII_ROUTER_ENABLED_SETTING]: "true" } },
+      plugins: [
+        privacyPlugin({ secretSwap: true, piiSwap: true }),
+        plugin,
+        {
+          name: "capture-provider",
+          description: "Capture TEXT_LARGE prompts",
+          models: {
+            [ModelType.TEXT_LARGE]: async (_rt, params) => {
+              const prompt = typeof (params as { prompt?: unknown })?.prompt === "string"
+                ? (params as { prompt: string }).prompt
+                : JSON.stringify(params)
+              seenPrompts.push(prompt)
+              return `ECHO: ${prompt}`
+            },
+          },
+        },
+      ],
+    }))
+    runtime.registerDatabaseAdapter({
+      isReady: async () => true,
+      initialize: async () => undefined,
+      getAgentsByIds: async (ids: string[]) => ids.map((id) => ({ id, name: "Eliza", bio: [], settings: { [PII_ROUTER_ENABLED_SETTING]: "true" } })),
+      upsertAgents: async () => true,
+      updateAgents: async () => true,
+      getEntitiesByIds: async (ids: string[]) => ids.map((id) => ({ id, names: ["Eliza"], agentId: id, metadata: {} })),
+      updateEntities: async () => undefined,
+      getRoomsByIds: async (ids: string[]) => ids.map((id) => ({ id, name: "room", source: "test", type: "DM" })),
+      createRooms: async (rooms: unknown[]) => rooms,
+      getParticipantsForRooms: async (ids: string[]) => ids.map((roomId) => ({ roomId, entityIds: [runtime.agentId] })),
+      createRoomParticipants: async (ids: string[]) => ids,
+      getAllWorlds: async () => [],
+      getWorlds: async () => [],
+      createLogs: async () => undefined,
+    } as never)
+    try promise(() => runtime.initialize({ skipMigrations: true }))
+    try promise(() => runtime.getServiceLoadPromise(PII_ENTITY_RECOGNIZER_SERVICE))
+
+    assert.isDefined(runtime.getModel(ModelType.PII_SCRUB))
+    assert.includeMembers(calls, ["warmPii nym-pii-multilingual-small+bert-tiny-pii-router"])
+
+    const turnOne = "Patient Nadia (SSN 123-45-6789, MRN-88421) used key sk-live-secret-99887766."
+    const replyOne = try promise(() =>
+      withOwnerReplyScope("pii-local-room", (restore) =>
+        runtime.useModel(ModelType.TEXT_LARGE, { prompt: turnOne }, "capture-provider").then((out) => restore(String(out))),
+      ),
+    )
+    assert.isFalse(seenPrompts[0]!.includes("Nadia"))
+    assert.isFalse(seenPrompts[0]!.includes("123-45-6789"))
+    assert.isFalse(seenPrompts[0]!.includes("MRN-88421"))
+    assert.isFalse(seenPrompts[0]!.includes("sk-live-secret-99887766"))
+    assert.include(seenPrompts[0]!, "__ELIZA_SECRET_")
+    assert.include(replyOne, "Nadia")
+    assert.include(replyOne, "123-45-6789")
+    assert.include(replyOne, "MRN-88421")
+    assert.isFalse(replyOne.includes("sk-live-secret-99887766"))
+    assert.include(replyOne, "[redacted credential]")
+    const scansAfterTurnOne = scanRequests.length
+    assert.strictEqual(scanRequests[0]!.router?.model.name, "bert-tiny-pii-router")
+
+    try promise(() =>
+      withOwnerReplyScope("pii-local-room", (restore) =>
+        runtime.useModel(ModelType.TEXT_LARGE, { prompt: turnOne }, "capture-provider").then((out) => restore(String(out))),
+      ),
+    )
+    assert.strictEqual(scanRequests.length, scansAfterTurnOne)
+
+    const cjkPrompt = "担当は佐藤花子です。"
+    const cjkReply = try promise(() =>
+      withOwnerReplyScope("pii-local-room", (restore) =>
+        runtime.useModel(ModelType.TEXT_LARGE, { prompt: cjkPrompt }, "capture-provider").then((out) => restore(String(out))),
+      ),
+    )
+    assert.isUndefined(scanRequests[scanRequests.length - 1]!.router)
+    assert.strictEqual(cjkReply, `ECHO: ${cjkPrompt}`)
+
+    const scrubText = "Check Nadia (SSN 123-45-6789) and harmless token FooBar."
+    const scrubResult = (try promise(() =>
+      runtime.useModel(ModelType.PII_SCRUB, {
+        text: scrubText,
+        candidateSpans: ["Nadia", "123-45-6789", "FooBar"],
+        rulesetVersion: "v1",
+      }),
+    )) as PiiScrubResult
+    try Effect.try(() => assertValidScrubResult(scrubResult, {
+      text: scrubText,
+      rulesetVersion: "v1",
+      requiredSpans: ["Nadia", "123-45-6789", "FooBar"],
+    }))
+    assert.strictEqual(scrubResult.modelId, "nym-pii-multilingual-small")
+    assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
+    assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
+    assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
+    try promise(() => Promise.resolve(plugin.dispose?.()))
+  }
 })
