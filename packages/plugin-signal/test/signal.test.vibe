@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import {
   computeBackupMac,
+  createSignalServiceHttpApi,
   decodeProvisionEnvelope,
   decodeProvisionMessage,
   decodeSignalContent,
@@ -33,6 +34,36 @@ module nodeFs {
   }
 }
 import { tempSession } from nodeFs
+module nodeHttp {
+  import { createServer } from "node:http"
+  import type { Server } from "node:http"
+  import type { AddressInfo } from "node:net"
+
+  export interface RecordingBridge {
+    readonly requests: string[]
+    readonly listen: () => Promise<number>
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export function recordingBridge(): RecordingBridge {
+    const requests: string[] = []
+    const server: Server = createServer((req, res) => {
+      requests.push(`${req.method ?? ""} ${req.url ?? ""}`)
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end("{}")
+    })
+    return {
+      requests,
+      listen: () => new Promise<number>((resolve) => {
+        server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port))
+      }),
+      close: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
+    }
+  }
+}
+import { recordingBridge } from nodeHttp
+
 
 it.effect("Primary account registration with CAPTCHA handoff, companion linking, unlink guard, and sign-out wipe", effect () => {
   const tmp = tempSession()
@@ -190,4 +221,20 @@ it.effect("Wire protobuf round-trips, strict URI parser, and loopback bridge con
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
+})
+it.effect("HTTP Signal backend never delivers a reaction for an unknown message", effect () => {
+  const bridge = recordingBridge()
+  const port = try tryPromise(() => bridge.listen())
+  const api = createSignalServiceHttpApi(`http://127.0.0.1:${port}`)
+  const signal = AbortSignal.timeout(5000)
+  const unknown = try Effect.result(tryPromise(() => api.react("chat-1", 999999, "👍", signal)))
+  const sent = try tryPromise(() => api.send("chat-1", "hello", "k1", [], signal))
+  const reacted = try tryPromise(() => api.react("chat-1", sent.id, "👍", signal)))
+  try Effect.try(() => {
+    assert.strictEqual(unknown._tag, "Failure")
+    assert.strictEqual(bridge.requests.length, 2)
+    assert.strictEqual(reacted.reactions.length, 1)
+    assert.strictEqual(reacted.reactions[0]?.emoji, "👍")
+  })
+  try tryPromise(() => bridge.close())
 })
