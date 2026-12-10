@@ -603,6 +603,7 @@ interface LoopbackState {
   bridgeChatIds: Map<string, string>
   chatOverlays: Map<string, LoopbackChatOverlay>
   messages: Map<string, SignalMessage[]>
+  deletedMessageIds: Map<string, Set<number>>
   stagedAttachments: Map<string, StagedLoopbackAttachment>
   safetyNumbers: Map<string, SignalSafetyNumber>
   bridgeMsgIdToNum: Map<string, number>
@@ -955,6 +956,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
     state.bridgeChatIds.clear()
     state.chatOverlays.clear()
     state.messages.clear()
+  state.deletedMessageIds.clear()
     state.stagedAttachments.clear()
     state.safetyNumbers.clear()
     state.bridgeMsgIdToNum.clear()
@@ -1233,13 +1235,16 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
         if (msg !== undefined) decoded.push(msg)
       }
       decoded.sort((a, b) => b.timestamp - a.timestamp)
-      state.messages.set(wire, decoded)
-      const oldestTs = decoded.length >= clamped ? decoded[decoded.length - 1]?.timestamp : undefined
+      const deleted = state.deletedMessageIds.get(wire)
+    const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
+    state.messages.set(wire, merged)
+      const visible = merged.filter((m) => m.deletedForMe !== true)
+    const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
       return {
-        messages: decoded,
+        messages: visible,
         cursor: oldestTs !== undefined && oldestTs > 0 ? String(oldestTs) : "",
         unread: state.chats.get(wire)?.unread ?? 0,
-        readUpTo: decoded[0]?.id ?? 0,
+        readUpTo: visible[0]?.id ?? 0,
       }
     },
     async search(text, chat, _cursor, limit, signal) {
@@ -1262,6 +1267,7 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
         if (filterWire !== "" && wireChat !== filterWire) continue
         const msg = decodeBridgeMessage(rec, wireChat, state)
         if (msg === undefined) continue
+      if (state.deletedMessageIds.get(wireChat)?.has(msg.id) === true) continue;
         messages.push(msg)
         if (!chatMap.has(wireChat)) {
           const cached = state.chats.get(wireChat)
@@ -1350,6 +1356,9 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       if (forEveryone) return loopbackUnsupported("Delete for everyone")
       const wire = normalizeWireChatId(chat)
       const rows = state.messages.get(wire) ?? []
+    const deleted = state.deletedMessageIds.get(wire) ?? new Set<number>();
+    deleted.add(message);
+    state.deletedMessageIds.set(wire, deleted);
       state.messages.set(wire, rows.map((m) => (m.id === message ? { ...m, deletedForMe: true } : m)))
       emit({ kind: "changed", chat: wire })
       return Promise.resolve()
@@ -1424,6 +1433,7 @@ export function createAndroidLoopbackSignalApi(baseUrl: string, bearerToken: str
     bridgeChatIds: new Map(),
     chatOverlays: new Map(),
     messages: new Map(),
+    deletedMessageIds: new Map(),
     stagedAttachments: new Map(),
     safetyNumbers: new Map(),
     bridgeMsgIdToNum: new Map(),
