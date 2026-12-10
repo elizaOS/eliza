@@ -3178,11 +3178,11 @@ pure val amountValues = Set(0, 1)`;
 
   test("a fence of any length or kind holds prose, and closes only with its own kind and length", () => {
     const four = "`".repeat(4);
-    const root = scratch({ "spec/f.md": `# F\n\n## Story\n\n### Real\n\n${F}quint\npure val a = 1\n${F}\n\n${four}markdown\n### Not a rule\n${F}quint\npure val b = 2\n${F}\n${four}\n\n~~~\n### Nor this\n${F}\n~~~\n\n### Also real\n\n${F}quint\npure val c = 3\n${F}\n` });
+    const root = scratch({ "spec/f.md": `# F\n\n## Story\n\n### Real\n\n${F}quint\npure val a = 1\n${F}\n\n${four}markdown\n### Not a rule\n${F}quint\npure val b = 2\n${F}\n${four}\n\n~~~\n### Nor this\n${F}\n~~~\n\n    ${F}quint\n    pure val sneaky = 2\n    ${F}\n\n### Also real\n\n${F}quint\npure val c = 3\n${F}\n` });
     const spec = parseSpec(root, "spec/f.md");
     assert.deepEqual(spec.rules.map((r) => r.key), ["Story / Real", "Story / Also real"]);
     assert.deepEqual(spec.rules.flatMap((r) => r.defs), ["a", "c"]);
-    assert.match(spec.rules[0].prose, /### Not a rule[\s\S]*### Nor this/);
+    assert.match(spec.rules[0].prose, /### Not a rule[\s\S]*### Nor this[\s\S]*pure val sneaky/);
   });
 
 // Each of these is a way a false obligation could be reported as proved.

@@ -6,11 +6,13 @@ export type LineKind = "story" | "rule" | "open" | "open quint" | "close" | "qui
 /**
  * Every line of a spec with what it is. A fence of any kind (``` or ~~~, of any length) closes only with a fence of
  * the same character at least as long and nothing after it; `##` and `###` inside a fence are not headings.
+ * A fence indented four spaces or more is no fence to a Markdown viewer, which reads it as an indented code block,
+ * so it neither opens nor closes one here: an indented example stays prose instead of running as Quint.
  */
 export function scanSpec(text: string): { text: string; kind: LineKind }[] {
   let fence: { mark: string; quint: boolean } | undefined;
   return text.split("\n").map((text) => {
-    const marker = text.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    const marker = text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence && marker && marker[1][0] === fence.mark[0] && marker[1].length >= fence.mark.length && !marker[2].trim()) {
       fence = undefined;
       return { text, kind: "close" };
