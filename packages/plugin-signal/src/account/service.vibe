@@ -721,17 +721,47 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
     frontChat: () => Ref.get(frontRef),
     effect restore() {
       if (host.api === undefined) return
-      const stored = tryPromise(() => loadSessionFile(host.sessionFile)) catch () => undefined
-      if (stored === undefined) return
-      const moved = machine.send({ type: "beginRestore" }, From.service) catch () => undefined
-      if (moved === undefined) return
-      const restored = callApi((api, signal) => api.restore(stored, signal)) catch (failure) => ({ failed: failure })
-      const outcome: AuthOutcome = "failed" in restored ? authFailure(restored.failed) : try installAuth(restored)
-      const done = machine.send({ type: "restored", ticket: moved.state.ticket, authOutcome: outcome }, From.service) catch () => undefined
-      if (done !== undefined) {
-        try settleEffects(done)
-        if (done.state.work === "LoggingOut") machine.send({ type: "loggedOut", ticket: done.state.ticket }, From.service) catch () => undefined
+      const current = try machine.get()
+      effect function settleRestored(loadOutcome: () => AuthOutcome!!): void!! {
+        const moved = machine.send({ type: "beginRestore" }, From.service) catch () => undefined
+        if (moved === undefined) return
+        const outcome = try loadOutcome()
+        const done = machine.send({ type: "restored", ticket: moved.state.ticket, authOutcome: outcome }, From.service) catch () => undefined
+        if (done !== undefined) {
+          try settleEffects(done)
+          if (done.state.work === "LoggingOut") machine.send({ type: "loggedOut", ticket: done.state.ticket }, From.service) catch () => undefined
+        }
+        try publishStatus()
       }
+      const stored = tryPromise(() => loadSessionFile(host.sessionFile)) catch () => undefined
+      if (stored !== undefined && current.stage === "SignedOut") {
+        try settleRestored(effect () => {
+          const restored = callApi((api, signal) => api.restore(stored, signal)) catch (failure) => ({ failed: failure })
+          return "failed" in restored ? authFailure(restored.failed) : try installAuth(restored)
+        })
+        return
+      }
+      if (host.api.probeLinkedSession === undefined) return
+      if (current.stage !== "SignedOut" && current.stage !== "LinkSecondaryNaming") return
+      const probed = callApi((api, signal) => api.probeLinkedSession!(signal)) catch () => undefined
+      if (probed === undefined) return
+      if (current.stage === "SignedOut") {
+        try settleRestored(() => installAuth(probed))
+        return
+      }
+      const linkedResult: SignalAuthResult = probed.profile.mode === "LinkedDevice" && probed.profile.deviceId > 1
+        ? probed
+        : {
+          ...probed,
+          profile: { ...probed.profile, mode: "LinkedDevice", deviceId: Math.max(2, probed.profile.deviceId) },
+        }
+      const now = try Clock.currentTimeMillis
+      const deviceName = linkedResult.profile.deviceName !== "" ? linkedResult.profile.deviceName : "Alpha Phone"
+      const moved = machine.send({ type: "confirmLinkDeviceName", deviceName, now }, From.owner) catch () => undefined
+      if (moved === undefined) return
+      const outcome = try installAuth(linkedResult)
+      const done = machine.send({ type: "linkFinished", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+      if (done !== undefined) try settleEffects(done)
       try publishStatus()
     },
     effect close() { try stopListening(); if (host.api !== undefined) tryPromise(() => host.api!.close()) catch () => undefined },

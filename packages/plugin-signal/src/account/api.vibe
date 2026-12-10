@@ -89,6 +89,7 @@ export interface SignalUserApi {
   abortTransfer(): Promise<void>
   importBackup(passphrase: string, payload: string, mac: string, signal: AbortSignal): Promise<SignalAuthResult>
   cancelOnboarding(): Promise<void>
+  probeLinkedSession?(signal: AbortSignal): Promise<SignalAuthResult | undefined>
   restore(session: string, signal: AbortSignal): Promise<SignalAuthResult>
   signOut(): Promise<void>
   forget(): Promise<void>
