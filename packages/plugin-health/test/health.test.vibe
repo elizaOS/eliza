@@ -175,6 +175,40 @@ describe("Health connectors, interval summaries, and screen-time classification 
       ],
     })
 
+    const nonexistentDates = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2026-02-30T00:00:00Z",
+          endDate: "2026-03-02T08:00:00Z",
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2026-04-31 00:00:00 +0000",
+          endDate: "2026-05-01T08:00:00Z",
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2024-02-29T00:00:00Z",
+          endDate: "2024-02-29T08:00:00Z",
+          sourceName: "Apple Watch",
+        },
+      ],
+    })
+    const nonexistentAndroid = try decodeHealthConnectPayload(ownerId, {
+      sleepSessions: [
+        {
+          startTime: "2026-02-29T00:00:00Z",
+          endTime: "2026-03-01T08:00:00Z",
+        },
+      ],
+    })
+
     const cache = createMemoryHealthCache()
     const store = try runtimeHealthStore(cache)
     try store.addObservations(ownerId, [...apple.observations, ...android.observations, ...googleFit.observations])
@@ -197,6 +231,9 @@ describe("Health connectors, interval summaries, and screen-time classification 
         assert.strictEqual(sleep.coveredMs, 8 * 3_600_000)
         assert.strictEqual(activity.observations.length, 4)
         assert.strictEqual(activity.coveredMs, 210 * 60_000)
+        assert.strictEqual(nonexistentDates.observations.length, 1)
+        assert.strictEqual(nonexistentDates.observations[0]?.span.fromMs, Date.UTC(2024, 1, 29, 0, 0, 0))
+        assert.strictEqual(nonexistentAndroid.observations.length, 0)
         assert.strictEqual(screen.observations.length, 1)
         assert.strictEqual(screen.coveredMs, 30 * 60_000)
         assert.strictEqual(Exit.isFailure(invalidExit), true)
