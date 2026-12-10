@@ -402,10 +402,10 @@ function messagingApiMethods(ctx: HttpServiceCtx): Omit<
       return msg
     },
     async react(chat, message, emoji, signal) {
-      await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
       const rows = state.messages.get(chat) ?? []
       const target = rows.find((m) => m.id === message)
       if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
+      await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
       const updated: SignalMessage = { ...target, reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...target.reactions.filter((r) => r.emoji !== emoji), { emoji, count: 1, chosen: true }] }
       state.messages.set(chat, rows.map((m) => m.id === message ? updated : m))
       emit({ kind: "changed", chat })
