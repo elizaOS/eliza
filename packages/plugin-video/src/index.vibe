@@ -273,7 +273,7 @@ effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
 export function normalizeCaptionText(text: string): string {
   const blocks: string[][] = []
   let block: string[] = []
-  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+  for (const line of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
     if (line.trim() === "") {
       if (block.length > 0) blocks.push(block)
       block = []
