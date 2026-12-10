@@ -203,6 +203,67 @@ function getPendingPluginOwnership(
   }
   return runtime.__elizaPendingPluginOwnership
 }
+type RuntimeDeferredConnectorRegistration =
+  | { kind: "messageConnectors"; registration: MessageConnectorRegistration }
+  | { kind: "postConnectors"; registration: PostConnectorRegistration }
+  | { kind: "sendHandler"; source: string; handler: RuntimeSendHandler }
+
+
+const deferredConnectorRegistrations = new WeakMap<
+  PluginOwnership,
+  RuntimeDeferredConnectorRegistration[]
+>()
+
+function getDeferredConnectorRegistrations(
+  ownership: PluginOwnership,
+): RuntimeDeferredConnectorRegistrations[] {
+  let deferred = deferredConnectorRegistrations.get(ownership)
+  if (!deferred) {
+    deferred = []
+    deferredConnectorRegistrations.set(ownership, deferred)
+  }
+  return deferred
+}
+
+function isUncommittedOwnership(
+  runtime: RuntimeWithPluginLifecycle,
+  ownership: PluginOwnership | null,
+): boolean {
+  return ownership !== null
+    && getPendingPluginOwnership(runtime).has(ownership)
+    && !getPluginOwnershipStore(runtime).has(ownership.pluginName)
+}
+
+effect function flushDeferredConnectorRegistrations(
+  runtime: RuntimeWithPluginLifecycle,
+  ownership: PluginOwnership,
+): void!Foreign {
+  const deferred = deferredConnectorRegistrations.get(ownership)
+  if (!deferred || deferred.length === 0) return
+  deferredConnectorRegistrations.delete(ownership)
+  for (const item of deferred) {
+    const source = item.kind === "sendHandler" ? item.source : item.registration.source
+    if (typeof source !== "string" || source.trim().length === 0) {
+      throw new Foreign({
+        cause: new Error(
+          `${item.kind === "postConnectors" ? "Post" : "Message"} connector registration requires a source`,
+        ),
+      })
+    }
+  }
+  const privateState: RuntimePrivateState = runtime
+  connectorOwnershipContext.run({ runtime, ownership }, () => {
+    for (const item of deferred) {
+      if (item.kind === "messageConnectors") {
+        runtime.registerMessageConnector(item.registration)
+      } else if (item.kind === "postConnectors") {
+        runtime.registerPostConnector(item.registration)
+      } else if (typeof privateState.registerSendHandler === "function") {
+        privateState.registerSendHandler(item.source, item.handler)
+      }
+    }
+  })
+}
 
 function getCapturingOwnership(
   runtime: RuntimeWithPluginLifecycle,
@@ -947,8 +1008,9 @@ effect function registerWithOwnership(
       }
       trackPluginRef(runtime, ownership, pluginsBefore)
       captureDeclaredServices(runtime, ownership, serviceClassCountsBefore)
-      if (hasOwnedContribution(ownership)) {
+      if (hasOwnedContribution(ownership) || (deferredConnectorRegistrations.get(ownership)?.length ?? 0) > 0) {
         getPluginOwnershipStore(runtime).set(ownership.pluginName, ownership)
+        try flushDeferredConnectorRegistrations(runtime, ownership)
       }
     },
     sync(() => pendingOwnership.delete(ownership)),
@@ -1239,6 +1301,14 @@ function wrapConnectorRegistration(runtime: RuntimeWithPluginLifecycle): void {
     privateState.registerSendHandler = ((source, handler) => {
       const ownership = getCapturingOwnership(runtime)
       if (ownership && withdrawnConnectorOwners.has(ownership)) return
+      if (isUncommittedOwnership(runtime, ownership)) {
+        getDeferredConnectorRegistrations(ownership).push({
+          kind: "sendHandler",
+          source,
+          handler,
+        })
+        return
+      }
       originalRegisterSendHandler(source, handler)
       claimSendHandlerSource(runtime, source.trim(), ownership)
     }) as typeof privateState.registerSendHandler
@@ -1247,6 +1317,13 @@ function wrapConnectorRegistration(runtime: RuntimeWithPluginLifecycle): void {
   runtime.registerMessageConnector = ((registration) => {
     const ownership = getCapturingOwnership(runtime)
     if (ownership && withdrawnConnectorOwners.has(ownership)) return
+      if (isUncommittedOwnership(runtime, ownership)) {
+        getDeferredConnectorRegistrations(ownership).push({
+          kind: "messageConnectors",
+          registration,
+        })
+        return
+      }
     originalRegisterMessageConnector(registration)
     claimConnector(
       runtime,
@@ -1259,6 +1336,13 @@ function wrapConnectorRegistration(runtime: RuntimeWithPluginLifecycle): void {
   runtime.registerPostConnector = ((registration) => {
     const ownership = getCapturingOwnership(runtime)
     if (ownership && withdrawnConnectorOwners.has(ownership)) return
+      if (isUncommittedOwnership(runtime, ownership)) {
+        getDeferredConnectorRegistrations(ownership).push({
+          kind: "postConnectors",
+          registration,
+        })
+        return
+      }
     originalRegisterPostConnector(registration)
     claimConnector(
       runtime,
