@@ -119,11 +119,13 @@ export effect function openGitHubOperation() {
   }
 }
 
+const githubLoginPattern = /^[A-Za-z\d](?:[A-Za-z\d]|-(?=[A-Za-z\d])){0,38}$/
+
 function repoOf(raw: string | undefined): { owner: string; name: string } | undefined {
   if (raw === undefined || [...raw].some((ch) => ch.charCodeAt(0) <= 0x1f || ch === "\\")) return undefined
   const value = raw.trim().replace(/^(?:https?:\/\/)?github\.com\//iu, "").replace(/\/$/u, "").replace(/\.git$/iu, "")
   const [owner, name, extra] = value.split("/")
-  return owner && name && extra === undefined && /^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/.test(owner) && /^[A-Za-z\d._-]{1,100}$/.test(name) && name !== "." && name !== ".." ? { owner, name } : undefined
+  return owner && name && extra === undefined && githubLoginPattern.test(owner) && /^[A-Za-z\d._-]{1,100}$/.test(name) && name !== "." && name !== ".." ? { owner, name } : undefined
 }
 
 type Mutating = Exclude<GithubActionInput, { readonly tag: "PrList" | "NotificationTriage" }>
@@ -222,7 +224,7 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   if (named !== undefined && repo === undefined) return failed("Name a GitHub repository as owner/name.")
   const me = try Schema.decodeUnknownEffect(User)(try githubRequest(token, "GET", "/user"))
   const author = effectiveGitHubAuthor(given(input.author), me.login)
-  if (author !== "" && !/^[A-Za-z0-9-]{1,39}$/.test(author)) return failed("Name a GitHub login without query modifiers.")
+  if (author !== "" && !githubLoginPattern.test(author)) return failed("Name a GitHub login without query modifiers.")
   const state = input.state.tag === "SomeListedState" ? input.state.given === "Closed" ? "closed" : input.state.given === "All" ? "all" : "open" : "open"
   if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
   const pulls: PullRequest[] = []

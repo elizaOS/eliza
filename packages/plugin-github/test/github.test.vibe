@@ -185,6 +185,38 @@ describe(`List pull requests and triage notifications under the selected account
       ],
     }))
   })
+
+  it.effect(`Repository owners and authors with edge or doubled hyphens are refused before any pull request read (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo-cat/projects/pulls": [],
+    }))
+    const runtime = try ownerRuntime()
+    const owner = turn("00000000-0000-4000-8000-000000000011", "list pull requests")
+    const refusedRepos: ActionResult[] = []
+    for (const repo of ["octo-/projects", "octo--cat/projects"]) refusedRepos.push(try run(runtime, owner, { parameters: { action: "pr_list", repo } }, api.layer))
+    const refusedAuthors: ActionResult[] = []
+    for (const author of ["-octo", "octo-", "octo--cat", "---"]) refusedAuthors.push(try run(runtime, owner, { parameters: { action: "pr_list", author } }, api.layer))
+    const hyphenated = try run(runtime, owner, { parameters: { action: "pr_list", repo: "octo-cat/projects" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      repos: refusedRepos.map((result) => result.success),
+      authors: refusedAuthors.map((result) => result.success),
+      hyphenated: hyphenated.success,
+      sent: api.sent.map(({ url }) => url),
+    }, {
+      repos: [false, false],
+      authors: [false, false, false, false],
+      hyphenated: true,
+      sent: [
+        "https://api.github.com/user",
+        "https://api.github.com/user",
+        "https://api.github.com/user",
+        "https://api.github.com/user",
+        "https://api.github.com/user",
+        "https://api.github.com/repos/octo-cat/projects/pulls?state=open&per_page=100&page=1",
+      ],
+    }))
+  })
 })
 
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
