@@ -250,12 +250,18 @@ export function isSecretKeyName(key: string): boolean {
       word === "mnemonics" ||
       word === "passphrase" ||
       word === "passphrases" ||
-      word === "seedphrase"
+      word === "seedphrase" ||
+      word === "seedphrases"
     ) {
       return true;
     }
   }
-  if (words.includes("seed") && words.includes("phrase")) return true;
+  if (
+    (words.includes("seed") || words.includes("pass")) &&
+    (words.includes("phrase") || words.includes("phrases"))
+  ) {
+    return true;
+  }
   const last = words.at(-1);
   if (
     last === "key" ||
