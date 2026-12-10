@@ -61,7 +61,7 @@ module nodeHttp {
         else reply()
       })
     })
-return {
+    return {
       requests,
       listen: () => new Promise<number>((resolve) => {
         server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port))
