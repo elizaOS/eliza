@@ -287,7 +287,7 @@ function accountApiMethods(ctx: HttpServiceCtx): Pick<
     },
     cancelOnboarding() { state.sessionId = undefined; state.transferId = undefined; state.provisioningUuid = undefined; return Promise.resolve() },
     restore(session) {
-    let parsed: Record<string, unknown>
+      let parsed: Record<string, unknown>
       try {
         parsed = asRecord(JSON.parse(session))
       } catch {
