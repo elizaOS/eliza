@@ -4111,14 +4111,23 @@
     },
     "spec/calendar/managedFeed.md": {
       "@document": [
-        "99384317f794"
+        "265f81198a1b"
       ],
       "## Story: Read the connected Calendar and keep its source information intact": [
         "a115b2480feb"
       ],
       "Story: Read the connected Calendar and keep its source information intact / The resident accepts only a whole Cloud answer for the exact selected calendar": [
-        "4b5f76812b96",
+        "5cb7b8ecf7c6",
         "84b03eb37da7"
+      ],
+      "Story: Read the connected Calendar and keep its source information intact / The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link": [
+        "c57cababe5c0",
+        "41779bdd70ce"
+      ],
+      "Story: Read the connected Calendar and keep its source information intact / The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "d9ffae64db2f",
+        "ce0142d3bc8d",
+        "28827681e449"
       ],
       "Story: Read the connected Calendar and keep its source information intact / A purge drains preexisting writes for its grant before acknowledging local removal": [
         "a0477855e5a6",
@@ -21345,7 +21354,7 @@
         "8c8349d53e63"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential": [
-        "6930070e235a",
+        "5eaed9434153",
         "43ce5ba85312",
         "8c8349d53e63"
       ],
@@ -25189,15 +25198,15 @@
         "36b27d8bf3ae"
       ],
       "## Story: Let my agent read my mail without holding a mail credential": [
-        "846cc98bbc57"
+        "f07b6d5e82f5"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer": [
         "02c9c12eefed",
         "9d58a046bbbf"
       ],
-      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it": [
-        "5a6672a8aa76",
-        "0e6340068bab",
+      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
+        "2cb81e3e3b8c",
+        "09d5f5082105",
         "047d1760c6e5"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
