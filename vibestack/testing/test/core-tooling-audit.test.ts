@@ -116,6 +116,32 @@ describe("redact.ts secret leak and DAG fixes", () => {
     expect(cleanedAws).not.toContain("stoken99");
     expect(cleanedAws).not.toContain("oauthcode123");
   });
+
+  it("redacts and flags mnemonic, seed-phrase and passphrase fields and numeric secret values", () => {
+    const phrase = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    const payload = {
+      mnemonic: phrase,
+      seedPhrase: phrase,
+      seed_phrase: phrase,
+      passphrase: "correct horse battery staple",
+      password: 12345678,
+      nested: { apiKey: 987654321 },
+      headers: { "x-api-key": 555444333 },
+      token_count: 42,
+      author: "ada",
+    };
+    const scrubbed = redactPayload(payload);
+    const scrubbedJson = JSON.stringify(scrubbed);
+    expect(scrubbedJson).not.toContain("sausage");
+    expect(scrubbedJson).not.toContain("correct horse");
+    expect(scrubbedJson).not.toContain("12345678");
+    expect(scrubbedJson).not.toContain("987654321");
+    expect(scrubbedJson).not.toContain("555444333");
+    expect(scrubbed.token_count).toBe(42);
+    expect(scrubbed.author).toBe("ada");
+    expect(findSecrets(payload).length).toBeGreaterThanOrEqual(6);
+    expect(findSecrets(scrubbed)).toEqual([]);
+  });
 });
 
 describe("eslint.ts security, bypass, and false-positive fixes", () => {

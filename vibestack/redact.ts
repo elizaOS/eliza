@@ -245,11 +245,17 @@ export function isSecretKeyName(key: string): boolean {
       word === "apikey" ||
       word === "apikeys" ||
       word === "privatekey" ||
-      word === "privatekeys"
+      word === "privatekeys" ||
+      word === "mnemonic" ||
+      word === "mnemonics" ||
+      word === "passphrase" ||
+      word === "passphrases" ||
+      word === "seedphrase"
     ) {
       return true;
     }
   }
+  if (words.includes("seed") && words.includes("phrase")) return true;
   const last = words.at(-1);
   if (
     last === "key" ||
@@ -454,10 +460,8 @@ function redactHeadersObject(
     if (isSecretHeaderName(lower)) {
       if (typeof entry === "string") {
         out[rawKey] = entry.length === 0 ? "" : REDACTED;
-      } else if (entry !== null && typeof entry === "object") {
-        out[rawKey] = redactValueInner(entry, seen, rawKey, rawKey);
       } else {
-        out[rawKey] = entry;
+        out[rawKey] = redactValueInner(entry, seen, rawKey, rawKey);
       }
     } else if (isUrlHeaderName(lower)) {
       if (typeof entry === "string") {
@@ -484,6 +488,12 @@ function redactValueInner(
     }
     const scrubbed = currentKey && URL_LIKE_KEY.test(currentKey) ? redactUrl(value) : redactStringSecrets(value);
     return hasEvmKeyContext(currentKey, inheritedSecretKey) ? redactContextualEvmPrivateKeys(scrubbed) : scrubbed;
+  }
+  if (
+    inheritedSecretKey !== undefined &&
+    (typeof value === "number" || typeof value === "bigint")
+  ) {
+    return REDACTED;
   }
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return "[Circular]";
@@ -513,10 +523,8 @@ function redactValueInner(
       if (secretKey !== undefined) {
         if (typeof entry === "string") {
           out[key] = entry.length === 0 ? "" : REDACTED;
-        } else if (entry !== null && typeof entry === "object") {
-          out[key] = redactValueInner(entry, seen, secretKey, key);
         } else {
-          out[key] = entry;
+          out[key] = redactValueInner(entry, seen, secretKey, key);
         }
       } else {
         out[key] = redactValueInner(entry, seen, undefined, key);
@@ -610,6 +618,12 @@ function scanHeaderValue(headerName: string, headerVal: unknown, childPath: stri
     }
     return;
   }
+  if (typeof headerVal === "number" || typeof headerVal === "bigint") {
+    if (isSecretHeaderName(headerName)) {
+      out.push({ path: childPath, reason: `unredacted-secret-header:${headerName}` });
+    }
+    return;
+  }
   if (typeof headerVal !== "string" || isRedactedToken(headerVal)) return;
   if (isSecretHeaderName(headerName)) {
     out.push({ path: childPath, reason: `unredacted-secret-header:${headerName}` });
@@ -656,6 +670,13 @@ function scanSecretsInner(
     if (patterns.length === 0 && !sawEvmPrivateKey && inheritedSecretKey !== undefined) {
       out.push({ path: currentPath, reason: `unredacted-secret-field:${inheritedSecretKey}` });
     }
+    return;
+  }
+  if (
+    inheritedSecretKey !== undefined &&
+    (typeof value === "number" || typeof value === "bigint")
+  ) {
+    out.push({ path: currentPath, reason: `unredacted-secret-field:${inheritedSecretKey}` });
     return;
   }
   if (value === null || typeof value !== "object") return;
