@@ -52,7 +52,7 @@ public final class OtaPolicy {
   windowStartMinute=b.windowStartMinute;windowEndMinute=b.windowEndMinute;missedWindowsBeforeDaytime=b.missedWindowsBeforeDaytime;activationRecheckMillis=b.activationRecheckMillis;
   rebootMinBatteryPercent=b.rebootMinBatteryPercent;rebootAlarmHorizonMillis=b.rebootAlarmHorizonMillis;qualifiedRebootRoute=b.qualifiedRebootRoute;
   alertAfterMillis=b.alertAfterMillis;escalateAfterMillis=b.escalateAfterMillis;
-  if(discoveryIntervalMillis<=0||discoveryJitterMillis<0||discoveryJitterMillis*2>=discoveryIntervalMillis)throw new IllegalArgumentException("discovery cadence");
+  if(discoveryIntervalMillis<=0||discoveryJitterMillis<0||discoveryJitterMillis>(discoveryIntervalMillis-1)/2)throw new IllegalArgumentException("discovery cadence");
   if(activationMinBatteryPercent<0||activationMinBatteryPercent>100||rebootMinBatteryPercent<0||rebootMinBatteryPercent>100)throw new IllegalArgumentException("battery threshold");
   if(maxThermalStatus<THERMAL_NONE||maxThermalStatus>THERMAL_SHUTDOWN)throw new IllegalArgumentException("thermal limit");
   if(idleMillis<=0||activationRecheckMillis<=0||rebootAlarmHorizonMillis<0)throw new IllegalArgumentException("durations");
