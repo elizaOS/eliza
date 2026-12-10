@@ -349,7 +349,7 @@ async function openLoopbackHarness(baseUrl: string, sessionFile: string) {
 }
 
 describe("Android loopback Signal bridge adapter", () => {
-  it("routes link, status auto-restore, bidirectional UUIDs, caption-less media, large attachments, and disconnect with Bearer auth", async () => {
+  it('routes link, status auto-restore, bidirectional UUIDs, caption-less media, large attachments, and disconnect with Bearer auth (spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests")', async () => {
     const fourMiB = randomBytes(4 * 1024 * 1024)
     const largePayloadB64 = fourMiB.toString("base64")
     const bridge = await startMockAlphaSignalBridge(largePayloadB64)
@@ -472,7 +472,7 @@ describe("Android loopback Signal bridge adapter", () => {
     }
   })
 
-  it("keeps account SignedOut after forget or failed disconnect until explicit link restarts", async () => {
+  it('keeps account SignedOut after forget or failed disconnect until explicit link restarts (spec/signal/account.md, "Restoring on restart, revocation and sign-out maintain session durability and wipe secrets cleanly")', async () => {
     const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
     const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-forget-"))
     try {
@@ -526,7 +526,7 @@ describe("Android loopback Signal bridge adapter", () => {
     }
   })
 
-  it("enforces attachment limits, preserves staged media on incomplete send, rejects reply, normalizes uppercase UUIDs, and over-fetches scoped search", async () => {
+  it('enforces attachment limits, preserves staged media on incomplete send, rejects reply, normalizes uppercase UUIDs, and over-fetches scoped search (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
     const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
     const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-edge-"))
     try {
