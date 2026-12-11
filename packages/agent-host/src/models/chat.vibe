@@ -75,6 +75,7 @@ const Completion = Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       refusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(WireToolCall))),
     }),
     finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -92,6 +93,7 @@ const Delta = Schema.Struct({
     delta: Schema.optionalKey(Schema.NullOr(Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(DeltaToolCall))),
     }))),
     finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -566,7 +568,7 @@ effect function collectStream(result: HttpClientResponse.HttpClientResponse, sin
     const choice = decoded.value.choices[0]
     if (choice === undefined) return
     finishReason = choice.finish_reason ?? finishReason
-    reasoning += choice.delta?.reasoning ?? ""
+    reasoning += choice.delta?.reasoning ?? choice.delta?.reasoning_content ?? ""
     for (const piece of choice.delta?.tool_calls ?? []) {
       if (piece.index > calls.length) throw providerIssue()
       const call = calls[piece.index] ?? { id: "", name: "", arguments: "" }
@@ -618,7 +620,7 @@ effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, 
     toolCalls,
     finishReason: choice.finish_reason ?? undefined,
     usage: usageOf(decoded.usage),
-    reasoning: message.reasoning ?? "",
+    reasoning: message.reasoning ?? message.reasoning_content ?? "",
   }, ask)
 }
 
