@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { createAndroidLoopbackSignalApi } from "../src/account/backends.ts"
+import { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "../src/account/backends.ts"
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
@@ -621,4 +621,47 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+
+  it.effect(
+    "a refused reaction, edit or delete-for-everyone must not apply locally (spec/signal/conversation.md, \"Story: Read and write a Signal conversation safely\")",
+    () =>
+      Effect.promise(async () => {
+        const originalFetch = globalThis.fetch
+        let status = 200
+        globalThis.fetch = (async () =>
+          new Response(JSON.stringify(status === 200 ? {} : { code: "REFUSED" }), {
+            status,
+            headers: { "content-type": "application/json" },
+          })) as typeof fetch
+        try {
+          const api = createSignalServiceHttpApi("http://127.0.0.1:1")
+          const signal = new AbortController().signal
+          const chat = await api.createChat("note:self", undefined, signal)
+          const sent = await api.send(chat.chat, "keep me", "key-1", [], signal)
+          status = 403
+          const attempts = [
+            () => api.react(chat.chat, sent.id, "👍", signal),
+            () => api.edit(chat.chat, sent.id, "changed", signal),
+            () => api.remove(chat.chat, sent.id, true, signal),
+          ]
+          for (const attempt of attempts) {
+            const error = await attempt().then(
+              () => undefined,
+              (cause: unknown) => cause,
+            )
+            assert.strictEqual(error instanceof Error ? error.name : "", "SignalWireError")
+            assert.strictEqual((error as { status?: unknown }).status, 403)
+            assert.strictEqual((error as { code?: unknown }).code, "REFUSED")
+          }
+          const page = await api.history(chat.chat, "", 10, signal)
+          assert.strictEqual(page.messages.length, 1)
+          assert.strictEqual(page.messages[0]?.text, "keep me")
+          assert.strictEqual(page.messages[0]?.editCount ?? 0, 0)
+          assert.deepStrictEqual(page.messages[0]?.reactions, [])
+          assert.notStrictEqual(page.messages[0]?.deletedForEveryone, true)
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+      }),
+  )
 })
