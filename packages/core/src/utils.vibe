@@ -280,7 +280,8 @@ export function parseToonKeyValue<T = Record<string, unknown>>(
 
   const result: Record<string, unknown> = {}
   let found = false
-  for (const rawLine of body.split(/\r?\n/)) {
+  const lines = body.split(/\r?\n/)
+  for (const rawLine of lines) {
     const line = rawLine.trim()
     if (!line || line.startsWith("#")) continue
 
@@ -289,8 +290,12 @@ export function parseToonKeyValue<T = Record<string, unknown>>(
     const parsedKey = parseToonKey(line.slice(0, colonIndex))
     if (!parsedKey) continue
 
-    found = true
     const { key, arrayIndex } = parsedKey
+    // An indexed entry needs its own line, so an index at or past the line
+    // count can only mint a sparse array far larger than the input (or, at
+    // 2^32 - 1, a non-element property whose value is silently lost).
+    if (arrayIndex !== undefined && Number.parseInt(arrayIndex, 10) >= lines.length) continue
+    found = true
     const rawValue = line.slice(colonIndex + 1).trimStart()
     const value = parseToonScalar(rawValue.trim())
     if (arrayIndex === undefined) {

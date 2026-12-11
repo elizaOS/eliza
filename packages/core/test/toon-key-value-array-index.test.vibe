@@ -1,0 +1,20 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseToonKeyValue } from "../src/utils.vibe"
+
+it("parseToonKeyValue refuses an array index at or past the input line count instead of minting a sparse array far larger than the input", () => {
+  assert.strictEqual(parseToonKeyValue("items[999999999]: x"), null)
+  assert.strictEqual(parseToonKeyValue("items[4294967295]: x"), null)
+  assert.deepStrictEqual(parseToonKeyValue("items[999]: x\ntitle: T"), { title: "T" })
+})
+
+it("parseToonKeyValue keeps indexed entries whose index fits within the input lines", () => {
+  assert.deepStrictEqual(parseToonKeyValue("items[0]: a\nitems[1]: b\ntitle: T"), {
+    items: ["a", "b"],
+    title: "T",
+  })
+  assert.deepStrictEqual(parseToonKeyValue("items[1]: b\nitems[0]: a"), { items: ["a", "b"] })
+  const sparse = parseToonKeyValue<{ items: string[] }>("items[2]: c\ntitle: T\ncount: 3")
+  assert.strictEqual(sparse?.items.length, 3)
+  assert.strictEqual(sparse?.items[2], "c")
+})
