@@ -1030,6 +1030,11 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
     const guest = try runEvaluators({ runtime: owner.runtime, message: { ...heard("guest-turn", "I moved to Central time"), entityId: "guest-1" as UUID }, state, options: {}, evaluators, postTurn: false })
     const guestPrompted = owner.prompts.length !== beforeGuest
     const back = try said("t6", "I'm back home now", { signal: "back", until: "" }, { zone: "" })
+    const promptsBeforeOrdinary = owner.prompts.length
+    const ordinary = try said("t8", "Set a timer for 5 minutes", { signal: "none", until: "" }, { zone: "" })
+    try said("t9", "Open the clock", { signal: "none", until: "" }, { zone: "" })
+    try said("t10", "Use 5 pt font for Smith et al", { signal: "none", until: "" }, { zone: "" })
+    const ordinaryModelCalls = owner.prompts.length - promptsBeforeOrdinary
     const tripDay = (facts: typeof away.facts) => facts.travel === undefined || facts.travel.endAt === 0 ? undefined : isoDay(facts.travel.endAt)
     try equal({
       prompt: [asked.includes(JSON.stringify("I'm traveling until Friday")), asked.includes(`${today} (today)`), asked.includes(`is ${inThreeDays};`), asked.includes("someone else's trip")],
@@ -1037,12 +1042,14 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
       zone: [zone.facts.zone, zone.receipts], unknownZone: [unknownZone.facts.zone, unknownZone.receipts],
       wrongShape: [wrongShape.invalid, tripDay(wrongShape.facts), wrongShape.facts.zone, wrongShape.receipts],
       guest: [guest.activeEvaluators, guest.results, guestPrompted], back: [tripDay(back.facts), back.facts.travel?.endAt],
+      ordinary: [ordinaryModelCalls, ordinary.facts.zone],
     }, {
       prompt: [true, true, true, true],
-      away: inThreeDays, someoneElse: inThreeDays, unread: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, ""],
+      away: inThreeDays, someoneElse: inThreeDays, unread: [["PERSONAL_ASSISTANT_OWNER_TRAVEL"], inThreeDays, ""],
       zone: ["America/Los_Angeles", 1], unknownZone: ["America/Los_Angeles", 0],
       wrongShape: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, "America/Los_Angeles", 0],
       guest: [[], [], false], back: [undefined, 0],
+      ordinary: [0, "America/Los_Angeles"],
     })
   }
 })

@@ -29,6 +29,15 @@ public final class PasswordRetirementInstrumentedTest {
         access.useForOwner(context, original, ignored -> deliveries.incrementAndGet());
         fail("Retired owner delivered a queued secret");
       } catch (PasswordVaultAccess.NotAdmitted expected) { }
+      try {
+        access.use(original, ignored -> deliveries.incrementAndGet());
+        fail("Retired owner reached the vault through use(ticket)");
+      } catch (PasswordVaultAccess.NotAdmitted expected) { }
+      try {
+        access.use(ignored -> deliveries.incrementAndGet());
+        fail("Retired owner reached the vault through use()");
+      } catch (PasswordVaultAccess.NotAdmitted expected) { }
+      assertEquals(0, deliveries.get());
       access.lockAndClose();
       ownerAdmitted.set(true);
       long replacement = access.begin();
@@ -38,9 +47,24 @@ public final class PasswordRetirementInstrumentedTest {
         fail("New unlock admitted the old request");
       } catch (PasswordVaultAccess.Locked expected) { }
       access.useForOwner(context, replacement, ignored -> deliveries.incrementAndGet());
-      assertEquals(1, deliveries.get());
+      access.use(replacement, ignored -> deliveries.incrementAndGet());
+      assertEquals(2, deliveries.get());
     } finally {
       access.lockAndClose();
+      PasswordVaultAccess.setAdmission(ignored -> true);
+    }
+  }
+
+  @Test public void unlockPromptRefusesARetiredOwner() {
+    AtomicReference<String> failure = new AtomicReference<>();
+    PasswordVaultAccess.setAdmission(ignored -> false);
+    try (var scenario = ActivityScenario.launch(ClipboardActivity.class)) {
+      scenario.onActivity(activity -> PasswordUnlock.prompt(activity, new PasswordUnlock.Result() {
+        @Override public void unlocked(long ticket) { fail("Retired owner was unlocked"); }
+        @Override public void failed(String code) { failure.set(code); }
+      }));
+      assertEquals("not-admitted", failure.get());
+    } finally {
       PasswordVaultAccess.setAdmission(ignored -> true);
     }
   }
