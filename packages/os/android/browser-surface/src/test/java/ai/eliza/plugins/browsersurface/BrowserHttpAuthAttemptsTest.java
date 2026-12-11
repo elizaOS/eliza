@@ -37,4 +37,19 @@ public class BrowserHttpAuthAttemptsTest {
         attempts.reset();
         assertEquals(1, attempts.challenge("bank.example", null));
     }
+
+    @Test public void interleavedChallengesCountEachHostAndRealmUp() {
+        BrowserHttpAuthAttempts attempts = new BrowserHttpAuthAttempts();
+        assertEquals(1, attempts.challenge("a.example", "members"));
+        assertEquals(1, attempts.challenge("b.example", "members"));
+        assertEquals(2, attempts.challenge("a.example", "members"));
+        assertEquals(2, attempts.challenge("b.example", "members"));
+        assertEquals(3, attempts.challenge("a.example", "members"));
+        assertEquals(4, attempts.challenge("a.example", "members"));
+        assertEquals(1, attempts.challenge("a.example", "admin"));
+        assertEquals(3, attempts.challenge("b.example", "members"));
+        attempts.documentCommitted();
+        assertEquals(1, attempts.challenge("a.example", "members"));
+        assertEquals(1, attempts.challenge("b.example", "members"));
+    }
 }
