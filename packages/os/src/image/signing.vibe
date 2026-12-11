@@ -624,11 +624,12 @@ export effect function signRelease(options: SignReleaseOptions) {
       try execute(entry.operation)
       const priorRecord = entry.target.historic
       const recordedMac = priorRecord === undefined ? macPermissions : priorRecord.macPermissions
+      const androidRelease = priorRecord === undefined ? descriptor.device.androidRelease : priorRecord.build.androidRelease
       const record = try recordWithAuthority({ unsignedTargetFiles: entry.target.unsigned, signedTargetFiles: entry.target.signed, ota: entry.ota, channel,
         certificates: priorRecord?.certificates ?? Object.fromEntries(certificates),
         ...(recordedMac === undefined ? {} : { macPermissions: recordedMac }),
         inputs: priorRecord?.inputs ?? { unsignedTargetFilesSha256: input.sha256, productDescriptorSha256: release.sha256, sourceLockSha256: verifiedSource.lock.digest, signingMode },
-        androidRelease: descriptor.device.androidRelease, ...(entry.source === undefined ? {} : { incrementalFrom: entry.source }) }, authority)
+        ...(androidRelease == null ? {} : { androidRelease }), ...(entry.source === undefined ? {} : { incrementalFrom: entry.source }) }, authority)
       if (priorRecord !== undefined && (record.artifacts.signedTargetFiles?.sha256 !== priorRecord.artifacts.signedTargetFiles?.sha256 ||
           record.build.fingerprint !== priorRecord.build.fingerprint)) throw new SigningRefused({ reason: "The retained signed target changed while packaging its incremental OTA" })
       try files.writeFile(path.join(scratch, entry.recordName), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
