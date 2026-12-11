@@ -74,6 +74,7 @@ import {
   resolveDiscordCommandAuthorized,
   resolveDiscordGuildEntry,
   resolveDiscordManageServerDestination,
+  resolveDiscordToken,
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
   shouldEnable,
@@ -469,6 +470,9 @@ describe("Route Discord messages and commands through the account that received 
       assert.include(envSummary.text, "[HQ #ops | Ada]")
       assert.isNull(rejectedLocalAtt)
       assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
+      for (const protoId of ["constructor", "toString", "__proto__"]) {
+        assert.strictEqual(resolveDiscordToken(runtime, protoId).source, "none")
+      }
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
     })
