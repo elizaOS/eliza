@@ -9,12 +9,14 @@ import {
   defaultSpawnResolver,
   formatBoundedTail,
   isBunRuntime,
+  ptyLocalRoutes,
   ptyPlugin,
   ptyRoutes,
   ptySessionAction,
   resetDevCloudEnvAuthorityForTests,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
+  type PtyRouteInput,
   type PtySessionCredential,
   type PtySpawnSpec,
   type SessionExitEvent,
@@ -706,6 +708,52 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect(s2.status).toBe(200)
     expect(staged.calls[1].opts.env?.OPENAI_API_KEY).toBe("staging-launch-key")
     await staged.svc?.stop()
+  })
+
+  it('serves the PTY routes through the host route gate with braced parameters and the terminal token still required (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/agent/access/routes.md, "A list is loaded whole or not at all")', async () => {
+    const localInput = (over: Partial<PtyRouteInput> = {}): PtyRouteInput => ({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map(),
+      body: undefined,
+      signal: new AbortController().signal,
+      ...over,
+    })
+    expect(ptyLocalRoutes(() => undefined).map(({ method, path }) => [method, path])).toEqual([
+      ["POST", "/api/pty/sessions"],
+      ["GET", "/api/pty/sessions"],
+      ["GET", "/api/pty/sessions/{id}/buffered-output"],
+      ["DELETE", "/api/pty/sessions/{id}"],
+    ])
+    for (const route of ptyLocalRoutes(() => undefined)) {
+      expect(typeof route.handler).toBe("function")
+      expect("type" in route).toBe(false)
+      expect("routeHandler" in route).toBe(false)
+      expect("rawPath" in route).toBe(false)
+    }
+    expect((await ptyLocalRoutes(() => undefined)[0].handler(localInput())).status).toBe(503)
+
+    const h = makeHarness({
+      settings: { PTY_ELIZA_CLOUD_API_KEY: "sk-cloud", ELIZA_TERMINAL_RUN_TOKEN: "pty-secret" },
+    })
+    const routes = ptyLocalRoutes(() => h.runtime)
+    const token = new Map([["x-eliza-terminal-token", "pty-secret"]])
+    expect((await routes[0].handler(localInput({ body: { cwd: fsTools.cwd() } })))).toMatchObject({ status: 401 })
+    const spawned = await routes[0].handler(
+      localInput({ body: { kind: "eliza-code", cwd: fsTools.cwd(), tier: "smart" }, headers: token }),
+    )
+    expect(spawned.status).toBe(200)
+    const sid = (spawned.body as { session: { sessionId: string } }).session.sessionId
+    h.fake.ptys[0].emitData("ready> ")
+    expect(
+      (await routes[2].handler(localInput({ parameters: new Map([["id", sid]]), headers: token }))).body,
+    ).toEqual({ output: "ready> ", bufferStartOffset: 0, totalChars: 7, truncated: false })
+    expect((await routes[1].handler(localInput({ headers: token })))).toMatchObject({ status: 200 })
+    expect((await routes[3].handler(localInput({ parameters: new Map([["id", sid]]), headers: token })))).toMatchObject({
+      status: 200,
+    })
+    expect(h.svc?.hasSession(sid)).toBe(false)
+    await h.svc?.stop()
   })
 })
 
