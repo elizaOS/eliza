@@ -473,7 +473,7 @@ function parts(raw: unknown, recipients: number): SmsSendPart[] | undefined {
   for (const [index, entry] of raw.entries()) {
     const part = fields(entry, ["index", "recipientIndex", "partIndex", "sent", "delivery"]);
     const recipient = part?.recipientIndex;
-    const previous = out.at(-1)?.recipientIndex ?? 0;
+    const previous = out.at(-1)?.recipientIndex ?? -1;
     if (!part || part.index !== index || !count(recipient) || recipient < previous || recipient > previous + 1 || recipient >= recipients) return undefined;
     if (part.partIndex !== perRecipient[recipient] || (perRecipient[recipient] ?? 0) >= maxPartsPerRecipient) return undefined;
     if (!oneOf(PART_STATES, part.sent) || !oneOf(PART_STATES, part.delivery)) return undefined;
