@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-telegram",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Telegram: the Bot API transport, and the owner's own user account over MTProto with its routes, actions and notices.",
   "license": "MIT",
