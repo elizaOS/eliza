@@ -31,6 +31,7 @@ import {
   confirmedMailRecipient,
   driveReadFile,
   driveUploadFile,
+  DriveUploadRefused,
   gmailCreateDraft,
   gmailReadMessage,
   gmailSendMessage,
@@ -143,7 +144,7 @@ effect function executeWorkspaceAction(
   const endpoints = svc.getEndpoints()
   const runOp = (
     permissions: readonly GoogleScope[],
-    op: unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure | RecipientRefused)!(WorkspaceCredentials | HttpClient.HttpClient),
+    op: unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure | RecipientRefused | DriveUploadRefused)!(WorkspaceCredentials | HttpClient.HttpClient),
   ) => Effect.provide(op, Layer.merge(FetchHttpClient.layer, credentialsLayerFor(svc, permissions)))
   const outcome = (effect {
     switch (input.tag) {
@@ -222,6 +223,7 @@ effect function executeWorkspaceAction(
     when WorkspaceAccessRefused: refused(`Google Workspace access was refused for account "${failure.accountId}".`);
     when RecipientRefused: refused(`Gmail recipient was refused (${failure.decision}).`);
     when GoogleWorkspaceFailure: refused(`Google Workspace ${failure.source} call failed (HTTP ${failure.status}).`);
+    when DriveUploadRefused: refused(failure.reason);
   }
   return outcome
 }
@@ -423,6 +425,7 @@ export {
   DEFAULT_GOOGLE_API_ENDPOINTS,
   driveReadFile,
   driveUploadFile,
+  DriveUploadRefused,
   formatGoogleScopes,
   getGoogleWorkspaceService,
   gmailCreateDraft,
