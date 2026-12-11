@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-workflow-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe workflow contracts, client, hosted digests, intents, notices, scope checks, and the Workflows screen's machines and shell.",
   "license": "MIT",

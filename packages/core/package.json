@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/core",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe core runtime, protocol, types, and AgentRuntime for elizaOS, written in VibeLang on Effect.",
   "license": "MIT",
