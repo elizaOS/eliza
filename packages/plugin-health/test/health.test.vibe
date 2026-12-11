@@ -258,6 +258,20 @@ describe("Health connectors, interval summaries, and screen-time classification 
   it.effect("Normalizes local calendar day boundaries across DST transitions and splits midnight-crossing spans (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const springForward = localDayWindow("2026-03-08", "America/New_York")
     const fallBack = localDayWindow("2026-11-01", "America/New_York")
+    // America/Santiago springs forward at midnight, so 2026-09-06 has no
+    // 00:00 and starts at 01:00 local; the previous day keeps its last hour.
+    const midnightSpringForward = localDayWindow("2026-09-06", "America/Santiago")
+    const dayBeforeMidnightSpringForward = localDayWindow("2026-09-05", "America/Santiago")
+    const acrossMidnightSpringForward: HealthObservation = {
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: {
+        fromMs: Date.UTC(2026, 8, 6, 2, 0, 0),
+        untilMs: Date.UTC(2026, 8, 6, 5, 0, 0),
+      },
+    }
+    const midnightSlices = splitObservationByLocalDay(acrossMidnightSpringForward, "America/Santiago")
     const invalidDate = localDayWindow("2026-02-30", "UTC")
     const invalidZone = localDayWindow("2026-03-08", "Mars/Olympus")
     const overnightSleep: HealthObservation = {
@@ -282,6 +296,17 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(springForward.untilMs - springForward.fromMs, 23 * 3_600_000)
       assert.strictEqual(fallBack.untilMs - fallBack.fromMs, 25 * 3_600_000)
       assert.strictEqual(localDayOfInstant(Date.UTC(2026, 2, 10, 2, 0, 0), "America/New_York"), "2026-03-09")
+      assert.ok(midnightSpringForward !== undefined)
+      assert.ok(dayBeforeMidnightSpringForward !== undefined)
+      assert.strictEqual(midnightSpringForward.fromMs, Date.UTC(2026, 8, 6, 4, 0, 0))
+      assert.strictEqual(midnightSpringForward.untilMs - midnightSpringForward.fromMs, 23 * 3_600_000)
+      assert.strictEqual(dayBeforeMidnightSpringForward.untilMs, midnightSpringForward.fromMs)
+      assert.strictEqual(dayBeforeMidnightSpringForward.untilMs - dayBeforeMidnightSpringForward.fromMs, 24 * 3_600_000)
+      assert.deepStrictEqual(midnightSlices.map((slice) => slice.day), ["2026-09-05", "2026-09-06"])
+      assert.strictEqual(
+        midnightSlices.reduce((sum, slice) => sum + (slice.observation.span.untilMs - slice.observation.span.fromMs), 0),
+        3 * 3_600_000,
+      )
       assert.strictEqual(slices.length, 2)
       assert.deepStrictEqual(slices.map((slice) => slice.day), ["2026-03-09", "2026-03-10"])
       assert.strictEqual(totalSliceMs, 8 * 3_600_000)
