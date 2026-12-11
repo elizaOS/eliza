@@ -20,7 +20,7 @@ public final class PasswordUnlock {
   public interface Result { void unlocked(long ticket); void failed(String code); }
 
   /** The prompt belongs to one Activity and one challenge, including during recreation. */
-  private static final class Pending implements Application.ActivityLifecycleCallbacks {
+  static final class Pending implements Application.ActivityLifecycleCallbacks {
     final Activity activity;
     final PasswordVaultAccess access;
     final long ticket;
@@ -54,11 +54,17 @@ public final class PasswordUnlock {
         }
       } catch (Exception unavailable) {
         access.lock(ticket);
-        result.failed(access.legacyReason());
+        try {
+          result.failed(access.deviceUnlockedCustody() ? access.legacyReason() : "unavailable");
+        } catch (RuntimeException ignored) { /* The ticket is locked; nothing else can report. */ }
       } finally { surface.close(); }
     }
     @Override public void onActivityDestroyed(Activity owner) { if (owner == activity) complete(false, "cancelled"); }
-    @Override public void onActivityStopped(Activity owner) { if (owner == activity && owner.isFinishing()) complete(false, "cancelled"); }
+    @Override public void onActivityStopped(Activity owner) {
+      // A legacy approval deferred past a stop would otherwise wait for a resume that may
+      // never come, holding the pending ticket (and surface) against every later prompt.
+      if (owner == activity && (owner.isFinishing() || legacyApproved)) complete(false, "cancelled");
+    }
     @Override public void onActivityCreated(Activity owner, Bundle state) {}
     @Override public void onActivityStarted(Activity owner) {}
     @Override public void onActivityResumed(Activity owner) {
