@@ -260,14 +260,6 @@ export effect function redactSecrets(text: string): string!!RuntimeKernel {
 
 export effect function getSecretsForRedaction(): Record<string, string>!!RuntimeKernel {
   const { runtime } = try Host
-  // Both secret containers hold the same secrets: character.secrets is the
-  // primary store (resolveSetting reads it first and setSetting(secret=true)
-  // writes only here), while settings.secrets is the nested snapshot. When
-  // initialization never aliased the two containers (no secrets at init),
-  // a runtime-set secret lives only in character.secrets, so reading just
-  // the nested slot would leave it out of the redaction set. Top-level
-  // secrets win on conflict, matching characterSecrets() in
-  // character-utils.vibe and createSecretSwapSession() below.
   const result: Record<string, string> = {}
   for (const source of [runtime.character.settings?.secrets, runtime.character.secrets]) {
     for (const [key, value] of Object.entries(source && typeof source === "object" ? source : {})) {
