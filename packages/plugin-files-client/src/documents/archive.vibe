@@ -38,13 +38,19 @@ function archivePathKey(path: string): string {
 
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
   if (files.length >= 0xffff) throw refused("too-many")
-  const parts: Uint8Array<ArrayBuffer>[] = [], central: Uint8Array<ArrayBuffer>[] = [], paths = new Set<string>()
+  const parts: Uint8Array<ArrayBuffer>[] = [], central: Uint8Array<ArrayBuffer>[] = [], paths = new Map<string, boolean>()
   let offset = 0, centralSize = 0
   for (const file of files) {
-    const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
+    const dir = file.path.endsWith("/")
+    const path = dir ? file.path.slice(0, -1) : file.path
     const key = archivePathKey(path)
-    if (!safePath(path) || paths.has(key)) throw refused("unsafe-path")
-    paths.add(key)
+    // A file entry also collides with any entry under it (or over it): on a
+    // case-insensitive filesystem the file and the directory the other entry
+    // needs are one name. A directory entry over its own contents is fine.
+    const collides = [...paths].some(([seen, seenDir]) =>
+      seen === key || (key.startsWith(`${seen}/`) && !seenDir) || (seen.startsWith(`${key}/`) && !dir))
+    if (!safePath(path) || collides) throw refused("unsafe-path")
+    paths.set(key, dir)
     const name = new TextEncoder().encode(file.path)
     if (name.length > 65535 || file.bytes.length > 0xffffffff) throw refused("too-large")
     const crc = crc32(file.bytes)

@@ -136,6 +136,8 @@ it.effect('Download exactly the files I selected (spec/files/archive.md, "Story:
   assert.equal(try reason(fileArchive([{ path: "Docs/Report.txt", bytes: Uint8Array.from([1]) }, { path: "docs/report.txt", bytes: Uint8Array.from([2]) }])), "unsafe-path")
   assert.equal(try reason(fileArchive([{ path: "Docs/café.txt", bytes: Uint8Array.from([1]) }, { path: "Docs/café.txt", bytes: Uint8Array.from([2]) }])), "unsafe-path")
   assert.equal(try reason(fileArchive([{ path: "Docs/report.txt ", bytes: Uint8Array.from([1]) }, { path: "Docs/report.txt", bytes: Uint8Array.from([2]) }])), "unsafe-path")
+  assert.equal(try reason(fileArchive([{ path: "Docs", bytes: Uint8Array.from([1]) }, { path: "docs/report.txt", bytes: Uint8Array.from([2]) }])), "unsafe-path")
+  assert.equal(try reason(fileArchive([{ path: "a/b.txt", bytes: Uint8Array.from([1]) }, { path: "A", bytes: Uint8Array.from([2]) }])), "unsafe-path")
   assert.deepEqual(try zipNames(blobOf([], "application/zip")), [])
 })
 
