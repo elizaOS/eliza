@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-native-messages",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Android Messages overlay app for ElizaOS — SMS inbox and compose surface backed by @elizaos/plugin-native-messages/bridge.",
   "license": "MIT",
