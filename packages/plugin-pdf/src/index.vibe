@@ -1,6 +1,6 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
-import { Machine, machine, normalizedPdfLast, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
+import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
 
 module node {
   import { getDocumentProxy, renderPageAsImage } from "unpdf"
@@ -132,7 +132,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
     const first = complete ? 1 : options.startPage ?? 1
     const last = complete ? pageCount : options.endPage ?? pageCount
     const scale = options.renderScale ?? 2
-    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || first > normalizedPdfLast(last, pageCount) || !Number.isFinite(scale) || scale <= 0) {
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !validPdfWindow({ first, lastPage: normalizedPdfLast(last, pageCount) }, pageCount) || !Number.isFinite(scale) || scale <= 0) {
       throw new PdfExtractionFailed({ reason: "PDF extraction settings are invalid." })
     }
     const read = try Machine
