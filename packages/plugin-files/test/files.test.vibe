@@ -254,11 +254,19 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
       const throughToday = { from: noon, to: "2026-11-23" }
       const dateFilter = try decodeFilesFilter(throughToday)
       const reversedRange = try Effect.flip(decodeFilesFilter({ from: tomorrow, to: throughToday.to }))
+      const rolledDay = try Effect.flip(decodeFilesFilter({ from: "2026-02-31" }))
+      const rolledLeapDay = try Effect.flip(decodeFilesFilter({ to: "2026-02-29" }))
+      const rolledHour = try Effect.flip(decodeFilesFilter({ from: "2026-11-23T24:00" }))
+      const realLeapDay = try decodeFilesFilter({ from: "2024-02-29", to: "2024-02-29" })
       const acrossEarlyYears = { from: "0099-12-31", to: "0100-01-01" }
       const earlyYearFilter = try decodeFilesFilter(acrossEarlyYears)
       assert.deepEqual(dateFilter, throughToday)
       assert.deepEqual(earlyYearFilter, acrossEarlyYears)
       assert.equal(reversedRange._tag, "FilterRefused")
+      assert.equal(rolledDay._tag, "FilterRefused")
+      assert.equal(rolledLeapDay._tag, "FilterRefused")
+      assert.equal(rolledHour._tag, "FilterRefused")
+      assert.deepEqual(realLeapDay, { from: "2024-02-29", to: "2024-02-29" })
       const local = try on(localVolume(root), effect { return ((try FilesVolume).list("Download") catch () => undefined) })
       const empty = try on(localVolume(root), effect { return try (try FilesVolume).query({ text: "nothing" }) })
       const filenameMatches = try on(localVolume(root), effect {
