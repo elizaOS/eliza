@@ -64,18 +64,19 @@ function sameAnchor(left: AnchorState, right: AnchorState): boolean {
 }
 
 export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
-  const table = new Map<string, AnchorState>(Object.entries(seed))
+  const table = new Map<string, AnchorState>(Object.entries(seed).map(([taskId, anchor]) => [taskId, { ...anchor }]))
   return {
     effect read(taskId: string) {
-      return table.get(taskId)
+      const anchor = table.get(taskId)
+      return anchor === undefined ? undefined : { ...anchor }
     },
     effect write(taskId: string, anchor: AnchorState) {
-      table.set(taskId, anchor)
+      table.set(taskId, { ...anchor })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
       const existing = table.get(taskId)
       if (!existing || !sameAnchor(existing, current)) return false
-      table.set(taskId, replacement)
+      table.set(taskId, { ...replacement })
       return true
     },
   }

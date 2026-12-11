@@ -6,6 +6,7 @@ import {
   evaluateTrigger,
   makeDatabaseScheduleAnchors,
   makeDatabaseScheduleAnchorsLayer,
+  makeMemoryScheduleAnchors,
   makeMemoryScheduleAnchorsLayer,
   schedulingPlugin,
   SchedulingService,
@@ -73,6 +74,24 @@ it.effect(`Enforce CAS anchor admission while manual runs never consume anchors 
       assert.strictEqual(autoLose, "ClaimRaced")
     })
   }
+  const seed = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  const anchors = makeMemoryScheduleAnchors({ dossier: seed })
+  seed.consumed = true
+  const read = try anchors.read("dossier")
+  if (read !== undefined) read.consumed = true
+  const afterRead = try anchors.read("dossier")
+  const written = { anchorTask: "dossier", anchorRevision: 2, anchorOccurrence: 1, eligible: true, consumed: false }
+  try anchors.write("dossier", written)
+  written.consumed = true
+  const replacement = { anchorTask: "dossier", anchorRevision: 3, anchorOccurrence: 2, eligible: true, consumed: false }
+  const swapped = try anchors.compareAndSwap("dossier", 0, { ...written, consumed: false }, replacement)
+  replacement.consumed = true
+  const kept = try anchors.read("dossier")
+  try Effect.try(() => {
+    assert.deepStrictEqual(afterRead, { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false })
+    assert.strictEqual(swapped, true)
+    assert.deepStrictEqual(kept, { anchorTask: "dossier", anchorRevision: 3, anchorOccurrence: 2, eligible: true, consumed: false })
+  })
 })
 
 it.effect(`Coordinate registries and exclusive reminder tick hooks via SchedulingService (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
