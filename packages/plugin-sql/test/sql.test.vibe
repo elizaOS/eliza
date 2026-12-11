@@ -26,6 +26,7 @@ const ENTITY_2 = "00000000-0000-0000-0000-000000000131" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000150" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000151" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000160" as UUID
+const COMP_1 = "00000000-0000-0000-0000-000000000170" as UUID
 
 it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vector search, and transactions (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
   const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
@@ -57,6 +58,12 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.9, 0.1, 0], match_threshold: 0.5, count: 1 })
     assert.strictEqual(ranked.length, 1)
     assert.strictEqual(ranked[0]?.id, MEM_1)
+
+    await adapter.createComponents([{ id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1000, data: { visits: 1 } }])
+    await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "increment", path: "visits", value: 2 }, { op: "set", path: "__proto__.polluted219", value: "yes" }] }])
+    assert.isUndefined(({} as Record<string, unknown>).polluted219)
+    const [comp] = await adapter.getComponentsByIds([COMP_1])
+    assert.deepStrictEqual(comp?.data, { visits: 3 })
 
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)

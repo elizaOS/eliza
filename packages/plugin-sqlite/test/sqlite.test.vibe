@@ -106,6 +106,10 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "increment", path: "visits", value: 2 }, { op: "push", path: "tags", value: "math" }] }])
           const [comp] = await adapter.getComponentsByIds([COMP_1])
           assert.deepStrictEqual(comp?.data, { visits: 3, tags: ["eng", "math"] })
+          await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "set", path: "__proto__.polluted219", value: "yes" }, { op: "set", path: "profile.__proto__.polluted219", value: "yes" }] }])
+          assert.isUndefined(({} as Record<string, unknown>).polluted219)
+          const [compAfterProto] = await adapter.getComponentsByIds([COMP_1])
+          assert.deepStrictEqual(compAfterProto?.data, { visits: 3, tags: ["eng", "math"] })
 
           await adapter.ensureEmbeddingDimension(3)
           const seededMemories = [

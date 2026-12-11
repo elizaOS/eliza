@@ -375,7 +375,7 @@ module node {
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
       const segments = op.path.split(".").filter((s) => s.length > 0)
-      if (segments.length === 0) continue
+      if (segments.length === 0 || segments.some((segment) => segment === "__proto__" || segment === "constructor" || segment === "prototype")) continue
       let target = next
       for (let i = 0; i < segments.length - 1; i += 1) {
         const key = segments[i]
