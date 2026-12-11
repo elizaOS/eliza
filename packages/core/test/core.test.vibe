@@ -6589,3 +6589,34 @@ it.live('A header value carrying any control character except tab fails as a typ
   try validateHeaderSafeString("text/plain; charset=utf-8", "x-test", "test.method")
   try validateHeaderRecord({ "x-a": "ok" }, "headers", "test.method")
 })
+
+it.effect('A later send handler keeps the message connector it shares a source with (spec/core/concurrentConnectors.md, "Shared descriptors expose distinct capabilities to independent calls")', effect () => {
+  const runtime = try kernel({})
+  const sent: string[] = []
+  const edited: string[] = []
+  const typed: string[] = []
+  try Effect.try(() => runtime.registerMessageConnector({
+    source: "x",
+    capabilities: ["send_message", "edit_message"],
+    sendHandler: async (_runtime, target, content) => {
+      sent.push(`connector:${content.text ?? ""}`)
+    },
+    editHandler: async () => {
+      edited.push("edited")
+    },
+    typingHandler: async () => {
+      typed.push("typing")
+    },
+  }))
+  try Effect.try(() => runtime.registerSendHandler("x", async (_runtime, target, content) => {
+    sent.push(`late:${content.text ?? ""}`)
+  }))
+  const found = try Effect.try(() => runtime.getMessageConnectors().find((connector) => connector.source === "x"))
+  try host(() => runtime.sendMessageToTarget({ source: "x", channelId: "c1" }, { text: "hello", agentVoiced: true }))
+  try host(() => runtime.editMessageOnTarget({ source: "x", channelId: "c1" }, "m1", { text: "fixed", agentVoiced: true }))
+  try host(() => runtime.sendTypingOnTarget({ source: "x", channelId: "c1" }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, "sendHandler" in (found ?? {}), sent, edited, typed],
+    [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
+  ))
+})
