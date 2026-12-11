@@ -61,7 +61,7 @@ it.effect('A new-mail count counts the notices still unread, a notice the shade 
 
 it.effect(`Show the agent's messaging notices once, open their own views and withdraw them when read (spec/os/android/notificationProjection.md, "Story: Show the agent's notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it")`, () => effect {
   const answer = try tryPromise(() => hostChecks("AgentNoticeProjectionTest"))
-  try Effect.try(() => assert.strictEqual(answer, "AgentNoticeProjectionTest checks: 26"))
+  try Effect.try(() => assert.strictEqual(answer, "AgentNoticeProjectionTest checks: 29"))
 }, 180_000)
 
 it.effect('A leased background mail check is admitted only in the foreground for the lease\'s owner, reads only the account list and inbox-v1 history, and retires its notices once the lease rotates (spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key")', () => effect {
