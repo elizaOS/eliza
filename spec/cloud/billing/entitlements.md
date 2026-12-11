@@ -172,6 +172,34 @@ pure def lawALapsedSubscriptionKeepsItsPlanButSpendsOnlyCredits(subscription: Su
     (policyFrom(subscription, grants, now).planKey == subscription.planKey and laneOf(policyFrom(subscription, grants, now)) == M::CreditsOnly)
 ```
 
+### A deployment can include inference, speech and Maps throughout a paid plan
+
+When the deployment includes usage, a subscriber or a paid grant holder can
+use inference, speech and Maps with an empty balance. The deployment pays
+the provider. A verified lifetime Pro grant supplies Pro even when the owner
+already pays for Plus or has a lapsed subscription. The provider subscription
+retains its own plan and controls. A time-limited subscription or grant
+includes usage only while its entitlement is current, including its valid
+dunning window. The billing snapshot identifies this with `includedPlanUsage`.
+
+```quint
+pure def includesUsage(enabled: bool, p: Policy, now: Millis): bool =
+  enabled and fundsAllowance(p) and (match p.ends { | NoPlanEnd => true | PlanEndsAt(x) => now < x.endsAtMs })
+pure def deploymentPolicy(read: PolicyRead, enabled: bool, now: Millis): PolicyAnswer = match read {
+  | PolicyUnreadable => PolicyUnavailable
+  | PolicyReadable(r) => {
+    val ordinary = policyFrom(r.subscription, r.grants, now)
+    val lifetimePro = r.grants.some(g => g.planKey == ProMonthly and g.grant.ends == G::NeverEnds and grantServes(g, now))
+    val granted = policyFrom(Sub::initial, r.grants, now)
+    val strongerGrant = includesUsage(enabled, granted, now) and
+      (not(includesUsage(enabled, ordinary, now)) or rankOf(granted.planKey) > rankOf(ordinary.planKey))
+    if (enabled and lifetimePro) PolicyOf({ policy: { ...ordinary, source: FromGrant, planKey: ProMonthly, ends: NoPlanEnd } })
+    else if (strongerGrant) PolicyOf({ policy: { ...granted, subscription: r.subscription.status } })
+    else PolicyOf({ policy: ordinary })
+  }
+}
+```
+
 ### Included Maps uses deployment funding for every readable plan
 
 A deployment can include Maps in all account plans. The Free plan, paid

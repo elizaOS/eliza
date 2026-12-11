@@ -714,7 +714,7 @@ export effect function fundCachedSpeechWindow(access: CachedInference, { socket,
   if (supplier !== undefined) keys.push(speechPermitKey(cache, supplier))
   const holds = { attemptId, transcribe: stt.key, synthesize: tts.key }
   const result = try runSpeechReceiptCommand(access, socket, holds,
-    ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.complimentaryCompute }),
+    ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.includedPlanUsage || grant.complimentaryCompute }),
       stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key], supplier)
   if (result === "fresh") return { kind: "funded", holds, supplierStartsBefore: supplier?.startsBefore }
   if (result === "funding-unavailable" || result === "daily-unavailable" || result === "supplier-expired" || result === "allowance-short" ||
