@@ -1,0 +1,89 @@
+// spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once"
+import { assert, describe, it } from "@effect/vitest"
+import { Tokenizer } from "../src/retrieval.vibe"
+
+describe("Porter2 stemming keeps Snowball exceptional forms intact", () => {
+  const stemmer = new Tokenizer()
+
+  it("stems R1-exception prefixes without over-stemming (spec/core/retrieval.md, \"Appending records adds one document and registers each distinct term once\")", () => {
+    const cases: Array<[string, string]> = [
+      ["evening", "evening"],
+      ["evenings", "evening"],
+      ["paste", "paste"],
+      ["pastes", "paste"],
+      ["pasted", "paste"],
+      ["pasting", "paste"],
+      ["past", "past"],
+      ["universal", "universal"],
+      ["universally", "universal"],
+      ["universe", "univers"],
+      ["university", "universiti"],
+      ["lateral", "lateral"],
+      ["laterally", "lateral"],
+      ["later", "later"],
+      ["emerge", "emerg"],
+      ["emergency", "emergenc"],
+      ["organic", "organic"],
+      ["organize", "organiz"],
+      ["organizer", "organiz"],
+      ["internal", "internal"],
+      ["international", "internat"],
+      ["interfere", "interfer"],
+      ["interval", "interval"],
+      ["internment", "internment"],
+      ["intern", "intern"],
+    ]
+    for (const [input, expected] of cases) {
+      assert.strictEqual(stemmer.stemWord(input), expected)
+    }
+  })
+
+  it("keeps the already-correct R1-exception prefixes intact (spec/core/retrieval.md, \"Appending records adds one document and registers each distinct term once\")", () => {
+    const cases: Array<[string, string]> = [
+      ["general", "general"],
+      ["generally", "general"],
+      ["generically", "generic"],
+      ["generous", "generous"],
+      ["generate", "generat"],
+      ["arsenic", "arsenic"],
+      ["arsenal", "arsenal"],
+      ["communism", "communism"],
+      ["communication", "communic"],
+      ["community", "communiti"],
+      ["pasteboard", "pasteboard"],
+      ["pastern", "pastern"],
+      ["pastime", "pastim"],
+      ["pastoral", "pastor"],
+    ]
+    for (const [input, expected] of cases) {
+      assert.strictEqual(stemmer.stemWord(input), expected)
+    }
+  })
+
+  it("stems the Snowball special-change and -ing exceptions (spec/core/retrieval.md, \"Appending records adds one document and registers each distinct term once\")", () => {
+    const cases: Array<[string, string]> = [
+      ["skis", "ski"],
+      ["ski", "ski"],
+      ["skies", "sky"],
+      ["dying", "die"],
+      ["dyings", "die"],
+      ["lying", "lie"],
+      ["lyings", "lie"],
+      ["tying", "tie"],
+      ["tyings", "tie"],
+      ["vying", "vie"],
+      ["vyings", "vie"],
+      ["hieing", "hie"],
+      ["crying", "cri"],
+      ["flying", "fli"],
+      ["buying", "buy"],
+      ["saying", "say"],
+      ["dyingly", "dy"],
+      ["dyed", "dy"],
+      ["herrings", "herring"],
+    ]
+    for (const [input, expected] of cases) {
+      assert.strictEqual(stemmer.stemWord(input), expected)
+    }
+  })
+})
