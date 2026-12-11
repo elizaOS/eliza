@@ -1,8 +1,9 @@
-// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   createUniqueUuid,
   SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE,
   Service,
+  truncateWellFormed,
   type ConnectorAccount,
   type ConnectorAccountProvider,
   type ConnectorOAuthCallbackResult,
@@ -166,7 +167,7 @@ export function mapDiscordMemoryToRef(memory: Memory): DiscordTriageRef {
     source: "discord",
     channelId,
     senderName,
-    preview: text.slice(0, 240),
+    preview: truncateWellFormed(text, 240),
     timestamp: memory.createdAt ?? Date.now(),
   }
 }
