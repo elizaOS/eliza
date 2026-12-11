@@ -710,13 +710,17 @@ module node {
             /^Google Participant \(/.test(name) || /spaces\//.test(name) || /devices\//.test(name)
           const junkPhrases = ["let participants", "send messages", "turn on captions"]
           const selfLower = self.toLowerCase()
+          const isSelf = (name: string): boolean => {
+            const lower = name.toLowerCase()
+            return lower === selfLower || lower.replace(/\s+\([^)]*\)$/, "").trim() === selfLower
+          }
           const names = new Set<string>()
           for (const sel of namesSel) {
             for (const el of Array.from(document.querySelectorAll(sel))) {
               const text = (el.textContent || "").trim()
               if (!text || text.length > 60) continue
               const lower = text.toLowerCase()
-              if (lower.includes(selfLower) || selfLower.includes(lower)) continue
+              if (isSelf(lower)) continue
               if (junkPhrases.some((p) => lower.includes(p)) || isJunk(text)) continue
               names.add(text)
             }
@@ -730,7 +734,7 @@ module node {
                 const text = (labelled?.textContent || "").trim()
                 if (text && text.length <= 60) {
                   const lower = text.toLowerCase()
-                  if (!lower.includes(selfLower) && !selfLower.includes(lower)) speaking.add(text)
+                  if (!isSelf(lower)) speaking.add(text)
                   break
                 }
                 node = node.parentElement

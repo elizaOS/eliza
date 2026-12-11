@@ -1,0 +1,121 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import {
+  renderContentInteractionsAsPlainText,
+  renderInteractionsAsPlainText,
+} from "../src/messaging/interaction-layout.vibe"
+import {
+  normalizeContentInteractions,
+  parseInteractionBlocks,
+} from "../src/messaging/interaction-parse.vibe"
+
+it('renderContentInteractionsAsPlainText and parseInteractionBlocks keep real controls and strip truncated tails after line-leading inline triple-backtick spans (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const replyWithInlineSpan = [
+    "```[CHOICE:mode]``` selects the execution mode:",
+    "",
+    "[CHOICE:mode id=m1]",
+    "fast=Fast",
+    "thorough=Thorough",
+    "[/CHOICE]",
+  ].join("\n")
+
+  const truncatedAfterInlineSpan = [
+    "```[FOLLOWUPS]``` adds quick replies.",
+    "",
+    "[FOLLOWUPS]",
+    "reply:yes=Yes",
+  ].join("\n")
+
+  const normalized = normalizeContentInteractions({ text: replyWithInlineSpan })
+
+  assert.deepStrictEqual(
+    {
+      rendered: renderContentInteractionsAsPlainText({ text: replyWithInlineSpan }),
+      parsedBlocks: parseInteractionBlocks(replyWithInlineSpan).blocks,
+      normalizedInteractions: normalized.interactions,
+      truncatedPlain: renderInteractionsAsPlainText(truncatedAfterInlineSpan),
+    },
+    {
+      rendered: {
+        text: [
+          "```[CHOICE:mode]``` selects the execution mode:",
+          "",
+          "1. Fast",
+          "2. Thorough",
+          "Reply with a number.",
+        ].join("\n"),
+        hadBlocks: true,
+      },
+      parsedBlocks: [
+        {
+          kind: "choice",
+          id: "m1",
+          scope: "mode",
+          options: [
+            { value: "fast", label: "Fast" },
+            { value: "thorough", label: "Thorough" },
+          ],
+        },
+      ],
+      normalizedInteractions: [
+        {
+          kind: "choice",
+          id: "m1",
+          scope: "mode",
+          options: [
+            { value: "fast", label: "Fast" },
+            { value: "thorough", label: "Thorough" },
+          ],
+        },
+      ],
+      truncatedPlain: {
+        text: "```[FOLLOWUPS]``` adds quick replies.",
+        hadBlocks: false,
+      },
+    },
+  )
+})
+
+it('renderContentInteractionsAsPlainText and parseInteractionBlocks do not extract quoted interaction blocks from 4-backtick fences or info-tagged inner fence lines (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const fourBacktickExample = [
+    "````markdown",
+    "```",
+    "code sample",
+    "```",
+    "[FORM]",
+    '{"id":"demo","title":"Demo Form","fields":[{"name":"apiKey","type":"secret"}]}',
+    "[/FORM]",
+    "````",
+  ].join("\n")
+
+  const infoTaggedInnerFenceExample = [
+    "```markdown",
+    "Nested snippet:",
+    "```json",
+    "[CHOICE:demo id=c1]",
+    "a=Option A",
+    "[/CHOICE]",
+    "```",
+  ].join("\n")
+
+  assert.deepStrictEqual(
+    {
+      fourBacktickRendered: renderContentInteractionsAsPlainText({ text: fourBacktickExample }),
+      fourBacktickBlocks: parseInteractionBlocks(fourBacktickExample).blocks,
+      infoInnerRendered: renderContentInteractionsAsPlainText({ text: infoTaggedInnerFenceExample }),
+      infoInnerBlocks: parseInteractionBlocks(infoTaggedInnerFenceExample).blocks,
+    },
+    {
+      fourBacktickRendered: {
+        text: fourBacktickExample,
+        hadBlocks: false,
+      },
+      fourBacktickBlocks: [],
+      infoInnerRendered: {
+        text: infoTaggedInnerFenceExample,
+        hadBlocks: false,
+      },
+      infoInnerBlocks: [],
+    },
+  )
+})

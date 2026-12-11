@@ -85,6 +85,10 @@ it.effect(`Sanitize inert mail previews, links, and headers without leaking HTML
   assert.equal(decodeMailPreview("Hello &amp; &#x27;world&#39;\u200b\u00a0  &nbsp; test"), "Hello & 'world' test")
   assert.equal(stripHtmlToPlainText("<div><script>alert(1)</script><style>body{}</style>Hi <b>Ana</b> &amp; team</div>"), "Hi Ana & team")
   assert.equal(compactMailSnippet("<p>Line one</p><p>Line two</p>", 24), "Line one Line two")
+  const astralSnippet = compactMailSnippet(`${"x".repeat(178)}\u{1F600}${"y".repeat(50)}`, 180)
+  assert.equal(astralSnippet, `${"x".repeat(178)}…`)
+  assert.equal(astralSnippet, astralSnippet.toWellFormed())
+  assert.equal(compactMailSnippet("y".repeat(300), 180), `${"y".repeat(179)}…`)
   assert.isNull(sanitizeHeaderValue("Subject\r\nBcc: attacker@evil.test"))
   assert.equal(sanitizeHeaderValue("  Quarterly   Report\t2026 "), "Quarterly Report 2026")
 

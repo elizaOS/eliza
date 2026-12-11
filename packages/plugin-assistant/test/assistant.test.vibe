@@ -21,6 +21,7 @@ import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentat
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
+import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
 import { personalAssistantPlugin } from "../src/index.vibe"
@@ -891,6 +892,9 @@ it.effect('The owner\'s stated zone runs their clock, a trip overrides it only d
     seen.now += 2 * 86_400_000
     try followOwnerClock("z4")
     try equal([atStart, afterStating, onTrip, zones()], [["America/New_York"], ["America/Los_Angeles"], ["Europe/Berlin"], ["America/Los_Angeles"]])
+    const offset = try stateOwnerZone("+07:00")
+    const badOffset = try stateOwnerZone("+07:60")
+    try equal([offset, badOffset.changed, try ownerCalendarZone(), normalizeClockTimeZone("-05:30"), normalizeClockTimeZone("+07:60")], [{ changed: true, zone: "+07:00" }, false, "+07:00", "-05:30", undefined])
   }
 })
 
