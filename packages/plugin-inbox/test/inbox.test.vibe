@@ -12,6 +12,7 @@ import {
   InboxUnsubscribeService,
   brokerTransport,
   buildDeepLink,
+  buildInboxSummary,
   classifyUnsubscribeMethod,
   crossChannelContextProvider,
   curateEmailCandidates,
@@ -1229,6 +1230,9 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isNull(buildDeepLink({ source: "telegram", room: { chatId: "-100123abc" } }))
   assert.equal(buildDeepLink({ source: "telegram", room: { username: " " }, world: { username: "release_updates" }, messageId: "42" }), "https://t.me/release_updates/42")
   assert.equal(buildDeepLink({ source: "telegram", room: { chatId: "-100bad", channelId: "-100123456" }, messageId: "42" }), "https://t.me/c/123456/42")
+  const summaryItem = (id: string, receivedAt: string) => ({ id, platform: "gmail" as const, channel: "inbox", senderName: "Ana", snippet: "hi", receivedAt })
+  assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date"), summaryItem("old", "2026-12-10T00:00:00.000Z"), summaryItem("new", "2026-12-11T00:00:00.000Z")], ["gmail"]), [{ platform: "gmail", count: 3, latestAt: "2026-12-11T00:00:00.000Z" }])
+  assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date")], ["gmail"]), [{ platform: "gmail", count: 1, latestAt: null }])
 
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))

@@ -1,0 +1,45 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText, stripAssistantStageDirections } from "../src/utils/assistant-text.vibe"
+
+it("stripAssistantStageDirections keeps dot-prefixed names, relative paths, and decimals intact when a stage direction is removed (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    dotfile: stripAssistantStageDirections("*smiles* Open the .env file and ._config then set PORT."),
+    framework: stripAssistantStageDirections("*nods* We ship on .NET and Node.js today."),
+    relpath: stripAssistantStageDirections("*smiles* Run ./script.sh from ../packages/core first."),
+    decimal: stripAssistantStageDirections("_grins_ The fee is .5 USDC , paid on Base."),
+    regex: stripAssistantStageDirections("*smiles* Use the regex .* here."),
+    reply: extractAssistantReplyText("{\"reply\":\"*waves* Copy .env.example to .env first.\"}"),
+  }, {
+    dotfile: "Open the .env file and ._config then set PORT.",
+    framework: "We ship on .NET and Node.js today.",
+    relpath: "Run ./script.sh from ../packages/core first.",
+    decimal: "The fee is .5 USDC, paid on Base.",
+    regex: "Use the regex .* here.",
+    reply: "Copy .env.example to .env first.",
+  })
+})
+
+it("stripAssistantStageDirections still closes the gap a removed stage direction leaves before sentence punctuation (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    comma: stripAssistantStageDirections("Hello *waves* , friend"),
+    period: stripAssistantStageDirections("Thanks *smiles* ."),
+    question: stripAssistantStageDirections("Ready *grins* ?!"),
+    quoted: stripAssistantStageDirections("\"Done *nods* .\""),
+    parens: stripAssistantStageDirections("(Ready *nods* !)"),
+    bold: stripAssistantStageDirections("**Done *nods* .**"),
+    italic: stripAssistantStageDirections("_Ready *grins* !_ Go."),
+    strike: stripAssistantStageDirections("~~Old plan *sighs* .~~ New plan."),
+    ellipsis: stripAssistantStageDirections("Well *sighs* ... fine"),
+  }, {
+    comma: "Hello, friend",
+    period: "Thanks.",
+    question: "Ready?!",
+    quoted: "\"Done.\"",
+    parens: "(Ready!)",
+    bold: "**Done.**",
+    italic: "_Ready!_ Go.",
+    strike: "~~Old plan.~~ New plan.",
+    ellipsis: "Well... fine",
+  })
+})
