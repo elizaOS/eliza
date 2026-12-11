@@ -1272,7 +1272,7 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
       state.messages.set(wire, merged)
       const visible = merged.filter((m) => m.deletedForMe !== true)
-      const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
+      const oldestTs = rawList.length >= clamped ? merged[merged.length - 1]?.timestamp : undefined
       return {
         messages: visible,
         cursor: oldestTs !== undefined && oldestTs > 0 ? String(oldestTs) : "",
