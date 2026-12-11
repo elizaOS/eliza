@@ -317,6 +317,17 @@ public final class AgentNoticeProjectionTest {
     ExecutorService retirements = Executors.newSingleThreadExecutor();
     NativeNotificationProjection projection = new NativeNotificationProjection(root, OWNER, shade, directory -> { }, agent, work, retirements, failures::add);
 
+    // An invalid groupKey is refused by checked() itself, before the projector can commit a tap
+    // receipt for a notice it then refuses to post.
+    for (Object group : new Object[] {"x".repeat(513), "bad\u0001group", 7}) {
+      JSONObject invalid = new JSONObject().put("id", UUID.randomUUID().toString()).put("title", "Grouped")
+          .put("category", "message").put("priority", "normal").put("createdAt", 1)
+          .put("nativeEpoch", EPOCH).put("nativeSequence", 1).put("groupKey", group);
+      boolean refused = false;
+      try { NativeNotificationInbox.checked(invalid); } catch (IllegalArgumentException expected) { refused = true; }
+      check(refused, "checked() refuses an invalid groupKey before any receipt is committed");
+    }
+
     JSONObject before = agent.notify("Old news", "/slack/conversations/T01ACME/C0GENERAL", "slack:T01ACME:C0GENERAL");
     projection.connect();
     settle(work);

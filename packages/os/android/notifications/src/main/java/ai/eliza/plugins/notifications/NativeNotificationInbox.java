@@ -329,6 +329,13 @@ public final class NativeNotificationInbox {
             }
         }
         copy.put("body", body);
+        // The projector groups by this key only after committing its tap receipt, so an invalid
+        // group must be refused here, before any receipt exists to burn as unknown.
+        if (copy.has("groupKey") && !copy.isNull("groupKey")) {
+            Object group = copy.get("groupKey");
+            if (!(group instanceof String text) || text.length() > 512 || text.chars().anyMatch(Character::isISOControl))
+                throw new IllegalArgumentException("Invalid notification group");
+        }
         if (copy.toString().getBytes(StandardCharsets.UTF_8).length > 16384) throw new IllegalArgumentException("Notification record too large");
         return copy;
     }
