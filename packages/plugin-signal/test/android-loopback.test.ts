@@ -797,3 +797,16 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('chat page found reports the total filtered chats, not the page size (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const api = createSignalServiceHttpApi("http://signal.test")
+  const signal = new AbortController().signal
+  await api.createChat("aci:c1", "Contact 1", signal)
+  await api.createChat("aci:c2", "Contact 2", signal)
+  await api.createChat("aci:c3", "Contact 3", signal)
+  const page = await api.chats({ filter: "all", query: "", cursor: "", limit: 1 }, signal)
+  assert.strictEqual(page.chats.length, 1)
+  assert.strictEqual(page.found, 3)
+  const narrowed = await api.chats({ filter: "all", query: "Contact 2", cursor: "", limit: 1 }, signal)
+  assert.strictEqual(narrowed.found, 1)
+})

@@ -142,7 +142,7 @@ function filterChatsPage(
   const unread = all.reduce((sum, c) => sum + (c.archived || c.muted ? 0 : c.unread), 0)
   const requests = all.filter((c) => c.requestState === "PendingRequest").length
   const sliced = filtered.slice(0, query.limit)
-  return { chats: sliced, cursor: "", found: sliced.length, unread, requests, now: Date.now() }
+  return { chats: sliced, cursor: "", found: filtered.length, unread, requests, now: Date.now() }
 }
 
 function makeHttpContext(origin: string, timeoutMs: number): HttpServiceCtx {
