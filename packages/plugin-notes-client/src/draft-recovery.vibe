@@ -57,10 +57,19 @@ export function mergeDraftChanges(kept: DraftChangeMap, next: DraftChangeMap): D
   const keys = new Set([...Object.keys(kept), ...Object.keys(next)])
   const merged: Record<string, DraftChange> = {}
   for (const key of keys) {
-    const keptChange: DraftChange = kept[key] ?? { tag: "NoDraftChange" }
-    const nextChange: DraftChange = next[key] ?? { tag: "NoDraftChange" }
+    const keptChange: DraftChange = Object.hasOwn(kept, key) ? kept[key] ?? { tag: "NoDraftChange" } : { tag: "NoDraftChange" }
+    const nextChange: DraftChange = Object.hasOwn(next, key) ? next[key] ?? { tag: "NoDraftChange" } : { tag: "NoDraftChange" }
     const combined = mergeDraftChange(keptChange, nextChange)
-    if (hasDraftChange(combined)) merged[key] = combined
+    if (hasDraftChange(combined)) {
+      // A note id of "__proto__" must stay an own entry: plain assignment
+      // would set the merged map's prototype and the draft would vanish
+      // from the encoded slot.
+      if (key === "__proto__") {
+        Object.defineProperty(merged, key, { value: combined, enumerable: true, configurable: true, writable: true })
+      } else {
+        merged[key] = combined
+      }
+    }
   }
   return merged
 }
