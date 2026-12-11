@@ -780,6 +780,24 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         stdout_offset: Number(floodFirstData.stdout_offset),
       }))
 
+      const bgAstral = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "start_background",
+        command: "node -e \"process.stdout.write('123456789' + '\\u{1F600}' + 'tail')\"",
+      }))
+      const bgAstralHandle = String((bgAstral.data as Record<string, unknown>).handle)
+      let bgAstralPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: bgAstralHandle, stdout_offset: 0 }))
+      let bgAstralData = bgAstralPoll.data as Record<string, unknown>
+      for (let attempt = 0; attempt < 40 && bgAstralData.status === "running"; attempt++) {
+        try tryPromise(() => waitBriefly(150))
+        bgAstralPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: bgAstralHandle, stdout_offset: 0 }))
+        bgAstralData = bgAstralPoll.data as Record<string, unknown>
+      }
+      const bgAstralMidPair = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "poll_background",
+        handle: bgAstralHandle,
+        stdout_offset: 10,
+      }))
+
       const historyView = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "view_history" }))
       const otherRoom = makeMessage("room-shell-elsewhere", "owner-1", "msg-shell-other")
       const otherHistoryView = try tryPromise(() => shellAction.handler(env.runtime, otherRoom, emptyState, { action: "view_history" }))
@@ -913,6 +931,9 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.match(overflow.text ?? "", /overflow-line-\d+/)
         assert.match(overflow.text ?? "", /Output spilled: handle=shell_/)
         assert.equal(bgStart.success, true)
+        assert.equal(bgAstralMidPair.success, true)
+        assert.equal(bgAstralMidPair.text ?? "", (bgAstralMidPair.text ?? "").toWellFormed())
+        assert.ok((bgAstralMidPair.text ?? "").includes("\u{1F600}tail"))
         assert.equal(bgWrite.success, true)
         assert.equal(bgPoll.success, true)
         assert.match(bgPoll.text ?? "", /ping/)
