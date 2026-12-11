@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-computeruse",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Desktop automation plugin \u2014 screenshots, mouse/keyboard control, browser CDP, and window management for elizaOS agents. Ported from open-computer-use (Apache 2.0).",
   "license": "MIT",

@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-inbox",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Mailbox listing, grants, drafts and background notices.",
   "license": "MIT",
