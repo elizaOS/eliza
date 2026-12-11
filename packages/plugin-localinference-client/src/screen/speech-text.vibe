@@ -55,7 +55,7 @@ module pure {
   const rangeSeparator = String.raw`(?:[ \t]*[-–—−][ \t]*|[ \t]+[tT][oO][ \t]+)`
   const clockEnd = String.raw`(?![\p{L}\d:/-]|\.\d)`
   const clockStart = String.raw`(?<![\p{L}\d:+./−-])`
-  const clockRange = new RegExp(String.raw`${clockStart}(?:(${clock}${meridiem})${rangeSeparator}(${clock}(?:${meridiem})?)|(${clock})${rangeSeparator}(${clock}${meridiem})|(${bareClock})${rangeSeparator}(${bareClock}))${clockEnd}`, "gu")
+  const clockRange = new RegExp(String.raw`${clockStart}(?:(${clock}(?:${meridiem})?)${rangeSeparator}(${clock}${meridiem})|(${clock}${meridiem})[ \t]*[-–][ \t]*(${clock})|(${bareClock})${rangeSeparator}(${bareClock}))${clockEnd}`, "gu")
   const clockWithMeridiem = new RegExp(String.raw`${clockStart}(${clock}${meridiem})${clockEnd}`, "gu")
   const bareClockTime = new RegExp(String.raw`${clockStart}${bareClock}${clockEnd}`, "gu")
   const unfinishedWeekday = new RegExp(String.raw`\b(?:${weekdayNames})\.,?(?:[ \t]+([A-Z][A-Za-z]*)\.?(?:[ \t]+0)?)?[ \t]*$`, "u")
@@ -128,7 +128,7 @@ module pure {
         const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
         return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
       })
-      .replace(clockRange, (_, fromMeridiem?: string, toMeridiem?: string, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(fromMeridiem ?? from ?? fromBare ?? "")} to ${clockSaid(toMeridiem ?? to ?? toBare ?? "")}`)
+      .replace(clockRange, (_, from?: string, to?: string, fromMeridiem?: string, toPlain?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromMeridiem ?? fromBare ?? "")} to ${clockSaid(to ?? toPlain ?? toBare ?? "")}`)
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")

@@ -123,6 +123,10 @@ it.effect(`A clock range with the meridiem on its start joins with "to" (spec/lo
     ["It runs 3 pm - 4.", "It runs 3 pm - 4:30.", "Meet 3pm-4.", "It runs 3 - 4 pm.", "It takes 5–10 minutes.", "Chapter 3 - 4 is short."].map(spokenForm),
     ["It runs three P M to four.", "It runs three P M to four thirty.", "Meet three P M to four.", "It runs three to four P M.", "It takes 5 to 10 minutes.", "Chapter 3 to 4 is short."],
   ))
+  try Effect.try(() => assert.deepStrictEqual(
+    ["Your call is at 3 pm — 2 hours from now.", "See you at 5 pm to 6 friends.", "It runs 3 pm — 4 pm."].map(spokenForm),
+    ["Your call is at three P M — 2 hours from now.", "See you at five P M to 6 friends.", "It runs three P M to four P M."],
+  ))
 })
 
 const listening: ListenerStatus = { available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true }
