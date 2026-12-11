@@ -214,5 +214,6 @@ it.effect('The packaged device account keeps mail on a lease the agent never hol
     cookieOrOrigin: false,
     newEnrollmentSurvivedLateRefreshRefusal: true,
     newEnrollmentSurvivedLateRenewalRefusal: true,
+    acknowledgmentOutcomeMatchesStorage: true,
   }))
 }, 300_000)
