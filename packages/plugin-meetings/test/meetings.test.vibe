@@ -922,4 +922,71 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.ensuring(zeroBudgetBody, Effect.ignore(Effect.promise(() => zeroBudgetServer.close())))
     },
   )
+
+  it.effect('Google roster records epoch join/leave times and re-announces a rejoined participant (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const joined: Array<{ id: string; displayName: string; joinedAtMs?: number }> = []
+      const left: Array<{ id: string; atMs: number }> = []
+      const startMs = 1_700_000_000_000
+      let nowMs = startMs
+      let domState: { names: string[]; speaking: string[] } = { names: [], speaking: [] }
+      const identity = new GoogleSpeakerIdentity(
+        {} as never,
+        {
+          pushSpeakerAudio: () => undefined,
+          setSpeakerName: () => undefined,
+          flushSpeaker: () => undefined,
+          participantJoined: (p) => joined.push({ id: p.id, displayName: p.displayName, joinedAtMs: p.joinedAtMs }),
+          participantLeft: (id, atMs) => left.push({ id, atMs }),
+        },
+        "Eliza Bot",
+        { readState: async () => domState, now: () => nowMs },
+      )
+      nowMs = startMs + 45_000
+      domState = { names: ["Priya"], speaking: ["Priya"] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.strictEqual(joined.length, 1))
+      try Effect.try(() => assert.strictEqual(joined[0]?.joinedAtMs, startMs + 45_000))
+      nowMs = startMs + 75_000
+      domState = { names: [], speaking: [] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.strictEqual(left.length, 1))
+      try Effect.try(() => assert.strictEqual(left[0]?.atMs, startMs + 75_000))
+      nowMs = startMs + 90_000
+      domState = { names: ["Priya"], speaking: ["Priya"] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.strictEqual(joined.length, 2))
+      try Effect.try(() => assert.strictEqual(joined[1]?.joinedAtMs, startMs + 90_000))
+      identity.stop()
+    },
+  )
+
+  it.effect('A rejoined participant emits a meeting-status update with the participant present again (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const { runtime, broadcasts } = try makeRuntime()
+      const service = new MeetingService(runtime, {
+        adapters: new Map(),
+        createPipeline: () => undefined as never,
+      })
+      const session = {
+        id: "00000000-0000-4000-8000-000000000001",
+        platform: "google_meet",
+        status: "active",
+        participants: [],
+        pipeline: { participantJoined: () => undefined, participantLeft: () => undefined },
+      }
+      const sink = (service as unknown as { rosterTrackingSink: (session: unknown) => { participantJoined: (p: { id: string; displayName: string; joinedAtMs: number }) => void; participantLeft: (id: string, atMs: number) => void } }).rosterTrackingSink(session)
+      sink.participantJoined({ id: "p-1", displayName: "Priya", joinedAtMs: 100 })
+      sink.participantLeft("p-1", 200)
+      const statusCount = () => broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").length
+      const beforeRejoin = statusCount()
+      sink.participantJoined({ id: "p-1", displayName: "Priya", joinedAtMs: 300 })
+      const lastStatus = broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").at(-1) as { session: { participants: Array<{ id: string; leftAtMs?: number }> } } | undefined
+      try Effect.try(() => {
+        assert.strictEqual(statusCount(), beforeRejoin + 1)
+        assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
+      })
+      try Effect.tryPromise(() => service.stop())
+    },
+  )
 })
