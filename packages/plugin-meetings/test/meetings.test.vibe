@@ -632,7 +632,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         )
         try Effect.try(() => {
           assert.deepStrictEqual(
-            collidingArtifact.diarizedSpeakers.map((speaker) => speaker.name.displayName),
+            collidingArtifact.diarizedSpeakers.map((speaker) => speaker.name?.displayName),
             ["李雷", "韩梅梅", "Ann Lee", "Ann-Lee"],
           )
           assert.strictEqual(new Set(collidingArtifact.transcriptSpans.map((span) => span.speakerId)).size, 4)
