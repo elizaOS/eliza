@@ -51,6 +51,10 @@ it.effect('Start voice only from a voice answer on an unlocked, visible assistan
       started({ assistant: true, invocation: "listener", locked: true }),
       started({ assistant: false, locked: false }),
       listenerStartsVoice({ ...screen, dialogOpen: true, invocation: "system", unlocked: true }),
-    ], [true, true, false, false, false, false])
+      started({ assistant: true, invocation: "constructor", locked: false }),
+      started({ assistant: true, invocation: "toString", locked: false }),
+      started({ assistant: true, invocation: "hasOwnProperty", locked: false }),
+      parseAssistantInvocation({ assistant: true, invocation: "constructor" }),
+    ], [true, true, false, false, false, false, false, false, false, "assist"])
   })
 })
