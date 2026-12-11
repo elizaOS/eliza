@@ -529,7 +529,9 @@ export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined
 }
 
 export function normalizeE164Phone(raw: string): string | undefined {
-  const digits = raw.trim().replace(/[^0-9+]/g, "")
+  const trimmed = raw.trim()
+  if (!/^\+[0-9](?:[0-9\s().-]*[0-9])?$/.test(trimmed)) return undefined
+  const digits = `+${trimmed.replace(/[^0-9]/g, "")}`
   if (!/^\+[1-9][0-9]{6,14}$/.test(digits)) return undefined
   return digits
 }
