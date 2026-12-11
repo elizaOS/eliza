@@ -20,6 +20,7 @@ export error WorkspaceAccessRefused { accountId: string }
 export error GoogleWorkspaceFailure { source: string; status: number }
 export error RecipientRefused { decision: "NoAddress" | "AddressConflict" }
 export error ChatDeliveryRefused { reason: string }
+export error DriveUploadRefused { reason: string }
 
 export interface WorkspaceCredential {
   readonly account: WorkspaceAccount
@@ -258,8 +259,14 @@ export effect function driveUploadFile(
   file: DriveUploadInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const boundary = "eliza_workspace_drive_boundary"
+  if (/[\u0000-\u001f\u007f]/u.test(file.mimeType)) {
+    throw new DriveUploadRefused({ reason: "Google Drive upload MIME type contains control characters." })
+  }
   const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
+  let boundary = "eliza_workspace_drive_boundary"
+  while (metadata.includes(boundary) || file.mimeType.includes(boundary) || file.content.includes(boundary)) {
+    boundary = `${boundary}_x`
+  }
   const multipart = [
     `--${boundary}`,
     "Content-Type: application/json; charset=UTF-8",
