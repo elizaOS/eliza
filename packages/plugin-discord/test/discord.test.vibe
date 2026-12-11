@@ -1004,4 +1004,26 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       ["DiscordDmDisabled", "DiscordGroupOpen", false],
     ])
   })
+
+  it.effect("Clips Discord action summaries at 160 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const astralText = (pad: number) => "x".repeat(pad) + "\u{1F600}" + "y".repeat(50)
+    try Effect.try(() => {
+      const messageSummary = discordMessageAction.summarize?.({ success: true, text: astralText(121) } as never, { action: "read_history", channelId: "123" } as never)
+      const serverSummary = discordServerAction.summarize?.({ success: true, text: astralText(129) } as never, { action: "list_servers" } as never)
+      const voiceSummary = discordVoiceAction.summarize?.({ success: true, text: astralText(136) } as never, { action: "status" } as never)
+      const setupSummary = discordSetupAction.summarize?.({ success: true, text: astralText(136) } as never, { action: "status" } as never)
+      assert.strictEqual(messageSummary, `DISCORD_MESSAGE(read_history ch=123): ${"x".repeat(121)}`)
+      assert.strictEqual(serverSummary, `DISCORD_SERVER(list_servers): ${"x".repeat(129)}`)
+      assert.strictEqual(voiceSummary, `DISCORD_VOICE(status): ${"x".repeat(136)}`)
+      assert.strictEqual(setupSummary, `DISCORD_SETUP(status): ${"x".repeat(136)}`)
+      for (const summary of [messageSummary, serverSummary, voiceSummary, setupSummary]) {
+        assert.isDefined(summary)
+        assert.strictEqual(summary?.length, 159)
+        assert.strictEqual(summary, summary?.toWellFormed())
+      }
+      const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
+      assert.strictEqual(asciiSummary?.length, 160)
+      assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
+    })
+  })
 })

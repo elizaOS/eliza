@@ -70,7 +70,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
   summarize: (result, params) => {
     const op = String(params.action ?? params.op ?? "send")
     const ch = String(params.channelId ?? "?")
-    return `DISCORD_MESSAGE(${op} ch=${ch}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160)
+    return truncateWellFormed(`DISCORD_MESSAGE(${op} ch=${ch}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160)
   },
   sign: () => From.external,
   validate: hasDiscordService,
@@ -164,7 +164,7 @@ export const discordServerAction: Action = defineAction(discordServer, {
   subActions: ["list_servers", "list_channels", "get_user", "get_channel_info", "manage_server"],
   summarize: (result, params) => {
     const op = String(params.action ?? params.op ?? "list_servers")
-    return `DISCORD_SERVER(${op}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160)
+    return truncateWellFormed(`DISCORD_SERVER(${op}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160)
   },
   sign: () => From.external,
   validate: hasDiscordService,
@@ -276,7 +276,7 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
   modelClass: "TEXT_SMALL",
   subActions: ["status", "join", "leave", "play_audio", "transcribe_start", "transcribe_stop"],
   summarize: (result, params) =>
-    `DISCORD_VOICE(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160),
+    truncateWellFormed(`DISCORD_VOICE(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160),
   validate: hasDiscordService,
   describe: {
     action: "Voice op: status, join, leave, play_audio, transcribe_start, transcribe_stop.",
@@ -338,7 +338,7 @@ export const discordSetupAction: Action = defineAction(discordSetup, {
   modelClass: "TEXT_SMALL",
   subActions: ["status", "pair", "list_presets", "invite_urls"],
   summarize: (result, params) =>
-    `DISCORD_SETUP(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160),
+    truncateWellFormed(`DISCORD_SETUP(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160),
   validate: async (): Promise<boolean> => true,
   describe: {
     action: "Setup op: status, pair, list_presets, invite_urls.",
