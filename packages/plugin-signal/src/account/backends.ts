@@ -1236,10 +1236,10 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       }
       decoded.sort((a, b) => b.timestamp - a.timestamp)
       const deleted = state.deletedMessageIds.get(wire)
-    const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
-    state.messages.set(wire, merged)
+  const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
+  state.messages.set(wire, merged)
       const visible = merged.filter((m) => m.deletedForMe !== true)
-    const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
+  const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
       return {
         messages: visible,
         cursor: oldestTs !== undefined && oldestTs > 0 ? String(oldestTs) : "",
@@ -1356,9 +1356,9 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       if (forEveryone) return loopbackUnsupported("Delete for everyone")
       const wire = normalizeWireChatId(chat)
       const rows = state.messages.get(wire) ?? []
-    const deleted = state.deletedMessageIds.get(wire) ?? new Set<number>();
-    deleted.add(message);
-    state.deletedMessageIds.set(wire, deleted);
+      const deleted = state.deletedMessageIds.get(wire) ?? new Set<number>();
+      deleted.add(message);
+      state.deletedMessageIds.set(wire, deleted);
       state.messages.set(wire, rows.map((m) => (m.id === message ? { ...m, deletedForMe: true } : m)))
       emit({ kind: "changed", chat: wire })
       return Promise.resolve()
