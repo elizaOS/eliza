@@ -1089,4 +1089,35 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.tryPromise(() => service.stop())
     },
   )
+
+  it.effect('Two participants who share a display name are not credited with each other\'s speech (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () =>
+    effect {
+      const artifact = try Effect.try(() =>
+        buildZoomBotMeetingArtifact({
+          artifactId: "zoom-bot:ambiguous-name",
+          meetingId: "123456789",
+          title: "Zoom Sync",
+          participants: [
+            { id: "u1", displayName: "Alex", entityId: "00000000-0000-4000-8000-0000000000a1" as UUID },
+            { id: "u2", displayName: "Alex", entityId: "00000000-0000-4000-8000-0000000000a2" as UUID },
+            { id: "u3", displayName: "Priya" },
+          ],
+          segments: [
+            { id: "seg-1", speakerLabel: "Alex", startMs: 0, endMs: 1000, text: "One of the Alexes.", words: [] },
+            { id: "seg-2", speakerLabel: "Priya", startMs: 1000, endMs: 2000, text: "Priya here.", words: [] },
+          ],
+          audio: { id: "a".repeat(64), url: `/api/media/${"a".repeat(64)}.wav`, checksum: "a".repeat(64), mimeType: "audio/wav" },
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(artifact.transcriptSpans[0]?.platformParticipantId, undefined)
+        assert.strictEqual(artifact.transcriptSpans[1]?.platformParticipantId, "u3")
+        assert.deepStrictEqual(
+          artifact.diarizedSpeakers.map((speaker) => speaker.platformParticipantIds),
+          [undefined, ["u3"]],
+        )
+        assert.deepStrictEqual(artifact.entityBindings, [])
+      })
+    },
+  )
 })

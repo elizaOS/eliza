@@ -434,11 +434,13 @@ function buildZoomSharedMeetingArtifact(input: {
 }): { ok: true; artifact: MeetingArtifact } | { ok: false; errors: string[] } {
   const nativeMeetingId = String(input.meeting.uuid ?? input.meeting.id ?? input.requestedMeetingId)
   const platformParticipants = mergeParticipants(input.participants)
-  const participantByName = new Map(
-    platformParticipants
-      .filter((p) => p.displayName)
-      .map((p) => [p.displayName?.toLowerCase(), p]),
-  )
+  const participantByName = new Map<string, MeetingArtifactPlatformParticipant | null>()
+  for (const participant of platformParticipants) {
+    const name = participant.displayName?.trim().toLowerCase()
+    if (!name) continue
+    const existing = participantByName.get(name)
+    participantByName.set(name, existing === undefined || existing?.id === participant.id ? participant : null)
+  }
   const sourceStreams: MeetingArtifactSourceStream[] = input.files.map((file, index) => ({
     id: `zoom-stream:${file.source.id ?? `${file.media.id}-${index}`}`,
     kind: "recording",
@@ -455,7 +457,7 @@ function buildZoomSharedMeetingArtifact(input: {
     let cueIndex = 0
     for (const cue of parseWebVtt(utf8FromBytes(file.bytes))) {
       cueIndex += 1
-      const participant = cue.speakerLabel ? participantByName.get(cue.speakerLabel.toLowerCase()) : undefined
+      const participant = cue.speakerLabel ? (participantByName.get(cue.speakerLabel.trim().toLowerCase()) ?? undefined) : undefined
       const speakerId = cue.speakerLabel ? `zoom-speaker:${stableLabel(cue.speakerLabel)}` : undefined
       if (speakerId && cue.speakerLabel && !speakerLabels.has(speakerId)) {
         speakerLabels.set(speakerId, participant?.displayName ?? cue.speakerLabel)

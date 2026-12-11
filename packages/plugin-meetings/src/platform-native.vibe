@@ -811,9 +811,13 @@ module node {
 
   export function buildZoomBotMeetingArtifact(input: ZoomBotMeetingArtifactInput): MeetingArtifact {
     const streamId = `zoom-bot-mixed:${input.meetingId}`
-    const participantByName = new Map(
-      input.participants.map((participant) => [participant.displayName.trim().toLowerCase(), participant]),
-    )
+    const participantByName = new Map<string, MeetingParticipant | null>()
+    for (const participant of input.participants) {
+      const name = participant.displayName.trim().toLowerCase()
+      if (!name) continue
+      const existing = participantByName.get(name)
+      participantByName.set(name, existing === undefined || existing?.id === participant.id ? participant : null)
+    }
     const speakerRows = new Map<string, { label: string; participant?: MeetingParticipant }>()
     const stableSlug = (label: string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown"
     const speakerIdByLabel = new Map<string, string>()
@@ -831,7 +835,7 @@ module node {
     }
     const transcriptSpans = input.segments.map((segment) => {
       const label = segment.speakerLabel?.trim()
-      const participant = label ? participantByName.get(label.toLowerCase()) : undefined
+      const participant = label ? (participantByName.get(label.toLowerCase()) ?? undefined) : undefined
       const speakerId = label ? speakerIdFor(label) : undefined
       if (speakerId && label) speakerRows.set(speakerId, { label, participant })
       return {
