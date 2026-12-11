@@ -331,11 +331,11 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     })
 
     const listRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents")
-    const detailRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents/:docId")
+    const detailRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents/{docId}")
     const searchRoute = plugin.routes.find((r) => r.method === "POST" && r.path === "/api/knowledge/search")
     const ingestRoute = plugin.routes.find((r) => r.method === "POST" && r.path === "/api/knowledge/documents")
-    const pinRoute = plugin.routes.find((r) => r.method === "PATCH" && r.path === "/api/knowledge/documents/:docId/pin")
-    const deleteRoute = plugin.routes.find((r) => r.method === "DELETE" && r.path === "/api/knowledge/documents/:docId")
+    const pinRoute = plugin.routes.find((r) => r.method === "PATCH" && r.path === "/api/knowledge/documents/{docId}/pin")
+    const deleteRoute = plugin.routes.find((r) => r.method === "DELETE" && r.path === "/api/knowledge/documents/{docId}")
     try Effect.try(() => {
       assert.notStrictEqual(listRoute, undefined)
       assert.notStrictEqual(detailRoute, undefined)
