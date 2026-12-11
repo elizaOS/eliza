@@ -107,10 +107,17 @@ export effect function scheduleTaskWake(
 
 export effect function cancelTaskWakes(port: ElizaTasksPlugin = ElizaTasks) {
   const scheduler = try Machine
-  const schedule = scheduler.send({ type: "cancelWakes" }) catch effect () => {
+  const current = try scheduler.get()
+  if (current.refreshAt === 0 && current.processingAt === 0) {
     throw new TaskScheduleRefused({ reason: "No pending background wake slots to cancel." })
   }
   const reply = try nativeReply("ElizaTasks", "cancelAll", CancelResult, () => port.cancelAll())
+  if (!reply.cancelled) {
+    throw new TaskScheduleRefused({ reason: "Platform refused to cancel background wake slots." })
+  }
+  const schedule = scheduler.send({ type: "cancelWakes" }) catch effect () => {
+    throw new TaskScheduleRefused({ reason: "No pending background wake slots to cancel." })
+  }
   return { cancelled: reply.cancelled, schedule }
 }
 
