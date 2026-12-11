@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-owned-media",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Android media primitives for Eliza hosts: owned photo/video edit copies and captures, the full permitted photo library with revision fences and reviewed changes, exact-byte selections, selected-document grants, chosen folder trees and device-local recordings.",
   "license": "MIT",
