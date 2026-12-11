@@ -245,6 +245,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
+  if (op.tag === "ReviewPr" && op.reviewKind !== "ApproveReview" && op.reviewBody === "") return { outcome: failed("A comment or change-request review needs a body.") }
   const credential = gitHubCredentialFingerprint(token)
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
