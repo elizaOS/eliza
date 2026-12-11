@@ -598,6 +598,44 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
 
         const cues = parseWebVtt(vttBody)
         try Effect.try(() => assert.strictEqual(cues.length, 2))
+        try Effect.try(() => assert.strictEqual(cues[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(cues[1]?.speakerLabel, "Bob"))
+        const voiceTagged = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "1",
+            "00:00:01.000 --> 00:00:03.500",
+            "<v Alice>Welcome to the sprint review.</v>",
+            "",
+            "2",
+            "00:00:04.000 --> 00:00:07.000",
+            "<v Bob>All formal proofs are green.",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(voiceTagged.length, 2))
+        try Effect.try(() => assert.strictEqual(voiceTagged[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(voiceTagged[0]?.text, "Welcome to the sprint review."))
+        try Effect.try(() => assert.strictEqual(voiceTagged[1]?.speakerLabel, "Bob"))
+        try Effect.try(() => assert.strictEqual(voiceTagged[1]?.text, "All formal proofs are green."))
+        const escapedVoice = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "1",
+            "00:00:01.000 --> 00:00:03.500",
+            "<v A &amp; B>Hello</v>",
+            "",
+            "2",
+            "00:00:04.000 --> 00:00:07.000",
+            "<v Alice>Alice: Hello again.</v>",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(escapedVoice.length, 2))
+        try Effect.try(() => assert.strictEqual(escapedVoice[0]?.speakerLabel, "A & B"))
+        try Effect.try(() => assert.strictEqual(escapedVoice[0]?.text, "Hello"))
+        try Effect.try(() => assert.strictEqual(escapedVoice[1]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(escapedVoice[1]?.text, "Hello again."))
         const botArtifact = try Effect.try(() =>
           buildZoomBotMeetingArtifact({
             artifactId: "zoom-bot:1",
