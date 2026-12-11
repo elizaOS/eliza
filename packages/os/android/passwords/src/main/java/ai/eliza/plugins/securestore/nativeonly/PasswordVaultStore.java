@@ -320,13 +320,6 @@ public class PasswordVaultStore {
     }
     checkDevice(); return summaries;
   }
-  /**
-   * A label derived from a facet, username, host or app name rather than typed by the owner.
-   * Those sources may exceed {@link #MAX_LABEL} (a web host alone may be 253 chars), so the
-   * derived label is truncated to fit instead of failing the save, list or backup restore
-   * that carries it. Never splits a surrogate pair. Owner-typed labels are not truncated:
-   * {@code putEntry} still rejects them over the limit.
-   */
   public static String derivedLabel(String value) {
     if (value.length() <= MAX_LABEL) return value;
     int end = MAX_LABEL;
