@@ -84,6 +84,7 @@ const record = Schema.Struct({
     metadata: publicProperties,
   }),
   certificates: keyDigests,
+  macPermissions: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\/etc\/selinux\/\w*mac_permissions\.xml$/)), hex)),
   apks: Schema.optionalKey(Schema.Array(Schema.Struct({
     file: nonEmpty, sha256: hex, signerSha256: hex, versionCode: bytes, distributable: Schema.Boolean,
   }))),
@@ -300,6 +301,7 @@ export interface CompatibilityOptions {
   readonly ota: string
   readonly channel: ReleaseChannel
   readonly certificates: Readonly<Record<string, string>>
+  readonly macPermissions?: ReleaseRecord["macPermissions"]
   readonly inputs: NonNullable<ReleaseRecord["inputs"]>
   readonly incrementalFrom?: { readonly file: string; readonly sha256: string }
   readonly androidRelease?: string
@@ -401,6 +403,7 @@ export effect function recordWithAuthority(options: CompatibilityOptions, author
     verifiedBoot: boot,
     payload: { sha256: payload.sha256, sizeBytes: payload.sizeBytes, properties: payloadProperties, metadata },
     certificates: options.certificates,
+    ...(options.macPermissions === undefined ? {} : { macPermissions: options.macPermissions }),
     downgradeAllowed: false,
     problems: [],
     imageBooted: false,

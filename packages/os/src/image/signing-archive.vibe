@@ -247,7 +247,7 @@ export effect function archiveEntry(zip: string, name: string, maxBytes: number 
   return try archiveBytes(zip, name, maxBytes)
 }
 
-export effect function archiveDigest(zip: string, name: string) {
+export effect function archiveDigest(zip: string, name: string, copy?: { readonly file: string; readonly sizeBytes: number }) {
   if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
   const files = try FileSystem.FileSystem
   const spawner = try ChildProcessSpawner
@@ -255,8 +255,16 @@ export effect function archiveDigest(zip: string, name: string) {
   return try scoped(effect {
     const child = try spawner.spawn(unzipMember(archive, name))
     const hash = try Effect.try({ try: () => newDigest(), catch: (cause) => toolRefused("sha256", String(cause)) })
-    const digested = Stream.runForEach(child.stdout, (bytes) => Effect.try({ try: () => hash.update(bytes), catch: (cause) => toolRefused("sha256", String(cause)) }))
-    const [, stderr] = try.all [digested, Stream.mkString(Stream.decodeText(child.stderr))]
+    let remaining = copy?.sizeBytes
+    const checked = Stream.tap(child.stdout, (bytes) => effect {
+      if (remaining !== undefined) {
+        remaining -= bytes.length
+        if (remaining < 0) throw new SigningRefused({ reason: `Signing enlarged presigned package ${name}` })
+      }
+      try Effect.try({ try: () => hash.update(bytes), catch: (cause) => toolRefused("sha256", String(cause)) })
+    })
+    const consume = copy === undefined ? Stream.runDrain(checked) : Stream.run(checked, files.sink(copy.file, { flag: "wx", mode: 0o600 }))
+    const [, stderr] = try.all [consume, Stream.mkString(Stream.decodeText(child.stderr))]
     if ((try child.exitCode) !== 0) throw toolRefused("unzip", stderr)
     return try Effect.try({ try: () => hash.finish(), catch: (cause) => toolRefused("sha256", String(cause)) })
   })
