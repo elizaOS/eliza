@@ -5,10 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { createAndroidLoopbackSignalApi } from "../src/account/backends.ts"
+import { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "../src/account/backends.ts"
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
+import { SignalWireError } from "../src/account/wire.ts"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
@@ -621,4 +622,32 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+})
+
+it('rejects a refused transfer payload instead of fabricating a primary-device session (spec/signal/account.md, "Create, link, manage and migrate my Signal account safely")', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (input) => {
+    const url = String(input)
+    if (url.endsWith("/v1/transfer/session")) {
+      return Promise.resolve(new Response(JSON.stringify({ transferId: "transfer-1" }), { status: 200, headers: { "Content-Type": "application/json" } }))
+    }
+    if (url.endsWith("/confirm")) {
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } }))
+    }
+    return Promise.resolve(new Response(JSON.stringify({ code: "TRANSFER_REJECTED" }), { status: 401, headers: { "Content-Type": "application/json" } }))
+  }
+  let transferErr: unknown
+  try {
+    const api = createSignalServiceHttpApi("http://signal.test")
+    const signal = new AbortController().signal
+    await api.startTransferSession(signal)
+    await api.applyTransfer(signal)
+  } catch (err) {
+    transferErr = err
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.ok(transferErr instanceof SignalWireError)
+  assert.strictEqual(transferErr.status, 401)
+  assert.strictEqual(transferErr.code, "TRANSFER_REJECTED")
 })
