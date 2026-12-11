@@ -98,7 +98,8 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
         case "MuteChat": return try client.muteChat(eff.chat, eff.flag)
         case "ArchiveChat": return try client.archiveChat(eff.chat, eff.flag)
         case "MarkChatRead": {
-          try client.markRead(eff.chat, 1)
+          const shown = try Ref.get(rows)
+        try client.markRead(eff.chat, shown.find((c) => c.chat === eff.chat)?.lastMessage?.id ?? 1)
           return { outcome: "delivered" as const }
         }
         case "AcceptRequest": return try client.respondRequest(eff.chat, "accept")
