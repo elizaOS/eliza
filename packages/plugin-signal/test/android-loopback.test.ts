@@ -622,32 +622,29 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
-})
 
-it('rejects a refused transfer payload instead of fabricating a primary-device session (spec/signal/account.md, "Create, link, manage and migrate my Signal account safely")', async () => {
-  const originalFetch = globalThis.fetch
-  globalThis.fetch = (input) => {
-    const url = String(input)
-    if (url.endsWith("/v1/transfer/session")) {
-      return Promise.resolve(new Response(JSON.stringify({ transferId: "transfer-1" }), { status: 200, headers: { "Content-Type": "application/json" } }))
+  it('rejects a refused transfer payload instead of fabricating a primary-device session (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', async () => {
+    const originalFetch = globalThis.fetch
+    const reply = (body: unknown, status: number) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))
+    globalThis.fetch = (input) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      if (url.endsWith("/v1/transfer/session")) return reply({ transferId: "transfer-1" }, 200)
+      if (url.endsWith("/confirm")) return reply({}, 200)
+      return reply({ code: "TRANSFER_REJECTED" }, 401)
     }
-    if (url.endsWith("/confirm")) {
-      return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } }))
+    let transferErr: unknown
+    try {
+      const api = createSignalServiceHttpApi("http://signal.test")
+      const signal = new AbortController().signal
+      await api.startTransferSession(signal)
+      await api.applyTransfer(signal)
+    } catch (err) {
+      transferErr = err
+    } finally {
+      globalThis.fetch = originalFetch
     }
-    return Promise.resolve(new Response(JSON.stringify({ code: "TRANSFER_REJECTED" }), { status: 401, headers: { "Content-Type": "application/json" } }))
-  }
-  let transferErr: unknown
-  try {
-    const api = createSignalServiceHttpApi("http://signal.test")
-    const signal = new AbortController().signal
-    await api.startTransferSession(signal)
-    await api.applyTransfer(signal)
-  } catch (err) {
-    transferErr = err
-  } finally {
-    globalThis.fetch = originalFetch
-  }
-  assert.ok(transferErr instanceof SignalWireError)
-  assert.strictEqual(transferErr.status, 401)
-  assert.strictEqual(transferErr.code, "TRANSFER_REJECTED")
+    assert.ok(transferErr instanceof SignalWireError)
+    assert.strictEqual(transferErr.status, 401)
+    assert.strictEqual(transferErr.code, "TRANSFER_REJECTED")
+  })
 })
