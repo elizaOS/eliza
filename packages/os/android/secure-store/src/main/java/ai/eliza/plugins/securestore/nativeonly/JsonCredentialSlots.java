@@ -92,10 +92,108 @@ public final class JsonCredentialSlots {
   return (SecretKey) store.getKey(alias, null);
  }
  static Object parseJson(String value) throws Exception {
+  // org.json's tokener is lenient (unquoted literals and keys, single-quoted
+  // strings, "+1"/".5" numbers), so it alone would store text a consumer's
+  // JSON.parse rejects. The spec keeps "exactly one JSON value": scan strictly
+  // first, then let org.json build the value from the validated text.
+  new StrictJson(value).scan();
   JSONTokener parser = new JSONTokener(value);
   Object parsed = parser.nextValue();
   if (parser.nextClean() != 0) throw new IllegalArgumentException();
   return parsed;
+ }
+ /** Iterative strict JSON scanner (RFC 8259 grammar, no depth limit to hit). */
+ private static final class StrictJson {
+  private final String text;
+  private int at;
+  StrictJson(String text) { this.text = text; }
+  void scan() {
+   // Stack of containers being read: '{' object, '[' array; state per level is
+   // implicit in the separator handling below.
+   java.util.ArrayDeque<Character> open = new java.util.ArrayDeque<>();
+   boolean value = true; // next token must be a value (or a closing bracket of an empty container)
+   while (true) {
+    skipWhitespace();
+    if (at >= text.length()) break;
+    char c = text.charAt(at);
+    if (value) {
+     if (c == '{' || c == '[') {
+      open.push(c); at++;
+      skipWhitespace();
+      if (at < text.length() && text.charAt(at) == (c == '{' ? '}' : ']')) { at++; open.pop(); value = false; }
+      else if (c == '{') { string(); skipWhitespace(); expect(':'); }
+     } else if (c == '"') { string(); value = false; }
+     else if (c == 't') { literal("true"); value = false; }
+     else if (c == 'f') { literal("false"); value = false; }
+     else if (c == 'n') { literal("null"); value = false; }
+     else { number(); value = false; }
+    } else {
+     if (open.isEmpty()) throw new IllegalArgumentException();
+     char container = open.peek();
+     if (c == ',') {
+      at++; value = true;
+      if (container == '{') { skipWhitespace(); string(); skipWhitespace(); expect(':'); }
+     } else if (c == (container == '{' ? '}' : ']')) { at++; open.pop(); }
+     else throw new IllegalArgumentException();
+    }
+   }
+   if (value || !open.isEmpty()) throw new IllegalArgumentException();
+  }
+  private void skipWhitespace() {
+   while (at < text.length()) {
+    char c = text.charAt(at);
+    if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
+    at++;
+   }
+  }
+  private void expect(char wanted) {
+   if (at >= text.length() || text.charAt(at) != wanted) throw new IllegalArgumentException();
+   at++;
+  }
+  private void literal(String word) {
+   if (!text.startsWith(word, at)) throw new IllegalArgumentException();
+   at += word.length();
+  }
+  private void string() {
+   expect('"');
+   while (true) {
+    if (at >= text.length()) throw new IllegalArgumentException();
+    char c = text.charAt(at++);
+    if (c == '"') return;
+    if (c < 0x20) throw new IllegalArgumentException();
+    if (c == '\\') {
+     if (at >= text.length()) throw new IllegalArgumentException();
+     char escape = text.charAt(at++);
+     if (escape == 'u') {
+      for (int i = 0; i < 4; i++) {
+       if (at >= text.length()) throw new IllegalArgumentException();
+       char hex = text.charAt(at++);
+       if (!((hex >= '0' && hex <= '9') || (hex >= 'a' && hex <= 'f') || (hex >= 'A' && hex <= 'F')))
+        throw new IllegalArgumentException();
+      }
+     } else if ("\"\\/bfnrt".indexOf(escape) < 0) throw new IllegalArgumentException();
+    }
+   }
+  }
+  private void number() {
+   if (at < text.length() && text.charAt(at) == '-') at++;
+   if (at >= text.length()) throw new IllegalArgumentException();
+   char first = text.charAt(at);
+   if (first == '0') at++;
+   else if (first >= '1' && first <= '9') { while (at < text.length() && (text.charAt(at) >= '0' && text.charAt(at) <= '9')) at++; }
+   else throw new IllegalArgumentException();
+   if (at < text.length() && text.charAt(at) == '.') {
+    at++;
+    if (at >= text.length() || !(text.charAt(at) >= '0' && text.charAt(at) <= '9')) throw new IllegalArgumentException();
+    while (at < text.length() && (text.charAt(at) >= '0' && text.charAt(at) <= '9')) at++;
+   }
+   if (at < text.length() && (text.charAt(at) == 'e' || text.charAt(at) == 'E')) {
+    at++;
+    if (at < text.length() && (text.charAt(at) == '+' || text.charAt(at) == '-')) at++;
+    if (at >= text.length() || !(text.charAt(at) >= '0' && text.charAt(at) <= '9')) throw new IllegalArgumentException();
+    while (at < text.length() && (text.charAt(at) >= '0' && text.charAt(at) <= '9')) at++;
+   }
+  }
  }
  public void write(String name, String serialized) throws Exception {
     String slot = slotHash(name);

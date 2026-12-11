@@ -62,7 +62,8 @@ public final class JsonCredentialSlotsInstrumentedTest {
  @Test public void hostLimitsCountUtf8BytesAndRejectedWritesPreserveCommittedData()throws Exception{
   try(Fixture f=new Fixture()){
    JsonCredentialSlots store=f.store();store.write("bounded","{}");
-   for(String rejected:new String[]{"", "{} trailing", "\""+new String(new char[400]).replace('\0','界')+"\""}){
+   // org.json alone accepts every non-JSON text below; a consumer's JSON.parse would not.
+   for(String rejected:new String[]{"", "{} trailing", "hello", "'single'", "{a:1}", "+1", ".5", "01", "1.", "[1,]", "{\"a\":}", "\""+new String(new char[400]).replace('\0','界')+"\""}){
     try{store.write("bounded",rejected);fail("Invalid JSON/size accepted");}catch(Exception expected){}
     assertEquals("{}",store.read("bounded"));
    }
