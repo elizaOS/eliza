@@ -70,7 +70,7 @@ public final class CalendarReadWindowTest {
   same(2000,bounded.getJSONArray("events").length(),"A very large provider result stays bounded");require(bounded.getBoolean("truncated"),"and is reported incomplete");
   same(2001,huge.taken,"Reading stops at the first row past the bound");
 
-  for(long[] range:new long[][]{{-1,10},{10,10},{10,9},{0,370L*86400000L+1}}){
+  for(long[] range:new long[][]{{-1,10},{10,10},{10,9},{0,370L*86400000L+1},{9007199254740991L,9007199254740991L+86400000L},{9007199254740991L-1000,9007199254740991L+1000}}){
    Provider refused=new Provider(1,base);
    try{new CalendarReadAccess(refused).window(range[0],range[1],2000);throw new AssertionError("Range "+range[0]+".."+range[1]+" must be refused");}catch(IllegalArgumentException expected){same(0,refused.queries,"A refused range never reaches the provider");}
   }

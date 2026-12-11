@@ -1,4 +1,4 @@
-// spec/os/signIn/credential.md, "Story: Keep me signed in without a second copy of my key"; spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"; spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change"; spec/os/signIn/browserReturn.md, "Story: Complete a browser sign-in only for the client that started it"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it"
+// spec/os/signIn/credential.md, "Story: Keep me signed in without a second copy of my key"; spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"; spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change"; spec/os/signIn/browserReturn.md, "Story: Complete a browser sign-in only for the client that started it"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.AgentCredentials;
@@ -268,6 +268,20 @@ public final class DeviceKeyJourney {
           brokerBearers.add("lease");
           answer(x, 200, "{\"accounts\":[]}");
         }
+        case "GET /api/v1/eliza/google/calendar/calendars" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "[]");
+        }
+        case "GET /api/v1/eliza/google/calendar/events/ev_1" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "{\"event\":{\"externalId\":\"ev_1\"}}");
+        }
         case "GET /api/v1/models" -> {
           if (!live.containsKey(bearer(x))) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
           if (failNextModel) { failNextModel = false; answer(x, 503, "{\"error\":\"service_unavailable\"}"); return; }
@@ -523,7 +537,11 @@ public final class DeviceKeyJourney {
       CloudRequests.Custody leased = custody;
       try (GoogleBrokerHost broker = GoogleBrokerHost.overDevice(origin, () -> leased, cache.toFile(), failure -> { throw failure; })) {
         String accounts = "/api/v1/eliza/google/accounts?side=owner";
-        seen.add(take("brokerReadForOwner", GoogleBrokerJourney.read(broker.open(new AgentCredentials.Account(ACCOUNT.userId(), ACCOUNT.organizationId())), accounts)));
+        var ownerEndpoint = broker.open(new AgentCredentials.Account(ACCOUNT.userId(), ACCOUNT.organizationId()));
+        seen.add(take("brokerReadForOwner", GoogleBrokerJourney.read(ownerEndpoint, accounts)));
+        seen.add(take("brokerCalendarListForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/calendars?grantId=g1")));
+        seen.add(take("brokerCalendarFeedForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC")));
+        seen.add(take("brokerCalendarEventForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/events/ev_1?grantId=g1&calendarId=primary")));
         seen.add(take("brokerReadForAnotherOwner", GoogleBrokerJourney.read(broker.open(new AgentCredentials.Account("user-2", ACCOUNT.organizationId())), accounts)));
       }
       seen.add(take("brokerBearers", String.join(",", cloud.brokerBearers)));

@@ -39,6 +39,7 @@ import {
   isForbiddenCommand,
   parseKeylessSearchResponse,
   readAction,
+  redactShellText,
   shellAction,
   shellHistoryProvider,
   shellVerificationReceipt,
@@ -1455,6 +1456,15 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(compressedSchemaChars < 8_500, true)
         assert.equal(piCoreChars < 4_000, true)
         assert.equal(detectSecrets("ghp_123456789012345678901234567890123456").length, 1)
+        const slackXoxoToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+        const slackXoxeToken = ["xoxe-1-", "abcdefghij", "1234567890"].join("")
+        const slackXoxbToken = ["xoxb-1-", "abcdefghij", "1234567890"].join("")
+        assert.equal(detectSecrets(`token ${slackXoxoToken}`).some((match) => match.name === "slack_token"), true)
+        assert.equal(detectSecrets(`token ${slackXoxeToken}`).some((match) => match.name === "slack_token"), true)
+        assert.equal(detectSecrets(`token ${slackXoxbToken}`).some((match) => match.name === "slack_token"), true)
+        assert.equal(redactShellText(undefined, `token ${slackXoxeToken}`).includes(slackXoxeToken), false)
+        assert.equal(redactShellText(undefined, `token ${slackXoxoToken}`).includes(slackXoxoToken), false)
+        assert.equal(detectSecrets("plain word xoxo").length, 0)
         assert.equal(classifyDestructiveCommand("git reset --hard HEAD").destructive, true)
         assert.equal(isForbiddenCommand("rm -rf /") !== undefined, true)
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
@@ -2213,11 +2223,17 @@ it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbo
   try Effect.ensuring(
     effect {
       const blockedFile = joinFs(workspace, `${blockedDirectory}/entry.txt`)
+      const blockedDotDotFile = joinFs(workspace, `${blockedDirectory}/..entry.txt`)
       const ordinaryFile = joinFs(workspace, "docs/entry.txt")
+      const ordinaryDotDotFile = joinFs(workspace, "..notes.txt")
       try tryPromise(() => writeDiskFile(blockedFile, "private fixture contents\n"))
+      try tryPromise(() => writeDiskFile(blockedDotDotFile, "dotdot private fixture contents\n"))
       try tryPromise(() => writeDiskFile(ordinaryFile, "ordinary fixture contents\n"))
+      try tryPromise(() => writeDiskFile(ordinaryDotDotFile, "dotdot ordinary fixture contents\n"))
       const denied = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedFile }))
+      const deniedDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedDotDotFile }))
       const ordinary = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryFile }))
+      const ordinaryDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryDotDotFile }))
       const pseudoPaths = [
         "/proc/self/environ",
         "/proc/1/mem",
@@ -2232,8 +2248,13 @@ it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbo
         assert.strictEqual(denied.success, false)
         assert.match(denied.text ?? "", /path_blocked: path is blocked by sandbox policy/)
         assert.strictEqual((denied.text ?? "").includes("private fixture contents"), false)
+        assert.strictEqual(deniedDotDot.success, false)
+        assert.match(deniedDotDot.text ?? "", /path_blocked: path is blocked by sandbox policy/)
+        assert.strictEqual((deniedDotDot.text ?? "").includes("dotdot private fixture contents"), false)
         assert.strictEqual(ordinary.success, true)
         assert.match(ordinary.text ?? "", /ordinary fixture contents/)
+        assert.strictEqual(ordinaryDotDot.success, true)
+        assert.match(ordinaryDotDot.text ?? "", /dotdot ordinary fixture contents/)
         assert.deepStrictEqual(pseudoPaths.filter((p) => !isBlockedPseudoPath(p)), [])
         assert.deepStrictEqual([
           ordinaryFile,

@@ -1,0 +1,185 @@
+// spec/agent/tasks/index.md, "A stopped task resumes only with authority, confirmed cleanup, a healthy store and no unknown operation"
+import { assert, it } from "@effect/vitest"
+import { createTaskHost } from "../src/tasks/host.vibe"
+import { createTaskStore } from "../src/tasks/store.vibe"
+import { scratch, SupportFailed } from "./support/kernel.vibe"
+
+module node {
+  import { spawnSync } from "node:child_process"
+  import { randomBytes } from "node:crypto"
+  import { renameSync, writeFileSync } from "node:fs"
+  import { join } from "node:path"
+  import { Redacted } from "effect"
+  import type { TaskActionProposal, TaskObservation, TaskOutcome, TaskOwner } from "@elizaos/core"
+  import type { AuthorizedTaskGoal, TaskActuator, TaskDispatchContext, TaskGoalAuthorizer } from "../src/tasks/host.vibe"
+  import { storageKeySource } from "../src/tasks/store.vibe"
+
+  export const owner: TaskOwner = { agentId: "agent-1", actorId: "owner-1", connector: { source: "device", accountId: "owner-account" } }
+  export const origin = "https://example.com"
+  export const nextOrigin = "https://new.example.com"
+
+  export function newKey(): string {
+    return randomBytes(32).toString("base64")
+  }
+
+  export function keyFor(key: string) {
+    return storageKeySource(Redacted.make(key))
+  }
+
+  export function replaceLock(directory: string): void {
+    const staged = join(directory, "replacement.lock")
+    writeFileSync(staged, JSON.stringify({ pid: spawnSync(process.execPath, ["-e", ""]).pid, owner: "replacement" }), { mode: 0o600 })
+    renameSync(staged, join(directory, "tasks.sqlite.lock"))
+  }
+
+  export function fixture() {
+    let clock = 1_000
+    let rejectScope = false
+    const seenScope: { epoch: number; allowedOrigins: readonly string[] }[] = []
+    const actuator: TaskActuator = {
+      capabilities: ["read"],
+      async observe(): Promise<TaskObservation> {
+        throw new Error("observe is not used here")
+      },
+      async execute(_proposal: TaskActionProposal, _context: TaskDispatchContext): Promise<TaskOutcome> {
+        throw new Error("execute is not used here")
+      },
+      async scopeChanged(context) {
+        seenScope.push({ epoch: context.epoch, allowedOrigins: [...context.allowedOrigins] })
+        if (rejectScope) throw new Error("page policy refused the origin")
+      },
+    }
+    const goals: TaskGoalAuthorizer = {
+      async authorize(goalRef, _caller): Promise<AuthorizedTaskGoal> {
+        return {
+          id: `task-${goalRef}`, goalRef,
+          authorization: { decisionId: `decision-${goalRef}`, policyRevision: "1", decidedAt: "2026-01-01T00:00:00.000Z", state: "active", revokedAt: null },
+          allowedCapabilities: ["read"], allowedOrigins: [origin],
+        }
+      },
+    }
+    return {
+      actuator, goals, seenScope,
+      now: () => clock,
+      rejectScope: (value: boolean) => { rejectScope = value },
+    }
+  }
+}
+import { fixture, keyFor, newKey, nextOrigin, origin, owner, replaceLock } from node
+
+effect function support<A>(step: string, call: () => A) {
+  return try Effect.try({ try: call, catch: (cause) => new SupportFailed({ step, cause }) })
+}
+
+effect function code<A, E>(run: A!E) {
+  const ran = try exit(run)
+  return Exit.isSuccess(ran) ? "accepted" : codeOf(Cause.squash(ran.cause))
+}
+
+function codeOf(value: unknown): string {
+  return typeof value === "object" && value !== null && "code" in value && typeof value.code === "string" ? value.code : "untyped"
+}
+
+effect function hostOver(directory: string, key: string, fx: ReturnType<typeof fixture>) {
+  const store = try createTaskStore({ directory, keys: try support("key", () => keyFor(key)), now: () => fx.now() })
+  return try createTaskHost({ store, now: () => fx.now(), actuator: fx.actuator, authorizer: fx.goals })
+}
+
+effect function started(directory: string, key: string, fx: ReturnType<typeof fixture>) {
+  const host = try hostOver(directory, key, fx)
+  try host.start(owner)
+  const created = try host.create("errand")
+  const taskId = created.task?.id ?? ""
+  return { host, taskId }
+}
+
+it.effect('A rejected scope confirmation saves nothing and the retry works (spec/agent/tasks/index.md, "A stopped task resumes only with authority, confirmed cleanup, a healthy store and no unknown operation")', effect () => {
+  const state = try scratch("extend-origin-scope")
+  const directory = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const fx = try support("fixture", () => fixture())
+  try support("reject scope changes", () => fx.rejectScope(true))
+  const { host, taskId } = try started(directory, key, fx)
+  const check = async (_origin: string) => "check-1"
+  const refused = try code(host.extendOrigin(taskId, 0, nextOrigin, check))
+  const held = try host.state()
+  try host.close()
+
+  const reopened = try hostOver(directory, key, fx)
+  try reopened.start(owner)
+  const stored = try reopened.state()
+  try support("reject the unconfirmed origin", () => {
+    assert.strictEqual(refused, "TASK_SCOPE_UNCONFIRMED")
+    assert.deepStrictEqual(held.task.origins, [origin])
+    assert.deepStrictEqual(stored.task.origins, [origin])
+  })
+
+  try support("accept scope changes", () => fx.rejectScope(false))
+  const retried = try code(reopened.extendOrigin(taskId, stored.task.revision, nextOrigin, check))
+  const extended = try reopened.state()
+  try reopened.close()
+  try support("retry the same origin after the refusal", () => {
+    assert.strictEqual(retried, "accepted")
+    assert.deepStrictEqual(extended.task.origins, [origin, nextOrigin])
+    assert.deepStrictEqual(fx.seenScope, [
+      { epoch: 1, allowedOrigins: [origin, nextOrigin] },
+      { epoch: 2, allowedOrigins: [origin, nextOrigin] },
+    ])
+  })
+
+  const reread = try hostOver(directory, key, fx)
+  try reread.start(owner)
+  const saved = try reread.state()
+  try reread.close()
+  try support("persist the retried origin", () => assert.deepStrictEqual(saved.task.origins, [origin, nextOrigin]))
+}, 120_000)
+
+it.effect('A confirmed scope change saves the origin (spec/agent/tasks/index.md, "A stopped task resumes only with authority, confirmed cleanup, a healthy store and no unknown operation")', effect () => {
+  const state = try scratch("extend-origin-confirmed")
+  const directory = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const fx = try support("fixture", () => fixture())
+  const { host, taskId } = try started(directory, key, fx)
+  const check = async (_origin: string) => "check-1"
+  const extended = try host.extendOrigin(taskId, 0, nextOrigin, check)
+  const held = try host.state()
+  try host.close()
+  try support("confirm the scope change before saving", () => {
+    assert.deepStrictEqual(extended?.allowedOrigins, [origin, nextOrigin])
+    assert.deepStrictEqual(held.task.origins, [origin, nextOrigin])
+    assert.deepStrictEqual(fx.seenScope, [{ epoch: 1, allowedOrigins: [origin, nextOrigin] }])
+  })
+
+  const reopened = try hostOver(directory, key, fx)
+  try reopened.start(owner)
+  const saved = try reopened.state()
+  try reopened.close()
+  try support("persist the confirmed origin", () => assert.deepStrictEqual(saved.task.origins, [origin, nextOrigin]))
+}, 120_000)
+
+it.effect('A confirmed scope change whose save fails restores the old origin in the store and the page policy (spec/agent/tasks/index.md, "A stopped task resumes only with authority, confirmed cleanup, a healthy store and no unknown operation")', effect () => {
+  const state = try scratch("extend-origin-save-fails")
+  const directory = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const fx = try support("fixture", () => fixture())
+  const { host, taskId } = try started(directory, key, fx)
+  const check = async (_origin: string) => "check-1"
+  try support("fence the writer so the save fails", () => replaceLock(directory))
+  const failed = try code(host.extendOrigin(taskId, 0, nextOrigin, check))
+  const held = try host.state()
+  try host.close()
+  try support("fail the save, not the scope, and roll the page policy back", () => {
+    assert.strictEqual(failed, "TASK_STORAGE_UNAVAILABLE")
+    assert.deepStrictEqual(held.task.origins, [origin])
+    assert.deepStrictEqual(fx.seenScope, [
+      { epoch: 1, allowedOrigins: [origin, nextOrigin] },
+      { epoch: 0, allowedOrigins: [origin] },
+    ])
+  })
+
+  const reopened = try hostOver(directory, key, fx)
+  try reopened.start(owner)
+  const saved = try reopened.state()
+  try reopened.close()
+  try support("keep the stored origin unchanged after the failed save", () => assert.deepStrictEqual(saved.task.origins, [origin]))
+}, 120_000)
