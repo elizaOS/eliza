@@ -461,7 +461,8 @@ function buildZoomSharedMeetingArtifact(input: {
         speakerLabels.set(speakerId, participant?.displayName ?? cue.speakerLabel)
       }
       const baseSpanId = `${stream.id}:${cue.id}`
-      const spanId = seenSpanIds.has(baseSpanId) ? `${baseSpanId}#${cueIndex}` : baseSpanId
+      let spanId = baseSpanId
+      for (let suffix = cueIndex; seenSpanIds.has(spanId); suffix += 1) spanId = `${baseSpanId}#${suffix}`
       seenSpanIds.add(spanId)
       transcriptSpans.push({
         id: spanId,

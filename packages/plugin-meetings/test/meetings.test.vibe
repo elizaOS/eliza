@@ -497,13 +497,17 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const vttBody = [
         "WEBVTT",
         "",
-        "1",
+        "1#3",
         "00:00:01.000 --> 00:00:03.500",
         "Alice: Welcome to the sprint review.",
         "",
         "1",
         "00:00:04.000 --> 00:00:07.000",
         "Bob: All formal proofs are green.",
+        "",
+        "1",
+        "00:00:08.000 --> 00:00:10.000",
+        "Alice: The import keeps every cue.",
       ].join("\n")
       const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04])
       const server = try Effect.tryPromise(() =>
@@ -557,8 +561,8 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
             stateDir,
           }),
         )
-        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans.length, 2))
-        try Effect.try(() => assert.notStrictEqual(imported.artifact.transcriptSpans[0]?.id, imported.artifact.transcriptSpans[1]?.id))
+        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans.length, 3))
+        try Effect.try(() => assert.strictEqual(new Set(imported.artifact.transcriptSpans.map((span) => span.id)).size, 3))
         const mediaFiles = try Effect.try(() => listMediaFiles(stateDir))
         try Effect.try(() => assert.strictEqual(mediaFiles.length, 2))
 
@@ -577,7 +581,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         const importedFromSecret = try Effect.tryPromise(() =>
           zoomService.importZoomMeeting({ meetingId: "123456789" }),
         )
-        try Effect.try(() => assert.strictEqual(importedFromSecret.transcript.segments.length, 2))
+        try Effect.try(() => assert.strictEqual(importedFromSecret.transcript.segments.length, 3))
 
         const tooBigErr = try Effect.tryPromise(async () => {
           try {
@@ -597,7 +601,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.ok(tooBigErr instanceof ZoomCloudImportError && tooBigErr.code === "max_bytes"))
 
         const cues = parseWebVtt(vttBody)
-        try Effect.try(() => assert.strictEqual(cues.length, 2))
+        try Effect.try(() => assert.strictEqual(cues.length, 3))
         const botArtifact = try Effect.try(() =>
           buildZoomBotMeetingArtifact({
             artifactId: "zoom-bot:1",
