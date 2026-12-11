@@ -517,6 +517,7 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       try files.write("notes/img.png", "iVBORw0KGgoAAAANSUhEUg==", "base64")
       try fs.writeFileString(path.join(outside, "secret.txt"), "secret")
       try fs.symlink(outside, path.join(state, "workspace", "escape"))
+      try fs.symlink(path.join(state, "workspace", "gone.txt"), path.join(state, "workspace", "dangling"))
       const refusals = try.all [
         Effect.flip(files.read("../secret.txt")),
         Effect.flip(files.read("/etc/passwd")),
