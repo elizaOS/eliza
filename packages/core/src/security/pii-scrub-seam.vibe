@@ -106,8 +106,7 @@ function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolea
   if (normSpan.length > normReplacement.length) return false
   if (!ECHO_ALNUM_RE.test(normSpan)) return false
 
-  const minCodePoints = UNSPACED_SCRIPT_RE.test(normSpan) ? 2 : 2
-  if (!hasMinCodePoints(normSpan, minCodePoints)) return false
+  if (!hasMinCodePoints(normSpan, 2)) return false
   const shortSpacedSpan = !UNSPACED_SCRIPT_RE.test(normSpan) && !hasMinCodePoints(normSpan, 3)
 
   const checkStartBoundary = ECHO_START_WORD_CHAR_RE.test(normSpan)
