@@ -258,7 +258,7 @@ export const TELEPHONY_MAX_SUBSCRIPTIONS = 8;
 const PERMISSIONS: readonly TelephonyPermissionState[] = ["granted", "denied", "prompt", "prompt-with-rationale"];
 const ROLES: readonly TelephonyRole[] = ["dialer", "sms"];
 const DIAL_SHAPE = /^\+?[\d\s().-]{2,40}$/;
-const OPTIONAL_TRUNK_ZERO = /^(\+(?:41|44|49)) ?\(0\) ?(?=\d)/;
+const OPTIONAL_TRUNK_ZERO = /^(\+(?:353|358|380|385|855|880|886|31|32|33|41|43|44|46|49|61|62|63|64|66|81|82|84|90|91|92|94)) ?\(0\) ?(?=\d)/;
 const DIGITS = /^\+?\d{2,20}$/;
 const SEPARATORS = /[\s().-]/g;
 
