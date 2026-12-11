@@ -183,8 +183,11 @@ includes usage only while its entitlement is current, including its valid
 dunning window. The billing snapshot identifies this with `includedPlanUsage`.
 
 ```quint
-pure def includesUsage(usageIncluded: bool, p: Policy, now: Millis): bool =
-  usageIncluded and fundsAllowance(p) and (match p.ends { | NoPlanEnd => true | PlanEndsAt(x) => now < x.endsAtMs })
+pure def includesUsage(usageIncluded: bool, p: Policy, now: Millis): bool = {
+  val ends = p.ends
+  val current = match ends { | NoPlanEnd => true | PlanEndsAt(x) => now < x.endsAtMs }
+  usageIncluded and fundsAllowance(p) and current
+}
 pure def deploymentPolicy(read: PolicyRead, usageIncluded: bool, now: Millis): PolicyAnswer = match read {
   | PolicyUnreadable => PolicyUnavailable
   | PolicyReadable(r) => {
