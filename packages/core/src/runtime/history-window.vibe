@@ -317,7 +317,7 @@ export function compactHistory<S extends HistorySource>(sources: readonly S[], o
   const checkpointIndex = previousCheckpoint === undefined
     ? -1
     : sources.findIndex((source) => source.id === previousCheckpoint.boundaryId)
-  if (previousCheckpoint !== undefined && checkpointIndex > 0 && sources[checkpointIndex].fromUser) {
+  if (previousCheckpoint !== undefined && checkpointIndex >= 0 && sources[checkpointIndex].fromUser) {
     const keptSinceCheckpoint = sources.slice(checkpointIndex)
     const activeTokens = estimateTokens(previousCheckpoint.summary)
       + keptSinceCheckpoint.reduce((sum, source) => sum + sourceTokens(source), 0)
@@ -390,7 +390,7 @@ export function compactHistory<S extends HistorySource>(sources: readonly S[], o
   }
   const deferred = sources.slice(0, boundary)
   const kept = sources.slice(boundary)
-    const orphanedCheckpoint = previousCheckpoint !== undefined && checkpointIndex === -1
+  const orphanedCheckpoint = previousCheckpoint !== undefined && checkpointIndex === -1
     ? previousCheckpoint
     : undefined
   const freshStanding = deferred

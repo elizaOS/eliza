@@ -129,6 +129,19 @@ public final class NoticeTitlesTest {
     check("succeeded".equals(coordinator.postApproval(plain, binding, route("owner", "plain"), expires, now)), "an approval without a title is published");
     check(poster.active.get(plain).equals(CONFIGURED + "\n" + BODY) && digest(CONFIGURED).equals(new JSONObject(store.values.get(APPROVALS)).getJSONObject(plain).getString("digest")), "no title means the configured one");
     check("succeeded".equals(delivery.publishApproval(plain, binding, null, expires, now + minute)), "a null title matches the configured receipt");
+    // A result tap captured before another owner took over: the fence withdraws the notice, and
+    // pending() must settle the ended tap even though it is no longer the current owner's, or
+    // retire() (which never frees a pending route) leaks the slot permanently.
+    Store tapStore = new Store();
+    Poster tapPoster = new Poster();
+    NoticeRoutes tapRoutes = new NoticeRoutes(tapStore, ROUTES);
+    NoticeCoordinator tapCoordinator = new NoticeCoordinator(new NoticeDelivery(DELIVERY, tapStore, tapPoster), tapRoutes);
+    String result = "result-" + "5".repeat(64);
+    check("succeeded".equals(tapCoordinator.postStep(result, binding, route("owner", "tapped"), "Done", BODY, () -> {})), "a result notice is published");
+    tapRoutes.capture(tapRoutes.token(result));
+    check(tapCoordinator.withdrawOtherOwners(NoticeOwner.fromRoute(route("second", "x")), now + minute) == 1, "another owner's fence withdraws the result");
+    check(tapRoutes.pending().length() == 0, "the withdrawn tap is not offered to the new owner");
+    check("consumed".equals(new JSONObject(tapStore.values.get("host-routes:v1")).getJSONObject(result).getString("state")), "the ended other-owner tap is settled, freeing its route");
     System.out.println("NoticeTitlesTest checks: " + checks);
   }
 }

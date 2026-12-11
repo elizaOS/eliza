@@ -835,6 +835,50 @@ it(`Pi-style token-budgeted block compaction stays inactive below threshold, com
   })
 })
 
+it(`A compaction checkpoint whose boundary is the first shown message still carries forward instead of being dropped (${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, () => {
+  const padding = "x".repeat(400)
+  const long = [
+    { id: "u1", fromUser: true, text: `[t=2026-12-08 18:00 UTC | speaker=OwnerDave | role=OWNER | id=owner-1] Always answer in metric units. ${padding}` },
+    { id: "a1", fromUser: false, text: `Understood, metric units always. ${padding}` },
+    { id: "u2", fromUser: true, text: `[t=2026-12-08 18:01 UTC | speaker=GuestBob | role=GUEST | id=guest-1] What is the weather? ${padding}` },
+    { id: "a2", fromUser: false, text: `It is 22C outside. ${padding}` },
+    { id: "u3", fromUser: true, text: `Recent question ${padding}` },
+    { id: "a3", fromUser: false, text: `Recent answer ${padding}` },
+  ]
+  const compacted = compactHistory(long, { compactThresholdTokens: 300, keepRecentTokens: 150 })
+  const shownFromBoundary = long.slice(compacted.boundary)
+  const carried = compactHistory(shownFromBoundary, {
+    compactThresholdTokens: 650,
+    keepRecentTokens: 150,
+    previousCheckpoint: compacted.checkpoint,
+  })
+  const secondWave = [
+    ...shownFromBoundary,
+    { id: "u5", fromUser: true, text: `Remember to keep replies brief. ${padding}` },
+    { id: "a5", fromUser: false, text: `Got it. ${padding}`, extraTokens: 250 },
+    { id: "u6", fromUser: true, text: `Latest question ${padding}` },
+    { id: "a6", fromUser: false, text: `Latest answer ${padding}` },
+  ]
+  const refolded = compactHistory(secondWave, {
+    compactThresholdTokens: 650,
+    keepRecentTokens: 150,
+    previousCheckpoint: compacted.checkpoint,
+  })
+
+  assert.deepStrictEqual({
+    checkpointCarriedBelowThreshold: carried.compacted === true
+      && carried.summary === compacted.summary
+      && carried.checkpoint === compacted.checkpoint,
+    secondCompactionFoldsPriorCount: (refolded.checkpoint?.compactedCount ?? 0)
+      > (compacted.checkpoint?.compactedCount ?? 0),
+    secondCompactionKeepsTurn1Standing: refolded.summary?.includes("Always answer in metric units.") === true,
+  }, {
+    checkpointCarriedBelowThreshold: true,
+    secondCompactionFoldsPriorCount: true,
+    secondCompactionKeepsTurn1Standing: true,
+  })
+})
+
 it(`A compaction checkpoint whose boundary message has slid out of the shown window still folds forward instead of being dropped (${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, () => {
   const padding = "x".repeat(400)
   const long = [
@@ -846,8 +890,6 @@ it(`A compaction checkpoint whose boundary message has slid out of the shown win
     { id: "a3", fromUser: false, text: `Recent answer ${padding}` },
   ]
   const compacted = compactHistory(long, { compactThresholdTokens: 300, keepRecentTokens: 150 })
-  // The caller passes only the shown window, so the previous boundary message
-  // (u3) is gone entirely once newer turns push it out of view.
   const slidOut = [
     { id: "u4", fromUser: true, text: `Another question ${padding}` },
     { id: "a4", fromUser: false, text: `Another answer ${padding}` },
