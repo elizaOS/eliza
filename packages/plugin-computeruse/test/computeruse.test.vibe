@@ -954,4 +954,15 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
     },
   )
+
+  it.effect("exact system directories and roots are denied file paths", () =>
+    Effect.gen(function* () {
+      const denied = ["/", "/etc", "/etc/", "/private/etc", "/usr", "/bin", "/sbin", "/boot", "/dev", "/proc", "/sys", "/System", "/usr/sbin", "/usr/lib", "C:\\", "C:\\Windows", "C:\\ProgramData"].map((path) => validateFilePath(path).allowed)
+      const allowed = ["/Users/test/projects/notes.txt", "/tmp/notes.txt", "/usr/local/bin/tool"].map((path) => validateFilePath(path).allowed)
+      yield* Effect.try(() => {
+        assert.deepStrictEqual(denied, denied.map(() => false))
+        assert.deepStrictEqual(allowed, allowed.map(() => true))
+      })
+    }),
+  )
 })
