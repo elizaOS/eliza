@@ -112,6 +112,12 @@ effect function hangUpAfterFirstBytes(url: string, key: string) {
 describe("WP5 Inference: chat completions", () => {
   it.live('Cover chat, speech and Maps at zero balance for a current subscription and a verified lifetime Pro account (spec/cloud/billing/entitlements.md, "A deployment can include inference, speech and Maps throughout a paid plan")', () => scoped(effect {
     const { cloud, chat } = try chatCloud(false, true)
+    const listed = try cloud.call("/api/v1/subscriptions/plans")
+    const offers = try Schema.decodeUnknownEffect(Schema.Struct({ plans: Schema.Array(Schema.Struct({ key: Schema.String, includedPlanUsage: Schema.Literal(true) })) }))(listed.body)
+    try check(() => assert.deepStrictEqual(offers.plans.map((plan) => plan.key), ["plus_monthly", "pro_monthly"]))
+    const served = try acquireRelease(promise(() => serveInferenceCache()), (fixture) => promise(() => fixture.close()))
+    const cache = inferenceCache({ INFERENCE_CACHE_URL: served.url, INFERENCE_CACHE_TOKEN: served.token }, "included-plan-test", "default")
+    if (cache === undefined) return try Effect.die("invalid test cache")
     const speech = try sync(() => speechFake())
     const maps = try sync(() => googleMapsFake())
     try sync(() => { speech.install(cloud.fakes); cloud.fakes.mount("/maps/", maps.handler) })
@@ -141,6 +147,18 @@ describe("WP5 Inference: chat completions", () => {
         "plus_monthly", 0, true, true, true, undefined, true, ["SponsoredInference", "SponsoredSpeech", "SponsoredMaps"],
         200, 200, 200, [["inference", 0, 0, 0, true], ["maps", 0, 0, 0, true], ["speech", 0, 0, 0, true]]
       ]))
+      if (cached.kind !== "allowed") return try Effect.die("subscriber denied cache admission")
+      const checkedAt = try Clock.currentTimeMillis
+      const pending: Array<void!{ readonly _tag: string }!Store> = []
+      const access: CachedInference = { grant: { ...cached.grant, checkedAt }, cache, background: (work) => { pending.push(work) } }
+      const cachedKey: HoldKey = { service: "MeteredInference", requestId: "included-call", caller: owner.organizationId, part: { tag: "WholeRequest" } }
+      try cloud.inside(primeInferenceReplay(cache, owner.organizationId))
+      const admitted = try cachedDispatch(access, cachedKey, 1000, checkedAt)
+      try finishInference(access, admitted.key, { kind: "known", actual: 600 })
+      for (const work of pending) try cloud.inside(work)
+      try cloud.inside(flushInferenceUsage(cache))
+      const [receipt] = try sql(cloud, "SELECT charged,sponsored_cost FROM usage_records WHERE hold_key=$1", [admitted.key])
+      try check(() => assert.deepStrictEqual([Number(receipt?.charged), Number(receipt?.sponsored_cost)], [0, 600]))
       try sql(cloud, "UPDATE subscriptions SET state=$2,period_end=$3 WHERE key=$1", [owner.organizationId, JSON.stringify({ ...subscription, periodEnd: now }), now])
       const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
       const after = try chat(request, {}, owner.accessToken)
