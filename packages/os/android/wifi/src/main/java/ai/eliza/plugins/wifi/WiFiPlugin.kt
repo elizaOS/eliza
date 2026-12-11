@@ -646,9 +646,11 @@ open class WiFiPlugin : Plugin() {
         }
         val networkId = manager.addNetwork(config)
         if (networkId == -1) return false
-        manager.disconnect()
+        // enableNetwork(id, true) already disconnects the other networks when it
+        // succeeds. Disconnecting first would kick the device off its working
+        // network even when enabling then fails and success:false is reported.
         val enabled = manager.enableNetwork(networkId, true)
-        manager.reconnect()
+        if (enabled) manager.reconnect()
         return enabled
     }
 
