@@ -106,6 +106,9 @@ function isNegativeWord(word: string): boolean {
 
 const NEGATIVE_SYMBOLS = /[\u{1F44E}\u274C\u274E\u{1F6AB}\u2716]/u
 
+const REASSURANCE_IDIOM =
+  /\b(?:no[ \t]+(?:problem|worries|worry)|not[ \t]+a[ \t]+problem|don'?t[ \t]+worry)\b/g
+
 type ConfirmationReply = "affirmative" | "negative" | "unclear"
 
 function classifyConfirmationReply(message: Memory): ConfirmationReply {
@@ -113,7 +116,7 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
     .normalize("NFKC")
     .toLowerCase()
     .replace(/\u2019/g, "'")
-  const words = (text.match(/[\p{L}\p{N}']+/gu) ?? [])
+  const words = (text.replace(REASSURANCE_IDIOM, " ").match(/[\p{L}\p{N}']+/gu) ?? [])
     .map((word) => word.replace(/^'+|'+$/g, ""))
     .filter(Boolean)
   if (NEGATIVE_SYMBOLS.test(text) || words.some(isNegativeWord)) {

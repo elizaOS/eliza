@@ -1,0 +1,25 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"; spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+const reply = (text: string): Memory =>
+  ({ content: { text } }) as unknown as Memory
+
+describe("confirmation replies with reassurance idioms", () => {
+  it("does not read the negative word inside a reassurance idiom as a refusal", () => {
+    assert.strictEqual(isAffirmativeConfirmationReply(reply("yes, no problem")), true)
+    assert.strictEqual(isAffirmativeConfirmationReply(reply("yeah, no worries")), true)
+    assert.strictEqual(isAffirmativeConfirmationReply(reply("yes, don't worry")), true)
+    assert.strictEqual(isAffirmativeConfirmationReply(reply("yes, not a problem")), true)
+  })
+
+  it("keeps a bare reassurance unclear and a real refusal negative", () => {
+    assert.strictEqual(isAffirmativeConfirmationReply(reply("no problem")), false)
+    assert.strictEqual(isAffirmativeConfirmationReply(reply("yes, actually no")), false)
+    assert.strictEqual(
+      isAffirmativeConfirmationReply(reply("yes, no problem, cancel that")),
+      false,
+    )
+  })
+})
