@@ -19,11 +19,21 @@ const firstAfter = 30 * 60_000
 const repeatAfter = 120 * 60_000
 
 const FollowupRecord = Schema.Struct({
-  followupId: Schema.Number, approvalId: Schema.String, title: Schema.String,
+  followupId: Schema.Int, approvalId: Schema.String, title: Schema.String,
   seenResolved: Schema.Boolean, completed: Schema.Boolean, prompt: Schema.Boolean, sent: Schema.Boolean, nextAt: Schema.Number,
 })
 export type FollowupRecord = typeof FollowupRecord.Type
-const decodeIndex = Schema.decodeUnknownOption(Schema.Struct({ nextId: Schema.Number, followups: Schema.Array(FollowupRecord) }))
+const readIndex = Schema.decodeUnknownOption(Schema.Struct({ nextId: Schema.Int, followups: Schema.Array(FollowupRecord) }))
+const decodeIndex = (raw: unknown) => {
+  const read = readIndex(raw)
+  if (Option.isNone(read)) return read
+  const { nextId, followups } = read.value
+  const ids = followups.map((record) => record.followupId)
+  const approvals = followups.map((record) => record.approvalId)
+  const sound = nextId >= 1 && ids.every((id) => id >= 1 && id < nextId)
+    && new Set(ids).size === ids.length && new Set(approvals).size === approvals.length
+  return sound ? read : Option.none()
+}
 const indexKey = "followups"
 
 function approvalOf(view: ApprovalView | undefined): ApprovalState {

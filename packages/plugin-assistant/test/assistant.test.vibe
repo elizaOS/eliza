@@ -1432,6 +1432,13 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
       opened: opened.delivered, reminded: reminded.delivered, unread: [unread.readFailed, unread.delivered],
       first: [first.retired, first.delivered, first.held], resumed: [resumed.delivered, resumed.held], second: second.retired, left: (try followupIndex()).followups.length,
     }, { opened: [], reminded: ["a1", "a2"], unread: [true, []], first: [["a1"], [], ["a2"]], resumed: [["a2"], []], second: ["a2"], left: 0 })
+    const heldRecord = (followupId: number, approvalId: string) => ({ followupId, approvalId, title: approvalId, seenResolved: false, completed: false, prompt: true, sent: false, nextAt: seen.now })
+    const refusedTick = () => Effect.match(followupTick(), { onFailure: (failure) => failure._tag, onSuccess: () => "Ticked" })
+    try writeRecord("followups", { nextId: 3, followups: [heldRecord(1, "a1"), heldRecord(1, "a2")] })
+    const duplicated = try refusedTick()
+    try writeRecord("followups", { nextId: 2, followups: [heldRecord(2, "a1")] })
+    const colliding = try refusedTick()
+    try equal([duplicated, colliding], ["RecordUnreadable", "RecordUnreadable"])
   }
 })
 
