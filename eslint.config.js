@@ -505,6 +505,8 @@ if (import.meta.main) {
       "packages/plugin-reminders",
       "packages/plugin-reminders-client",
       "packages/plugin-scheduling",
+      "packages/plugin-signal",
+      "packages/plugin-signal-client",
       "packages/plugin-slack",
       "packages/plugin-slack-client",
       "packages/plugin-sql",

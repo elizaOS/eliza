@@ -1,9 +1,29 @@
 // spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"; spec/calendar/managedFeed.md, "Story: Show one checked copy of a mapped event after a provider read"; spec/calendar/managedFeed.md, "Story: Keep each cached copy under its own source and its provider's edit time"; spec/calendar/aggregateMerge.md, "Story: See one occurrence with its precise source evidence"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
 import { assert, it } from "@effect/vitest"
 import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent-host"
+import { readSecretSetting } from "@elizaos/core"
 import { type CalendarEvent, type CalendarSummary, cloudCalendar, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
-import { calendarHost, runCalendarAction, type CalendarApprovalRow } from "../src/index.vibe"
+import { calendarBrokerLink, calendarHost, calendarLinkOf, runCalendarAction, type CalendarApprovalRow } from "../src/index.vibe"
+import { Schemas as ManagedFeedSchemas } from "../gen/calendar__managedFeed.effect.vibe"
 import { memoryCache } from "./support/memory-cache.ts"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export interface BrokerSent { readonly method: string; readonly url: string; readonly authorization: string | undefined }
+
+  export function brokerHttp(answer: (target: string) => Effect.Effect<{ readonly status: number; readonly body: string }>) {
+    const sent: BrokerSent[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push({ method: request.method, url: url.href, authorization: request.headers.authorization })
+      return Effect.map(answer(url.pathname.replace("/__owner-gmail", "") + url.search),
+        (reply) => HttpClientResponse.fromWeb(request, new Response(reply.body, { status: reply.status, headers: { "content-type": "application/json" } })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { brokerHttp } from node
 
 const api = "/api/v1/eliza/google"
 const grant = "0f6c2a5e-8b1d-4c3a-9e7f-2a4b6c8d0e1f"
@@ -489,5 +509,122 @@ it.effect(`Preserve per-grant account identity across two connected Google accou
     if (row === undefined) return
     const executed = try host.executeApproval({ id: row.id, action: row.action, payload: row.payload })
     assert.deepEqual([executed.result, at(writes[0]?.body, "grantId"), at(writes[0]?.body, "expectedAccountId")], ["ChangeSucceeded", otherGrant, "subject-work"])
+  })
+})
+
+it.effect(`Read managed calendars through the device's loopback broker when named, never falling back to the cloud link, while keeping writes off the broker (spec/calendar/managedFeed.md, "The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link"; spec/calendar/managedFeed.md, "The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read")`, effect () => {
+  const bearer = "c".repeat(64)
+  const held = (text: string) => readSecretSetting(ManagedFeedSchemas.SecretCalendarBrokerBearer, text)
+  const heldBearer = held(bearer) ?? assert.fail("the calendar broker bearer reads as a secret")
+  const endpoint = "http://127.0.0.1:40123/__owner-gmail"
+  const brokerState: { refusal: { readonly status: number; readonly body: string } | undefined } = { refusal: undefined }
+  const fake = try orDie(Effect.try(() => brokerHttp((target) => sync(() => {
+    if (brokerState.refusal !== undefined) return brokerState.refusal
+    if (target === `${api}/accounts`) return { status: 200, body: JSON.stringify(accounts([grant])) }
+    if (target.startsWith(`${api}/calendar/calendars?`)) return { status: 200, body: JSON.stringify([calendarRow("primary", { primary: true })]) }
+    if (target.startsWith(`${api}/calendar/feed?`)) {
+      return {
+        status: 200,
+        body: JSON.stringify(feedBody("primary", [card("primary", "ev_1", { updatedAt: "2026-11-22T10:00:00.000Z" }, { title: "Lunch", startAt: "2026-11-23T20:00:00.000Z", endAt: "2026-11-23T21:00:00.000Z" })])),
+      }
+    }
+    if (target.startsWith(`${api}/calendar/events/ev_1?`)) {
+      return { status: 200, body: JSON.stringify({ event: card("primary", "ev_1", {}, { title: "Lunch" }) }) }
+    }
+    return { status: 404, body: JSON.stringify({ error: "not_found", retryable: false }) }
+  }))))
+  const cloud = cloudFake((call) => sync(() => call.method === "GET" ? answered([]) : editsOff))
+
+  effect function readerOf(endpointNamed: string, bearerNamed: string, cloudLink: typeof cloud.link | undefined) {
+    const selected = calendarLinkOf(endpointNamed, held(bearerNamed), fake.layer, cloudLink)
+    if (selected === undefined) return "not offered"
+    const before = [fake.sent.length, cloud.calls.length]
+    try tryPromise(() => selected.request({ method: "GET", path: `${api}/accounts` }))
+    return fake.sent.length > (before[0] ?? 0) ? "broker" : cloud.calls.length > (before[1] ?? 0) ? "cloud link" : "not offered"
+  }
+
+  assert.strictEqual(try readerOf("", bearer, cloud.link), "cloud link")
+  assert.strictEqual(try readerOf("", bearer, undefined), "not offered")
+  assert.strictEqual(try readerOf(endpoint, bearer, cloud.link), "broker")
+  for (const [named, presented] of [
+    ["http://localhost:40123/__owner-gmail", bearer],
+    ["https://127.0.0.1:40123/__owner-gmail", bearer],
+    ["http://127.0.0.1:40123/other", bearer],
+    ["http://127.0.0.1/__owner-gmail", bearer],
+    [`${endpoint}?x=1`, bearer],
+    [`${endpoint}/`, bearer],
+    ["http://user@127.0.0.1:40123/__owner-gmail", bearer],
+    [endpoint, "short"],
+    [endpoint, ""],
+    [endpoint, `${"c".repeat(63)}!`],
+  ] as const) {
+    assert.strictEqual(try readerOf(named, presented, cloud.link), "not offered")
+  }
+  assert.deepEqual(cloud.calls.map((call) => call.path), [`${api}/accounts`])
+
+  fake.sent.splice(0)
+  cloud.calls.splice(0)
+  const brokeredLink = calendarBrokerLink(endpoint, heldBearer, fake.layer, cloud.link)
+  const managed = cloudCalendar(brokeredLink)
+  try scoped(effect {
+    const host = try calendarHost({
+      cache: memoryCache(),
+      agentId: "agent",
+      managed,
+      approvals: () => ({ request: async (row) => ({ id: row.id, state: "pending" }) }),
+    })
+    const ask = { by: "owner-entity", conversation: "room:owner", id: "broker-1", text: "", clientZone: "America/Los_Angeles", ownerZone: "America/Los_Angeles" }
+    const avail = try runCalendarAction(host, ask, {
+      subaction: "check_availability",
+      timeMin: "2026-11-24T01:00:00.000Z",
+      timeMax: "2026-11-24T05:00:00.000Z",
+    })
+    assert.deepEqual([avail.success, at(avail.data, "isFree")], [true, true])
+    assert.deepEqual(cloud.calls, [])
+    assert.isTrue(fake.sent.every((sent) => sent.method === "GET" && sent.authorization === `Bearer ${bearer}` && !sent.url.includes(bearer)))
+    assert.deepEqual(
+      fake.sent.map((sent) => new URL(sent.url).pathname),
+      ["/__owner-gmail/api/v1/eliza/google/accounts", "/__owner-gmail/api/v1/eliza/google/calendar/calendars", "/__owner-gmail/api/v1/eliza/google/calendar/feed"],
+    )
+
+    const primarySource = { ...sourceOf(grant, "primary"), primary: true }
+    const oneEvent = try managed.event(primarySource, "ev_1", "agent")
+    assert.strictEqual(oneEvent?.title, "Lunch")
+    const missingEvent = try managed.event(primarySource, "missing_1", "agent")
+    assert.strictEqual(missingEvent, undefined)
+
+    brokerState.refusal = { status: 404, body: JSON.stringify({ reason: "not-brokered" }) }
+    const notBrokered = try map(Effect.flip(managed.event(primarySource, "ev_1", "agent")), (failure) => [failure.stage, failure.httpStatus])
+    assert.deepEqual(notBrokered, ["http", 400])
+
+    brokerState.refusal = { status: 403, body: JSON.stringify({ reason: "mail-lease-upgrade-required" }) }
+    const leaseMissing = try map(Effect.flip(managed.sources()), (failure) => [failure.stage, failure.httpStatus])
+    assert.deepEqual(leaseMissing, ["http", 403])
+
+    brokerState.refusal = { status: 503, body: JSON.stringify({ reason: "cloud-unreachable" }) }
+    const unreachable = try map(Effect.flip(managed.sources()), (failure) => [failure.stage, failure.httpStatus])
+    assert.deepEqual(unreachable, ["http", null])
+
+    brokerState.refusal = { status: 200, body: "not json" }
+    const badJson = try map(Effect.flip(managed.sources()), (failure) => [failure.stage, failure.httpStatus])
+    assert.deepEqual(badJson, ["http", null])
+
+    brokerState.refusal = { status: 200, body: JSON.stringify({ pad: "x".repeat(8_388_608) }) }
+    const oversize = try map(Effect.flip(managed.sources()), (failure) => [failure.stage, failure.httpStatus])
+    assert.deepEqual(oversize, ["http", 502])
+
+    brokerState.refusal = undefined
+    const sentBeforeWrite = fake.sent.length
+    const writeReply = try tryPromise(() => brokeredLink.request({ method: "POST", path: `${api}/calendar/events`, body: { title: "Blocked" } }))
+    assert.deepEqual(writeReply, editsOff)
+    assert.strictEqual(fake.sent.length, sentBeforeWrite)
+    assert.strictEqual(cloud.calls.length, 1)
+
+    const readOnlyBroker = calendarBrokerLink(endpoint, heldBearer, fake.layer)
+    const readOnlyWrite = try tryPromise(() => readOnlyBroker.request({ method: "POST", path: `${api}/calendar/events`, body: { title: "Blocked" } }))
+    assert.deepEqual(readOnlyWrite, editsOff)
+    const escapedPath = try tryPromise(() => readOnlyBroker.request({ method: "GET", path: "/api/v1/models" }))
+    assert.deepEqual(escapedPath, { kind: "refused", status: 400, body: { reason: "not-brokered" } })
+    assert.strictEqual(fake.sent.length, sentBeforeWrite)
   })
 })
