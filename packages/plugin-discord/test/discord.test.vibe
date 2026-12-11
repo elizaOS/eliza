@@ -68,6 +68,7 @@ import {
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
   resolveDiscordCommandAuthorized,
+  resolveDiscordGuildEntry,
   resolveDiscordManageServerDestination,
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
@@ -399,6 +400,11 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
       assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
+      for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
+        assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
+        assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: "other", parentId: protoName }))
+        assert.isNull(resolveDiscordGuildEntry({ "111": { requireMention: true } }, { id: "222", name: protoName }))
+      }
       assert.isFalse(autoThreadMention)
       assert.isFalse(cmdBlocked)
       assert.isTrue(dmAllowed.allowed)
