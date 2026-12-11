@@ -1222,6 +1222,12 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")
   assert.isNull(buildDeepLink({ source: "imessage", room: { handle: "bad handle)\r\n" } }))
   assert.isNull(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;+;chat999" } }))
+  assert.equal(buildDeepLink({ source: "telegram", room: { username: "@ana_channel" } }), "https://t.me/ana_channel")
+  assert.equal(buildDeepLink({ source: "telegram", room: { username: "ana channel", chatId: "-100123" } }), "https://t.me/c/123")
+  assert.isNull(buildDeepLink({ source: "telegram", room: { chatId: "-100" } }))
+  assert.isNull(buildDeepLink({ source: "telegram", room: { chatId: "-100123abc" } }))
+  assert.equal(buildDeepLink({ source: "telegram", room: { username: " " }, world: { username: "release_updates" }, messageId: "42" }), "https://t.me/release_updates/42")
+  assert.equal(buildDeepLink({ source: "telegram", room: { chatId: "-100bad", channelId: "-100123456" }, messageId: "42" }), "https://t.me/c/123456/42")
 
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))
