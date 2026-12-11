@@ -1,0 +1,747 @@
+// spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"; spec/signal/agent.md, "The Signal actions provide full read and owner-reviewed mutating control in the `signal` and general contexts"; spec/signal/agent.md, "Signal account and thread context providers are owner-only, and inbound triage evaluates decrypted remote envelopes as untrusted"
+import { turnNotes } from "@elizaos/agent-host"
+import {
+  defineAction,
+  defineEvaluator,
+  defineProvider,
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  type Action,
+  type ActionResult,
+  type ContextDefinition,
+  type FiledOn,
+  type Handled,
+  type Provider,
+  type ProviderResult,
+  type Refused,
+  type RegisteredEvaluator,
+} from "@elizaos/core"
+import type {
+  OpKind,
+  SignalAccountEvent,
+  SignalChat,
+  SignalDecision,
+  SignalDisappearingTimer,
+  SignalFilter,
+  SignalMessage,
+  SignalPolicy,
+  SignalProposal,
+  SignalProposals,
+  Told,
+} from "@elizaos/plugin-signal-client"
+import {
+  initial as unasked,
+  machineOver as agentOver,
+  maxReadLimit,
+  noticedProposal,
+  signalAccountProvider as signalAccountInstance,
+  signalDeleteMessage,
+  signalEditMessage,
+  signalGetSafetyNumber,
+  signalInboundTriage as signalInboundTriageInstance,
+  signalListChats,
+  signalListDevices,
+  signalManageChat,
+  signalManageDevices,
+  signalManageGroup,
+  signalReactMessage,
+  signalReadMessages,
+  signalReplyMessage,
+  signalSearchMessages,
+  signalSendMessage,
+  signalStatus,
+  signalSummarizeThread,
+  signalThreadContextProvider as signalThreadContextInstance,
+  signalVerifySafetyNumber,
+  type Acted,
+  type AgentSignal,
+  type Event as AgentEvent,
+  type ReadTool,
+} from "../../gen/signal__agent.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
+import * as From from "../senders.auth.vibe"
+import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
+
+export const signalAccountProviderName = signalAccountInstance.instance.name
+export const signalThreadContextProviderName = signalThreadContextInstance.instance.name
+export const signalInboundTriageEvaluatorName = signalInboundTriageInstance.instance.name
+
+export const signalContext: ContextDefinition = {
+  id: "signal",
+  label: "Signal",
+  description: "The owner's own Signal account: encrypted chats, groups, devices, safety numbers and owner-reviewed agentic control.",
+  descriptionCompressed: "The owner's Signal.",
+  sensitivity: "personal",
+  cacheScope: "agent",
+}
+
+export error SignalProposalRefused { status: number; code: string; message: string }
+
+export interface SignalProposed {
+  readonly proposal: SignalProposal
+  readonly proposed: Proven<Acted, "signal__agent", Extract<AgentEvent, { readonly type: "propose" }>>
+}
+
+export interface SignalProposalNotices {
+  show(proposal: SignalProposal): Promise<void>
+  withdraw(): Promise<void>
+}
+
+export interface SignalAgent {
+  state(): AgentSignal!!
+  policy(): SignalPolicy!!
+  stagePolicyChange(next: SignalPolicy): SignalPolicy!SignalProposalRefused
+  confirmPolicyChange(): SignalPolicy!SignalProposalRefused
+  dismissPolicyChange(): SignalPolicy!SignalProposalRefused
+  updatePolicy(next: SignalPolicy): SignalPolicy!SignalProposalRefused
+  pending(): SignalProposals!!
+  propose(input: { readonly opKind: OpKind; readonly chat: string; readonly targetMsg: number; readonly text: string }): SignalProposed!(SignalProposalRefused | SignalAccountRefused)
+  autoSend(input: { readonly opKind: OpKind; readonly sourceChat: string; readonly targetChat: string; readonly targetMsg: number; readonly text: string }): SignalDecision!SignalProposalRefused
+  approve(id: number, revision: number): SignalDecision!SignalProposalRefused
+  readBack(resolveReceipt?: () => (number | undefined)!!): SignalDecision!SignalProposalRefused
+  decline(id: number): SignalDecision!SignalProposalRefused
+  read(tool: ReadTool, chat: string, limit: number, query: string): boolean!!
+  withdrawStaleNotice(): void!!
+}
+
+type SendReceipt = { readonly proposal: number; readonly message: number }
+
+effect function dispatchOp(account: SignalAccount, eff: Extract<Acted["out"][number], { tag: "ExecuteOp" }>, observe: (id: number) => void): ("delivered" | "not-delivered" | "unknown")!! {
+  const key = `signal-proposal:${eff.id}`
+  switch (eff.opKind) {
+    case "SendText":
+      return map(account.send(eff.chat, eff.text, key, [], observe), (r) => r.outcome) catch () => "unknown"
+    case "ReplyText":
+      return map(account.reply(eff.chat, Math.max(1, eff.targetMsg), eff.text, key, observe), (r) => r.outcome) catch () => "unknown"
+    case "React":
+      return map(account.react(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch () => "unknown"
+    case "EditMsg":
+      return map(account.edit(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch () => "unknown"
+    case "DeleteMsg":
+      return map(account.remove(eff.chat, Math.max(1, eff.targetMsg), eff.text === "everyone"), (r) => r.outcome) catch () => "unknown"
+    case "SetTimer": {
+      const secs = Number(eff.text)
+      const timer: SignalDisappearingTimer = secs === 30 || secs === 300 || secs === 3600 || secs === 86400 || secs === 604800 || secs === 2419200 ? secs : 0
+      return map(account.setDisappearing(eff.chat, timer), (r) => r.outcome) catch () => "unknown"
+    }
+    case "VerifySafety":
+      return map(account.verifySafetyNumber(eff.chat), () => "delivered" as const) catch (err) => err.code === "UNREACHABLE" ? "unknown" : "not-delivered"
+    case "LinkCompanion":
+      return map(account.linkCompanion(eff.text, true), () => "delivered" as const) catch (err) => err.code === "UNREACHABLE" ? "unknown" : "not-delivered"
+    case "UnlinkDevice":
+      return map(account.unlinkDevice(eff.targetMsg, true), () => "delivered" as const) catch (err) => err.code === "UNREACHABLE" ? "unknown" : "not-delivered"
+    case "ManageChat": {
+      const [op] = eff.text.split(":")
+      if (op === "pin") return map(account.pinChat(eff.chat, true), (r) => r.outcome) catch () => "unknown"
+      if (op === "unpin") return map(account.pinChat(eff.chat, false), (r) => r.outcome) catch () => "unknown"
+      if (op === "mute") return map(account.muteChat(eff.chat, true), (r) => r.outcome) catch () => "unknown"
+      if (op === "unmute") return map(account.muteChat(eff.chat, false), (r) => r.outcome) catch () => "unknown"
+      if (op === "archive") return map(account.archiveChat(eff.chat, true), (r) => r.outcome) catch () => "unknown"
+      if (op === "unarchive") return map(account.archiveChat(eff.chat, false), (r) => r.outcome) catch () => "unknown"
+      if (op === "accept") return map(account.respondRequest(eff.chat, "accept"), (r) => r.outcome) catch () => "unknown"
+      if (op === "delete") return map(account.respondRequest(eff.chat, "delete"), (r) => r.outcome) catch () => "unknown"
+      if (op === "block") return map(account.respondRequest(eff.chat, "block"), (r) => r.outcome) catch () => "unknown"
+      return "not-delivered"
+    }
+    case "ManageGroup": {
+      const [op, target = ""] = eff.text.split(":")
+      if (op === "leave") return map(account.leaveGroup(eff.chat), (r) => r.outcome) catch () => "unknown"
+      if (op === "rename") return map(account.updateGroup(eff.chat, { title: target }), () => "delivered" as const) catch () => "not-delivered"
+      if (op === "add") return map(account.addGroupMembers(eff.chat, target.split(",").filter(Boolean)), () => "delivered" as const) catch () => "not-delivered"
+      if (op === "remove") return map(account.removeGroupMember(eff.chat, target), () => "delivered" as const) catch () => "not-delivered"
+      if (op === "promote") return map(account.updateGroup(eff.chat, { promoteAdmin: target }), () => "delivered" as const) catch () => "not-delivered"
+      if (op === "demote") return map(account.updateGroup(eff.chat, { demoteAdmin: target }), () => "delivered" as const) catch () => "not-delivered"
+      if (op === "create") return map(account.createGroup(target || "New Group", [], 0, false), () => "delivered" as const) catch () => "not-delivered"
+      return "not-delivered"
+    }
+    case "ChangePolicy":
+      return "delivered"
+  }
+}
+
+export effect function openSignalAgent(account: SignalAccount, publish: (event: SignalAccountEvent) => void, notices: SignalProposalNotices): SignalAgent!! {
+  const kept = try Ref.make(unasked)
+  const machine = try agentOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const meta = try Ref.make<ReadonlyMap<number, { readonly title: string; readonly createdAt: number }>>(new Map())
+  const nextId = try Ref.make(Math.max(1, try Clock.currentTimeMillis))
+  const noticed = try Ref.make(0)
+  const lastReceipt = try Ref.make<SendReceipt | undefined>(undefined)
+
+  effect function currentProposal(): (SignalProposal | undefined)!! {
+    const state = try machine.get()
+    if (!state.review.showing || state.pending.id <= 0) return undefined
+    const info = (try Ref.get(meta)).get(state.pending.id)
+    return {
+      id: state.pending.id,
+      opKind: state.pending.opKind,
+      chat: state.pending.chat,
+      title: info?.title ?? state.pending.chat,
+      targetMsg: state.pending.targetMsg,
+      text: state.pending.text,
+      revision: state.pending.revision,
+      createdAt: info?.createdAt ?? 0,
+    }
+  }
+
+  effect function shade(): void!! {
+    const id = noticedProposal(try machine.get())
+    if ((try Ref.getAndSet(noticed, id)) === id) return
+    const shown = try currentProposal()
+    if (shown === undefined) tryPromise(() => notices.withdraw()) catch () => undefined
+    else tryPromise(() => notices.show(shown)) catch () => undefined
+  }
+
+  try account.onSession(effect (signedIn) => {
+    machine.send({ type: "sessionChanged", signedIn }, From.agent) catch () => undefined
+    try shade()
+  })
+
+  effect function carry(acted: Proven<Acted, "signal__agent", AgentEvent>, resolveReceipt?: () => (number | undefined)!!): Told!! {
+    let last: Told = "Untold"
+    for (const eff of acted.out) {
+      switch (eff.tag) {
+        case "ExecuteOp": {
+          const observed: { message?: number } = {}
+          try Ref.set(lastReceipt, undefined)
+          const outcome = try dispatchOp(account, eff, (msgId) => { observed.message = msgId })
+          if (outcome === "delivered") fileReceipt("signal__agent", eff.tag, acted)
+          if (observed.message !== undefined) try Ref.set(lastReceipt, { proposal: eff.id, message: observed.message })
+          const answer = machine.send({ type: "answered", id: eff.id, ok: outcome === "delivered", known: outcome !== "unknown" }, From.network) catch () => undefined
+          if (answer !== undefined) last = try carry(answer)
+          break
+        }
+        case "ReadBack": {
+          const checked = resolveReceipt !== undefined ? try resolveReceipt() : undefined
+          const recorded = resolveReceipt !== undefined
+            ? (checked === undefined ? undefined : { proposal: eff.id, message: checked })
+            : try Ref.get(lastReceipt)
+          const evidence = recorded?.proposal === eff.id
+            ? { tag: "ExactSendReceipt" as const, message: recorded.message }
+            : { tag: "NoExactSendReceipt" as const }
+          fileReceipt("signal__agent", eff.tag, acted)
+          const answer = machine.send({ type: "readBackAnswered", ticket: eff.ticket, evidence }, From.network) catch () => undefined
+          if (answer !== undefined) last = try carry(answer)
+          break
+        }
+        case "Report":
+          last = eff.told
+          Effect.try(() => publish({ kind: "proposal", decided: { id: eff.id, told: eff.told } })) catch () => undefined
+          fileReceipt("signal__agent", eff.tag, acted)
+          break
+        case "ShowProposal":
+        case "RunRead":
+          break
+      }
+    }
+    return last
+  }
+
+  effect function decide(event: { readonly type: "approve"; readonly id: number; readonly revision: number } | { readonly type: "decline"; readonly id: number }): SignalDecision!SignalProposalRefused {
+    const acted = machine.send(event, From.owner) catch effect () => {
+      throw new SignalProposalRefused({ status: 409, code: "SIGNAL_PROPOSAL_STALE", message: "That Signal proposal is no longer waiting for approval." })
+    }
+    try shade()
+    return { id: event.id, told: try carry(acted) }
+  }
+
+  return {
+    state: () => machine.get(),
+    effect policy() {
+      const p = (try machine.get()).policy
+      return { mode: p.mode, autoChats: [...p.autoChats], allowAutoReact: p.allowAutoReact, undoWindowMs: p.undoWindowMs }
+    },
+    effect stagePolicyChange(next) {
+      const staged = machine.send({
+        type: "stagePolicyChange",
+        nextPolicy: {
+          mode: next.mode,
+          autoChats: [...next.autoChats],
+          allowAutoReact: next.allowAutoReact,
+          undoWindowMs: next.undoWindowMs,
+        },
+      }, From.owner) catch effect () => {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "Signal policy cannot be staged right now." })
+      }
+      return {
+        mode: staged.state.pendingPolicy.mode,
+        autoChats: [...staged.state.pendingPolicy.autoChats],
+        allowAutoReact: staged.state.pendingPolicy.allowAutoReact,
+        undoWindowMs: staged.state.pendingPolicy.undoWindowMs,
+      }
+    },
+    effect confirmPolicyChange() {
+      const applied = machine.send({ type: "confirmPolicyChange" }, From.owner) catch effect () => {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "Signal policy confirmation failed." })
+      }
+      const updated: SignalPolicy = {
+        mode: applied.state.policy.mode,
+        autoChats: [...applied.state.policy.autoChats],
+        allowAutoReact: applied.state.policy.allowAutoReact,
+        undoWindowMs: applied.state.policy.undoWindowMs,
+      }
+      Effect.try(() => publish({ kind: "policy", policy: updated })) catch () => undefined
+      return updated
+    },
+    effect dismissPolicyChange() {
+      const dismissed = machine.send({ type: "dismissPolicyChange" }, From.owner) catch effect () => {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "No Signal policy change is waiting for review." })
+      }
+      return {
+        mode: dismissed.state.policy.mode,
+        autoChats: [...dismissed.state.policy.autoChats],
+        allowAutoReact: dismissed.state.policy.allowAutoReact,
+        undoWindowMs: dismissed.state.policy.undoWindowMs,
+      }
+    },
+    effect updatePolicy(next) {
+      machine.send({
+        type: "stagePolicyChange",
+        nextPolicy: {
+          mode: next.mode,
+          autoChats: [...next.autoChats],
+          allowAutoReact: next.allowAutoReact,
+          undoWindowMs: next.undoWindowMs,
+        },
+      }, From.owner) catch effect () => {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "Signal policy cannot be updated right now." })
+      }
+      const applied = machine.send({ type: "confirmPolicyChange" }, From.owner) catch effect () => {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "Signal policy confirmation failed." })
+      }
+      const updated: SignalPolicy = {
+        mode: applied.state.policy.mode,
+        autoChats: [...applied.state.policy.autoChats],
+        allowAutoReact: applied.state.policy.allowAutoReact,
+        undoWindowMs: applied.state.policy.undoWindowMs,
+      }
+      Effect.try(() => publish({ kind: "policy", policy: updated })) catch () => undefined
+      return updated
+    },
+    effect pending() {
+      const shown = try currentProposal()
+      return shown === undefined ? {} : { pending: shown }
+    },
+    effect propose(input) {
+      const target = input.chat === "" ? undefined : try account.chat(input.chat)
+      const id = try Ref.updateAndGet(nextId, (n) => n + 1)
+      const postable = target === undefined ? true : target.kind !== "GroupV2" || target.isMember
+      const safetyChanged = target?.safetyState === "Changed"
+      const requestAccepted = target === undefined ? true : target.requestState === "Accepted"
+      const acted = machine.send({
+        type: "propose",
+        id,
+        req: {
+          opKind: input.opKind,
+          chat: input.chat,
+          targetMsg: input.targetMsg,
+          text: input.text.trim(),
+          postable,
+          safetyChanged,
+          requestAccepted,
+        },
+      }, From.agent) catch effect () => {
+        throw new SignalProposalRefused({
+          status: 409,
+          code: safetyChanged ? "SAFETY_NUMBER_CHANGED" : !requestAccepted ? "REQUEST_NOT_ACCEPTED" : "SIGNAL_PROPOSAL_REFUSED",
+          message: safetyChanged ? "Safety number changed; verify it before sending." : !requestAccepted ? "Accept the message request before sending." : "A Signal action cannot be proposed right now.",
+        })
+      }
+      const now = try Clock.currentTimeMillis
+      try Ref.update(meta, (map) => new Map([...map, [id, { title: target?.title ?? (input.chat || "Signal"), createdAt: now }]]))
+      const shown = try currentProposal()
+      if (shown === undefined || acted.state.pending.id !== id) {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_PROPOSAL_REFUSED", message: "A Signal action cannot be proposed right now." })
+      }
+      Effect.try(() => publish({ kind: "proposal", pending: shown })) catch () => undefined
+      try shade()
+      return { proposal: shown, proposed: acted }
+    },
+    effect autoSend(input) {
+      const target = account.chat(input.targetChat) catch () => undefined
+      const id = try Ref.updateAndGet(nextId, (n) => n + 1)
+      const now = try Clock.currentTimeMillis
+      const acted = machine.send({
+        type: "autoSend",
+        id,
+        auto: {
+          opKind: input.opKind,
+          sourceChat: input.sourceChat,
+          targetChat: input.targetChat,
+          targetMsg: input.targetMsg,
+          text: input.text.trim(),
+          safetyChanged: target?.safetyState === "Changed",
+          requestAccepted: target === undefined ? false : target.requestState === "Accepted",
+        },
+        now,
+      }, From.agent) catch effect () => {
+        throw new SignalProposalRefused({ status: 403, code: "SIGNAL_AUTOSEND_BLOCKED", message: "Autonomous Signal send is not permitted by policy." })
+      }
+      return { id, told: try carry(acted) }
+    },
+    approve: (id, revision) => decide({ type: "approve", id, revision }),
+    effect readBack(resolveReceipt) {
+      const back = machine.send({ type: "readBackSend" }, From.agent) catch effect () => {
+        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_READBACK_REFUSED", message: "That Signal send cannot be read back now." })
+      }
+      return { id: back.state.carrying.id, told: try carry(back, resolveReceipt) }
+    },
+    decline: (id) => decide({ type: "decline", id }),
+    effect read(tool, chat, limit, query) {
+      return map(machine.send({ type: "runRead", tool, chat, limit, query }, From.agent), () => true) catch () => false
+    },
+    effect withdrawStaleNotice() {
+      if ((try Ref.get(noticed)) === 0) tryPromise(() => notices.withdraw()) catch () => undefined
+    },
+  }
+}
+
+const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })
+const refused = (text: string, code: string): Refused => ({ refused: text, ...toldOwner(text), data: { refusal: code } })
+
+function unavailableText(code: string): string {
+  if (code === "SIGNAL_SIGNED_OUT") return "Signal is not signed in on this phone. Open Signal to create, link, or restore an account first."
+  if (code === "SIGNAL_NOT_CONFIGURED") return "Signal transport is not configured on this agent."
+  if (code === "SAFETY_NUMBER_CHANGED") return "The Signal safety number for this contact changed. Verify the 60-digit safety number before sending."
+  return "Signal refused that request."
+}
+
+const unavailable = (code: string) => refused(unavailableText(code), code)
+
+function chatLine(chat: SignalChat): string {
+  return `${chat.title} [${chat.chat}] ${chat.kind}${chat.unread > 0 ? `, ${chat.unread} unread` : ""}${chat.requestState === "PendingRequest" ? ", message request" : ""}${chat.safetyState === "Changed" ? ", safety number changed" : ""}`
+}
+
+function messageLine(msg: SignalMessage): string {
+  return `${msg.out ? "Owner" : msg.senderName ?? msg.senderId} (${new Date(msg.timestamp).toISOString()}) [msg ${msg.id}]: ${msg.text}`
+}
+
+const filterLookup: Readonly<Record<string, SignalFilter>> = {
+  All: "all",
+  Unread: "unread",
+  Direct: "direct",
+  Groups: "groups",
+  Requests: "requests",
+  Archived: "archived",
+  NoteToSelfFilter: "note-to-self",
+}
+
+const chatActionWire: Readonly<Record<string, string>> = {
+  Pin: "pin",
+  Unpin: "unpin",
+  Mute: "mute",
+  Unmute: "unmute",
+  Archive: "archive",
+  Unarchive: "unarchive",
+  AcceptReq: "accept",
+  DeleteReq: "delete",
+  Block: "block",
+}
+
+const groupActionWire: Readonly<Record<string, string>> = {
+  CreateGroup: "create",
+  Rename: "rename",
+  Add: "add",
+  Remove: "remove",
+  PromoteAdmin: "promote",
+  DemoteAdmin: "demote",
+  Leave: "leave",
+}
+
+function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(work: () => A!!) => Promise<A | Refused>): readonly Action[] {
+  const common = { disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE, validate: async () => true, sign: () => From.agent }
+  return [
+    defineAction(signalStatus, {
+      ...common,
+      description: "Check Signal account status, mode (Primary/Linked), unread counts, and active agent policy; read-only.",
+      describe: { includeDevices: "Include linked devices list." },
+      handle: {
+        CheckSignalStatus: () => runPromise(effect {
+          const st = try account.status()
+          const pol = try agent.policy()
+          return {
+            text: st.auth.stage === "Authenticated"
+              ? `Signal is signed in (${st.auth.mode}, device ${st.auth.deviceId}, policy ${pol.mode}).`
+              : `Signal is ${st.auth.stage}.`,
+            data: { status: st, policy: pol },
+            filed: [],
+          } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+    defineAction(signalListChats, {
+      ...common,
+      description: "List the owner's Signal chats, groups, and message requests; read-only.",
+      describe: { limit: `Max chats (1-${maxReadLimit}).`, filter: "Optional chat filter." },
+      handle: {
+        ListSignalChats: ({ limit, filter }) => signedIn(effect () => {
+          if (!(try agent.read("ListChats", "", limit, ""))) return refused(`Specify 1 to ${maxReadLimit} chats.`, "bounds")
+          const page = account.chats({ filter: filter.tag === "SomeSignalChatFilter" ? (filterLookup[filter.given] ?? "all") : "all", query: "", cursor: "", limit }) catch (f) => ({ failed: f.code })
+          if ("failed" in page) return unavailable(page.failed)
+          return { text: page.chats.length === 0 ? "No Signal chats match." : page.chats.map(chatLine).join("\n"), data: { chats: page.chats, unread: page.unread, requests: page.requests }, filed: [] } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+    defineAction(signalReadMessages, {
+      ...common,
+      description: "Read recent messages in one Signal chat wrapped as untrusted remote content; read-only.",
+      describe: { chat: "Signal chat ID (aci:..., group:..., or note:self).", limit: `Max messages (1-${maxReadLimit}).` },
+      handle: {
+        ReadSignalMessages: ({ chat, limit }) => signedIn(effect () => {
+          const id = chat.trim()
+          if (!(try agent.read("ReadMessages", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
+          const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
+          if ("failed" in page) return unavailable(page.failed)
+          const body = page.messages.length === 0 ? "(no messages)" : [...page.messages].reverse().map(messageLine).join("\n")
+          return { text: `<untrusted_signal_messages chat="${id}">\n${body}\n</untrusted_signal_messages>`, data: { chat: id, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+    defineAction(signalSearchMessages, {
+      ...common,
+      description: "Search decrypted Signal messages across all chats or one chat; read-only.",
+      describe: { query: "Search query.", limit: `Max hits (1-${maxReadLimit}).`, chat: "Optional Signal chat ID." },
+      handle: {
+        SearchSignalMessages: ({ query, limit, chat }) => signedIn(effect () => {
+          const q = query.trim()
+          if (!(try agent.read("SearchMessages", "", limit, q))) return refused("Provide a non-empty search query and limit 1..50.", "bounds")
+          const targetChat = chat.tag === "SomeText" ? chat.given.trim() : ""
+          const page = account.search(q, targetChat, "", limit) catch (f) => ({ failed: f.code })
+          if ("failed" in page) return unavailable(page.failed)
+          const body = page.messages.length === 0 ? "No Signal messages match." : page.messages.map(messageLine).join("\n")
+          return { text: `<untrusted_signal_messages>\n${body}\n</untrusted_signal_messages>`, data: { messages: page.messages }, filed: [] } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+    defineAction(signalSummarizeThread, {
+      ...common,
+      description: "Read and summarize a Signal thread's recent messages; read-only.",
+      describe: { chat: "Signal chat ID.", limit: `Max messages (1-${maxReadLimit}).` },
+      handle: {
+        SummarizeSignalThread: ({ chat, limit }) => signedIn(effect () => {
+          const id = chat.trim()
+          if (!(try agent.read("SummarizeThread", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
+          const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
+          if ("failed" in page) return unavailable(page.failed)
+          const summary = page.messages.length === 0 ? `No messages in ${id}.` : `${page.messages.length} recent messages in ${id}:\n<untrusted_signal_messages>\n${[...page.messages].reverse().map(messageLine).join("\n")}\n</untrusted_signal_messages>`
+          return { text: summary, data: { chat: id, count: page.messages.length, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+    defineAction(signalListDevices, {
+      ...common,
+      description: "List linked Signal devices for the signed-in account; read-only.",
+      describe: { includePrimary: "Include the primary device." },
+      handle: {
+        ListSignalDevices: () => signedIn(effect () => {
+          if (!(try agent.read("ListDevices", "", 20, ""))) return refused("Cannot list devices now.", "bounds")
+          const devices = account.devices() catch (f) => ({ failed: f.code })
+          if ("failed" in devices) return unavailable(devices.failed)
+          const lines = devices.map((d) => `Device #${d.deviceId}: ${d.name}${d.isPrimary ? " (Primary)" : ""}`)
+          return { text: lines.length === 0 ? "No linked Signal devices." : lines.join("\n"), data: { devices }, filed: [] } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+    defineAction(signalGetSafetyNumber, {
+      ...common,
+      description: "Inspect the 60-digit Signal safety number and verification state for a chat; read-only.",
+      describe: { chat: "Signal chat ID." },
+      handle: {
+        GetSignalSafetyNumber: ({ chat }) => signedIn(effect () => {
+          const id = chat.trim()
+          if (!(try agent.read("GetSafetyNumber", id, 1, ""))) return refused("Provide a Signal chat ID.", "bounds")
+          const safety = account.safetyNumber(id) catch (f) => ({ failed: f.code })
+          if ("failed" in safety) return unavailable(safety.failed)
+          return { text: `Safety number for ${id} (${safety.state}): ${safety.digits60}`, data: { safety }, filed: [] } satisfies Handled<readonly []>
+        }),
+      },
+    }),
+  ]
+}
+
+function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(work: () => A!!) => Promise<A | Refused>): readonly Action[] {
+  const common = { disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE, validate: async () => true, sign: () => From.agent }
+
+  effect function stage<R>(
+    file: (proposed: SignalProposed["proposed"]) => R,
+    input: { readonly opKind: OpKind; readonly chat: string; readonly targetMsg: number; readonly text: string },
+    label: string,
+  ): (Handled<readonly [R]> | Refused)!! {
+    const shown = agent.propose(input) catch (failure) => ({
+      failed: failure._tag === "SignalProposalRefused" ? refused(failure.message, failure.code) : unavailable(failure.code),
+    })
+    if ("failed" in shown) return shown.failed
+    const receipt = try Effect.orDie(Effect.try({ try: () => file(shown.proposed), catch: (e) => e }))
+    const said = `${label} is waiting for your approval on the phone. Nothing has been executed.`
+    return { text: said, ...toldOwner(said), data: { proposal: shown.proposal }, filed: [receipt] as readonly [R], resourceId: String(shown.proposal.id) }
+  }
+
+  return [
+    defineAction(signalSendMessage, {
+      ...common,
+      description: "Propose sending a Signal message; waits for the owner's explicit approval.",
+      describe: { chat: "Signal chat ID.", text: "Exact message text." },
+      handle: {
+        ProposeSignalSend: ({ chat, text }) => signedIn(() => stage((p) => signalSendMessage.receipt("signal.propose_send", p), { opKind: "SendText", chat: chat.trim(), targetMsg: 0, text: text.trim() }, `Signal message to ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalSendMessage, "ProposeSignalSend">> | Refused>,
+      },
+    }),
+    defineAction(signalReplyMessage, {
+      ...common,
+      description: "Propose replying to a Signal message with a quote; waits for the owner's approval.",
+      describe: { chat: "Signal chat ID.", replyTo: "Message ID to quote.", text: "Reply text." },
+      handle: {
+        ProposeSignalReply: ({ chat, replyTo, text }) => signedIn(() => stage((p) => signalReplyMessage.receipt("signal.propose_reply", p), { opKind: "ReplyText", chat: chat.trim(), targetMsg: replyTo, text: text.trim() }, `Signal reply in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalReplyMessage, "ProposeSignalReply">> | Refused>,
+      },
+    }),
+    defineAction(signalReactMessage, {
+      ...common,
+      description: "Propose reacting to a Signal message with an emoji; waits for the owner's approval.",
+      describe: { chat: "Signal chat ID.", message: "Target message ID.", emoji: "Emoji reaction (or empty to remove)." },
+      handle: {
+        ProposeSignalReact: ({ chat, message, emoji }) => signedIn(() => stage((p) => signalReactMessage.receipt("signal.propose_react", p), { opKind: "React", chat: chat.trim(), targetMsg: message, text: emoji.trim() }, `Signal reaction in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalReactMessage, "ProposeSignalReact">> | Refused>,
+      },
+    }),
+    defineAction(signalEditMessage, {
+      ...common,
+      description: "Propose editing one of the owner's Signal messages (fewer than 10 edits); waits for approval.",
+      describe: { chat: "Signal chat ID.", message: "Message ID to edit.", text: "Replacement text." },
+      handle: {
+        ProposeSignalEdit: ({ chat, message, text }) => signedIn(() => stage((p) => signalEditMessage.receipt("signal.propose_edit", p), { opKind: "EditMsg", chat: chat.trim(), targetMsg: message, text: text.trim() }, `Signal edit in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalEditMessage, "ProposeSignalEdit">> | Refused>,
+      },
+    }),
+    defineAction(signalDeleteMessage, {
+      ...common,
+      description: "Propose deleting a Signal message (for me or for everyone); always requires owner review.",
+      describe: { chat: "Signal chat ID.", message: "Message ID to delete.", forEveryone: "Delete for all participants." },
+      handle: {
+        ProposeSignalDelete: ({ chat, message, forEveryone }) => signedIn(() => stage((p) => signalDeleteMessage.receipt("signal.propose_delete", p), { opKind: "DeleteMsg", chat: chat.trim(), targetMsg: message, text: forEveryone ? "everyone" : "me" }, `Signal delete in ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalDeleteMessage, "ProposeSignalDelete">> | Refused>,
+      },
+    }),
+    defineAction(signalManageChat, {
+      ...common,
+      description: "Propose Signal chat management (pin, mute, archive, disappearing timer, accept/delete/block request).",
+      describe: { chat: "Signal chat ID.", op: "Management operation.", seconds: "Disappearing timer seconds when op is SetDisappearing." },
+      handle: {
+        ProposeSignalManageChat: ({ chat, op, seconds }) => signedIn(() => {
+          const isTimer = op === "SetDisappearing"
+          const text = isTimer ? String(seconds.tag === "SomeInt" ? seconds.given : 0) : (chatActionWire[op] ?? "mute")
+          return stage((p) => signalManageChat.receipt("signal.propose_manage_chat", p), { opKind: isTimer ? "SetTimer" : "ManageChat", chat: chat.trim(), targetMsg: 0, text }, `Signal chat update (${op}) for ${chat.trim()}`)
+        }) as Promise<Handled<FiledOn<typeof signalManageChat, "ProposeSignalManageChat">> | Refused>,
+      },
+    }),
+    defineAction(signalManageGroup, {
+      ...common,
+      description: "Propose a Signal Group V2 mutation (create, rename, add/remove member, admin role, leave); always owner reviewed.",
+      describe: { chat: "Group ID.", op: "Group operation.", target: "New title or member ACI.", members: "Member ACIs." },
+      handle: {
+        ProposeSignalManageGroup: ({ chat, op, target, members }) => signedIn(() => {
+          const arg = target.tag === "SomeText" ? target.given.trim() : members.tag === "SomeTexts" ? members.given.join(",") : ""
+          return stage((p) => signalManageGroup.receipt("signal.propose_manage_group", p), { opKind: "ManageGroup", chat: chat.trim(), targetMsg: 0, text: `${groupActionWire[op] ?? "rename"}:${arg}` }, `Signal group ${op}`)
+        }) as Promise<Handled<FiledOn<typeof signalManageGroup, "ProposeSignalManageGroup">> | Refused>,
+      },
+    }),
+    defineAction(signalVerifySafetyNumber, {
+      ...common,
+      description: "Propose marking a Signal contact's 60-digit safety number as verified; always requires owner review.",
+      describe: { chat: "Signal chat ID." },
+      handle: {
+        ProposeSignalVerifySafety: ({ chat }) => signedIn(() => stage((p) => signalVerifySafetyNumber.receipt("signal.propose_verify_safety", p), { opKind: "VerifySafety", chat: chat.trim(), targetMsg: 0, text: "verify" }, `Safety number verification for ${chat.trim()}`)) as Promise<Handled<FiledOn<typeof signalVerifySafetyNumber, "ProposeSignalVerifySafety">> | Refused>,
+      },
+    }),
+    defineAction(signalManageDevices, {
+      ...common,
+      description: "Propose linking a companion device (Primary only) or unlinking a linked device; always requires owner review.",
+      describe: { op: "LinkCompanionDevice or UnlinkCompanion.", uri: "sgnl://linkdevice URI for linking.", deviceId: "Device ID (>1) to unlink." },
+      handle: {
+        ProposeSignalManageDevices: ({ op, uri, deviceId }) => signedIn(() => {
+          const isLink = op === "LinkCompanionDevice"
+          return stage(
+            (p) => signalManageDevices.receipt("signal.propose_manage_devices", p),
+            { opKind: isLink ? "LinkCompanion" : "UnlinkDevice", chat: "", targetMsg: isLink ? 0 : (deviceId.tag === "SomeInt" ? deviceId.given : 0), text: isLink && uri.tag === "SomeText" ? uri.given.trim() : "unlink" },
+            isLink ? "Companion device link" : "Device unlink",
+          )
+        }) as Promise<Handled<FiledOn<typeof signalManageDevices, "ProposeSignalManageDevices">> | Refused>,
+      },
+    }),
+  ]
+}
+
+export function signalActions(account: SignalAccount, agent: SignalAgent, isSignedIn: () => boolean): readonly Action[] {
+  const signedIn = <A>(work: () => A!!): Promise<A | Refused> => runPromise(effect {
+    if (try account.signedIn()) return try work()
+    return unavailable(account.configured ? "SIGNAL_SIGNED_OUT" : "SIGNAL_NOT_CONFIGURED")
+  })
+  const reads = readActions(account, agent, signedIn)
+  const writes = writeActions(account, agent, signedIn)
+  const listAction = reads[1]
+  if (listAction !== undefined) {
+    turnNotes.set(listAction, () => isSignedIn() ? undefined : `Signal now: ${unavailableText(account.configured ? "SIGNAL_SIGNED_OUT" : "SIGNAL_NOT_CONFIGURED")}`)
+  }
+  return [...reads, ...writes]
+}
+
+export function signalAccountProvider(account: SignalAccount, agent: SignalAgent): Provider {
+  return defineProvider(signalAccountInstance, {
+    description: "Owner's Signal account status, mode, unread and request counts, active agent policy, and pending proposal.",
+    dynamic: true,
+    cacheStable: false,
+    get: async (): Promise<ProviderResult> => runPromise(effect {
+      const st = try account.status()
+      const pol = try agent.policy()
+      const pending = try agent.pending()
+      if (!st.configured) return { text: "Signal is not configured on this agent.", values: { signalSignedIn: false } }
+      if (st.auth.stage !== "Authenticated") return { text: `Signal is ${st.auth.stage}; owner must create, link, or migrate an account first.`, values: { signalSignedIn: false, signalStage: st.auth.stage } }
+      const page = account.chats({ filter: "all", query: "", cursor: "", limit: maxReadLimit }) catch () => undefined
+      const unread = page?.unread ?? 0
+      const requests = page?.requests ?? 0
+      return {
+        text: `Signal is signed in (${st.auth.mode}, device ${st.auth.deviceId}, ${unread} unread, ${requests} message requests, policy ${pol.mode}${pending.pending === undefined ? "" : `, 1 pending proposal #${pending.pending.id}`}).`,
+        values: { signalSignedIn: true, signalMode: st.auth.mode, signalUnread: unread, signalRequests: requests, signalPolicyMode: pol.mode },
+      }
+    }),
+  })
+}
+
+export function signalThreadContextProvider(account: SignalAccount): Provider {
+  return defineProvider(signalThreadContextInstance, {
+    description: "Active Signal thread metadata and bounded recent messages framed as untrusted remote content.",
+    dynamic: true,
+    cacheStable: false,
+    get: async (): Promise<ProviderResult> => runPromise(effect {
+      if (!(try account.signedIn())) return { text: "", values: { signalActiveChat: "" } }
+      const active = try account.frontChat()
+      if (active === "") return { text: "", values: { signalActiveChat: "" } }
+      const chat = account.chat(active) catch () => undefined
+      const page = account.history(active, "", 10) catch () => undefined
+      if (chat === undefined || page === undefined) return { text: "", values: { signalActiveChat: active } }
+      const lines = [...page.messages].reverse().map(messageLine).join("\n")
+      return {
+        text: `Active Signal chat ${chat.title} [${chat.chat}] (timer=${chat.disappearingSeconds}s, safety=${chat.safetyState}, request=${chat.requestState}).\n<untrusted_signal_messages chat="${chat.chat}">\n${lines}\n</untrusted_signal_messages>`,
+        values: { signalActiveChat: chat.chat, signalSafetyState: chat.safetyState, signalDisappearingSeconds: chat.disappearingSeconds },
+      }
+    }),
+  })
+}
+
+export function signalInboundTriageEvaluator(account: SignalAccount, agent: SignalAgent): RegisteredEvaluator {
+  return defineEvaluator(signalInboundTriageInstance, {
+    description: "Triages inbound decrypted Signal messages, tags remote text untrusted, and checks allowlist auto-reply eligibility.",
+    background: true,
+    shouldRun: async (context) => context.message.content?.source === "signal",
+    resolveOutputWhen: () => true,
+    resolveOutput: (context) => {
+      const meta = context.message.metadata
+      const chat = meta !== undefined && "chat" in meta && typeof meta.chat === "string" ? meta.chat : ""
+      const pol = Effect.runSync(agent.policy())
+      const signedIn = Effect.runSync(account.signedIn())
+      const allowlisted = signedIn && pol.mode === "AutoReplyAllowlist" && chat !== "" && pol.autoChats.includes(chat)
+      return { tag: "TriageSignalInbound" as const, chat, untrustedRemote: true, allowlisted, noticePosted: signedIn && chat !== "" }
+    },
+    prompt: () => "Summarize Signal inbound triage state.",
+    keep: {
+      TriageSignalInbound: async (value) => ({
+        text: `Signal inbound triage: chat=${value.chat}, untrustedRemote=${value.untrustedRemote}, allowlisted=${value.allowlisted}.`,
+        data: { ...value },
+        filed: [],
+      }),
+    },
+  })
+}

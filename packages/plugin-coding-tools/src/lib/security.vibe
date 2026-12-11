@@ -243,7 +243,7 @@ const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp 
   { name: "anthropic_key", regex: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/ },
   { name: "google_api_key", regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
   { name: "npm_token", regex: /\bnpm_[A-Za-z0-9]{36}\b/ },
-  { name: "slack_token", regex: /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/ },
+  { name: "slack_token", regex: /\bxox[abprsoe]-[A-Za-z0-9-]{10,}\b/ },
   { name: "stripe_secret", regex: /\bsk_live_[A-Za-z0-9]{24,}\b/ },
   { name: "stripe_webhook", regex: /\bwhsec_[A-Za-z0-9]{20,}\b/ },
   { name: "private_key_pem", regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
