@@ -465,12 +465,16 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     fsTools.mkdirSync(inside, { recursive: true })
     const escapeLink = fsTools.path.join(root, "escape")
     fsTools.symlinkSync(outside, escapeLink, fsTools.platform() === "win32" ? "junction" : "dir")
+    const dotDotWork = fsTools.path.join(root, "..work")
+    fsTools.mkdirSync(dotDotWork)
     const innerAlias = fsTools.path.join(root, "alias")
     fsTools.symlinkSync(inside, innerAlias, fsTools.platform() === "win32" ? "junction" : "dir")
     try {
       const { store, fake } = makeStore({ allowedRoot: root, idleTimeoutMs: 0 })
       await store.start(makeSpec({ cwd: innerAlias }))
       expect(fake.calls[0].opts.cwd).toBe(fsTools.realpathSync(inside))
+      await store.start(makeSpec({ cwd: dotDotWork }))
+      expect(fake.calls[1].opts.cwd).toBe(fsTools.realpathSync(dotDotWork))
       await expect(store.start(makeSpec({ cwd: fsTools.tmpdir() }))).rejects.toThrow(/outside the allowed root/i)
       await expect(store.start(makeSpec({ cwd: escapeLink }))).rejects.toThrow(/outside the allowed root/i)
       await expect(store.start(makeSpec({ cwd: fsTools.path.join(root, "missing") }))).rejects.toMatchObject({
