@@ -430,6 +430,8 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
     ["deleting", reminderRecord("deleting", { pendingDeletion: "token-1" })],
     ["posted", reminderRecord("posted", { status: "posted", postedAt: T0 })],
     ["todo", reminderRecord("todo", { undated: true, status: "todo", mode: "none", history: [] } as never)],
+    ["pending", reminderRecord("pending", { status: "pending", mode: "none" })],
+    ["pending-deleting", reminderRecord("pending-deleting", { status: "pending", mode: "none", pendingDeletion: "token-2" })],
   ])
   const writes: string[] = []
   const reminders = remindersClient({ plugin: androidReminders(records, writes) })
@@ -442,11 +444,15 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
   const todoSchedule = try refusal(() => reminders.schedule({ id: "todo", title: "Dated now", at: T0 + DAY }))
   const todoCancel = try promise(() => reminders.cancel(target("todo")))
   const absentCancel = try refusal(() => reminders.cancel(target("missing")))
+  const pendingRescheduled = try promise(() => reminders.schedule({ id: "pending", title: "Quiet later", at: T0 + DAY }))
+  const pendingDeletingSchedule = try refusal(() => reminders.schedule({ id: "pending-deleting", title: "Again", at: T0 + DAY }))
+  const pendingDeletingCancel = try refusal(() => reminders.cancel(target("pending-deleting")))
+  const pendingStandings = [reminderStanding(reminderRecord("pending", { status: "pending", mode: "none" })), reminderStanding(records.get("pending-deleting"))]
   const standings = ["fresh", "deleting", "todo", "missing"].map((id) => reminderStanding(records.get(id)))
   const closed = reminderStanding(reminderRecord("done", { status: "completed", completedAt: T0 }))
 
   try Effect.try(() => assert.deepStrictEqual(
-    { created: created.status, rescheduled: rescheduled.status, deletingSchedule, deletingCancel, todoSchedule, todoCancel: todoCancel.status, absentCancel, standings, closed, writes },
+    { created: created.status, rescheduled: rescheduled.status, deletingSchedule, deletingCancel, todoSchedule, todoCancel: todoCancel.status, absentCancel, standings, closed, pendingRescheduled: pendingRescheduled.status, pendingDeletingSchedule, pendingDeletingCancel, pendingStandings, writes },
     {
       created: "scheduled",
       rescheduled: "scheduled",
@@ -462,7 +468,14 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
         { kind: "Absent" },
       ],
       closed: { kind: "Stored", status: "StoredClosed", deletion: "NotDeleting" },
-      writes: ["schedule fresh", "schedule posted", "cancel todo"],
+      pendingRescheduled: "scheduled",
+      pendingDeletingSchedule: "not allowed schedule pending-deleting",
+      pendingDeletingCancel: "not allowed cancel pending-deleting",
+      pendingStandings: [
+        { kind: "Stored", status: "StoredScheduled", deletion: "NotDeleting" },
+        { kind: "Stored", status: "StoredScheduled", deletion: "DeletionPending" },
+      ],
+      writes: ["schedule fresh", "schedule posted", "cancel todo", "schedule pending"],
     },
   ))
 })
