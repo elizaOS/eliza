@@ -987,6 +987,31 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" } },
       ])
 
+      const attachmentOnlyReply = await handleTextSmall(rt, {
+        attachments: [
+          { mediaType: "application/pdf", data: "JVBERi0xLjQ=", filename: "doc.pdf" },
+        ],
+      })
+      assert.strictEqual(attachmentOnlyReply, "attachment-ok")
+      const attachmentOnlyContent = (server.requests.at(-1)?.json?.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]?.content
+      assert.deepStrictEqual(attachmentOnlyContent, [
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" }, title: "doc.pdf" },
+      ])
+
+      const emptyTurnsReply = await handleTextSmall(rt, {
+        messages: [
+          { role: "user", content: "First question" },
+          { role: "assistant", content: "" },
+          { role: "user", content: [{ type: "text", text: "" }, { type: "text", text: "Second question" }] },
+        ],
+      })
+      assert.strictEqual(typeof emptyTurnsReply === "string" ? emptyTurnsReply : emptyTurnsReply.text, "attachment-ok")
+      const emptyTurnsMessages = server.requests.at(-1)?.json?.messages as Array<{ role: string; content: unknown }>
+      assert.deepStrictEqual(emptyTurnsMessages, [
+        { role: "user", content: "First question" },
+        { role: "user", content: [{ type: "text", text: "Second question" }] },
+      ])
+
       const replayReply = await handleTextSmall(rt, {
         messages: [
           { role: "user", content: "Resume the recorded tools" },
