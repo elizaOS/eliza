@@ -84,7 +84,7 @@ public class PasswordVaultStore {
       if (devicePolicyFile != null) verifyDeviceKeyProvenance(key);
       return key;
     }
-    if (existing || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
+    if (existing || exists() || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
     KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
     KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
       .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true);
@@ -197,7 +197,7 @@ public class PasswordVaultStore {
   }
 
   public android.security.keystore.KeyInfo keyProtection() throws Exception {
-    SecretKey key=key(false);
+    SecretKey key=key(true);
     return (android.security.keystore.KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore").getKeySpec(key,android.security.keystore.KeyInfo.class);
   }
   private JSONArray load() throws Exception {
@@ -320,9 +320,15 @@ public class PasswordVaultStore {
     }
     checkDevice(); return summaries;
   }
+  public static String derivedLabel(String value) {
+    if (value.length() <= MAX_LABEL) return value;
+    int end = MAX_LABEL;
+    if (Character.isHighSurrogate(value.charAt(end - 1))) end--;
+    return value.substring(0, end);
+  }
   private static String entryLabel(JSONObject item, List<String> facets) throws Exception {
     String label = item.optString("label", "");
-    return label.isEmpty() ? (facets.isEmpty() ? item.getString("username") : facets.get(0)) : label;
+    return label.isEmpty() ? derivedLabel(facets.isEmpty() ? item.getString("username") : facets.get(0)) : label;
   }
   /** One native export snapshot. Contains passwords: never return it through a bridge or log it. */
   public synchronized JSONArray exportEntries() throws Exception {

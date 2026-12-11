@@ -755,7 +755,9 @@ it.live(`A stale workflow confirmation never blocks another operation (spec/work
   const stale = try said("yes run the Backup workflow", { action: "run", workflowName: "Backup" })
   cache.set(key, { fingerprint: "fresh", at: nowMs })
   const fresh = try said("yes run the Backup workflow", { action: "run", workflowName: "Backup" })
-  try check(() => assert.deepStrictEqual([code(stale), code(fresh)], ["applied", "WORKFLOW_CONFIRM_TARGET"]))
+  cache.set(key, { fingerprint: "fresh", at: nowMs })
+  const declined = try said("No, run my briefing instead", { action: "run", workflowName: "Backup" })
+  try check(() => assert.deepStrictEqual([code(stale), code(fresh), code(declined), cache.get(key)], ["applied", "WORKFLOW_CONFIRM_TARGET", "applied", undefined]))
 })
 
 it.live(`Change only the workflow the planner's name and ID agree on (spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
