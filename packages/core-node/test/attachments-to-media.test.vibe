@@ -1,6 +1,7 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
 import { assert, describe, it } from "@effect/vitest"
 import { toMedia } from "../src/media/attachments.vibe"
+import { normalizeImageDescription } from "../src/media/image-description-cache.vibe"
 
 describe("toMedia attachment normalization", () => {
   it("falls back when raw.id is blank or non-finite instead of emitting an empty or invalid id", () => {
@@ -51,5 +52,26 @@ describe("toMedia attachment normalization", () => {
     assert.strictEqual(valid.size, 1024)
     assert.strictEqual(valid.mimeType, "image/png")
     assert.strictEqual(valid.contentType, "image")
+  })
+})
+
+describe('normalizeImageDescription structured model output (spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary")', () => {
+  it("keeps the title from a title-only JSON string instead of leaking the raw JSON as the description", () => {
+    assert.deepStrictEqual(
+      normalizeImageDescription('{"title":"Cat on a mat"}'),
+      { title: "Cat on a mat", description: "", text: "" },
+    )
+    assert.deepStrictEqual(
+      normalizeImageDescription('{"title":"Cat on a mat"}'),
+      normalizeImageDescription({ title: "Cat on a mat" }),
+    )
+    assert.deepStrictEqual(
+      normalizeImageDescription('{"title":"Cat","description":"A cat"}'),
+      { title: "Cat", description: "A cat", text: "A cat" },
+    )
+    assert.deepStrictEqual(
+      normalizeImageDescription("A cat on a mat"),
+      { title: "Image", description: "A cat on a mat", text: "A cat on a mat" },
+    )
   })
 })

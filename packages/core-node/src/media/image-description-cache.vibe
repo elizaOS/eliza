@@ -55,7 +55,8 @@ export function normalizeImageDescription(
     } | null
     if (
       parsed
-      && (typeof parsed.description === "string"
+      && (typeof parsed.title === "string"
+        || typeof parsed.description === "string"
         || typeof parsed.text === "string")
     ) {
       const description = typeof parsed.description === "string" ? parsed.description : ""
