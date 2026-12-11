@@ -197,8 +197,6 @@ public final class PasswordVaultEntriesInstrumentedTest {
       File marker = new File(root, "vault.device-unlocked-v1");
       assertTrue(new File(root, "vault.enc").exists());
       assertTrue(marker.exists());
-      // A lost key leaves the records and the provenance marker behind: reset
-      // must remove both, or the surviving marker rejects the next key forever.
       keys.deleteEntry(alias);
       assertTrue(vault.unrecoverable());
       vault.resetUnrecoverable();
