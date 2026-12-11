@@ -36,6 +36,9 @@ export type ReadingNeeds = Surface | Reader.Machine | PageReading | BrowserReadi
 
 const proposed = "Summarize this excerpt."
 
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, limit).join("")
+
 export const readingLabelOf = (title: string | undefined, fallback: string): string => {
   if (title === undefined || title === "") return fallback
   const label = Array.from(title).filter((char) => char >= " " && char !== "\u007f").slice(0, 120).join("")
@@ -188,7 +191,7 @@ effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
   if (!Reader.canExtracted(try reader.get(), ticket, "Visible") || !(try current(question))) return outcome(ticket, "Late")
   if (question.purpose === "Ask" && !(try cover(question))) return outcome(ticket, "Late")
   if (question.purpose === "Aloud" && question.edited) return outcome(ticket, question.excerpt.trim() === "" ? "Unreadable" : "Visible")
-  question.excerpt = words?.slice(0, question.purpose === "Ask" ? 12000 : 5000) ?? ""
+  question.excerpt = words === undefined ? "" : truncateCodePoints(words, question.purpose === "Ask" ? 12000 : 5000)
   if (question.purpose === "Ask") question.truncated = truncated
   if (question.purpose === "Aloud" && question.excerpt.trim() === "") question.status = "Paste text"
   return outcome(ticket, question.excerpt.trim() === "" ? "Unreadable" : "Visible")
@@ -246,7 +249,7 @@ export effect function editQuestion(field: "question" | "excerpt", value: string
   const state = try machine.get()
   if (hold?.purpose !== "Ask" || state.purpose !== "Ask" || state.phase !== "Reviewing") return
   const previous = hold[field]
-  hold[field] = value.slice(0, field === "question" ? 2000 : 12000)
+  hold[field] = truncateCodePoints(value, field === "question" ? 2000 : 12000)
   const event: Reader.Event = { type: "edit", question: hold.question.trim() !== "", excerpt: hold.excerpt.trim() !== "" ? "PageText" : "Empty" }
   if (!(try contained(machine.send(event, (before) => before.review.revision === state.review.revision)))) hold[field] = previous
 }
@@ -256,7 +259,7 @@ export effect function editPageExcerpt(value: string): void!!(PageReading | Read
   const machine = try Reader.Machine
   if (hold?.purpose !== "Aloud" || !Reader.canEdit(try machine.get(), false, "PageText")) return
   hold.edited = true
-  hold.excerpt = value.slice(0, 5000)
+  hold.excerpt = truncateCodePoints(value, 5000)
   try contained(machine.send({ type: "edit", question: false, excerpt: hold.excerpt.trim() === "" ? "Empty" : "PageText" }))
 }
 
