@@ -135,6 +135,19 @@ public class ReminderQuestionTest {
    assertEquals(expected,notice.getSmallIcon().getResId());assertEquals(expected,notice.publicVersion.getSmallIcon().getResId());
   }
  }
+ @Test public void schedulingFailedReminderStillDeliversAndRearmsOnRestore()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();String name="schedfailed"+UUID.randomUUID().toString().replace("-","");Memory memory=new Memory(name);ReminderConfiguration config=configuration(name,false);ReminderEngine engine=ReminderEngine.get(context,config,c->memory);
+  long at=System.currentTimeMillis()+7_200_000;engine.schedule("reminder","Synthetic reminder","Owned fixture",System.currentTimeMillis()+3_600_000,null,null);
+  synchronized(engine.store){SharedPreferences rows=new ReminderEnvelope(context,engine.store).records();JSONObject row=new JSONObject(rows.getString("reminder",null)).put("status","scheduling-failed").put("at",at);assertTrue(rows.edit().putString("reminder",row.toString()).commit());}
+  org.robolectric.shadows.ShadowAlarmManager alarms=org.robolectric.Shadows.shadowOf(context.getSystemService(AlarmManager.class));
+  engine.restore();
+  boolean rearmed=false;for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:alarms.getScheduledAlarms())if(alarm.getTriggerAtMs()==at)rearmed=true;
+  assertTrue("Restore re-arms a scheduling-failed reminder",rearmed);
+  dueNow(context,engine,"reminder");String occurrence=engine.read("reminder").getString("occurrenceId");
+  engine.dispatch(new Intent(config.remindAction).putExtra(config.idExtra,"reminder").putExtra(config.occurrenceExtra,occurrence));
+  assertTrue("A fired scheduling-failed alarm still posts",noticed(context,config,"reminder"));
+  assertEquals("posted",engine.read("reminder").getString("status"));
+ }
  @org.robolectric.annotation.Implements(AlarmManager.class)
  public static class WithdrawnExactAlarm extends org.robolectric.shadows.ShadowAlarmManager {
   static int attempted;
