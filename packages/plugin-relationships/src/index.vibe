@@ -215,6 +215,7 @@ export class RelationshipsService extends Service {
 
   effect getGraph(tenant = ""): RelationshipGraph!RelationshipStoreFailure {
     const snap = try this.store.snapshot(tenant)
+    if (tenant === "") return snap
     return {
       revision: snap.revision,
       entities: snap.entities.filter((entity) => entity.space === tenant),
