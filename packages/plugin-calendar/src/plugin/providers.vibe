@@ -145,7 +145,7 @@ function rowFields(fields: CalendarEventFields): CalendarRowFields {
 export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.KeyValueStore {
   const store = try KeyValueStore.KeyValueStore
   const serialize = (try Semaphore.make(1)).withPermits(1)
-  const accountScope = (account: CalendarAccount) => `${encodeURIComponent(account.agentId)}.${encodeURIComponent(account.accountId)}`
+  const accountScope = (account: CalendarAccount) => `${encodeURIComponent(account.agentId).replaceAll(".", "%2E")}.${encodeURIComponent(account.accountId)}`
   const documentKey = (account: CalendarAccount) => `calendar.resident.rows.${accountScope(account)}`
   const priorKey = (account: CalendarAccount) => `calendar.resident.${accountScope(account)}`
   const refused = (code: string, message: string) => new CalendarWriteNotAccepted({ failure: { code, message, retryable: false } })
