@@ -233,8 +233,8 @@ public class ListeningService extends Service {
   int bytes=Math.max(AudioRecord.getMinBufferSize(SpeechGate.SAMPLE_RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT),SpeechGate.FRAME_SAMPLES*2*10);
   AudioRecord opened;
   try{opened=open(hotword,bytes);}
-  catch(RuntimeException unavailable){Log.w(TAG,"Microphone unavailable");Listener.micSilenced=true;main.postDelayed(reapply,30_000);return;}
-  if(opened.getState()!=AudioRecord.STATE_INITIALIZED){opened.release();Listener.micSilenced=true;main.postDelayed(reapply,30_000);return;}
+  catch(RuntimeException unavailable){Log.w(TAG,"Microphone unavailable");microphoneUnavailable();return;}
+  if(opened.getState()!=AudioRecord.STATE_INITIALIZED){opened.release();microphoneUnavailable();return;}
   if (!new ListenerStore(this).setSessionOpen(true)) { opened.release(); main.post(reapply); return; }
   record=opened;
   Listener.unsilencedSince=Listener.micSilenced?-1:SystemClock.elapsedRealtime();
@@ -242,6 +242,15 @@ public class ListeningService extends Service {
   Thread thread=new Thread(()->captureLoop(opened),"listener-capture");
   capture=thread;
   thread.start();
+ }
+
+ // The foreground notification was posted as Listening before the microphone was opened; say
+ // paused at once instead of leaving that claim up until the 30 s reopen retry.
+ private void microphoneUnavailable(){
+  Listener.micSilenced=true;
+  try{startForeground(ListenerNotifications.ACTIVE_ID,ListenerNotifications.active(this,ListenerPolicy.State.PAUSED_MIC_UNAVAILABLE),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);}
+  catch(RuntimeException refused){Log.w(TAG,"Foreground microphone service refused while pausing: "+refused.getClass().getSimpleName());}
+  main.postDelayed(reapply,30_000);
  }
 
  /**
