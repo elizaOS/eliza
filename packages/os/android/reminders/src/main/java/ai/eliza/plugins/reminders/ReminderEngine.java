@@ -26,7 +26,10 @@ public final class ReminderEngine {
  }
  ReminderTaps taps(){return new ReminderTaps(context,store);}
  public synchronized void dispatch(Intent intent){if(intent==null)return;String action=intent.getAction();ReminderConfiguration c=store.configuration;
-  if(Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action)||Intent.ACTION_TIMEZONE_CHANGED.equals(action))store.restore(context);
+  // A broadcast receiver must not crash the process on boot/time-change:
+  // damaged storage stays fail-closed for every API call, but dispatch
+  // itself degrades like the decision branch below.
+  if(Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action)||Intent.ACTION_TIMEZONE_CHANGED.equals(action))try{store.restore(context);}catch(RuntimeException ignored){/* Persisted rows remain for inspection; no fabricated recovery. */}
   else if(c.remindAction.equals(action))store.deliver(context,intent.getStringExtra(c.idExtra),intent.getStringExtra(c.occurrenceExtra));
   else if(c.decisionAction.equals(action))try{store.decide(context,intent.getStringExtra(c.idExtra),intent.getStringExtra(c.occurrenceExtra),intent.getStringExtra(c.decisionExtra));}catch(RuntimeException|JSONException ignored){/* Persisted occurrence remains visible; no fabricated receipt. */}
  }
