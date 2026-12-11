@@ -308,7 +308,7 @@ journey(`Keep the alarms, timers and cities an earlier store held, once, and kee
   }
   const first = await adopted()
   assert.deepStrictEqual(first.posted, ["clock:timer:3"])
-  assert.deepStrictEqual(first.alarms.items.map((alarm) => [alarm.id, alarm.label, alarm.sound, alarm.daysMask, alarm.enabled, alarm.snoozeMinutes, alarm.phase]), [[1, "Gym", "Chime", 62, true, 9, "Idle"], [2, "", "Radar", 0, false, 10, "Idle"], [3, "a".repeat(199) + "\u{1F600}", "Pulse", 0, true, 10, "Snoozed"]])
+  assert.deepStrictEqual(first.alarms.items.map((alarm) => [alarm.id, alarm.label, alarm.sound, alarm.daysMask, alarm.enabled, alarm.snoozeMinutes, alarm.phase]), [[1, "Gym", "Chime", 62, true, 9, "Idle"], [2, "", "Radar", 0, false, 10, "Idle"], [3, "a".repeat(199), "Pulse", 0, true, 10, "Snoozed"]])
   assert.deepStrictEqual(first.timers.items.map((timer) => [timer.label, timer.status, timer.remainingMs]), [["Bread", "Paused", 12 * minute], ["Pasta", "Running", 6 * minute], ["Kettle", "Ringing", 0]])
   assert.deepStrictEqual(deviceAlerts(first).alerts.map((alert) => [alert.remoteId, alert.at, alert.ringing, alert.kind === "alarm" ? alert.zone : ""]), [
     ["alarm-1", Date.UTC(2026, 11, 1, 7, 0), false, "UTC"], ["alarm-3", morning + 5 * minute, false, "UTC"], ["timer-2", morning + 6 * minute, false, ""], ["timer-3", morning - minute, true, ""],
@@ -464,4 +464,23 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+journey(`Adopt an earlier label of wide characters inside the label bound the handoff keeps (${stories.manage}; ${stories.timers})`, async (dir) => {
+  const earlier = keep(dir, "earlier-clock.json", JSON.stringify({
+    alarms: [
+      { hour: 7, minute: 0, label: "\u{1F600}".repeat(150), enabled: true },
+      { hour: 8, minute: 0, label: `${"a".repeat(199)}\u{1F600}`, enabled: true },
+    ],
+    timers: [{ durationMs: 30 * minute, remainingMs: 12 * minute, label: "\u{1F600}".repeat(150), status: "paused" }],
+    world: [],
+  }))
+  const agent = await startAgent(dir, earlier)
+  try {
+    const snapshot = await run(agent.phone.snapshot())
+    assert.deepStrictEqual(snapshot.alarms.items.map((alarm) => alarm.label), ["\u{1F600}".repeat(100), "a".repeat(199)])
+    assert.deepStrictEqual(snapshot.timers.items.map((timer) => timer.label), ["\u{1F600}".repeat(100)])
+  } finally {
+    await agent.stop()
+  }
 })
