@@ -228,17 +228,21 @@ public abstract class AddressBookPlugin extends Plugin {
       call.reject("Contacts access is unavailable");
       return;
     }
+    long ticket = generation.get();
+    CancellationSignal cancel = new CancellationSignal();
+    reads.add(cancel);
     try {
       worker.execute(() -> {
         try {
-          Uri uri = new ContactsCatalog(getContext()).reviewed(call.getString("id"), call.getString("lookup"), call.getString("revision"));
+          if (!foreground() || !readable() || cancel.isCanceled() || ticket != generation.get()) throw new SecurityException();
+          Uri uri = new ContactsCatalog(getContext()).reviewed(call.getString("id"), call.getString("lookup"), call.getString("revision"), cancel);
           android.app.Activity activity = getActivity();
           if (activity == null) {
             call.reject(closedMessage());
             return;
           }
           activity.runOnUiThread(() -> {
-            if (!foreground() || !readable()) {
+            if (!foreground() || !readable() || cancel.isCanceled() || ticket != generation.get()) {
               call.reject("Return to Contacts before editing");
               return;
             }
@@ -246,9 +250,12 @@ public abstract class AddressBookPlugin extends Plugin {
           });
         } catch (Exception unavailable) {
           call.reject("Contact changed or is unavailable. Refresh before editing.");
+        } finally {
+          reads.remove(cancel);
         }
       });
     } catch (RejectedExecutionException retired) {
+      reads.remove(cancel);
       call.reject("Contacts closed");
     }
   }

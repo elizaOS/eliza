@@ -82,10 +82,11 @@ public final class ContactsCatalog {
    if(rows==null)throw new IllegalStateException("Contact fields unavailable");while(rows.moveToNext()){if(result.length()>=32)throw new Incomplete(TOO_MANY_FIELDS);result.put(text(rows.getString(0)));}
   }return result;
  }
- public Uri reviewed(String id,String lookup,String revision){
+ public Uri reviewed(String id,String lookup,String revision){return reviewed(id,lookup,revision,new CancellationSignal());}
+ public Uri reviewed(String id,String lookup,String revision,CancellationSignal signal){
   if(id==null||!id.matches("[1-9][0-9]{0,18}")||lookup==null||lookup.isBlank()||lookup.length()>1024||revision==null)throw new IllegalArgumentException("Selected contact required");
   offMain();Uri uri=ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI,Long.parseLong(id));
-  CancellationSignal signal=new CancellationSignal();Handler main=new Handler(Looper.getMainLooper());Runnable timeout=signal::cancel;main.postDelayed(timeout,5000);
+  Handler main=new Handler(Looper.getMainLooper());Runnable timeout=signal::cancel;main.postDelayed(timeout,5000);
   try(Cursor row=resolver.query(uri,FIELDS,null,null,null,signal)){
    if(row==null||!row.moveToFirst()||!lookup.equals(row.getString(1))||!revision.equals(row.getString(3)))throw new IllegalArgumentException("Contact changed");
   }
