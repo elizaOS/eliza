@@ -524,7 +524,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if (!liveDocumentTab(t) || !t.error.isEmpty() || !url.equals(t.web.getUrl())) return;
   if (WebViewCompat.getWebViewRenderProcess(t.web) == null) { fail(t,TabStatus.RENDERER_UNAVAILABLE); return; }
   clearTimeout(t); t.lastCommittedUrl=url; t.committed=true; t.loading=!(url.equals(t.finishedUrl) || t.web.getProgress()==100); t.url=url;
-  t.message.setVisibility(View.GONE); t.web.setVisibility(View.VISIBLE); finishAuthSave(t,url); if(t.httpStatus!=401&&t.httpStatus!=407)t.authAttempts.documentCommitted(); syncAutofill(t); emit(t);
+  t.message.setVisibility(View.GONE); t.web.setVisibility(View.VISIBLE); finishAuthSave(t,url); if(t.httpStatus!=401&&t.httpStatus!=407)t.authAttempts.reset(); syncAutofill(t); emit(t);
  }
 
  private void paintDocument(Tab t,EngineDocument document) {

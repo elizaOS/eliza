@@ -22,14 +22,6 @@ public class BrowserHttpAuthAttemptsTest {
         assertEquals(2, attempts.challenge("d.example", "admin"));
     }
 
-    @Test public void aCommittedDocumentEndsTheSequence() {
-        BrowserHttpAuthAttempts attempts = new BrowserHttpAuthAttempts();
-        assertEquals(1, attempts.challenge("bank.example", "members"));
-        attempts.documentCommitted();
-        assertEquals(1, attempts.challenge("bank.example", "members"));
-        assertEquals(2, attempts.challenge("bank.example", "members"));
-    }
-
     @Test public void resetForgetsTheSequence() {
         BrowserHttpAuthAttempts attempts = new BrowserHttpAuthAttempts();
         assertEquals(1, attempts.challenge("bank.example", null));
@@ -48,7 +40,7 @@ public class BrowserHttpAuthAttemptsTest {
         assertEquals(4, attempts.challenge("a.example", "members"));
         assertEquals(1, attempts.challenge("a.example", "admin"));
         assertEquals(3, attempts.challenge("b.example", "members"));
-        attempts.documentCommitted();
+        attempts.reset();
         assertEquals(1, attempts.challenge("a.example", "members"));
         assertEquals(1, attempts.challenge("b.example", "members"));
     }
