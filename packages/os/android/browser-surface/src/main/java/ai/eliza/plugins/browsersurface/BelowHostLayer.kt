@@ -53,6 +53,15 @@ internal fun takesPageInput(layer: SurfaceLayer, foregrounded: Boolean, paused: 
     layer == SurfaceLayer.BELOW_HOST && foregrounded && !paused && !disposed
 
 /**
+ * True when resuming may restore a tab's host-rects input authority. Pausing
+ * withdraws it from every tab; only the still-presented below-host tab had
+ * its rects accepted by `present()` (which validates them before presenting),
+ * so only that tab gets authority back without a fresh `present()`.
+ */
+internal fun hostRectsReceivedOnResume(layer: SurfaceLayer, presented: Boolean): Boolean =
+    presented && layer == SurfaceLayer.BELOW_HOST
+
+/**
  * Child index for a new surface container: appended (drawn above the host) for
  * `above-host`, or at the host WebView's own index (drawn below it) for `below-host`.
  */
