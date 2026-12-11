@@ -62,6 +62,7 @@ module pure {
   const unfinishedMonth = new RegExp(String.raw`\b(?:${monthNames})\.(?:[ \t]+0)?[ \t]*$`, "u")
   const unfinishedClock = new RegExp(String.raw`${clockStart}${clock}[ \t]*[ap](?:\.|\.?[ \t]*m\.(?:[ \t]+t(?:o)?)?)[ \t]*$`, "iu")
   const abbreviation = /\b(?:Dr|Mr|Mrs|Ms|Prof|Jr|Sr|St|vs|e\.g|i\.e)\./gi
+  const dottedName = /(?:\b[A-Z]\.[ \t]+){1,}[A-Z]\.(?=[ \t]+[A-Z])|\b(?:[A-Z]\.){2,}(?=[ \t]+\p{Ll})/gu
 
   function hidePeriods(text: string): string {
     return text.replaceAll(".", "·")
@@ -85,6 +86,7 @@ module pure {
       .replace(unfinishedMonth, hidePeriods)
       .replace(unfinishedClock, hidePeriods))
       .replace(abbreviation, hidePeriods)
+      .replace(dottedName, hidePeriods)
       .replace(namedDate, hidePeriods)
       .replace(clockRange, hidePeriods)
       .replace(clockWithMeridiem, hidePeriods)
