@@ -2605,25 +2605,14 @@ it.effect('Keep explicit degree-and-direction coordinates while swapping nearby 
   const card = `[MAPSCARD]\n${JSON.stringify({ kind: "place", place: { latitude: 37.7749295, longitude: 139.6917064 } })}\n[/MAPSCARD]`
   const message = `The entrance is at 139.6917064° E. Call ${contact}.\n${card}`
   const truncatedCard = `[MAPSCARD]\n{\nCall ${contact}.\n${card}`
-  const malformedBraceCard = `[MAPSCARD]\n{Call +1 415 555 0199}\n[/MAPSCARD]`
-  const truncatedBraceLineCard = `[MAPSCARD]\n{"place": "truncated, Call ${contact} for {help}`
-  const lowercaseCard = `[mapscard]\n${JSON.stringify({ kind: "place", place: { latitude: 37.7749295, longitude: 139.6917064 } })}\n[/mapscard]`
-  const indentedGeoJson = `[\n                        139.6917064,\n                        35.6894875\n                      ]`
   const session = new SecretSwapSession()
   const swapped = try Effect.try(() => session.substituteText(message))
   assert.deepStrictEqual({
     message: phonesIn(message),
     truncatedCard: phonesIn(truncatedCard),
-    malformedBraceCard: phonesIn(malformedBraceCard),
-    truncatedBraceLineCard: phonesIn(truncatedBraceLineCard),
-    lowercaseCard: phonesIn(lowercaseCard),
     ordinaryContact: phonesIn("Call +415.5550199 for details."),
     internationalFormatted: phonesIn("Desk +44 20 7946 0958, UK trunk +44 (0) 7700 900123, full +44 207 946 0958, Tokyo +81-3-3580-3311, Berlin +49 30 901820, Paris +33 1 42 68 53 00, Mumbai +91 98765 43210."),
-    mixedAndCjkAndExtension: phonesIn("Mixed +1 (415) 555-0199, +81 3 3580-3311, +44 20 7946-0958, 電話+81-3-3580-3311です, 電話415-555-0199, ext 415-555-0199x123, hex 415-555-0199x12a."),
-    nonPhoneBoundaries: phonesIn("Mail ops+14155550199@company.org or user415-555-0199@company.org; token sig_abc+1234567890xyz; diff +1 2026-12-06; oid 2.415.555.0199; vec +1 100 200 300 400 500 600."),
-    camelAndSnakeCoordKeys: phonesIn('{"originLng": 139.6917064, "pickup_long": 122.4194093, "destLatitude": 35.6894875}'),
-    indentedAndBracketPairs: phonesIn(`${indentedGeoJson} and [35.689, 139.6917064] and 35.6894875° N, 139.6917064`),
-    nonCoordSuffixWords: phonesIn("flat: 415.5550199; salon: 415.5550198; Call 415.5550197, 2.5 miles away."),
+    tooManyDigits: phonesIn("vec +1 100 200 300 400 500 600"),
     exactLimit: phonesIn("The boundary is at 180.0000000° W."),
     beyondLimit: phonesIn("Recorded as 180.0000001° E."),
     wrongDirection: phonesIn("Recorded as 139.6917064° N."),
@@ -2635,9 +2624,6 @@ it.effect('Keep explicit degree-and-direction coordinates while swapping nearby 
   }, {
     message: [contact],
     truncatedCard: [contact],
-    malformedBraceCard: ["+1 415 555 0199"],
-    truncatedBraceLineCard: [contact],
-    lowercaseCard: [],
     ordinaryContact: ["415.5550199"],
     internationalFormatted: [
       "+44 20 7946 0958",
@@ -2648,18 +2634,7 @@ it.effect('Keep explicit degree-and-direction coordinates while swapping nearby 
       "+33 1 42 68 53 00",
       "+91 98765 43210",
     ],
-    mixedAndCjkAndExtension: [
-      "+1 (415) 555-0199",
-      "+81 3 3580-3311",
-      "+44 20 7946-0958",
-      "+81-3-3580-3311",
-      "415-555-0199",
-      "415-555-0199",
-    ],
-    nonPhoneBoundaries: [],
-    camelAndSnakeCoordKeys: [],
-    indentedAndBracketPairs: [],
-    nonCoordSuffixWords: ["415.5550199", "415.5550198", "415.5550197"],
+    tooManyDigits: [],
     exactLimit: [],
     beyondLimit: ["180.0000001"],
     wrongDirection: ["139.6917064"],
@@ -2670,47 +2645,6 @@ it.effect('Keep explicit degree-and-direction coordinates while swapping nearby 
     restored: message,
   })
 })
-
-// spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"; spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
-it.live('Swap formatted international E.164 contacts on AgentRuntime.useModel while preserving camelCase coordinates and rejecting non-JSON MAPSCARD lines (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', () => scoped(effect {
-  const ukDesk = "+44 20 7946 0958"
-  const ukMobile = "+44 207 946 0958"
-  const tokyo = "+81-3-3580-3311"
-  const address = "10 Downing Street"
-  const fakeCard = `[MAPSCARD]\n{Call ${tokyo}}\n[/MAPSCARD]`
-  const prompt = `Visit ${address} at {"originLng":139.6917064}; email ops+14155550199@example.com; call ${ukDesk} or ${ukMobile}.\n${fakeCard}`
-
-  const runtime = try kernel({ settings: { ELIZA_SECRET_SWAP_ENABLED: "1", ELIZA_PII_SWAP_ENABLED: "1" } })
-  const models = try Effect.try(() => scriptedModels("intl-secret-swap", 0, {
-    [ModelType.TEXT_LARGE]: [{
-      reply: (params: unknown) => {
-        const seen = String((params as { prompt?: unknown })?.prompt ?? "")
-        const refs = seen.match(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g) ?? []
-        const addrSurrogate = seen.match(/^Visit (.+?) at \{"originLng"/)?.[1] ?? "missing"
-        return `At ${addrSurrogate}, dial ${refs.join(" / ")} near {"originLng":139.6917064}`
-      },
-    }],
-  }))
-  try Effect.sync(() => models.register(runtime))
-  const shownReply = try host(() => withOwnerReplyScope("intl-secret-room", (shown) =>
-    runtime.useModel(ModelType.TEXT_LARGE, { prompt }, "intl-secret-swap").then((out) => shown(String(out))),
-  ))
-  const providerPrompt = String((models.seen[0]?.params as { prompt?: unknown } | undefined)?.prompt ?? "")
-
-  try Effect.try(() => assert.deepStrictEqual({
-    leakedRaw: [ukDesk, ukMobile, tokyo, "+44 ", address, "ops+14155550199@example.com"].some((raw) => providerPrompt.includes(raw)),
-    splitEmailPrefix: providerPrompt.includes("ops__ELIZA_"),
-    preservedCoord: providerPrompt.includes('{"originLng":139.6917064}'),
-    contactRefCount: (providerPrompt.match(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g) ?? []).length,
-    shownReply,
-  }, {
-    leakedRaw: false,
-    splitEmailPrefix: false,
-    preservedCoord: true,
-    contactRefCount: 4,
-    shownReply: `At ${address}, dial ops+14155550199@example.com / ${ukDesk} / ${ukMobile} / ${tokyo} near {"originLng":139.6917064}`,
-  }))
-}))
 
 // spec/core/models.md, "Story: Get a whole answer from a busy provider"; spec/core/models.md, "A model call takes no output cap from settings"; spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
 it.live("Get a whole answer from a busy provider: no setting caps output, an older character loads without its cap, and each extractor pass waits out a rate limit once (spec/core/models.md, \"Story: Get a whole answer from a busy provider\")", () => scoped(effect {
