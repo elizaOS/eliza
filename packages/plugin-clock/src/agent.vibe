@@ -117,7 +117,7 @@ function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
   const label = givenText(target.label)?.toLowerCase()
   if (label !== undefined) {
-    const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
+    const named = timers.filter((timer) => (op === "cancel" || live(timer)) && timer.label.toLowerCase() === label)
     return named.length === 1 ? named[0] : undefined
   }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
