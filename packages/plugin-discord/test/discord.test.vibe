@@ -453,6 +453,8 @@ describe("Route Discord messages and commands through the account that received 
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: "other", parentId: protoName }))
         assert.isNull(resolveDiscordGuildEntry({ "111": { requireMention: true } }, { id: "222", name: protoName }))
       }
+      assert.isNull(resolveDiscordGuildEntry({ "111": { slug: "!!!", requireMention: true } }, { id: "222", name: "???" }))
+      assert.strictEqual(resolveDiscordGuildEntry({ "111": { slug: "my-guild", requireMention: true } }, { id: "222", name: "My Guild" })?.slug, "my-guild")
       assert.isFalse(autoThreadMention)
       assert.isFalse(cmdBlocked)
       assert.isTrue(dmAllowed.allowed)

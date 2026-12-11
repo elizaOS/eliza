@@ -202,7 +202,7 @@ export function resolveDiscordGuildEntry(
     if (bySlug) return bySlug
   }
   for (const entry of Object.values(guilds)) {
-    if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
+    if (slug && entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
   }
   const wildcard = ownEntry(guilds, "*")
   if (wildcard) return wildcard
