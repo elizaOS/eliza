@@ -15,6 +15,7 @@ import {
   readDocument,
   runtimeKnowledgeStoreLayer,
   scoreChunksBm25AndCosine,
+  tokenizeText,
 } from "../src/index.vibe"
 
 function knowledgeRuntime() {
@@ -54,6 +55,10 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.strictEqual(chunks.length >= 3, true)
       assert.strictEqual(chunks[0].chunkId, "doc-consensus#0")
       assert.strictEqual(chunkText("empty", "   \n\t  ").length, 0)
+      assert.deepStrictEqual(tokenizeText("Café résumé"), ["café", "résumé"])
+      assert.deepStrictEqual(tokenizeText("Cafe\u0301 re\u0301sume\u0301"), ["caf\u00e9", "r\u00e9sum\u00e9"])
+      assert.strictEqual(chunkText("doc-russian", "Распределённый консенсус координирует состояние.").length, 1)
+      assert.strictEqual(chunkText("doc-chinese", "分布式共识协议协调状态转换。").length, 1)
     })
 
     const hybridChunks = [
@@ -66,6 +71,10 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.strictEqual(lexicalOnly.length, 1)
       assert.strictEqual(lexicalOnly[0].chunk.docId, "a")
       assert.strictEqual(lexicalOnly[0].cosineScore, 0)
+    })
+    const russianChunks = chunkText("doc-russian", "Распределённый консенсус координирует состояние.")
+    try Effect.try(() => {
+      assert.strictEqual(scoreChunksBm25AndCosine("консенсус", russianChunks).length, 1)
     })
 
     const hybrid = scoreChunksBm25AndCosine("programming", hybridChunks, { queryEmbedding: [1, 0, 0] })
