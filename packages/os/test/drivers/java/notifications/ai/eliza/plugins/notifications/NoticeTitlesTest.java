@@ -8,6 +8,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -129,6 +132,37 @@ public final class NoticeTitlesTest {
     check("succeeded".equals(coordinator.postApproval(plain, binding, route("owner", "plain"), expires, now)), "an approval without a title is published");
     check(poster.active.get(plain).equals(CONFIGURED + "\n" + BODY) && digest(CONFIGURED).equals(new JSONObject(store.values.get(APPROVALS)).getJSONObject(plain).getString("digest")), "no title means the configured one");
     check("succeeded".equals(delivery.publishApproval(plain, binding, null, expires, now + minute)), "a null title matches the configured receipt");
+
+    // The owner fence must not land between an approval post's prepare and its publish: while the
+    // post is held in its host check, withdrawOtherOwners waits, then suspends the posted notice.
+    Store fenceStore = new Store();
+    Poster fencePoster = new Poster();
+    NoticeCoordinator fence = new NoticeCoordinator(new NoticeDelivery(DELIVERY, fenceStore, fencePoster), new NoticeRoutes(fenceStore, ROUTES));
+    String fenced = "approval-" + "5".repeat(64);
+    CountDownLatch prepared = new CountDownLatch(1), release = new CountDownLatch(1);
+    AtomicReference<String> posted = new AtomicReference<>();
+    AtomicReference<Integer> withdrawn = new AtomicReference<>();
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread post = new Thread(() -> {
+      try {
+        posted.set(fence.postApproval(fenced, binding, route("owner", "fence"), title, expires, now,
+            () -> { prepared.countDown(); if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("post was never released"); }));
+      } catch (Throwable error) { failure.compareAndSet(null, error); }
+    });
+    post.start();
+    check(prepared.await(10, TimeUnit.SECONDS), "the approval post reaches its host check");
+    Thread sweep = new Thread(() -> {
+      try { withdrawn.set(fence.withdrawOtherOwners(NoticeOwner.fromRoute(route("second", "x")), now + minute)); }
+      catch (Throwable error) { failure.compareAndSet(null, error); }
+    });
+    sweep.start();
+    Thread.sleep(500);
+    check(sweep.isAlive() && fencePoster.active.isEmpty(), "the owner fence waits for the in-flight approval post");
+    release.countDown();
+    post.join(10_000);
+    sweep.join(10_000);
+    check(failure.get() == null && "succeeded".equals(posted.get()) && withdrawn.get() != null && withdrawn.get() == 1 && !fencePoster.active.containsKey(fenced),
+        "the fence then suspends the approval the post published");
     System.out.println("NoticeTitlesTest checks: " + checks);
   }
 }

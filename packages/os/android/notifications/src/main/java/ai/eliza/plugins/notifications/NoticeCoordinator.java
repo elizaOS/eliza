@@ -63,12 +63,14 @@ public final class NoticeCoordinator {
   * keeps a route that no later call would free. */
  public void withdrawApproval(String id,long now)throws Exception{try{delivery.withdrawApproval(id,now);}finally{routes.forget(id);}}
  /** Persist the privacy fence before touching OS notices. Approvals of other owners are suspended (their
-  * owner may return); results are withdrawn. Repeated calls complete an interrupted cancellation. */
- public int withdrawOtherOwners(JSONObject owner,long now)throws Exception{
+  * owner may return); results are withdrawn. Repeated calls complete an interrupted cancellation. Holds
+  * the same delivery lock as the posts, so the fence cannot land between a post's prepare and its
+  * publish and leave that post's notice shown to the new owner. */
+ public int withdrawOtherOwners(JSONObject owner,long now)throws Exception{return delivery.exclusive(()->{
   routes.owner(owner);Exception first=null;int withdrawn=0;
   for(String id:routes.noticesOfOtherOwners(owner)){try{if(NoticeDelivery.approvalId(id))delivery.suspendApproval(id,now);else delivery.withdraw(id);withdrawn++;}catch(Exception failure){if(first==null)first=failure;}}
   if(first!=null)throw first;return withdrawn;
- }
+ });}
  /** Caller revalidated the exact pending approval without authorizing it. Rotate its tap before quiet dispatch. */
  public String resumeApproval(String id,String binding,JSONObject route,long expiresAt,long now)throws Exception{return resumeApproval(id,binding,route,null,expiresAt,now);}
  /** resumeApproval of an approval posted with its own title (null: the configured title). */
