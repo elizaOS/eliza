@@ -73,6 +73,7 @@ import {
   type ComputerUseHostDriver,
 } from "../src/index.vibe"
 import { killHostApp, performHostWindowControl } from "../src/platform.vibe"
+import { blockGridFromImage } from "../src/scene.vibe"
 
 function makeFakeDriver(pngBase64: string, log: string[]): ComputerUseHostDriver {
   let clip = "initial-clipboard"
@@ -578,6 +579,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const gridB = blockGrid(bytesB, 2, 2)
       const dirty = diffBlocks(gridA, gridB, 1)
       const coalesced = coalesceDirtyBlocks(dirty)
+      const edgeData = (edge: number) => Uint8Array.from({ length: 100 }, (_, i) => (i % 10 >= 8 ? edge : 255 - (i % 10) * 20))
+      const edgeDirty = diffBlocks(blockGridFromImage({ width: 10, height: 10, channels: 1, data: edgeData(95) }, 4, 4), blockGridFromImage({ width: 10, height: 10, channels: 1, data: edgeData(255) }, 4, 4), 1)
 
       const store = new ScreenStateStore({ maxEntries: 4, maxImages: 2 })
       const first = store.ingestCapture({ displayId: 0, width: 1280, height: 720, scaleFactor: 1, pngBase64: pngA, capturedAt: 1000 })
@@ -589,6 +592,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(hamming(hashA, hashA), 0)
         assert.ok(hamming(hashA, hashB) > 0)
         assert.ok(dirty.length > 0 && coalesced !== null)
+        assert.ok(edgeDirty.length > 0)
         assert.strictEqual(first.changed, true)
         assert.strictEqual(dup.changed, false)
         assert.ok(dup.tokensAvoided > 0)
