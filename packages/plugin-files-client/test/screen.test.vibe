@@ -11,6 +11,9 @@ import {
   filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
 } from "../src/screen/index.vibe"
 import * as From from "../src/screen/senders.auth.vibe"
+import { FilesVolume } from "../src/storage/volume.vibe"
+import { LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
+import { importLibraryFile, libraryVolume } from "../src/storage/library-volume.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -744,4 +747,30 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it.effect('Share what I selected when folders hold the same name (spec/files/screen/change.md, "Story: Share what I selected")', effect () => {
+  let rows: LibraryRow[] = []
+  const store = Layer.succeed(LibraryStore, {
+    rows: () => succeed(rows),
+    commit: (plan) => effect {
+      const next = plan(rows)
+      if (typeof next !== "string") rows = [...rows.filter((row) => !next.remove.includes(row.id) && !next.put.some((put) => put.id === row.id)), ...next.put]
+    },
+  })
+  const status = <A, E extends { readonly status: string }, R>(plan: A!E!R) => map(Effect.flip(plan), (error) => error.status)
+  provide libraryVolume().pipe(Layer.provideMerge(store)) {
+    const volume = try FilesVolume
+    for (const folderName of ["A", "B"]) {
+      assert.equal(try volume.createFolder("", folderName), folderName)
+      try importLibraryFile(folderName, { name: "report.txt", mimeType: "text/plain", bytes: new TextEncoder().encode(`from ${folderName}`) as Uint8Array<ArrayBuffer> })
+      assert.equal(try volume.createFolder(folderName, "Docs"), `${folderName}/Docs`)
+      try importLibraryFile(`${folderName}/Docs`, { name: "notes.txt", mimeType: "text/plain", bytes: new TextEncoder().encode(`docs ${folderName}`) as Uint8Array<ArrayBuffer> })
+    }
+    assert.deepEqual([
+      try status(volume.share(["A/report.txt", "B/report.txt"])),
+      try status(volume.share(["A/Docs", "B/Docs"])),
+      try status(volume.share(["A/report.txt", "A/report.txt"])),
+    ], ["unsupported", "unsupported", "unsupported"])
+  }
 })

@@ -115,10 +115,14 @@ effect function freeNameIn(all: readonly LibraryRow[], folderId: string, name: s
 
 effect function archiveOf(all: readonly LibraryRow[], selected: readonly string[]) {
   const files: { path: string; bytes: Uint8Array<ArrayBuffer> }[] = []
+  const taken = new Set<string>()
   for (const raw of selected) {
     const path = visiblePath(raw)
     const row = path === undefined ? undefined : rowAt(all, path)
     if (row === undefined) throw refused("missing", "A selected item changed. Refresh and select again.")
+    const top = freeName(row.name, taken, row.directory)
+    if (top === undefined) throw refused("invalid", "Choose files with distinct relative archive paths.")
+    taken.add(top)
     for (const id of subtreeOf(all, row.id)) {
       const item = all.find((candidate) => candidate.id === id)
       if (item === undefined) continue
@@ -129,6 +133,7 @@ effect function archiveOf(all: readonly LibraryRow[], selected: readonly string[
         name = `${above.name}/${name}`
         parent = above.parentId
       }
+      name = top + name.slice(row.name.length)
       if (item.directory) files.push({ path: `${name}/`, bytes: new Uint8Array(0) })
       else if (item.bytes === undefined) throw refused("failed", "File bytes unavailable.")
       else files.push({ path: name, bytes: item.bytes })
