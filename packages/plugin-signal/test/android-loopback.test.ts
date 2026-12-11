@@ -70,7 +70,14 @@ function mockSearchPayload(query: string): Record<string, unknown> {
   return { ok: true, query: q, results: results.slice(0, reqLimit) }
 }
 
-async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<MockBridgeServer> {
+function bridgeFillerChats(count: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, index) => {
+    const id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`
+    return { id, type: "direct", title: `Bridge ${index + 1}`, number: "+15550101", aci: id, lastMessage: "See attached", lastMessageAt: 1700000005000, unreadCount: 2 }
+  })
+}
+
+async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1): Promise<MockBridgeServer> {
   const requests: MockBridgeServer["requests"] = []
   const state: MockBridgeServer["state"] = {
     connected: false,
@@ -149,7 +156,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string): Promise<Mock
       if (req.method === "GET" && path === "/chats") {
         sendJson(200, {
           ok: true,
-          chats: [{
+          chats: [...bridgeFillerChats(chatCount - 1), {
             id: PEER_UUID,
             type: "direct",
             title: "Alice",
@@ -351,6 +358,45 @@ async function openLoopbackHarness(baseUrl: string, sessionFile: string) {
   return { api, account, callRoute: createRouteCaller(signalAccountRoutes(account, agent)) }
 }
 
+it('keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 30)
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-local-chat-"))
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "local-chat-session.json"))
+    const ready = await callRoute("GET", "/api/signal/account/status")
+    assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+    const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat", new AbortController().signal)
+    assert.strictEqual(localChat.chat, "aci:77777777-8888-4999-8111-222222222222")
+    const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+    assert.strictEqual(chatsReply.status, 200)
+    const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string }> }
+    assert.strictEqual(chatsBody.chats.length, 25)
+    assert.ok(chatsBody.chats.some((chat) => chat.chat === localChat.chat))
+    let newestLocalChat = localChat
+    for (let i = 2; i <= 26; i++) {
+      const uuid = "77777777-8888-4999-8111-" + String(i).padStart(12, "0")
+      newestLocalChat = await api.createChat(
+        "aci:" + uuid,
+        "Local Loopback Chat " + i,
+        new AbortController().signal,
+      )
+    }
+    const fullChatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+    assert.strictEqual(fullChatsReply.status, 200)
+    const fullChatsBody = fullChatsReply.body as { chats: Array<{ chat: string; title: string }> }
+    assert.strictEqual(fullChatsBody.chats.length, 25)
+    assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
+    assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
 describe("Android loopback Signal bridge adapter", () => {
   it('a refused reaction, edit or delete-for-everyone must not apply locally (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
     const originalFetch = globalThis.fetch
@@ -504,6 +550,49 @@ describe("Android loopback Signal bridge adapter", () => {
 
       assert.strictEqual(bridge.requests.some((r) => r.path.startsWith("/v1/") || r.path.startsWith("/v2/")), false)
       assert.strictEqual(bridge.requests.some((r) => r.method === "POST" && r.path === "/send-media"), true)
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('delete for me survives the next history refresh and search (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-delete-for-me-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+      const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "delete-for-me-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+      const chat = "aci:" + PEER_UUID
+      const firstHistoryReply = await callRoute("GET", "/api/signal/account/history", {
+        query: [["chat", chat], ["limit", "25"]],
+      })
+      assert.strictEqual(firstHistoryReply.status, 200)
+      const firstHistory = firstHistoryReply.body as { messages: Array<{ id: number; text: string }> }
+      assert.strictEqual(firstHistory.messages.length, 2)
+      const deletedId = firstHistory.messages.find((message) => message.text === "First hello")?.id
+      assert.ok(deletedId !== undefined)
+      const deleteReply = await callRoute("POST", "/api/signal/account/delete", {
+        body: { chat, message: deletedId, forEveryone: false },
+      })
+      assert.strictEqual(deleteReply.status, 200)
+      const secondHistoryReply = await callRoute("GET", "/api/signal/account/history", {
+        query: [["chat", chat], ["limit", "25"]],
+      })
+      assert.strictEqual(secondHistoryReply.status, 200)
+      const secondHistory = secondHistoryReply.body as { messages: Array<{ id: number; text: string }> }
+      assert.strictEqual(secondHistory.messages.length, 1)
+      assert.strictEqual(secondHistory.messages.some((message) => message.id === deletedId), false)
+      const searchReply = await callRoute("GET", "/api/signal/account/search", {
+        query: [["query", "hello"], ["chat", chat], ["limit", "25"]],
+      })
+      assert.strictEqual(searchReply.status, 200)
+      const searchBody = searchReply.body as { messages: Array<{ chat: string; text: string }> }
+      assert.strictEqual(searchBody.messages.length, 0)
     } finally {
       await bridge.close()
       rmSync(tempDir, { recursive: true, force: true })

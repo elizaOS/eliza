@@ -451,7 +451,7 @@ public final class CloudDeviceAccount {
   synchronized (LOCK) {
    JSONObject pending = newPending(method, duration);
    if (upgrade == null) {
-    if (credential() != null) throw new IllegalStateException("Sign out before adding another device account");
+    if (credential() != null || slots.read(ACK) != null) throw new IllegalStateException("Sign out before adding another device account");
    } else {
     JSONObject current = stored();
     if (!matchesUpgrade(current, upgrade) || leaseUpgradeStatus() != LeaseUpgradeStatus.REQUIRED || slots.read(ACK) != null)
