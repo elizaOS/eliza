@@ -274,7 +274,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   HistoryMove historyMove;
   FailedPage failedPage;
   TabStatus status;
-  BrowserReadingWorld readingWorld; BrowserBlobCapture capture; ActiveFind find; /** Latest main-frame request or redirect target (any thread). */ volatile String pendingMain; /** Origin of a submitted HTTP sign-in whose result is pending; Save waits for it. */ String authSaveOrigin; int authAttempts; boolean passkeys; String id, profile, opener, url = "", error = "", finishedUrl = "", lastCommittedUrl = ""; WebView web; OccludingSurfaceLayout frame; TextView message; /** Engine-attested login fields (null when the WebView cannot attest field origins). */ BrowserLoginFields fields; boolean priv, handedOff, loading, dead, committed, documentStarted, autofillEnabled; int httpStatus, autofillVirtualId=View.NO_ID; long navigation, loadStartNavigation; Runnable timeout;
+  BrowserReadingWorld readingWorld; BrowserBlobCapture capture; ActiveFind find; /** Latest main-frame request or redirect target (any thread). */ volatile String pendingMain; /** Origin of a submitted HTTP sign-in whose result is pending; Save waits for it. */ String authSaveOrigin; final BrowserHttpAuthAttempts authAttempts=new BrowserHttpAuthAttempts(); boolean passkeys; String id, profile, opener, url = "", error = "", finishedUrl = "", lastCommittedUrl = ""; WebView web; OccludingSurfaceLayout frame; TextView message; /** Engine-attested login fields (null when the WebView cannot attest field origins). */ BrowserLoginFields fields; boolean priv, handedOff, loading, dead, committed, documentStarted, autofillEnabled; int httpStatus, autofillVirtualId=View.NO_ID; long navigation, loadStartNavigation; Runnable timeout;
  }
 
  private record FailedPage(String session, String tab, String navigation, String url) {
@@ -416,7 +416,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   // A submitted HTTP sign-in stays open ("Signing in") until its navigation resolves.
   if(siteDialogTab==t&&!(startedCallback&&t.authSaveOrigin!=null))dismissSiteDialogs();
   if(fullscreenTab==t)exitFullscreen(true);
-  if(!startedCallback)t.authAttempts=0;
+  if(!startedCallback)t.authAttempts.reset();
   if(t.readingWorld!=null&&!startedCallback&&!keepReading)t.readingWorld.invalidate();
   t.navigation++;
   t.failedPage=null;
@@ -524,7 +524,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if (!liveDocumentTab(t) || !t.error.isEmpty() || !url.equals(t.web.getUrl())) return;
   if (WebViewCompat.getWebViewRenderProcess(t.web) == null) { fail(t,TabStatus.RENDERER_UNAVAILABLE); return; }
   clearTimeout(t); t.lastCommittedUrl=url; t.committed=true; t.loading=!(url.equals(t.finishedUrl) || t.web.getProgress()==100); t.url=url;
-  t.message.setVisibility(View.GONE); t.web.setVisibility(View.VISIBLE); finishAuthSave(t,url); syncAutofill(t); emit(t);
+  t.message.setVisibility(View.GONE); t.web.setVisibility(View.VISIBLE); finishAuthSave(t,url); if(t.httpStatus!=401&&t.httpStatus!=407)t.authAttempts.documentCommitted(); syncAutofill(t); emit(t);
  }
 
  private void paintDocument(Tab t,EngineDocument document) {
@@ -891,7 +891,8 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   // A repeated challenge means the previous answer was not accepted: never offer to save it.
   finishAuthSave(t,null);
   if(!promptable(t)){handler.cancel();fail(t,TabStatus.SIGN_IN_CANCELLED);return;}
-  if(++t.authAttempts>3){handler.cancel();fail(t,TabStatus.SIGN_IN_FAILED);return;}
+  int attempt=t.authAttempts.challenge(asked,realm);
+  if(attempt>3){handler.cancel();fail(t,TabStatus.SIGN_IN_FAILED);return;}
   float density=getContext().getResources().getDisplayMetrics().density;int pad=Math.round(20*density);
   android.widget.LinearLayout form=new android.widget.LinearLayout(getActivity());form.setOrientation(android.widget.LinearLayout.VERTICAL);form.setPadding(pad,pad/2,pad,0);
   // Provider fill/save needs the engine's own report of this challenge (exact request origin
@@ -910,7 +911,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   AutofillManager autofillState=getActivity().getSystemService(AutofillManager.class);
   boolean autofillOn=authOrigin!=null&&autofillState!=null&&autofillState.isEnabled();
   String managerLine=authOrigin==null?"\n"+authDecision.refusal:!autofillOn?"":autofillState.hasEnabledAutofillServices()?" "+config().hostName+"'s password manager can fill it, and offer to save it after the site accepts it, for "+authOrigin+".":" If your password manager supports this browser, it can fill or save it for "+authOrigin+".";
-  String message=asked+" asks you to sign in."+(label.isEmpty()?"":"\nThe site says: “"+label+"”")+"\n"+config().hostName+"'s browser does not keep this password."+managerLine+(t.authAttempts>1?"\n\nThe previous sign-in was not accepted.":"");
+  String message=asked+" asks you to sign in."+(label.isEmpty()?"":"\nThe site says: “"+label+"”")+"\n"+config().hostName+"'s browser does not keep this password."+managerLine+(attempt>1?"\n\nThe previous sign-in was not accepted.":"");
   boolean[] answered={false};
   // The buttons are wired after show() so Sign in can keep the prompt open while the site
   // answers, and Cancel ends the Autofill session before the fields disappear.
