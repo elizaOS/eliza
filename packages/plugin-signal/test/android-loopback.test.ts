@@ -445,11 +445,11 @@ describe("Android loopback Signal bridge adapter", () => {
       const startQrReply = await callRoute("POST", "/api/signal/account/sign-in/qr", { body: { deviceName: "Alpha Pixel" } })
       assert.strictEqual(startQrReply.status, 200)
       const qrStatus = startQrReply.body as { auth: { stage: string }; qrUri?: string }
-      assert.strictEqual(qrStatus.auth.stage, "LinkSecondaryNaming")
+      assert.strictEqual(qrStatus.auth.stage, "LinkSecondaryQr")
       assert.strictEqual(qrStatus.qrUri, "sgnl://linkdevice?uuid=prov-1&pub_key=pub-1")
 
       const pendingStatusReply = await callRoute("GET", "/api/signal/account/status")
-      assert.strictEqual((pendingStatusReply.body as { auth: { stage: string } }).auth.stage, "LinkSecondaryNaming")
+      assert.strictEqual((pendingStatusReply.body as { auth: { stage: string } }).auth.stage, "LinkSecondaryQr")
 
       bridge.state.linking = false
       bridge.state.connected = true
@@ -825,7 +825,7 @@ describe("Android loopback Signal bridge adapter", () => {
       const replyRes = await callRoute("POST", "/api/signal/account/reply", {
         body: { chat: `aci:${PEER_UUID}`, replyTo: 42, text: "Quoted text" },
       })
-      assert.strictEqual(replyRes.status, 502)
+      assert.strictEqual(replyRes.status, 501)
       assert.strictEqual((replyRes.body as { error?: { code: string } }).error?.code, "BRIDGE_UNSUPPORTED")
       assert.strictEqual(bridge.requests.filter((r) => r.path === "/send").length, sendCountBeforeReply)
 
