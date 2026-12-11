@@ -478,9 +478,15 @@ function mergeProviderResults(
   runtime: IAgentRuntime,
   cachedState: State,
   providerData: ProviderExecutionRecord[],
+  admittedProviderNames: ReadonlySet<string>,
 ): Record<string, CachedProviderResult> {
   const currentProviderResults: Record<string, CachedProviderResult> = {
     ...cachedProviders(cachedState),
+  }
+  for (const name of Object.keys(currentProviderResults)) {
+    if (!admittedProviderNames.has(name)) {
+      delete currentProviderResults[name]
+    }
   }
   for (const provider of runtime.providers) {
     if (isRestrictedProvider(provider)) {
@@ -668,13 +674,10 @@ effect function assertComposable(
 }
 
 function aggregateStateValues(
-  cachedState: State,
   providerOrderNames: string[],
   currentProviderResults: Record<string, CachedProviderResult>,
 ): Record<string, StateValue> {
-  const aggregatedStateValues: Record<string, StateValue> = {
-    ...cachedState.values,
-  }
+  const aggregatedStateValues: Record<string, StateValue> = {}
   for (const providerName of providerOrderNames) {
     const providerResult = currentProviderResults[providerName]
     if (providerResult?.values && typeof providerResult.values === "object") {
@@ -779,6 +782,7 @@ effect function composeState(
     runtime,
     cachedState,
     providerData,
+    new Set(providersToGet.map((provider) => provider.name)),
   )
   const orderedTexts: string[] = []
   for (const provider of providersToGet) {
@@ -835,7 +839,7 @@ effect function composeState(
   const conversationSeed = buildDeterministicSeed(runtime.agentId, message.roomId, "conversation")
   const newState = {
     values: {
-      ...aggregateStateValues(cachedState, providerOrderNames, currentProviderResults),
+      ...aggregateStateValues(providerOrderNames, currentProviderResults),
       __conversationSeed: conversationSeed,
       providers: providersText,
     },
