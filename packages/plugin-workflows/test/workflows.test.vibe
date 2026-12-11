@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { activityLabel, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
-import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
+import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, sha256Hex, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
@@ -1965,6 +1965,7 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}:alpha` }),
     dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}:beta` }),
   ]))
+  const crossFormDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: sha256Hex(`${longKeyPrefix}:alpha`) }))
   const noKeyPair = try promise(() => withFrozenDate(Date.now(), async () => [
     await dispatch.execute(receipt.workflowId, { source: "no-key-a" }),
     await dispatch.execute(receipt.workflowId, { source: "no-key-b" }),
@@ -1980,6 +1981,7 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
   for (const entry of longKeyPair) {
     if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
   }
+  if (crossFormDispatch.executionId !== undefined) try settled(rig.client, { id: crossFormDispatch.executionId, workflowId: receipt.workflowId })
   try rig.client.restoreRevision(receipt.workflowId, revList.currentVersionId)
   const conflictVersionDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
   unregisterWorkflowDispatchService(fakeRuntime)
@@ -2001,6 +2003,7 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchVersionConflict: conflictVersionDispatch.ok === false,
     dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
     dispatchLongKeysDistinct: longKeyPair.every((entry) => entry.ok && entry.dedup !== true) && longKeyPair[0]?.executionId !== longKeyPair[1]?.executionId,
+    dispatchCrossFormDistinct: crossFormDispatch.ok && crossFormDispatch.dedup !== true && crossFormDispatch.executionId !== longKeyPair[0]?.executionId,
     dispatchNoKeyOk: noKeyPair.every((entry) => entry.ok && entry.dedup !== true),
     dispatchNoKeyDistinct: noKeyPair[0]?.executionId !== noKeyPair[1]?.executionId,
     suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
@@ -2018,6 +2021,7 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchVersionConflict: true,
     dispatchMissing: true,
     dispatchLongKeysDistinct: true,
+    dispatchCrossFormDistinct: true,
     dispatchNoKeyOk: true,
     dispatchNoKeyDistinct: true,
     suiteCount: true,
