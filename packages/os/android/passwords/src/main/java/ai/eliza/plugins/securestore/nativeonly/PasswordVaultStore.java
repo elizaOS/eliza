@@ -71,6 +71,10 @@ public class PasswordVaultStore {
   private SecretKey keyLocked(boolean existing) throws Exception {
     checkDevice();
     KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
+    boolean orphanDeviceKey = devicePolicyFile != null && !existing && !exists()
+      && !devicePolicyFile.getBaseFile().exists()
+      && !new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists();
+    if (keys.containsAlias(alias) && orphanDeviceKey) keys.deleteEntry(alias);
     if (keys.containsAlias(alias)) {
       SecretKey key=(SecretKey)keys.getKey(alias,null);
       android.security.keystore.KeyInfo info=(android.security.keystore.KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore").getKeySpec(key,android.security.keystore.KeyInfo.class);
@@ -94,11 +98,16 @@ public class PasswordVaultStore {
     generator.init(spec.build());
     SecretKey generated = generator.generateKey();
     if (devicePolicyFile != null) {
-      byte[] marker = PasswordVaultFrame.seal(generated, devicePolicyAad(), devicePolicyValue(platformDeviceLock));
       FileOutputStream output = null;
-      try { output = devicePolicyFile.startWrite(); output.write(marker); devicePolicyFile.finishWrite(output); }
-      catch (Exception failure) { if (output != null) devicePolicyFile.failWrite(output); throw failure; }
-      verifyDeviceKeyProvenance(generated);
+      try {
+        byte[] marker = PasswordVaultFrame.seal(generated, devicePolicyAad(), devicePolicyValue(platformDeviceLock));
+        output = devicePolicyFile.startWrite(); output.write(marker); devicePolicyFile.finishWrite(output);
+        verifyDeviceKeyProvenance(generated);
+      } catch (Exception failure) {
+        if (output != null) devicePolicyFile.failWrite(output);
+        try { keys.deleteEntry(alias); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+        throw failure;
+      }
     }
     return generated;
   }

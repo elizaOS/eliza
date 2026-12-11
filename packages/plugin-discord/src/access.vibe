@@ -127,7 +127,10 @@ export function normalizeDiscordAllowList(
     const prefix = prefixes.find((p) => text.startsWith(p))
     if (prefix) {
       const candidate = text.slice(prefix.length).trim()
-      if (candidate) ids.add(candidate)
+      if (candidate) {
+        const mentionId = candidate.replace(/^<@!?/, "").replace(/>$/, "")
+        ids.add(/^\d+$/.test(mentionId) ? mentionId : candidate)
+      }
       continue
     }
     const slug = normalizeDiscordSlug(text)
