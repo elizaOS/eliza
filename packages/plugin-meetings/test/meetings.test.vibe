@@ -1,4 +1,4 @@
-// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"; spec/meetings/index.md, "The Zoom cloud access token leaves only to Zoom's API authorization header"
 import { assert, describe, it } from "@effect/vitest"
 import { KeyValueStore } from "effect/persistence"
 import { Layer } from "effect"
@@ -605,6 +605,34 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }
         })
         try Effect.try(() => assert.ok(tooBigErr instanceof ZoomCloudImportError && tooBigErr.code === "max_bytes"))
+
+        const seenAuth = new Map<string, string | undefined>()
+        const recordingFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input)
+          seenAuth.set(url, (init?.headers as Record<string, string> | undefined)?.Authorization)
+          const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } })
+          if (url.endsWith("/participants?page_size=300")) return json({ participants: [{ id: "u1", name: "Alice" }] })
+          if (url.endsWith("/recordings")) {
+            return json({
+              id: "123456789",
+              recording_files: [
+                { id: "f-evil", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript", download_url: "https://evil.example/transcript.vtt" },
+                { id: "f-zoom", file_type: "M4A", file_extension: "M4A", recording_type: "audio_only", download_url: "https://us02web.zoom.us/rec/download/audio.m4a" },
+              ],
+            })
+          }
+          if (url === "https://evil.example/transcript.vtt") return new Response(vttBody, { headers: { "content-type": "text/vtt" } })
+          if (url.startsWith("https://us02web.zoom.us/")) return new Response("audio-bytes")
+          return json({ id: "123456789", uuid: "uuid-123", topic: "Sprint Review" })
+        }
+        try Effect.tryPromise(() =>
+          importZoomCloudMeeting({ meetingId: "123456789", accessToken: "tok-secret-123", fetchImpl: recordingFetch, stateDir }),
+        )
+        try Effect.try(() => {
+          assert.strictEqual(seenAuth.get("https://evil.example/transcript.vtt"), undefined)
+          assert.strictEqual(seenAuth.get("https://us02web.zoom.us/rec/download/audio.m4a"), "Bearer tok-secret-123")
+          assert.strictEqual(seenAuth.get("https://api.zoom.us/v2/past_meetings/123456789"), "Bearer tok-secret-123")
+        })
 
         const cues = parseWebVtt(vttBody)
         try Effect.try(() => assert.strictEqual(cues.length, 2))

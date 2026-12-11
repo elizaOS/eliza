@@ -14,10 +14,14 @@ export async function zoomAuthorizedFetch(
   accept: string,
   token: Redacted.Redacted<SecretZoomToken>,
   fetchImpl?: ZoomFetchLike,
+  authorize = true,
 ): Promise<ZoomGuardedResponse> {
+  const headers = authorize
+    ? { Accept: accept, Authorization: `Bearer ${declassifyToZoomApi(Redacted.value(token))}` }
+    : { Accept: accept }
   if (fetchImpl) {
     const response = await fetchImpl(url, {
-      headers: { Accept: accept, Authorization: `Bearer ${declassifyToZoomApi(Redacted.value(token))}` },
+      headers,
     })
     return { response, release: async () => undefined }
   }
@@ -25,7 +29,7 @@ export async function zoomAuthorizedFetch(
     url,
     timeoutMs: 30_000,
     maxRedirects: 5,
-    init: { headers: { Accept: accept, Authorization: `Bearer ${declassifyToZoomApi(Redacted.value(token))}` } },
+    init: { headers },
   })
   return { response: guarded.response, release: guarded.release }
 }

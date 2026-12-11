@@ -1,4 +1,4 @@
-// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"; spec/meetings/index.md, "The Zoom cloud access token leaves only to Zoom's API authorization header"
 import {
   MEETING_ARTIFACT_SCHEMA_VERSION,
   toWellFormedUnicode,
@@ -174,6 +174,7 @@ export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promi
       ...fetchOptions,
       maxBytes: Math.min(maxFileBytes, remainingBudget),
       accept: "*/*",
+      authorize: downloadMayCarryToken(file.download_url, apiBase),
     })
     const staged = tracker.stepMachine(trackKey, { type: "stageDownload", fileBytes: bytes.byteLength })
     totalBytes += bytes.byteLength
@@ -277,14 +278,23 @@ async function requestJson<T>(
   }
 }
 
+function downloadMayCarryToken(downloadUrl: string, apiBase: string): boolean {
+  const url = URL.parse(downloadUrl)
+  if (url === null || url.username !== "" || url.password !== "") return false
+  const base = URL.parse(apiBase)
+  if (base !== null && url.origin === base.origin) return true
+  const host = url.hostname.toLowerCase()
+  return url.protocol === "https:" && (host === "zoom.us" || host.endsWith(".zoom.us") || host === "zoomgov.com" || host.endsWith(".zoomgov.com"))
+}
+
 async function guardedRequest(
   url: string,
-  options: { accessToken: Redacted.Redacted<SecretZoomToken>; fetchImpl?: FetchLike; requestIds: string[]; maxBytes: number; accept: string },
+  options: { accessToken: Redacted.Redacted<SecretZoomToken>; fetchImpl?: FetchLike; requestIds: string[]; maxBytes: number; accept: string; authorize?: boolean },
 ): Promise<Uint8Array> {
   let response: Response
   let release: (() => Promise<void>) | undefined
   try {
-    const guarded = await zoomAuthorizedFetch(url, options.accept, options.accessToken, options.fetchImpl)
+    const guarded = await zoomAuthorizedFetch(url, options.accept, options.accessToken, options.fetchImpl, options.authorize ?? true)
     response = guarded.response
     release = guarded.release
   } catch (error) {
