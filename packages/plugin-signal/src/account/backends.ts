@@ -961,7 +961,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
     state.bridgeChatIds.clear()
     state.chatOverlays.clear()
     state.messages.clear()
-  state.deletedMessageIds.clear()
+    state.deletedMessageIds.clear()
     state.stagedAttachments.clear()
     state.safetyNumbers.clear()
     state.bridgeMsgIdToNum.clear()
@@ -1272,7 +1272,7 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
         if (filterWire !== "" && wireChat !== filterWire) continue
         const msg = decodeBridgeMessage(rec, wireChat, state)
         if (msg === undefined) continue
-      if (state.deletedMessageIds.get(wireChat)?.has(msg.id) === true) continue;
+        if (state.deletedMessageIds.get(wireChat)?.has(msg.id) === true) continue
         messages.push(msg)
         if (!chatMap.has(wireChat)) {
           const cached = state.chats.get(wireChat)
@@ -1361,9 +1361,9 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       if (forEveryone) return loopbackUnsupported("Delete for everyone")
       const wire = normalizeWireChatId(chat)
       const rows = state.messages.get(wire) ?? []
-      const deleted = state.deletedMessageIds.get(wire) ?? new Set<number>();
-      deleted.add(message);
-      state.deletedMessageIds.set(wire, deleted);
+      const deleted = state.deletedMessageIds.get(wire) ?? new Set<number>()
+      deleted.add(message)
+      state.deletedMessageIds.set(wire, deleted)
       state.messages.set(wire, rows.map((m) => (m.id === message ? { ...m, deletedForMe: true } : m)))
       emit({ kind: "changed", chat: wire })
       return Promise.resolve()
