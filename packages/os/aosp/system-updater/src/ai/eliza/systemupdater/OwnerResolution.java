@@ -85,7 +85,8 @@ final class OwnerResolution {
     }
 
     boolean matches(UpdateJournal journal, Device observed) {
-        return device.equals(observed) && device.boot().equals(journal.intentBoot) && matchesCandidate(journal);
+        return device.equals(observed) && device.boot().equals(journal.intentBoot) && matchesCandidate(journal)
+                && (action != Action.FINISH_SUPERSEDED || !nonce.equals(journal.spentFinishNonce));
     }
 
     boolean matchesCandidate(UpdateJournal journal) {

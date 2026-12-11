@@ -20,7 +20,7 @@ export type WebSearchEdgeRunner = (
 ) => Promise<ActionResult>
 
 module node {
-  import { defineAction, isBlockedHostname, isPrivateIpAddress, type Action, type ActionResult, type Handled, type IAgentRuntime, type Plugin, type Refused } from "@elizaos/core"
+  import { defineAction, isBlockedHostname, isPrivateIpAddress, truncateWellFormed, type Action, type ActionResult, type Handled, type IAgentRuntime, type Plugin, type Refused } from "@elizaos/core"
   import { usableCitation } from "../gen/webSearch.ts"
   import { webSearch } from "../gen/webSearch.effect.vibe"
   import { admitEdgeProvider, compactSnippetLimit, type EdgeProviderChoice } from "../gen/webSearch__edge.ts"
@@ -48,18 +48,21 @@ module node {
   }
 
   function stripTrailingProsePunctuation(value: string): string {
-    let excessClosing = 0
+    const excessClosing: Record<string, number> = { ")": 0, "]": 0, "}": 0 }
+    const openerFor: Record<string, string> = { ")": "(", "]": "[", "}": "{" }
     for (const char of value) {
-      if (char === ")") excessClosing += 1
-      else if (char === "(") excessClosing -= 1
+      if (char in excessClosing) excessClosing[char] = (excessClosing[char] ?? 0) + 1
+      else if (char === "(") excessClosing[")"] = (excessClosing[")"] ?? 0) - 1
+      else if (char === "[") excessClosing["]"] = (excessClosing["]"] ?? 0) - 1
+      else if (char === "{") excessClosing["}"] = (excessClosing["}"] ?? 0) - 1
     }
     let end = value.length
     while (end > 0) {
-      const char = value[end - 1]
+      const char = value[end - 1] as string
       if (char === "," || char === "." || char === ";") end -= 1
-      else if (char === ")" && excessClosing > 0) {
+      else if (char in openerFor && (excessClosing[char] ?? 0) > 0) {
+        excessClosing[char] = (excessClosing[char] ?? 0) - 1
         end -= 1
-        excessClosing -= 1
       } else break
     }
     return value.slice(0, end)
@@ -193,7 +196,7 @@ module node {
 
   function compactText(raw: string, limit: number): string {
     const normalized = raw.replace(/\s+/g, " ").trim()
-    return normalized.length <= limit ? normalized : `${normalized.slice(0, Math.max(0, limit - 1))}…`
+    return normalized.length <= limit ? normalized : `${truncateWellFormed(normalized, Math.max(0, limit - 1))}…`
   }
 
   function extractCompactSnippet(source: WebSearchSourceEvidence): CompactSearchSnippet {
@@ -413,7 +416,7 @@ module node {
         query: "Specific public-web search query.",
       },
       summarize: (result, params) => {
-        const q = typeof params.query === "string" ? params.query.slice(0, 60) : ""
+        const q = typeof params.query === "string" ? truncateWellFormed(params.query, 60) : ""
         const urls = Array.isArray(result?.data?.sourceUrls) ? result.data.sourceUrls.length : 0
         return result?.success ? `WEB_SEARCH "${q}" (${urls} sources)` : `WEB_SEARCH "${q}" [failed]`
       },
