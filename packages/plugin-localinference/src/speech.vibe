@@ -8,7 +8,9 @@ export effect function speakLocally(text: string) {
   const engine = try InferenceEngine
   if (text.trim() === "") throw new SpeechInputRefused({ reason: "empty-text" })
   if (!(try engine.speechReady()).synthesis) throw new EngineUnavailable({ capability: "synthesis", reason: "on-device speech synthesis is not ready" })
-  return encodeWav(try engine.synthesize(text))
+  const wav = encodeWav(try engine.synthesize(text))
+  if (wav === undefined) throw new EngineUnavailable({ capability: "synthesis", reason: "on-device speech synthesis returned unusable audio" })
+  return wav
 }
 
 export effect function transcribeLocally(audio: Uint8Array) {

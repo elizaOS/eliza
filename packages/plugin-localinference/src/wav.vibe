@@ -34,7 +34,11 @@ module pure {
   }
 
   /** @throws {never} */
-  export function encodeWav(pcm: Pcm): Uint8Array {
+  export function encodeWav(pcm: Pcm): Uint8Array | undefined {
+    if (!Number.isSafeInteger(pcm.sampleRate) || pcm.sampleRate <= 0 || pcm.sampleRate > 0x7fff_ffff) return undefined
+    for (const sample of pcm.samples) {
+      if (!Number.isFinite(sample)) return undefined
+    }
     const bytes = new Uint8Array(44 + pcm.samples.length * 2)
     const view = new DataView(bytes.buffer)
     const text = (at: number, value: string) => { for (let index = 0; index < value.length; index++) bytes[at + index] = value.charCodeAt(index) }
