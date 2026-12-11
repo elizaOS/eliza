@@ -28,7 +28,7 @@ module node {
   import { createHash, randomUUID } from "node:crypto"
   import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
-  import { isAbsolute, join, relative, resolve } from "node:path"
+  import { isAbsolute, join, relative, resolve, sep } from "node:path"
   import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
@@ -68,7 +68,7 @@ module node {
     if (allowedRoot !== undefined) {
       const root = await realpath(allowedRoot)
       const rel = relative(root, resolved)
-      if (rel.startsWith("..") || isAbsolute(rel)) {
+      if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
         throw new Error("Local video path is outside the allowed directory.")
       }
     }
@@ -209,7 +209,10 @@ function manualCaptionTrack(language: string, offered: readonly { readonly url: 
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
   const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
-  const automatic = metadata.automatic_captions?.["en"] ?? []
+  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
+  const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
+    .map(([, offered]) => offered)
+    .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
 }
 
@@ -270,6 +273,45 @@ effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
   return loaded
 }
 
+export function normalizeCaptionText(text: string): string {
+  const blocks: string[][] = []
+  let block: string[] = []
+  for (const line of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
+    if (line.trim() === "") {
+      if (block.length > 0) blocks.push(block)
+      block = []
+    } else {
+      block.push(line)
+    }
+  }
+  if (block.length > 0) blocks.push(block)
+  const spoken: string[] = []
+  const isWebVtt = blocks.length > 0 && /^WEBVTT(?:\s|$)/.test(blocks[0]![0]!.trim())
+  for (let index = 0; index < blocks.length; index += 1) {
+    const entry = blocks[index]!
+    const first = entry[0]!.trim()
+    if (isWebVtt && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
+    const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
+    if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
+    const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
+    for (const line of payload) {
+      const clean = line
+        .replace(/<\/?[A-Za-z][^>]*>/g, "")
+        .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
+        .replace(/\{\\[^}]*\}/g, "")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, "\"")
+        .replace(/&(?:apos|#39);/g, "'")
+        .replace(/&amp;/g, "&")
+        .trim()
+      if (clean !== "") spoken.push(clean)
+    }
+  }
+  return spoken.join(" ")
+}
+
 effect function extractCaption(metadata: typeof videoMetadata.Type) {
   const selected = pinVideoCaption(metadata)
   if (selected.formatKind === "ExtractAudio") return ""
@@ -280,7 +322,7 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
     return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
   }
-  return text.split(/\r?\n/).filter((line) => line.trim() !== "" && !/^\d+$/.test(line.trim()) && !line.includes("-->") && line.trim() !== "WEBVTT").join(" ")
+  return normalizeCaptionText(text)
 }
 
 effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
