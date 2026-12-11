@@ -967,7 +967,7 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.equal(historyView.success, true)
         assert.match(historyView.text ?? "", /head -n 1/)
         const history = historyView.data as { readonly count: number; readonly entries: readonly CommandHistoryEntry[] }
-        assert.equal(history.count, 5)
+        assert.equal(history.count, 6)
         assert.deepEqual(history.entries.filter((entry) => entry.command === floodCommand).map((entry) => entry.stdoutPreview), [
           `${"x".repeat(floodPadding)} [REDACTED:github_token]\n`,
         ])
