@@ -512,6 +512,21 @@ export function decodeSignalContent(paddedBytes: Uint8Array): DecodedSignalConte
   }
 }
 
+function rawQueryParam(search: string, name: string): string | undefined {
+  // Signal link values are base64-like, not form-encoded: a literal "+" is data,
+  // not a space, so URLSearchParams (which decodes "+" to " ") must not be used.
+  for (const pair of search.replace(/^\?/, "").split("&")) {
+    const eq = pair.indexOf("=")
+    const rawKey = eq === -1 ? pair : pair.slice(0, eq)
+    let key = rawKey
+    try { key = decodeURIComponent(rawKey) } catch { /* keep raw key */ }
+    if (key !== name) continue
+    const rawValue = eq === -1 ? "" : pair.slice(eq + 1)
+    try { return decodeURIComponent(rawValue) } catch { return rawValue }
+  }
+  return undefined
+}
+
 export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined {
   const trimmed = raw.trim()
   if (!trimmed.startsWith("sgnl://linkdevice?")) return undefined
@@ -522,8 +537,8 @@ export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined
     return undefined
   }
   if (parsed.protocol !== "sgnl:" || parsed.hostname !== "linkdevice") return undefined
-  const uuid = parsed.searchParams.get("uuid")?.trim() ?? ""
-  const pubKey = parsed.searchParams.get("pub_key")?.trim() ?? ""
+  const uuid = rawQueryParam(parsed.search, "uuid")?.trim() ?? ""
+  const pubKey = rawQueryParam(parsed.search, "pub_key")?.trim() ?? ""
   if (uuid === "" || pubKey === "" || uuid.length > 128 || pubKey.length > 256) return undefined
   return { uuid, pubKey }
 }

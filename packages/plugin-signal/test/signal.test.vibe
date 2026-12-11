@@ -191,3 +191,10 @@ it.effect("Wire protobuf round-trips, strict URI parser, and loopback bridge con
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
 })
+
+it.effect("Signal link URI parser preserves unencoded plus in pub_key", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseSignalLinkUri("sgnl://linkdevice?uuid=abc&pub_key=ab+cd/ef=="), { uuid: "abc", pubKey: "ab+cd/ef==" })
+    assert.deepStrictEqual(parseSignalLinkUri("sgnl://linkdevice?pub_key=ab%2Bcd%2Fef%3D%3D&uuid=abc"), { uuid: "abc", pubKey: "ab+cd/ef==" })
+  })
+})
