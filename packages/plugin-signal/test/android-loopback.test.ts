@@ -621,7 +621,7 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
-  it("keeps a locally created loopback chat visible when the bridge list is full", async () => {
+  it("keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")", async () => {
     const fourMiB = randomBytes(4 * 1024 * 1024)
     const largePayloadB64 = fourMiB.toString("base64")
     const bridge = await startMockAlphaSignalBridge(largePayloadB64, 30)
@@ -653,6 +653,21 @@ describe("Android loopback Signal bridge adapter", () => {
       const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string }> }
       assert.strictEqual(chatsBody.chats.length, 25)
       assert.ok(chatsBody.chats.some((chat) => chat.chat === localChat.chat))
+      let newestLocalChat = localChat
+      for (let i = 2; i <= 26; i++) {
+        const uuid = "77777777-8888-4999-8111-" + String(i).padStart(12, "0")
+        newestLocalChat = await api.createChat(
+          "aci:" + uuid,
+          "Local Loopback Chat " + i,
+          new AbortController().signal,
+        )
+      }
+      const fullChatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual(fullChatsReply.status, 200)
+      const fullChatsBody = fullChatsReply.body as { chats: Array<{ chat: string; title: string }> }
+      assert.strictEqual(fullChatsBody.chats.length, 25)
+      assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
+      assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
     } finally {
       await bridge.close()
       rmSync(tempDir, { recursive: true, force: true })
