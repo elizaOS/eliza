@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { composeProduct, enrollUpdater, packBootAnimation, prepareProductContribution, type ComposeRequest, type EnrollmentRequest } from "../src/image/compose-product.vibe"
+import { listAndroidArtifactEntries } from "../src/image/apk.vibe"
 import { writeImageCapability } from "../src/image/provisioning.vibe"
 import { loadProfile } from "../src/image/source-lock.vibe"
 import { stageLauncher, validateDescriptor } from "../src/image/stage-launcher.vibe"
@@ -102,7 +103,7 @@ const CUTTLEFISH = {
   releaseConfig: "bp4a",
   launcher: { moduleName: LAUNCHER.moduleName, packageName: LAUNCHER.packageName },
 }
-const FRAMES = { "desc.txt": "1080 2400 30\np 1 0 part0\np 0 0 part1\n", "part0/00000.png": "frame-a", "part0/00001.png": "frame-b", "part1/00000.png": "frame-c" }
+const FRAMES = { "desc.txt": "1080 2400 30\np 1 0 part0\np 0 0 part1\n", "part0/00000.png": "frame-a", "part0/00001.png": "frame-b", "part0/trim.txt": "0 0 1080 2400\n", "part0/audio.wav": "audio", "part1/00000.png": "frame-c" }
 
 effect function pinnedSources(work: string, checkout: string) {
   const path = try Path.Path
@@ -179,6 +180,10 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     const frames = path.join(staged.work, "frames")
     try writeTree(frames, FRAMES)
     const packed = try packBootAnimation(frames)
+    const animation = path.join(staged.work, "bootanimation.zip")
+    try files.writeFile(animation, packed.bytes)
+    assert.include(try listAndroidArtifactEntries(animation), "part0/trim.txt")
+    assert.include(try listAndroidArtifactEntries(animation), "part0/audio.wav")
     const pixel = { ...PIXEL, productName: "acme_stallion_phone", bootAnimation: { sha256: packed.sha256 } }
     const base = { output: staged.output, source: staged.sources.pixel, purpose: "Production" as const, provisioning: PROVISIONING, bootAnimation: { kind: "frames" as const, directory: frames } }
     const at = (name: string, value: unknown) => writeJson(path.join(staged.work, `${name}.json`), value)
@@ -274,6 +279,20 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.strictEqual(try files.readFileString(path.join(staged.output, "acme_stallion_phone.mk")), makefile)
   }
 }, 240_000)
+
+it.effect(`Pack a frames boot animation with its part trim and sound (spec/os/image/product.md, "The boot animation is the stock one, or exactly the pinned archive of stored entries with a root desc.txt and a frame in every part")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const work = try scratch("image-product-boot-animation-extras")
+    const frames = path.join(work, "frames")
+    try writeTree(frames, { "desc.txt": "1080 2400 30\np 1 0 part0\n", "part0/00000.png": "frame-a", "part0/trim.txt": "0 0 1080 2400\n", "part0/audio.wav": "audio" })
+    const packed = try packBootAnimation(frames)
+    const animation = path.join(work, "bootanimation.zip")
+    try files.writeFile(animation, packed.bytes)
+    assert.deepStrictEqual([...(try listAndroidArtifactEntries(animation))].sort(), ["desc.txt", "part0/00000.png", "part0/audio.wav", "part0/trim.txt"])
+  }
+})
 
 it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on the stock device tree, refuse a production one without pinned host packages, and refuse a Pixel launcher on the system partition${suffix} (spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "The lunch choices are the product with its release configuration as userdebug and user, and production builds user"; spec/os/image/product.md, "The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once"; spec/os/image/product.md, "The product's launcher is the staged launcher, and on a Pixel it stays off the system partition and apart from the hardware config identity")`, effect () => {
   provide NodeServices.layer {
@@ -383,6 +402,11 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
 
     assert.deepStrictEqual(try enrollmentOf(request), ["EnrollmentPlanned"])
     assert.isFalse(try files.exists(enrollment))
+    const composed = try files.readFileString(makefile)
+    const commented = composed.replace("$(call inherit-product, vendor/acme/system-updater/product.mk)", "# $(call inherit-product, vendor/acme/system-updater/product.mk)")
+    try files.writeFileString(makefile, commented)
+    assert.deepStrictEqual(try enrollmentOf({ ...request, productMakefileSha256: sha256(commented) }), ["EnrollmentRefused"])
+    try files.writeFileString(makefile, composed)
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, manifestUrl: "http://updates.acme.test/m.json" } }), ["EnrollmentRefused", "ManifestNotHttps"])
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, hosts: ["cdn.acme.test"] } }), ["EnrollmentRefused", "ManifestHostNotListed"])
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, device: "vsoc_x86_64_only" } }), ["EnrollmentRefused", "DeviceDiffers"])

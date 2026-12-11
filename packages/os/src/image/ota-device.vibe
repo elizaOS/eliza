@@ -71,7 +71,7 @@ export effect function observeDevice(tool: DeviceTools) {
     selinux: mode === "Enforcing" ? "Enforcing" : mode === "Permissive" ? "Permissive" : "SelinuxUnread",
     verifiedBoot: boot === undefined ? { tag: "BootUnread" } : { tag: "BootRead", booted: boot },
     flashLocked: locked === "1", securityPatch: patchLevel(props.get("ro.build.version.security_patch")),
-    virtualAb: props.get("ro.virtual_ab.enabled") !== "false" } satisfies DeviceObservation
+    virtualAb: props.get("ro.virtual_ab.enabled") === "true" } satisfies DeviceObservation
 }
 
 export effect function observeSlots(tool: DeviceTools, original: Slot, device: string) {
