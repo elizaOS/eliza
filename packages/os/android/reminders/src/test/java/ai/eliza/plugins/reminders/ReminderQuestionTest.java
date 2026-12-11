@@ -150,4 +150,17 @@ public class ReminderQuestionTest {
   for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:org.robolectric.Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms())if(alarm.getTriggerAtMs()==at)scheduled=alarm;
   assertNotNull(scheduled);assertTrue(scheduled.isAllowWhileIdle());assertEquals(org.robolectric.shadows.ShadowAlarmManager.WINDOW_HEURISTIC,scheduled.getWindowLengthMs());
  }
+
+ @Test public void resavingAFinishedTodoIsRefusedInsteadOfReportedSaved()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();String name="resave"+UUID.randomUUID().toString().replace("-","");ReminderEngine engine=ReminderEngine.get(context,configuration(name,false),c->new Memory(name));
+  engine.saveTodo("todo","Buy milk","");
+  assertEquals("todo",engine.saveTodo("todo","Buy milk","").getString("status"));
+  engine.todoDecision(engine.selected("todo"),"done");
+  try{engine.saveTodo("todo","Buy milk","");fail("Completed to-do re-save reported saved");}catch(IllegalArgumentException expected){}
+  assertEquals("completed",engine.read("todo").getString("status"));
+  engine.todoDecision(engine.selected("todo"),"reopen");
+  engine.todoDecision(engine.selected("todo"),"cancel");
+  try{engine.saveTodo("todo","Buy milk","");fail("Cancelled to-do re-save reported saved");}catch(IllegalArgumentException expected){}
+  assertEquals("cancelled",engine.read("todo").getString("status"));
+ }
 }

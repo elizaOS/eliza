@@ -437,8 +437,8 @@ final class ReminderStore {
   if (!validId(id) || title == null || title.trim().isEmpty() || title.length() > 200 || body == null || body.length() > 4000 || title.indexOf(0)>=0 || body.indexOf(0)>=0) throw new IllegalArgumentException("Use a valid to-do ID, title up to 200 characters, and details up to 4000 characters");
   JSONObject previous=read(context,id);
   if(previous!=null){
-   // A retried save of the same to-do is idempotent; any other existing ID is refused.
-   if(previous.optBoolean("undated")&&previous.getString("title").equals(title.trim())&&previous.getString("body").equals(body))return previous;
+   // A retried save of the same open to-do is idempotent; any other existing ID is refused.
+   if(previous.optBoolean("undated")&&"todo".equals(previous.optString("status"))&&!deletionSuspended(previous)&&previous.getString("title").equals(title.trim())&&previous.getString("body").equals(body))return previous;
    throw new IllegalArgumentException("Reminder ID already exists");
   }
   SharedPreferences preferences=prefs(context);String reclaimedId=null;
