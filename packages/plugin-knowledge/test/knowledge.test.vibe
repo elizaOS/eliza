@@ -54,6 +54,17 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.strictEqual(chunks.length >= 3, true)
       assert.strictEqual(chunks[0].chunkId, "doc-consensus#0")
       assert.strictEqual(chunkText("empty", "   \n\t  ").length, 0)
+      const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+      const astral = [
+        chunkText("doc-astral-end", `${"a".repeat(599)}\u{1f600}${"b".repeat(200)}`),
+        chunkText("doc-astral-start", `${"a".repeat(519)}\u{1f600}${"b".repeat(200)}`),
+        chunkText("doc-astral-no-overlap", `${"a".repeat(63)}\u{1f600}${"b".repeat(100)}`, { maxChars: 64, overlapChars: 0 }),
+      ]
+      for (const astralChunks of astral) {
+        assert.strictEqual(astralChunks.length >= 2, true)
+        assert.strictEqual(astralChunks.every((chunk) => !loneSurrogate.test(chunk.text)), true)
+        assert.strictEqual(astralChunks.some((chunk) => chunk.text.includes("\u{1f600}")), true)
+      }
     })
 
     const hybridChunks = [
