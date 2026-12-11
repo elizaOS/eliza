@@ -85,9 +85,12 @@ const specActionKinds = {
 } as const satisfies Record<SafariActionPayload["kind"], SafariActionKind>
 
 export function normalizeSafariDomain(raw: string): string {
-  const withoutScheme = raw.trim().toLowerCase().replace(/^https?:\/\//, "")
-  const host = (withoutScheme.split("/")[0] ?? "").replace(/^www\./, "")
-  return host
+  const trimmed = raw.trim()
+  if (trimmed === "") return ""
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+  const parsed = URL.parse(`https://${withoutScheme}`)
+  if (parsed === null) return ""
+  return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
 }
 
 export function domainMatchesPolicyList(domain: string, list: readonly string[]): boolean {

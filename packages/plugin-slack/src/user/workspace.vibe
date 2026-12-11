@@ -399,6 +399,7 @@ export interface SlackWorkspaces {
   conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
   info(accountId: string, channel: string): SlackConversationView!(SlackFailure | SlackNoAccount)
   recent(accountId: string, limit: number): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
+  allConversations(accountId: string): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
   selectConversation(owner: Pick<SlackAccount, "accountId" | "userId">, destination: string): ConversationSelection!(SlackFailure | SlackNoAccount)
   countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount)
   noteActivity(accountId: string, channel: string, ts: string, ownerThreadReply: boolean): void!!
@@ -754,6 +755,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     conversation: found,
     info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel), try safeOwner(accountId), try safeDirectory(accountId)),
     recent: effect (accountId, limit) => sorted(cacheOf(accountId), (try listed(accountId)).value).slice(0, limit),
+    allConversations: effect (accountId) => sorted(cacheOf(accountId), (try listed(accountId)).value),
     selectConversation: conversationSelector(accounts.get, listed, directory),
     countSome,
     noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
