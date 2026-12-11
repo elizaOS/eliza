@@ -257,7 +257,7 @@ export class FormService extends Service {
   }
 
   getDefinition(formId: string): ResolvedFormDefinition | undefined {
-    return this.definitions.get(formId)
+    return this.definitions.get(formId.trim())
   }
 
   effect registerSubmissionCallbackEffect(
@@ -341,7 +341,8 @@ export class FormService extends Service {
     },
   ) {
     return try this.serial(effect {
-      const definition = this.definitions.get(params.formId)
+      const formId = params.formId.trim()
+      const definition = this.definitions.get(formId)
       const now = try this.host.now
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
@@ -351,7 +352,7 @@ export class FormService extends Service {
       const accepted = try machine.send({
         type: "startForm",
         ownerId: ref.ownerId,
-        formId: params.formId,
+        formId,
         visible,
         required,
         deadline,
@@ -537,3 +538,4 @@ export class FormService extends Service {
 }
 
 export const formServiceKey = serviceKey(formSessionService.instance, FormService)
+
