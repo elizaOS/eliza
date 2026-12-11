@@ -148,7 +148,7 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
     { method: "GET", path: `${base}/sync-control/report`, query: [{ key: "expectedRevision", accepts: { kind: "any" } }],
       handler: (input) => withControl(async (_held, control) => {
         const stated = input.query.get("expectedRevision")
-        const expected = stated !== null && /^(0|[1-9]\d*)$/.test(stated) ? Number(stated) : Number.NaN
+        const expected = stated !== undefined && /^(0|[1-9]\d*)$/.test(stated) ? Number(stated) : Number.NaN
         if (!Number.isSafeInteger(expected)) return invalid("sync report")
         const report = await runPromise(control.report(expected))
         return { status: 200, body: { report } }
