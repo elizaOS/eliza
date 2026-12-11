@@ -21,12 +21,13 @@ module node {
 
   export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
 
-  export function githubApi(answers: Readonly<Record<string, unknown>>, successStatus = 200) {
+  export function githubApi(answers: Readonly<Record<string, unknown | ((url: URL) => unknown)>>, successStatus = 200) {
     const sent: Sent[] = []
     const client = HttpClient.make((request, url) => {
       const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
       sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
-      const answer = answers[`${request.method} ${url.pathname}`]
+      const found = answers[`${request.method} ${url.pathname}`]
+      const answer = typeof found === "function" ? found(url) : found
       return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
         status: answer === undefined ? 404 : successStatus,
         headers: { "x-github-request-id": "fixture-github-request" },
@@ -179,10 +180,32 @@ describe(`List pull requests and triage notifications under the selected account
       personal: { success: true, text: "- octo/private: Private review (mention)" },
       shared: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
       sent: [
-        { url: "https://api.github.com/notifications?per_page=50", authorization: "Bearer github-local-personal-token" },
+        { url: "https://api.github.com/notifications?per_page=50&page=1", authorization: "Bearer github-local-personal-token" },
         { url: "https://api.github.com/user", authorization: "Bearer github-local-agent-token" },
         { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
       ],
+    }))
+  })
+})
+
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`Notification triage follows pages past the first fifty unread notifications (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
+    const api = try Effect.try(() => githubApi({
+      "GET /notifications": (url: URL) => url.searchParams.get("page") === "2" ? [notice(51)] : Array.from({ length: 50 }, (_, index) => notice(index + 1)),
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000027", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: result.success,
+      lines: result.text?.split("\n").length,
+      last: result.text?.split("\n").at(-1),
+      sent: api.sent.map(entry => entry.url),
+    }, {
+      success: true,
+      lines: 51,
+      last: "- octo/projects: Notice 51 (mention)",
+      sent: ["https://api.github.com/notifications?per_page=50&page=1", "https://api.github.com/notifications?per_page=50&page=2"],
     }))
   })
 })
