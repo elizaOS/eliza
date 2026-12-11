@@ -201,7 +201,7 @@ function entryKind(entry: string): PayloadEntry {
   if (modelSuffixes.some((suffix) => name.endsWith(suffix))) return "ModelEntry"
   if (MODEL_SERVER.test(name)) return "ModelServerEntry"
   if (INFERENCE_LIBRARY.test(name)) return "InferenceLibraryEntry"
-  return MODEL_DIRECTORY.test(entry) ? "ModelDirectoryEntry" : "OrdinaryEntry"
+  return MODEL_DIRECTORY.test(entry.toLowerCase()) ? "ModelDirectoryEntry" : "OrdinaryEntry"
 }
 
 function optionProblems(options: BuildAndroid): string[] {

@@ -46,4 +46,12 @@ public class ClockScheduleTest {
         assertFalse(ClockSchedule.audible("alarm", due, due + ClockSchedule.MISSED_AFTER_MS));
         assertTrue(ClockSchedule.audible("timer", due, due + 3_600_000));
     }
+
+    @Test public void aRingingAlertIsNotDeliveredWhileNotificationsAreBlocked() {
+        assertFalse(ClockSchedule.canPost(false, 4));
+        assertFalse(ClockSchedule.canPost(true, 0));
+        assertFalse(ClockSchedule.canPost(false, 0));
+        assertTrue(ClockSchedule.canPost(true, 4));
+        assertTrue(ClockSchedule.canPost(true, 1));
+    }
 }

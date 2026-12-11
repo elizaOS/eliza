@@ -58,10 +58,7 @@ export interface VisibilitySnapshot {
 const segmentPattern = /^[A-Za-z0-9_-]+$/
 
 function splitPathParts(raw: string): string[] {
-  return raw
-    .split(".")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
+  return raw.split(".").map((part) => part.trim())
 }
 
 export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
@@ -93,14 +90,12 @@ effect function collectControls(
 ): void!InvalidFormDefinition {
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
-    if (rawParts.length === 0) {
-      throw new InvalidFormDefinition({ reason: "Control name must not be empty." })
-    }
     const segments = [...prefix, ...rawParts]
     const path = try normalizeControlPath(segments)
     if (seen.has(path)) {
       throw new InvalidFormDefinition({ reason: `Duplicate normalized field path "${path}".`, fieldPath: path })
     }
+    seen.add(path)
     const normalizedDeps: string[] = [...parentDeps]
     for (const dep of control.dependsOn ?? []) {
       const depPath = try normalizeControlPath([dep])
@@ -109,7 +104,6 @@ effect function collectControls(
     if (control.children !== undefined && control.children.length > 0) {
       try collectControls(control.children, segments, path, normalizedDeps, out, seen)
     } else {
-      seen.add(path)
       out.push({
         path,
         segments,
@@ -207,10 +201,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
     const remaining = fields.map((f) => f.path).filter((path) => !order.includes(path))
     throw new CyclicFormDependency({ cycle: findCycle(remaining, depsByNode) })
   }
-  const ranks: Record<string, number> = {}
-  order.forEach((path, index) => {
-    ranks[path] = index
-  })
+  const ranks: Record<string, number> = Object.fromEntries(order.map((path, index) => [path, index] as const))
   if (!dependencyGraphAcyclic(edges, ranks)) {
     throw new CyclicFormDependency({ cycle: findCycle(fields.map((f) => f.path), depsByNode) })
   }
