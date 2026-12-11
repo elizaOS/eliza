@@ -171,3 +171,14 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Resolve an escalation delay only for a whole follow-up count (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
+  try Effect.try(() => {
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 1), 300_000)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0.5), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", Number.NaN), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", -1), null)
+  })
+})
