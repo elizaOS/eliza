@@ -150,4 +150,12 @@ public class ReminderQuestionTest {
   for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:org.robolectric.Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms())if(alarm.getTriggerAtMs()==at)scheduled=alarm;
   assertNotNull(scheduled);assertTrue(scheduled.isAllowWhileIdle());assertEquals(org.robolectric.shadows.ShadowAlarmManager.WINDOW_HEURISTIC,scheduled.getWindowLengthMs());
  }
+
+ @Test public void todoHistoryIsCappedLikeDatedReminderHistory()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();String name="history"+UUID.randomUUID().toString().replace("-","");ReminderEngine engine=ReminderEngine.get(context,configuration(name,false),c->new Memory(name));
+  engine.saveTodo("todo","Buy milk","");
+  for(int i=0;i<40;i++){engine.todoDecision(engine.selected("todo"),"done");if(i<39)engine.todoDecision(engine.selected("todo"),"reopen");}
+  assertEquals("completed",engine.read("todo").getString("status"));
+  assertEquals(32,engine.read("todo").getJSONArray("history").length());
+ }
 }

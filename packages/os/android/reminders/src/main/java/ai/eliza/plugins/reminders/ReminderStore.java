@@ -467,7 +467,7 @@ final class ReminderStore {
   if(action.equals("done")){
    if(!"todo".equals(status))throw new IllegalArgumentException("To-do is not open");
    JSONArray previous=row.optJSONArray("history"),history=new JSONArray();
-   if(previous!=null)for(int i=0;i<previous.length();i++)history.put(previous.get(i));
+   if(previous!=null)for(int i=Math.max(0,previous.length()-31);i<previous.length();i++)history.put(previous.get(i));
    history.put(new JSONObject().put("occurrenceId",row.getString("occurrenceId")).put("completedAt",now));
    row.put("history",history).put("status","completed").put("completedAt",now);
   }else if(action.equals("reopen")){
