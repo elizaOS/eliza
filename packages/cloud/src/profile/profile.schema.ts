@@ -73,6 +73,7 @@ export const BillingSettings = Schema.Struct({
   webhookSecretEnv: SecretName,
   publishableKey: pattern(/^pk_(?:live|test)_[A-Za-z0-9]{1,250}$/),
   plans: Schema.Struct({ plus_monthly: PlanBinding, pro_monthly: Schema.optionalKey(PlanBinding) }),
+  lifetimeProEmailDomain: Schema.optionalKey(pattern(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/)),
 });
 
 export const InferenceSettings = Schema.Struct({

@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { OLDER_IMAGE } from "../adopt.ts";
-import { type JobState } from "../job.ts";
+import { isLive, type JobState } from "../job.ts";
 import { parseRemoteProject, requirementsFor } from "../project.ts";
-import { BOX, boxFor, finish, GATE, git, jobKey, type link, onBox, owned, read, registerCleanup, runsLeft, sleep, startRun, text, until, write } from "./helpers.ts";
+import { BOX, boxFor, finish, GATE, git, jobKey, onBox, owned, read, registerCleanup, runsLeft, sleep, startRun, text, until, write } from "./helpers.ts";
 
 registerCleanup();
 
@@ -38,12 +38,19 @@ describe("run links: limits and images", () => {
   }, 300_000);
 
   it("stops a check at its own timeoutMinutes, counted from the command's start and not while the box was suspended, or once it has written nothing for its own stallMinutes, and says which key lengthens each", async () => {
-    const stopped = async (runId: string, script: string, limits: Record<string, number>, setup: string[] = [], meanwhile: (run: ReturnType<typeof link>, home: string) => Promise<void> = () => Promise.resolve()) => {
+    const stopped = async (label: string, script: string, limits: Record<string, number>, setup: string[] = []) => {
       const { home, request, worktree } = boxFor(script);
       const project = parseRemoteProject({ setup, include: [], node: process.versions.node, timeoutMinutes: 600, commands: { check: limits } }, "vibestack.json: remote", "strict");
+      const runId = `${label}-${path.basename(home)}`;
       const run = await startRun(home, runId, { ...request, script: "check", needs: requirementsFor([project], "check") });
-      await meanwhile(run, home);
-      const exit = await until(() => run.find("exit"), "the exit frame");
+      const exit = await until(() => run.find("exit"), "the exit frame").catch((error: unknown) => {
+        const job = path.join(home, ".vibestack", "runs", runId, "job.json");
+        if (label === "suspend" && fs.existsSync(job)) {
+          const owner = JSON.parse(fs.readFileSync(job, "utf8")) as JobState;
+          if (owner.s === "live" && isLive(runId, owner)) process.kill(owner.pid, "SIGCONT");
+        }
+        throw error;
+      });
       run.send({ t: "bye" }, 2);
       await run.closed;
       await until(() => (runsLeft(home).length === 0 ? true : undefined), "the owner to exit and forget the job");
@@ -51,29 +58,27 @@ describe("run links: limits and images", () => {
     };
     // The box is suspended for 20 s, its runner and command with it, as a stop and resume that keeps its memory does:
     // that time counts towards neither the ceiling (15 s) nor the command's 10 s of sleeps.
-    const suspend = async (run: ReturnType<typeof link>, home: string) => {
-      await until(() => (text(run.frames()).includes("started") ? true : undefined), "the suspended check to start");
-      const pids = new Set<number>();
-      const state = JSON.parse(fs.readFileSync(path.join(home, ".vibestack", "runs", "suspend-1", "job.json"), "utf8")) as { pid?: number };
-      if (state.pid) pids.add(state.pid);
-      const childPid = Number(fs.readFileSync(path.join(home, "suspend.pid"), "utf8").trim());
-      if (Number.isSafeInteger(childPid) && childPid > 0) pids.add(childPid);
-      for (const pid of pids) { try { process.kill(pid, "SIGSTOP"); } catch { /* exited */ } }
-      try {
-        await sleep(20_000);
-      } finally {
-        for (const pid of pids) { try { process.kill(pid, "SIGCONT"); } catch { /* exited */ } }
-      }
-    };
+    const suspend = `
+      set -e
+      owner=$(node -p 'require(process.env.HOME + "/.vibestack/runs/" + process.env.VIBESTACK_REMOTE_RUN + "/job.json").pid')
+      command=$$
+      echo started
+      kill -0 "$command"
+      (sleep 20; kill -CONT "$owner" || :; kill -CONT "$command" || :) &
+      kill -STOP "$owner" "$command"
+      for i in 1 2 3 4; do sleep 1; done
+      echo finished
+    `;
     const [ceiling, stall, prepared, suspended] = await Promise.all([
-      stopped("limit-1", "echo started; sleep 60; touch late", { timeoutMinutes: 0.04 }),
+      stopped("limit", "echo started; sleep 60; touch late", { timeoutMinutes: 0.04 }),
       // It writes for longer than its stall window: output is progress.
-      stopped("stall-1", "for i in 1 2 3 4 5; do echo $i; sleep 0.6; done; sleep 60; touch late", { stallMinutes: 0.05 }),
+      stopped("stall", "for i in 1 2 3 4 5; do echo $i; sleep 0.6; done; sleep 60; touch late", { stallMinutes: 0.05 }),
       // Its setup alone takes longer than its timeoutMinutes, which count from the command's start.
-      stopped("late-1", "echo ran", { timeoutMinutes: 0.08 }, ["sleep 6"]),
-      stopped("suspend-1", "echo $$ > \"$HOME/suspend.pid\"; echo started; for i in 1 2 3 4; do sleep 1; done; echo finished", { timeoutMinutes: 0.25 }, [], suspend),
+      stopped("late", "echo ran", { timeoutMinutes: 0.08 }, ["sleep 6"]),
+      stopped("suspend", suspend, { timeoutMinutes: 0.25 }),
     ]);
     expect(suspended).toMatchObject({ record: { outcome: "exited", exitCode: 0 }, out: "started\nfinished\n" });
+    expect(suspended.record && suspended.record.durationMs).toBeGreaterThan(15_000);
     expect(prepared).toMatchObject({ record: { outcome: "exited", exitCode: 0 }, out: "ran\n" });
     expect(ceiling).toMatchObject({ record: { outcome: "cancelled", exitCode: 130 }, late: false });
     expect(ceiling.said).toContain("[remote] timed out after 0 minutes; a longer limit is remote.commands.check.timeoutMinutes, or remote.timeoutMinutes for every command, in vibestack.json");
@@ -99,6 +104,10 @@ describe("run links: limits and images", () => {
     expect(exit.frame.t === "exit" && exit.frame.record).toMatchObject({ outcome: "failed", exitCode: 127 });
     first.send({ t: "bye" }, 2);
     await first.closed;
+    const args = ["$$", "${VSR_FIXTURE_VARIABLE}", "two words", ""];
+    const next = await finish(home, `args-${path.basename(home)}`, { ...request, argv: ["node", "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...args], env: { VSR_FIXTURE_VARIABLE: "expanded" } });
+    expect(next.record).toMatchObject({ outcome: "exited", exitCode: 0 });
+    expect(JSON.parse(next.out)).toEqual(args);
   }, 300_000);
 
   it("says after each run what the box holds, seals it only when nothing is still writing, and has a box that woke as a copy of it keep the depot, the repository and the provision record while it drops the other worktree, every run and the saved box's claims on the ledger, also when it was stopped midway", async () => {

@@ -331,7 +331,7 @@ module node {
       const realCwd = await resolveExistingDirectory(resolved, "cwd")
       const realRoot = await resolveExistingDirectory(path.resolve(this.opts.allowedRoot), "allowed root")
       const rel = path.relative(realRoot, realCwd)
-      return { cwd: realCwd, confined: rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)) }
+      return { cwd: realCwd, confined: rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) }
     }
 
     /** @throws {ElizaError} */

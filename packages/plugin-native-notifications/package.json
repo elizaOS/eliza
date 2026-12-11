@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-notification-mirror",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Host-configured, opt-in Android notification listener mirror for Eliza phone hosts.",
   "license": "MIT",
