@@ -208,13 +208,13 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
   return { content: trimmed, todoId: 0 }
 }
 
-function statusFilterOf(raw: string): TodoListFilter {
+function statusFilterOf(raw: string): TodoListFilter | undefined {
   const normalized = raw.trim().toLowerCase()
   if (normalized === "pending") return { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }
   if (normalized === "in_progress" || normalized === "in-progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
   if (normalized === "completed" || normalized === "done") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }
   if (normalized === "cancelled" || normalized === "canceled") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" }
-  return { tag: "EveryTodo" }
+  return undefined
 }
 
 const runtimeTodoServices = new WeakMap<IAgentRuntime, TodosService>()
@@ -424,6 +424,7 @@ export const todosAction = defineAction(todoActionInstance, {
     ListTodos: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
+        if (filter === undefined) return { refused: "Unknown to-do status filter. Use pending, in_progress, completed, or cancelled." }
         const rows = await service.list(ownerId, filter)
         const todos = rows.map((r) => r.value)
         return {
