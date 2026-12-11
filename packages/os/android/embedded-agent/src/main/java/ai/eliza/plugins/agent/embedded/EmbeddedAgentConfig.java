@@ -118,9 +118,21 @@ public final class EmbeddedAgentConfig {
   }
 
   private static String text(JSONObject words, String key) throws IOException {
-    String value = string(words, key).trim();
+    String value = trimLikeJs(string(words, key));
     if (value.isEmpty() || value.length() > 200) throw new IOException("Invalid embedded agent notification " + key);
     return value;
+  }
+
+  private static String trimLikeJs(String text) {
+    int start = 0, end = text.length();
+    while (start < end && jsSpace(text.charAt(start))) start++;
+    while (end > start && jsSpace(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
+
+  private static boolean jsSpace(char c) {
+    return c == ' ' || (c >= 0x09 && c <= 0x0d) || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+      || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
   }
 
   public static EmbeddedAgentConfig parse(String host, String character, String policy) throws IOException {
