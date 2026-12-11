@@ -99,7 +99,7 @@ public final class CalendarEventOptions {
    String until = rule.replaceAll(".*UNTIL=([0-9TZ]+).*", "$1");
    long last;
    try {
-    last = allDay ? java.time.LocalDate.parse(until, java.time.format.DateTimeFormatter.BASIC_ISO_DATE).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    last = allDay ? java.time.LocalDate.parse(until, java.time.format.DateTimeFormatter.ofPattern("uuuuMMdd").withResolverStyle(java.time.format.ResolverStyle.STRICT)).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
      : Instant.from(java.time.format.DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmssX").withResolverStyle(java.time.format.ResolverStyle.STRICT).parse(until)).toEpochMilli();
    } catch (java.time.DateTimeException invalid) { throw new IllegalArgumentException("Unsupported repeat rule"); }
    if (last < begin) throw new IllegalArgumentException("Repeat ends before the first event");

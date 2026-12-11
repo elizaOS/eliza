@@ -86,6 +86,8 @@ public final class CalendarBridgeContract {
   android.content.pm.PackageManager.editor="external.calendar";event.put("alerts",new org.json.JSONArray().put(10));PluginCall handoff=call(new JSObject().put("event",event));dispatch(plugin,"insertHandoff",handoff);status(handoff,"opened");require(!handoff.result.getBoolean("alertsPrefilled")&&Plugin.activity.launches==1&&host.provider.inserts==beforeHandoff,"Handoff claimed save or inserted");
   require(plugin.getClass().getMethod("saveOptions",PluginCall.class).getDeclaringClass()==CalendarPlugin.class,"Host still owns duplicate option behavior");
   event.remove("alerts");
+  event.put("rrule","FREQ=DAILY;UNTIL=20260230");try{ai.eliza.plugins.calendar.write.CalendarEventOptions.parse(event);throw new AssertionError("Impossible all-day UNTIL date accepted");}catch(IllegalArgumentException expected){}
+  event.put("rrule","FREQ=DAILY;UNTIL=20260228");ai.eliza.plugins.calendar.write.CalendarEventOptions.parse(event);event.put("rrule","FREQ=DAILY;COUNT=2");
   Host racing=new Host(className+"-race");Plugin.context=racing;racing.provider.readback=false;
   racing.provider.ready=new java.util.concurrent.CountDownLatch(2);racing.provider.releasePreparation=new java.util.concurrent.CountDownLatch(1);racing.provider.dispatch=new java.util.concurrent.CountDownLatch(1);racing.provider.releaseDispatch=new java.util.concurrent.CountDownLatch(1);
   CalendarPlugin first=(CalendarPlugin)Class.forName(className).getConstructor().newInstance(),second=(CalendarPlugin)Class.forName(className).getConstructor().newInstance();
