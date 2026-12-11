@@ -347,6 +347,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 true,
               )
               assert.strictEqual(isDuplicateTweetText("completely new topic", ["GM ☀️"]), false)
+              assert.strictEqual(countTwitterWeightedLength("see https://example.com/a."), 28)
+              assert.strictEqual(countTwitterWeightedLength("(https://example.com/a)"), 25)
+              assert.strictEqual(countTwitterWeightedLength("wow https://example.com/a!"), 28)
+              assert.strictEqual(countTwitterWeightedLength("https://en.wikipedia.org/wiki/X_(disambiguation)"), 23)
               assert.strictEqual(maxResultsFor(3, 10), 10)
               assert.strictEqual(maxResultsFor(3, 5), 5)
               assert.strictEqual(maxResultsFor(500, 10), 100)
