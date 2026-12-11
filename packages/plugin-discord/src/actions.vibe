@@ -26,7 +26,7 @@ import {
 } from "./guild-management.vibe"
 import * as From from "./senders.auth.vibe"
 import { lookupDiscordService, type DiscordService } from "./service.vibe"
-import { isValidSnowflake } from "./types.vibe"
+import { isValidSnowflake, normalizeSnowflake } from "./types.vibe"
 import { normalizeDiscordAudioLane } from "./voice.vibe"
 
 const maybeText = (value: MaybeText): string | undefined => value.tag === "SomeText" ? (value.given.trim() || undefined) : undefined
@@ -36,6 +36,14 @@ const maybeTexts = (value: MaybeTexts): string[] | undefined => value.tag === "S
 function nonEmpty(value: string): string | undefined {
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+function resolveVoiceIds(guildId: string, channelId: string): { guildId: string; channelId: string } | Refused {
+  const trimmedGuildId = normalizeSnowflake(guildId)
+  const trimmedChannelId = normalizeSnowflake(channelId)
+  return trimmedGuildId && trimmedChannelId
+    ? { guildId: trimmedGuildId, channelId: trimmedChannelId }
+    : { refused: "Voice operations require valid snowflake guildId and channelId." }
 }
 
 async function withService(
@@ -286,26 +294,36 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
       return { text, data: { activeCount: targets.length }, filed: [] }
     }),
     Join: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const res = await service.voice.joinChannel({ accountId, guildId: input.guildId, channelId: input.channelId })
-      return res.ok ? { text: `Joined voice channel ${input.channelId} (${res.targetId}).`, filed: [] } : { refused: res.error ?? "Failed to join voice." }
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const res = await service.voice.joinChannel({ accountId, guildId: ids.guildId, channelId: ids.channelId })
+      return res.ok ? { text: `Joined voice channel ${ids.channelId} (${res.targetId}).`, filed: [] } : { refused: res.error ?? "Failed to join voice." }
     }),
     Leave: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const ok = await service.voice.leaveChannel(accountId, input.guildId, input.channelId)
-      return ok ? { text: `Left voice channel ${input.channelId}.`, filed: [] } : { refused: "Not connected to that voice channel." }
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const ok = await service.voice.leaveChannel(accountId, ids.guildId, ids.channelId)
+      return ok ? { text: `Left voice channel ${ids.channelId}.`, filed: [] } : { refused: "Not connected to that voice channel." }
     }),
     PlayAudio: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const sink = service.voice.getAudioSink(`${accountId}:${input.guildId}:${input.channelId}`)
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const sink = service.voice.getAudioSink(`${accountId}:${ids.guildId}:${ids.channelId}`)
       if (!sink) return { refused: "Not joined to that voice channel." }
       const lane = normalizeDiscordAudioLane(maybeText(input.lane))
       const handle = await sink.play(input.source, { lane })
       return { text: `Playing audio on lane ${handle.lane} (${handle.id}).`, filed: [] }
     }),
     TranscribeStart: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const ok = service.voice.startTranscription(accountId, input.guildId, input.channelId)
-      return ok ? { text: `Started transcription on ${input.channelId}.`, filed: [] } : { refused: "Cannot start transcription." }
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const ok = service.voice.startTranscription(accountId, ids.guildId, ids.channelId)
+      return ok ? { text: `Started transcription on ${ids.channelId}.`, filed: [] } : { refused: "Cannot start transcription." }
     }),
     TranscribeStop: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const entries = service.voice.stopTranscription(accountId, input.guildId, input.channelId)
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const entries = service.voice.stopTranscription(accountId, ids.guildId, ids.channelId)
       return { text: `Stopped transcription (${entries.length} entries captured).`, data: { entryCount: entries.length }, filed: [] }
     }),
   },
