@@ -137,6 +137,10 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       pinVideoCaption(video({ en: [], "en-US": [{ ext: "srt", url: "" }], "en-GB": [timedText("en-GB", "srt")] }, englishAsr)),
       pinVideoCaption(video({ fr: [timedText("fr", "srt")], english: [timedText("english", "srt")] }, englishAsr)),
       pinVideoCaption(video({ fr: [timedText("fr", "srt")] })),
+      pinVideoCaption(video({}, { "en-US": [timedText("en-US", "json3")] })),
+      pinVideoCaption(video({}, { en: [], "en-GB": [timedText("en-GB", "json3")] })),
+      pinVideoCaption(video({}, { "en-US": [timedText("en-US", "json3")], en: [timedText("en", "json3")] })),
+      pinVideoCaption(video({}, { fr: [timedText("fr", "json3")] })),
     ]
     assert.deepStrictEqual(pinned, [
       { sourceUrl: timedText("en-GB", "srt").url, formatKind: "Srt" },
@@ -144,6 +148,10 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: timedText("en", "vtt").url, formatKind: "WebVtt" },
       { sourceUrl: timedText("en-GB", "srt").url, formatKind: "Srt" },
       { sourceUrl: asrUrl, formatKind: "JsonCaptions" },
+      { sourceUrl: "", formatKind: "ExtractAudio" },
+      { sourceUrl: timedText("en-US", "json3").url, formatKind: "JsonCaptions" },
+      { sourceUrl: timedText("en-GB", "json3").url, formatKind: "JsonCaptions" },
+      { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
     ])
   })
