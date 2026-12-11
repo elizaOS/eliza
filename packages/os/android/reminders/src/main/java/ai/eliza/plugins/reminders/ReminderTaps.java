@@ -81,6 +81,11 @@ final class ReminderTaps {
   // Forgotten UUIDs resolve UnknownTap; never bind an old token to a newer record.
   for (String token : keys(rows)) { JSONObject row = rows.getJSONObject(token); String state = row.getString("state");
    if ((state.equals("new") || state.equals("consumed")) && !same(exact, row.getJSONObject("target")) && !posted(token)) rows.remove(token); }
+  // A pending row whose exact target no longer exists can never be consumed
+  // (consume() requires retained()), so at capacity it must not block every
+  // future notification forever. Live pending rows are never evicted here.
+  if (rows.length() >= 512) for (String token : keys(rows)) { JSONObject row = rows.getJSONObject(token);
+   if (row.getString("state").equals("pending") && !retained(row)) rows.remove(token); }
   if (rows.length() >= 512) throw new IllegalStateException("Reminder tap storage full");
   String token = UUID.randomUUID().toString();
   rows.put(token, new JSONObject().put("target", exact).put("state", "new").put("order", 0));
