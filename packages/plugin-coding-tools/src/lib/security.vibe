@@ -157,7 +157,7 @@ export function isBlockedPseudoPath(p: string): boolean {
 export function isWithin(root: string, candidate: string): boolean {
   const rel = pathRelative(root, candidate)
   if (rel === "") return true
-  return !rel.startsWith("..") && !pathIsAbsolute(rel)
+  return rel !== ".." && !rel.startsWith(`..${pathSep()}`) && !pathIsAbsolute(rel)
 }
 
 export function defaultBlockedPaths(): string[] {
@@ -233,15 +233,19 @@ export interface SecretMatch {
 }
 
 const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp }[] = [
-  { name: "aws_access_key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: "aws_access_key", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { name: "github_token", regex: /\bghp_[A-Za-z0-9]{36}\b/ },
   { name: "github_oauth", regex: /\bgho_[A-Za-z0-9]{36}\b/ },
   { name: "github_app", regex: /\b(?:ghu|ghs)_[A-Za-z0-9]{36}\b/ },
+  { name: "github_refresh", regex: /\bghr_[A-Za-z0-9]{36,}\b/ },
+  { name: "github_fine_grained_pat", regex: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/ },
   { name: "openai_key", regex: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/ },
   { name: "anthropic_key", regex: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/ },
   { name: "google_api_key", regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { name: "npm_token", regex: /\bnpm_[A-Za-z0-9]{36}\b/ },
   { name: "slack_token", regex: /\bxox[abprsoe]-[A-Za-z0-9-]{10,}\b/ },
   { name: "stripe_secret", regex: /\bsk_live_[A-Za-z0-9]{24,}\b/ },
+  { name: "stripe_webhook", regex: /\bwhsec_[A-Za-z0-9]{20,}\b/ },
   { name: "private_key_pem", regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
   { name: "jwt_like", regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
 ]
