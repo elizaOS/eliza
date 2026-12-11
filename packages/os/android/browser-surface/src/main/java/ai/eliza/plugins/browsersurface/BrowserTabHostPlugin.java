@@ -1488,6 +1488,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    // to surfaceResumed. Restore only the still-selected native surface now so
    // the same-document Autofill result passes its visibility check.
    t.frame.setVisibility(Objects.equals(presentedId,t.id)?View.VISIBLE:View.GONE);
+   t.frame.setHostRectsReceived(BelowHostLayerKt.hostRectsReceivedOnResume(t.frame.getLayer(),Objects.equals(presentedId,t.id)));
    syncAutofill(t);
    JSObject event=state(t);event.put("surfaceResumed",true);notifyListeners("stateChanged",event);
   }

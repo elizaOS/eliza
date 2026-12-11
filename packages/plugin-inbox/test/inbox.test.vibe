@@ -1,6 +1,6 @@
 // spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/drafts.md, "Story: Open a provider draft without losing my saved draft"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/backgroundNotices.md, "Story: Open the Inbox or ask about the exact notification I tapped"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/failures.md, "Story: Know what happened when Gmail fails"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
 import { assert, it } from "@effect/vitest"
-import { activityLabel, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
+import { activityLabel, defineRoutes, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
 import { AgentRuntime, Service, stringToUuid, readSecretSetting, type IAgentRuntime, type Memory, type ServiceTypeName, type State, type UUID } from "@elizaos/core"
 import { TestClock } from "effect/testing"
 import {
@@ -12,6 +12,7 @@ import {
   InboxUnsubscribeService,
   brokerTransport,
   buildDeepLink,
+  buildInboxSummary,
   classifyUnsubscribeMethod,
   crossChannelContextProvider,
   curateEmailCandidates,
@@ -30,6 +31,7 @@ import {
   managedInboxRead,
   normalizeGeneratedGmailReplyDraftBody,
   parseFlagsEffect,
+  parseListUnsubscribeTargets,
   parseMailtoUnsubscribe,
   parseTriageResults,
   performSsrfGuardedUnsubscribe,
@@ -274,7 +276,7 @@ function fakeCloud() {
       }
       if (at === "/gmail/read") {
         const id = url.searchParams.get("messageId") ?? ""
-        return { message: wireCard(card(id)), bodyText: `Body of ${id}, see https://example.com/a). Host (https://[2001:db8::1].). Article https://example.com/wiki[Article]. Note https://example.com/note[1]]. Bare https://example.com/bare]. Page https://en.wikipedia.org/wiki/Foo_(bar).`, bodyHtml: null, bodyHtmlStatus: "none", attachments: [], authenticationResults: null }
+        return { message: wireCard(card(id)), bodyText: `Body of ${id}, see https://example.com/a). Host (https://[2001:db8::1].). Article https://example.com/wiki[Article]. Note https://example.com/note[1]]. Bare https://example.com/bare]. Page https://en.wikipedia.org/wiki/Foo_(bar). Template https://example.com/{id}. Note https://example.com/note{1}}. Bare https://example.com/brace}.`, bodyHtml: null, bodyHtmlStatus: "none", attachments: [], authenticationResults: null }
       }
       if (at === "/gmail/inbox-v1/capabilities") {
         return { version: 1, from: "ana@example.com", kinds: kindsOf(connection(url.searchParams.get("grantId") ?? "")?.capabilities ?? []), attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: state.attachmentMaxBytes } }
@@ -397,6 +399,9 @@ it.effect(`Page a folder once per message, notice a changed mailbox, and keep ca
     { href: "https://example.com/note[1]", text: "https://example.com/note[1]" },
     { href: "https://example.com/bare", text: "https://example.com/bare" },
     { href: "https://en.wikipedia.org/wiki/Foo_(bar)", text: "https://en.wikipedia.org/wiki/Foo_(bar)" },
+    { href: "https://example.com/%7Bid%7D", text: "https://example.com/{id}" },
+    { href: "https://example.com/note%7B1%7D", text: "https://example.com/note{1}" },
+    { href: "https://example.com/brace", text: "https://example.com/brace" },
   ])
   try caches.rememberBody({ key: "m1", account: "grant-a", at: now, body })
   assert.isTrue((try caches.body("m1", now + 1000))?.skipsRead)
@@ -1130,6 +1135,23 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(sentCount, 1)
 
   const pluginRoutes = inboxPlugin.routes ?? inboxRoutes(() => runtime)
+  const gate = defineRoutes(pluginRoutes.map(({ method, path }) => ({ method, path })))
+  assert.strictEqual(gate.admit({
+    method: "GET",
+    target: "/api/lifeops/inbox/triage",
+    streamed: false,
+    body: undefined,
+  }).tag, "Admitted")
+  const body = new TextEncoder().encode("{}")
+  for (const action of ["reply", "snooze", "archive", "approve"]) {
+    assert.strictEqual(gate.admit({
+      method: "POST",
+      target: `/api/lifeops/inbox/${entryId}/${action}`,
+      streamed: false,
+      body,
+    }).tag, "Admitted", action)
+  }
+  assert.equal(sentCount, 1)
   const getTriage = pluginRoutes.find((r) => r.method === "GET" && r.path === "/api/lifeops/inbox/triage")
   const postTriage = pluginRoutes.find((r) => r.method === "POST" && r.path === "/api/lifeops/inbox/triage")
   assert.isDefined(getTriage)
@@ -1164,10 +1186,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isTrue(repo.claimReplySend(reinserted.id, "On it"))
   assert.isTrue(repo.confirmReplySent(reinserted.id))
   const second = repo.storeTriage({ source: "slack", sourceMessageId: "s-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Deploy check?" })
-  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/:id/snooze")!
+  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/snooze")!
   const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
   assert.equal(snoozed.status, 200)
-  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/:id/archive")!
+  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/archive")!
   const archived = try promise(() => Promise.resolve(archiveRoute.handler(routeInput({}, new Map([["id", second.id]])))))
   assert.equal(archived.status, 200)
 
@@ -1194,11 +1216,23 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(stripSubjectReplyPrefixes("Re: Fwd: Re: Launch Plan"), "Launch Plan")
   assert.equal(normalizeGeneratedGmailReplyDraftBody("<think>plan</think>```text\nSubject: X\n\nSounds good!\n```"), "Sounds good!")
   assert.equal(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
+  assert.isNull(extractAsciiEmailAddress(".ana@example.com"))
+  assert.isNull(extractAsciiEmailAddress("ana.@example.com"))
+  assert.isNull(extractAsciiEmailAddress("ana..lee@example.com"))
   assert.equal(buildDeepLink({ source: "slack", world: { teamId: "T1" }, room: { channelId: "C1" }, messageId: "p1700000000123456" }), "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456")
   assert.equal(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;-;+15551234567" } }), "imessage://+15551234567")
   assert.equal(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")
   assert.isNull(buildDeepLink({ source: "imessage", room: { handle: "bad handle)\r\n" } }))
   assert.isNull(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;+;chat999" } }))
+  assert.equal(buildDeepLink({ source: "telegram", room: { username: "@ana_channel" } }), "https://t.me/ana_channel")
+  assert.equal(buildDeepLink({ source: "telegram", room: { username: "ana channel", chatId: "-100123" } }), "https://t.me/c/123")
+  assert.isNull(buildDeepLink({ source: "telegram", room: { chatId: "-100" } }))
+  assert.isNull(buildDeepLink({ source: "telegram", room: { chatId: "-100123abc" } }))
+  assert.equal(buildDeepLink({ source: "telegram", room: { username: " " }, world: { username: "release_updates" }, messageId: "42" }), "https://t.me/release_updates/42")
+  assert.equal(buildDeepLink({ source: "telegram", room: { chatId: "-100bad", channelId: "-100123456" }, messageId: "42" }), "https://t.me/c/123456/42")
+  const summaryItem = (id: string, receivedAt: string) => ({ id, platform: "gmail" as const, channel: "inbox", senderName: "Ana", snippet: "hi", receivedAt })
+  assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date"), summaryItem("old", "2026-12-10T00:00:00.000Z"), summaryItem("new", "2026-12-11T00:00:00.000Z")], ["gmail"]), [{ platform: "gmail", count: 3, latestAt: "2026-12-11T00:00:00.000Z" }])
+  assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date")], ["gmail"]), [{ platform: "gmail", count: 1, latestAt: null }])
 
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))
@@ -1229,6 +1263,10 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
   assert.equal(classifyUnsubscribeMethod("<http://ex.com/u>, <https://ex.com/u>", "List-Unsubscribe=One-Click"), "http_one_click")
   assert.equal(classifyUnsubscribeMethod("<http://ex.com/unsub>", "List-Unsubscribe=One-Click"), "http_get")
   assert.equal(classifyUnsubscribeMethod("<https://ex.com/unsub>", "List-Unsubscribe=Not-One-Click"), "http_get")
+  assert.deepEqual(parseListUnsubscribeTargets("<https://user:pass@ex.com/u>, <https://ex.com/unsub>"), { httpUrl: "https://ex.com/unsub", mailto: null })
+  assert.deepEqual(parseListUnsubscribeTargets("<https://>, <http://ex.com/unsub>"), { httpUrl: "http://ex.com/unsub", mailto: null })
+  assert.equal(classifyUnsubscribeMethod("<https://user:pass@ex.com/u>, <mailto:u@ex.com>", "List-Unsubscribe=One-Click"), "mailto")
+  assert.deepEqual(parseListUnsubscribeTargets("<mailto:not-an-address>, <mailto:u@ex.com>"), { httpUrl: null, mailto: "mailto:u@ex.com" })
   assert.deepEqual(parseMailtoUnsubscribe("<mailto:unsub@ex.com?Subject=Bye&Body=tok+123>"), { recipient: "unsub@ex.com", subject: "Bye", body: "tok+123" })
   assert.isNull(parseMailtoUnsubscribe("<mailto:u@ex.com%0D%0ABcc:victim@ex.com>"))
   assert.isNull(parseMailtoUnsubscribe("<mailto:u@ex.com?subject=Bye%0D%0ABcc:victim@ex.com>"))

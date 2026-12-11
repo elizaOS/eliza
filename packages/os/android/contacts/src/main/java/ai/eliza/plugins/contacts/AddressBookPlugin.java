@@ -264,7 +264,7 @@ public abstract class AddressBookPlugin extends Plugin {
    * write reports its outcome even then: it cannot be undone, and rejecting would claim nothing
    * changed. Failures carry a code: unavailable, not-found, incomplete, invalid.
    */
-  private void work(PluginCall call, boolean fenceResult, Work work) {
+  private void work(PluginCall call, boolean fenceResult, boolean write, Work work) {
     long ticket = generation.get();
     CancellationSignal cancel = new CancellationSignal();
     if (fenceResult) reads.add(cancel);
@@ -272,6 +272,8 @@ public abstract class AddressBookPlugin extends Plugin {
       worker.execute(() -> {
         try {
           if (!readable() || cancel.isCanceled() || (fenceResult && ticket != generation.get())) throw new SecurityException();
+          if (write && !foreground()) { call.reject(unavailableMessage(), "unavailable"); return; }
+          if (write && !writable()) { call.reject("Contacts write access is not granted", "permission-required"); return; }
           JSObject result = work.run(cancel);
           android.app.Activity activity = getActivity();
           if (activity == null) {
@@ -313,7 +315,7 @@ public abstract class AddressBookPlugin extends Plugin {
       call.reject("Invalid contact request", "invalid");
       return;
     }
-    work(call, true, cancel -> new ContactsEditor(getContext()).get(id, cancel));
+    work(call, true, false, cancel -> new ContactsEditor(getContext()).get(id, cancel));
   }
 
   /** Whether an owner-driven write may start now; rejects with unavailable or permission-required when not. */
@@ -344,7 +346,7 @@ public abstract class AddressBookPlugin extends Plugin {
       call.reject("Invalid contact", "invalid");
       return;
     }
-    work(call, false, cancel -> new ContactsEditor(getContext()).save(id, version, draft));
+    work(call, false, true, cancel -> new ContactsEditor(getContext()).save(id, version, draft));
   }
 
   /**
@@ -365,7 +367,7 @@ public abstract class AddressBookPlugin extends Plugin {
       call.reject("Removing a contact needs the phone's Undo window", "unavailable");
       return;
     }
-    work(call, false, cancel -> {
+    work(call, false, true, cancel -> {
       JSObject out = new JSObject();
       String refusal = new ContactsEditor(getContext()).inspectRemoval(id, version, cancel);
       if (refusal != null) {
@@ -395,7 +397,7 @@ public abstract class AddressBookPlugin extends Plugin {
       call.reject("Invalid numbers", "invalid");
       return;
     }
-    work(call, true, cancel -> ContactNames.resolve(getContext().getContentResolver(), numbers, cancel));
+    work(call, true, false, cancel -> ContactNames.resolve(getContext().getContentResolver(), numbers, cancel));
   }
 
   /** The first enabled, exported system activity other than this app that handles the intent; null when none. */

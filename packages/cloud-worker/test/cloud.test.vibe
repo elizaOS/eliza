@@ -1209,6 +1209,35 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
     }
   }
 
+  it.live("Native Google signup requires a verified Workspace identity to receive domain Pro (spec/cloud/identity/accounts.md, \"A deployment may grant lifetime Pro after proof of an email at its configured domain\")", () => scoped(effect {
+    const edit: ProfileEdit = (profile) => {
+      const staging = profile.environments.staging
+      return staging.billing === undefined ? profile : { ...profile, environments: { ...profile.environments,
+        staging: { ...staging, billing: { ...staging.billing, lifetimeProEmailDomain: "alphacompute.ai" } }
+      } }
+    }
+    const { cloud, google } = try nativeCloud(edit, native)
+    const signup = effect (who: GooglePerson) => {
+      const opened = try challenge(cloud)
+      const token = try promise(() => google.idToken(who, { audience: "google-server-client", nonce: opened.nonce }))
+      return try cloud.call("/api/v1/app-auth/mobile/google", { json: signInBody(opened.challengeId, token) })
+    }
+    const employee: GooglePerson = { subject: "workspace-user", email: "Employee@AlphaCompute.ai", emailVerified: true, hostedDomain: "alphacompute.ai" }
+    const signed = try signup(employee)
+    const outside = try signup({ ...employee, subject: "outside-workspace", hostedDomain: "elsewhere.example" })
+    const unverified = try signup({ ...employee, subject: "unverified-workspace", emailVerified: false })
+    const grants = try sql(cloud, `SELECT a.email, g.plan_key, g.effective_until
+      FROM grants g JOIN accounts a ON a.organization_id = g.organization_id`, [])
+    const accounts = try sql(cloud, "SELECT email FROM accounts ORDER BY email NULLS LAST", [])
+    try check(() => assert.deepStrictEqual({
+      statuses: [signed.status, outside.status, unverified.status], grants, accounts,
+    }, {
+      statuses: [200, 200, 200],
+      grants: [{ email: "employee@alphacompute.ai", plan_key: "pro_monthly", effective_until: null }],
+      accounts: [{ email: "employee@alphacompute.ai" }, { email: null }, { email: null }],
+    }))
+  }))
+
   it.live("Sign a device in with its Google account in one call and link the managed Google connection (spec/cloud/nativeClients/deviceKeys.md, \"Story: Sign a device in and keep its key\"; spec/cloud/identity/federatedSignIn.md, \"Story: Sign in with the device's Google account\")", () => scoped(effect {
     const windowMs = 600_000
     const boundary = Math.floor(Date.now() / windowMs) * windowMs
@@ -4058,6 +4087,12 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         summary: "Moved standup", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T10:15:00Z" },
         recurringEventId: "daily-standup", originalStartTime: { dateTime: "2026-12-01T09:00:00Z" },
       })
+      seedEvent(google, "plain@example.com", "blank-fields", {
+        summary: "Blank metadata", start: { dateTime: "2026-12-01T14:00:00Z" }, end: { dateTime: "2026-12-01T14:30:00Z" },
+        hangoutLink: "", recurringEventId: "   ",
+        organizer: { email: "org@example.com", displayName: "" },
+        attendees: [{ email: "guest@example.com", displayName: " ", responseStatus: "" }],
+      })
     })
     const window = "timeMin=2026-11-30T24:00:00.000000000Z&timeMax=2026-12-02T01:00:00%2B01:00"
     const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
@@ -4084,6 +4119,15 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         seriesId: Schema.NullOr(Schema.String), metadata: Schema.Struct({ originalStartTime: Schema.optional(Schema.String) }),
       })),
     }))(feed.body)
+    const plainFeedBody = try Schema.decodeUnknownEffect(Schema.Struct({
+      events: Schema.Array(Schema.Struct({
+        externalId: Schema.String,
+        conferenceLink: Schema.NullOr(Schema.String),
+        seriesId: Schema.NullOr(Schema.String),
+        organizer: Schema.NullOr(Schema.Struct({ email: Schema.NullOr(Schema.String), displayName: Schema.NullOr(Schema.String) })),
+        attendees: Schema.Array(Schema.Struct({ email: Schema.NullOr(Schema.String), displayName: Schema.NullOr(Schema.String), responseStatus: Schema.NullOr(Schema.String) })),
+      })),
+    }))(plainFeed.body)
     try check(() => assert.deepStrictEqual(
       {
         calendars: [calendars.status, calendars.body],
@@ -4093,6 +4137,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
         invalidDay: [invalidDay.status, calendarRefusal(invalidDay.body), invalidDayProviderCalls],
         rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status, teamEvent.status],
+        blankNormalized: plainFeedBody.events[0],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
         anonymous: anonymous.status
@@ -4105,6 +4150,13 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
         invalidDay: [400, ["invalid_request", undefined, undefined], 0],
         rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200, 200],
+        blankNormalized: {
+          externalId: "blank-fields",
+          conferenceLink: null,
+          seriesId: null,
+          organizer: { email: "org@example.com", displayName: null },
+          attendees: [{ email: "guest@example.com", displayName: null, responseStatus: null }],
+        },
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401

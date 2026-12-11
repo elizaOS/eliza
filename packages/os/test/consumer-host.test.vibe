@@ -50,7 +50,7 @@ effect function generateFor(consumerRoot: string, dependencyRoot: string, profil
   } catch (message) => message)
 }
 
-it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots")', effect () => {
+it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots"; spec/os/agentService/config.md, "The host file names a qualified service class, and status and failure notification words of 1 to 200 characters on two differently named channels")', effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
@@ -109,6 +109,30 @@ it.effect('Build and register only the plugins my host selected: a parent pnpm w
     const normalized = try files.readFileString(path.join(member, "android/.eliza-consumer-profile.json"))
     assert.match(normalized, /"embeddedAgentProjects":\s*\[\s*"eliza-runtime-files",\s*"eliza-secure-store"\s*\]/)
     assert.isTrue(try files.exists(path.join(java, "ai/eliza/plugins/agent/embedded/EmbeddedAgentService.java")))
+    for (const [notification, key] of [
+      [{ channel: "\u00a0", title: "Agent", text: "Running" }, "channel"],
+      [{ channel: "Agent", title: "\u00a0", text: "Running" }, "title"],
+      [{ channel: "Agent", title: "Agent", text: "\u00a0" }, "text"],
+    ]) {
+      try writeTree(member, {
+        "agent/host.json": JSON.stringify({
+          schema: 1, service: "example.consumer.EmbeddedService", persistMemory: false,
+          notification,
+          cloud: { baseUrl: "https://cloud.example.invalid", smallModel: "small", largeModel: "large" },
+          routes: [{ method: "GET", path: "/api/health", stream: false }],
+        }),
+      })
+      assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), `Invalid embedded agent data: Invalid embedded agent notification ${key}`)
+    }
+    try writeTree(member, {
+      "agent/host.json": JSON.stringify({
+        schema: 1, service: "example.consumer.EmbeddedService", persistMemory: false,
+        notification: { channel: "Agent", title: "Agent", text: "Running" },
+        cloud: { baseUrl: "https://cloud.example.invalid", smallModel: "small", largeModel: "large" },
+        routes: [{ method: "GET", path: "/api/health", stream: false }],
+      }),
+    })
+    assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
   }
 })
 
@@ -190,5 +214,6 @@ it.effect('The packaged device account keeps mail on a lease the agent never hol
     cookieOrOrigin: false,
     newEnrollmentSurvivedLateRefreshRefusal: true,
     newEnrollmentSurvivedLateRenewalRefusal: true,
+    acknowledgmentOutcomeMatchesStorage: true,
   }))
 }, 300_000)

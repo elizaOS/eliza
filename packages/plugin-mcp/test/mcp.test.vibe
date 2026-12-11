@@ -261,6 +261,12 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
   const resolveTarget = try planned("resolve_target")
   const setPayload = try planned("set_payload")
   const topLevelBooleans = try Effect.try(() => mcpToolParameters({ type: "object", properties: { blocked: false, open: true } }).map((entry) => [entry.name, entry.description]))
+  const deepUnion = try Effect.try(() => {
+    let node: Record<string, unknown> = { type: "string" }
+    for (let level = 0; level < 10_000; level++) node = { anyOf: [node] }
+    const [parameter] = mcpToolParameters({ type: "object", properties: { value: node } })
+    return { types: parameter?.schema.anyOf?.map((branch) => branch.type), described: parameter?.description.startsWith("JSON schema: ") }
+  })
   const shapes = {
     pushFiles,
     setLabels,
@@ -268,6 +274,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     setFlagsDescription: setFlags?.properties.flags?.description,
     setFlagsEmptyDescription: setFlags?.properties.empty?.description,
     topLevelBooleans,
+    deepUnion,
     nestRootDescription: nest?.properties.root?.description,
     nestExactDescription: nest?.properties.exact?.description,
     nestArray5Description: nest?.properties.array5?.description,
@@ -299,6 +306,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
       setFlagsDescription: 'Feature flags JSON schema: {"type":"object","description":"Feature flags","properties":{"active":{"type":"boolean"},"legacy":false}}',
       setFlagsEmptyDescription: 'JSON schema: {"type":"array","items":false}',
       topLevelBooleans: [["blocked", "JSON schema: false"], ["open", ""]],
+      deepUnion: { types: ["string", "number", "boolean", "null", "object", "array"], described: true },
       nestRootDescription: `JSON schema: ${JSON.stringify(deep(7))}`,
       nestExactDescription: undefined,
       nestArray5Description: `JSON schema: ${JSON.stringify(deepArray(5))}`,
@@ -450,6 +458,30 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(loopbackHttpResult.admitted, false)
     assert.strictEqual(safeHttpsResult.admitted, true)
     assert.ok("url" in localOptIn && localOptIn.url.hostname === "127.0.0.1")
+    const fdicHttps = validateMcpHttpUrl("https://fdic.gov/mcp")
+    const fcHttps = validateMcpHttpUrl("https://fc.example.com/mcp")
+    const mappedMeta = validateMcpHttpUrl("https://[::ffff:169.254.169.254]/latest/meta-data")
+    const mappedPrivate = validateMcpHttpUrl("https://[::ffff:10.0.0.1]/mcp")
+    const mappedLoopback = validateMcpHttpUrl("https://[::ffff:127.0.0.1]/mcp")
+    const linkLocalV6 = validateMcpHttpUrl("https://[fe90::1]/mcp")
+    const ulaV6 = validateMcpHttpUrl("https://[fd12:3456::1]/mcp")
+    const trailingDotMeta = validateMcpHttpUrl("https://metadata.google.internal./mcp")
+    const trailingDotLocal = validateMcpHttpUrl("https://localhost./mcp")
+    const nat64Meta = validateMcpHttpUrl("https://[64:ff9b::a9fe:a9fe]/latest/meta-data")
+    const nat64Loopback = validateMcpHttpUrl("https://[64:ff9b::7f00:1]/mcp")
+    const nat64LocalUse = validateMcpHttpUrl("https://[64:ff9b:1::1]/mcp")
+    assert.ok("url" in fdicHttps && fdicHttps.url.hostname === "fdic.gov")
+    assert.ok("url" in fcHttps && fcHttps.url.hostname === "fc.example.com")
+    assert.deepStrictEqual(mappedMeta, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(mappedPrivate, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(mappedLoopback, { reason: "loopback MCP HTTP endpoints require explicit opt-in" })
+    assert.deepStrictEqual(linkLocalV6, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(ulaV6, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(trailingDotMeta, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(trailingDotLocal, { reason: "loopback MCP HTTP endpoints require explicit opt-in" })
+    assert.deepStrictEqual(nat64Meta, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(nat64Loopback, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.deepStrictEqual(nat64LocalUse, { reason: "private or metadata MCP HTTP hosts are blocked" })
   })
 })
 

@@ -108,6 +108,7 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
       "I'm in Lisbon until next week's Friday", "I'm in Lisbon until next week’s Friday", "I'm in Lisbon until Next week Friday", "I'm in Lisbon until next week on Friday",
       "I'm in Lisbon until next week, on Friday", "I'm in Lisbon until next Friday", "I'm away until Monday next week", "I'm away until next week Monday", "I'm in Lisbon until Friday",
       "I'm in Lisbon until Wednesday",
+        "I'm in Lisbon until Weds",
     ]
     try equal(texts.map((text) => stated(text, wednesday)), [
       ["I'm in Lisbon until Friday next week", null, "2026-10-23"], ["I'm in Lisbon until Friday of next week", null, "2026-10-23"],
@@ -117,6 +118,7 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
       ["I'm in Lisbon until next week, on Friday", null, "2026-10-23"], ["I'm in Lisbon until next Friday", null, "2026-10-23"],
       ["I'm away until Monday next week", null, "2026-10-19"], ["I'm away until next week Monday", null, "2026-10-19"],
       ["I'm in Lisbon until Friday", null, "2026-10-16"], ["I'm in Lisbon until Wednesday", null, "2026-10-21"],
+        ["I'm in Lisbon until Weds", null, "2026-10-21"],
     ])
   })
 

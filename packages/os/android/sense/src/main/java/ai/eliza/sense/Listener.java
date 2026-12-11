@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.os.SystemClock;
 import android.os.UserManager;
 import android.service.quicksettings.TileService;
+import android.util.Log;
 
 /**
  * Process-wide listener coordination: gathers the policy inputs and starts or stops the
@@ -97,7 +98,16 @@ final class Listener {
   Context app=context.getApplicationContext();
   ListenerPolicy.State state=state(app);
   Intent service=new Intent().setComponent(SenseConfig.component(app,"ListeningService"));
-  if(ListenerPolicy.foreground(state))app.startForegroundService(service);
+  if(ListenerPolicy.foreground(state)){
+   // A background-context start can be refused (ForegroundServiceStartNotAllowedException).
+   // The control that led here has already committed, so converge and report the state
+   // instead of letting the refusal escape through the caller and skip the status below.
+   try{app.startForegroundService(service);}
+   catch(RuntimeException refused){
+    Log.w("SenseListener","Foreground service start refused: "+refused.getClass().getSimpleName());
+    ListeningService.converge();
+   }
+  }
   // Android stops the process if a service is stopped from outside before a foreground start is delivered. The service stops itself.
   else ListeningService.converge();
   ListenerNotifications.showStatus(app,state);
