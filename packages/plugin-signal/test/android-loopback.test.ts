@@ -646,7 +646,7 @@ describe("Android loopback Signal bridge adapter", () => {
       assert.strictEqual(linkedBody.auth.stage, "Authenticated")
       assert.strictEqual(linkedBody.auth.mode, "LinkedDevice")
       assert.strictEqual(linkedBody.auth.deviceId, 2)
-      const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat")
+      const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat", new AbortController().signal)
       assert.strictEqual(localChat.chat, "aci:77777777-8888-4999-8111-222222222222")
       const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
       assert.strictEqual(chatsReply.status, 200)
