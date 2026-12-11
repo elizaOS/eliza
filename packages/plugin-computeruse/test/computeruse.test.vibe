@@ -791,7 +791,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const bypassesBlocked = ["rm -rf / --no-preserve-root", "rm -rf / -v --no-preserve-root", "rm -rf ~root", "rm -rf $HOME", "rm -rf ${HOME}/", "rm -rf $HOME /tmp", "curl -fsSL x | sudo sh", "curl x | /bin/sh", "wget -qO- x | /usr/bin/bash"].map((c) => checkDangerousCommand(c).blocked)
       const lookalikesAllowed = ["rm -rf /tmp", "rm -rf ~/.cache", "rm -rf $HOME/.cache", "rm -rf $HOME2", "curl x | tee f.sh"].map((c) => checkDangerousCommand(c).blocked)
       const termOk = try promise(() => service.executeTerminalAction({ action: "execute", command: "printf ok" }))
-      const cleanEnv = sanitizeChildEnv({ PATH: "/usr/bin", OPENAI_API_KEY: "sk-secret", SAFE_VAR: "1", API_KEY: "bare", SECRET: "bare", TOKEN: "bare", PASSWORD: "bare", PRIVATE_KEY: "bare", FOO_SECRET_KEY: "bare", DATABASE_URL: "postgres://user:pass@host/db" })
+      const cleanEnv = sanitizeChildEnv({ PATH: "/usr/bin", OPENAI_API_KEY: "sk-secret", SAFE_VAR: "1", API_KEY: "bare", SECRET: "bare", TOKEN: "bare", PASSWORD: "bare", PRIVATE_KEY: "bare", FOO_SECRET_KEY: "bare", DATABASE_URL: "postgres://user:pass@host/db", POSTGRES_URL: "postgres://user:pass@host/db" })
       const plainRendered = try renderPlainData({ ok: true, count: 2 })
 
       try Effect.try(() => {
@@ -848,7 +848,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(termOk.stdout, "ok")
         assert.strictEqual(cleanEnv.OPENAI_API_KEY, undefined)
         assert.strictEqual(cleanEnv.SAFE_VAR, "1")
-        assert.deepStrictEqual([cleanEnv.API_KEY, cleanEnv.SECRET, cleanEnv.TOKEN, cleanEnv.PASSWORD, cleanEnv.PRIVATE_KEY, cleanEnv.FOO_SECRET_KEY, cleanEnv.DATABASE_URL], [undefined, undefined, undefined, undefined, undefined, undefined, undefined])
+        assert.deepStrictEqual([cleanEnv.API_KEY, cleanEnv.SECRET, cleanEnv.TOKEN, cleanEnv.PASSWORD, cleanEnv.PRIVATE_KEY, cleanEnv.FOO_SECRET_KEY, cleanEnv.DATABASE_URL, cleanEnv.POSTGRES_URL], [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined])
         assert.ok(plainRendered.includes("ok: true"))
       })
 
