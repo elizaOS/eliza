@@ -93,6 +93,31 @@ public final class PasswordRetirementInstrumentedTest {
     }
   }
 
+  // spec/os/android/passwords/vault.md, "Opening a vault page in timed custody requires the bridge, a secure screen lock and the host's admission"
+  @Test public void lockingWithSecretSurfacesUpRevokesTheTicketAndDismissesThem() throws Exception {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    var access = PasswordVaultAccess.get(context);
+    AtomicInteger cancelled = new AtomicInteger();
+    try (var scenario = ActivityScenario.launch(ClipboardActivity.class)) {
+      long ticket = access.begin();
+      assertTrue(access.complete(ticket, true));
+      assertTrue(access.unlocked(ticket));
+      scenario.onActivity(activity -> {
+        SecretSurfaces.reveal(activity, "Synthetic", "synthetic-reveal");
+        assertTrue(SecretSurfaces.confirm(activity, R.string.eliza_passwords_copy_confirm,
+          () -> fail("A lock-dismissed confirmation cannot copy"), cancelled::incrementAndGet));
+        assertTrue(PasswordSurfaces.visible());
+        PasswordsPlugin.lockNow(access);
+      });
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+      assertFalse("Locking must revoke the live ticket even with a surface up", access.unlocked(ticket));
+      assertEquals("Locking must cancel the open confirmation", 1, cancelled.get());
+      assertFalse("Locking must dismiss the reveal and confirmation", PasswordSurfaces.visible());
+    } finally {
+      access.lockAndClose();
+    }
+  }
+
   // spec/os/android/passwords/vault.md, "Native secret delivery checks the current owner and original unlock"
   @Test public void capturedRetirementClosesOnlyItsOwnRevealAndConfirmation() {
     AtomicInteger cancellations = new AtomicInteger();

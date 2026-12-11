@@ -116,11 +116,21 @@ public class PasswordsPlugin extends Plugin {
 
   @PluginMethod public void lock(PluginCall call) {
     PasswordVaultAccess access = access(call); if (access == null) return;
-    if (!access.deviceUnlockedCustody() || (access.activityCurrent(getActivity()) && !PasswordSurfaces.visible())) {
-      access.lock();
-      PasswordVaultAccess.closeSurfaces();
-    }
+    lockNow(access);
     JSObject result = new JSObject(); result.put("locked", true); call.resolve(result);
+  }
+
+  /**
+   * Locks in both custodies, even while a secret surface is up: resolving {@code locked:true}
+   * without revoking the grant or closing the editor, reveal or confirmation would leave the
+   * foreground ticket live behind a false receipt. No surface needs a veto — revoking the grant
+   * first makes {@code closeSurfaces} cancel the editor, dismissing a confirmation runs its
+   * cancel, and a pending unlock or an open fill/save screen fails on its next step, exactly as
+   * {@link PasswordVaultAccess#lockAndClose} already behaves for the host's sign-out.
+   */
+  static void lockNow(PasswordVaultAccess access) {
+    access.lock();
+    PasswordVaultAccess.closeSurfaces();
   }
 
   @PluginMethod public void list(PluginCall call) {
