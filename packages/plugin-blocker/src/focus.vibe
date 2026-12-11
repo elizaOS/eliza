@@ -144,7 +144,6 @@ export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
   }
 }
 
-// The device lifts a block itself at its deadline, so a block past its deadline is cleared as the scheduler's expiry.
 effect function expireDue(gate: Machine.Shape, backend: FocusBackend.Shape, block: FocusBlock, now: number) {
   if (block.phase !== "Blocking" || now < block.expiry) return block
   const clearing = try gate.send({ type: "requestClear", generation: block.generation, now }, From.scheduler)
