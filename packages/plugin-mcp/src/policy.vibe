@@ -1,5 +1,5 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
-import { isBlockedSpawnEnvKey } from "@elizaos/core"
+import { isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
 import { connectionAllowed, type McpServer } from "../gen/mcp.effect.vibe"
 
 module node {
@@ -137,51 +137,8 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
   return { env, blocked }
 }
 
-function stripBrackets(hostname: string): string {
-  const lowered = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1).toLowerCase() : hostname.toLowerCase()
-  return lowered.includes(":") ? lowered : lowered.replace(/\.+$/u, "")
-}
-
-function mappedIpv4Of(host: string): string | undefined {
-  const hex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host)
-  if (hex !== null) {
-    const hi = Number.parseInt(hex[1] ?? "0", 16)
-    const lo = Number.parseInt(hex[2] ?? "0", 16)
-    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
-  }
-  const lowHex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4})$/u.exec(host)
-  if (lowHex !== null) {
-    const lo = Number.parseInt(lowHex[1] ?? "0", 16)
-    return `0.0.${(lo >> 8) & 255}.${lo & 255}`
-  }
-  if (host === "::ffff:0:0" || host === "64:ff9b::") return "0.0.0.0"
-  const dotted = /^(?:::ffff:|64:ff9b::)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(host)
-  return dotted === null ? undefined : dotted[1]
-}
-
-function isIpv6PrivateOrLinkLocal(host: string): boolean {
-  if (!host.includes(":")) return false
-  if (host === "::" || host.startsWith("64:ff9b:1:")) return true
-  const firstHextet = /^([0-9a-f]{1,4}):/u.exec(host)?.[1]
-  if (firstHextet === undefined) return false
-  const value = Number.parseInt(firstHextet, 16)
-  return (value & 0xfe00) === 0xfc00 || (value & 0xffc0) === 0xfe80
-}
-
-function isLoopbackHost(host: string): boolean {
-  const target = mappedIpv4Of(host) ?? host
-  return target === "localhost" || target === "::1" || target === "127.0.0.1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u.test(target)
-}
-
 function isPrivateOrMetadataHost(host: string): boolean {
-  const target = mappedIpv4Of(host) ?? host
-  if (BLOCKED_METADATA_HOSTS.has(target)) return true
-  if (target === "0.0.0.0" || isIpv6PrivateOrLinkLocal(target)) return true
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(target)
-  if (ipv4 === null) return false
-  const first = Number(ipv4[1])
-  const second = Number(ipv4[2])
-  return first === 10 || first === 0 || (first === 169 && second === 254) || (first === 192 && second === 168) || (first === 172 && second >= 16 && second <= 31)
+  return BLOCKED_METADATA_HOSTS.has(host) || isPrivateIpAddress(host)
 }
 
 export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { readonly url: URL } | { readonly reason: string } {
@@ -192,7 +149,7 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
     return { reason: "invalid MCP HTTP URL" }
   }
   if (parsed.username !== "" || parsed.password !== "") return { reason: "MCP HTTP URL must not embed credentials" }
-  const host = stripBrackets(parsed.hostname)
+  const host = normalizeHostLike(parsed.hostname)
   if (host === "") return { reason: "MCP HTTP URL must specify a hostname" }
   const loopback = isLoopbackHost(host)
   if (parsed.protocol === "http:") {

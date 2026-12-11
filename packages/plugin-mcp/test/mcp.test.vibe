@@ -480,7 +480,7 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.deepStrictEqual(trailingDotMeta, { reason: "private or metadata MCP HTTP hosts are blocked" })
     assert.deepStrictEqual(trailingDotLocal, { reason: "loopback MCP HTTP endpoints require explicit opt-in" })
     assert.deepStrictEqual(nat64Meta, { reason: "private or metadata MCP HTTP hosts are blocked" })
-    assert.deepStrictEqual(nat64Loopback, { reason: "loopback MCP HTTP endpoints require explicit opt-in" })
+    assert.deepStrictEqual(nat64Loopback, { reason: "private or metadata MCP HTTP hosts are blocked" })
     assert.deepStrictEqual(nat64LocalUse, { reason: "private or metadata MCP HTTP hosts are blocked" })
   })
 })
