@@ -52,6 +52,46 @@ public final class PasswordVaultEntriesInstrumentedTest {
     } finally { vault.destroy(); }
   }
 
+  private static String repeat(char value, int count) {
+    char[] chars = new char[count]; Arrays.fill(chars, value); return new String(chars);
+  }
+
+  @Test public void derivedLabelsFromLongHostsFitTheLabelLimit() throws Exception {
+    String pair = repeat('a', PasswordVaultStore.MAX_LABEL - 1) + "\uD83D\uDE00" + "b";
+    assertEquals(PasswordVaultStore.MAX_LABEL - 1, PasswordVaultStore.derivedLabel(pair).length());
+    String exact = repeat('a', PasswordVaultStore.MAX_LABEL - 2) + "\uD83D\uDE00" + "b";
+    assertEquals(exact.substring(0, PasswordVaultStore.MAX_LABEL), PasswordVaultStore.derivedLabel(exact));
+    File root = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getNoBackupFilesDir(), "password-long-host-" + UUID.randomUUID());
+    File restoredRoot = new File(root.getParentFile(), root.getName() + "-restored");
+    String alias = "eliza.password-long-host-test." + UUID.randomUUID();
+    String restoredAlias = alias + ".restored";
+    byte[] aad = "fixture-host/passwords/long-host".getBytes(StandardCharsets.UTF_8);
+    KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
+    try {
+      PasswordVaultStore vault = new PasswordVaultStore(root, alias, aad, (PasswordVaultStore.KeyPolicy) null);
+      String host = repeat('a', 63) + "." + repeat('b', 63) + "." + repeat('c', 63) + ".example.test";
+      String origin = "https://" + host;
+      assertTrue(origin.length() > PasswordVaultStore.MAX_LABEL);
+      vault.save(null, origin, "long-host-user", "synthetic-long-host");
+      String label = vault.entries().getJSONObject(0).getString("label");
+      assertEquals(origin.substring(0, PasswordVaultStore.MAX_LABEL), label);
+      JSONObject exported = vault.exportEntries().getJSONObject(0);
+      assertEquals(label, exported.getString("label"));
+      PasswordVaultStore restored = new PasswordVaultStore(restoredRoot, restoredAlias, aad, (PasswordVaultStore.KeyPolicy) null);
+      restored.saveEntry(null, exported.getString("label"), exported.getString("username"),
+        PasswordVaultStore.bindings(exported), exported.getString("password"));
+      assertEquals(label, restored.entries().getJSONObject(0).getString("label"));
+      try { vault.saveEntry(null, repeat('x', PasswordVaultStore.MAX_LABEL + 1), "u", Arrays.asList("https://example.test"), "x"); fail("Accepted oversized typed label"); }
+      catch (java.io.IOException expected) {}
+    } finally {
+      for (File dir : new File[] {root, restoredRoot}) {
+        File[] files = dir.listFiles(); if (files != null) for (File file : files) file.delete(); dir.delete();
+      }
+      if (keys.containsAlias(alias)) keys.deleteEntry(alias);
+      if (keys.containsAlias(restoredAlias)) keys.deleteEntry(restoredAlias);
+    }
+  }
+
   @Test public void entriesKeepBindingsAndNeverExposePasswords() throws Exception {
     File root = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getNoBackupFilesDir(), "password-entries-" + UUID.randomUUID());
     String alias = "eliza.password-entries-test." + UUID.randomUUID();

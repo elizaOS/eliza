@@ -320,9 +320,15 @@ public class PasswordVaultStore {
     }
     checkDevice(); return summaries;
   }
+  public static String derivedLabel(String value) {
+    if (value.length() <= MAX_LABEL) return value;
+    int end = MAX_LABEL;
+    if (Character.isHighSurrogate(value.charAt(end - 1))) end--;
+    return value.substring(0, end);
+  }
   private static String entryLabel(JSONObject item, List<String> facets) throws Exception {
     String label = item.optString("label", "");
-    return label.isEmpty() ? (facets.isEmpty() ? item.getString("username") : facets.get(0)) : label;
+    return label.isEmpty() ? derivedLabel(facets.isEmpty() ? item.getString("username") : facets.get(0)) : label;
   }
   /** One native export snapshot. Contains passwords: never return it through a bridge or log it. */
   public synchronized JSONArray exportEntries() throws Exception {
