@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/core-node",
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "Node.js runtime APIs, filesystem, network, media fetch and host adapters for @elizaos/core.",
   "license": "MIT",

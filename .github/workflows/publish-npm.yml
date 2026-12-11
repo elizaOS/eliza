@@ -1,0 +1,155 @@
+name: Publish elizaOS packages to npm
+
+# Run from main once the cohort version in every public @elizaos/* package.json
+# is reviewed there. The job builds and packs every public @elizaos/* package,
+# refuses a tarball whose manifest is not the cohort version, still names a
+# workspace or catalog specifier, or whose code imports a package it does not
+# declare, installs all tarballs together into an empty project and imports
+# each one. It publishes exactly those tarballs under a candidate tag, and only
+# once every one is on npm moves the dist_tag to the cohort, so the tag never
+# names a package whose siblings are missing. A rerun finishes an interrupted
+# publication.
+on:
+  workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: npm dist-tag for this cohort
+        type: string
+        default: latest
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: npm-public-release
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - run: printf 'PACKS=%s/packs\nSMOKE=%s/smoke\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup
+        with:
+          job: npm-release
+          verification: "false"
+      - name: Build every @elizaos package
+        run: pnpm exec turbo run build --filter='@elizaos/*' --concurrency=2 --output-logs=errors-only
+      - name: Pack every public @elizaos package
+        run: |
+          mkdir -p "$PACKS"
+          pnpm -r --filter '@elizaos/*' ls --depth -1 --json \
+            | node -e 'for (const { path, private: hidden } of JSON.parse(require("fs").readFileSync(0, "utf8"))) if (!hidden) console.log(path)' \
+            | while read -r dir; do (cd "$dir" && pnpm pack --pack-destination "$PACKS" >/dev/null); done
+          ls "$PACKS" | wc -l
+      - name: Check the packed manifests
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process"
+          import { mkdtempSync, readdirSync, readFileSync } from "node:fs"
+          import { builtinModules } from "node:module"
+          import { tmpdir } from "node:os"
+          const { PACKS } = process.env
+          const manifests = readdirSync(PACKS).map(file => JSON.parse(execFileSync("tar", ["xzOf", `${PACKS}/${file}`, "package/package.json"], { encoding: "utf8" })))
+          const versions = new Set(manifests.map(manifest => manifest.version))
+          const problems = manifests.flatMap(manifest => [
+            ...(manifest.private ? [`${manifest.name} is private`] : []),
+            ...["dependencies", "peerDependencies", "optionalDependencies"].flatMap(section =>
+              Object.entries(manifest[section] ?? {}).filter(([, range]) => /^(workspace|catalog|link|file):/.test(range)).map(([name, range]) => `${manifest.name} ${section} ${name}@${range}`)),
+          ])
+          if (versions.size !== 1) problems.push(`one cohort version expected, found ${[...versions].join(", ")}`)
+          const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]))
+          const staticImport = /^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']|^\s*import\s*["']([^"']+)["']/gm
+          const packageName = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(\/.*)?$/
+          for (const file of readdirSync(PACKS)) {
+            const root = mkdtempSync(`${tmpdir()}/unpacked-`)
+            execFileSync("tar", ["xzf", `${PACKS}/${file}`, "-C", root])
+            const manifest = JSON.parse(readFileSync(`${root}/package/package.json`, "utf8"))
+            const declared = new Set([manifest.name, ...["dependencies", "peerDependencies", "optionalDependencies"].flatMap(section => Object.keys(manifest[section] ?? {}))])
+            const undeclared = new Map()
+            for (const entry of readdirSync(`${root}/package`, { recursive: true })) {
+              if (!/\.(m?js|cjs)$/.test(entry) || /\.contract\.m?js$/.test(entry)) continue
+              for (const [, from, bare] of readFileSync(`${root}/package/${entry}`, "utf8").matchAll(staticImport)) {
+                const specifier = from ?? bare
+                if (!packageName.test(specifier) || builtins.has(specifier) || builtins.has(specifier.split("/")[0])) continue
+                const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]
+                if (!declared.has(name)) undeclared.set(name, entry)
+              }
+            }
+            for (const [name, entry] of undeclared) problems.push(`${manifest.name} imports undeclared ${name} in ${entry}`)
+          }
+          if (problems.length) { for (const problem of problems) console.error(`::error::${problem}`); process.exit(1) }
+          console.log(`${manifests.length} packages at ${[...versions][0]}`)
+          JS
+      - name: Install every tarball together and import each package
+        run: |
+          mkdir -p "$SMOKE"
+          cd "$SMOKE"
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process"
+          import { readdirSync, writeFileSync } from "node:fs"
+          const { PACKS } = process.env
+          const tarballs = Object.fromEntries(readdirSync(PACKS).map(file => [JSON.parse(execFileSync("tar", ["xzOf", `${PACKS}/${file}`, "package/package.json"], { encoding: "utf8" })).name, `file:${PACKS}/${file}`]))
+          writeFileSync("package.json", JSON.stringify({ name: "elizaos-npm-smoke", private: true, type: "module", dependencies: tarballs, overrides: tarballs }))
+          JS
+          npm install --no-audit --no-fund --loglevel=error
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs"
+          const names = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).dependencies)
+          const failures = []
+          for (const name of names) await import(name).catch(error => failures.push(`${name}: ${String(error?.message ?? error).split("\n")[0]}`))
+          for (const failure of failures) console.error(`::error::${failure}`)
+          console.log(`${names.length - failures.length}/${names.length} packages import`)
+          process.exit(failures.length ? 1 : 0)
+          JS
+      - name: Publish the checked tarballs under a candidate tag
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+          npm whoami
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process"
+          import { readdirSync } from "node:fs"
+          const { PACKS, GITHUB_SHA } = process.env
+          const candidate = `eliza-candidate-${GITHUB_SHA.slice(0, 16)}`
+          const published = [], present = []
+          for (const file of readdirSync(PACKS).sort()) {
+            const { name, version } = JSON.parse(execFileSync("tar", ["xzOf", `${PACKS}/${file}`, "package/package.json"], { encoding: "utf8" }))
+            const existing = (() => { try { return execFileSync("npm", ["view", `${name}@${version}`, "version"], { encoding: "utf8" }).trim() } catch { return "" } })()
+            if (existing === version) { present.push(`${name}@${version}`); continue }
+            execFileSync("npm", ["publish", `${PACKS}/${file}`, "--access", "public", "--tag", candidate], { stdio: "inherit" })
+            published.push(`${name}@${version}`)
+          }
+          console.log(JSON.stringify({ candidate, published, present }, null, 2))
+          JS
+      - name: Move the dist-tag to the cohort once every package is on npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process"
+          import { readdirSync } from "node:fs"
+          const { PACKS, DIST_TAG } = process.env
+          const cohort = readdirSync(PACKS).sort().map(file => JSON.parse(execFileSync("tar", ["xzOf", `${PACKS}/${file}`, "package/package.json"], { encoding: "utf8" })))
+          const onNpm = ({ name, version }) => {
+            for (let attempt = 0; attempt < 10; attempt++) {
+              try { if (execFileSync("npm", ["view", `${name}@${version}`, "version"], { encoding: "utf8" }).trim() === version) return true } catch {}
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000)
+            }
+            return false
+          }
+          const missing = cohort.filter(manifest => !onNpm(manifest)).map(({ name, version }) => `${name}@${version}`)
+          if (missing.length) { for (const name of missing) console.error(`::error::${name} is not on npm`); process.exit(1) }
+          for (const { name, version } of cohort) execFileSync("npm", ["dist-tag", "add", `${name}@${version}`, DIST_TAG], { stdio: "inherit" })
+          console.log(`${DIST_TAG} names ${cohort.length} packages`)
+          JS
