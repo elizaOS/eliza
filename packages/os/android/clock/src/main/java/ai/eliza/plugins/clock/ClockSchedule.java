@@ -30,6 +30,11 @@ final class ClockSchedule {
         throw new IllegalStateException("No matching Clock weekday");
     }
 
+    /** Whether a ringing alert can actually be posted: {@code notify} silently drops the notification when notifications are off for the app or its channel importance is none (0), so such an alert has not been delivered yet. */
+    static boolean canPost(boolean notificationsEnabled, int channelImportance) {
+        return notificationsEnabled && channelImportance > 0;
+    }
+
     /** Whether an alert due at {@code due} still rings at {@code now}: a timer always, an alarm only within ten minutes of its due time. */
     static boolean audible(String kind, long due, long now) {
         return !"alarm".equals(kind) || now - due < MISSED_AFTER_MS;

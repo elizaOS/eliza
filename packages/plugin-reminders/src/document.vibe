@@ -56,6 +56,11 @@ const historyLimit = 32
 const unalertedMinute = 9 * 60
 
 export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, Math.trunc(value)))
+const capped = (text: string, limit: number): string => {
+  const cut = text.slice(0, limit)
+  const last = cut.charCodeAt(cut.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+}
 
 export function parseCivilDate(text: string): CivilDate | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim())
@@ -198,7 +203,7 @@ export interface NewList {
 
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
   const list: ReminderList = {
-    id: input.id, name: input.name.trim().slice(0, 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id: input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
@@ -212,7 +217,7 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
   if (existing === undefined) return unchanged(undefined)
   const updated: ReminderList = {
     ...existing,
-    name: patch.name === undefined ? existing.name : patch.name.trim().slice(0, 80) || existing.name,
+    name: patch.name === undefined ? existing.name : capped(patch.name.trim(), 80) || existing.name,
     color: patch.color ?? existing.color,
     icon: patch.icon ?? existing.icon,
     updatedAtMs: now,
@@ -259,8 +264,8 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
   const item: ReminderItem = {
     id: input.id,
     listId: knownList(document, input.listId) ?? defaultListId,
-    title: input.title.trim().slice(0, 240),
-    notes: (input.notes ?? "").trim().slice(0, 2000),
+    title: capped(input.title.trim(), 240),
+    notes: capped((input.notes ?? "").trim(), 2000),
     dueDate,
     dueMinute: dueDate === null || input.dueMinute == null ? null : clamp(input.dueMinute, 0, 1439),
     alertMinutes: dueDate === null || input.alertMinutes == null ? null : clamp(input.alertMinutes, 0, 1440),
@@ -288,8 +293,8 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
   return {
     ...existing,
     listId: knownList(document, patch.listId) ?? existing.listId,
-    title: patch.title === undefined ? existing.title : patch.title.trim().slice(0, 240) || existing.title,
-    notes: patch.notes === undefined ? existing.notes : patch.notes.trim().slice(0, 2000),
+    title: patch.title === undefined ? existing.title : capped(patch.title.trim(), 240) || existing.title,
+    notes: patch.notes === undefined ? existing.notes : capped(patch.notes.trim(), 2000),
     dueDate,
     dueMinute: dueDate === null ? null : patch.dueMinute === undefined ? existing.dueMinute : patch.dueMinute === null ? null : clamp(patch.dueMinute, 0, 1439),
     alertMinutes: dueDate === null ? null : patch.alertMinutes === undefined ? existing.alertMinutes : patch.alertMinutes === null ? null : clamp(patch.alertMinutes, 0, 1440),
@@ -396,8 +401,8 @@ function itemOfTask(task: AgentTaskRow, dueMs: number, now: number, timeZone: st
   return {
     id: `rem-task-${task.taskId}`,
     listId: defaultListId,
-    title: title.trim().slice(0, 240) || "Reminder",
-    notes: (metadataText(task, "notes") ?? metadataText(task, "body") ?? "").trim().slice(0, 2000),
+    title: capped(title.trim(), 240) || "Reminder",
+    notes: capped((metadataText(task, "notes") ?? metadataText(task, "body") ?? "").trim(), 2000),
     dueDate: civilDateIn(dueMs, timeZone),
     dueMinute: minuteOfDayIn(dueMs, timeZone),
     alertMinutes: 0,
