@@ -96,11 +96,6 @@ public final class BrowserDownloadPolicy {
     return raw != null && raw.regionMatches(true, 0, "data:", 0, 5);
   }
 
-  /**
-   * Whether a {@code data:} address is within the bound {@link #decodeData} enforces: its bytes
-   * travel inline, so the address itself may run to {@link #MAX_CAPTURE} encoded, unlike a
-   * fetched address. Control characters are refused, as for any download address.
-   */
   static boolean dataWithinCapture(String raw) {
     if (!isData(raw))
       return false;
