@@ -88,12 +88,12 @@ it.effect('Draft recovery opens previous notes safely, merges failed saves acros
     { a: { tag: "NoDraftChange" }, b: { tag: "RemovedDraftNote", beforeText: "gone" } },
   )
   const protoKept = mergeDraftChanges(
-    JSON.parse('{"__proto__":{"tag":"AddedDraftNote","authored":"unsaved"}}') as DraftChangeMap,
+    Object.fromEntries([["__proto__", { tag: "AddedDraftNote", authored: "unsaved" }]]) as DraftChangeMap,
     {},
   )
   const protoNext = mergeDraftChanges(
     {},
-    JSON.parse('{"__proto__":{"tag":"EditedDraftNote","beforeText":"before","authored":"after"}}') as DraftChangeMap,
+    Object.fromEntries([["__proto__", { tag: "EditedDraftNote", beforeText: "before", authored: "after" }]]) as DraftChangeMap,
   )
 
   try Effect.try(() => {
