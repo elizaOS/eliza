@@ -1,0 +1,7 @@
+// spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews"; spec/signal/agent.md, "The agent holds sign-in status, policy, pending review, active attempt, read-back, undo window and outcome"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const owner: Sender<"Owner"> = authenticated("Owner")
+export const agent: Sender<"Agent"> = authenticated("Agent")
+export const service: Sender<"Service"> = authenticated("Service")
+export const network: Sender<"Network"> = authenticated("Network")

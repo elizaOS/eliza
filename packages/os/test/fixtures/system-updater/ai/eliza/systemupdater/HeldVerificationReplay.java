@@ -7,7 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -68,7 +73,10 @@ public final class HeldVerificationReplay {
 
     static final class PowerManager {
         int reboots;
-        void reboot(String reason) { reboots++; }
+        void reboot(String reason) {
+            reboots++;
+            if (Boolean.getBoolean("fixture.stopAtReboot")) Runtime.getRuntime().halt(85);
+        }
     }
 
     static final class SystemUpdateJob {
@@ -156,9 +164,88 @@ public final class HeldVerificationReplay {
         }
     }
 
+    private static OwnerResolutionStore.Pending approval(KeyPair signer, String nonce) throws Exception {
+        OwnerResolution request = new OwnerResolution(OwnerResolution.Action.FINISH_SUPERSEDED,
+                new OwnerResolution.Device("fixture", "device", "0123456789abcdef", BOOT, SOURCE),
+                TARGET, "b".repeat(64), 2, new OwnerResolution.Offer(TARGET + "3", "c".repeat(64), 3), nonce, 3600);
+        Signature signature = Signature.getInstance("SHA256withRSA");
+        signature.initSign(signer.getPrivate()); signature.update(request.bytes());
+        return new OwnerResolutionStore.Pending(request, signature.sign(), 10000);
+    }
+
+    private static void attemptAfterRestart(Path directory, String boundary) throws Exception {
+        Context context = new Context(directory, "");
+        JournalStore store = new JournalStore(context.directory);
+        OwnerResolutionStore owners = new OwnerResolutionStore(context.directory);
+        UpdateJournal saved = store.read();
+        UpdateJournal current = saved.reconcile(SOURCE, BOOT);
+        if (current != saved) store.write(saved, current);
+        OwnerResolutionStore.Pending approved = owners.read();
+        if (approved == null || !approved.challenge().isCurrent(current, approved.challenge().device, 10)) {
+            Runtime.getRuntime().halt(41);
+        }
+        var key = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Files.readAllBytes(directory.resolve("public.der"))));
+        check(approved.challenge().signedBy(key, approved.signature()), "Unverified QA decision");
+        android.util.AtomicFile.beforeWrite = file -> {
+            if (file.getName().equals(boundary)) Runtime.getRuntime().halt(85);
+        };
+        context.eligible = !boundary.equals("busy");
+        boolean ordinary = boundary.equals("ordinary");
+        if (boundary.equals("power") || ordinary) System.setProperty("fixture.stopAtReboot", "true");
+        new UpdateRunner(context).attemptFinish(store, ordinary ? null : owners, ordinary ? null : approved.challenge());
+        check(context.power.reboots == (context.eligible ? 1 : 0), "Incorrect reboot calls");
+    }
+
+    private static void child(Path directory, String where, int expected) throws Exception {
+        Process running = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", System.getProperty("java.class.path"), HeldVerificationReplay.class.getName(),
+                "--owner-finish", directory.toString(), where).inheritIO().start();
+        check(running.waitFor() == expected, "Unexpected finish outcome at " + where);
+    }
+
+    private static void finishInterruptions(Path root) throws Exception {
+        KeyPair signer = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        OwnerResolutionStore.Pending original = approval(signer, "d".repeat(64));
+        OwnerResolutionStore.Pending fresh = approval(signer, "e".repeat(64));
+        UpdateJournal ready = UpdateJournal.idle().download(SOURCE, TARGET, original.challenge().digest)
+                .verified(SOURCE, TARGET, original.challenge().digest, 2).applyIntent(BOOT, true)
+                .applying(BOOT).completedApply(BOOT, true, 0);
+        for (String boundary : List.of("journal.json", "owner-resolution.v2", "busy", "power", "ordinary")) {
+            Path directory = Files.createDirectory(root.resolve("finish-" + boundary));
+            Files.write(directory.resolve("public.der"), signer.getPublic().getEncoded());
+            JournalStore journal = new JournalStore(directory.toFile());
+            OwnerResolutionStore owners = new OwnerResolutionStore(directory.toFile());
+            journal.write(UpdateJournal.idle(), ready);
+            owners.write(original);
+            child(directory, boundary, boundary.equals("busy") ? 0 : 85);
+            if (boundary.equals("ordinary")) {
+                check(journal.read().phase == UpdateJournal.Phase.REBOOT_INTENT && journal.read().spentFinishNonce.isEmpty()
+                        && owners.read().approved(), "An ordinary restart spent a separate owner decision");
+                child(directory, "ready", 0);
+            } else if (boundary.equals("journal.json")) {
+                check(journal.read().phase == UpdateJournal.Phase.REBOOT_READY && owners.read().approved(),
+                        "Process death before intent lost the signature");
+                child(directory, "ready", 0);
+            } else {
+                UpdateJournal observed = journal.read();
+                check(observed.phase == (boundary.equals("busy") ? UpdateJournal.Phase.REBOOT_READY : UpdateJournal.Phase.REBOOT_INTENT)
+                        && observed.spentFinishNonce.equals(original.challenge().nonce), "Missing spent nonce at " + boundary);
+                if (boundary.equals("owner-resolution.v2")) check(owners.read().approved(), "Cleanup unexpectedly committed");
+                child(directory, "ready", 41);
+                check(!original.challenge().matches(journal.read(), original.challenge().device), "Old signed file was admissible");
+                owners.write(fresh);
+                child(directory, "ready", 0);
+            }
+            check(journal.read().reconcile(TARGET, "boot-2").phase == UpdateJournal.Phase.COMPLETE,
+                    "A boot into the target failed to complete");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("--owner-finish")) { attemptAfterRestart(Path.of(args[1]), args[2]); return; }
         Path root = Path.of(args[0]);
         byte[] cert = Files.readAllBytes(Path.of(args[1]));
+        finishInterruptions(root);
         Path trust = root.resolve("otacerts.zip");
         try (var zip = new ZipOutputStream(Files.newOutputStream(trust))) {
             entry(zip, "fixture.x509", cert);

@@ -4,6 +4,7 @@ import { viewsShowsOnDevice } from "../../gen/agent__deviceActions__surfaces.ts"
 import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
 import { declaredAt, namesOf, savedNotePreparationAllowed, screenCanShow, viewsAction, type DeclaredView, type ViewsActionInput } from "../../gen/agent__views.effect.vibe"
 import { turnElsewhere, turnNotes } from "../conversation/planning.vibe"
+import { hasDeferredToolProfile } from "../conversation/planner-profile.vibe"
 import { readTurnContext } from "@elizaos/agent"
 import { completedActionRenderer, deviceTurnFor } from "../device-actions/proposal/turn.vibe"
 import { foldName } from "./declarations.vibe"
@@ -147,9 +148,11 @@ effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>,
     try views.abandon(requestId)
     return refused("The prepared navigation is not bound to this turn's renderer.")
   }
+  const oneHop = hasDeferredToolProfile(runtime)
   return {
     filed: [],
     text: `The screen opens ${label} once this reply is shown. It is not open yet, and a screen that cannot show ${label} stays where it is.`,
+    ...(oneHop ? { turnComplete: true, userFacingText: `Opening ${label}.` } : {}),
     values: {
       mode: "show", viewId: view.viewId, viewPath: view.path, viewType: "gui", label,
       ...(noteId === undefined ? {} : { subview: "saved-note-v1" }),
