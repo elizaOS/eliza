@@ -871,6 +871,10 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     content: { text: "Permission denied on /root", source: MESSAGE_SOURCE_SUB_AGENT, metadata: { subAgent: true, subAgentEvent: "error", subAgentLabel: "Ada" } },
   })
   const failPatch = try tryPromise(() => Promise.resolve(subAgentFailureResponseEvaluator.evaluate({ runtime, message: failMsg, state: {} as State, messageHandler: { processMessage: "RESPOND", plan: { contexts: [] }, thought: "" }, availableContexts: [] })))
+  const astralFailMsg = makeMessage("astral failure", {
+    content: { text: `${"x".repeat(136)}😀${"y".repeat(20)}`, source: MESSAGE_SOURCE_SUB_AGENT, metadata: { subAgent: true, subAgentEvent: "error", subAgentLabel: "Ada" } },
+  })
+  const astralFailPatch = try tryPromise(() => Promise.resolve(subAgentFailureResponseEvaluator.evaluate({ runtime, message: astralFailMsg, state: {} as State, messageHandler: { processMessage: "RESPOND", plan: { contexts: [] }, thought: "" }, availableContexts: [] })))
 
   registerBuiltApp({ target: "custom", slug: "demo", title: "Demo", url: "https://demo.example.com", createdAt: new Date().toISOString() })
   const builtAppsCount = listBuiltApps().length
@@ -970,6 +974,7 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.deepStrictEqual(wavesAfterCreates, [])
     assert.strictEqual(evalPatch?.reply, "Built auth cleanly")
     assert.ok(failPatch?.reply?.includes("Ada"))
+    assert.strictEqual(astralFailPatch?.reply, `Couldn't finish Ada — ${"x".repeat(136)}.... Want me to retry?`)
     assert.strictEqual(builtAppsCount, 1)
     assert.ok(registeredEvents.includes(TASK_AUDIT_EVENT))
     assert.strictEqual(headTrunc.truncated, true)

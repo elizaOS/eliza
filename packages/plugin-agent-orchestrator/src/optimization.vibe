@@ -10,6 +10,7 @@ import {
   type ShiftHandoffDigest,
   type TruncatedOutput,
 } from "./types.vibe"
+import { truncateWellFormed } from "@elizaos/core"
 import { ORDERED_ADAPTER_IDS } from "./adapters.vibe"
 
 const DEFAULT_MAX_OUTPUT_LINES = 200
@@ -280,14 +281,14 @@ export function sanitizeCompletionRelay(text: string): string {
 export function cleanForChat(text: string, maxChars = 4_000): string {
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
   if (cleaned.length <= maxChars) return cleaned
-  return `${cleaned.slice(0, maxChars - 3).trimEnd()}...`
+  return `${truncateWellFormed(cleaned, maxChars - 3).trimEnd()}...`
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= maxChars ? firstParagraph : `${firstParagraph.slice(0, maxChars - 3).trimEnd()}...`
+  return firstParagraph.length <= maxChars ? firstParagraph : `${truncateWellFormed(firstParagraph, maxChars - 3).trimEnd()}...`
 }
 
 export function sanitizePlannerText(text: string): string {
