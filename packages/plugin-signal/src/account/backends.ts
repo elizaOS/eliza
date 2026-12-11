@@ -1236,10 +1236,10 @@ function loopbackMessageAndMediaMethods(ctx: LoopbackCtx): Pick<
       }
       decoded.sort((a, b) => b.timestamp - a.timestamp)
       const deleted = state.deletedMessageIds.get(wire)
-  const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
-  state.messages.set(wire, merged)
+      const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
+      state.messages.set(wire, merged)
       const visible = merged.filter((m) => m.deletedForMe !== true)
-  const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
+      const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
       return {
         messages: visible,
         cursor: oldestTs !== undefined && oldestTs > 0 ? String(oldestTs) : "",
