@@ -158,7 +158,7 @@ public abstract class CalendarPlugin extends Plugin {
    String change=c.getString("change","");long start=whole(c,"originalStart");
    ContentResolver resolver=getContext().getContentResolver();
    CalendarEventGuard.ScopedDeletion current=CalendarEventGuard.ScopedDeletion.of(resolver,Long.parseLong(c.getString("id","")),Long.parseLong(c.getString("calendarId","")));
-   ArrayList<ContentProviderOperation> operations=current==null||!current.revision.equals(c.getString("revision",""))||!current.sourceRevision.equals(c.getString("sourceRevision",""))?null:current.batch(change,start);
+   ArrayList<ContentProviderOperation> operations=current==null||!current.revision.equals(c.getString("revision",""))||!current.sourceRevision.equals(c.getString("sourceRevision",""))?null:current.batch(resolver,change,start);
    if(operations==null){status(c,"conflict");return;}
    dispatched=true;resolver.applyBatch(CalendarContract.AUTHORITY,operations);
    JSObject value=statusValue("committed");value.put("readback",current.readback(resolver,change,start));c.resolve(value);

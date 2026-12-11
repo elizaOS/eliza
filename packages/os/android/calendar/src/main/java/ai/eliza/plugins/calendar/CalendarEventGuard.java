@@ -151,8 +151,10 @@ public final class CalendarEventGuard {
    }
   }
   /** The family assertions and then the one change, or null when this family no longer admits it. Never a retry API. */
-  public ArrayList<ContentProviderOperation> batch(String change,long start){
+  public ArrayList<ContentProviderOperation> batch(ContentResolver resolver,String change,long start){
    ContentProviderOperation write=write(change,start);if(write==null)return null;
+   if(("ExcludeOccurrence".equals(change)||"InsertCancelledOccurrence".equals(change))
+       &&instances(resolver,start,start+1,"event_id=? AND begin=?",new String[]{Long.toString(parentId),Long.toString(start)})!=1)return null;
    ArrayList<ContentProviderOperation> operations=new ArrayList<>();operations.add(ContentProviderOperation.newAssertQuery(ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI,calendarId)).withValues(calendar).withExpectedCount(1).build());
    addAssertions(operations,CalendarContract.Events.CONTENT_URI,events,familyWhere,familyArgs);
    String where="event_id IN ("+ids(events)+")";addAssertions(operations,CalendarContract.Attendees.CONTENT_URI,attendees,where,null);addAssertions(operations,CalendarContract.Reminders.CONTENT_URI,reminders,where,null);
