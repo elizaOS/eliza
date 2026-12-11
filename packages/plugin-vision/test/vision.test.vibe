@@ -126,6 +126,44 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
     }
   })
 
+  it('scales OCR element coordinates from the captured source into the returned image size (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        VISION_MODE: "screen",
+      },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const protection = new ProtectionStub()
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => ({
+        dataUrl: SAMPLE_DATA_URL,
+        width: 2048,
+        height: 1152,
+        sourceWidth: 4096,
+        sourceHeight: 2304,
+        controlTable: [
+          "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+          "5\t1\t1\t1\t1\t1\t3000\t1000\t400\t100\t95\tSubmit",
+          "5\t1\t1\t1\t1\t2\t4001\t2201\t95\t103\t95\tEdge",
+        ].join("\n"),
+      }),
+    })
+    try {
+      const screenRead = await service.observe("ScreenSource", "ReadControls", false)
+      assert.deepStrictEqual(screenRead.elements, [{ left: 1500, top: 500, width: 200, height: 50, text: "Submit" }, { left: 2001, top: 1101, width: 47, height: 51, text: "Edge" }])
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('enforces visionDescriptionAllowed under critical memory pressure and concurrency limits (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
     let memoryCritical = true
     let modelAvailable = true
