@@ -271,6 +271,9 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const driveList = try runAction({ action: "drive_list", accountId: "work", query: "name contains 'spec'" })
       const driveRead = try runAction({ action: "drive_fetch", accountId: "work", fileId: "file-1" })
       const driveUpload = try runAction({ action: "drive_upload", accountId: "work", name: "report.txt", mimeType: "text/plain", content: "hello drive" })
+      const boundaryContent = "before\r\n--eliza_workspace_drive_boundary\r\nContent-Type: application/json\r\n\r\n{\"name\":\"injected\"}\r\nafter"
+      const boundaryUpload = try runAction({ action: "drive_upload", accountId: "work", name: "notes.txt", mimeType: "text/plain", content: boundaryContent })
+      const injectedMime = try runAction({ action: "drive_upload", accountId: "work", name: "evil.txt", mimeType: "text/plain\r\n--eliza_workspace_drive_boundary\r\nContent-Type: application/json\r\n\r\n{}", content: "x" })
       const meetGet = try runAction({ action: "meet_get", accountId: "work", meetingCode: "abc-defg-hij" })
       const contacts = try runAction({ action: "contacts_search", accountId: "work", query: "Ada" })
       try Effect.try(() => {
@@ -280,7 +283,11 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.deepStrictEqual(driveRead?.data, { value: "drive-file-contents" })
         assert.strictEqual(server.state.sentMessages.length, 1)
         assert.strictEqual(server.state.createdEvents.length, 1)
-        assert.strictEqual(server.state.uploadedFiles.length, 1)
+        assert.strictEqual(server.state.uploadedFiles.length, 2)
+        assert.isTrue(boundaryUpload?.success)
+        assert.include(server.state.uploadedFiles[1] ?? "", boundaryContent)
+        assert.isTrue((server.state.uploadedFiles[1] ?? "").endsWith("--eliza_workspace_drive_boundary_x--"))
+        assert.isFalse(injectedMime?.success)
       })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
       try Effect.try(() => {
