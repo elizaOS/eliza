@@ -169,8 +169,18 @@ module node {
       vi.useRealTimers()
     }
   }
+
+  export async function withFrozenDate<T>(time: number, run: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(time)
+      return await run()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
 }
-import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
+import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, withFrozenDate, writeEarlierStore, writeTree, type EarlierStore } from node
 
 const owner = workflowOwner("owner")
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
@@ -1941,6 +1951,13 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
   const firstDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
   const dupDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
   const missingDispatch = try promise(() => dispatch.execute("nonexistent-wf", {}, { idempotencyKey: "k-2" }))
+  const noKeyPair = try promise(() => withFrozenDate(Date.now(), async () => [
+    await dispatch.execute(receipt.workflowId, { source: "no-key-a" }),
+    await dispatch.execute(receipt.workflowId, { source: "no-key-b" }),
+  ]))
+  for (const entry of noKeyPair) {
+    if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
+  }
   if (firstDispatch.executionId !== undefined) try settled(rig.client, { id: firstDispatch.executionId, workflowId: receipt.workflowId })
   unregisterWorkflowDispatchService(fakeRuntime)
   const suite = try rig.client.evaluationSamples(receipt.workflowId)
@@ -1956,6 +1973,8 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchOk: firstDispatch.ok && firstDispatch.dedup !== true,
     dispatchDedup: dupDispatch.ok && dupDispatch.dedup === true && dupDispatch.executionId === firstDispatch.executionId,
     dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
+    dispatchNoKeyOk: noKeyPair.every((entry) => entry.ok && entry.dedup !== true),
+    dispatchNoKeyDistinct: noKeyPair[0]?.executionId !== noKeyPair[1]?.executionId,
     suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
     digestAvailable,
     zoneNote: [zoneNote.includes("America/New_York"), sameZoneNote],
@@ -1966,6 +1985,8 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchOk: true,
     dispatchDedup: true,
     dispatchMissing: true,
+    dispatchNoKeyOk: true,
+    dispatchNoKeyDistinct: true,
     suiteCount: true,
     digestAvailable: true,
     zoneNote: [true, ""],

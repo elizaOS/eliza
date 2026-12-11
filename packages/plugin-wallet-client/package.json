@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-wallet-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe wallet contract: what the wallet's routes answer, and amounts written exactly in an asset's own units.",
   "license": "MIT",

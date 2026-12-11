@@ -81,17 +81,18 @@ pure def lawAnAnswerWithoutToolsEndsPlanning(taken: int, terminal: bool): bool =
 
 `REPLY` takes what to say and sends it to the person who started the
 conversation, `IGNORE` closes the turn without a reply, and `NONE` asks for
-nothing. Each is offered in the general context to members and files
-nothing: a reply is the turn's own answer, not an effect on a resource.
+nothing. Each is offered in the general context to any speaker (including a
+guest in a group room) and files nothing: a reply is the turn's own answer, not
+an effect on a resource.
 
 ```quint
 import agent.* from "../../kinds/agent"
 type ReplyActionInput = | SendReply({ text: str })
 type IgnoreActionInput = | CloseTurn
 type NoneActionInput = | RequestNothing
-pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Every offered action's parameters name the fields the action reads
@@ -181,11 +182,18 @@ that turn's request and reply, until the window over it steps. A provider
 reuses a request's prompt cache up to its first changed byte, and the cached prefix
 is the tools, then the system prompt, then the messages, so a part that
 changes with the turn placed before the history costs every message after
-it. Each planning call also names its agent's prompt cache key,
+it. Each planning call also keeps `tool_choice: "auto"` (including on the final
+planning step and any revision re-ask, where late tool calls are refused in
+code rather than dropping `tools[]` via `tool_choice: "none"`). A host profile
+may pin a frozen Layer-0 `coreTools` set alongside `tool_search`, `run_action`
+and `get_live_context` so deferred actions, rare device operations and
+searchable guides resolve inside tool results without mutating top-level
+`tools[]`. Each planning call also names its agent's prompt cache key,
 `eliza-workflow-v1:` and the hex SHA-256 of the JSON `[agentId]`
-followed by `:planner`, and each evaluator call the same key with
-`:evaluator`, so a provider that keeps one cache per key keeps one for
-each phone and stage rather than one for every phone that sends the same
+followed by `:planner` (or `[agentId, roomId]` in multi-party group rooms so
+concurrent rooms keep isolated caches), and each evaluator call the same key
+with `:evaluator`, so a provider that keeps one cache per key keeps one for
+each phone, room and stage rather than one for every phone that sends the same
 prompt, and a new conversation starts on the tools and system prompt that
 the phone's earlier calls and its warm-up (below) already cached
 ([binding](../models/binding.md) decides where it is sent).
@@ -244,8 +252,9 @@ device-dependent tools included, and sends one planning call with them,
 one placeholder message, and the planner's own
 choice of tools (Cerebras leaves the tools out of the prompt of a call
 that may call none, which would warm only the system prompt), under the
-agent's planning cache key, the one that turn names. The call leaves its
-completion limit unset. Its answer is
+agent's planning cache key, the one that turn names. The call caps its
+completion at `warmUpOutputCap` (1 token) so the warm-up populates the prompt
+cache without generating an unused reply. Its answer is
 dropped: it starts no run, stores and publishes no message, writes its
 model-call log row under a room of its own and never a conversation's,
 changes no account state ([binding](../models/binding.md)), and a failure
@@ -257,6 +266,7 @@ once, saying only whether a warm-up was started; it never waits for the
 model.
 
 ```quint
+pure val warmUpOutputCap = 1
 pure val warmUpSpacingMs = 240000
 pure val warmUpDeadlineMs = 20000
 pure def warmUpStarts(running: bool, lastStartedAt: int, now: int): bool =
@@ -397,10 +407,14 @@ or the host ended it with a notice. Its failed reply is stored with no
 words, and the history leaves it out, so the person's message would reach
 later turns as a request still waiting, right before the newer one. The
 model then answered that older message, or both, and could say the older
-one was done when nothing had answered it. So in the history the model
-reads, a message of the person that no message of the agent in that history
-follows before the person's next message starts, after its stamp, with `[unanswered: its
-turn ended before any reply; act on it only if the person asks again] `.
+one was done when nothing had answered it. So in a 1:1 conversation's history
+the model reads, a message of the person that no message of the agent in that
+history follows before the person's next message is followed by an append-only
+assistant notice `[unanswered: its turn ended before any reply; act on it only
+if the person asks again]` without mutating the earlier user message's bytes.
+In a multi-party group room, silent unread messages from other speakers before
+an admitted trigger are coalesced chronologically as buffered context rather
+than marked unanswered.
 The model still sees what was asked, and a later "try that again" can name
 it, but nothing presents it as the request to answer now. A message with a
 reply, the agent's own words and the latest message are sent as they are.
@@ -429,10 +443,15 @@ call the model makes now: every offered tool requires a `cue`, and a
 history of calls without one taught the model to leave it out, so later
 turns of a long chat went silent before their work. In the history the model
 reads, a reply whose turn ran at least one step comes after that record,
-written as the model writes a turn's work: one assistant message calling
-each recorded step's tool with its arguments, under ids that are the
-reply's own (`history_<reply id>_<index>`), then one tool message for each
-call that says how it ended, then the reply's words. The model reads its
+written as the model writes a turn's work: when the stored record carries the
+verbatim wire tool exchange (`transcript`) from that turn, it replays those
+exact assistant tool-call and tool-result messages byte-for-byte until
+compaction so the prompt prefix stays cached across turns; for legacy records
+without a verbatim transcript, it replays one assistant message calling each
+recorded step's tool with its arguments, under ids that are the reply's own
+(`history_<reply id>_<index>`), then one tool message for each call that says
+how it ended, then the reply's words. Redacting a message scrubs both the
+compact step record and any stored verbatim transcript. The model reads its
 earlier work as it reads the work of the turn it is in, so an earlier
 reply is never the only evidence of what was done, and it never takes the
 record for words of a reply: a text mark before or after a reply was
@@ -684,6 +703,19 @@ pure val cutOffReply = "That answer got cut off before I could finish it. Please
 pure def plansOn(cutOff: bool, taken: int, calls: int, terminal: bool): bool = not(cutOff) and keepsPlanning(taken, calls, terminal)
 pure def lawACutOffEndsPlanning(taken: int, calls: int, terminal: bool): bool = not(plansOn(true, taken, calls, terminal))
 pure def lawWithoutACutOffPlanningGoesOn(taken: int, calls: int, terminal: bool): bool = plansOn(false, taken, calls, terminal) == keepsPlanning(taken, calls, terminal)
+```
+
+### A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure
+
+When every tool call executed in a planning response succeeds with
+`turnComplete: true`, produces user-facing text, and leaves no open failure
+notice, the turn settles directly from that result without a second synthesis
+model call.
+
+```quint
+pure def terminatesOnTools(allComplete: bool, hasFailures: bool): bool = allComplete and not(hasFailures)
+pure def lawAnOpenFailureNeverTerminatesEarly(allComplete: bool): bool = not(terminatesOnTools(allComplete, true))
+pure def lawOnlyACompleteBatchTerminatesEarly(hasFailures: bool): bool = not(terminatesOnTools(false, hasFailures))
 ```
 
 ### A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it
@@ -1860,17 +1892,19 @@ pure def lawTheHostClockIsNeverTheOwnersLocalTime(hostZone: str, owner: bool): b
 
 ### What the person said earlier reaches the model with the minute it was said, on the turn's clock
 
-Each message of the person in the history the model reads starts with
-`[message_at=MM-DD HH:MM] `, the date and minute the message was stored,
-in the zone of the turn's clock (above), so the model can answer "what
-did I ask this morning" and order what was said against the clock line.
+Each message of the person reaches the model stamped at creation time with
+`[message_at=MM-DD HH:MM] ` (or in a multi-party group room, `[t=YYYY-MM-DD HH:MM ZZZ | speaker=Name | role=ROLE | id=entityId] `),
+the date and minute the message was stored, in the zone of the turn's clock
+(above), so the model can answer "what did I ask this morning" and order what
+was said against the clock line while keeping Turn N live and Turn N+1 replay
+byte-identical via immutable persisted wire text (scrubbed on redaction, never
+exposed in conversation history routes).
 The stamp is [core's](../../core/context.md): the year leads only when it
 is not the year of the turn's clock, and an offset follows only in the
 hour a zone's clocks repeat. The agent's own earlier messages carry no
 stamp. They are sent as the assistant's own words, and a stamp there
 would be read as something it said and written into its next reply; each
-reply follows the stamped request it answered. The latest message carries
-none either: the clock line states its time. A message stored without a
+reply follows the stamped request it answered. A message stored without a
 time is sent as it is. A stamp depends only on the message's stored time
 and the clock's zone and year, so the history stays the same bytes from
 turn to turn while those hold.
