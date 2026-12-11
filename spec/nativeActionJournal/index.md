@@ -38,7 +38,7 @@ pure def lawReservationReplayKeepsPhase(entry: Entry, held: Reservation): bool =
 
 ### Only a reservation starts applying and a terminal receipt cannot change
 
-A cancellation or recovery may finish a reserved entry, and the provider may finish an applying entry. Replaying the same receipt returns it. The shell commits the resulting entry before acknowledging and lists only redacted records in reservation order.
+A cancellation or recovery may finish a reserved entry, and the provider may finish an applying entry. Only a reservation starts applying: an applying entry may be re-marked applying only by the same attempt replaying (for example after its durable write failed), and a different attempt is refused. Replaying the same receipt returns it. The shell commits the resulting entry before acknowledging and lists only redacted records in reservation order.
 
 ```quint
 pure def canMarkApplying(entry: Entry, attemptId: str): bool =
