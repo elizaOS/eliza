@@ -211,6 +211,23 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     }))
   })
 
+  it.effect(`A comment or change-request review without a body is refused before preview, while an approval needs none (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9003, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9003" } }))
+    const runtime = try ownerRuntime()
+    const comment = try run(runtime, turn("00000000-0000-4000-8000-000000000023", "leave a review comment on PR 42"), { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: "review_comment" } }, api.layer)
+    const changes = try run(runtime, turn("00000000-0000-4000-8000-000000000024", "request changes on PR 42"), { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: "request_changes", body: "   " } }, api.layer)
+    const approve = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: "approve_review" } }
+    const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000025", "approve PR 42"), approve, api.layer)
+    const applied = try run(runtime, turn("00000000-0000-4000-8000-000000000026", "yes"), approve, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ comment: outcome(comment), changes: outcome(changes), preview: preview.data, applied: outcome(applied), sent: api.sent.map(entry => ({ method: entry.method, body: JSON.parse(entry.body) })) }, {
+      comment: { success: false, text: "The GitHub operation is missing required fields." },
+      changes: { success: false, text: "The GitHub operation is missing required fields." },
+      preview: { status: "pending" },
+      applied: { success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9003" },
+      sent: [{ method: "POST", body: { event: "APPROVE", body: "" } }],
+    }))
+  })
+
   it.effect(`An assignment reports the requested assignees missing from GitHub's receipt (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
     const assignees = ["ALICE", "Bob"]
     const api = try Effect.try(() => githubApi({
