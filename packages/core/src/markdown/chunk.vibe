@@ -304,27 +304,9 @@ function avoidGraphemeSplit(text: string, index: number): number {
   let boundary = 0
   for (const { segment } of graphemeSegmenter.segment(text)) {
     if (boundary + segment.length > index) {
-      break
+      return boundary > 0 ? boundary : boundary + segment.length
     }
     boundary += segment.length
-  }
-  if (boundary === index) {
-    return index
-  }
-  if (boundary > 0) {
-    return boundary
-  }
-  return avoidSurrogateSplit(text, index)
-}
-
-function avoidSurrogateSplit(text: string, index: number): number {
-  if (index <= 0 || index >= text.length) {
-    return index
-  }
-  const high = text.charCodeAt(index - 1)
-  const low = text.charCodeAt(index)
-  if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) {
-    return index > 1 ? index - 1 : index + 1
   }
   return index
 }
