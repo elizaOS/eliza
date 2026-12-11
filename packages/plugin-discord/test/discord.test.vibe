@@ -391,6 +391,55 @@ describe("Route Discord messages and commands through the account that received 
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
     })
   })
+
+  it.effect('Refuses a Discord edit longer than 2000 characters instead of silently truncating it (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
+    effect {
+      const service = new DiscordService()
+      let content = "original"
+      let editCalls = 0
+      const fakeMessage = {
+        content,
+        edit: async (opts: { content: string }) => {
+          editCalls += 1
+          content = opts.content
+          return fakeMessage
+        },
+      }
+      const fakeChannel = { messages: { fetch: async (_id: string) => fakeMessage } }
+      const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+      service.pool.set(service.getDefaultAccountId(), {
+        accountId: service.getDefaultAccountId(),
+        account: {} as never,
+        client: fakeClient as never,
+        settings: {} as never,
+        dynamicChannelIds: new Set(),
+        clientReadyPromise: null,
+        loginFailed: false,
+        connected: true,
+        epoch: 0,
+      } as never)
+      const longText = "x".repeat(2001)
+      const refused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", longText))
+      try Effect.try(() => assert.isFalse(refused))
+      try Effect.try(() => assert.strictEqual(editCalls, 0))
+      try Effect.try(() => assert.strictEqual(content, "original"))
+      const exactText = "y".repeat(2000)
+      const ok = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", exactText))
+      try Effect.try(() => assert.isTrue(ok))
+      try Effect.try(() => assert.strictEqual(editCalls, 1))
+      try Effect.try(() => assert.strictEqual(content, exactText))
+      const multiline = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n")
+      const multilineOk = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", multiline))
+      try Effect.try(() => assert.isTrue(multilineOk))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
+      const trailingNewline = "x".repeat(2000) + "\n"
+      const trailingRefused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", trailingNewline))
+      try Effect.try(() => assert.isFalse(trailingRefused))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
+    },
+  )
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
