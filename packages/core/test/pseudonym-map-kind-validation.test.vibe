@@ -1,31 +1,20 @@
 // spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes"
-import { assert, describe, it } from "@effect/vitest"
-  import {
-      assertValidSnapshot,
-      CorpusPseudonymMap,
-      PseudonymMapIntegrityError,
-  } from "../src/security/pii-pseudonym-map.vibe"
+import { assert, it } from "@effect/vitest"
+import { assertValidSnapshot, CorpusPseudonymMap, PseudonymMapIntegrityError } from "../src/security/pii-pseudonym-map.vibe"
+import { Foreign } from "../src/index.vibe"
 
-    describe("CorpusPseudonymMap.assign kind validation", () => {
-      it("rejects an empty kind at assign time instead of minting a record the snapshot validator refuses", () => {
-        const map = new CorpusPseudonymMap({ salt: "test-salt" })
-        assert.throws(
-          () =>
-          map.assign({ clusterId: "entity:42", kind: "", aliases: ["Ada"], rulesetVersion: "v1" }),
-                  PseudonymMapIntegrityError,
-            )
-            assert.strictEqual(map.size, 0)
-            })
-
-              it("accepts a non-empty kind and produces a snapshot that validates", () => {
-                const map = new CorpusPseudonymMap({ salt: "test-salt" })
-                const record = map.assign({
-                        clusterId: "entity:42",
-                        kind: "person",
-                  aliases: ["Ada"],
-                        rulesetVersion: "v1",
-                })
-                  assert.strictEqual(record.kind, "person")
-                    assert.doesNotThrow(() => assertValidSnapshot(map.toSnapshot()))
-                    })
-                    })
+it.live('An empty kind is refused at assign instead of minting a cluster the snapshot validator rejects (spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes")', () => effect {
+  const map = new CorpusPseudonymMap({ salt: "test-salt" })
+  const refused = (try Effect.flip(Effect.try({
+    try: () => map.assign({ clusterId: "entity:42", kind: "", aliases: ["Ada"], rulesetVersion: "v1" }),
+    catch: (cause) => new Foreign({ cause }),
+  }))).cause
+  assert.instanceOf(refused, PseudonymMapIntegrityError)
+  assert.strictEqual(map.size, 0)
+  const record = try Effect.try({
+    try: () => map.assign({ clusterId: "entity:42", kind: "person", aliases: ["Ada"], rulesetVersion: "v1" }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  assert.strictEqual(record.kind, "person")
+  try assertValidSnapshot(map.toSnapshot())
+})
