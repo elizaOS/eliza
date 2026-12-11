@@ -626,7 +626,7 @@ describe("Android loopback Signal bridge adapter", () => {
 
 it('rejects a refused device link instead of fabricating a linked session (spec/signal/account.md, "Create, link, manage and migrate my Signal account safely")', async () => {
   const originalFetch = globalThis.fetch
-  globalThis.fetch = (async () => new Response(JSON.stringify({ code: "LINK_REJECTED" }), { status: 401, headers: { "Content-Type": "application/json" } })) as typeof fetch
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({ code: "LINK_REJECTED" }), { status: 401, headers: { "Content-Type": "application/json" } }))
   let linkErr: unknown
   try {
   await createSignalServiceHttpApi("http://signal.test").finishLink("Phone", new AbortController().signal)
@@ -636,5 +636,5 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   globalThis.fetch = originalFetch
   }
   assert.ok(linkErr instanceof SignalWireError)
-assert.strictEqual((linkErr as SignalWireError).status, 401)
+assert.strictEqual(linkErr.status, 401)
 })
