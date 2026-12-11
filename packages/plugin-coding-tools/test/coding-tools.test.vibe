@@ -53,6 +53,7 @@ import {
   writeAction,
 } from "../src/index.vibe"
 import { createWebSearchAction } from "../src/actions/web-ops.vibe"
+import { fallbackGrepWalkNode } from "../src/services/services.vibe"
 
 module node {
   import { execFileSync, spawnSync } from "node:child_process"
@@ -2319,4 +2320,56 @@ it('Shell wrappers and chained find -exec clauses cannot bypass forbidden or des
       xargsMaxCharsForbidden: "rm -rf /",
     },
   )
+})
+
+it.effect('A ripgrep fallback search honours a path glob against the path relative to the search root (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-glob-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "a.test.ts"), "const needle = 1\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "b.ts"), "const needle = 2\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "axb.ts"), "const needle = 6\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "nested", "c.ts"), "const needle = 5\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "top.test.ts"), "const needle = 3\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "other.txt"), "needle\n"))
+  const admit = async (_filePath: string) => true
+  const search = (glob: string) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit,
+    regex: /needle/,
+    glob,
+    mode: "content",
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const starStar = try search("**/*.test.ts")
+  const srcStar = try search("src/*.ts")
+  const bareStar = try search("*.ts")
+  const question = try search("src/?.ts")
+  const questionName = try search("src/a?b.ts")
+  const questionSlash = try search("src?nested/c.ts")
+  try check(() => {
+    assert.match(starStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(starStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(starStar.stdout, /b\.ts/)
+    assert.notMatch(starStar.stdout, /other\.txt/)
+    assert.match(srcStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(srcStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(srcStar.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(srcStar.stdout, /src\/nested\/c\.ts/)
+    assert.notMatch(srcStar.stdout, /top\.test\.ts/)
+    assert.notMatch(srcStar.stdout, /other\.txt/)
+    assert.match(question.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.notMatch(question.stdout, /axb\.ts/)
+    assert.notMatch(question.stdout, /a\.test\.ts/)
+    assert.match(questionName.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(questionSlash.stdout, /needle/)
+    assert.match(bareStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(bareStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(bareStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(bareStar.stdout, /other\.txt/)
+  })
+  try tryPromise(() => removeDir(root))
 })
