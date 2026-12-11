@@ -198,6 +198,15 @@ public final class PasswordPolicyCheck {
     }
     cursor.add(field("p", TEXT_PASSWORD));
     rejects("a structure past the bounds", "Form exceeds bounds", () -> fill(APP, false, deep));
+    Node wide = root(field("p", TEXT_PASSWORD));
+    for (int node = 0; node < 1498; node++) wide.add(root());
+    check("a structure at the node bound is read", "p".equals(fill(APP, false, wide).passwordId));
+    wide.add(root());
+    rejects("a structure past the node bound", "Form exceeds bounds", () -> fill(APP, false, wide));
+    PasswordFormPolicy.NodeBudget budget = new PasswordFormPolicy.NodeBudget();
+    budget.read();
+    for (int node = 0; node < 1499; node++) budget.read();
+    rejects("the node past the budget", "Form exceeds bounds", budget::read);
   }
 
   private void saves() throws Exception {

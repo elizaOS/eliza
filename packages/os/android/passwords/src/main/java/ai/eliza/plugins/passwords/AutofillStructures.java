@@ -19,14 +19,17 @@ final class AutofillStructures {
     if (structure == null || structure.getActivityComponent() == null) throw new PasswordFormPolicy.Rejected("Missing request identity");
     PasswordsConfig config = PasswordsConfig.of(context);
     PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
-    for (int i = 0; i < structure.getWindowNodeCount(); i++) root.add(convert(structure.getWindowNodeAt(i).getRootViewNode(), forSave, 0));
+    PasswordFormPolicy.NodeBudget nodes = new PasswordFormPolicy.NodeBudget();
+    nodes.read(); // The synthetic root counts toward the bound, as it does in the policy walk.
+    for (int i = 0; i < structure.getWindowNodeCount(); i++) root.add(convert(structure.getWindowNodeAt(i).getRootViewNode(), forSave, 0, nodes));
     // The package is the framework-reported Activity owner, never a value from the structure.
     return PasswordFormPolicy.evaluate(structure.getActivityComponent().getPackageName(), config.hostPackage, config.hostIsBrowser, root,
       packageName -> config.trustedBrowser(context, packageName), forSave);
   }
 
-  private static PasswordFormPolicy.Node convert(AssistStructure.ViewNode view, boolean forSave, int depth) throws PasswordFormPolicy.Rejected {
+  private static PasswordFormPolicy.Node convert(AssistStructure.ViewNode view, boolean forSave, int depth, PasswordFormPolicy.NodeBudget nodes) throws PasswordFormPolicy.Rejected {
     if (depth > PasswordFormPolicy.MAX_DEPTH) throw new PasswordFormPolicy.Rejected("Form exceeds bounds");
+    nodes.read();
     PasswordFormPolicy.Node node = new PasswordFormPolicy.Node();
     node.id = view.getAutofillId();
     node.webDomain = view.getWebDomain();
@@ -55,7 +58,7 @@ final class AutofillStructures {
       AutofillValue value = view.getAutofillValue();
       if (value != null && value.isText()) node.value = value.getTextValue().toString();
     }
-    for (int i = 0; i < view.getChildCount(); i++) node.add(convert(view.getChildAt(i), forSave, depth + 1));
+    for (int i = 0; i < view.getChildCount(); i++) node.add(convert(view.getChildAt(i), forSave, depth + 1, nodes));
     return node;
   }
 }

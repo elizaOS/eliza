@@ -59,6 +59,14 @@ public final class PasswordFormPolicy {
 
   public interface BrowserTrust { boolean trusted(String packageName); }
 
+  /** Counts nodes as they are read, so conversion stops at the bound instead of after it. */
+  public static final class NodeBudget {
+    private int count;
+    public void read() throws Rejected {
+      if (++count > MAX_NODES) throw new Rejected("Form exceeds bounds");
+    }
+  }
+
   /** Admitted login target. Exactly one of {@code webOrigin} or {@code appPackage} is set. */
   public static final class Target {
     public final String webOrigin, appPackage;
@@ -84,8 +92,7 @@ public final class PasswordFormPolicy {
     if (packageName == null || packageName.isEmpty() || root == null || trust == null) throw new Rejected("Missing request identity");
     List<Field> fields = new ArrayList<>();
     Set<String> domains = new LinkedHashSet<>(), schemes = new LinkedHashSet<>(), topOrigins = new LinkedHashSet<>();
-    int[] count = {0};
-    walk(root, null, null, 0, count, fields, domains, schemes, topOrigins);
+    walk(root, null, null, 0, new NodeBudget(), fields, domains, schemes, topOrigins);
 
     List<Field> passwords = new ArrayList<>(), others = new ArrayList<>();
     for (Field field : fields) {
@@ -152,9 +159,10 @@ public final class PasswordFormPolicy {
     return port < 0 ? origin.substring(start) : origin.substring(start, port);
   }
 
-  private static void walk(Node node, String domain, String scheme, int depth, int[] count, List<Field> fields,
+  private static void walk(Node node, String domain, String scheme, int depth, NodeBudget count, List<Field> fields,
       Set<String> domains, Set<String> schemes, Set<String> topOrigins) throws Rejected {
-    if (depth > MAX_DEPTH || ++count[0] > MAX_NODES) throw new Rejected("Form exceeds bounds");
+    if (depth > MAX_DEPTH) throw new Rejected("Form exceeds bounds");
+    count.read();
     if (node.webDomain != null && !node.webDomain.isEmpty()) {
       domain = node.webDomain.toLowerCase(Locale.ROOT);
       scheme = node.webScheme == null ? "" : node.webScheme.toLowerCase(Locale.ROOT);
