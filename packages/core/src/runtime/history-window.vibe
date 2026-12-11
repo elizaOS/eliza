@@ -390,19 +390,25 @@ export function compactHistory<S extends HistorySource>(sources: readonly S[], o
   }
   const deferred = sources.slice(0, boundary)
   const kept = sources.slice(boundary)
-  const standingInstructions = [...new Set(deferred
+    const orphanedCheckpoint = previousCheckpoint !== undefined && checkpointIndex === -1
+    ? previousCheckpoint
+    : undefined
+  const freshStanding = deferred
     .filter((source) => source.fromUser && STANDING_WORDING.test(source.text))
-    .map((source) => source.text.trim()))]
+    .map((source) => source.text.trim())
+  const standingInstructions = [...new Set([...(orphanedCheckpoint?.standingInstructions ?? []), ...freshStanding])]
     .slice(-HISTORY_WINDOW_STANDING_SOURCES)
-  const participants = participantBindings(deferred)
-  const highlights = deferred
+  const participants = participantBindings(deferred, orphanedCheckpoint?.participants ?? [])
+  const freshHighlights = deferred
     .slice(-6)
     .map((source) => `${source.fromUser ? "user" : "assistant"}: ${source.text.replace(/\s+/gu, " ").trim().slice(0, 180)}`)
-  const summary = renderCompactionSummary(deferred.length, standingInstructions, participants, highlights)
+  const highlights = [...(orphanedCheckpoint?.highlights.slice(-3) ?? []), ...freshHighlights].slice(-8)
+  const compactedCount = (orphanedCheckpoint?.compactedCount ?? 0) + deferred.length
+  const summary = renderCompactionSummary(compactedCount, standingInstructions, participants, highlights)
   const checkpoint: CompactionCheckpoint = {
     version: 1,
     boundaryId: sources[boundary].id,
-    compactedCount: deferred.length,
+    compactedCount,
     summary,
     standingInstructions,
     participants,
