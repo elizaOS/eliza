@@ -6,6 +6,7 @@ import {
   addGraphRelationship,
   makeDatabaseGraphStore,
   makeDatabaseGraphStoreLayer,
+  makeMemoryGraphStore,
   makeMemoryGraphStoreLayer,
   mergeEntities,
   readRelationships,
@@ -152,5 +153,23 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
   try Effect.try(() => {
     assert.strictEqual(snap.entities.length, 2)
     assert.strictEqual(snap.revision, 2)
+  })
+})
+
+it.effect(`Scope getGraph to the requested tenant (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const service = new RelationshipsService(undefined, makeMemoryGraphStore())
+  try tryPromise(async () => {
+    await service.addEntity("tenant-a", "a1", "A One")
+    await service.addEntity("tenant-a", "a2", "A Two")
+    await service.addEntity("tenant-b", "b1", "B One")
+    await service.addRelationship({ edgeSpace: "tenant-a", fromId: "a1", toId: "a2", relation: "knows" })
+    await service.recordIdentity({ tenant: "tenant-a", entity: "a1", identitySource: "email", identityValue: "a@example.com" })
+    await service.recordIdentity({ tenant: "tenant-b", entity: "b1", identitySource: "email", identityValue: "b@example.com" })
+  })
+  const graph = try service.getGraph("tenant-a")
+  try Effect.try(() => {
+    assert.deepStrictEqual(graph.entities.map((entity) => entity.entityId), ["a1", "a2"])
+    assert.deepStrictEqual(graph.edges, [{ edgeSpace: "tenant-a", fromId: "a1", toId: "a2", relation: "knows" }])
+    assert.deepStrictEqual(graph.identities.map((identity) => identity.tenant), ["tenant-a"])
   })
 })

@@ -217,9 +217,9 @@ export class RelationshipsService extends Service {
     const snap = try this.store.snapshot(tenant)
     return {
       revision: snap.revision,
-      entities: snap.entities,
-      edges: snap.edges,
-      identities: snap.identities,
+      entities: snap.entities.filter((entity) => entity.space === tenant),
+      edges: snap.edges.filter((edge) => edge.edgeSpace === tenant),
+      identities: snap.identities.filter((identity) => identity.tenant === tenant),
     }
   }
 
