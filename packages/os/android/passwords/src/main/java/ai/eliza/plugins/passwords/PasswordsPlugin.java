@@ -245,23 +245,35 @@ public class PasswordsPlugin extends Plugin {
     catch (Exception failure) { fail(call, failure); }
   }
 
-  /** Deletes the vault only when its key is lost or invalidated (see PasswordVaultStore). */
+  /**
+   * Deletes the vault only when its key is lost or invalidated (see PasswordVaultStore), and only
+   * after the owner confirms natively. Timed custody additionally requires fresh Android
+   * authentication begun for this reset: the prompt revokes the grant that was live when reset was
+   * called, so an unlock minted for another surface cannot authorize the deletion.
+   */
   @PluginMethod public void reset(PluginCall call) {
     PasswordVaultAccess access = vault(call); if (access == null) return;
     long ticket = access.ticket();
-    Runnable reset = () -> {
+    java.util.function.LongConsumer reset = authorized -> {
       try {
-        if (!access.unlocked(ticket)) throw new PasswordVaultAccess.Locked();
+        if (!access.unlocked(authorized)) throw new PasswordVaultAccess.Locked();
         access.resetUnrecoverable();
         JSObject result = new JSObject(); result.put("reset", true); call.resolve(result);
       } catch (Exception failure) { fail(call, failure); }
     };
-    if (!access.deviceUnlockedCustody()) { reset.run(); return; }
     Activity activity = getActivity();
     if (activity == null) { fail(call, new PasswordVaultAccess.Locked()); return; }
     activity.runOnUiThread(() -> {
       if (!access.unlocked(ticket) || !activity.hasWindowFocus()) { fail(call, new PasswordVaultAccess.Locked()); return; }
-      if (!SecretSurfaces.confirm(activity, R.string.eliza_passwords_reset_confirm, reset,
+      Runnable confirmed = access.deviceUnlockedCustody() ? () -> reset.accept(ticket)
+        : () -> PasswordUnlock.prompt(activity, new PasswordUnlock.Result() {
+            @Override public void unlocked(long fresh) { unlockTicket = fresh; reset.accept(fresh); }
+            @Override public void failed(String code) {
+              if ("cancelled".equals(code)) call.reject("Password reset cancelled", "cancelled");
+              else call.reject("Password action unavailable", "busy".equals(code) ? "busy" : "unavailable");
+            }
+          });
+      if (!SecretSurfaces.confirm(activity, R.string.eliza_passwords_reset_confirm, confirmed,
           () -> call.reject("Password reset cancelled", "cancelled"))) call.reject("Password action unavailable", "busy");
     });
   }
