@@ -299,6 +299,14 @@ export function normalizeCaptionText(text: string): string {
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
+        .replace(/&#(\d+);/g, (entity, digits) => {
+          const code = Number(digits)
+          return code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+        })
+        .replace(/&#[xX]([0-9a-fA-F]+);/g, (entity, digits) => {
+          const code = Number.parseInt(digits, 16)
+          return code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+        })
         .replace(/&nbsp;/g, " ")
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
