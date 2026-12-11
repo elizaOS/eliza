@@ -609,6 +609,39 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }),
         )
         try Effect.try(() => assert.strictEqual(botArtifact.transcriptSpans.length, 1))
+        const collidingArtifact = try Effect.try(() =>
+          buildZoomBotMeetingArtifact({
+            artifactId: "zoom-bot:2",
+            meetingId: "123456789",
+            title: "Zoom Sync",
+            participants: [
+              { id: "u1", displayName: "李雷" },
+              { id: "u2", displayName: "韩梅梅" },
+              { id: "u3", displayName: "Ann Lee" },
+              { id: "u4", displayName: "Ann-Lee" },
+            ],
+            segments: [
+              { id: "seg-1", speakerLabel: "李雷", startMs: 0, endMs: 1000, text: "One", words: [] },
+              { id: "seg-2", speakerLabel: "韩梅梅", startMs: 1000, endMs: 2000, text: "Two", words: [] },
+              { id: "seg-3", speakerLabel: "Ann Lee", startMs: 2000, endMs: 3000, text: "Three", words: [] },
+              { id: "seg-4", speakerLabel: "Ann-Lee", startMs: 3000, endMs: 4000, text: "Four", words: [] },
+              { id: "seg-5", speakerLabel: "李雷", startMs: 4000, endMs: 5000, text: "Five", words: [] },
+            ],
+            audio: { id: "a".repeat(64), url: `/api/media/${"a".repeat(64)}.wav`, checksum: "a".repeat(64), mimeType: "audio/wav" },
+          }),
+        )
+        try Effect.try(() => {
+          assert.deepStrictEqual(
+            collidingArtifact.diarizedSpeakers.map((speaker) => speaker.name.displayName),
+            ["李雷", "韩梅梅", "Ann Lee", "Ann-Lee"],
+          )
+          assert.strictEqual(new Set(collidingArtifact.transcriptSpans.map((span) => span.speakerId)).size, 4)
+          assert.strictEqual(collidingArtifact.transcriptSpans[4]?.speakerId, collidingArtifact.transcriptSpans[0]?.speakerId)
+          assert.deepStrictEqual(
+            collidingArtifact.diarizedSpeakers.map((speaker) => speaker.platformParticipantIds),
+            [["u1"], ["u2"], ["u3"], ["u4"]],
+          )
+        })
         try Effect.try(() => assert.strictEqual(classifyZoomImportError({ status: 401 })?.reason, "revoked_access"))
 
         const longSegments = Array.from({ length: 100 }, (_, i) => ({
