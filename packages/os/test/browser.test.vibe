@@ -200,6 +200,25 @@ it.effect(`Generate and apply the owned component overlay only on the pinned Chr
   }
 }, 180_000)
 
+it.effect(`Refuse a component output that reaches the Chromium checkout through a link (spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const work = try scratch("browser-prepare-link")
+    const extension = path.join(work, "extension")
+    try buildBrowserExtension({ browser: try browserRoot(), out: extension, certificate: CERTIFICATE })
+    const checkout = try pinnedCheckout("browser-checkout-link")
+    const source = checkout.root
+    try pinHead(source)
+    const link = path.join(work, "link")
+    try files.symlink(source, link)
+    const out = path.join(link, "component")
+    assert.strictEqual(try refusal(prepareChromium({ source, extension, out, certificate: CERTIFICATE })), "ChromiumInputInvalid: Component output must be outside the Chromium checkout")
+    assert.strictEqual(try git(source, ["diff", "--name-only"]), "", "a refused overlay leaves the checkout untouched")
+    assert.isFalse(try files.exists(path.join(source, "component")), "nothing is written inside the checkout")
+  }
+}, 180_000)
+
 it.effect(`Build the protection module with esbuild and embed its complete inventory in the owned component (spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones")`, effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem

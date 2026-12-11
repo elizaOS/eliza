@@ -292,7 +292,7 @@ export function supportsEffortParameter(modelName: string): boolean {
 export function supportsExtendedEffort(modelName: string): boolean {
   const name = modelName.trim().toLowerCase()
   if (name.includes("fable-5")) return true
-  const opus = name.match(/opus-4-(\d+)/) ?? name.match(/^(?:anthropic\/)?claude-opus-4\.(\d+)$/)
+  const opus = name.match(/opus-4-(\d{1,2})(?=$|[-.:@])/) ?? name.match(/^(?:anthropic\/)?claude-opus-4\.(\d+)$/)
   return opus !== null && Number(opus[1]) >= 7
 }
 

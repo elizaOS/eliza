@@ -1,0 +1,65 @@
+// spec/signal/index.md, "Loopback bridge and keystore secrets leave only to their named sinks"; spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews"
+import {
+  declassifyToSignalBridgeHeader,
+  declassifyToSignalBridgeVerify,
+  declassifyToSignalKeystore,
+  type SecretSignalBridgeToken,
+  type SecretSignalStoreKey,
+} from "../../gen/signal.effect.vibe"
+import {
+  declassifyToLocalKeystoreBackupPassphrase,
+  declassifyToLocalKeystoreIdentityKey,
+  declassifyToLocalKeystoreProvisionKey,
+  declassifyToSignalServerCaptcha,
+  declassifyToSignalServerPin,
+  declassifyToSignalServerVerifyCode,
+  type SecretBackupPassphrase,
+  type SecretCaptchaToken,
+  type SecretIdentityKey,
+  type SecretPin,
+  type SecretProvisionKey,
+  type SecretVerifyCode,
+} from "../../gen/signal__account.effect.vibe"
+import type { SignalAuthResult, SignalCodeDelivery, SignalUserApi } from "./api.vibe"
+import { createAndroidLoopbackSignalApi } from "./backends.ts"
+import { deriveSharedSecretPreview, openEncryptedPayload, sealEncryptedPayload, verifyBearerConstantTime } from "./wire.ts"
+
+export function submitVerifyCodeToServer(api: SignalUserApi, code: SecretVerifyCode, signal: AbortSignal): Promise<void> {
+  return api.registerVerify(declassifyToSignalServerVerifyCode(code), signal)
+}
+
+export function submitCaptchaToServer(api: SignalUserApi, token: SecretCaptchaToken, signal: AbortSignal): Promise<SignalCodeDelivery> {
+  return api.registerCaptcha(declassifyToSignalServerCaptcha(token), signal)
+}
+
+export function saveProfilePinToServer(api: SignalUserApi, displayName: string, pin: SecretPin, regLock: boolean, signal: AbortSignal): Promise<SignalAuthResult> {
+  return api.saveProfilePin(displayName, declassifyToSignalServerPin(pin), regLock, signal)
+}
+
+export function submitSvr2PinToServer(api: SignalUserApi, pin: SecretPin, signal: AbortSignal): Promise<SignalAuthResult> {
+  return api.submitSvr2Pin(declassifyToSignalServerPin(pin), signal)
+}
+
+export function importBackupWithPassphrase(api: SignalUserApi, passphrase: SecretBackupPassphrase, payload: string, mac: string, signal: AbortSignal): Promise<SignalAuthResult> {
+  return api.importBackup(declassifyToLocalKeystoreBackupPassphrase(passphrase), payload, mac, signal)
+}
+
+export function sealLocalStore(plaintext: string, key: Redacted.Redacted<SecretSignalStoreKey>): string {
+  return sealEncryptedPayload(plaintext, declassifyToSignalKeystore(Redacted.value(key)))
+}
+
+export function openLocalStore(encoded: string, key: Redacted.Redacted<SecretSignalStoreKey>): string {
+  return openEncryptedPayload(encoded, declassifyToSignalKeystore(Redacted.value(key)))
+}
+
+export function verifyLoopbackToken(header: string | undefined, token: Redacted.Redacted<SecretSignalBridgeToken>): boolean {
+  return verifyBearerConstantTime(header, declassifyToSignalBridgeVerify(Redacted.value(token)))
+}
+
+export function androidLoopbackSignalApi(baseUrl: string, token: Redacted.Redacted<SecretSignalBridgeToken>, timeoutMs?: number): SignalUserApi {
+  return createAndroidLoopbackSignalApi(baseUrl, declassifyToSignalBridgeHeader(Redacted.value(token)), timeoutMs)
+}
+
+export function deriveProvisionFingerprint(provisionKey: SecretProvisionKey, identityKey: SecretIdentityKey): string {
+  return deriveSharedSecretPreview(declassifyToLocalKeystoreProvisionKey(provisionKey), declassifyToLocalKeystoreIdentityKey(identityKey))
+}

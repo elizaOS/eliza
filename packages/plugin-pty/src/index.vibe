@@ -1,18 +1,23 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
-import { serviceOf } from "@elizaos/core"
+import { serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { ptySessionAction } from "./action.vibe"
-import { ptyRoutes } from "./routes.vibe"
+import { ptyLocalRoutes } from "./routes.vibe"
 import { PtyService, ptyServiceKey } from "./service.vibe"
 import type { PtyPlugin } from "./types.vibe"
 import { instances as ptySettings } from "../gen/pty__policy.effect.vibe"
+
+let activeRuntime: IAgentRuntime | undefined
 
 export const ptyPlugin: PtyPlugin = {
   name: "@elizaos/plugin-pty",
   description: "Interactive PTY terminal service — real CLI (eliza-code on cerebras) in the web terminal",
   services: [PtyService],
   actions: [ptySessionAction],
-  routes: ptyRoutes,
+  routes: ptyLocalRoutes(() => activeRuntime),
   settings: ptySettings.Setting,
+  async init(_config, runtime) {
+    activeRuntime = runtime
+  },
   async dispose(runtime) {
     await serviceOf(runtime, ptyServiceKey)?.stop()
   },
@@ -53,7 +58,7 @@ export {
   type PtySpawnResolver,
   type PtyTimerHandle,
 } from "./session-store.vibe"
-export { ptyRoutes } from "./routes.vibe"
+export { ptyLocalRoutes, ptyRoutes } from "./routes.vibe"
 export { ptySessionAction } from "./action.vibe"
 export type {
   BoundedOutputOptions,
@@ -63,7 +68,9 @@ export type {
   PtyHandle,
   PtyPlugin,
   PtyRoute,
+  PtyLocalRoute,
   PtyRouteContext,
+  PtyRouteInput,
   PtyRouteResult,
   PtySessionCredential,
   PtySessionCredentials,
