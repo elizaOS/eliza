@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/actionPlanning.md, "Story: Offer only the actions a product allows"; spec/core/context.md, "Story: Keep historical evidence bound to its own request"; spec/core/contexts.md, "Story: Offer a component in the contexts it serves"; spec/core/diagnostics.md, "Story: Log from a renderer with the core logger contract"; spec/core/models.md, "Story: Read what one model call sent and what it cost"; spec/core/notifications/index.md, "Story: Hand my device only the notice data it can act on"; spec/core/responseFields.md, "Story: Parse outer fields only"; spec/core/roles.md, "Story: Rank callers the same way at every gate"; spec/core/stateComposition.md, "Story: Compose prompt state"; spec/core/topicService.md, "Story: Read the cached topics of one room or of every room"; spec/core/trajectories.md, "Story: Respect the operator's trajectory persistence setting"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent, GuardedStreamScanner, formatTimestamp } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type ConnectorOAuthFlow, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, extractWrappedExternalContent, Foreign, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isConnectorAccountStorage, isElizaError, isInAllowlist, isSafeExecutableValue, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, sanitizeOutboundTextWithLiterals, sanitizeSpeechText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, SecretSwapUnresolvedPlaceholderError, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withOwnerReplyScope, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent, GuardedStreamScanner, formatTimestamp } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -17,6 +17,8 @@ import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
 import { asError, formatError } from "../src/utils/errors.vibe"
+import { validateHeaderRecord, validateHeaderSafeString } from "../src/capabilities/decoder.vibe"
+import { CapabilityError } from "../src/capabilities/protocol.vibe"
 
 module traceBoundary {
   import { types } from "node:util"
@@ -1382,6 +1384,135 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       const failure = try host(() => Promise.resolve(runWithTrajectoryContext(context, () => ensureTaskTrajectory())).then(() => undefined, (error: unknown) => error))
       trajectoryFailures.push([failure instanceof TypeError, observed])
     }
+    // spec/core/models.md, "Story: Read what one model call sent and what it cost"
+    const alsProbe = try host(() => Promise.resolve(runWithTrajectoryContext({ trajectoryId: "j03-probe", trajectoryStepId: "j03-probe-step" }, async () => {
+      const direct = getTrajectoryContext()?.trajectoryStepId
+      const throughEffect = await Effect.runPromise(Effect.sync(() => getTrajectoryContext()?.trajectoryStepId))
+      const afterSleep = await Effect.runPromise(Effect.map(Effect.sleep("10 millis"), () => getTrajectoryContext()?.trajectoryStepId))
+      return { direct, throughEffect, afterSleep }
+    })))
+    try Effect.try(() => assert.deepStrictEqual(alsProbe, { direct: "j03-probe-step", throughEffect: "j03-probe-step", afterSleep: "j03-probe-step" }))
+    const truncatedCalls: Array<{ response?: unknown }> = []
+    try Effect.try(() => Object.assign(trajectory, {
+      logLlmCall: (call: { response?: unknown }) => { truncatedCalls.push(call) },
+    }))
+    const truncatedText = (streamError?: unknown) => {
+      const text = streamError === undefined
+        ? Promise.resolve("partial")
+        : Promise.reject(streamError)
+      text.catch(() => undefined)
+      return text
+    }
+    const truncatedStream = (finishReason: string, streamError?: unknown) => ({
+      textStream: (async function* (): AsyncGenerator<string> {
+        yield "partial"
+        if (streamError !== undefined) throw streamError
+      })(),
+      text: truncatedText(streamError),
+      usage: Promise.resolve(undefined),
+      finishReason: Promise.resolve(finishReason),
+    })
+    try host(() => runtime.registerPlugin({ name: "j03-truncated", description: "j03", priority: 0, models: { [ModelType.TEXT_LARGE]: async () => truncatedStream("length") } }))
+    try host(() => runtime.registerPlugin({ name: "j03-broken-stream", description: "j03", priority: 0, models: { [ModelType.TEXT_LARGE]: async () => truncatedStream("stop", new Error("mid-stream failure")) } }))
+    const readTruncated = (provider: string) => host(() => Promise.resolve(runWithTrajectoryContext(
+      { trajectoryId: "j03-truncated", trajectoryStepId: "j03-truncated-step" },
+      async () => {
+        const result = await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "truncated stream", stream: true } as never, provider) as {
+          textStream: AsyncIterable<string>
+        }
+        const chunks: string[] = []
+        let thrown: unknown
+        try {
+          for await (const chunk of result.textStream) chunks.push(chunk)
+        } catch (error) {
+          thrown = error
+        }
+        return { chunks, thrown }
+      },
+    )))
+    const truncatedLength = try readTruncated("j03-truncated")
+    answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    const truncatedBroken = try readTruncated("j03-broken-stream")
+    answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    const errorCode = (error: unknown): unknown => {
+      let current: unknown = error
+      while (current !== null && typeof current === "object") {
+        if ("code" in current && typeof (current as { code?: unknown }).code === "string") return (current as { code?: unknown }).code
+        current = (current as { cause?: unknown }).cause
+      }
+      return undefined
+    }
+    try sleep("50 millis")
+    const truncatedResponses = () => truncatedCalls.map((call) => String(call.response ?? ""))
+    const failedResponses = () => truncatedResponses().filter((response) => response.startsWith("[model call failed]"))
+    const successResponses = () => truncatedResponses().filter((response) => response === "partial")
+    const recordErrors = runtime.getRecentReportedErrors().filter((entry) => entry.scope === "AgentRuntime.recordUseModelTrajectory" || entry.scope === "TrajectoryFailedAttemptRecord").map((entry) => entry.scope)
+    try Effect.try(() => assert.deepStrictEqual(
+      [truncatedLength.chunks, errorCode(truncatedLength.thrown), truncatedBroken.chunks, truncatedBroken.thrown !== undefined, failedResponses().length, successResponses().length, recordErrors],
+      [["partial"], "MODEL_OUTPUT_INCOMPLETE", ["partial"], true, 2, 0, []],
+    ))
+    const consumerText = Promise.withResolvers<string>()
+    const consumerFinish = Promise.withResolvers<string | undefined>()
+    try host(() => runtime.registerPlugin({ name: "j03-consumer-throw", description: "j03", priority: 0, models: { [ModelType.TEXT_LARGE]: async () => ({ textStream: (async function* (): AsyncGenerator<string> { yield "partial" })(), text: consumerText.promise, usage: Promise.resolve(undefined), finishReason: consumerFinish.promise }) } }))
+    const consumerThrown = try host(() => Promise.resolve(runWithTrajectoryContext(
+      { trajectoryId: "j03-consumer", trajectoryStepId: "j03-consumer-step" },
+      async () => {
+        const result = await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "consumer throw", stream: true } as never, "j03-consumer-throw") as {
+          textStream: AsyncIterableIterator<string>
+        }
+        const iterator = result.textStream[Symbol.asyncIterator]()
+        const first = await iterator.next()
+        let thrown: unknown
+        try {
+          await iterator.throw!(new Error("consumer aborted"))
+        } catch (error) {
+          thrown = error
+        }
+        return { first: first.value, thrown }
+      },
+    )))
+    answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    try sleep("50 millis")
+    try Effect.try(() => assert.deepStrictEqual(
+      [consumerThrown.first, consumerThrown.thrown !== undefined, truncatedCalls.length, failedResponses().length, successResponses().length],
+      ["partial", true, 3, 3, 0],
+    ))
+    consumerText.resolve("partial")
+    consumerFinish.resolve("stop")
+    try sleep("200 millis")
+    try Effect.try(() => assert.deepStrictEqual(
+      [failedResponses().length, successResponses().length],
+      [3, 0],
+    ))
+    try host(() => runtime.registerPlugin({ name: "j03-consumer-throw-pending", description: "j03", priority: 0, models: { [ModelType.TEXT_LARGE]: async () => ({ textStream: (async function* (): AsyncGenerator<string> { yield "partial" })(), text: new Promise<string>(() => {}), usage: Promise.resolve(undefined), finishReason: new Promise<string | undefined>(() => {}) }) } }))
+    const consumerPending = try host(() => Promise.resolve(runWithTrajectoryContext(
+      { trajectoryId: "j03-consumer-pending", trajectoryStepId: "j03-consumer-pending-step" },
+      async () => {
+        const result = await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "consumer throw pending", stream: true } as never, "j03-consumer-throw-pending") as {
+          textStream: AsyncIterableIterator<string>
+        }
+        const iterator = result.textStream[Symbol.asyncIterator]()
+        const first = await iterator.next()
+        let thrown: unknown
+        try {
+          await iterator.throw!(new Error("consumer aborted"))
+        } catch (error) {
+          thrown = error
+        }
+        return { first: first.value, thrown }
+      },
+    )))
+    answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    try sleep("50 millis")
+    try Effect.try(() => assert.deepStrictEqual(
+      [consumerPending.first, consumerPending.thrown !== undefined, failedResponses().length, successResponses().length],
+      ["partial", true, 4, 0],
+    ))
+    try host(() => runtime.unloadPlugin("j03-truncated"))
+    try host(() => runtime.unloadPlugin("j03-broken-stream"))
+    try host(() => runtime.unloadPlugin("j03-consumer-throw"))
+    try host(() => runtime.unloadPlugin("j03-consumer-throw-pending"))
+    try Effect.try(() => Object.assign(trajectory, defaults))
     try host(() => runtime.unloadPlugin("j03-host-trajectory"))
     try Effect.try(() => assert.deepStrictEqual(trajectoryFailures, [
       [true, { reads: 2, totalReads: 2, cachedCalls: 0 }],
@@ -2202,6 +2333,31 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
   assert.strictEqual(cardSwapped.includes(dinersSpaced), false)
   assert.strictEqual(cardSwapped.includes(visa19Grouped), false)
   assert.strictEqual(try Effect.try(() => cardSwap.restoreText(cardSwapped)), cardInput)
+
+  const slackLegacyToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+  const slackRefreshToken = ["xoxe-", "1-", "abcdefghij1234567890"].join("")
+  const slackBotToken = ["xoxb-", "123456789012-", "1234567890123-", "AbCdEfGhIjKlMnOpQrStUv"].join("")
+  assert.deepStrictEqual(
+    {
+      slackLegacy: detectPii(`Token ${slackLegacyToken} end`).map((m) => [m.kind, m.value]),
+      slackRefresh: detectPii(`Token ${slackRefreshToken} end`).map((m) => [m.kind, m.value]),
+      slackBot: detectPii(`Token ${slackBotToken} end`).map((m) => [m.kind, m.value]),
+      slackShort: detectPii("Token xoxe-1-abc end").map((m) => [m.kind, m.value]),
+      slackWord: detectPii("say xoxo to your friends").map((m) => [m.kind, m.value]),
+    },
+    {
+      slackLegacy: [["slack-token", slackLegacyToken]],
+      slackRefresh: [["slack-token", slackRefreshToken]],
+      slackBot: [["slack-token", slackBotToken]],
+      slackShort: [],
+      slackWord: [],
+    },
+  )
+  const slackSwap = new SecretSwapSession()
+  const slackInput = `Deploy with ${slackLegacyToken} today.`
+  const slackSwapped = try Effect.try(() => slackSwap.substituteText(slackInput))
+  assert.strictEqual(slackSwapped.includes(slackLegacyToken), false)
+  assert.strictEqual(try Effect.try(() => slackSwap.restoreText(slackSwapped)), slackInput)
 
   const emptyUserGitUrl = "https://:tok_secret_12345@github.com/org/repo.git"
   const emptyUserRedisUrl = "redis://:s3cr3tpass@redis-internal:6379/0"
@@ -4825,6 +4981,31 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
   })
 }, 60_000)
 
+// spec/core/notifications/index.md, "Story: Preserve notification group and expiry policy"; spec/core/notifications/index.md, "Exact grouped projections reuse the durable row"
+it.live("An expired grouped notification is not reused by ensureGroupedNotification (spec/core/notifications/index.md, \"Story: Preserve notification group and expiry policy\")", () => Effect.scoped(effect {
+  const agentId = "0f9c2a64-7d1e-4b3a-9c55-09a0b1c2d3e5" as UUID
+  const key = `notifications:${agentId}`
+  const store = try storeAt("eliza-core-j09-expired-group")
+  const runtime = try kernel({ store, agentId, plugins: [{ name: "notify-the-owner", description: "Notification inbox", services: [AgentEventService, NotificationService] }] })
+  const inbox = (try host(() => runtime.getServiceLoadPromise(ServiceType.NOTIFICATION))) as NotificationService
+  const stale = try host(() => inbox.notify({ title: "Stale", groupKey: "stale-group", expiresAt: Date.now() - 1000 }))
+  const fresh = try host(() => inbox.ensureGroupedNotification({ title: "Stale", groupKey: "stale-group" }, () => true))
+  const visible = inbox.list().map((row) => row.title)
+  const durable = (try host(() => runtime.getCache<NotificationInboxSnapshot>(key)))!
+  try host(() => inbox.stop())
+  try Effect.try(() => assert.deepStrictEqual({
+    reused: fresh.id === stale.id,
+    freshVisible: fresh.expiresAt == null || fresh.expiresAt >= Date.now(),
+    visible,
+    durableTitles: durable.notifications.map((row) => row.title),
+  }, {
+    reused: false,
+    freshVisible: true,
+    visible: ["Stale"],
+    durableTitles: ["Stale"],
+  }))
+}), 60_000)
+
 // spec/core/oauth/index.md, "Story: Start authorization only after preserving its original state"; spec/core/oauth/index.md, "Story: Complete one authorization without reusing a consumed state"; spec/core/oauth/index.md, "A callback consumes a pending unexpired flow before provider work"; spec/core/oauth/verifiers.md, "Story: Use a one-time verifier only with its originating flow"; spec/core/connectorHandoff.md, "Story: Transfer complete fallback state before invoking the next backend"; spec/core/connectorStorage.md, "Story: Retain full account and flow values under exact identities"; spec/core/accountValues.md, "Story: Patch account policy without changing its durable identity"; spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/connectorManagers.md, "Story: Resolve account providers through the correct manager"; spec/core/oauth/bridge.md, "Story: Preserve one-time flow ownership across durable and process state"
 it.live("Connect a connector account through OAuth and send through it (spec/core/oauth/index.md, \"Story: Complete one authorization without reusing a consumed state\"; spec/core/connectorHandoff.md, \"Story: Transfer complete fallback state before invoking the next backend\"; spec/core/messaging.md, \"Story: Dispatch through a selected connector account\")", () => scoped(effect {
   const store = try storeAt("eliza-core-connect-an-account")
@@ -5111,6 +5292,21 @@ it.live("Connect a connector account through OAuth and send through it (spec/cor
   }))
 }), 180_000)
 
+it("A connector account storage without one-time flow consumption is not a storage (spec/core/connectorStorage.md, \"Pending flow consumption retains both aliases until terminal update\")", () => {
+  const methods = {
+    listAccounts: async () => [],
+    getAccount: async () => null,
+    upsertAccount: async (account: ConnectorAccount) => account,
+    deleteAccount: async () => false,
+    createOAuthFlow: async (flow: ConnectorOAuthFlow) => flow,
+    getOAuthFlow: async () => null,
+    updateOAuthFlow: async () => null,
+    deleteOAuthFlow: async () => false,
+  }
+  assert.strictEqual(isConnectorAccountStorage(methods), false)
+  assert.strictEqual(isConnectorAccountStorage({ ...methods, consumeOAuthFlow: async () => null }), true)
+})
+
 // spec/core/logging/index.md, "Story: Retain recent diagnostics and notify current listeners"; spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"
 it.live("Retain recent diagnostics and redact secrets in log listeners (spec/core/logging/index.md, \"Story: Retain recent diagnostics and notify current listeners\"; spec/core/security.md, \"Story: Admit content and outbound data\")", () => effect {
   const time = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g
@@ -5179,6 +5375,8 @@ it("Redact multi-word quoted values followed by characters outside the closing d
     ['admin_password="admin"', 'admin_password="***"'],
     ['{"password":"password"}', '{"password":"***"}'],
     ["api_token='token'", "api_token='***'"],
+    [["xox", "e-1-A0123456789-1234567890123-abcdefghij"].join(""), "xoxe-1…ghij"],
+    [["xox", "o-123456789012-123456789012-abcdefghij"].join(""), "xoxo-1…ghij"],
   ]
   for (const [input, expected] of quotedValueFollowers) {
     assert.deepStrictEqual(redactSensitiveText(input), expected)
@@ -6413,4 +6611,32 @@ it('Keep a TOON __proto__ key as own data instead of mutating the result prototy
     wrapped: ["[object Object]", "[object Object]", "42"],
     preserved: true,
   })
+})
+
+it.live('A header value carrying any control character except tab fails as a typed capability decode error (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () => effect {
+  const failures: unknown[] = []
+  for (const value of [
+    "a\rb",
+    "a\nb",
+    "a\0b",
+    "a\x01b",
+    "a\x07b",
+    "a\bb",
+    "a\x0bb",
+    "a\x0cb",
+    "a\x0eb",
+    "a\x1fb",
+    "a\x7fb",
+  ]) {
+    failures.push(try Effect.flip(validateHeaderSafeString(value, "x-test", "test.method")))
+  }
+  assert.deepStrictEqual(
+    failures.map((error) => error instanceof CapabilityError && error.code === "CAPABILITY_DECODE_FAILED" ? "decode-failed" : "other"),
+    Array.from({ length: failures.length }, () => "decode-failed"),
+  )
+  const recordFailure = try Effect.flip(validateHeaderRecord({ "x-a": "ok", "x-b": "bad\x01value" }, "headers", "test.method"))
+  assert.instanceOf(recordFailure, CapabilityError)
+  try validateHeaderSafeString("a\tb", "x-test", "test.method")
+  try validateHeaderSafeString("text/plain; charset=utf-8", "x-test", "test.method")
+  try validateHeaderRecord({ "x-a": "ok" }, "headers", "test.method")
 })

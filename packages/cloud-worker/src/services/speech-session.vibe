@@ -10,7 +10,7 @@ import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../ht
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { hasAccountCompute } from "../billing/policy.vibe"
-import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settle, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
@@ -325,19 +325,22 @@ export effect function settleWindow(id: string, window: number, usage: WindowUsa
   const store = try Store
   const now = try Clock.currentTimeMillis
   const rates = try speechRates()
-  const holds = try store.transaction((tx) => windowHolds(tx, id, window))
-  if (holds === undefined) throw refused("NotFound")
-  if (!holds.settled) {
-    const current = try store.transaction((tx) => readSession(tx, id, false))
-    if (!canSettleWindow(current.state, window)) throw refused("SessionClosed")
-    for (const direction of directions) {
-      const key = holdOf(holds, direction)
-      const hold = (try store.transaction((tx) => loadRow(tx, holdRows, key, false))).state
-      try settle(key, settlementFor(direction, hold.phase === "Dispatched", usage, rates))
-    }
-  }
   return try store.transaction(effect (tx: Tx) => {
-    try readSession(tx, id, true)
+    const holds = try windowHolds(tx, id, window)
+    if (holds === undefined) throw refused("NotFound")
+    if (!holds.settled) {
+      const organization = try tx.query("SELECT o.id FROM organizations o JOIN speech_sessions s ON s.organization_id = o.id WHERE s.key = $1 FOR UPDATE OF o", [id])
+      if (organization.length !== 1) throw refused("NotFound")
+      const current = try readSession(tx, id, true)
+      if (!canSettleWindow(current.state, window)) throw refused("SessionClosed")
+      for (const direction of directions) {
+        const key = holdOf(holds, direction)
+        const hold = (try loadRow(tx, holdRows, key, false)).state
+        try settleIn(tx, key, settlementFor(direction, hold.phase === "Dispatched", usage, rates), now)
+      }
+    } else {
+      try readSession(tx, id, true)
+    }
     const marked = try tx.query("UPDATE speech_windows SET settled_at = $3 WHERE session_id = $1 AND number = $2 AND settled_at IS NULL RETURNING number", [id, window, now])
     if (marked.length === 1) try stepSession(tx, id, { type: "settleWindow", window }, now)
     return try closeIfSettled(tx, id, now)
