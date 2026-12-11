@@ -1508,11 +1508,6 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       [consumerPending.first, consumerPending.thrown !== undefined, failedResponses().length, successResponses().length],
       ["partial", true, 4, 0],
     ))
-    // A slow consumer still pulling chunks when the wrapped stream settles
-    // must not get a truncated success row: the detached fork in
-    // wrapUndeliveredStream records the partial chunks, and the iteration
-    // close then finds the record already done. (spec/core/models.md,
-    // "Story: Read what one model call sent and what it cost")
     const slowTextGate = Promise.withResolvers<string>()
     const slowStream = () => ({
       textStream: (async function* (): AsyncGenerator<string> {
@@ -1547,7 +1542,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       [["one", "two", "three"], 1, 0],
     ))
     try host(() => runtime.unloadPlugin("j03-slow-consumer"))
-try host(() => runtime.unloadPlugin("j03-truncated"))
+    try host(() => runtime.unloadPlugin("j03-truncated"))
     try host(() => runtime.unloadPlugin("j03-broken-stream"))
     try host(() => runtime.unloadPlugin("j03-consumer-throw"))
     try host(() => runtime.unloadPlugin("j03-consumer-throw-pending"))
