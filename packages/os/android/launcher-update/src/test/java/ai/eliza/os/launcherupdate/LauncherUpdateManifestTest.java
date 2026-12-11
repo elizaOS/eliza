@@ -15,7 +15,6 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
-/** Reads channel manifests through the coordinator's own offer selection, as the background and Settings installs do. */
 @RunWith(RobolectricTestRunner.class)
 public final class LauncherUpdateManifestTest {
   private static final String SIGNER = "b89e0e36e36e753e9e951ceaa63bae853fab76935df7a4153bcfc2ccebc7d3d7";
