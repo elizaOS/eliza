@@ -120,9 +120,10 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
     },
     observeOffset(accountId, updateId) {
       if (!Number.isSafeInteger(updateId)) return false
-      const current = states.get(accountId) ?? { configured: true, requireSecret: false, lastUpdateId: 0 }
-      if (!telegramWebhookAccepts(current, updateId, true)) return false
-      states.set(accountId, telegramWebhookAdvance(current, updateId, true))
+      const current = states.get(accountId) ?? initialWebhookGuard
+      const probe = { ...current, configured: true }
+      if (!telegramWebhookAccepts(probe, updateId, true)) return false
+      states.set(accountId, { ...telegramWebhookAdvance(probe, updateId, true), configured: current.configured, requireSecret: current.requireSecret })
       return true
     },
     state(accountId) {
