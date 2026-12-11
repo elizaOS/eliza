@@ -621,7 +621,7 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
-  it("keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")", async () => {
+  it('keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
     const fourMiB = randomBytes(4 * 1024 * 1024)
     const largePayloadB64 = fourMiB.toString("base64")
     const bridge = await startMockAlphaSignalBridge(largePayloadB64, 30)
