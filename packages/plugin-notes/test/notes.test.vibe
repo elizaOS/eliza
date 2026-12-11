@@ -393,6 +393,19 @@ it.effect('Search notes by their written text (spec/notes/records.md, "A read by
   ))
 })
 
+it.effect('A delete by name takes only identical copies, not a different note whose text shifts across the title/body boundary (spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind")', effect () => {
+  const notes = notesOver(fixture())
+  const named = try notes.create({ content: "a\nb\u0000\nc" })
+  const different = try notes.create({ title: "a\u0000\nb", body: "c" })
+  const twins = [try notes.create({ content: "Twin\nx", forceNew: true }), try notes.create({ content: "Twin\nx", forceNew: true })].map((made) => made.value.note.id)
+  assert.equal((try notes.delete({ selector: "query", value: "a" }, { ownerChose: [] })).value.id, named.value.note.id)
+  const afterNamed = try notes.snapshot()
+  assert.deepEqual([afterNamed.notes.some((note) => note.id === different.value.note.id), afterNamed.trash?.map((entry) => entry.note.id)], [true, [named.value.note.id]])
+  assert.isTrue(twins.includes((try notes.delete({ selector: "query", value: "twin" }, { ownerChose: [] })).value.id))
+  const afterTwins = try notes.snapshot()
+  assert.deepEqual([afterTwins.notes.filter((note) => twins.includes(note.id)).length, afterTwins.trash?.filter((entry) => twins.includes(entry.note.id)).length], [0, 2])
+})
+
 it.effect('The edit forms the Notes actions describe pass their own parameter schemas, so an item can be added and removed (spec/notes/records.md, "Removing one item from a list is an edit of that note, never a delete")', effect () => {
   const actions = notesPlugin(notesOver(fixture())).actions ?? []
   const errorsOf = (action: string, name: string, value: unknown) => {

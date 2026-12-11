@@ -64,5 +64,5 @@ export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelect
 }
 
 export function noteContentKey(note: StickyNote): string {
-  return [note.format === undefined ? "" : note.id, note.title, note.body, note.color].join("\u0000")
+  return JSON.stringify([note.format === undefined ? "" : note.id, note.title, note.body, note.color])
 }
