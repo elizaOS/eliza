@@ -545,3 +545,23 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
     })
   }
 })
+
+it.effect('Concurrent transfers of same-named files keep both copies (spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ "A/lease.pdf": "from-A", "B/lease.pdf": "from-B", "Dest/keep.txt": "keep" })
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const first = try forkChild(volume.transfer({ paths: ["A/lease.pdf"], dest: "Dest", copy: false }))
+        const second = try forkChild(volume.transfer({ paths: ["B/lease.pdf"], dest: "Dest", copy: false }))
+        const rows = [...(try Fiber.join(first)), ...(try Fiber.join(second))]
+        const bodies = [try fs.readFileString(at("Dest/lease.pdf")), try fs.readFileString(at("Dest/lease (1).pdf"))]
+        try check(() => {
+          assert.deepEqual(rows.map((row) => row.status), ["moved", "moved"])
+          assert.deepEqual(rows.map((row) => row.to).sort(), ["Dest/lease (1).pdf", "Dest/lease.pdf"])
+          assert.deepEqual([...bodies].sort(), ["from-A", "from-B"])
+        })
+      }
+    })
+  }
+})
