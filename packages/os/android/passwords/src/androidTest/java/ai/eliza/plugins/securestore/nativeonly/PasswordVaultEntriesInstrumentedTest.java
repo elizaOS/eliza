@@ -129,8 +129,6 @@ public final class PasswordVaultEntriesInstrumentedTest {
       vault.saveEntry(null, "Lost", "fixture-user", Arrays.asList("https://example.test"), secret);
       keys.deleteEntry(alias);
       try { vault.entries(); fail("Read without a key"); } catch (PasswordVaultStore.KeyLost expected) {}
-      // A keyProtection() query must not create a replacement key over the lost-key
-      // records: that would seal the loss and defeat the reset below.
       try { vault.keyProtection(); fail("Created a replacement key over lost-key records"); } catch (PasswordVaultStore.KeyLost expected) {}
       assertFalse(keys.containsAlias(alias));
       assertTrue(vault.unrecoverable());
@@ -138,7 +136,6 @@ public final class PasswordVaultEntriesInstrumentedTest {
       assertFalse(new File(root, "vault.enc").exists());
       assertFalse(vault.unrecoverable());
       assertEquals(0, vault.entries().length());
-      // Still no key to report on an empty vault, and the first save creates one.
       try { vault.keyProtection(); fail("Reported a key that does not exist"); } catch (PasswordVaultStore.KeyLost expected) {}
       vault.saveEntry(null, "Fresh", "fixture-user", Arrays.asList("https://example.test"), secret);
       assertEquals(1, vault.entries().length());

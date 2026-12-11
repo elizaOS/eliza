@@ -84,8 +84,6 @@ public class PasswordVaultStore {
       if (devicePolicyFile != null) verifyDeviceKeyProvenance(key);
       return key;
     }
-    // Never create a replacement key over stored records: that would seal the loss of the
-    // original key and make unrecoverable()/resetUnrecoverable() refuse the damaged vault.
     if (existing || exists() || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
     KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
     KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
@@ -198,8 +196,6 @@ public class PasswordVaultStore {
       if (left.exists() && !left.delete()) throw new IOException("Password storage was not deleted");
   }
 
-  /** Keystore policy of the existing vault key. A query only: never creates a key, so a lost
-   * key over stored records stays {@link KeyLost} and the vault remains resettable. */
   public android.security.keystore.KeyInfo keyProtection() throws Exception {
     SecretKey key=key(true);
     return (android.security.keystore.KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore").getKeySpec(key,android.security.keystore.KeyInfo.class);
