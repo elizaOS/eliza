@@ -20,13 +20,15 @@ const loaded = {
   },
 }
 
+function isViewHostService(value: unknown): value is { readonly views: ViewHost.Shape; stop(): Promise<void> } {
+  return typeof value === "object" && value !== null && "views" in value && "stop" in value && typeof value.stop === "function"
+}
+
 effect function viewHost(agent: InProcess) {
   try host("view host start", () => agent.agent.runtime.getServiceLoadPromise(viewHostServiceType))
-  const found = agent.agent.runtime.getService(viewHostServiceType)
-  return try Effect.try(() => {
-    assert.isDefined(found)
-    return found as unknown as { readonly views: ViewHost.Shape; stop(): Promise<void> }
-  })
+  const found: unknown = agent.agent.runtime.getService(viewHostServiceType)
+  if (!isViewHostService(found)) return try Effect.die("View host service was not registered")
+  return found
 }
 
 const prepare = (agent: InProcess, viewId: string, requestId: string, clientId: string, extra: Record<string, unknown> = {}) => ask(agent, {
@@ -121,7 +123,7 @@ it.live('A completed chat reply gives its renderer the exact prepared switch it 
   const { id } = (opened.body as { conversation: { id: string } }).conversation
   const headers = { "x-elizaos-client-id": "c2" }
   const body = { text: "Show my notes.", metadata: { viewDelivery: "completed-action", viewClientId: "c2" } }
-  const show = { name: "VIEWS", arguments: { action: "show", view: "Jottings" } }
+  const show = { name: "VIEWS", arguments: { view: "Jottings" } }
   try Effect.sync(() => cloud.script(toolCalls("", show, show), toolCalls("", show), text("Notes are ready.")))
   const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, headers, body })
   const completed = (reply.body as { actionResults: readonly { action: string; data: { values?: { navigationBinding?: ViewBinding } } }[] }).actionResults
@@ -152,7 +154,7 @@ it.live('A view the turn\'s screen says it cannot show is refused before anythin
   const clientId = "screen-views"
   const turn = effect (uiViews: readonly unknown[] | undefined) => {
     const from = cloud.calls.length
-    try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { action: "show", view: "Jottings" } }), text("Done.")))
+    try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { view: "Jottings" } }), text("Done.")))
     const voiceUi = { viewDelivery: "completed-action", uiClientId: clientId, ...(uiViews === undefined ? {} : { uiViews }) }
     const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, headers: { "x-elizaos-client-id": clientId },
       body: { text: "Show my notes.", metadata: { viewDelivery: "completed-action", viewClientId: clientId, voiceUi } } })
@@ -246,8 +248,8 @@ it.live('A completed turn prepares the saved editor for the note the model named
   const get = (content: string) => ({ name: "NOTES_GET", arguments: { content } })
   const list = (content: string) => ({ name: "NOTES_LIST", arguments: { content } })
   const create = (content: string) => ({ name: "NOTES_CREATE", arguments: { content } })
-  const editor = (note: string) => ({ name: "VIEWS", arguments: { action: "show", view: "notes-editor", note } })
-  const view = (named: string) => ({ name: "VIEWS", arguments: { action: "show", view: named } })
+  const editor = (note: string) => ({ name: "VIEWS", arguments: { view: "notes-editor", note } })
+  const view = (named: string) => ({ name: "VIEWS", arguments: { view: named } })
   const send = (request: string, data: object) => ask(agent, { method: "POST", path: "/api/conversations/" + id + "/messages",
     headers, body: { text: request, metadata: data } })
   const handoff = (response: { body: unknown }) => {
@@ -459,7 +461,7 @@ effect function show(agent: InProcess, message: Memory, view: string) {
   })
 }
 
-it.effect(`The VIEWS show action prepares a navigation for the turn's renderer by alias, and the renderer confirms it (spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"; spec/agent/views.md, "The model is told every declared view by its names, and on a bound turn the view the owner's screen showed"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched")`, effect () => {
+it.effect(`The VIEWS show action prepares a navigation for the turn's renderer by alias, and the renderer confirms it (spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"; spec/agent/views.md, "VIEWS shows one of the owner's views by its name and files nothing"; spec/agent/views.md, "The model is told every declared view by its names, and on a bound turn the view the owner's screen showed"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched")`, effect () => {
   const agent = try startInProcess(loaded)
   try viewHost(agent)
   const renderer = turn({ viewClientId: "c2", viewDelivery: "completed-action" })
@@ -480,6 +482,7 @@ it.effect(`The VIEWS show action prepares a navigation for the turn's renderer b
     assert.isTrue(shown.success)
     assert.include(action?.description ?? "", "The owner's views are Notes (jottings), Chat.")
     assert.include(action?.description ?? "", "Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS")
+    assert.include(action?.description ?? "", "Tapping, pressing or clicking a control the screen description lists is PROPOSE_DEVICE_ACTION screen_press, not VIEWS.")
     assert.include(onChat ?? "", "The owner's screen showed Chat as they sent this message")
     assert.notInclude(onChat ?? "", "Notes")
     assert.isUndefined(unbound)

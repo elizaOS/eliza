@@ -40,8 +40,12 @@ export function edits<T>(a: T[], b: T[]): { op: " " | "+" | "-"; item: T; at: st
 }
 
 /** Specs in the order the rail lists them: a directory's index.md before the specs in it. */
-const orderKey = (file: string) => file.replace(/(?:^spec\/|\/)index\.md$/, "/");
-export const specOrder = (a: string, b: string) => orderKey(a).localeCompare(orderKey(b));
+const orderKey = (file: string, specDir = "spec") => {
+  const rootIndex = `${specDir}/index.md`;
+  if (file === rootIndex) return "/";
+  return file.replace(/\/index\.md$/, "/");
+};
+export const specOrder = (a: string, b: string, specDir = "spec") => orderKey(a, specDir).localeCompare(orderKey(b, specDir));
 
 /**
  * The outline of a spec's text. Numbers run from 1 in the order of the text, and each story and rule keeps the key it

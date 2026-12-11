@@ -340,8 +340,11 @@ if refresh is delayed. Admission and each new speech window check the deadline
 at their current time. The provider boundary checks it again after preparation
 and any required dispatch record. At the deadline no new provider work starts.
 Open speech connections check the latest credential observation before
-sending new audio or text. An older observation cannot replace a newer one,
-and a refusal for the session is final. Control messages may finish or cancel
+sending new audio or text. A live speech connection observes its credential
+again every 20 seconds, outside its windows' accounting, so an observation
+never lapses under a session whose credential stays current; an answer that
+asks for a retry keeps the earlier observation. An older observation cannot
+replace a newer one, and a refusal for the session is final. Control messages may finish or cancel
 earlier work. When the applicable rate checks pass, a decision at least one
 second old schedules a coalesced
 refresh. Issuance can request immediate
@@ -356,6 +359,7 @@ type CacheCourse = UseCurrent | UseAndRefresh | WaitForRefresh
 type ProviderObservation = WaitingProviderObservation | LiveProviderObservation({ checkedAt: Millis, expiresAt: Millis }) | RefusedProviderObservation
 pure val cacheRefreshAgeMs: Millis = 1000
 pure val cacheMaxAgeMs: Millis = 60000
+pure val speechObservationRefreshMs: Millis = 20000
 pure def cachedCredentialLive(expiresAt: Millis, now: Millis): bool = now < expiresAt
 pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
   if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh
@@ -398,7 +402,8 @@ dispatch, and a Worker that terminates before saving the outcome can lose its ch
 The caller can consume every provider byte while all cache writes and SQL are pending.
 A missing decision asks for a retry while credentials and funding are verified.
 A verified account can return after idle time after a new observation: its
-request waits for that fenced check and is answered from it, and is asked to
+request waits for that fenced check, its own or the one another Worker
+already holds for the credential, and is answered from it; it is asked to
 retry only when the check cannot finish. A
 retained decision is usable only while its verified credential and funding
 are current and its observation is less than 60 seconds old. A successful

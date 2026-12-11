@@ -1,0 +1,18 @@
+// spec/github/index.md, "A personal access token leaves only to its GitHub API authorization and credential fingerprint"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToGitHubAuthorization, type SecretGitHubToken } from "../gen/github.effect.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { Redacted } from "effect"
+  import { declassifyToGitHubCredentialFingerprint, type SecretGitHubToken } from "../gen/github.effect.vibe"
+  /** @throws {never} */
+  export function gitHubCredentialFingerprint(token: Redacted.Redacted<SecretGitHubToken>): string {
+    return createHash("sha256").update(declassifyToGitHubCredentialFingerprint(Redacted.value(token))).digest("hex")
+  }
+}
+export { gitHubCredentialFingerprint } from node
+
+export function githubAuthorized(request: HttpClientRequest.HttpClientRequest, token: Redacted.Redacted<SecretGitHubToken>): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.setHeader(request, "authorization", `Bearer ${declassifyToGitHubAuthorization(Redacted.value(token))}`)
+}

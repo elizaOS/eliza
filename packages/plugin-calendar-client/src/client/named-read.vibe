@@ -11,15 +11,25 @@ const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const plain = (max: number, blank: boolean) => Schema.String.check(Schema.isMaxLength(max),
   Schema.makeFilter((value: string) => !value.includes("\0") && (blank || value.trim() !== "")))
 
-export const CalendarTarget = Schema.Struct({ sourceId: Identifier, sourceRevision: Revision, eventId: Identifier, revision: Revision })
+export schema CalendarTarget {
+  sourceId: Identifier
+  sourceRevision: Revision
+  eventId: Identifier
+  revision: Revision
+}
 const NamedRead = Schema.Struct({ type: Schema.Literal("calendar_named"), action: Schema.Literal("read"), name: plain(256, false) })
 const ReadFields = Schema.Struct({ title: plain(500, false), description: plain(16_000, true), location: plain(2_000, true), start: Instant, end: Instant, timeZone: ZoneName })
 const ReadSelectedResult = Schema.Struct({
   version: Schema.Literal(1), kind: Schema.Literal("calendar_read_selected"), sourceId: Identifier, eventId: Identifier, revision: Revision, fields: ReadFields,
 })
-const SelectedObject = Schema.Struct({ kind: Schema.Literal("calendar-event"), accountId: Identifier, sourceRevision: Revision, id: Identifier, revision: Revision })
+schema SelectedObject {
+  kind: "calendar-event"
+  accountId: Identifier
+  sourceRevision: Revision
+  id: Identifier
+  revision: Revision
+}
 
-export type CalendarTarget = typeof CalendarTarget.Type
 export type CalendarReadSelected = { readonly type: "calendar_read_selected"; readonly target: CalendarTarget }
 export type CalendarReadSelectedResult = typeof ReadSelectedResult.Type
 

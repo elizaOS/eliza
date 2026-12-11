@@ -17,21 +17,22 @@ import { gate, type Gate } from "./gates.ts";
 export const offer = {
   available: true as const, providerId: "google", connectionId: "conn_0123456789abcdef", revision: "2026-11", attribution: "Google Maps Platform via Eliza Cloud",
   sources: { data: "Google", search: "Google", routing: "Google" },
-  disclosure: { recipients: [{ role: "gateway" as const, name: "Eliza Cloud", operator: "Eliza Labs" }], cloudRecords: "operation-and-result-code" as const },
-  regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] as const }],
+  disclosure: { recipients: [{ role: "gateway" as const, name: "Eliza Cloud", operator: "Eliza Labs" }] as const, cloudRecords: "operation-and-result-code" as const },
+  regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] as const }] as const,
   capabilities: { map: false, search: true as const, placeDetails: true as const, geocode: true as const, reverseGeocode: true as const, placeLookup: true, modes: ["drive", "walk"] as const, alternatives: true, traffic: "live" as const, transit: "none" as const, offline: { map: false as const, search: false as const, routing: false as const } },
-};
+} satisfies Awaited<ReturnType<MapsCloud["mapsCapabilities"]>>;
 
 export const cloudFailure = (failure: CloudError["failure"]) => new CloudError({ failure, cause: "" });
 
 export function heldCloud(answerCapabilities: boolean) {
+  type SearchPlace = Awaited<ReturnType<MapsCloud["mapsPlacesSearch"]>>["places"][number];
   const capabilities: Gate<typeof offer, CloudError>[] = [];
-  const searches: Gate<readonly unknown[], CloudError>[] = [];
+  const searches: Gate<readonly SearchPlace[], CloudError>[] = [];
   const run = <A>(held: Gate<A, CloudError>) => Effect.runPromise(Effect.result(held.wait)).then((result) => {
     if (result._tag === "Failure") throw result.failure;
     return result.success;
   });
-  const client = {
+  const client: MapsCloud = {
     mapsCapabilities: () => {
       if (answerCapabilities) return Promise.resolve(offer);
       const held = gate<typeof offer, CloudError>();
@@ -39,11 +40,15 @@ export function heldCloud(answerCapabilities: boolean) {
       return run(held);
     },
     mapsPlacesSearch: () => {
-      const held = gate<readonly unknown[], CloudError>();
+      const held = gate<readonly SearchPlace[], CloudError>();
       searches.push(held);
-      return run(held).then((places) => ({ providerId: "google", attribution: "Google", places }));
+      return run(held).then((places) => ({ providerId: "google", attribution: "Google", places: [...places] }));
     },
-  } as unknown as MapsCloud;
+    mapsPlaceDetails: () => Promise.resolve({ providerId: "google", attribution: "Google", place: null }),
+    mapsRoutes: () => Promise.reject(new Error("unused")),
+    mapsViewport: () => Promise.resolve({ providerId: "google", copyright: "Map data" }),
+    mapsTile: () => Promise.resolve({ contentType: "image/png", bytes: new Uint8Array(), maxAgeSeconds: 0 }),
+  };
   return { client, capabilities, searches };
 }
 
@@ -148,7 +153,7 @@ export async function mapsChat(
     const cloudPort = await listen(server);
     const launch = (persistMemory: boolean) => Effect.flatMap(parseLaunch(JSON.stringify({
       schema: 1, character: { name: "Eliza", system: "Help the owner use Maps." },
-      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
+      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_ROUTE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
       model: { backend: "cloud", cloudBaseUrl: `https://localhost:${cloudPort}`, smallModel: "small", largeModel: "large", imageModel: "small" },
       account: { userId: "maps-owner", organizationId: "maps-test" }, embeddings: "none", persistMemory, callerRole: "owner",
     }), JSON.stringify({ version: 1, token, epoch: 1, credential: { version: 1, value: key } })), (parsed) => startAgent({

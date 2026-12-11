@@ -8,9 +8,10 @@ import { addCredits, fundsRows, readFunds, stepFunds } from "../../src/billing/f
 import { assignSponsoredGrant, issueComplimentaryCompute } from "../../src/billing/grant-codes.vibe";
 import { laneFor } from "../../src/billing/policy.vibe";
 import { stepAccount } from "../../src/identity/accounts.vibe";
-import { holdRows, markDispatched, periodRows, reserve, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
+import { requestDigest } from "../../src/shared/dispatch-once.vibe";
+import { holdRows, markDispatched, periodRows, reserve, reserveMapsIn, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
 import { loadRow, stepRow } from "../../src/store/rows.vibe";
-import { ledger, within, type Settled } from "../support/ledger.ts";
+import { ledger, mustSettled as must, within, type Settled } from "../support/ledger.ts";
 import { secrets, testProfile } from "../support/profile.ts";
 
 const cloud = ledger();
@@ -23,11 +24,6 @@ let requests = 0;
 
 const owner = (key: string) => ({ organizationId: `org-${key}`, userId: `user-${key}` });
 const storedKey = (key: string) => holds.get(key)?.physicalKey ?? `org-${key}/no-hold`;
-
-const must = <A>(what: string, done: Settled<A>): A => {
-  if (done.kind === "failed") throw new Error(`${what} failed with ${done.tag}`, { cause: done.error });
-  return done.value;
-};
 
 const refusedWhen = (done: Settled<unknown>, tags: ReadonlyArray<string>): "refused" => {
   if (done.kind === "failed" && tags.includes(done.tag)) return "refused";
@@ -130,12 +126,16 @@ async function dispatch(key: string, event: Event) {
       if (known === undefined) await fundOrganization(key, event.lane, event.allowanceAvailable, event.creditAvailable);
       cloud.at(event.now);
       const caller = owner(key);
-      if (known === undefined && isSponsoredLane(event.lane)) {
-        const assembled = must("reading the sponsored lane", await cloud.run(within((tx) => laneFor(tx, caller.organizationId, event.key.service, event.now, caller.userId))));
+      const mapsFunding = event.lane === "SponsoredMaps" ? "MapsIncluded" : "MapsFromAccount";
+      if (known === undefined && (isSponsoredLane(event.lane) || event.lane === "SponsoredMaps")) {
+        const assembled = must("reading the sponsored lane", await cloud.run(within((tx) => laneFor(tx, caller.organizationId, event.key.service, event.now, caller.userId, mapsFunding))));
         if (assembled !== event.lane) return "refused";
       }
       const traceKey = known?.key ?? event.key;
-      const done = await cloud.run(reserve(caller, traceKey, event.quote));
+      const reservation = traceKey.service === "MeteredMaps"
+        ? within((tx) => reserveMapsIn(tx, caller, traceKey, event.quote, event.now, requestDigest(traceKey), mapsFunding))
+        : reserve(caller, traceKey, event.quote);
+      const done = await cloud.run(reservation);
       if (done.kind === "failed") return refusedWhen(done, ["Refused", "Rejected"]);
       if (known !== undefined && done.value.key !== known.physicalKey) throw new Error("the same call returned a different hold key");
       holds.set(key, { key: traceKey, physicalKey: done.value.key });

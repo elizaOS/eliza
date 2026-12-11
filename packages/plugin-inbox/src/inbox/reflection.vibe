@@ -1,0 +1,80 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, toWellFormedUnicode, type IAgentRuntime } from "@elizaos/core"
+
+function readBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") return value
+  return typeof value === "string" && value.trim().toLowerCase() === "true"
+}
+
+function readReasoning(value: unknown): string {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : "No reasoning provided"
+}
+
+function promptLine(value: string): string {
+  return value.length > 0 ? value : "(empty)"
+}
+
+export effect function reflectOnSendConfirmation(
+  runtime: IAgentRuntime,
+  opts: {
+    readonly userMessage: string
+    readonly draftText: string
+    readonly channelName: string
+    readonly recipientName: string
+  },
+): { readonly confirmed: boolean; readonly reasoning: string }!! {
+  const prompt = [
+    "Safety check: determine whether the owner clearly confirmed sending the drafted message.",
+    `draftText: ${promptLine(opts.draftText)}`,
+    `recipientName: ${promptLine(opts.recipientName)}`,
+    `channelName: ${promptLine(opts.channelName)}`,
+    `userMessage: ${promptLine(opts.userMessage)}`,
+    "Confirm only on explicit send approval. Treat ambiguous or negative replies as NOT confirmed.",
+    'Return JSON only: {"confirmed":true|false,"reasoning":"brief explanation"}.',
+  ].join("\n")
+
+  const raw = tryPromise({
+    try: () => Promise.resolve(runWithTrajectoryPurpose("inbox_reflect_send", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt }))),
+    catch: () => null,
+  }) catch () => null
+  if (typeof raw !== "string") {
+    return { confirmed: false, reasoning: "Reflection check failed; defaulting to not confirmed for safety" }
+  }
+  const parsed = parseJsonModelRecord<Record<string, unknown>>(raw)
+  if (parsed) {
+    return { confirmed: readBoolean(parsed.confirmed), reasoning: readReasoning(parsed.reasoning) }
+  }
+  return { confirmed: false, reasoning: `Could not parse reflection: ${toWellFormedUnicode(raw).slice(0, 120)}` }
+}
+
+export effect function reflectOnAutoReply(
+  runtime: IAgentRuntime,
+  opts: {
+    readonly inboundText: string
+    readonly replyText: string
+    readonly source: string
+    readonly senderName: string
+  },
+): { readonly approved: boolean; readonly reasoning: string }!! {
+  const prompt = [
+    "Safety check for unattended auto-reply. Approve ONLY if factually neutral, routine, makes no commitments, shares no private info, and tone is safe.",
+    `senderName: ${promptLine(opts.senderName)}`,
+    `source: ${promptLine(opts.source)}`,
+    `inboundText: ${promptLine(opts.inboundText)}`,
+    `replyText: ${promptLine(opts.replyText)}`,
+    'Return JSON only: {"approved":true|false,"reasoning":"brief explanation"}.',
+  ].join("\n")
+
+  const raw = tryPromise({
+    try: () => Promise.resolve(runWithTrajectoryPurpose("inbox_reflect_autoreply", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt }))),
+    catch: () => null,
+  }) catch () => null
+  if (typeof raw !== "string") {
+    return { approved: false, reasoning: "Reflection check failed; blocking auto-reply for safety" }
+  }
+  const parsed = parseJsonModelRecord<Record<string, unknown>>(raw)
+  if (parsed) {
+    return { approved: readBoolean(parsed.approved), reasoning: readReasoning(parsed.reasoning) }
+  }
+  return { approved: false, reasoning: `Could not parse reflection: ${toWellFormedUnicode(raw).slice(0, 120)}` }
+}

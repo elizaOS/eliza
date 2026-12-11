@@ -1,0 +1,23 @@
+// spec/imessage/index.md, "The Blooio key and webhook secret leave only to Blooio's API and the signature check"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToBlooioAuthorization, type SecretBlooioCredential } from "../gen/imessage.effect.vibe"
+
+module node {
+  import { createHmac, timingSafeEqual } from "node:crypto"
+  import { Buffer } from "node:buffer"
+  import { Redacted } from "effect"
+  import { declassifyToBlooioSignature, type SecretBlooioCredential } from "../gen/imessage.effect.vibe"
+  export function verifyBlooioBody(secret: Redacted.Redacted<SecretBlooioCredential>, signature: string, raw: string, nowSeconds: number): boolean {
+    const parts = signature.split(",").map(item => item.trim())
+    const time = parts.find(item => /^t=\d+$/.test(item))?.slice(2)
+    const mac = parts.find(item => /^v1=[a-f\d]{64}$/i.test(item))?.slice(3)
+    const timestamp = Number(time)
+    if (!mac || !Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false
+    return timingSafeEqual(Buffer.from(mac, "hex"), createHmac("sha256", declassifyToBlooioSignature(Redacted.value(secret))).update(`${timestamp}.${raw}`).digest())
+  }
+}
+export { verifyBlooioBody } from node
+
+export function blooioAuthorized(request: HttpClientRequest.HttpClientRequest, apiKey: Redacted.Redacted<SecretBlooioCredential>): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.setHeader(request, "authorization", `Bearer ${declassifyToBlooioAuthorization(Redacted.value(apiKey))}`)
+}

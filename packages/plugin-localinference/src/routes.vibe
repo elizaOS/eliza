@@ -1,6 +1,7 @@
-// spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"
-import type { LocalRoute } from "@elizaos/agent-host"
-import { modelNamed } from "./catalog.vibe"
+// spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more"
+import { EndpointRefused, localRead, localRoute, type LocalRoute } from "@elizaos/agent-host"
+import { activateRoute, assignRoute, cancelDownloadRoute, deactivateRoute, downloadRoute, instances, modelsRoute, repairRoute, uninstallRoute } from "../gen/localInference__models.effect.vibe"
+import { modelNamed, type Catalog } from "./catalog.vibe"
 import type { InferenceEngine } from "./engine.vibe"
 import { slotNamed, type LocalModelsApi } from "./models.vibe"
 
@@ -15,66 +16,81 @@ const decodeTranscript = Schema.decodeUnknownOption(Schema.Struct({ transcript: 
 type Answer = { readonly status: number; readonly body: object }
 
 const refused = (status: number, error: string): Answer => ({ status, body: { error } })
-const unknownModel = refused(404, "unknown-model")
+
+const refusalOf = (failure: { readonly _tag: string }) => match (failure._tag) {
+  when "Rejected": new EndpointRefused({ status: 409, code: "not-allowed" });
+  when "AssignmentsUnreadable": new EndpointRefused({ status: 409, code: "assignments-unreadable" });
+  default: new EndpointRefused({ status: 500, code: failure._tag });
+}
+
+const refusing = <A, E extends { readonly _tag: string }>(work: A!E) => Effect.mapError(work, refusalOf)
+
+const chosenName = (body: unknown) => Option.getOrUndefined(Option.map(decodeModelChoice(body), (choice) => choice.modelId))
+
+effect function modelIn(name: string | undefined, catalog: Catalog) {
+  const model = name === undefined ? undefined : modelNamed(name, catalog)
+  if (model === undefined) throw new EndpointRefused({ status: 404, code: "unknown-model" })
+  return model
+}
 
 export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEngine.Shape): readonly LocalRoute[] {
-  const answer = <E extends { readonly _tag: string }>(work: void!E, signal: AbortSignal, status = 200): Promise<Answer> => runPromise(effect {
-    return (effect {
-      try work
-      return { status, body: try models.view() } satisfies Answer
-    } catch (failure) => match (failure._tag) {
-      when "Rejected": refused(409, "not-allowed");
-      when "AssignmentsUnreadable": refused(409, "assignments-unreadable");
-      default: refused(500, failure._tag);
-    })
-  }, { signal })
-
-  const chosen = (body: unknown) => Option.getOrUndefined(Option.flatMap(decodeModelChoice(body), (choice) => Option.fromNullishOr(modelNamed(choice.modelId, models.catalog))))
-
   return [
-    { method: "GET", path: "/api/local-inference/models", handler: ({ signal }) => answer(Effect.void, signal) },
-    {
-      method: "POST", path: "/api/local-inference/downloads", maxBodyBytes: 4096,
-      handler: ({ body, signal }) => {
-        const model = chosen(body)
-        return model === undefined ? unknownModel : answer(models.download(model.id), signal, 202)
+    localRead(instances.Endpoint, modelsRoute, { read: () => models.view() }),
+    localRoute(instances.Endpoint, downloadRoute, {
+      maxBodyBytes: 4096, status: 202,
+      handle: effect (input) => {
+        const model = try modelIn(chosenName(input.body), models.catalog)
+        const started = try refusing(models.download(model.id))
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => downloadRoute.receipt("answered", started))) }
       },
-    },
-    {
-      method: "DELETE", path: "/api/local-inference/downloads/{modelId}",
-      handler: ({ parameters, signal }) => {
-        const model = modelNamed(parameters.get("modelId") ?? "", models.catalog)
-        return model === undefined ? unknownModel : answer(models.cancelDownload(model.id), signal)
+    }),
+    localRoute(instances.Endpoint, cancelDownloadRoute, {
+      handle: effect (input) => {
+        const model = try modelIn(input.parameters.get("modelId"), models.catalog)
+        const cancelled = try refusing(models.cancelDownload(model.id))
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => cancelDownloadRoute.receipt("answered", cancelled))) }
       },
-    },
-    {
-      method: "POST", path: "/api/local-inference/assignments", maxBodyBytes: 4096,
-      handler: ({ body, signal }) => {
-        const choice = Option.getOrUndefined(decodeSlotChoice(body))
+    }),
+    localRoute(instances.Endpoint, assignRoute, {
+      maxBodyBytes: 4096,
+      handle: effect (input) => {
+        const choice = Option.getOrUndefined(decodeSlotChoice(input.body))
         const slot = choice === undefined ? undefined : slotNamed(choice.slot)
-        if (choice === undefined || slot === undefined) return refused(400, "unknown-slot")
+        if (choice === undefined || slot === undefined) throw new EndpointRefused({ status: 400, code: "unknown-slot" })
         const name = choice.modelId ?? undefined
         const model = name === undefined ? undefined : modelNamed(name, models.catalog)
-        if (name !== undefined && model === undefined) return unknownModel
-        return answer(models.assign(slot, model?.id), signal)
+        if (name !== undefined && model === undefined) throw new EndpointRefused({ status: 404, code: "unknown-model" })
+        const assigned = try refusing(models.assign(slot, model?.id))
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => assignRoute.receipt("answered", assigned))) }
       },
-    },
-    { method: "POST", path: "/api/local-inference/assignments/repair", handler: ({ signal }) => answer(models.repairAssignments(), signal) },
-    {
-      method: "POST", path: "/api/local-inference/active", maxBodyBytes: 4096,
-      handler: ({ body, signal }) => {
-        const model = chosen(body)
-        return model === undefined ? unknownModel : answer(models.activate(model.id), signal, 202)
+    }),
+    localRoute(instances.Endpoint, repairRoute, {
+      handle: effect () => {
+        const repaired = try refusing(models.repairAssignments())
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => repairRoute.receipt("answered", repaired))) }
       },
-    },
-    { method: "DELETE", path: "/api/local-inference/active", handler: ({ signal }) => answer(models.deactivate(), signal) },
-    {
-      method: "DELETE", path: "/api/local-inference/installed/{modelId}",
-      handler: ({ parameters, signal }) => {
-        const model = modelNamed(parameters.get("modelId") ?? "", models.catalog)
-        return model === undefined ? unknownModel : answer(models.uninstall(model.id), signal)
+    }),
+    localRoute(instances.Endpoint, activateRoute, {
+      maxBodyBytes: 4096, status: 202,
+      handle: effect (input) => {
+        const model = try modelIn(chosenName(input.body), models.catalog)
+        const activated = try refusing(models.activate(model.id))
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => activateRoute.receipt("answered", activated))) }
       },
-    },
+    }),
+    localRoute(instances.Endpoint, deactivateRoute, {
+      handle: effect () => {
+        const deactivated = try refusing(models.deactivate())
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => deactivateRoute.receipt("answered", deactivated))) }
+      },
+    }),
+    localRoute(instances.Endpoint, uninstallRoute, {
+      handle: effect (input) => {
+        const model = try modelIn(input.parameters.get("modelId"), models.catalog)
+        const removed = try refusing(models.uninstall(model.id))
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => uninstallRoute.receipt("answered", removed))) }
+      },
+    }),
     {
       method: "POST", path: endOfTurnPath, maxBodyBytes: 32768,
       handler: ({ body, signal }) => {

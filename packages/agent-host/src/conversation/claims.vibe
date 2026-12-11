@@ -1,0 +1,39 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"; spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"
+import type { SendClaim } from "../../gen/agent__conversation__planning.ts"
+
+const opener = String.raw`^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*`
+const negation = /\b(?:not|never|no|nothing|yet|until|once|after|when|if)\b|n['’]t\b/i
+const workClaim = new RegExp([
+  String.raw`\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\s+(?:(?:just|now|also|already)\s+)?(?:opened|started|created|composed|drafted|launched|set\s+up|pulled\s+up|brought\s+up)\b`,
+  String.raw`^(?:opened|started|created)\b`,
+].join("|"), "i")
+const readyClaim = /\b(?:composer|draft|form|editor|e-?mail|message|note|reminder|event)\s+is\s+(?:now\s+)?(?:open|ready)\b/i
+const ownersMove = /\b(?:tap|press)\b/i
+const whatIs = new RegExp(String.raw`${opener}(?:did|have|has|had|was|were|is|are|what(?:['’]s)?|which|where|who|why|how|do|does)\b`, "i")
+const theText = String.raw`(?:\b(?:it|text|message|sms)\b|["“][^"”]*["”])`
+const sentClaim = new RegExp([
+  String.raw`^(?:[✅✓]\s*)?(?:sent|texted|on\s+its\s+way)\b`,
+  String.raw`${theText}\s*(?:(?:['’]s|is|has)\s+)?(?:now\s+)?(?:on\s+its\s+way|went\s+through|went\s+out|gone\s+out)\b`,
+  String.raw`\b(?:I(?:['’]ve| have)?|it(?:['’]s| is| was| has been)?|(?:text|message|sms)\s+(?:is|was|has\s+been))\s+(?:(?:just|now|already)\s+)?(?:sent|texted)\b`,
+  String.raw`\bsent\s+(?:it|that|your\s+(?:text|message))\b`,
+].join("|"), "i")
+const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
+
+function claimingSentences(reply: string): string[] {
+  return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
+}
+
+export function claimsWork(reply: string): boolean {
+  const guided = ownersMove.test(reply)
+  return claimingSentences(reply).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !guided))
+}
+
+export function asksWhatIs(request: string): boolean {
+  return whatIs.test(request.trim())
+}
+
+export function sendClaimOf(reply: string): SendClaim {
+  const sentences = claimingSentences(reply)
+  if (sentences.some((sentence) => deliveryClaim.test(sentence))) return "ClaimsDelivered"
+  return sentences.some((sentence) => sentClaim.test(sentence)) ? "ClaimsSent" : "ClaimsNoSend"
+}

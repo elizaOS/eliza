@@ -51,6 +51,8 @@ jobs:
       ELIZA_CLOUD_PRIVATE_BOOTSTRAP: ${{ github.event_name == 'workflow_dispatch' && inputs.private_bootstrap || false }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_API: ${{ vars.TURBO_API }}
+      TURBO_TEAM: ${{ vars.TURBO_TEAM || 'vibestack' }}
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
     steps:
       - name: Verify the deployment branch
@@ -127,8 +129,12 @@ jobs:
         with:
           job: test-deploy
           verification: "false"
+          skip-prepare: "true"
+          install-redis: "true"
       - name: Build the local verification Worker and static return pages
-        run: pnpm all '@elizaos/cloud-worker#build'
+        run: |
+          node vibestack/spec.ts gen --owner cloud
+          pnpm --filter '@elizaos/cloud-worker...' build
       - name: Verify Cloud Worker inside offline workerd
         run: pnpm --filter @elizaos/cloud-worker test:deploy
       - name: Check the reviewed inference and speech profile
@@ -344,7 +350,7 @@ jobs:
           ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
         run: |
           : "${ELIZA_CLOUD_V4_PROFILE:?Missing reviewed Eliza Cloud profile}"
-          pnpm all '@elizaos/cloud-worker#build'
+          pnpm --filter '@elizaos/cloud-worker...' build
       - name: Qualify the public chat models against their configured providers
         if: env.DRY_RUN != 'true'
         env:

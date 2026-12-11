@@ -115,3 +115,52 @@ pure def sometimesSecretCleared(s: RuntimeSettings): bool = s.slots.some(left =>
 pure def sometimesAliasedSecretUpdated(s: RuntimeSettings): bool = s.slots.some(slot => slot.layers.nestedAliasesSecret and not(isMissing(slot.layers.secret)) and slot.layers.nested == slot.layers.secret)
 pure def sometimesTwoKeysOnOneRuntime(s: RuntimeSettings): bool = s.slots.some(left => s.slots.some(right => left.runtimeId == right.runtimeId and left.key != right.key))
 ```
+
+## Story: Keep credentials sealed from the boundary inward
+
+> As an operator, I want a credential that a package declares secret to stay
+> sealed in every runtime, so that no code reads it as text and it leaves
+> only to the sink its owner names.
+
+A package declares the settings it reads as instances of the
+[setting kind](../kinds/setting.md), and registering the package declares
+them to its runtime before the package initializes.
+
+### A key declared secret never reads as text
+
+Declaring a setting secret seals its key and every alias for the runtime.
+The ordinary `getSetting` refuses a sealed key with `SecretSettingRefused`,
+naming the key, instead of reading it as text; every other key reads as
+before. A public declaration never unseals a key another package declared
+secret, so the order in which packages register cannot unseal one. For each
+sealed name, core adds the trimmed, non-empty stored text to its redaction
+set, using the process value when no stored string is available.
+
+```quint
+type PublicRead = RefusedSecret | Read({ value: Value })
+pure def sealing(sealed: Set[str], names: Set[str], secret: bool): Set[str] = if (secret) sealed.union(names) else sealed
+pure def publicRead(sealed: Set[str], key: str, layers: SettingLayers): PublicRead =
+  if (sealed.contains(key)) RefusedSecret else Read({ value: normalizePlaintext(resolved(layers)) })
+pure val sealedValues = Set(Set(), Set("TOKEN"))
+pure val namesValues = Set(Set("TOKEN"), Set("URL", "TOKEN"))
+pure def lawDeclaredSecretRefused(sealed: Set[str], names: Set[str], key: str, layers: SettingLayers): bool =
+  names.contains(key) implies publicRead(sealing(sealed, names, true), key, layers) == RefusedSecret
+pure def lawPublicDeclarationNeverUnseals(sealed: Set[str], names: Set[str]): bool = sealed.subseteq(sealing(sealed, names, false)) and sealing(sealed, names, false).subseteq(sealed)
+pure def lawUnsealedKeyReadsAsBefore(key: str, layers: SettingLayers): bool = publicRead(Set(), key, layers) == Read({ value: normalizePlaintext(resolved(layers)) })
+```
+
+### A sealed key reaches its owner only through the owner's Schema
+
+A sealed key's text is held as a `SecretSettingText` and leaves core only
+through `declassifyToOwner`, which hands the text over unchanged, straight
+into the decode of the owner's own input Schema. In the shell, `getSecret`
+finds that text through the key's layers, its aliases and, where the
+setting allows, the process environment. The owner receives it wrapped in
+`Redacted`, which logs and stringifies as `<redacted>`, and lets it out to
+its sink only through its own `declassifyTo<Sink>` functions in an egress
+module.
+
+```quint
+type SecretSettingText = str
+pure def declassifyToOwner(s: SecretSettingText): str = s
+```

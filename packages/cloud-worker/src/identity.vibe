@@ -11,7 +11,7 @@ import {
   rateLimit, RateLimited, StorageUnavailable, SecondFactorRequired, type BrowserSession, type Identity
 } from "./identity-store.vibe"
 
-import { endKey, inspectKey, supersedeGrant } from "./native-clients/grants.vibe"
+import { endKey, fileCarried, inspectKey, supersedeGrant, type GrantStepped } from "./native-clients/grants.vibe"
 import { activateLease, admitLeaseRefresh, bearerToken, endLease, leaseAccessPattern, leaseRefreshExpiresIn, leaseRefreshPattern, moveLease, offerLease, presentedLease, leaseRefusedOr, rotateLease } from "./identity/sessions.vibe"
 import { refusalResponse, refused, Refused } from "./http/refusal.vibe"
 import { authenticate } from "./http/request-auth.vibe"
@@ -49,7 +49,7 @@ error ProviderUnavailable
 schema EmailInput { email: string; code?: string }
 schema SmsInput { phone: string; code?: string }
 schema GoogleToken { access_token: string }
-schema GoogleProfile { sub: string; email?: string; email_verified?: boolean }
+schema GoogleProfile { sub: string; email?: string; email_verified?: boolean; hd?: string }
 schema DeviceAuthorization { challenge: string; state: string; expectedAccountId?: string }
 schema DeviceExchange { code: string; verifier: string }
 schema SmsReceipt { status: string; to?: string; channel?: string; service_sid?: string }
@@ -284,6 +284,7 @@ effect function googleIdentity(flow: BrowserGoogleFlow | null, url: URL, env: Id
   return {
     provider: "google",
     subject: profile.value.sub,
+    hostedDomain: profile.value.hd?.trim().toLowerCase(),
     email: profile.value.email_verified === true ? profile.value.email ?? null : null
   } satisfies Identity
 }
@@ -418,7 +419,7 @@ effect function requestCode(env: IdentityEnv, db: Client, provider: Destination,
     [cookieValue(codeCookie(provider), verifier, age)])
 }
 
-effect function verifyCode(request: Request, env: IdentityEnv, db: Client, provider: Destination, address: string, code: string) {
+effect function verifyCode(request: Request, env: IdentityEnv, db: Client, provider: Destination, address: string, code: string, domain: string | undefined) {
   const verifier = readCookie(request, codeCookie(provider))
   if (!verifier || !opaqueToken.test(verifier)) throw new Unauthorized()
   const challenge = try pkceChallenge(verifier)
@@ -441,12 +442,12 @@ effect function verifyCode(request: Request, env: IdentityEnv, db: Client, provi
     `, [provider, address, challenge])
     if (!finished.rowCount) throw new Unauthorized()
   }
-  const session = try signInWithProof(db, { provider, subject: address, email: provider === "email" ? address : null })
+  const session = try signInWithProof(db, { provider, subject: address, email: provider === "email" ? address : null }, domain)
   return HttpServerResponse.setCookiesUnsafe(json(200, { account: session.account }),
     [...sessionCookies(session), cookieValue(codeCookie(provider), "", 0)])
 }
 
-effect function otp(request: Request, env: IdentityEnv, db: Client, provider: Destination, verify: boolean) {
+effect function otp(request: Request, env: IdentityEnv, db: Client, provider: Destination, verify: boolean, domain?: string) {
   const input = try otpInput(request, provider, verify)
   const budget = provider === "sms" ? smsBudget(env) : null
   if (provider === "sms") {
@@ -462,7 +463,7 @@ effect function otp(request: Request, env: IdentityEnv, db: Client, provider: De
     try rateLimit(db, provider + ":" + action + ":destination", input.address, 5, 600)
     if (!verify && budget) try rateLimit(db, "sms:send:deployment", "all", budget.hourly, 3600)
   })
-  if (verify) return try verifyCode(request, env, db, provider, input.address, input.code)
+  if (verify) return try verifyCode(request, env, db, provider, input.address, input.code, domain)
   return try requestCode(env, db, provider, input.address)
 }
 
@@ -625,14 +626,17 @@ effect function revokeDevice(request: Request, db: Client) {
     `, [hash, lease?.grantKey ?? null]))[0]
     const grantKey = toText(row?.key)
     if (row === undefined || grantKey === undefined) return
+    let ended: GrantStepped | undefined
     if (row.phase === "exchanged") {
       try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy','SelfRevoked'), code_digest = NULL, sealed_copy = NULL, sealed_lease = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1 AND state->>'flatDeviceGrant' = 'FlatTokenStarted'", [grantKey, now])
     } else if (row.phase === "active") {
       if (row.status !== "active") throw new Unauthorized()
-      const reason = endKey(tx, row, now) catch effect () => { throw new StorageUnavailable() }
-      if (reason !== "NoReason" && reason !== "CredentialExpired") throw new Unauthorized()
+      const revoked = endKey(tx, row, now) catch effect () => { throw new StorageUnavailable() }
+      if (revoked.reason !== "NoReason" && revoked.reason !== "CredentialExpired") throw new Unauthorized()
+      ended = revoked.ended
     }
     try endLease(tx, grantKey, now)
+    if (ended !== undefined) fileCarried(ended, ["EndLease"])
   })
   return empty()
 }
@@ -720,7 +724,7 @@ export function sweepDeviceOffers(db: Client): Promise<void> {
   })
 }
 
-effect function handleIdentity(request: Request, env: IdentityEnv, db: Client) {
+effect function handleIdentity(request: Request, env: IdentityEnv, db: Client, domain: string | undefined) {
   const url = try Effect.try({ try: () => new URL(request.url), catch: () => new InvalidRequest() })
   if (request.method === "GET") {
     switch (url.pathname) {
@@ -739,7 +743,7 @@ effect function handleIdentity(request: Request, env: IdentityEnv, db: Client) {
         const clear = cookieValue(flowCookie, "", 0)
         return effect {
           const identity = try googleIdentity(flow, url, env)
-          const session = try signInWithProof(db, identity)
+          const session = try signInWithProof(db, identity, domain)
           return redirect(env.WEB_ORIGIN + (backup ? resume : "/#account"), [clear, ...sessionCookies(session)])
         } catch () => redirect(env.WEB_ORIGIN + (backup ? resume + "&authError=google_failed" : "/?authError=google_failed#account"), [clear])
       }
@@ -759,7 +763,7 @@ effect function handleIdentity(request: Request, env: IdentityEnv, db: Client) {
       case "/api/auth/email/send":
         return try otp(request, env, db, "email", false)
       case "/api/auth/email/verify":
-        return try otp(request, env, db, "email", true)
+        return try otp(request, env, db, "email", true, domain)
       case "/api/auth/sms/send":
         return try otp(request, env, db, "sms", false)
       case "/api/auth/sms/verify":
@@ -779,10 +783,10 @@ effect function handleIdentity(request: Request, env: IdentityEnv, db: Client) {
   return json(404, { error: "not_found" })
 }
 
-export function identityRequest(request: Request, env: IdentityEnv, db: Client, keys?: JWTVerifyGetKey): Promise<Response> {
+export function identityRequest(request: Request, env: IdentityEnv, db: Client, keys?: JWTVerifyGetKey, domain?: string): Promise<Response> {
   if (ownsPasswordBackupPath(new URL(request.url).pathname)) return passwordBackupRequest(request, env, db, keys)
   return runPromise(Effect.provide(effect {
-    const response = handleIdentity(request, env, db) catch effect (error) => match (error) {
+    const response = handleIdentity(request, env, db, domain) catch effect (error) => match (error) {
       when InvalidRequest: json(400, { error: "invalid_request" });
       when Unauthorized: json(401, { error: "verification_failed" });
       when RateLimited: json(429, { error: "rate_limited" });

@@ -1,10 +1,10 @@
-// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"; spec/agent/voice/session.md, "Only a complete end-of-turn score submits before the 1,200 ms long gap, which always submits"; spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+// spec/agent/voice/session.md, "Story: Send only what I meant"; spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"; spec/agent/voice/session.md, "Only a complete end-of-turn score submits before the 1,200 ms long gap, which always submits"; spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
 import { assert, it } from "@effect/vitest"
 import { turnAccepted } from "../gen/agent__voice__session.effect.vibe"
 import {
   buildVoiceTurnSignal, decodeEndOfTurnReply, decodeHeardReply, endOfTurnAnswer, endOfTurnText, heardBody, heardPath,
-  heardTurnFor, isFillerOnly, isNonSpeechVoiceTranscript, mayBecomeNonSpeechVoiceTranscript, scoreEndOfTurnHeuristic,
-  shouldRespondToVoiceTurn, wordsOf, type ReplyWindow,
+  heardTurnFor, isFillerOnly, isFillerWord, isNonSpeechVoiceTranscript, mayBecomeNonSpeechVoiceTranscript, scoreEndOfTurnHeuristic,
+  shouldRespondToVoiceTurn, spokenWordsOf, wordsOf, type ReplyWindow,
 } from "../src/voice/heuristics.vibe"
 
 const reply = "Should I call Alex or Sam tomorrow morning?"
@@ -17,6 +17,7 @@ it.effect("Send only what I meant: filler, sound annotations and echo are never 
     ["um uh hmm", quiet, false],
     ["*music*", quiet, false],
     ["[Dramatic  Music] (applause)", quiet, false],
+    ["(coughs) ♪ la la ♪ *laughs* [door knocks]", quiet, false],
     ["call alex or sam", { ...quiet, agentSpeaking: true }, false],
     ["call alex or sam", { ...quiet, startedAfterReplyEndMs: 1500 }, false],
     ["call alex or sam", { ...quiet, startedAfterReplyEndMs: 1501 }, true],
@@ -31,7 +32,7 @@ it.effect("Send only what I meant: filler, sound annotations and echo are never 
     ["¿Llamo a Álex?", quiet, true],
   ]
   const got = cases.map(([text, window]) => accepted(text, window))
-  const notSpoken = ["*music*", "hello", "*Dramatic Mus", "(wait stop talking", "[laugh"].map((text) =>
+  const notSpoken = ["*music*", "hello", "*Dramatic Mus", "(wait stop talking", "[laugh", "(coughs", "[door kno", "hello (cou"].map((text) =>
     [isNonSpeechVoiceTranscript(text), mayBecomeNonSpeechVoiceTranscript(text)])
   const asked = [
     shouldRespondToVoiceTurn("uh huh"), shouldRespondToVoiceTurn("hmm"), shouldRespondToVoiceTurn("yes please"),
@@ -43,7 +44,10 @@ it.effect("Send only what I meant: filler, sound annotations and echo are never 
     assert.deepStrictEqual(got, cases.map(([, , expected]) => expected))
     assert.deepStrictEqual(wordsOf("It's twenty-three, OK?"), ["it's", "twenty-three", "ok"])
     assert.deepStrictEqual([isFillerOnly([]), isFillerOnly(["um", "uh"]), isFillerOnly(["um", "yes"])], [false, true, false])
-    assert.deepStrictEqual(notSpoken, [[true, true], [false, false], [false, true], [false, false], [false, true]])
+    assert.deepStrictEqual(["(coughs)", "♪ la la ♪", "♫ humming", "*laughs*", "[Music] Wait, what (sighs) time?"].map(spokenWordsOf),
+      [[], [], [], [], ["wait", "what", "time"]])
+    assert.deepStrictEqual(["um", "hmm", "uh", "stop", "wait"].map(isFillerWord), [true, true, true, false, false])
+    assert.deepStrictEqual(notSpoken, [[true, true], [false, false], [false, true], [false, true], [false, true], [false, true], [false, true], [false, false]])
     assert.deepStrictEqual(asked, [true, false, true, false, true, false])
     assert.deepStrictEqual(heardTurnFor("call alex or sam", reply, quiet),
       { ...quiet, words: 4, onlyFiller: false, overlapPercent: 100 })

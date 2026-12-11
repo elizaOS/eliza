@@ -77,7 +77,7 @@ export function createWebsiteReputation({
   const usable = (s) => Boolean(s);
   const current = (snapshot, at) => {
     if (!usable(snapshot)) return false;
-    const publication = Number.isFinite(snapshot.publishedAt)
+    const publication = plausibleTime(snapshot.publishedAt, snapshot.downloadedAt)
       ? { tag: "PublishedAt", at: snapshot.publishedAt }
       : { tag: "UnknownPublication" };
     return loadedLookup(false, publication, snapshot.downloadedAt, at) === "ListClear";
@@ -86,14 +86,17 @@ export function createWebsiteReputation({
     usable(s) &&
     plausibleTime(s.downloadedAt, now()) &&
     now() - s.downloadedAt < 6 * HOUR;
-  function parse(body, publishedAt, downloadedAt) {
+  function parse(body, publishedAt, downloadedAt, domains) {
     if (
       Buffer.byteLength(body) > MAX_BYTES ||
       !plausibleTime(downloadedAt, now())
     )
       throw Error("oversized feed or invalid download time");
-    const domains = parseThreatDomains(body, minEntries);
-    return { domains, publishedAt, downloadedAt };
+    return {
+      domains: domains ?? parseThreatDomains(body, minEntries),
+      publishedAt,
+      downloadedAt,
+    };
   }
   const loaded = Promise.all(
     states.map(async (state) => {
@@ -117,13 +120,14 @@ export function createWebsiteReputation({
     }),
   );
   async function download(feed) {
-    const { body, publishedAt, downloadedAt } = await downloadThreatFeed(feed, {
-      fetchImpl,
-      now,
-      minEntries,
-      userAgent,
-    });
-    return { body, snapshot: parse(body, publishedAt, downloadedAt) };
+    const { body, domains, publishedAt, downloadedAt } =
+      await downloadThreatFeed(feed, {
+        fetchImpl,
+        now,
+        minEntries,
+        userAgent,
+      });
+    return { body, snapshot: parse(body, publishedAt, downloadedAt, domains) };
   }
   async function refresh(state) {
     let temporary;

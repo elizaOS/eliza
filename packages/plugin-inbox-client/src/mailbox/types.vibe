@@ -120,6 +120,8 @@ export interface GmailSearchPage {
   readonly nextPageToken: string | null
   readonly mailboxHistoryId: string
   readonly supportsSpamTrash: boolean
+  readonly sentIds?: readonly string[]
+  readonly draftIds?: readonly string[]
 }
 
 export interface GmailThreadPage {

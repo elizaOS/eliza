@@ -24,14 +24,15 @@ effect function projectWorldId(agentId: UUID, projectId: string) {
       { projectId },
     )
   }
-  if (!agentId || (agentId as string).length === 0) {
+  const normalizedAgentId = typeof agentId === "string" ? agentId.trim() : ""
+  if (normalizedAgentId.length === 0) {
     throw projectMemoryScopeError(
       "projectWorldId: agentId must be a non-empty UUID",
       "PROJECT_MEMORY_SCOPE_INVALID_AGENT_ID",
       { agentId },
     )
   }
-  return try stringToUuid(`${PROJECT_WORLD_PREFIX}${normalizedProjectId}:${agentId}`)
+  return try stringToUuid(`${PROJECT_WORLD_PREFIX}${normalizedProjectId}:${normalizedAgentId}`)
 }
 
 export const projectWorldIdOrThrow = thrown(failingAs(TypeError, projectWorldId, ElizaError))
@@ -43,7 +44,7 @@ export interface ProjectScopeOptions {
 }
 
 export interface WorldScopedFilter {
-  worldId?: UUID
+  worldId?: UUID | null
   [key: string]: unknown
 }
 
@@ -51,7 +52,7 @@ export effect function scopeMemoryFilterToProject<T extends WorldScopedFilter>(f
   const projectId = normalizeProjectId(opts.projectId)
   if (!projectId) return filter
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (filter.worldId !== undefined && filter.worldId !== worldId) {
+  if (filter.worldId != null && filter.worldId !== worldId) {
     throw projectMemoryScopeError(
       `scopeMemoryFilterToProject: filter.worldId (${filter.worldId}) conflicts with active project world (${worldId}); refusing cross-project read`,
       "PROJECT_MEMORY_SCOPE_FILTER_WORLD_CONFLICT",
@@ -70,7 +71,7 @@ export effect function scopeMemoryToProject<T extends WorldScopedMemory>(memory:
   const projectId = normalizeProjectId(opts.projectId)
   if (!projectId) return memory
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (memory.worldId !== undefined && memory.worldId !== worldId) {
+  if (memory.worldId != null && memory.worldId !== worldId) {
     throw projectMemoryScopeError(
       `scopeMemoryToProject: memory.worldId (${memory.worldId}) conflicts with active project world (${worldId}); refusing to write cross-project memory`,
       "PROJECT_MEMORY_SCOPE_MEMORY_WORLD_CONFLICT",

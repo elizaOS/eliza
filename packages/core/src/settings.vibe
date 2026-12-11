@@ -141,7 +141,7 @@ function isEncryptedV2(value: string): boolean {
   )
 }
 
-function envelopeKind(value: string, legacyFirst = false): EnvelopeKind {
+export function envelopeKind(value: string, legacyFirst = false): EnvelopeKind {
   if (legacyFirst && isEncryptedV1(value)) return "LegacyCbc"
   if (isEncryptedV2(value)) return "AuthenticatedGcm"
   return !legacyFirst && isEncryptedV1(value) ? "LegacyCbc" : "Plaintext"

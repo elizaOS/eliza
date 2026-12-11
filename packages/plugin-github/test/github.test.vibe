@@ -1,92 +1,244 @@
-// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
+// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"; spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone"; spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"
 import { assert, describe, it } from "@effect/vitest"
-import type { ActionResult, IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import type { ActionResult, HandlerOptions, IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
-import { githubActionRun } from "../src/index.vibe"
+import { TestClock } from "effect/testing"
+import { currentGitHubCredentialEpoch, githubAccountStatusProvider, githubActionOver, githubPlugin, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-0000000000aa" as UUID
+const MEMBER_ID = "00000000-0000-4000-8000-0000000000ab" as UUID
+const GUEST_ID = "00000000-0000-4000-8000-0000000000ac" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-0000000000bb" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-0000000000ff" as UUID
 
 module node {
+  import { once } from "node:events"
+  import { createServer } from "node:http"
+  import { AgentRuntime, ChannelType, type Room, type UUID, type World } from "@elizaos/core"
   import { Effect, Layer } from "effect"
-  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 
-  export interface Sent { readonly method: string; readonly url: string; readonly body: string }
+  export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
 
   export function githubApi(answers: Readonly<Record<string, unknown>>, successStatus = 200) {
     const sent: Sent[] = []
     const client = HttpClient.make((request, url) => {
       const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
-      sent.push({ method: request.method, url: url.href, body })
+      sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
       const answer = answers[`${request.method} ${url.pathname}`]
-      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), { status: answer === undefined ? 404 : successStatus })))
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
+        status: answer === undefined ? 404 : successStatus,
+        headers: { "x-github-request-id": "fixture-github-request" },
+      })))
     })
     return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
   }
-}
-import { githubApi } from node
 
-function ownerRuntime(): IAgentRuntime {
-  const rows = new Map<string, unknown>()
-  const settings: Record<string, string> = { GITHUB_AGENT_PAT: "github-local-agent-token" }
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000001",
-    getSetting: (key: string) => settings[key] ?? null,
-    getCache: async (key: string) => rows.get(key),
-    setCache: async (key: string, value: unknown) => { rows.set(key, value); return true },
-    deleteCache: async (key: string) => rows.delete(key),
+  export interface LoopbackRecorded {
+    readonly method: string
+    readonly path: string
+    readonly authorization: string | undefined
+    readonly body: string
   }
-  return runtime as unknown as IAgentRuntime
+
+  export interface LoopbackReply {
+    readonly status?: number
+    readonly headers?: Readonly<Record<string, string>>
+    readonly body: unknown
+  }
+
+  export async function startGitHubLoopback(
+    respond: (req: LoopbackRecorded) => LoopbackReply,
+    signal: AbortSignal,
+  ): Promise<{
+    readonly sent: LoopbackRecorded[]
+    readonly layer: Layer.Layer<HttpClient.HttpClient>
+    stop(): Promise<void>
+  }> {
+    const sent: LoopbackRecorded[] = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+      req.on("end", () => {
+        const record: LoopbackRecorded = {
+          method: req.method ?? "GET",
+          path: req.url ?? "/",
+          authorization: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+          body: Buffer.concat(chunks).toString("utf8"),
+        }
+        sent.push(record)
+        const reply = respond(record)
+        res.writeHead(reply.status ?? 200, {
+          "Content-Type": "application/json",
+          "x-github-request-id": "loopback-github-request",
+          ...(reply.headers ?? {}),
+        })
+        res.end(JSON.stringify(reply.body))
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening", { signal })
+    const address = server.address()
+    if (address === null || typeof address === "string") throw new Error("Could not bind GitHub loopback server")
+    const origin = `http://127.0.0.1:${address.port}`
+    const layer = Layer.effect(
+      HttpClient.HttpClient,
+      Effect.map(HttpClient.HttpClient, (realClient) =>
+        HttpClient.mapRequest(realClient, (request) => {
+          const target = new URL(request.url)
+          return HttpClientRequest.setUrl(request, `${origin}${target.pathname}${target.search}`)
+        }),
+      ),
+    ).pipe(Layer.provide(FetchHttpClient.layer))
+    return {
+      sent,
+      layer,
+      stop: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    }
+  }
+
+  export function ownerRuntime(
+    ids: { readonly agentId: UUID; readonly ownerId: UUID; readonly memberId: UUID; readonly roomId: UUID; readonly worldId: UUID },
+    options: { readonly secretReads?: string[]; readonly settings?: Record<string, string>; readonly onCompareAndSet?: (key: string) => void } = {},
+  ): AgentRuntime {
+    const rows = new Map<string, unknown>()
+    const secretReads = options.secretReads ?? []
+    const runtime = new AgentRuntime({
+      agentId: ids.agentId,
+      character: { name: "Eliza", bio: [] },
+      logLevel: "fatal",
+      settings: options.settings ?? {
+        ELIZA_ADMIN_ENTITY_ID: ids.ownerId,
+        GITHUB_AGENT_PAT: "github-local-agent-token",
+        GITHUB_USER_PAT: "github-local-personal-token",
+      },
+    })
+    const baseGetSecret = runtime.getSecret.bind(runtime)
+    runtime.getSecret = (setting, input) => {
+      secretReads.push(setting.key)
+      return baseGetSecret(setting, input)
+    }
+    const room: Room = { id: ids.roomId, source: "client_chat", type: ChannelType.DM, worldId: ids.worldId }
+    const world: World = { id: ids.worldId, name: "test-world", agentId: ids.agentId, metadata: { roles: { [ids.memberId]: "MEMBER" } } }
+    runtime.getRoom = async () => room
+    runtime.getWorld = async () => world
+    runtime.getEntityById = async () => null
+    runtime.getEntitiesByIds = async () => []
+    runtime.getRelationships = async () => []
+    runtime.getComponents = async () => []
+    runtime.getCache = async <T>(key: string) => rows.get(key) as T | undefined
+    runtime.setCache = async (key: string, value: unknown) => { rows.set(key, value); return true }
+    runtime.deleteCache = async (key: string) => rows.delete(key)
+    runtime.compareAndSetCache = async (key: string, expected: unknown, replacement: unknown) => {
+      if (rows.get(key) !== expected) return false
+      rows.set(key, replacement)
+      options.onCompareAndSet?.(key)
+      return true
+    }
+    return runtime
+  }
+}
+import { githubApi, ownerRuntime as createOwnerRuntime, startGitHubLoopback } from node
+
+const TEST_IDS = { agentId: AGENT_ID, ownerId: OWNER_ID, memberId: MEMBER_ID, roomId: ROOM_ID, worldId: WORLD_ID }
+
+effect function ownerRuntime(options: { readonly secretReads?: string[]; readonly settings?: Record<string, string>; readonly onCompareAndSet?: (key: string) => void } = {}) {
+  return try Effect.try(() => createOwnerRuntime(TEST_IDS, options))
 }
 
-const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: "00000000-0000-4000-8000-0000000000aa" as UUID, roomId: "00000000-0000-4000-8000-0000000000bb" as UUID, agentId: "00000000-0000-4000-8000-000000000001" as UUID, content: { text, source: "client_chat" } })
+const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: OWNER_ID, roomId: ROOM_ID, agentId: AGENT_ID, content: { text, source: "client_chat" } })
 
-effect function run(runtime: IAgentRuntime, message: Memory, options: unknown, layer: Layer.Layer<HttpClient.HttpClient>) {
-  return try Effect.provide(githubActionRun(runtime, message, options, undefined), layer)
+effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOptions, layer: Layer.Layer<HttpClient.HttpClient>) {
+  return try promise(() => githubActionOver(layer).handler(runtime, message, undefined, options, undefined))
 }
 
 const outcome = (result: ActionResult) => ({ success: result.success, text: result.text })
+const filedOf = (result: ActionResult) => (result.effectReceipts ?? []).map(({ operation, resource }) => [operation, resource.id])
 
-describe("List pull requests and triage notifications under the selected account (spec/github/index.md, \"Story: List pull requests and triage notifications under the selected account\")", () => {
-  it.effect("An operation and state written with space or capitals still list the closed pull requests (spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
-    const api = try Effect.try(() => githubApi({ "GET /user": { login: "octo" }, "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }] }))
-    const result = try run(ownerRuntime(), turn("00000000-0000-4000-8000-000000000010", "list closed PRs"), { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), sent: api.sent.map(entry => entry.url) }, {
-      result: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
-      sent: ["https://api.github.com/user", "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1"],
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`Only the owner reads personal notifications, and a member can list the agent account's closed pull requests (spec/github/index.md, "Only the configured owner may read from their personal GitHub account"; spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+      "GET /notifications": [{ id: "mine", reason: "mention", subject: { title: "Private review", type: "PullRequest" }, repository: { full_name: "octo/private" }, updated_at: "2026-12-04T12:00:00Z" }],
+    }))
+    const secretReads: string[] = []
+    const runtime = try ownerRuntime({ secretReads })
+    const owner = turn("00000000-0000-4000-8000-000000000010", "triage my notifications")
+    const member = { ...owner, entityId: MEMBER_ID }
+    const notifications = { parameters: { action: "notification_triage" } }
+    const refused = try run(runtime, member, notifications, api.layer)
+    const pulls = { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }
+    const guest = { ...owner, entityId: GUEST_ID }
+    const guestRead = try run(runtime, guest, pulls, api.layer)
+    try Effect.try(() => assert.deepStrictEqual([refused.success, guestRead.success, secretReads, api.sent], [false, false, [], []]))
+    const personal = try run(runtime, owner, notifications, api.layer)
+    const shared = try run(runtime, member, pulls, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ personal: outcome(personal), shared: outcome(shared), sent: api.sent.map(({ url, authorization }) => ({ url, authorization })) }, {
+      personal: { success: true, text: "- octo/private: Private review (mention)" },
+      shared: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      sent: [
+        { url: "https://api.github.com/notifications?per_page=50", authorization: "Bearer github-local-personal-token" },
+        { url: "https://api.github.com/user", authorization: "Bearer github-local-agent-token" },
+        { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
+      ],
     }))
   })
 })
 
-describe("Review the exact GitHub operation before it changes a repository (spec/github/index.md, \"Story: Review the exact GitHub operation before it changes a repository\")", () => {
-  it.effect("A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, \"Each GitHub mutation requires the fields appropriate to its operation\")", () => effect {
+describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
+  it.effect(`A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
-    const runtime = ownerRuntime()
-    const review = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, review_action: " Request_Changes ", body: "Please add tests." } }
+    const runtime = try ownerRuntime()
+    const review = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: " Request_Changes ", body: "Please add tests." } }
+    const member = { ...turn("00000000-0000-4000-8000-000000000019", "request changes on PR 42"), entityId: MEMBER_ID }
+    const refused = try run(runtime, member, review, api.layer)
     const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000020", "request changes on PR 42"), review, api.layer)
-    const applied = try run(runtime, turn("00000000-0000-4000-8000-000000000021", "yes"), review, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: outcome(applied), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+    const replies = try Effect.all([
+      run(runtime, turn("00000000-0000-4000-8000-000000000021", "yes"), review, api.layer),
+      run(runtime, turn("00000000-0000-4000-8000-000000000022", "yes"), review, api.layer),
+    ], { concurrency: "unbounded" })
+    const applied = replies.filter(reply => reply.data?.receiptId === 9001)
+    const filed = replies.flatMap(filedOf)
+    try Effect.try(() => assert.deepStrictEqual({ refused: refused.success, preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: applied.map(outcome), filed, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+      refused: false,
       preview: { status: "pending" },
       previewed: true,
-      applied: { success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9001" },
+      applied: [{ success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9001" }],
+      filed: [["github.pr_review", "octo/projects/9001"]],
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/pulls/42/reviews", body: { event: "REQUEST_CHANGES", body: "Please add tests." } }],
     }))
   })
 
-  it.effect("An assignment reports the requested assignees missing from GitHub's receipt (spec/github/index.md, \"A GitHub completion applies only to the dispatched request and uses the provider's receipt\")", () => effect {
+  it.effect(`An assignment reports the requested assignees missing from GitHub's receipt (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
     const assignees = ["ALICE", "Bob"]
     const api = try Effect.try(() => githubApi({
       "POST /repos/octo/projects/issues/42/assignees": { id: 9002, number: 42, assignees: [{ login: "alice" }, { login: "existing" }] },
     }, 201))
-    const runtime = ownerRuntime()
+    const runtime = try ownerRuntime()
     const assignment = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees } }
     const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000030", "assign Alice and Bob to issue 42"), assignment, api.layer)
     const result = try run(runtime, turn("00000000-0000-4000-8000-000000000031", "yes"), assignment, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, result: { ...outcome(result), data: result.data }, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, result: { ...outcome(result), data: result.data }, filed: filedOf(result), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
       preview: { status: "pending" },
-      result: { success: false, text: "GitHub did not assign Bob to #42.", data: { receiptId: 9002, notApplied: { assignees: ["Bob"] } } },
+      result: { success: true, text: "GitHub confirmed the operation for #42. GitHub did not assign Bob.", data: { receiptId: 9002, notApplied: { assignees: ["Bob"] } } },
+      filed: [["github.issue_assign", "octo/projects#42"]],
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/issues/42/assignees", body: { assignees } }],
+    }))
+    const rejectedApi = try Effect.try(() => githubApi({ "POST /repos/octo/projects/issues/42/assignees": { message: "Unprocessable Entity" } }, 422))
+    const next = turn("00000000-0000-4000-8000-000000000032", "assign Alice and Bob again")
+    try run(runtime, next, assignment, rejectedApi.layer)
+    const rejected = try run(runtime, turn("00000000-0000-4000-8000-000000000033", "yes"), assignment, rejectedApi.layer)
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(rejected), receipt: rejected.data?.receiptId, applied: rejected.effectReceipts, sends: rejectedApi.sent.length }, {
+      result: { success: false, text: "GitHub rejected the operation." },
+      receipt: "fixture-github-request",
+      applied: undefined,
+      sends: 1,
     }))
   })
 
-  it.effect("Labeling and issue creation report only labels and assignees omitted from GitHub's case-normalized receipt (spec/github/index.md, \"A GitHub completion applies only to the dispatched request and uses the provider's receipt\")", () => effect {
+  it.effect(`Labeling and issue creation report only labels and assignees omitted from GitHub's case-normalized receipt (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
     const requestedLabels = ["BUG", "security"]
     const api = try Effect.try(() => githubApi({
       "POST /repos/octo/projects/issues/42/labels": [{ id: 501, name: "bug" }, { id: 502, name: "triage" }],
@@ -98,7 +250,7 @@ describe("Review the exact GitHub operation before it changes a repository (spec
         assignees: [{ login: "alice" }],
       },
     }))
-    const runtime = ownerRuntime()
+    const runtime = try ownerRuntime()
     const partialLabel = { parameters: { action: "issue_label", repo: "octo/projects", number: 42, labels: requestedLabels } }
     try run(runtime, turn("00000000-0000-4000-8000-000000000040", "label issue 42"), partialLabel, api.layer)
     const labelResult = try run(runtime, turn("00000000-0000-4000-8000-000000000041", "yes"), partialLabel, api.layer)
@@ -113,27 +265,267 @@ describe("Review the exact GitHub operation before it changes a repository (spec
 
     try Effect.try(() => assert.deepStrictEqual(
       {
-        partial: { ...outcome(labelResult), data: labelResult.data },
-        full: { ...outcome(fullLabelResult), data: fullLabelResult.data },
-        created: { ...outcome(createResult), data: createResult.data },
+        partial: { ...outcome(labelResult), data: labelResult.data, filed: filedOf(labelResult) },
+        full: { ...outcome(fullLabelResult), data: fullLabelResult.data, filed: filedOf(fullLabelResult) },
+        created: { ...outcome(createResult), data: createResult.data, filed: filedOf(createResult) },
       },
       {
         partial: {
-          success: false,
-          text: "GitHub did not apply security to #42.",
+          success: true,
+          text: "Updated labels on #42. GitHub did not label security.",
           data: { receiptId: 501, labels: ["bug", "triage"], notApplied: { labels: ["security"] } },
+          filed: [["github.issue_label", "octo/projects#42"]],
         },
         full: {
           success: true,
           text: "Updated labels on #42.",
-          data: { labels: ["bug", "triage"] },
+          data: { receiptId: 501, labels: ["bug", "triage"] },
+          filed: [["github.issue_label", "octo/projects#42"]],
         },
         created: {
           success: true,
-          text: "GitHub confirmed the operation for #99. https://github.com/octo/projects/issues/99",
+          text: "GitHub confirmed the operation for #99. GitHub did not label security or assign Bob. https://github.com/octo/projects/issues/99",
           data: { receiptId: 9003, notApplied: { labels: ["security"], assignees: ["Bob"] } },
+          filed: [["github.issue_create", "octo/projects#99"]],
         },
       },
     ))
   })
+
+  it.live(`issue_close, issue_reopen, and issue_comment execute over loopback HTTP after owner approval and file matching receipts (spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves")`, () => scoped(effect {
+    const loopback = try acquireRelease(
+      tryPromise((signal) =>
+        startGitHubLoopback((req) => {
+          if (req.method === "PATCH" && req.path === "/repos/octo/projects/issues/42") {
+            return { body: { id: 9101, number: 42, html_url: "https://github.com/octo/projects/issues/42" } }
+          }
+          if (req.method === "POST" && req.path === "/repos/octo/projects/issues/42/comments") {
+            return { status: 201, body: { id: 9102, html_url: "https://github.com/octo/projects/issues/42#issuecomment-9102" } }
+          }
+          return { status: 404, body: { message: "Not Found" } }
+        }, signal),
+      ),
+      (started) => promise(() => started.stop()),
+    )
+    const runtime = try ownerRuntime()
+
+    const closeParams = { parameters: { action: "issue_close", repo: "octo/projects", number: 42 } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000050", "close issue 42"), closeParams, loopback.layer)
+    const closed = try run(runtime, turn("00000000-0000-4000-8000-000000000051", "yes"), closeParams, loopback.layer)
+
+    const reopenParams = { parameters: { action: "issue_reopen", repo: "octo/projects", number: 42 } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000052", "reopen issue 42"), reopenParams, loopback.layer)
+    const reopened = try run(runtime, turn("00000000-0000-4000-8000-000000000053", "yes"), reopenParams, loopback.layer)
+
+    const commentParams = { parameters: { action: "issue_comment", repo: "octo/projects", number: 42, body: "Ready to ship." } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000054", "comment on issue 42"), commentParams, loopback.layer)
+    const commented = try run(runtime, turn("00000000-0000-4000-8000-000000000055", "yes"), commentParams, loopback.layer)
+
+    const receiptsOf = (res: ActionResult) => res.effectReceipts?.map(({ operation, resource }) => [operation, resource.id])
+    try Effect.try(() => assert.deepStrictEqual(
+      {
+        closed: { ...outcome(closed), filed: receiptsOf(closed) },
+        reopened: { ...outcome(reopened), filed: receiptsOf(reopened) },
+        commented: { ...outcome(commented), filed: receiptsOf(commented) },
+        sent: loopback.sent.map(entry => ({ method: entry.method, path: entry.path, auth: entry.authorization, body: JSON.parse(entry.body) })),
+      },
+      {
+        closed: { success: true, text: "GitHub confirmed the operation for #42. https://github.com/octo/projects/issues/42", filed: [["github.issue_close", "octo/projects#42"]] },
+        reopened: { success: true, text: "GitHub confirmed the operation for #42. https://github.com/octo/projects/issues/42", filed: [["github.issue_reopen", "octo/projects#42"]] },
+        commented: { success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/issues/42#issuecomment-9102", filed: [["github.issue_comment", "octo/projects/9102"]] },
+        sent: [
+          { method: "PATCH", path: "/repos/octo/projects/issues/42", auth: "Bearer github-local-agent-token", body: { state: "closed" } },
+          { method: "PATCH", path: "/repos/octo/projects/issues/42", auth: "Bearer github-local-agent-token", body: { state: "open" } },
+          { method: "POST", path: "/repos/octo/projects/issues/42/comments", auth: "Bearer github-local-agent-token", body: { body: "Ready to ship." } },
+        ],
+      },
+    ))
+  }))
+
+  it.effect(`Rotating or revoking a credential advances its epoch and retires pending or reserved mutations before dispatch (spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current")`, () => effect {
+    const api = try Effect.try(() => githubApi({ "PATCH /repos/octo/projects/issues/42": { id: 9200, number: 42 } }))
+    const runtime = try ownerRuntime()
+    const epoch1 = currentGitHubCredentialEpoch(runtime, "agent")
+    const closeParams = { parameters: { action: "issue_close", repo: "octo/projects", number: 42 } }
+    const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000060", "close issue 42"), closeParams, api.layer)
+    runtime.setSetting("GITHUB_AGENT_PAT", "github-rotated-agent-token", true)
+    const epoch2 = currentGitHubCredentialEpoch(runtime, "agent")
+    const retiredOnRotate = try run(runtime, turn("00000000-0000-4000-8000-000000000061", "yes"), closeParams, api.layer)
+
+    runtime.setSetting("GITHUB_AGENT_PAT", null, true)
+    const epochRevoked = currentGitHubCredentialEpoch(runtime, "agent")
+    runtime.setSetting("GITHUB_AGENT_PAT", "github-restored-agent-token", true)
+    const epoch3 = currentGitHubCredentialEpoch(runtime, "agent")
+
+    let revokeOnReserve = false
+    const revokingRuntime = try ownerRuntime({
+      onCompareAndSet: () => {
+        if (revokeOnReserve) revokingRuntime.setSetting("GITHUB_AGENT_PAT", null, true)
+      },
+    })
+    try run(revokingRuntime, turn("00000000-0000-4000-8000-000000000062", "close issue 42"), closeParams, api.layer)
+    revokeOnReserve = true
+    const retiredOnReserve = try run(revokingRuntime, turn("00000000-0000-4000-8000-000000000063", "yes"), closeParams, api.layer)
+
+    try Effect.try(() => assert.deepStrictEqual(
+      {
+        epochs: [epoch1, epoch2, epochRevoked, epoch3],
+        preview: preview.data,
+        retiredOnRotate: outcome(retiredOnRotate),
+        retiredOnReserve: outcome(retiredOnReserve),
+        sentCount: api.sent.length,
+      },
+      {
+        epochs: [1, 2, 0, 3],
+        preview: { status: "pending" },
+        retiredOnRotate: { success: false, text: "The GitHub account changed during confirmation." },
+        retiredOnReserve: { success: false, text: "The GitHub account changed before dispatch." },
+        sentCount: 0,
+      },
+    ))
+  })
+})
+
+describe(`GitHub device sign-in and account status provider (spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone")`, () => {
+  it.effect(`Device sign-in enforces poll intervals, slow_down backoff, foreign-agent isolation, token storage, denial, expiry, and owner-only status reporting over loopback HTTP (spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone")`, () => scoped(effect {
+    try TestClock.setTime(100_000)
+    const tokenReplies: Record<string, { readonly body: unknown }[]> = {
+      "device-code-happy": [
+        { body: { error: "authorization_pending" } },
+        { body: { error: "slow_down" } },
+        { body: { access_token: "gho-loopback-personal-token" } },
+      ],
+      "device-code-denied": [
+        { body: { error: "access_denied" } },
+      ],
+      "device-code-expire": [],
+    }
+    const challenges = [
+      { device_code: "device-code-happy", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 60, interval: 5 },
+      { device_code: "device-code-denied", user_code: "DENY-5678", verification_uri: "https://github.com/login/device", expires_in: 60, interval: 5 },
+      { device_code: "device-code-expire", user_code: "EXPR-9012", verification_uri: "https://github.com/login/device", expires_in: 10, interval: 5 },
+    ]
+    let challengeIndex = 0
+    const loopback = try acquireRelease(
+      tryPromise((signal) =>
+        startGitHubLoopback((req) => {
+          if (req.method === "POST" && req.path === "/login/device/code") {
+            const next = challenges[challengeIndex]
+            challengeIndex += 1
+            return { body: next ?? {} }
+          }
+          if (req.method === "POST" && req.path === "/login/oauth/access_token") {
+            const code = new URLSearchParams(req.body).get("device_code") ?? ""
+            const queue = tokenReplies[code]
+            const reply = queue?.shift()
+            return reply ?? { body: { error: "expired_token" } }
+          }
+          if (req.method === "GET" && req.path === "/user" && req.authorization === "Bearer gho-loopback-personal-token") {
+            return { body: { login: "octo-device" } }
+          }
+          return { status: 401, body: { message: "Unauthorized" } }
+        }, signal),
+      ),
+      (started) => promise(() => started.stop()),
+    )
+
+    const runtime = try ownerRuntime({
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        GITHUB_OAUTH_CLIENT_ID: "Iv1.loopbackclient",
+      },
+    })
+    const ownerMsg = turn("00000000-0000-4000-8000-000000000070", "check github status")
+
+    provide loopback.layer {
+      const flow = try startGitHubDeviceConnection(runtime, AGENT_ID)
+      const activeStatus = try promise(() => githubAccountStatusProvider.get(runtime, ownerMsg, { values: {}, data: {}, text: "" }))
+      const activeText = activeStatus.text ?? ""
+      const leaksSecret = activeText.includes("device-code-happy") || activeText.includes("gho-loopback-personal-token")
+
+      const poll1 = try flow.poll(flow.flowId, AGENT_ID)
+      const callsAfterPoll1 = loopback.sent.length
+
+      try TestClock.adjust("2 seconds")
+      const earlyPoll = try flow.poll(flow.flowId, AGENT_ID)
+      const callsAfterEarlyPoll = loopback.sent.length
+
+      const foreignAgentStage = (flow.poll(flow.flowId, "foreign-agent")) catch (error) => error instanceof GitHubDeviceConnectionFailed ? error.stage : "unexpected"
+      const wrongFlowStage = (flow.poll("wrong-flow-id", AGENT_ID)) catch (error) => error instanceof GitHubDeviceConnectionFailed ? error.stage : "unexpected"
+      const callsAfterForeign = loopback.sent.length
+
+      try TestClock.adjust("3 seconds")
+      const slowDownPoll = try flow.poll(flow.flowId, AGENT_ID)
+
+      try TestClock.adjust("7 seconds")
+      const earlyAfterSlowDown = try flow.poll(flow.flowId, AGENT_ID)
+      const callsBeforeFinalPoll = loopback.sent.length
+
+      try TestClock.adjust("3 seconds")
+      const completePoll = try flow.poll(flow.flowId, AGENT_ID)
+      const afterCompleteStatus = try promise(() => githubAccountStatusProvider.get(runtime, ownerMsg, { values: {}, data: {}, text: "" }))
+
+      const deniedFlow = try startGitHubDeviceConnection(runtime, "agent-denied")
+      const deniedResult = try deniedFlow.poll(deniedFlow.flowId, "agent-denied")
+
+      const expiringFlow = try startGitHubDeviceConnection(runtime, "agent-expiring")
+      const callsBeforeExpiry = loopback.sent.length
+      try TestClock.adjust("15 seconds")
+      const expiredResult = try expiringFlow.poll(expiringFlow.flowId, "agent-expiring")
+      const callsAfterExpiry = loopback.sent.length
+
+      try Effect.try(() => assert.deepStrictEqual(
+        {
+          pluginWired: [githubPlugin.actions?.map(a => a.name), githubPlugin.providers?.map(p => p.name)],
+          providerGate: { roleGate: githubAccountStatusProvider.roleGate, disclosureGate: githubAccountStatusProvider.disclosureGate },
+          activeStatusValues: activeStatus.values,
+          leaksSecret,
+          poll1,
+          earlyPoll,
+          earlyNoNetwork: callsAfterEarlyPoll === callsAfterPoll1,
+          foreignAgentStage,
+          wrongFlowStage,
+          foreignNoNetwork: callsAfterForeign === callsAfterEarlyPoll,
+          slowDownPoll,
+          earlyAfterSlowDown,
+          slowDownNoNetwork: callsBeforeFinalPoll === callsAfterForeign + 1,
+          completePoll,
+          afterCompleteValues: afterCompleteStatus.values,
+          deniedResult,
+          expiredResult,
+          expiryNoNetwork: callsAfterExpiry === callsBeforeExpiry,
+        },
+        {
+          pluginWired: [["GITHUB"], ["GITHUB_ACCOUNT_STATUS"]],
+          providerGate: { roleGate: { minRole: "OWNER" }, disclosureGate: { require: "owner_exclusive" } },
+          activeStatusValues: {
+            githubUserConnected: false,
+            githubAgentConnected: false,
+            githubDeviceFlowConfigured: true,
+            githubActiveDeviceFlowPhase: "GitHubDevicePending",
+          },
+          leaksSecret: false,
+          poll1: { status: "pending", retryAfterSeconds: 5 },
+          earlyPoll: { status: "pending", retryAfterSeconds: 3 },
+          earlyNoNetwork: true,
+          foreignAgentStage: "unknown-flow",
+          wrongFlowStage: "unknown-flow",
+          foreignNoNetwork: true,
+          slowDownPoll: { status: "pending", retryAfterSeconds: 10 },
+          earlyAfterSlowDown: { status: "pending", retryAfterSeconds: 3 },
+          slowDownNoNetwork: true,
+          completePoll: { status: "complete", login: "octo-device" },
+          afterCompleteValues: {
+            githubUserConnected: true,
+            githubAgentConnected: false,
+            githubDeviceFlowConfigured: true,
+            githubActiveDeviceFlowPhase: "none",
+          },
+          deniedResult: { status: "denied" },
+          expiredResult: { status: "expired" },
+          expiryNoNetwork: true,
+        },
+      ))
+    }
+  }))
 })

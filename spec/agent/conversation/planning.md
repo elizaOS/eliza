@@ -13,7 +13,11 @@ is stored, the evaluators plugins registered run on the finished turn.
 The model also sees the turn's clock. A reply that leaves a failure
 unreported, or states a time the clock or a calendar change did not
 observe, goes back to the model once with those facts before it is stored,
-and fixed words take its place only when that second answer fails too.
+and fixed words take its place only when that second answer fails too. So
+does one that says a text went further than the phone's receipt; and an
+answer about the phone's texts or calls given without reading them, or one
+claiming work no call of the turn did, is asked once more while tools can
+still be called.
 
 Every model call of a turn sends no output cap ([binding](../models/binding.md)).
 The shell (`conversation/planning.vibe`) hands this library the facts it
@@ -71,6 +75,24 @@ pure def lawEveryAllowedRegisteredActionWithAFormIsOffered(registered: Set[str],
 pure def lawPlanningStopsAtTheBound(taken: int, calls: int, terminal: bool): bool =
   taken >= maxPlanSteps implies not(keepsPlanning(taken, calls, terminal))
 pure def lawAnAnswerWithoutToolsEndsPlanning(taken: int, terminal: bool): bool = not(keepsPlanning(taken, 0, terminal))
+```
+
+### The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything
+
+`REPLY` takes what to say and sends it to the person who started the
+conversation, `IGNORE` closes the turn without a reply, and `NONE` asks for
+nothing. Each is offered in the general context to any speaker (including a
+guest in a group room) and files nothing: a reply is the turn's own answer, not
+an effect on a resource.
+
+```quint
+import agent.* from "../../kinds/agent"
+type ReplyActionInput = | SendReply({ text: str })
+type IgnoreActionInput = | CloseTurn
+type NoneActionInput = | RequestNothing
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Every offered action's parameters name the fields the action reads
@@ -160,11 +182,18 @@ that turn's request and reply, until the window over it steps. A provider
 reuses a request's prompt cache up to its first changed byte, and the cached prefix
 is the tools, then the system prompt, then the messages, so a part that
 changes with the turn placed before the history costs every message after
-it. Each planning call also names its agent's prompt cache key,
+it. Each planning call also keeps `tool_choice: "auto"` (including on the final
+planning step and any revision re-ask, where late tool calls are refused in
+code rather than dropping `tools[]` via `tool_choice: "none"`). A host profile
+may pin a frozen Layer-0 `coreTools` set alongside `tool_search`, `run_action`
+and `get_live_context` so deferred actions, rare device operations and
+searchable guides resolve inside tool results without mutating top-level
+`tools[]`. Each planning call also names its agent's prompt cache key,
 `eliza-workflow-v1:` and the hex SHA-256 of the JSON `[agentId]`
-followed by `:planner`, and each evaluator call the same key with
-`:evaluator`, so a provider that keeps one cache per key keeps one for
-each phone and stage rather than one for every phone that sends the same
+followed by `:planner` (or `[agentId, roomId]` in multi-party group rooms so
+concurrent rooms keep isolated caches), and each evaluator call the same key
+with `:evaluator`, so a provider that keeps one cache per key keeps one for
+each phone, room and stage rather than one for every phone that sends the same
 prompt, and a new conversation starts on the tools and system prompt that
 the phone's earlier calls and its warm-up (below) already cached
 ([binding](../models/binding.md) decides where it is sent).
@@ -223,8 +252,9 @@ device-dependent tools included, and sends one planning call with them,
 one placeholder message, and the planner's own
 choice of tools (Cerebras leaves the tools out of the prompt of a call
 that may call none, which would warm only the system prompt), under the
-agent's planning cache key, the one that turn names. The call leaves its
-completion limit unset. Its answer is
+agent's planning cache key, the one that turn names. The call caps its
+completion at `warmUpOutputCap` (1 token) so the warm-up populates the prompt
+cache without generating an unused reply. Its answer is
 dropped: it starts no run, stores and publishes no message, writes its
 model-call log row under a room of its own and never a conversation's,
 changes no account state ([binding](../models/binding.md)), and a failure
@@ -236,6 +266,7 @@ once, saying only whether a warm-up was started; it never waits for the
 model.
 
 ```quint
+pure val warmUpOutputCap = 1
 pure val warmUpSpacingMs = 240000
 pure val warmUpDeadlineMs = 20000
 pure def warmUpStarts(running: bool, lastStartedAt: int, now: int): bool =
@@ -376,10 +407,14 @@ or the host ended it with a notice. Its failed reply is stored with no
 words, and the history leaves it out, so the person's message would reach
 later turns as a request still waiting, right before the newer one. The
 model then answered that older message, or both, and could say the older
-one was done when nothing had answered it. So in the history the model
-reads, a message of the person that no message of the agent in that history
-follows before the person's next message starts, after its stamp, with `[unanswered: its
-turn ended before any reply; act on it only if the person asks again] `.
+one was done when nothing had answered it. So in a 1:1 conversation's history
+the model reads, a message of the person that no message of the agent in that
+history follows before the person's next message is followed by an append-only
+assistant notice `[unanswered: its turn ended before any reply; act on it only
+if the person asks again]` without mutating the earlier user message's bytes.
+In a multi-party group room, silent unread messages from other speakers before
+an admitted trigger are coalesced chronologically as buffered context rather
+than marked unanswered.
 The model still sees what was asked, and a later "try that again" can name
 it, but nothing presents it as the request to answer now. A message with a
 reply, the agent's own words and the latest message are sent as they are.
@@ -408,10 +443,15 @@ call the model makes now: every offered tool requires a `cue`, and a
 history of calls without one taught the model to leave it out, so later
 turns of a long chat went silent before their work. In the history the model
 reads, a reply whose turn ran at least one step comes after that record,
-written as the model writes a turn's work: one assistant message calling
-each recorded step's tool with its arguments, under ids that are the
-reply's own (`history_<reply id>_<index>`), then one tool message for each
-call that says how it ended, then the reply's words. The model reads its
+written as the model writes a turn's work: when the stored record carries the
+verbatim wire tool exchange (`transcript`) from that turn, it replays those
+exact assistant tool-call and tool-result messages byte-for-byte until
+compaction so the prompt prefix stays cached across turns; for legacy records
+without a verbatim transcript, it replays one assistant message calling each
+recorded step's tool with its arguments, under ids that are the reply's own
+(`history_<reply id>_<index>`), then one tool message for each call that says
+how it ended, then the reply's words. Redacting a message scrubs both the
+compact step record and any stored verbatim transcript. The model reads its
 earlier work as it reads the work of the turn it is in, so an earlier
 reply is never the only evidence of what was done, and it never takes the
 record for words of a reply: a text mark before or after a reply was
@@ -665,6 +705,19 @@ pure def lawACutOffEndsPlanning(taken: int, calls: int, terminal: bool): bool = 
 pure def lawWithoutACutOffPlanningGoesOn(taken: int, calls: int, terminal: bool): bool = plansOn(false, taken, calls, terminal) == keepsPlanning(taken, calls, terminal)
 ```
 
+### A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure
+
+When every tool call executed in a planning response succeeds with
+`turnComplete: true`, produces user-facing text, and leaves no open failure
+notice, the turn settles directly from that result without a second synthesis
+model call.
+
+```quint
+pure def terminatesOnTools(allComplete: bool, hasFailures: bool): bool = allComplete and not(hasFailures)
+pure def lawAnOpenFailureNeverTerminatesEarly(allComplete: bool): bool = not(terminatesOnTools(allComplete, true))
+pure def lawOnlyACompleteBatchTerminatesEarly(hasFailures: bool): bool = not(terminatesOnTools(false, hasFailures))
+```
+
 ### A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it
 
 A later `Applied` receipt for the same operation and resource closes an
@@ -906,6 +959,26 @@ pure def lawATurnMakesAtMostOneExtraCall(unreported: bool, ungrounded: bool, cut
 pure def lawAFailureWithoutOwnerWordsNoLaterCallMayHaveAnsweredNeedsItsTelling(ownerWords: bool): bool = needsItsTelling(false, ownerWords, false)
 ```
 
+### A failed lookup tells the model to look in the other places the turn offers before it answers
+
+A call that only reads, by the same test that lets calls run together
+(above), and that failed or was refused looked nowhere: an account not
+connected, a source not set up on this phone, a search the service refused.
+Its tool result tells the model that this place could not be looked in, and
+that before its reply says nothing was found it looks with the other
+actions the turn offers that hold the same kind of thing, such as the
+phone's own messages when Slack is not connected. Whatever it finds there,
+the failure is still reported as above. A call that may change something is
+never told to look elsewhere, since trying another place could make the
+change twice, and a call that ran is told nothing of this, even when it
+found nothing.
+
+```quint
+pure def looksElsewhere(failed: bool, onlyReads: bool): bool = failed and onlyReads
+pure def lawAFailedChangeNeverLooksElsewhere(failed: bool): bool = not(looksElsewhere(failed, false))
+pure def lawALookupThatRanNeverLooksElsewhere(onlyReads: bool): bool = not(looksElsewhere(false, onlyReads))
+```
+
 ### A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them
 
 A call that failed or was refused without an effect receipt names nothing
@@ -993,8 +1066,9 @@ pure def lawAFailedOrRefusedCallAnswersNothing(sameAction: bool, ownerWords: boo
 A tool can ask the planner to correct its call. An unsuccessful result
 marked as internal coaching and carrying no effect receipt goes back to
 the planner and does not appear among the owner's action outcomes.
-The call still uses a planning step. A result that records an effect
-remains an action outcome.
+Its tool message asks for a corrected call, not a report: it does not tell
+the model that the owner sees none of the tool text. The call still uses a
+planning step. A result that records an effect remains an action outcome.
 
 ```quint
 pure def plannerOnlyCoaching(internal: bool, coaching: bool, success: bool, hasReceipt: bool): bool =
@@ -1007,7 +1081,9 @@ pure def lawOrdinaryRefusalsRemainOutcomes(internal: bool): bool =
 
 ### A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole
 
-Every offered tool except `RESTORE_CONTEXT` carries a required `cue` field,
+Every offered work tool carries a required `cue` field. The terminal
+decisions `REPLY`, `IGNORE` and `NONE`, and `RESTORE_CONTEXT`, carry none.
+For work tools the field is
 first among its parameters and the same on every call, whose short
 description only points at the system prompt's cue rule, so the field adds
 little to the prompt. The rule asks the model to write in
@@ -1023,14 +1099,12 @@ for the owner's approval (a page the owner opens with a tap, a send held
 for review), so a cue never describes the work as done or in progress
 (`Opening that page.`). It never names the
 people, items, places, days, times, numbers or outcome, never asks anything,
-never repeats the request, and never opens with assent after a question. A
-message asking for several lookups or about several named people or items
-gets a general cue that names no source, and a source is named only for one
-simple lookup; the rule dictates no phrase, so every cue is worded by the
-model. A request only to open one app, with nothing to read, find or
-change there (`Open Maps.`), still calls the tool that opens it, with no
-cue: the model leaves that call's cue empty, and the reply after it
-confirms the destination (`Maps is open.`). Any question or lookup gets its
+never repeats the request, and never opens with assent after a question. For a
+multi-step request the cue states the intended approach in a few words.
+An app-open request also gets a brief acknowledgment before work, and
+its `[answer]` after the tool result names the app as opening. A
+navigation the tool prepared for the renderer is described as prepared
+until the renderer reports that it opened. Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
@@ -1040,8 +1114,8 @@ the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
 
-The shell checks only the cue's form, never its words against a list or
-the owner's words against a pattern. Text is cue-shaped when it is at most
+For a model-written cue the shell checks its form. The explicit app receipt
+and quiet requests are recognized separately. Text is cue-shaped when it is at most
 120 characters with no question mark and no data token (a digit, a clock
 time, a number word or a count). The shell reads the text without its JSON
 objects (those outside any other object), its bracketed snake_case names
@@ -1083,7 +1157,8 @@ Blank text is `Silent`.
 
 The model says itself what its text is. The cue rule asks it to begin
 all text it writes with one tag the person never sees: `[promise]` when the
-text only says it heard the request or will do something, or `[answer]` when the text is its complete reply, and to use only
+text only says it heard the request or will do something itself, or `[answer]` when the text is its complete reply, as its text after the tool results is even
+when it tells what a step they prepared does next, and to use only
 those two. A tag after nothing but JSON objects or
 bracketed calls counts too, and what came before it is no part of the reply
 (`{"query": "speed of light"}[answer] Light travels…` is delivered as
@@ -1159,7 +1234,9 @@ that nothing can be done, opened, sent or looked up in the turn, that the
 model answers such a question now in its own words, and that otherwise it
 tells the person plainly that it can't and writes no tool call as text. After a step was recorded, it says
 the tool results are what the turn did and that the model answers from
-them, in its own words. A turn asks this at most once before it records a
+them, in its own words, beginning with `[answer]`, since text after the
+tool results is the reply even when it tells what a step they prepared does
+next; when every step was refused, it says nothing ran instead (below). A turn asks this at most once before it records a
 step and at most once after, so a turn that recovered from a promise by
 running a tool can still be asked to report what that tool did. When the response
 after a note is again a cue or a blank with no tool call, or steps run out,
@@ -1200,31 +1277,34 @@ pure def lawACueIsSpokenOnlyBeforeWork(draft: Draft, calls: int, earlierCalls: i
   acknowledges(draft, calls, earlierCalls) implies (calls > 0 and draft == Cue and earlierCalls == 0)
 ```
 
-### A turn acknowledges at most once, with a cue that comes with its first tool calls
+### The first admitted tool calls can acknowledge a turn that has not already sent a receipt
 
-The acknowledgment is delivered at most once per turn, as the [reply
-stream](./replyStream.md)'s `acknowledgment` frame, and only before work
-starts. When the owner asks for silence the model leaves the cue empty, so none is
-spoken; the shell never reads the owner's message to decide. The model says itself
-which text is its cue by writing it in the `cue` field: the turn's cue is
-the first non-empty `cue` among the first response's tool calls, in call
-order (the rule asks for it on the first call). The rule asks the model to
-tag it `[promise]` there too, and the tag is the model's own word that the
-text only promises what it will do and claims no effect, as the v119
+The stream takes one acknowledgment per turn. After the direct app receipt
+below, the planner receives a note that the owner already heard it. Otherwise
+the first admitted tool batch can announce its intent just before dispatch.
+A quiet request from the owner suppresses the acknowledgment. The model
+supplies its own words in the first admitted call’s `cue`. When that field
+is empty or missing, the host supplies an intent when the response has no
+accompanying text and no sibling has an invalid cue. This fallback describes
+the admitted action using its configured intent, a registered app label,
+tool discovery or work in general. A refused sibling’s words
+never describe the admitted call. An unavailable tool returns its lookup failure
+to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
+is the model's own word that the text only promises what it will do and claims no effect, as the v119
 build's `pending` effect status did for its acknowledgment: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`
 (`[answer] Opening that page.`) is never spoken, so a claim written in the
 field without the tag is never heard before the work runs. The shell keeps
 no list of claim words: whether a cue claims an effect is the model's own
 declaration, checked only by the tag and the form below. A cue in a later step's calls is dropped. An empty
-cue, or one that is not cue-shaped (it is long, asks a question or carries
-data), is never spoken as acknowledgment. Text the model writes beside its
+field supplies no model words. A model cue that is long, asks a question
+or carries data is invalid and stays silent. Text the model writes beside its
 tool calls is never a cue, whatever its tag or form: such text, such as a
 claim that the work is done before it ran (`Sent.`, `Maps is open.`) or a
 `[promise]` written there instead of in the field, is dropped with the
 step's text and never spoken. The cue is spoken
-only once the response that carries it has arrived whole, its calls complete
-and admitted to run: a response cut off before its end, one stopped at the
+only once the response that carries it has arrived whole and the planner
+has admitted a call to run: a response cut off before its end, one stopped at the
 model's output limit, one that restores context and one with competing
 terminal decisions run no work, so none of them speaks a cue.
 
@@ -1267,6 +1347,13 @@ pure def lawAnAnswerOrUntaggedTextWithWorkIsNeverSpoken(shape: DraftShape, calls
   not(spokenCue(readDraft(shape, calls, toolsWaiting, Undeclared), calls, earlierCalls, Undeclared))
   and not(spokenCue(readDraft(shape, calls, toolsWaiting, DeclaredAnswer), calls, earlierCalls, DeclaredAnswer))
 type CueSource = CueField | BesideCalls
+type FirstCallCue = { supplied: bool, accompanyingText: bool, invalidCue: bool }
+pure def useHostIntent(cue: FirstCallCue): bool =
+  not(cue.supplied) and not(cue.accompanyingText) and not(cue.invalidCue)
+pure def lawAHostIntentRequiresAnUnaccompaniedEmptyCue(accompanyingText: bool, invalidCue: bool): bool =
+  not(useHostIntent({ supplied: true, accompanyingText: accompanyingText, invalidCue: invalidCue })) and
+  (useHostIntent({ supplied: false, accompanyingText: accompanyingText, invalidCue: invalidCue })
+    iff (not(accompanyingText) and not(invalidCue)))
 pure def spokenFrom(source: CueSource, draft: Draft, calls: int, earlierCalls: int, declared: Declared): bool =
   source == CueField and spokenCue(draft, calls, earlierCalls, declared)
 pure def lawTextBesideCallsIsNeverSpoken(shape: DraftShape, calls: int, earlierCalls: int, toolsWaiting: bool, declared: Declared): bool =
@@ -1292,6 +1379,24 @@ pure def lawNoCueOrOtherTextNeverAcknowledges(calls: int, earlierCalls: int, too
   not(acknowledges(readDraft(Blank, calls, toolsWaiting, Undeclared), calls, earlierCalls)) and not(acknowledges(readDraft(OtherText, calls, toolsWaiting, Undeclared), calls, earlierCalls))
 pure def lawATurnAcknowledgesAtMostOnce(draft: Draft, calls: int, earlierCalls: int, laterDraft: Draft, laterCalls: int): bool =
   acknowledges(draft, calls, earlierCalls) implies not(acknowledges(laterDraft, laterCalls, earlierCalls + calls))
+```
+
+### A direct request to open an app gets one receipt before planning
+
+On a new, admitted streaming turn, a complete English opening command naming
+a declared view by its ID, label or alias gets a short receipt. An undeclared
+app gets the same receipt when the owner asks to open, open up or launch it
+and puts the word `app` after its name. The receipt acknowledges the request
+before history, context and inference. Only the
+planner selects the actual action, and the renderer reports the outcome.
+The screen receives no receipt on duplicate, refused, quiet or buffered
+sends. The stream's single acknowledgment slot covers both this receipt and
+a later tool cue. The model sees a delivered receipt in its turn context.
+
+```quint
+pure def acknowledgeAppRequest(named: bool, quiet: bool): bool = named and not(quiet)
+pure def lawOnlyAnExplicitAppRequestWithoutSilenceGetsAReceipt(named: bool, quiet: bool): bool =
+  acknowledgeAppRequest(named, quiet) iff (named and not(quiet))
 ```
 
 ### A tool call the model wrote as text never reaches the owner, and its step is asked again once
@@ -1487,8 +1592,10 @@ did not receive as said. After the tool calls that came
 with a delivered cue have all run and planning goes on, the model is told once, quoting the cue, that
 it was already sent to the owner as progress: the reply does not repeat or
 paraphrase it, goes straight to the result, any blocker or the question the
-turn needs answered, and the cue is not evidence that any work succeeded. A
-turn that delivered no cue is told nothing about one.
+turn needs answered, and the cue is not evidence that any work succeeded.
+When every one of those calls was coaching the planner corrects itself, the
+note says to correct the call as the tool result says, and that nothing
+has run yet, in place of going straight to the result. A turn that delivered no cue is told nothing about one.
 
 ```quint
 pure def cueDelivered(draft: Draft, calls: int, earlierCalls: int, streamTook: bool): bool =
@@ -1605,36 +1712,102 @@ pure def lawADeviceCallIsNamedOnlyByItsFamilysApp(deviceFamily: DeviceFamilyApp,
   toolActivity(deviceCallReach(deviceFamily).size(), labelled) == UsingApp implies deviceFamily != NoFamilyApp
 ```
 
-### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other
+### The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done
 
-A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
-marker on its own line, one JSON object on the next and its close marker;
-any other bracketed text is ordinary output. Tool text the action marked
-verified for the owner is kept verbatim; prose that holds it is the whole
-reply, and prose it already holds adds nothing. A result that marks no words
-for the owner tells the model, in its tool message, that the owner sees
-none of that tool text, so the reply says what the call did or found. What
-the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
-or reasoning marker is never shown. An open confirmation proposal or an
-interaction block (`[CHOICE]`, `[FORM]`) is the action's own copy. It and
-the emergency keypad's safety copy are delivered without model prose.
+So the owner can follow a request of several parts, the turn keeps the
+list of the calls it ran, in the order they started, and hands the whole
+list to the reply stream when a call starts and again when its result is
+recorded. A call shows when it starts, under the action's name and the
+same label as its progress (above), and runs until its result is
+recorded: it was not done when any outcome of the result failed or was
+rejected, or the result did not succeed; else proposed when the result
+waits for the owner's approval; else done. A call refused before it runs
+never starts and is never shown, and a call whose result is coaching for
+the model alone is taken off the list, since the reply never tells it and
+the model's next try shows as a step of its own. Each step keeps the
+number it started under, one past the highest on the list, so a result
+changes only the step it belongs to however many calls run beside it. The
+list reports each call's name, label and status. The reply says what they
+found.
 
 ```quint
-type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse
-type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool }
+type ShownOutcome = StepRunning | StepDone | StepProposed | StepNotDone
+type ShownStep = { at: int, name: str, label: str, ended: ShownOutcome }
+pure def shownOutcome(succeeded: bool, outcomes: List[StepOutcome]): ShownOutcome =
+  if (not(succeeded) or outcomes.some(o => o == Failed or o == Rejected)) StepNotDone
+  else if (outcomes.some(o => o == Proposed)) StepProposed
+  else StepDone
+pure def nextShownAt(shownSteps: List[ShownStep]): int = shownSteps.foldl(0, (n, x) => if (x.at >= n) x.at + 1 else n)
+pure def startShown(shownSteps: List[ShownStep], name: str, label: str): List[ShownStep] =
+  shownSteps.append({ at: nextShownAt(shownSteps), name: name, label: label, ended: StepRunning })
+pure def settleOne(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): ShownStep =
+  if (shownStep.at == shownAt and shownStep.ended == StepRunning) { ...shownStep, ended: settledAs } else shownStep
+pure def settleShown(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): List[ShownStep] =
+  shownSteps.foldl(List(), (acc, x) => acc.append(settleOne(x, shownAt, settledAs)))
+pure def withdrawShown(shownSteps: List[ShownStep], shownAt: int): List[ShownStep] = shownSteps.select(x => x.at != shownAt)
+pure val shownStepsValues = Set(List(), List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }),
+  List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepDone }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }),
+  List({ at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }, { at: 2, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }))
+pure val shownStepValues = Set({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepDone })
+pure val shownAtValues = Set(-1, 0, 1, 2)
+pure val settledAsValues = Set(StepDone, StepProposed, StepNotDone)
+pure val succeededValues = Set(true, false)
+pure def lawAFailedResultIsNeverShownDone(stepOutcomes: List[StepOutcome]): bool =
+  shownOutcome(false, stepOutcomes) == StepNotDone and (stepOutcomes.some(o => o == Failed) implies shownOutcome(true, stepOutcomes) == StepNotDone)
+pure def lawASettledStepIsNeverShownRunning(succeeded: bool, stepOutcomes: List[StepOutcome]): bool = shownOutcome(succeeded, stepOutcomes) != StepRunning
+pure def lawAStartedStepRunsLastUnderANewNumber(shownSteps: List[ShownStep]): bool =
+  startShown(shownSteps, "NOTES_LIST", "Using Notes").length() == shownSteps.length() + 1
+    and startShown(shownSteps, "NOTES_LIST", "Using Notes").nth(shownSteps.length()).ended == StepRunning
+    and shownSteps.select(x => x.at == nextShownAt(shownSteps)).length() == 0
+pure def lawAResultChangesOnlyItsOwnStep(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.at != shownAt implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawASettledStepStaysSettled(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.ended != StepRunning implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawAWithdrawnStepAloneLeaves(shownSteps: List[ShownStep], shownAt: int): bool =
+  withdrawShown(shownSteps, shownAt).select(x => x.at == shownAt).length() == 0
+```
+
+### Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports
+
+A recognized card is a `[MAPSCARD]`, `[CHECKLIST]` or `[WORKFLOW]` open
+marker on its own line, one JSON object on the next and its close marker.
+A recognized card stays unfenced. Other bracketed text is ordinary output
+unless it belongs to an interaction described below. When grounded prose
+accompanies ordinary tool output, the output comes first and gets a fence
+if it spans multiple lines and has none. Tool text the action marked
+verified for the owner is kept verbatim. Prose that holds it is the whole
+reply, and prose it already holds adds nothing. A result that marks no words
+for the owner, other than coaching the planner corrects itself, tells the
+model, in its tool message, that the owner sees none of that tool text, so
+the reply says what the call did or found. What
+the phone itself shows the owner is a separate fact the result may state. Prose carrying a tool-call
+or reasoning marker is never shown. An open confirmation proposal, a phone
+read the phone has yet to answer, or a recognized interaction block such as
+`[CHOICE]` or `[FORM]` is the action's own copy, kept whole and never fenced.
+When only steps with a proposal or an interaction supplied the reply, that
+copy is the whole reply. When another step finished or failed, the model's
+grounded prose comes first and the copy follows, unless either already
+holds the other. The emergency keypad's safety copy is always delivered
+without model prose.
+
+```quint
+type Composition = NoText | ToolOnly | ProseOnly | ToolThenProse | FencedToolThenProse | ProseThenTool
+type ToolTextShape = { present: bool, card: bool, multiline: bool, fenced: bool, ownCopy: bool, alone: bool, besides: bool }
 pure def compose(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): Composition =
   if (not(tool.present)) (if (prose) ProseOnly else NoText)
-  else if (not(prose) or tool.ownCopy or tool.alone or toolHoldsProse) ToolOnly
+  else if (not(prose) or tool.alone or toolHoldsProse or (tool.ownCopy and not(tool.besides))) ToolOnly
   else if (proseHoldsTool) ProseOnly
+  else if (tool.ownCopy) ProseThenTool
   else if (tool.multiline and not(tool.card) and not(tool.fenced)) FencedToolThenProse
   else ToolThenProse
 pure val toolValues = Set(
-  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false },
-  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true },
-  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false })
+  { present: true, card: true, multiline: true, fenced: false, ownCopy: false, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: false, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: false },
+  { present: true, card: false, multiline: true, fenced: false, ownCopy: true, alone: false, besides: true },
+  { present: true, card: false, multiline: false, fenced: false, ownCopy: true, alone: true, besides: true },
+  { present: false, card: false, multiline: false, fenced: false, ownCopy: false, alone: false, besides: false })
 pure def lawACardIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
   tool.card implies compose(tool, prose, proseHoldsTool, toolHoldsProse) != FencedToolThenProse
 pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
@@ -1642,7 +1815,10 @@ pure def lawOwnCopyIsNeverFenced(tool: ToolTextShape, prose: bool, proseHoldsToo
 pure def lawGroundedProseIsKept(tool: ToolTextShape, proseHoldsTool: bool): bool =
   (tool.present and not(tool.ownCopy) and not(tool.alone)) implies compose(tool, true, proseHoldsTool, false) != ToolOnly
 pure def lawProposalAndSafetyCopyStandAlone(tool: ToolTextShape, prose: bool, proseHoldsTool: bool, toolHoldsProse: bool): bool =
-  (tool.present and (tool.ownCopy or tool.alone)) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+  (tool.present and (tool.alone or (tool.ownCopy and not(tool.besides)))) implies compose(tool, prose, proseHoldsTool, toolHoldsProse) == ToolOnly
+pure def lawOwnCopyFollowsTheReportOfTheOtherSteps(tool: ToolTextShape, proseHoldsTool: bool): bool =
+  (tool.present and tool.ownCopy and tool.besides and not(tool.alone))
+    implies compose(tool, true, proseHoldsTool, false) == (if (proseHoldsTool) ProseOnly else ProseThenTool)
 pure def lawToolTextIsNeverDropped(tool: ToolTextShape, prose: bool, toolHoldsProse: bool): bool =
   tool.present implies compose(tool, prose, false, toolHoldsProse) != ProseOnly and compose(tool, prose, false, toolHoldsProse) != NoText
 ```
@@ -1716,17 +1892,19 @@ pure def lawTheHostClockIsNeverTheOwnersLocalTime(hostZone: str, owner: bool): b
 
 ### What the person said earlier reaches the model with the minute it was said, on the turn's clock
 
-Each message of the person in the history the model reads starts with
-`[message_at=MM-DD HH:MM] `, the date and minute the message was stored,
-in the zone of the turn's clock (above), so the model can answer "what
-did I ask this morning" and order what was said against the clock line.
+Each message of the person reaches the model stamped at creation time with
+`[message_at=MM-DD HH:MM] ` (or in a multi-party group room, `[t=YYYY-MM-DD HH:MM ZZZ | speaker=Name | role=ROLE | id=entityId] `),
+the date and minute the message was stored, in the zone of the turn's clock
+(above), so the model can answer "what did I ask this morning" and order what
+was said against the clock line while keeping Turn N live and Turn N+1 replay
+byte-identical via immutable persisted wire text (scrubbed on redaction, never
+exposed in conversation history routes).
 The stamp is [core's](../../core/context.md): the year leads only when it
 is not the year of the turn's clock, and an offset follows only in the
 hour a zone's clocks repeat. The agent's own earlier messages carry no
 stamp. They are sent as the assistant's own words, and a stamp there
 would be read as something it said and written into its next reply; each
-reply follows the stamped request it answered. The latest message carries
-none either: the clock line states its time. A message stored without a
+reply follows the stamped request it answered. A message stored without a
 time is sent as it is. A stamp depends only on the message's stored time
 and the clock's zone and year, so the history stays the same bytes from
 turn to turn while those hold.
@@ -1836,6 +2014,218 @@ pure def lawAZoneOrASingleClockIsLeftToTheReply(asksTime: bool, changedEvents: i
 pure def lawAMoveChecksTheNewStart(statedStart: int, eventStart: int, eventEnd: int): bool =
   eventTimeMatches(EventMoveStart({ start: statedStart }), eventStart, eventEnd) iff statedStart == eventStart
 pure val changedEventsValues = Set(0, 1, 2)
+```
+
+### A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort
+
+The phone runs a request the owner's own message asked for right after the
+reply, and its answer follows the reply. An earlier answer of the phone
+stays in the conversation, so a model asked the same thing again may copy
+it into its reply as if it were the new one: the owner then reads it twice,
+or reads one that no longer holds. When a step of the turn handed the phone
+such a request and it has not run yet, a reply that holds the whole words of
+an earlier answer the phone gave in this conversation (a read's follow-up)
+is asked for once more with a host note that says the phone has not
+answered yet. Its answer is kept when it no longer holds those words, and
+otherwise, or when that call fails, the reply is that step's own words for
+the owner, or a sentence that the phone is checking. A reply that only
+shares some of an earlier answer's words, and a turn whose request already
+ran, are kept as they are.
+
+```quint
+pure def answerRepeatsTheOld(waitsForThePhone: bool, holdsAnEarlierAnswer: bool): bool = waitsForThePhone and holdsAnEarlierAnswer
+pure def lawARequestThatRanKeepsItsReply(holdsAnEarlierAnswer: bool): bool = not(answerRepeatsTheOld(false, holdsAnEarlierAnswer))
+pure def lawANewReplyIsKept(waitsForThePhone: bool): bool = not(answerRepeatsTheOld(waitsForThePhone, false))
+```
+
+## Story: Hear only what my phone read or did
+
+> As the owner, I want every answer about my texts, calls or sends to come
+> from a fresh read or my phone's own receipt, so that the agent never tells
+> me something about my phone that it remembered, guessed or only promised.
+
+### A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort
+
+An earlier read's answer stays in the conversation, so a model asked
+something new about the same texts (`Summarize the messages I received
+today` after `Did I miss any messages?`) may answer from that older read,
+which covered other texts or has gone stale. An action may name, for a
+turn, the reads the owner's message asks for: the device action names its
+read of the texts (`messages_read_recent`, or the read of the latest
+text's sender, `sms_latest_sender`) for a question about texts and
+its read of the call log (`calls_read_recent`) for one about calls, each
+only while the phone offers that read on this message. A message asks about
+texts or calls when, after optional `hey`, `ok`, `okay`, `so`, `and`,
+`also`, `alpha` or `now` and an optional `can`, `could`, `would` or `will`
+`you` or `please`, it starts with `summarize`, `recap`, `read`, `check`,
+`list`, `show`, `tell me`, `go through`, `catch me up`, `who`, `what`,
+`when`, `which`, `did`, `do`, `does`, `have`, `has`, `had`, `how many`,
+`any`, `were`, `are`, `is` or `was`, and it names them: `texted`,
+`messaged`, `called` or `rang`, or `text`, `texts`, `SMS`, `message`,
+`messages`, `call` or `calls` with a word that makes them the owner's (`my`,
+`me`, `I`, `received`, `unread`, `new`, `missed`, `recent`, `latest`,
+`last`, `today`, `yesterday`, `tonight`, `this morning`, `this week` or
+`from`). A message that names another channel (Slack, Telegram, email,
+mail, Gmail, inbox, Discord, WhatsApp, Signal, a DM or channel, a
+voicemail or a note), that asks whether something was sent or delivered or
+went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
+`are`, or says `whether` or `if`, before `sent`, `send`, `delivered`,
+`delivery`, `went through` or `go through`, so `Who did I send messages to
+yesterday?` still asks about texts), or that asks what the agent itself did (`did you`, `have
+you`), names no read, and one that names a next, upcoming or scheduled
+call, a meeting, Zoom or the calendar names no read of the call log. When the model gives its answer, as text or through
+`REPLY`, while no call of the turn asked for a named read and a tool can
+still be called, the answer is not delivered: the model is asked once
+more with that read's host note, which says the message asks about the
+phone's texts or calls, that no read of them ran in this turn, that an
+earlier answer may no longer hold, and to propose the read now and reply
+only that it is checking. The turn then plans on as usual; a read the
+phone refused or handed back still counts as asked for, so the model may
+answer from that refusal (`Whose texts do you mean?`). An answer that
+again comes without the read, or with no tool left to call, gives way to
+that read's sentence that the texts or calls were not read in this turn
+and that the owner can ask again.
+
+```quint
+pure def phoneReadMatches(required: str, proposed: str): bool =
+  (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
+  (required == "calls_read_recent" and proposed == required)
+pure def lawAReadOfTheLastTextSenderAnswersOnlyForTexts(required: str): bool =
+  phoneReadMatches(required, "sms_latest_sender") iff required == "messages_read_recent"
+pure def lawOnlyACallLogReadAnswersForCalls(proposed: str): bool =
+  phoneReadMatches("calls_read_recent", proposed) iff proposed == "calls_read_recent"
+type HeldAnswer = AnswerHolds | ReadOwed | WorkUndone
+type HeldMove = DeliverAnswer | AskToAct | AnswerHeldBack
+pure def heldAnswer(readOwed: bool, claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): HeldAnswer =
+  if (readOwed) ReadOwed
+  else if (claimsWork and nothingDispatched and not(asksWhatIs)) WorkUndone
+  else AnswerHolds
+pure def heldMove(held: HeldAnswer, askedBefore: bool, toolsLeft: bool): HeldMove =
+  if (held == AnswerHolds) DeliverAnswer
+  else if (not(askedBefore) and toolsLeft) AskToAct
+  else AnswerHeldBack
+pure def lawAnOwedReadComesFirst(claimsWork: bool, nothingDispatched: bool, asksWhatIs: bool): bool = heldAnswer(true, claimsWork, nothingDispatched, asksWhatIs) == ReadOwed
+```
+
+### A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort
+
+A model may answer `Tap Discard` with `The draft is discarded.`, or tell
+the owner to tap it, while the confirmation is still on the screen and
+nothing was pressed. The device action names, for a turn, the press the
+owner's message asks for as it names a read: when the message, after an
+optional `please` or `can`, `could` or `would` `you`, starts with `press`,
+`tap`, `tap on`, `click`, `click on`, `hit` or `push`, the phone offers
+`screen_press` on this message, and its words name exactly one control
+the message's screen description lists that is not a field (the same
+naming by which the device action's note already asks for that press; a
+`Send` or `Call` control served by its own operation, or a word of
+approval, names none); or when, whatever their first word, the owner's
+words choose exactly one answer of the question in front
+([screen press](../deviceActions/operations.md): `yes, discard it` under
+`Discard this draft?`). An answer that comes with no call proposing
+`screen_press` of that control is held back exactly as a missing read is
+(above): asked once more, while a tool can be called, with a host note
+that the owner asked to press it, that no press of it was proposed in this
+turn so nothing was pressed, and to propose it now, the phone deciding
+whether it waits for the owner's review; and an answer that again comes
+without it, or with no tool left, gives way to a sentence that it was not
+pressed and that the owner can ask again.
+
+```quint
+pure def namedPressMatches(named: str, proposed: str, label: str): bool =
+  proposed == "screen_press" and label == named
+pure def lawAPressOfAnotherLabelOrAnotherOperationDoesNotAnswerForThePress(named: str, proposed: str, label: str): bool =
+  (proposed != "screen_press" or label != named) implies not(namedPressMatches(named, proposed, label))
+```
+
+### A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort
+
+A model may write the outcome of an action it never called (`I've opened a
+new email addressed to Shaw — the composer is ready`), and the owner then
+looks for something that is not there. A reply claims work when one of its
+sentences without `not`, `never`, `no`, `nothing`, `n't`, `yet`, `until`,
+`once`, `after`, `when` or `if` says `I`, `I've`, `I have`, `we` or `we've`,
+with an optional `just`, `now`, `also` or `already`, followed by `opened`,
+`started`, `created`, `composed`, `drafted`, `launched`, `set up`, `pulled
+up` or `brought up`, or says a composer, draft, form, editor, email,
+message, note, reminder or event `is` (or `is now`) `open` or `ready` in
+a reply that nowhere tells the owner to `tap` or `press` something (`The
+email is ready. Tap Send to send it.` describes what the owner already has
+in front of them), or starts with `Opened`, `Started` or `Created`. When such an answer comes and
+no call of the turn was dispatched (above, "When nothing ran in a turn"),
+and the owner's message does not itself ask about what is or was (it does
+not start, after the openers above, with `did`, `have`, `has`, `had`,
+`was`, `were`, `is`, `are`, `what`, `which`, `where`, `who`, `why`, `how`,
+`do` or `does`), the answer is held back exactly as a missing read is:
+asked once more, while a tool can be called, with a host note that nothing
+ran in this turn, so nothing was opened, started or created, and that the
+model calls the tool now if the owner asked for it, or answers without
+saying it was done; and an answer that again claims undone work, or comes
+with no tool left, gives way to a sentence that it was not done in this
+turn. A read the message names is asked for before this check.
+
+```quint
+pure def lawAGroundedAnswerIsDelivered(askedBefore: bool, toolsLeft: bool): bool = heldMove(AnswerHolds, askedBefore, toolsLeft) == DeliverAnswer
+pure def lawAnUngroundedAnswerIsAskedOnceThenHeldBack(held: HeldAnswer, toolsLeft: bool): bool =
+  held != AnswerHolds implies (heldMove(held, true, toolsLeft) == AnswerHeldBack and (toolsLeft implies heldMove(held, false, true) == AskToAct))
+pure def lawWorkThatRanAnswersForItsClaim(claimsWork: bool, asksWhatIs: bool): bool = heldAnswer(false, claimsWork, false, asksWhatIs) == AnswerHolds
+pure def lawAQuestionAboutWhatIsKeepsItsAnswer(claimsWork: bool, nothingDispatched: bool): bool = heldAnswer(false, claimsWork, nothingDispatched, true) == AnswerHolds
+```
+
+### A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort
+
+The phone answers a text with a transport status: `submitted` means Android
+took the request, `sent` that the carrier took it and `delivered` that the
+recipient's carrier confirmed it. A model may still say `Sent — "hey whats
+up" is on its way to Shaw` while the text waits on its review card or was
+only submitted. The newest text request of the conversation (an
+`sms_send`, `sms_compose` or `sms_reply_selected` the phone was asked for,
+this turn's included) holds one of: awaiting the owner's approval, running
+on the phone, only a draft (`opened` or `drafted`), ended without running
+(declined, expired or not applied), or applied as `submitted` (or
+`unknown`), `sent` or `delivered`. A reply claims a send when one of its
+sentences without the negations above starts with `Sent`, `Texted` or `On
+its way`; says that it, a text, message or SMS, or a quoted text (`'s`,
+`is` or `has`, then an optional `now`) is `on its way`, `went through`,
+`went out` or `gone out`; says `I`, `I've`, `I have`, `it`, `it's`, `it
+is`, `it was`, `it has been`, or a text, message or SMS `is`, `was` or
+`has been`, followed by an optional `just`, `now` or `already` and `sent`
+or `texted`; or says `sent it`, `sent that` or `sent your text` or `sent
+your message`. It claims delivery when such a sentence starts with
+`Delivered`, says `received it`, or says of it, a text, message or SMS, or
+a quoted text that it `was`, `is`, `has been` or `got` `delivered`,
+`arrived`, `got there` or `been received`. A sent claim needs a `sent` or `delivered` receipt and a
+delivery claim a `delivered` one; when the receipt falls short, the model
+is asked once more with a host note naming the status the phone reported,
+and its answer is kept when this check holds of it. Otherwise, or when that
+call fails, the reply is the status's own sentence: the text waits for the
+owner to approve it on the phone, the phone is sending it, it is only a
+draft, it was not sent, Android took it but the phone has not reported it
+sent, or it was sent but delivery is not confirmed. A conversation that
+asked the phone for no text, and a turn in which a step other than a text
+request succeeded (its claim may be that step's own), are kept as they are.
+
+```quint
+type TextStatus = NoTextRequest | TextAwaiting | TextRunning | TextDrafted | TextEnded | TextSubmitted | TextSent | TextDelivered
+type SendClaim = ClaimsNoSend | ClaimsSent | ClaimsDelivered
+pure def textReach(status: TextStatus): int = match status {
+  | TextSubmitted => 1
+  | TextSent => 2
+  | TextDelivered => 3
+  | _ => 0
+}
+pure def claimReach(claim: SendClaim): int = match claim {
+  | ClaimsNoSend => 0
+  | ClaimsSent => 2
+  | ClaimsDelivered => 3
+}
+pure def sendClaimIsUngrounded(claim: SendClaim, status: TextStatus, otherWorkSucceeded: bool): bool =
+  status != NoTextRequest and not(otherWorkSucceeded) and claimReach(claim) > textReach(status)
+pure def lawADeliveredReceiptGroundsEveryClaim(claim: SendClaim, otherWorkSucceeded: bool): bool = not(sendClaimIsUngrounded(claim, TextDelivered, otherWorkSucceeded))
+pure def lawNoClaimIsNeverAskedAgain(status: TextStatus, otherWorkSucceeded: bool): bool = not(sendClaimIsUngrounded(ClaimsNoSend, status, otherWorkSucceeded))
+pure def lawSubmittedIsNotSentAndSentIsNotDelivered(otherWorkSucceeded: bool): bool =
+  sendClaimIsUngrounded(ClaimsSent, TextSubmitted, false) and not(sendClaimIsUngrounded(ClaimsSent, TextSent, otherWorkSucceeded)) and sendClaimIsUngrounded(ClaimsDelivered, TextSent, false)
+pure def lawWithoutATextRequestNothingIsJudged(claim: SendClaim, otherWorkSucceeded: bool): bool = not(sendClaimIsUngrounded(claim, NoTextRequest, otherWorkSucceeded))
 ```
 
 ## Story: Let my plugins learn from a finished turn

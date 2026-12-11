@@ -35,11 +35,11 @@ export function machineRows<S, Ev, Rejected, Corrupt>(table: string, generated: 
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (state) => state }
 }
 
-export function outputRows<S, Ev, O, Rejected, Corrupt>(table: string, generated: {
+export function outputRows<S, Ev, Step extends { readonly state: S }, Rejected, Corrupt>(table: string, generated: {
   readonly initial: S
   readonly decodeState: (input: unknown) => S!Corrupt
-  readonly apply: (state: S, event: Ev) => { state: S; out: O }!Rejected
-}): MachineRows<S, Ev, { state: S; out: O }, Rejected, Corrupt> {
+  readonly apply: (state: S, event: Ev) => Step!Rejected
+}): MachineRows<S, Ev, Step, Rejected, Corrupt> {
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (stepped) => stepped.state }
 }
 

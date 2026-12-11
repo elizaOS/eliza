@@ -1,3 +1,4 @@
+// spec/os/browser/surface/lifecycle.md, "Story: Keep each web surface owned by the current screen"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
 type PluginListenerHandle = { remove(): Promise<void> };
 
 export type SurfaceProcessSharing = "isolated" | "shared";

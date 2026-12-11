@@ -145,18 +145,83 @@ export function isRetryableModelError(error: unknown): boolean {
   return anthropicIsRetryable(classifyAnthropicErrorKind(error))
 }
 
+const MONTH_INDEX = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+const DATE_PATTERNS = [
+  /^(?<w>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<d>\d{2}) (?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<y>\d{4}) (?<H>\d{2}):(?<M>\d{2}):(?<S>\d{2}) GMT$/,
+  /^(?<w>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<d>\d{2})-(?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<y>\d{2}) (?<H>\d{2}):(?<M>\d{2}):(?<S>\d{2}) GMT$/,
+  /^(?<w>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<d> \d|\d{2}) (?<H>\d{2}):(?<M>\d{2}):(?<S>\d{2}) (?<y>\d{4})$/,
+] as const
+
+function parseHttpDateMs(value: string, now: number): number | undefined {
+  let g: Record<string, string> | undefined
+  for (const rx of DATE_PATTERNS) {
+    const m = rx.exec(value)?.groups
+    if (m) {
+      g = m
+      break
+    }
+  }
+  if (!g) return undefined
+  const mon = MONTH_INDEX.indexOf(g.m as (typeof MONTH_INDEX)[number])
+  const dd = Number(g.d)
+  const hh = Number(g.H)
+  const mm = Number(g.M)
+  const ss = Number(g.S)
+  const isLeap = ss === 60 && hh === 23 && mm === 59
+  if (mon < 0 || dd < 1 || hh > 23 || mm > 59 || (ss > 59 && !isLeap)) return undefined
+  const leapOffset = isLeap ? 1000 : 0
+  const toUtc = (yr: number) => Date.UTC(yr, mon, dd, hh, mm, isLeap ? 59 : ss)
+  let yr = Number(g.y)
+  if (g.y.length === 2) {
+    const horizon = new Date(now)
+    horizon.setUTCFullYear(horizon.getUTCFullYear() + 50)
+    yr += Math.floor(horizon.getUTCFullYear() / 100) * 100
+    if (toUtc(yr) + leapOffset > horizon.getTime()) yr -= 100
+  }
+  if (yr < 1900) return undefined
+  const utcBase = toUtc(yr)
+  const epochMs = utcBase + leapOffset
+  if (!Number.isSafeInteger(epochMs)) return undefined
+  const dt = new Date(utcBase)
+  const validCalendar =
+    dt.getUTCFullYear() === yr &&
+    dt.getUTCMonth() === mon &&
+    dt.getUTCDate() === dd &&
+    DAY_NAMES[dt.getUTCDay()] === g.w.slice(0, 3)
+  if (!validCalendar) return undefined
+  return isLeap && epochMs !== Date.UTC(yr, mon + 1, 1) ? undefined : epochMs
+}
+
+function parseDelayMilliseconds(value: string): number | undefined {
+  const trimmed = value.trim()
+  const [, integer, fraction] = /^\+?(\d*)(?:\.(\d*))?$/.exec(trimmed) ?? []
+  if (!integer && !fraction) return undefined
+  const whole = Number(integer || "0")
+  if (!Number.isSafeInteger(whole) || (whole === Number.MAX_SAFE_INTEGER && /[1-9]/.test(fraction ?? ""))) return undefined
+  return Number(trimmed)
+}
+
+function parseDelaySecondsMs(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const ms = Number(trimmed) * 1000
+  return Number.isSafeInteger(ms) ? ms : undefined
+}
+
 function parseRetryAfterHeaderMs(headers: Record<string, string>): number | undefined {
   const rawMs = headers["retry-after-ms"]
   if (rawMs !== undefined) {
-    const parsedMs = Number(rawMs)
-    if (Number.isFinite(parsedMs) && parsedMs >= 0) return parsedMs
+    const parsedMs = parseDelayMilliseconds(rawMs)
+    if (parsedMs !== undefined) return parsedMs
   }
   const rawAfter = headers["retry-after"]
   if (rawAfter === undefined) return undefined
-  const seconds = Number(rawAfter)
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
-  const dateMs = Date.parse(rawAfter)
-  return Number.isFinite(dateMs) ? Math.max(0, dateMs - Date.now()) : undefined
+  const secondsMs = parseDelaySecondsMs(rawAfter)
+  if (secondsMs !== undefined) return secondsMs
+  const now = Date.now()
+  const at = parseHttpDateMs(rawAfter.trim(), now)
+  return at === undefined ? undefined : Math.max(0, at - now)
 }
 
 function collectResponseHeaders(headers: Headers): Record<string, string> {
@@ -186,6 +251,9 @@ export effect function parseAnthropicHttpError(
   }) catch () => ""
   const responseHeaders = collectResponseHeaders(response.headers)
   const retryAfterMs = parseRetryAfterHeaderMs(responseHeaders)
+  delete responseHeaders["retry-after"]
+  delete responseHeaders["retry-after-ms"]
+  if (retryAfterMs !== undefined) responseHeaders["retry-after-ms"] = String(retryAfterMs)
   const parsedData: unknown = responseBody
     ? (Effect.try({
         try: (): unknown => JSON.parse(responseBody),

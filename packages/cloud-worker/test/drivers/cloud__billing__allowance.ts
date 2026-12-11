@@ -8,7 +8,7 @@ import { Deployment, deploymentLayer, parseProfile } from "@elizaos/cloud";
 import { periodRows, stepPeriod } from "../../src/shared/metering.vibe";
 import { loadRow } from "../../src/store/rows.vibe";
 import type { Store, Tx } from "../../src/store/connection.vibe";
-import { ledger, within, type Settled } from "../support/ledger.ts";
+import { ledger, mustSettled as must, within, type Settled } from "../support/ledger.ts";
 import { secrets, testProfile } from "../support/profile.ts";
 
 const cloud = ledger();
@@ -28,11 +28,6 @@ const deployed = <A, E>(body: (tx: Tx) => Effect.Effect<A, E, Deployment>) => Ef
   const settings = yield* Deployment;
   return yield* within((tx) => Effect.provideService(body(tx), Deployment, settings));
 });
-
-const must = <A>(what: string, done: Settled<A>): A => {
-  if (done.kind === "failed") throw new Error(`${what} failed with ${done.tag}`, { cause: done.error });
-  return done.value;
-};
 
 const moved = (what: string, done: Settled<PeriodStep | ReadonlyArray<PeriodStep>>): "accepted" | "refused" => {
   const value = must(what, done);

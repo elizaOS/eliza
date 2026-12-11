@@ -1,0 +1,331 @@
+// spec/console/index.md, "Story: See each saved change reach my running agent"; spec/console/index.md, "Restarting leads to Serving or Down"; spec/console/index.md, "Opening or reconnecting a tab shows the server's current link and recent reports"; spec/console/index.md, "The console excludes its listed file-writing agent tools from a launch"
+// spec/console/index.md, "Story: Reach my running agent only from my own console"; spec/console/index.md, "The proxy adds the bearer only for a same-origin caller holding the console session"; spec/console/index.md, "The launch token leaves the console server only in the launch frame and the proxied bearer"
+// spec/agent/plugins/profile.md, "A change the host reaches restarts the agent; any other swaps exactly the plugins that reach it"
+module node {
+  import { fork, type ChildProcess } from "node:child_process"
+  import { randomBytes, timingSafeEqual } from "node:crypto"
+  import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+  import type { IncomingMessage, ServerResponse } from "node:http"
+  import { tmpdir } from "node:os"
+  import { dirname, join } from "node:path"
+  import { fileURLToPath } from "node:url"
+  import { Duration, Effect, Exit, Fiber, ManagedRuntime, Schema } from "effect"
+  import { DevEnvironment, createServer, type EnvironmentModuleNode, type HotPayload, type Plugin, type ViteDevServer } from "vite"
+  import { changeEffect } from "../../gen/agent__plugins__profile.ts"
+  import { bearerAdded, devLoadAdmitted, parseEvent, respawnDelay, serverSnapshot, type Console, type Event as ConsoleEvent, type FetchSite, type RestartCause } from "../../gen/console.ts"
+  import { Machine, machine } from "../../gen/console.effect.vibe"
+  import { Schemas as LaunchSchemas, type SecretLaunchToken } from "../../gen/agent__host__launch.effect.vibe"
+  import { fromAgent, launchPlugins, type PluginModule, type ToAgent } from "./launch.vibe"
+  import { proxied } from "./proxy.egress.vibe"
+
+  export interface ConsoleOptions {
+    readonly root: URL
+    readonly launch: URL
+    readonly port?: number
+  }
+
+  export interface ConsoleServer {
+    readonly server: ViteDevServer
+    readonly directory: string
+  }
+
+  const sessionCookie = "eliza-console"
+  const hostPackage = "@elizaos/agent-host"
+  const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"])
+  const loopbackPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
+
+  const packageNames = new Map<string, string | undefined>()
+
+  function packageOf(file: string): string | undefined {
+    let directory = dirname(file)
+    const visited: string[] = []
+    while (!packageNames.has(directory)) {
+      visited.push(directory)
+      const manifest = join(directory, "package.json")
+      if (existsSync(manifest)) {
+        const name: unknown = JSON.parse(readFileSync(manifest, "utf8")).name
+        packageNames.set(directory, typeof name === "string" ? name : undefined)
+        break
+      }
+      const parent = dirname(directory)
+      if (parent === directory) {
+        packageNames.set(directory, undefined)
+        break
+      }
+      directory = parent
+    }
+    const name = packageNames.get(directory)
+    for (const seen of visited) packageNames.set(seen, name)
+    return name
+  }
+
+  function reached(modules: readonly EnvironmentModuleNode[]): Set<EnvironmentModuleNode> {
+    const seen = new Set<EnvironmentModuleNode>()
+    const pending = [...modules]
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      if (seen.has(next)) continue
+      seen.add(next)
+      pending.push(...next.importers)
+    }
+    return seen
+  }
+
+  function fetchSite(header: string | string[] | undefined): FetchSite {
+    switch (header) {
+      case "same-origin": return "SameOrigin"
+      case "same-site": return "SameSite"
+      case "cross-site": return "CrossSite"
+      default: return "NoFetchMetadata"
+    }
+  }
+
+  function hostName(host: string | undefined): string {
+    if (host === undefined) return ""
+    return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
+  }
+
+  function cookieOf(request: IncomingMessage): string {
+    for (const part of (request.headers.cookie ?? "").split(";")) {
+      const [name, ...value] = part.trim().split("=")
+      if (name === sessionCookie) return value.join("=")
+    }
+    return ""
+  }
+
+  function sameSecret(a: string, b: string): boolean {
+    const left = Buffer.from(a)
+    const right = Buffer.from(b)
+    return left.length === right.length && timingSafeEqual(left, right)
+  }
+
+  const launchToken = Schema.decodeUnknownSync(LaunchSchemas.SecretLaunchToken)
+
+  function bodyOf(request: IncomingMessage): Promise<string> {
+    return new Promise((done, fail) => {
+      const chunks: Buffer[] = []
+      request.on("data", (chunk: Buffer) => chunks.push(chunk))
+      request.once("end", () => done(Buffer.concat(chunks).toString("utf8")))
+      request.once("error", fail)
+    })
+  }
+
+  function agentDev(options: { readonly launch: string; readonly runner: string }): { readonly plugin: Plugin; readonly directory: string } {
+    const plugins = launchPlugins(options.launch)
+    if (!devLoadAdmitted(plugins)) throw new Error("The console's launch loads a plugin that writes files")
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "eliza-console-")))
+    const stateDirectory = join(directory, "state")
+    const socket = join(directory, "agent.sock")
+    const session = randomBytes(32).toString("base64url")
+    const consoleState = ManagedRuntime.make(machine())
+    const pending = new Map<string, { files: Set<string>; fiber: Fiber.Fiber<void> }>()
+    let server: ViteDevServer | undefined
+    let child: ChildProcess | undefined
+    let respawn: Fiber.Fiber<void> | undefined
+    let modules: readonly PluginModule[] = []
+    let token: SecretLaunchToken | undefined
+    let epoch = 0
+    let restarting = false
+    let closing = false
+
+    const toChild = (message: ToAgent) => {
+      if (child?.connected === true) child.send(message)
+    }
+
+    function apply(event: ConsoleEvent): Console {
+      const sent = consoleState.runSync(Effect.exit(Machine.use((current) => current.send(event))))
+      if (Exit.isFailure(sent)) return consoleState.runSync(Machine.use((current) => current.get()))
+      server?.environments.client.hot.send({ type: "custom", event: "eliza:agent", data: event })
+      return sent.value
+    }
+
+    function spawnAgent() {
+      if (closing || child !== undefined) return
+      if (respawn !== undefined) Effect.runFork(Fiber.interrupt(respawn))
+      respawn = undefined
+      epoch += 1
+      const minted = randomBytes(32).toString("base64url")
+      token = launchToken(minted)
+      const spawned = fork(options.runner, ["serve", "--launch", options.launch, "--state", stateDirectory, "--socket", socket], {
+        cwd: dirname(options.launch),
+        execArgv: ["--conditions", "eliza-source", "--import", "vibelang/register"],
+        stdio: ["pipe", "inherit", "inherit", "ipc"],
+      })
+      child = spawned
+      spawned.stdin?.end(`${JSON.stringify({ version: 1, token: minted, epoch })}\n`)
+      spawned.send({ kind: "start", plugins: modules } satisfies ToAgent)
+      spawned.on("message", (raw: unknown) => {
+        const message = fromAgent(raw)
+        if (spawned !== child || message === undefined) return
+        switch (message.kind) {
+          case "invoke":
+            return void server?.environments.agent.hot.handleInvoke(message.payload as HotPayload).then((answer) => toChild({ kind: "invoked", id: message.id, answer }))
+          case "console": {
+            const event = parseEvent(message.event)
+            if (event?.type === "agentUp" || event?.type === "swapDone" || event?.type === "notLoaded") apply(event)
+            return
+          }
+          case "restart":
+            return restart(message.cause)
+          default: {
+            const unhandled: never = message
+            return unhandled
+          }
+        }
+      })
+      spawned.once("exit", (code) => {
+        if (spawned !== child) return
+        child = undefined
+        if (closing) return
+        if (restarting) {
+          restarting = false
+          return spawnAgent()
+        }
+        const after = apply({ type: "agentExited", code: code ?? 1 })
+        if (after.link.tag === "Down") return
+        respawn = Effect.runFork(Effect.delay(Effect.sync(() => {
+          respawn = undefined
+          spawnAgent()
+        }), Duration.millis(respawnDelay(after.failures))))
+      })
+    }
+
+    function restart(cause: RestartCause) {
+      apply({ type: "restartAgent", cause })
+      if (child === undefined) return spawnAgent()
+      restarting = true
+      child.kill("SIGTERM")
+    }
+
+    function settled(key: string, files: readonly string[], run: (files: readonly string[]) => void) {
+      const waiting = pending.get(key)
+      const collected = new Set([...(waiting?.files ?? []), ...files])
+      if (waiting !== undefined) Effect.runFork(Fiber.interrupt(waiting.fiber))
+      const fiber = Effect.runFork(Effect.delay(Effect.sync(() => {
+        pending.delete(key)
+        run([...collected])
+      }), Duration.millis(100)))
+      pending.set(key, { files: collected, fiber })
+    }
+
+    function socketOwned(): boolean {
+      const entry = lstatSync(socket, { throwIfNoEntry: false })
+      return entry !== undefined && entry.isSocket() && entry.uid === process.getuid?.()
+    }
+
+    async function proxy(request: IncomingMessage, response: ServerResponse) {
+      const origin = server?.resolvedUrls?.local[0]?.replace(/\/$/, "")
+      const allowed = bearerAdded({
+        site: fetchSite(request.headers["sec-fetch-site"]),
+        write: !["GET", "HEAD"].includes(request.method ?? "GET"),
+        originMatches: origin !== undefined && request.headers.origin === origin,
+        loopbackHost: loopbackNames.has(hostName(request.headers.host)),
+        loopbackPeer: loopbackPeers.has(request.socket.remoteAddress ?? ""),
+        session: sameSecret(cookieOf(request), session),
+      })
+      if (!allowed) {
+        response.statusCode = 403
+        return response.end()
+      }
+      if (child === undefined || token === undefined || !socketOwned()) {
+        response.statusCode = 503
+        return response.end()
+      }
+      const body = await bodyOf(request)
+      const answer = await proxied(socket, token, { path: (request.url ?? "/").slice("/agent".length), method: request.method ?? "GET", body }).catch(() => ({ status: 502, headers: {}, body: "" }))
+      response.writeHead(answer.status, answer.headers)
+      response.end(answer.body)
+    }
+
+    const plugin: Plugin = {
+      name: "eliza-agent-dev",
+      config: () => ({
+        server: { host: "localhost", fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "launch.json", "**/launch.json"] } },
+        environments: {
+          agent: {
+            consumer: "server",
+            resolve: { conditions: ["eliza-source", "node", "module", "import", "default"], externalConditions: ["eliza-source", "node"], noExternal: /^@elizaos\// },
+            dev: {
+              createEnvironment: (name, config) => new DevEnvironment(name, config, { hot: false, transport: { skipFsCheck: true } }),
+            },
+          },
+        },
+      }),
+      configureServer(devServer) {
+        server = devServer
+        devServer.environments.client.hot.on("eliza:console", (_data: unknown, client: { send(payload: HotPayload): void }) => {
+          const state = consoleState.runSync(Machine.use((current) => current.get()))
+          client.send({ type: "custom", event: "eliza:agent", data: { type: "synchronize", snapshot: serverSnapshot(state) } satisfies ConsoleEvent })
+        })
+        devServer.middlewares.use((request, response, next) => {
+          const path = (request.url ?? "/").split("?")[0]
+          if (path === "/" || path === "/index.html") {
+            response.setHeader("Set-Cookie", `${sessionCookie}=${session}; HttpOnly; SameSite=Strict; Path=/agent`)
+          }
+          if (!path.startsWith("/agent/")) return next()
+          response.removeHeader("Access-Control-Allow-Origin")
+          void proxy(request, response).catch(() => {
+            response.statusCode = 502
+            response.end()
+          })
+        })
+        void Promise.all(plugins.map(async (name) => {
+          const resolved = await devServer.environments.agent.pluginContainer.resolveId(name, options.launch)
+          if (resolved === null) throw new Error(`${name} does not resolve from ${options.launch}`)
+          return { name, id: resolved.id }
+        })).then((resolved) => {
+          modules = resolved
+          spawnAgent()
+        })
+      },
+      async closeServer() {
+        closing = true
+        const running = child
+        if (running !== undefined && running.exitCode === null && running.signalCode === null) {
+          const exited = new Promise((done) => running.once("exit", done))
+          running.kill("SIGTERM")
+          const forceExit = Effect.runFork(Effect.delay(Effect.sync(() => running.kill("SIGKILL")), Duration.millis(5000)))
+          await exited
+          Effect.runFork(Fiber.interrupt(forceExit))
+        }
+        await consoleState.dispose()
+        rmSync(directory, { recursive: true, force: true })
+      },
+      hotUpdate(update) {
+        if (this.environment.name !== "agent") return
+        const files = [...reached(update.modules)].flatMap((module) => module.file === null ? [] : [module.file])
+        const owners = new Set(files.flatMap((file) => packageOf(file) ?? []))
+        const effect = changeEffect(owners.has(hostPackage), [...owners], plugins)
+        switch (effect.tag) {
+          case "Unused":
+            break
+          case "RestartAgent":
+            settled(hostPackage, files, () => restart("HostChanged"))
+            break
+          case "SwapPlugins":
+            if (child === undefined) {
+              settled(hostPackage, files, () => restart("HostChanged"))
+              break
+            }
+            for (const name of effect.names) settled(name, files, (invalidate) => toChild({ kind: "swap", invalidate, plugins: modules.filter((module) => module.name === name) }))
+            break
+          default: {
+            const unhandled: never = effect
+            return unhandled
+          }
+        }
+        return []
+      },
+    }
+    return { plugin, directory }
+  }
+
+  export async function serveConsole(options: ConsoleOptions): Promise<ConsoleServer> {
+    const root = fileURLToPath(options.root)
+    const dev = agentDev({ launch: fileURLToPath(options.launch), runner: fileURLToPath(new URL("src/dev/runner.vibe", options.root)) })
+    const server = await createServer({ root, configFile: join(root, "vite.config.ts"), plugins: [dev.plugin], ...(options.port === undefined ? {} : { server: { port: options.port, strictPort: true } }) })
+    await server.listen()
+    return { server, directory: dev.directory }
+  }
+}
+
+export { serveConsole, type ConsoleOptions, type ConsoleServer } from node

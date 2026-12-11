@@ -17,10 +17,9 @@ function describeRelativeTime(
   const future = diff < 0
   const absDiff = Math.abs(diff)
 
-  const round = future ? Math.ceil : Math.floor
-  const minutes = round(absDiff / 60000)
-  const hours = round(absDiff / 3600000)
-  const days = round(absDiff / 86400000)
+  const minutes = Math.floor(absDiff / 60000)
+  const hours = Math.floor(absDiff / 3600000)
+  const days = Math.floor(absDiff / 86400000)
 
   const tense = (magnitude: string): string => future ? `in ${magnitude}` : `${magnitude} ago`
 

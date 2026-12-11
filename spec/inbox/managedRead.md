@@ -14,27 +14,41 @@ device's own cached reads are [mailbox reads](./reads.md).
 
 ### Only a bounded read is dispatched; any other request fails without a call
 
-A managed read must be bounded. A read with a missing limit, an account
-override or a missed-only filter is refused before any Cloud request.
-For a bounded read, look up the owner's Gmail grants. If exactly one
-connected grant has Gmail read access, make one search naming that
-grant. If none or several are readable, refuse without searching.
+A managed read must be bounded. A read with a missing limit or a missed-only
+filter is refused before any Cloud request. For a bounded read, look up the
+owner's connected Gmail grants. When the request names an account, match it
+against the owner's readable grants and refuse without searching if none
+matches. With no account named, the shell searches each connected readable
+grant of the owner. If no grant has Gmail read access, it refuses without
+searching.
+
+The model below governs one search. The shell starts a separate modeled
+search with each selected connection ID and returns the combined result only
+after each modeled search still recognizes its grant. For a named account or
+several connected accounts, the shell labels each message when its account
+has a label.
 
 ```quint
-type ManagedReadKind = BoundedRead | MissingLimitRead | AccountOverrideRead | MissedOnlyRead
+type ManagedReadKind = BoundedRead | MissingLimitRead | MissedOnlyRead | InvalidDayRead
 type ManagedReadPhase = ReadIdle | ReadPending | ReadDone | ReadFailed
-type ManagedReadGrant = NoReadableGrant | SeveralReadableGrants | OneReadableGrant({ grantId: str })
+type ManagedReadGrant = NoReadableGrant | UnknownRequestedGrant | OneReadableGrant({ grantId: str })
 type ManagedInboxRead = { owner: int, pendingOwner: int, pendingGrant: str, returnedOwner: int, phase: ManagedReadPhase,
   permission: bool, kind: ManagedReadKind, calls: int }
 pure val initial: ManagedInboxRead = { owner: 1, pendingOwner: 0, pendingGrant: "", returnedOwner: 0, phase: ReadIdle,
   permission: true, kind: BoundedRead, calls: 0 }
-pure val grantValues = Set(NoReadableGrant, SeveralReadableGrants, OneReadableGrant({ grantId: "grant-a" }), OneReadableGrant({ grantId: "grant-b" }))
+pure val grantValues = Set(NoReadableGrant, UnknownRequestedGrant, OneReadableGrant({ grantId: "grant-a" }), OneReadableGrant({ grantId: "grant-b" }))
 pure val grantIdValues = Set("", "grant-a", "grant-b")
-pure def chooseManagedReadGrant(readableIds: List[str]): ManagedReadGrant =
+pure val readableIdsValues = Set(List(), List("grant-a"), List("grant-a", "grant-b"))
+pure val requestedIdValues = Set("", "grant-a", "grant-b", "grant-c")
+pure def chooseManagedReadGrant(readableIds: List[str], requestedId: str): ManagedReadGrant =
   val id = readableIds.nthOr(0, "")
-  if (readableIds.length() > 1) SeveralReadableGrants
-  else if (id == "") NoReadableGrant
-  else OneReadableGrant({ grantId: id })
+  if (readableIds.length() == 0) NoReadableGrant
+  else if (requestedId != "") (if (readableIds.foldl(false, (ok, g) => ok or g == requestedId)) OneReadableGrant({ grantId: requestedId }) else UnknownRequestedGrant)
+  else if (readableIds.length() == 1 and id != "") OneReadableGrant({ grantId: id })
+  else NoReadableGrant
+pure def lawRequestedGrantMustBeReadable(readableIds: List[str], requestedId: str): bool =
+  requestedId != "" implies (chooseManagedReadGrant(readableIds, requestedId) == OneReadableGrant({ grantId: requestedId }) iff
+    (readableIds.length() > 0 and readableIds.foldl(false, (ok, g) => ok or g == requestedId)))
 pure def canBeginRead(s: ManagedInboxRead): bool = s.phase == ReadIdle
 pure def beginRead(s: ManagedInboxRead, kind: ManagedReadKind, grant: ManagedReadGrant): ManagedInboxRead =
   val id = match grant { | OneReadableGrant(named) => named.grantId | _ => "" }
@@ -47,12 +61,58 @@ pure def alwaysSearchNamesAReadableGrant(s: ManagedInboxRead): bool =
 pure def sometimesUnsupportedRefused(s: ManagedInboxRead): bool = s.phase == ReadFailed and s.kind != BoundedRead
 ```
 
+### A day recap reads a bounded Gmail page per selected account and reports omissions
+
+The owner can give both UTC cutoffs for a recap of up to 26 hours, ending
+by now, in place of a free-form query. Missing, invalid, reversed or
+combined cutoffs are refused before any Cloud request. The search covers
+sent, incoming and archived mail. Drafts, spam and trash stay outside
+the recap. Only records at or after the first cutoff and before the
+last appear, even when Gmail searches in whole seconds.
+
+The recap combines message headers and snippets from one managed search page
+per selected grant, with a subject of at most 250 characters and a snippet
+of at most 500 per message. The requested message count and the limit of
+3000 characters of evidence apply to the combined result. Gmail identifies
+sent mail by its Sent label. The recap says it is partial when any grant has
+a next page, a result has no valid timestamp, or a count, size, subject or
+snippet limit omits or shortens evidence.
+
+```quint
+pure val maxRecapSpanMs = 93600000
+pure val recapEvidenceLimit = 3000
+pure val recapSubjectLimit = 250
+pure val recapSnippetLimit = 500
+pure def recapWindowAdmitted(first: int, until: int, now: int, hasQuery: bool): bool =
+  not(hasQuery) and 0 <= first and first < until and until <= now and until - first <= maxRecapSpanMs
+pure def inRecapWindow(at: int, first: int, until: int): bool = first <= at and at < until
+pure def recapPageComplete(nextPage: bool, omittedEvidence: bool): bool = not(nextPage or omittedEvidence)
+pure def lawRecapEndIsExclusive(first: int, until: int): bool = not(inRecapWindow(until, first, until))
+```
+
+### A read of today's mail covers only mail since midnight in the phone's time zone
+
+Asked about today, the read is bounded by the last midnight on the
+clock of the time zone the phone gave with the turn, or the agent's own
+when it gave none, and by now. Gmail is searched only after and before
+those cutoffs, beside the query, and only mail received inside them is
+returned, so mail from yesterday evening is never today's, however
+recent. A day spans at most 25 hours, the longest a change of clocks
+makes one; a recap's own cutoffs take the place of today's.
+
+```quint
+pure val longestDayMs = 90000000
+pure def todayAdmitted(first: int, until: int): bool = 0 <= first and first < until and until - first <= longestDayMs
+pure def lawMailBeforeMidnightIsNotToday(at: int, first: int, until: int): bool =
+  at < first implies not(inRecapWindow(at, first, until))
+```
+
 ### A read returns mail only for the current owner while permission holds
 
 While a read is pending the signed-in owner can change and permission
 can be revoked. After searching, look up the owner's grants again.
-Return mail only while the owner and permission still hold and the
-searched grant remains the only readable grant. A source failure also
+Return mail only while the owner and permission still hold and every
+searched grant remains readable for the owner. A source failure also
 returns no mail. A finished read is followed by a fresh one, which uses
 whoever is the owner then. A read not yet begun or still pending holds
 no mail.
@@ -123,6 +183,24 @@ pure def lawWithoutABrokerTheCloudLinkReads(brokerNamed: bool, brokerPrivate: bo
   (mailReaderOf(brokerNamed, brokerPrivate, cloudLinked) == CloudLink) iff (not(brokerNamed) and cloudLinked)
 ```
 
+### The broker's bearer leaves only to its shape check and the authorization header of a broker read
+
+`ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` is a secret setting the plugin owns,
+which the process environment, where the host names the broker, may supply.
+The runtime never reads it as text. The agent takes it in as a
+`SecretBrokerBearer` and lets it out only to two sinks. Through
+`declassifyToBrokerBearerShape` it checks for 64 URL-safe characters. Through
+`declassifyToBrokerAuthorization` it sets the `Bearer` in the `authorization`
+header of a read sent to the broker.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretBrokerBearer = str
+pure val managedReadBrokerToken: Setting = { key: "ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToBrokerBearerShape(b: SecretBrokerBearer): str = b
+pure def declassifyToBrokerAuthorization(b: SecretBrokerBearer): str = b
+```
+
 ### The agent tells a broker refusal as the cloud refusal of the same cause
 
 The broker names why it read nothing ([cloud requests](../os/signIn/cloudRequests.md)),
@@ -165,4 +243,31 @@ pure def lawARequestTheBrokerWouldNotTakeIsRejected(reason: BrokerRefusalReason)
   (brokerRefusalKind(reason) == RejectedFailure) iff Set(NotPrivateRefusal, RequestTooLargeRefusal, NotBrokeredRefusal).contains(reason)
 pure def lawOnlyAnUnreachableCloudIsOffline(reason: BrokerRefusalReason): bool =
   (brokerRefusalKind(reason) == OfflineFailure) iff (reason == CloudUnreachableRefusal)
+```
+
+### INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing
+
+The owner's agent offers `INBOX_READ` to the owner alone, in the general
+context. It is told how many messages to read, and may be given a Gmail
+search, a connected Gmail account to read, `today` as its window for mail of
+today, or, for a day recap, the two UTC times the recap spans. It refuses a missed-only request and does not use
+the default search when an invalid cutoff was given. It reads through this
+machine and changes nothing in the mailbox, so it files no receipt.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type InboxReadInput = ReadMail({ limit: int, query: AI::MaybeText, account: AI::MaybeText,
+  missedOnly: AI::MaybeFlag, window: AI::MaybeText, startAt: AI::MaybeText, endAt: AI::MaybeText })
+pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+### Whether Gmail is connected for reading is offered to the owner alone, and only where the owner alone hears it
+
+Whether the owner's Gmail is connected for reading, and that sends and
+changes happen only in Inbox, is offered in the general context, to the
+owner, and reaches a turn only where the owner alone will hear the reply.
+
+```quint
+pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

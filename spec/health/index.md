@@ -48,3 +48,34 @@ pure def lawInactivityDoesNotCount(signal: ScreenSignal): bool =
 pure val itemsValues = Set(List(), List({ subjectId: "owner", sourceId: "watch", kind: SleepInterval, span: { fromMs: 20, untilMs: 90 } }, { subjectId: "other", sourceId: "watch", kind: SleepInterval, span: { fromMs: 25, untilMs: 95 } }))
 pure val windowValues = Set({ fromMs: 10, untilMs: 100 }, { fromMs: 100, untilMs: 10 })
 ```
+
+### HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner
+
+`HEALTH_SUMMARY` is offered in the health, screen-time, and general contexts to the owner alone. It summarizes recorded sleep, screen, or activity observations over a UTC millisecond range or a local calendar day in a chosen IANA timezone, or returns a screen-time signal breakdown for a window, changing nothing.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type MaybeObservationKind = NoObservationKind | SomeObservationKind({ given: ObservationKind })
+type HealthSummaryActionInput =
+  | SummarizeRange({ fromMs: int, untilMs: int, kind: MaybeObservationKind })
+  | SummarizeDay({ day: str, timeZone: O::MaybeText, kind: MaybeObservationKind })
+  | ScreenBreakdown({ fromMs: int, untilMs: int })
+pure val healthSummaryAction: Action = {
+  name: "HEALTH_SUMMARY",
+  contexts: Set(C::Health, C::ScreenTime, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: []
+}
+```
+
+### The owner's recent health summary is offered in the health and screen-time contexts
+
+The `health-summary` provider composes the owner's recent recorded sleep, activity, and screen-use observations and their contributing connectors for owner-exclusive turns.
+
+```quint
+pure val healthSummaryProvider: Provider = { name: "health-summary", contexts: Set(C::Health, C::ScreenTime, C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```

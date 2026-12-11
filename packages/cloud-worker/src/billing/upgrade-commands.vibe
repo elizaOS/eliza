@@ -6,7 +6,6 @@ import {
 import { holdsCommand } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { refused } from "../http/refusal.vibe"
 import { json, jsonBody, type Route, type Sweep } from "../http/routes.vibe"
-import { Deployment } from "@elizaos/cloud"
 import {
   bindPlanChange, dispatchPlanUpgrade, failureReply, findUpgradeOrigin, previewPlanChange,
   upgradeInvoice, upgradedSubscription, type StripeUpgradeOrigin, type StripeUpgradeTerms, type StripeUpgradeApplication, type StripeInvoice
@@ -14,49 +13,34 @@ import {
 import { dispatchOnce, renderProviderKey, replyOf, requestDigest, type ProviderReply } from "../shared/dispatch-once.vibe"
 import { receiptOwner, recordedOwner } from "../shared/receipt-owner.auth.vibe"
 import { Store, type Tx } from "../store/connection.vibe"
-import { commandIdOf, idempotencyKeyPattern, readRetainedCommand, refuseRetainedCommandConflict } from "./commands.vibe"
-import { commandAt, stepPlanCommand, insertPlanCommand, lockOrganization, planCommandView, readPlanCommand, savePlanCommand, upgradeTerms, type PlanCommandRecord } from "./plan-command-state.vibe"
-import { consumeReviewedPlanQuote, freshOwner, PlanConfirmation, PlanReviewBody, readReviewedPlanQuote, readSubscriptionForConfirmation, reviewPlanChange, type ReviewedPlanQuote } from "./plan-quotes.vibe"
+import { commandIdOf, existingPlanCommandForKind, idempotencyKeyPattern, planCommandStatusRoute } from "./commands.vibe"
+import { commandAt, stepPlanCommand, insertPlanCommand, lockOrganization, planCommandView, savePlanCommand, upgradeTerms, type PlanCommandRecord } from "./plan-command-state.vibe"
+import {
+  assertPlanBindingPrices, consumeReviewedPlanQuote, freshOwner, PlanConfirmation, PlanReviewBody, planCommandIdPattern, planProviderRead,
+  readPlanCommandForKind, readQuoteForConfirmation, readSubscriptionForConfirmation, recheckPlanQuoteOrUnavailable, reconfirmFreshOwner,
+  requirePlanConfirmation, reviewPlanChange, sweepPendingPlanCommands, type ReviewedPlanQuote,
+} from "./plan-quotes.vibe"
 import { wirePlanKey } from "./plans.vibe"
 import { readSubscription, reconcileSubscription } from "./subscriptions.vibe"
 
-const providerRead = { timeout: 8_000 }
-const commandIdPattern = /^cmd_[0-9a-f]{32}$/
-
 effect function commandFor(tx: Tx, organizationId: string, commandId: string, lock: boolean) {
-  const row = try readPlanCommand(tx, commandId, lock)
-  if (row === undefined || row.organizationId !== organizationId || row.command.kind !== "UpgradeCommand") throw refused("NotFound")
-  return row
+  return try readPlanCommandForKind(tx, organizationId, commandId, "UpgradeCommand", lock)
 }
 
 effect function recheckPrices(quote: ReviewedPlanQuote) {
+  try assertPlanBindingPrices(quote)
   const terms = quote.command.quote
-  const source = wirePlanKey(terms.sourcePlanKey)
-  const target = wirePlanKey(terms.targetPlanKey)
-  const billing = (try Deployment).settings.billing
-  if (billing === undefined || source === "free" || target === "free") throw refused("CapabilityUnavailable")
-  if (billing.plans[source]?.priceId !== quote.binding.sourcePriceId || billing.plans[target]?.priceId !== quote.binding.targetPriceId)
-    throw refused("BillingStateConflict")
   const current = try bindPlanChange({ ...quote.binding, subscriptionId: quote.command.subscriptionId,
-    periodStart: terms.periodStart, periodEnd: terms.periodEnd }, providerRead)
+    periodStart: terms.periodStart, periodEnd: terms.periodEnd }, planProviderRead)
   if (current.subscriptionItemId !== quote.binding.subscriptionItemId) throw refused("BillingStateConflict")
-  try previewPlanChange(quote.command.subscriptionId, quote.binding, { kind: "recurring", expectedCents: terms.recurringCents }, providerRead)
+  try previewPlanChange(quote.command.subscriptionId, quote.binding, { kind: "recurring", expectedCents: terms.recurringCents }, planProviderRead)
   const due = try previewPlanChange(quote.command.subscriptionId, quote.binding,
-    { kind: "proration", date: terms.effectiveAt, periodEnd: terms.periodEnd }, providerRead)
+    { kind: "proration", date: terms.effectiveAt, periodEnd: terms.periodEnd }, planProviderRead)
   if (due !== terms.dueNowCents) throw refused("BillingStateConflict")
 }
 
 effect function existingUpgrade(tx: Tx, commandId: string, digest: string, organizationId: string, userId: string, lock: boolean) {
-  try refuseRetainedCommandConflict(tx, organizationId, commandId)
-  const row = try readPlanCommand(tx, commandId, lock)
-  if (row !== undefined) {
-    if (row.organizationId !== organizationId || row.command.kind !== "UpgradeCommand" || row.command.receipt.session.owner.actorId !== userId || row.command.receipt.digest !== digest)
-      throw refused("IdempotencyConflict")
-    return row
-  }
-  if ((try tx.query("SELECT key FROM subscription_commands WHERE key=$1", [commandId]))[0] !== undefined)
-    throw refused("IdempotencyConflict")
-  return undefined
+  return try existingPlanCommandForKind(tx, commandId, digest, organizationId, userId, "UpgradeCommand", (row) => row.command.receipt.digest, lock)
 }
 
 effect function recordProvider(store: Store.Shape, row: PlanCommandRecord, answer: ProviderReply<StripeUpgradeOrigin>, at: number) {
@@ -136,12 +120,12 @@ effect function refreshUpgrade(row: PlanCommandRecord) {
     return { row: try settleUpgrade(row, { kind: "refused" }, now) }
   const terms = upgradeTerms(row)
   const origin = row.origin ?? (commandStatus(command) === "ShowUnknown"
-    ? (findUpgradeOrigin(terms, renderProviderKey(command.receipt.providerKey), providerRead) catch () => undefined)
+    ? (findUpgradeOrigin(terms, renderProviderKey(command.receipt.providerKey), planProviderRead) catch () => undefined)
     : undefined)
   if (origin === undefined) return { row }
-  const invoice = upgradeInvoice(terms, origin, providerRead) catch () => undefined
+  const invoice = upgradeInvoice(terms, origin, planProviderRead) catch () => undefined
   if (invoice === undefined) return { row }
-  const application = invoice.status === "paid" ? (upgradedSubscription(terms, providerRead) catch () => undefined) : undefined
+  const application = invoice.status === "paid" ? (upgradedSubscription(terms, planProviderRead) catch () => undefined) : undefined
   return { row: try settleUpgrade(row, { kind: "invoice", origin, invoice, application }, try Clock.currentTimeMillis), invoice }
 }
 
@@ -153,27 +137,16 @@ effect function sendUpgrade(terms: StripeUpgradeTerms, operationKey: string) {
 }
 
 effect function confirmUpgrade(authorization: string | undefined, input: PlanConfirmation) {
-  if (!idempotencyKeyPattern.test(input.idempotencyKey) || input.quoteId === "" ||
-    (input.expectedSubscriptionRevision !== undefined && (!Number.isSafeInteger(input.expectedSubscriptionRevision) || input.expectedSubscriptionRevision < 1)))
-    throw refused("InvalidRequest")
+  try requirePlanConfirmation(input, idempotencyKeyPattern)
   const own = try freshOwner(authorization)
   const store = try Store
   const commandId = commandIdOf(own.organizationId, own.userId, input.idempotencyKey)
   const digest = requestDigest({ kind: "UpgradeCommand", quoteId: input.quoteId, expectedRevision: input.expectedSubscriptionRevision ?? null })
   const existing = try store.transaction((tx) => existingUpgrade(tx, commandId, digest, own.organizationId, own.userId, false))
   if (existing !== undefined) return planCommandView((try refreshUpgrade(existing)).row, try Clock.currentTimeMillis)
-  const quote = try store.transaction(effect (tx: Tx) => {
-    const quoted = try readReviewedPlanQuote(tx, own, input.quoteId)
-    try readSubscriptionForConfirmation(tx, own.organizationId, quoted, "UpgradeCommand", input.expectedSubscriptionRevision, try Clock.currentTimeMillis)
-    return quoted
-  })
-  recheckPrices(quote) catch effect (failure) => {
-    if (failure._tag === "Refused") throw failure
-    throw refused("ProviderUnavailable", "NoReason", (try Clock.currentTimeMillis) + 5_000)
-  }
-  const fresh = try freshOwner(authorization)
-  if (fresh.sessionKey !== own.sessionKey || fresh.userId !== own.userId || fresh.organizationId !== own.organizationId)
-    throw refused("AuthenticationRequired")
+  const quote = try readQuoteForConfirmation(store, own, input.quoteId, "UpgradeCommand", input.expectedSubscriptionRevision)
+  try recheckPlanQuoteOrUnavailable(recheckPrices(quote))
+  try reconfirmFreshOwner(authorization, own)
   const by = receiptOwner(own, "SubscriptionUpdate")
   const admitted = try store.transaction(effect (tx: Tx) => {
     try lockOrganization(tx, own.organizationId)
@@ -211,7 +184,7 @@ effect function confirmUpgrade(authorization: string | undefined, input: PlanCon
 
 effect function findUpgrade(authorization: string | undefined, commandId: string) {
   const own = try freshOwner(authorization)
-  if (!commandIdPattern.test(commandId)) throw refused("NotFound")
+  if (!planCommandIdPattern.test(commandId)) throw refused("NotFound")
   const store = try Store
   return try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
 }
@@ -245,35 +218,16 @@ export const routes: ReadonlyArray<Route> = [
     } },
   { method: "POST", path: "/api/v1/subscriptions/upgrade/confirm", auth: "FreshSession", area: "SubscriptionRoutes", rateClass: "StandardRequests",
     handler: (context) => effect { return json(try confirmUpgrade(context.request.headers.authorization, try jsonBody(context, PlanConfirmation))) } },
-  { method: "GET", path: "/api/v1/subscriptions/upgrade/:commandId", auth: "FreshSession", area: "SubscriptionRoutes", rateClass: "StandardRequests",
-    handler: (context) => effect {
-      const own = try freshOwner(context.request.headers.authorization)
-      const commandId = context.params.commandId ?? ""
-      if (!commandIdPattern.test(commandId)) throw refused("NotFound")
-      const retained = try readRetainedCommand(own.organizationId, commandId, "upgrade")
-      if (retained !== undefined) return json(retained)
-      const store = try Store
-      const row = try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
-      return json(planCommandView((try refreshUpgrade(row)).row, try Clock.currentTimeMillis))
-    } },
+  planCommandStatusRoute("/api/v1/subscriptions/upgrade/:commandId", "UpgradeCommand", "upgrade", (row) => effect {
+    return (try refreshUpgrade(row)).row
+  }),
   { method: "POST", path: "/api/v1/subscriptions/upgrade/:commandId/payment", auth: "FreshSession", area: "SubscriptionRoutes", rateClass: "StandardRequests",
     handler: (context) => effect { return json(try upgradePayment(context.request.headers.authorization, context.params.commandId ?? "")) } }
 ]
 
-export const sweeps: ReadonlyArray<Sweep> = [{ name: "subscription upgrades", everyMs: 60_000, run: effect {
-  const store = try Store
-  const pending = store.transaction((tx) => tx.query(
-    "SELECT key FROM subscription_commands WHERE kind='upgrade' AND stripe_plan_binding IS NOT NULL AND status IN ('prepared','dispatched','unknown','awaiting_payment') ORDER BY updated_at,key LIMIT 100", []
-  )) catch () => []
-  for (const found of pending) {
-    const commandId = found.key
-    if (typeof commandId !== "string") continue
-    const refreshed = effect {
-      const row = try store.transaction((tx) => readPlanCommand(tx, commandId, false))
-      if (row?.command.kind === "UpgradeCommand") try refreshUpgrade(row)
-    }
-    refreshed catch effect (failure) => {
-      try annotateLogs(logWarning("a reviewed upgrade could not be settled"), { commandId, failure: failure._tag })
-    }
-  }
-} }]
+export const sweeps: ReadonlyArray<Sweep> = [{ name: "subscription upgrades", everyMs: 60_000, run: sweepPendingPlanCommands(
+  "SELECT key FROM subscription_commands WHERE kind='upgrade' AND stripe_plan_binding IS NOT NULL AND status IN ('prepared','dispatched','unknown','awaiting_payment') ORDER BY updated_at,key LIMIT 100",
+  "UpgradeCommand",
+  "upgrade",
+  (_store, row) => refreshUpgrade(row),
+) }]

@@ -1,0 +1,169 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import {
+  WalletClientMalformed, WalletClientRefused, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
+} from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+it.effect(`Format and parse exact chain amounts and decode spend-limit schemas without rounding (spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/index.md, "The payment must fit each budget before it spends")`, effect () => {
+  const maxUint256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+  const human = shownUnits(maxUint256, 18)
+  const parsed = atomicOf(human, 18)
+  const lamports = atomicOf("1.25", 9)
+  const tooFine = atomicOf("0.0000000001", 9)
+  const trailingZeros = [atomicOf("1.500", 2), atomicOf("2.0", 0), atomicOf("1.501", 2), atomicOf("0.0000001000", 6)]
+  const limits = try Schema.decodeUnknownEffect(WalletSpendLimits)({
+    globalRequest: "500000000000000000",
+    serviceRequest: "250000000000000000",
+    globalDay: "2000000000000000000",
+    serviceDay: "1000000000000000000",
+  })
+  const room = try Schema.decodeUnknownEffect(WalletSpendRoom)({
+    service: "inference",
+    family: "evm",
+    chainId: "1",
+    asset: "native",
+    spentToday: "100000000000000000",
+    reservedToday: "50000000000000000",
+    remaining: limits,
+    autonomousTradesToday: 3,
+  })
+  try Effect.try(() => assert.deepStrictEqual(
+    [parsed, lamports, tooFine, trailingZeros, room.service, room.remaining.serviceDay, room.autonomousTradesToday],
+    [maxUint256, "1250000000", undefined, ["150", "2", undefined, undefined], "inference", "1000000000000000000", 3],
+  ))
+})
+
+it.effect(`Call every wallet HTTP route with typed decoding and surface refusals and malformed payloads (spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")`, effect () => {
+  const seen: string[] = []
+  const statusPayload = {
+    custody: "ready",
+    canHold: true,
+    accounts: [{
+      family: "evm",
+      address: "0xA1",
+      connected: true,
+      chainId: "1",
+      network: "Ethereum",
+      nativeSymbol: "ETH",
+      nativeDecimals: 18,
+      canSend: true,
+    }],
+  }
+  const fakeHttp = HttpClient.make((req) => effect {
+    seen.push(`${req.method} ${req.url} ${req.headers["authorization"] ?? ""}`)
+    if (req.url === `https://agent.local${walletPaths.wallet}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse(statusPayload, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.switch}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({ ...statusPayload, custody: "off" }, 200))
+    }
+    if (req.url.startsWith(`https://agent.local${walletPaths.holdings}`)) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        account: { family: "evm", address: "0xA1" },
+        holdings: [{ family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000" }],
+        unread: [],
+      }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.requests}` && req.method === "GET") {
+      return HttpClientResponse.fromWeb(req, jsonResponse({ requests: [] }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.requests}` && req.method === "POST") {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        id: 1, family: "evm", account: "0xA1", asset: "native", symbol: "ETH", recipient: "0xB2", amount: "0.1", asker: "owner",
+      }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.review(1)}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH",
+        decimals: 18, atomicUnits: "100000000000000000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18,
+        requestId: 1, intentId: "intent-1", commitment: "commit-1", expiresAt: 60000,
+      }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.decide(1)}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({ status: "submitted", operationRef: "0xabc" }, 200))
+    }
+    if (req.url.startsWith(`https://agent.local${walletPaths.spendRoom}`)) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        service: "inference", family: "evm", chainId: "1", asset: "native",
+        spentToday: "100", reservedToday: "0",
+        remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+        autonomousTradesToday: 1,
+      }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.previewOperation}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        intentId: "intent-op-1", commitment: "commit-op-1", family: "evm", chainId: "1",
+        backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+        account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000",
+        venueId: "dex-sim", observedAt: 5000, quoteUntil: 65000, maximumFee: "21000",
+        simulationOk: true, requiresReview: false,
+      }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.activity}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({ error: "The wallet is off.", code: "refused" }, 409))
+    }
+    return HttpClientResponse.fromWeb(req, jsonResponse({ broken: true }, 200))
+  })
+
+  provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+    const client = createWalletClient({ baseUrl: "https://agent.local/", token: "launch-token" })
+    const created = try client.create()
+    const current = try client.status()
+    const switched = try client.switchTo(false)
+    const held = try client.holdings({ family: "evm", address: "0xA1" })
+    const list = try client.requests()
+    const asked = try client.ask({ family: "evm", recipient: "0xB2", amount: "0.1", service: "inference" })
+    const reviewed = try client.review(asked.id)
+    const decided = try client.decide(asked.id, { decision: "approve", intentId: reviewed.intentId, commitment: reviewed.commitment })
+    const room = try client.spendRoom({ family: "evm", asset: "native", service: "inference" })
+    const previewed = try client.previewOperation({
+      family: "evm", chainId: "1", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000", service: "inference",
+    })
+    const refused = try Effect.flip(client.activity())
+    const malformed = try Effect.flip(client.nativeExport({ family: "evm", address: "0xA1", requestId: "req-1", expiresAt: 10, proof: "p" }))
+    try Effect.try(() => assert.deepStrictEqual(
+      [
+        created.custody,
+        current.accounts[0]?.address,
+        switched.custody,
+        held.holdings[0]?.atomicUnits,
+        list.requests.length,
+        asked.id,
+        reviewed.commitment,
+        decided.status,
+        room.remaining.serviceDay,
+        previewed.venueId,
+        previewed.requiresReview,
+        refused instanceof WalletClientRefused ? [refused.status, refused.code, refused.reason] : refused._tag,
+        malformed instanceof WalletClientMalformed,
+        seen[0],
+      ],
+      [
+        "ready",
+        "0xA1",
+        "off",
+        "1000",
+        0,
+        1,
+        "commit-1",
+        "submitted",
+        "400",
+        "dex-sim",
+        false,
+        [409, "refused", "The wallet is off."],
+        true,
+        "POST https://agent.local/api/wallet Bearer launch-token",
+      ],
+    ))
+  }
+})

@@ -4,7 +4,7 @@ import { checklistCreationAdmitted, copyFate, creationForcesNew, creationReturns
 import {
   authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
 } from "@elizaos/plugin-notes-client"
-import { lookupMatches, noteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
+import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
 export interface NotesDocument {
   schemaVersion: 1
@@ -94,10 +94,12 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const listed = items === undefined ? undefined : parseNoteFormat({ kind: "list", data: { items: items.map((t) => ({ t, done: false })) } })
   const format = items === undefined ? request.format : listed
   const authored = authoredNoteText(format).trim() !== ""
+  if (request.content === undefined && request.title === undefined && !authored && items === undefined) {
+    throw refused("NOTES_VALIDATION_FAILED", "content is required.")
+  }
   const written = request.content !== undefined ? try contentParts(request.content, authored)
     : request.title !== undefined ? { title: request.title.toWellFormed(), body: request.body === undefined || request.body === "" ? "" : `\n${request.body.toWellFormed()}` }
-    : authored || items !== undefined ? { title: "", body: "" }
-    : try Effect.fail(refused("NOTES_VALIDATION_FAILED", "content is required."))
+    : { title: "", body: "" }
   if (items !== undefined) {
     const titled = written.title.trim() !== ""
     const blank = items.filter((item) => item.trim() === "").length
@@ -113,7 +115,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined
-    ? document.notes.find((note) => note.format === undefined && note.title === parts.title && note.body === parts.body && note.color === color)
+    ? document.notes.find((note) => noteContentKey(note) === plainNoteContentKey(parts.title, parts.body, color))
     : undefined
   const replay = {
     creationKnown: createdId !== undefined,
@@ -316,7 +318,7 @@ export effect function restoreIn(document: NotesDocument, request: { readonly id
   const entry = document.trash.find((row) => row.note.id === request.id)
   const evidence = {
     currentOwner: true, canUpdate: true, activeId: document.notes.some((note) => note.id === request.id),
-    matchesDeletion: entry !== undefined && (request.deletedAt === undefined || request.deletedAt === entry.deletedAt),
+    matchesDeletion: entry !== undefined && request.deletedAt === entry.deletedAt,
     openedAtRevision: true, undoToast: false, readyToRestore: true,
   }
   if (!canonicalRestore(evidence, request.expectedRevision, document.revision) || entry === undefined) {

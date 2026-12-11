@@ -90,7 +90,7 @@ import { phone, plugin } from android
 const SCOPE = "a".repeat(64)
 
 function signedIn(userId: string, version: number): DeviceCredential {
-  return { ...signedOut, generation: version, lastVersion: version, custody: { tag: "Active", version, credentialId: `c${version}`, account: { userId, organizationId: "org-1" }, keyExpiresAt: 100 } }
+  return { ...signedOut, generation: version, lastVersion: version, custody: { tag: "Active", version, credentialId: `c${version}`, account: { userId, organizationId: "org-1" }, keyExpiresAt: 100, ownerGeneration: version } }
 }
 
 function routeFor(owner: NoticeOwnerIdentity | null, versionId: string): WorkflowNoticeRoute {
@@ -112,11 +112,15 @@ it.effect('An approval notice has one identity per approval, bound to its exact 
   })
 })
 
-it.effect('Keep my notices to the account I am signed in to (spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to")', () => effect {
+function ownerRouteFixture() {
   const device = phone()
   const client = noticesClient({ plugin: plugin(device) })
   const owner = noticeOwnerOf({ userId: "u1", organizationId: "org-1" }, "agent-1")
-  const route = routeFor(owner, "v1")
+  return { device, client, owner, route: routeFor(owner, "v1") }
+}
+
+it.effect('Keep my notices to the account I am signed in to (spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to")', () => effect {
+  const { device, client, route } = ownerRouteFixture()
   const offered = try promise(() => client.postApproval({ route, proposalId: "p1", expiresAt: 50, phase: "Claimed" }))
   const posted = try promise(() => client.postApproval({ route, proposalId: "p1", expiresAt: 50, phase: "Pending" }))
   const other = try promise(() => client.postApproval({ route: { ...route, runId: "r2" }, proposalId: "p2", expiresAt: 50, phase: "Pending" }))
@@ -156,10 +160,7 @@ it.effect('Keep my notices to the account I am signed in to (spec/os/android/not
 })
 
 it.effect('A tap opens only its exact route, in the account it belongs to, and only with the current tap token (spec/os/android/noticeRoutes.md, "A tap opens only its exact route, in the account it belongs to, and only with the current tap token")', () => effect {
-  const device = phone()
-  const client = noticesClient({ plugin: plugin(device) })
-  const owner = noticeOwnerOf({ userId: "u1", organizationId: "org-1" }, "agent-1")
-  const route = routeFor(owner, "v1")
+  const { device, client, route } = ownerRouteFixture()
   const tap: Partial<PendingNoticeTap> = { ...route, token: "t1", operationId: "op-1", bindingHash: "b".repeat(64), retained: true }
   let live = true
   const binding = { scope: SCOPE, origin: route.origin, ownerId: route.ownerId, agentId: route.agentId, current: () => live }

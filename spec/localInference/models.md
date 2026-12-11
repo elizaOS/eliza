@@ -39,7 +39,7 @@ pure def installed(s: LocalModels, modelId: str): bool = catalog.contains(modelI
 pure def assignedTo(s: LocalModels, slot: ModelSlot): str = s.assignments.getOr(slot, "")
 pure def withInstall(modelId: str, s: LocalModels, install: InstallPhase, evalsPassed: bool): LocalModels =
   { ...s, models: s.models.put(modelId, { ...modelOf(s, modelId), install: install, evalsPassed: evalsPassed }) }
-pure val modelIdValues = Set("model1", "model2", "model3")
+pure val modelIdValues = Set("", "model1", "model2", "model3")
 pure def canStartDownload(s: LocalModels, modelId: str): bool = catalog.contains(modelId) and modelOf(s, modelId).install == NotInstalled
 pure def startDownload(s: LocalModels, modelId: str): LocalModels = withInstall(modelId, s, Downloading, false)
 ```
@@ -71,10 +71,14 @@ pure def canAssignModel(s: LocalModels, slot: ModelSlot, modelId: str): bool =
 pure def assignModel(s: LocalModels, slot: ModelSlot, modelId: str): LocalModels = { ...s, assignments: s.assignments.put(slot, modelId) }
 pure def canClearAssignment(s: LocalModels, slot: ModelSlot): bool = s.assignmentsReadable
 pure def clearAssignment(s: LocalModels, slot: ModelSlot): LocalModels = { ...s, assignments: s.assignments.put(slot, "") }
+pure def canSetAssignment(s: LocalModels, slot: ModelSlot, modelId: str): bool =
+  if (modelId == "") canClearAssignment(s, slot) else canAssignModel(s, slot, modelId)
+pure def setAssignment(s: LocalModels, slot: ModelSlot, modelId: str): LocalModels =
+  if (modelId == "") clearAssignment(s, slot) else assignModel(s, slot, modelId)
 pure def slotsChanged(before: LocalModels, after: LocalModels): int =
   allSlots.foldl(0, (n, slot) => if (assignedTo(before, slot) != assignedTo(after, slot)) n + 1 else n)
 pure def stepOneAssignmentPerChange(before: LocalModels, via: str, after: LocalModels): bool =
-  (via == "assignModel" or via == "clearAssignment") implies slotsChanged(before, after) <= 1
+  (via == "assignModel" or via == "clearAssignment" or via == "setAssignment") implies slotsChanged(before, after) <= 1
 pure def alwaysSlotsMatchTheirModelsRole(s: LocalModels): bool =
   allSlots.foldl(true, (ok, slot) => ok and (assignedTo(s, slot) == "" or servesSlot(modelOf(s, assignedTo(s, slot)).role, slot)))
 ```
@@ -170,4 +174,22 @@ pure def sometimesEmbeddingModelAssigned(s: LocalModels): bool = assignedTo(s, E
 pure def sometimesUnreadableAssignmentsKept(s: LocalModels): bool = not(s.assignmentsReadable) and assignedTo(s, TextLargeSlot) != ""
 pure def sometimesCandidateInstalled(s: LocalModels): bool = installed(s, "model1") and not(modelOf(s, "model1").evalsPassed)
 pure def sometimesModelUnreadable(s: LocalModels): bool = modelOf(s, "model2").install == Unreadable and installed(s, "model1")
+```
+
+### Each change to the local models has a route of its own that sends its step, and the models are read over one more
+
+The owner's client reads the models with a GET that sends nothing, and each
+other route sends the one step it names. Scoring the end of a spoken turn
+sends no step, so that route is not declared here.
+
+```quint
+import endpoint.* from "../kinds/endpoint"
+pure val modelsRoute: Endpoint = { method: Get, path: "/api/local-inference/models", does: "", as: "", machine: reflected }
+pure val downloadRoute: Endpoint = { method: Post, path: "/api/local-inference/downloads", does: "startDownload", as: "", machine: reflected }
+pure val cancelDownloadRoute: Endpoint = { method: Delete, path: "/api/local-inference/downloads/{modelId}", does: "cancelDownload", as: "", machine: reflected }
+pure val assignRoute: Endpoint = { method: Post, path: "/api/local-inference/assignments", does: "setAssignment", as: "", machine: reflected }
+pure val repairRoute: Endpoint = { method: Post, path: "/api/local-inference/assignments/repair", does: "assignmentsRepaired", as: "", machine: reflected }
+pure val activateRoute: Endpoint = { method: Post, path: "/api/local-inference/active", does: "activateModel", as: "", machine: reflected }
+pure val deactivateRoute: Endpoint = { method: Delete, path: "/api/local-inference/active", does: "deactivateModel", as: "", machine: reflected }
+pure val uninstallRoute: Endpoint = { method: Delete, path: "/api/local-inference/installed/{modelId}", does: "uninstallModel", as: "", machine: reflected }
 ```

@@ -1,0 +1,91 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
+import { apkSigningContentSha256, readAndroidArtifactEntryBuffers, readApkSignerDigest, type SignerOptions } from "./apk.vibe"
+import { captureCommand } from "./device.vibe"
+import { archiveEntry } from "./signing-archive.vibe"
+import { keyName, SigningRefused } from "./signing-keys.vibe"
+import { releaseArtifact } from "./signing-record.vibe"
+
+export const safeSource = /^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+$/
+export const presigned = new Set(["PRESIGNED", "EXTERNAL"])
+
+export type EmbeddedApk =
+  | { readonly kind: "Presigned"; readonly sha256: string }
+  | { readonly kind: "Apk"; readonly source: string; readonly signer: string; readonly contentSha256: string }
+
+export effect function apkSource(name: string, declaration: string, keysDir?: string) {
+  const path = try Path.Path
+  const source = declaration.replace(/\.x509\.pem$/, "")
+  const relative = safeSource.test(source) && source.split("/").every((part) => part !== "." && part !== "..")
+  const enrolled = keysDir !== undefined && keyName.test(path.basename(source)) && path.join(keysDir, path.basename(source)) === source
+  if (source === declaration || (!relative && !enrolled)) throw new SigningRefused({ reason: `Unrecognized APK source key for ${name}` })
+  return source
+}
+
+export effect function packageBytes(zip: string, entry: string) {
+  const bytes = try archiveEntry(zip, entry, 512 * 1024 * 1024)
+  if (!entry.endsWith(".capex")) return bytes
+  const [apex] = try readAndroidArtifactEntryBuffers(entry, ["original_apex"], { artifactBytes: bytes, label: "compressed APEX" })
+  if (apex === undefined) throw new SigningRefused({ reason: `Cannot open compressed APEX ${entry}` })
+  return apex
+}
+
+export effect function embeddedApks(zip: string, entry: string, rows: ReadonlyMap<string | undefined, Readonly<Record<string, string>>>,
+  options: SignerOptions & { readonly releasetools: string; readonly apkSourceCertificateSha256?: Readonly<Record<string, string>> }, keysDir?: string) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  return try scoped(effect {
+    const work = try files.makeTempDirectoryScoped()
+    const capsule = path.join(work, "module.apex")
+    const root = path.join(work, "payload")
+    const tools = options.releasetools
+    try files.writeFile(capsule, try packageBytes(zip, entry), { flag: "wx", mode: 0o600 })
+    const result = try captureCommand(path.join(tools, "deapexer"), ["--debugfs_path", path.join(tools, "debugfs_static"),
+      "--fsckerofs_path", path.join(tools, "fsck.erofs"), "extract", capsule, root], 5 * 60_000)
+    if (result.code !== 0) throw new SigningRefused({ reason: `Cannot extract APEX ${entry}: ${result.stderr.trim().slice(-512)}` })
+    const apks = new Map<string, EmbeddedApk>()
+    const directories = [root]
+    while (directories.length > 0) {
+      const directory = directories.pop()
+      if (directory === undefined) break
+      for (const name of try files.readDirectory(directory)) {
+        const file = path.join(directory, name)
+        const info = try files.lstat(file)
+        if (info.type === "Directory") directories.push(file)
+        if (!name.endsWith(".apk")) continue
+        const relative = path.relative(root, file)
+        const row = rows.get(name)
+        if (info.type !== "File" || row?.certificate === undefined) {
+          throw new SigningRefused({ reason: `APEX ${entry} contains an unlisted or non-regular APK at ${relative}` })
+        }
+        if (presigned.has(row.certificate)) {
+          if (keysDir === undefined && options.apkSourceCertificateSha256 !== undefined) {
+            throw new SigningRefused({ reason: `Embedded APK ${entry}/${relative} has no reviewed source certificate for its presigned declaration` })
+          }
+          apks.set(relative, { kind: "Presigned", sha256: (try releaseArtifact(file)).sha256 })
+        } else {
+          const source = try apkSource(name, row.certificate, keysDir)
+          if (keysDir === undefined && row.private_key !== `${source}.pk8`) {
+            throw new SigningRefused({ reason: `Embedded APK ${entry}/${relative} has mismatched source key declarations` })
+          }
+          const signer = try readApkSignerDigest(file, options)
+          if (keysDir === undefined && options.apkSourceCertificateSha256 !== undefined && options.apkSourceCertificateSha256[source] !== signer) {
+            throw new SigningRefused({ reason: `Embedded APK ${entry}/${relative} differs from its reviewed source certificate` })
+          }
+          apks.set(relative, { kind: "Apk", source, signer, contentSha256: try apkSigningContentSha256(file) })
+        }
+      }
+    }
+    return apks
+  })
+}
+
+export effect function matchingEmbeddedApks(entry: string, before: ReadonlyMap<string, EmbeddedApk>, after: ReadonlyMap<string, EmbeddedApk> | undefined,
+  keyMap: Readonly<Record<string, string>>, certificates: ReadonlyMap<string, string>) {
+  if (after === undefined || after.size !== before.size) throw new SigningRefused({ reason: `Signing changed the APK inventory inside ${entry}` })
+  for (const [member, input] of before) {
+    const output = after.get(member)
+    const matches = input.kind === "Presigned" ? output?.kind === "Presigned" && output.sha256 === input.sha256
+      : output?.kind === "Apk" && output.contentSha256 === input.contentSha256 && output.signer === certificates.get(keyMap[input.source] ?? "")
+    if (!matches) throw new SigningRefused({ reason: `Signed APEX ${entry} contains a changed or incorrectly signed APK at ${member}` })
+  }
+}

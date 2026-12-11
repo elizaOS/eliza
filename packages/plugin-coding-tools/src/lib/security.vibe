@@ -1,7 +1,7 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
-import type { ActionResult, AppliedEffectReceipt, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
+import type { ActionResult, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
 import { ElizaError } from "@elizaos/core"
-import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession } from "../../gen/codingTools__shellSession.effect.vibe"
+import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession, type StdinTarget } from "../../gen/codingTools__shellSession.effect.vibe"
 import { finalLineEnding, successActionResult } from "./format.vibe"
 
 module node {
@@ -157,7 +157,7 @@ export function isBlockedPseudoPath(p: string): boolean {
 export function isWithin(root: string, candidate: string): boolean {
   const rel = pathRelative(root, candidate)
   if (rel === "") return true
-  return !rel.startsWith("..") && !pathIsAbsolute(rel)
+  return rel !== ".." && !rel.startsWith(`..${pathSep()}`) && !pathIsAbsolute(rel)
 }
 
 export function defaultBlockedPaths(): string[] {
@@ -233,15 +233,19 @@ export interface SecretMatch {
 }
 
 const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp }[] = [
-  { name: "aws_access_key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: "aws_access_key", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { name: "github_token", regex: /\bghp_[A-Za-z0-9]{36}\b/ },
   { name: "github_oauth", regex: /\bgho_[A-Za-z0-9]{36}\b/ },
   { name: "github_app", regex: /\b(?:ghu|ghs)_[A-Za-z0-9]{36}\b/ },
+  { name: "github_refresh", regex: /\bghr_[A-Za-z0-9]{36,}\b/ },
+  { name: "github_fine_grained_pat", regex: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/ },
   { name: "openai_key", regex: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/ },
   { name: "anthropic_key", regex: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/ },
   { name: "google_api_key", regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { name: "slack_token", regex: /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/ },
+  { name: "npm_token", regex: /\bnpm_[A-Za-z0-9]{36}\b/ },
+  { name: "slack_token", regex: /\bxox[abprsoe]-[A-Za-z0-9-]{10,}\b/ },
   { name: "stripe_secret", regex: /\bsk_live_[A-Za-z0-9]{24,}\b/ },
+  { name: "stripe_webhook", regex: /\bwhsec_[A-Za-z0-9]{20,}\b/ },
   { name: "private_key_pem", regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
   { name: "jwt_like", regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
 ]
@@ -266,15 +270,7 @@ export function redactShellText(runtime: IAgentRuntime | undefined, text: string
     const globalRegex = new RegExp(entry.regex.source, "g")
     output = output.replace(globalRegex, `[REDACTED:${entry.name}]`)
   }
-  if (runtime) {
-    for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CEREBRAS_API_KEY", "GITHUB_TOKEN", "GITHUB_USER_PAT", "GITHUB_AGENT_PAT"]) {
-      const secret = runtime.getSetting(key)
-      if (typeof secret === "string" && secret.trim().length >= 8) {
-        output = output.split(secret.trim()).join(`[REDACTED:${key}]`)
-      }
-    }
-  }
-  return output
+  return runtime ? runtime.redactSecrets(output) : output
 }
 
 export type ShellDialect = "posix" | "powershell"
@@ -764,7 +760,7 @@ export function isForbiddenCommand(command: string, extraDenied: readonly string
   return undefined
 }
 
-export type StdinTarget = "StdinData" | "StdinChecked"
+export type { StdinTarget }
 
 const STDIN_DATA_SINKS = new Set([
   "cat", "wc", "sort", "uniq", "head", "tail", "tr", "cut", "nl", "grep", "base64", "md5sum", "sha1sum",
@@ -826,12 +822,13 @@ function splitShellSegments(command: string): SegmentSplit {
   let inDouble = false
   let escaped = false
   const flush = () => {
-    if (buf.trim().length > 0) segments.push(buf.trim())
+    const trimmed = buf.trim()
+    if (trimmed.length > 0) segments.push(trimmed)
     buf = ""
   }
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i]
-    const next = command[i + 1]
+  for (let idx = 0; idx < command.length; idx += 1) {
+    const ch = command[idx]
+    const next = command[idx + 1]
     if (escaped) {
       buf += ch
       escaped = false
@@ -844,7 +841,7 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if (ch === "\\") {
       if (next === "\n") {
-        i += 1
+        idx += 1
         continue
       }
       buf += ch
@@ -868,7 +865,7 @@ function splitShellSegments(command: string): SegmentSplit {
       continue
     }
     if (ch === "(" || ch === ")") return opaque("subshell or grouping requires confirmation")
-    if ((ch === "{" || ch === "}") && isWordBoundary(command[i - 1]) && isWordBoundary(next)) {
+    if ((ch === "{" || ch === "}") && isWordBoundary(command[idx - 1]) && isWordBoundary(next)) {
       return opaque("command group requires confirmation")
     }
     if (ch === ";" || ch === "\n") {
@@ -877,11 +874,11 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
       flush()
-      i += 1
+      idx += 1
       continue
     }
     if (ch === "&") {
-      if (command[i - 1] === ">" || command[i - 1] === "<") {
+      if (command[idx - 1] === ">" || command[idx - 1] === "<") {
         buf += ch
         continue
       }
@@ -889,25 +886,25 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if (ch === "|") {
       flush()
-      if (next === "&") i += 1
+      if (next === "&") idx += 1
       continue
     }
     if (ch === "<" && next === "(") return opaque("process substitution requires confirmation")
     if (ch === ">") {
       if (next === ">") {
-        if (redirectTarget(command, i + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
+        if (redirectTarget(command, idx + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
         buf += ">>"
-        i += 1
+        idx += 1
         continue
       }
       if (next === "&") {
-        const fdTarget = redirectTarget(command, i + 2)
+        const fdTarget = redirectTarget(command, idx + 2)
         if (fdTarget !== "/dev/null" && !/^[0-9]+$/.test(fdTarget) && fdTarget !== "-") return opaque("output redirection writes to a file and requires confirmation")
         buf += ch
         continue
       }
       if (next === "(" || next === "|") return opaque("process substitution or clobbering redirection requires confirmation")
-      if (redirectTarget(command, i + 1) !== "/dev/null") return opaque("output redirection overwrites a file and requires confirmation")
+      if (redirectTarget(command, idx + 1) !== "/dev/null") return opaque("output redirection overwrites a file and requires confirmation")
     }
     buf += ch
   }
@@ -981,7 +978,7 @@ function wrapperOptionConsumesValue(token: string, valueFlags: ReadonlySet<strin
 function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   let idx = 0
   for (;;) {
-    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*(\[.*\])?\+?=/.test(tokens[idx])) idx += 1
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
     if (!valueFlags) return { kind: "argv", tokens: tokens.slice(idx) }
@@ -1247,15 +1244,13 @@ export function verifyAndConsumeDestructiveChallenge(args: {
   return { ok: true }
 }
 
-export async function fileEffectReceipt(params: {
+export async function verifiedFileVersion(params: {
   readonly path: string
   readonly content: string
-  readonly operation: "write" | "edit"
   readonly acceptedBytes?: number
-}): Promise<AppliedEffectReceipt> {
+}): Promise<string> {
   const expected = new TextEncoder().encode(params.content)
-  const providerAccepted = params.acceptedBytes !== undefined
-  if (providerAccepted) {
+  if (params.acceptedBytes !== undefined) {
     if (params.acceptedBytes !== expected.byteLength) {
       throw new ElizaError("Filesystem provider reported an unexpected written byte count.", {
         code: "FILE_WRITE_UNVERIFIED",
@@ -1269,50 +1264,43 @@ export async function fileEffectReceipt(params: {
       })
     }
   }
-  const version = `sha256:${sha256Hex(expected)}`
-  const observedAt = new Date().toISOString()
-  return {
-    receiptId: `file:${newUuid()}`,
-    operation: `filesystem.${params.operation}`,
-    resource: { kind: "filesystem.file", id: params.path, version },
-    artifacts: [],
-    idempotency: { key: null, replayed: false },
-    observedAt,
-    outcome: "applied",
-    commit: {
-      kind: providerAccepted ? "provider_accepted" : "durable",
-      id: `${params.path}#${version}`,
-      committedAt: observedAt,
-    },
+  return `sha256:${sha256Hex(expected)}`
+}
+
+export interface FileMutation extends Pick<ActionResult, "text" | "data" | "promptData" | "promptDataMode"> {
+  readonly resourceId: string
+  readonly resourceVersion: string
+  readonly reported: boolean
+}
+
+async function delivered(callback: HandlerCallback, text: string): Promise<boolean> {
+  try {
+    await callback({ text, source: "coding-tools" })
+    return true
+  } catch {
+    return false
   }
 }
 
 export async function fileMutationResult(params: {
-  readonly receipt: AppliedEffectReceipt
+  readonly path: string
+  readonly version: string
   readonly text: string
   readonly content: string
   readonly data: ProviderDataRecord
   readonly promptData?: ProviderDataRecord
   readonly callback?: HandlerCallback
-}): Promise<ActionResult> {
+}): Promise<FileMutation> {
   const data: ProviderDataRecord = {
     ...params.data,
     finalLineEnding: finalLineEnding(params.content),
   }
-  if (params.callback) {
-    try {
-      await params.callback({ text: params.text, source: "coding-tools" })
-    } catch {
-      return {
-        ...successActionResult(params.text, data, params.promptData),
-        effectReceipts: [params.receipt],
-      }
-    }
-  }
+  const reported = params.callback !== undefined && await delivered(params.callback, params.text)
   return {
     ...successActionResult(params.text, data, params.promptData),
-    effectReceipts: [params.receipt],
-    userFacingEffectReceiptIds: [params.receipt.receiptId],
+    resourceId: params.path,
+    resourceVersion: params.version,
+    reported,
   }
 }
 

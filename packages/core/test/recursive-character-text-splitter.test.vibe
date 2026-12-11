@@ -1,0 +1,33 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  OverlapNotBelowChunkSize,
+  splitterSettings,
+  splitWithSettings,
+} from "../src/utils/recursive-character-text-splitter.vibe"
+
+it.effect("RecursiveCharacterTextSplitter validates chunk bounds and does not split into characters when separator list is exhausted (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => effect {
+  const settings = try splitterSettings({
+    chunkSize: 10,
+    chunkOverlap: 0,
+    separators: ["\n", " "],
+    keepSeparator: false,
+  })
+  const withoutSpace = try splitWithSettings(settings, "supercalifragilistic")
+  const withLeadingSpace = try splitWithSettings(settings, "a supercalifragilistic")
+  assert.deepStrictEqual(withoutSpace, ["supercalifragilistic"])
+  assert.deepStrictEqual(withLeadingSpace, ["a", "supercalifragilistic"])
+
+  const invalidCases = [
+    { chunkSize: 0, chunkOverlap: -1 },
+    { chunkSize: -10, chunkOverlap: -20 },
+    { chunkSize: 10, chunkOverlap: -1 },
+    { chunkSize: Number.NaN, chunkOverlap: 0 },
+    { chunkSize: 10, chunkOverlap: Number.NaN },
+    { chunkSize: Number.POSITIVE_INFINITY, chunkOverlap: 0 },
+  ]
+  for (const params of invalidCases) {
+    const failed = try Effect.flip(splitterSettings(params))
+    assert.instanceOf(failed, OverlapNotBelowChunkSize)
+  }
+})

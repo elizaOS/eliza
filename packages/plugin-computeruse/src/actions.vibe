@@ -1,19 +1,25 @@
-// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/index.md, "COMPUTER_USE, WINDOW, CLIPBOARD and COMPUTER_USE_AGENT act on the owner's computer"; spec/computerUse/batching.md, "A batch step names one desktop verb and the fields that verb reads"; spec/computerUse/observation.md, "A pointer acts at a point or along a path of display coordinates, and scrolls one way"
 import {
+  defineAction,
   ElizaError,
   logger,
+  serviceOf,
   toWellFormedUnicode,
   truncateWellFormed,
   type Action,
-  type ActionResult,
+  type ActionTools,
   type Content,
+  type Handled,
   type HandlerCallback,
-  type HandlerOptions,
   type IAgentRuntime,
   type Memory,
   type ProviderDataRecord,
-  type State,
+  type Refused,
 } from "@elizaos/core"
+import { clipboardTool, computerUse, computerUseAgent, windowTool, type ImagePolicy } from "../gen/computerUse.effect.vibe"
+import type { BatchStep, MaybeButton, MaybeModifiers, MouseButton } from "../gen/computerUse__batching.effect.vibe"
+import type { MaybePoint, MaybeScrollDirection, ScrollDirection } from "../gen/computerUse__observation.effect.vibe"
+import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import {
   Brain,
   Cascade,
@@ -26,17 +32,16 @@ import {
   type AgentMiddleware,
   type ComputerInterface,
 } from "./actor.vibe"
-import { utf8ByteLength } from "./platform-native.ts"
+import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
-import { COMPUTERUSE_SERVICE_TYPE, type ComputerUseService } from "./service.vibe"
+import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 import type {
   ApprovalSnapshot,
   ComputerActionResult,
   DesktopActionParams,
-  DesktopActionType,
+  DesktopBatchStep,
   PendingApproval,
   WindowActionParams,
-  WindowActionType,
 } from "./types.vibe"
 
 export const ACTION_PROGRESS_SOURCE = "action_progress"
@@ -158,16 +163,12 @@ export async function withApprovalRelay<T>(
   }
 }
 
-function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | null {
-  return (runtime.getService(COMPUTERUSE_SERVICE_TYPE) as ComputerUseService | null) ?? null
-}
+type Answer = Handled<readonly []> | Refused
 
-function resolveActionParams<T>(message: Memory, options?: HandlerOptions | Record<string, unknown>): T {
-  const params = (options as { readonly parameters?: unknown } | undefined)?.parameters
-  if (params && typeof params === "object") {
-    return { ...(params as Record<string, unknown>) } as T
-  }
-  return { ...(message.content as Record<string, unknown>) } as T
+const NO_SERVICE: Refused = { refused: "ComputerUseService not available." }
+
+function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | null {
+  return serviceOf(runtime, computerUseServiceKey)
 }
 
 function approvalOwnerIdFromMemory(message: Memory): string | undefined {
@@ -177,56 +178,16 @@ function approvalOwnerIdFromMemory(message: Memory): string | undefined {
   return typeof id === "string" && id.length > 0 ? id : undefined
 }
 
-const DESKTOP_ACTION_ENUM = [
-  "batch",
-  "click",
-  "click_with_modifiers",
-  "detect_elements",
-  "double_click",
-  "drag",
-  "get_cursor_position",
-  "key",
-  "key_combo",
-  "key_down",
-  "key_up",
-  "kill_app",
-  "launch",
-  "middle_click",
-  "mouse_down",
-  "mouse_move",
-  "mouse_up",
-  "ocr",
-  "open",
-  "right_click",
-  "screenshot",
-  "scroll",
-  "set_value",
-  "type",
-] as const
+function given<M extends { readonly tag: string }>(maybe: M): Extract<M, { readonly given: unknown }>["given"] | undefined {
+  return "given" in maybe ? (maybe as Extract<M, { readonly given: unknown }>).given : undefined
+}
 
-const WINDOW_ACTION_ENUM = [
-  "arrange",
-  "close",
-  "focus",
-  "get_application_windows",
-  "get_current_window_id",
-  "get_window_position",
-  "get_window_size",
-  "list",
-  "maximize",
-  "minimize",
-  "move",
-  "restore",
-  "set_bounds",
-  "switch",
-] as const satisfies readonly WindowActionType[]
+function relayed<R>(service: ComputerUseService, { message, callback }: ActionTools<undefined>, task: () => Promise<R>): Promise<R> {
+  return withApprovalRelay(service, callback, task, { ownerId: approvalOwnerIdFromMemory(message) })
+}
 
-const CLIPBOARD_ACTION_ENUM = ["read", "write"] as const
-export type ClipboardActionType = (typeof CLIPBOARD_ACTION_ENUM)[number]
-
-export interface ClipboardActionParams {
-  readonly action: ClipboardActionType
-  readonly text?: string
+async function told(callback: HandlerCallback | undefined, text: string): Promise<void> {
+  if (callback) await callback({ text })
 }
 
 interface ApprovalDecision {
@@ -268,12 +229,133 @@ function compactPromptProjection(action: string, result: ComputerActionResult): 
   }
 }
 
-export const useComputerAction: Action = {
-  name: "COMPUTER_USE",
+async function resolveApproval(service: ComputerUseService, decision: ApprovalDecision, callback: HandlerCallback | undefined): Promise<Answer> {
+  if (decision.ownerMismatch) return { refused: decision.reason ?? "Owner mismatch." }
+  const resolved = service.resolveApproval(decision.approvalId, decision.approved, decision.reason)
+  if (!resolved) return { refused: `Pending approval ${decision.approvalId} not found.` }
+  const text = `Approval ${resolved.id} (${resolved.command}) ${resolved.approved ? "approved" : "denied"}.`
+  await told(callback, text)
+  return {
+    text,
+    promptDataMode: "replace-data",
+    promptData: { action: "resolve_approval", approvalId: resolved.id, approved: resolved.approved, command: resolved.command },
+    data: { source: "computeruse", computerUseAction: "resolve_approval", resolution: resolved },
+    filed: [],
+  }
+}
+
+async function desktop(params: DesktopActionParams, tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const decision = parseApprovalDecision(tools.message)
+  if (decision) return resolveApproval(service, decision, tools.callback)
+  const result = await relayed(service, tools, () => service.executeDesktopAction(params, tools.signal))
+  const text = result.success ? (result.message ?? `Completed ${params.action}.`) : `Desktop action failed: ${result.error ?? "unknown error"}`
+  await told(tools.callback, text)
+  const shown = {
+    promptDataMode: "replace-data" as const,
+    promptData: compactPromptProjection(params.action, result),
+    data: { source: "computeruse", computerUseAction: params.action, result: { ...result, hasScreenshot: Boolean(result.screenshot), screenshot: undefined } },
+  }
+  return result.success ? { ...shown, text, filed: [] } : { ...shown, refused: text }
+}
+
+const BUTTON: { readonly [B in MouseButton]: NonNullable<DesktopActionParams["button"]> } = { Left: "left", Middle: "middle", Right: "right" }
+
+const SCROLL: { readonly [S in ScrollDirection]: NonNullable<DesktopActionParams["scrollDirection"]> } = { Down: "down", Left: "left", Right: "right", Up: "up" }
+
+function point(xy: readonly number[]): readonly [number, number] {
+  const [x = Number.NaN, y = Number.NaN] = xy
+  return [x, y]
+}
+
+function pointOf(maybe: MaybePoint): readonly [number, number] | undefined {
+  const xy = given(maybe)
+  return xy === undefined ? undefined : point(xy)
+}
+
+function at(coordinate: readonly number[], displayId: MaybeInt): Pick<DesktopActionParams, "coordinate" | "displayId"> {
+  return { coordinate: point(coordinate), displayId: given(displayId) }
+}
+
+function pressing(button: MaybeButton): Pick<DesktopActionParams, "button"> {
+  const chosen = given(button)
+  return { button: chosen === undefined ? undefined : BUTTON[chosen] }
+}
+
+function modifiersOf(modifiers: MaybeModifiers): readonly string[] | undefined {
+  return given(modifiers)?.map((modifier) => modifier.toLowerCase())
+}
+
+function scrolling(direction: MaybeScrollDirection): NonNullable<DesktopActionParams["scrollDirection"]> | undefined {
+  const chosen = given(direction)
+  return chosen === undefined ? undefined : SCROLL[chosen]
+}
+
+function stepParams(step: BatchStep): DesktopBatchStep {
+  switch (step.tag) {
+    case "DetectElements":
+      return { action: "detect_elements" }
+    case "GetCursorPosition":
+      return { action: "get_cursor_position" }
+    case "Ocr":
+      return { action: "ocr" }
+    case "Screenshot":
+      return { action: "screenshot" }
+    case "Click":
+      return { action: "click", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
+    case "ClickWithModifiers":
+      return { action: "click_with_modifiers", ...at(step.coordinate, step.displayId), modifiers: modifiersOf(step.modifiers) }
+    case "DoubleClick":
+      return { action: "double_click", ...at(step.coordinate, step.displayId) }
+    case "Drag":
+      return { action: "drag", coordinate: pointOf(step.coordinate), startCoordinate: pointOf(step.startCoordinate), path: given(step.path)?.map(point), displayId: given(step.displayId), ...pressing(step.button) }
+    case "Key":
+      return { action: "key", key: step.key }
+    case "KeyCombo":
+      return { action: "key_combo", key: step.key }
+    case "KeyDown":
+      return { action: "key_down", key: step.key }
+    case "KeyUp":
+      return { action: "key_up", key: step.key }
+    case "KillApp":
+      return { action: "kill_app", app: step.app }
+    case "Launch":
+      return { action: "launch", app: step.app, appArgs: given(step.appArgs) }
+    case "MiddleClick":
+      return { action: "middle_click", ...at(step.coordinate, step.displayId) }
+    case "MouseDown":
+      return { action: "mouse_down", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
+    case "MouseMove":
+      return { action: "mouse_move", ...at(step.coordinate, step.displayId) }
+    case "MouseUp":
+      return { action: "mouse_up", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
+    case "Open":
+      return { action: "open", target: step.target }
+    case "RightClick":
+      return { action: "right_click", ...at(step.coordinate, step.displayId) }
+    case "Scroll":
+      return { action: "scroll", coordinate: pointOf(step.coordinate), displayId: given(step.displayId), scrollAmount: given(step.scrollAmount), scrollDirection: scrolling(step.scrollDirection) }
+    case "SetValue":
+      return { action: "set_value", text: step.text }
+    case "Type":
+      return { action: "type", text: step.text }
+  }
+}
+
+async function answerApproval(_: unknown, tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const decision = parseApprovalDecision(tools.message)
+  return decision ? resolveApproval(service, decision, tools.callback) : { refused: "No approve or deny reply from the owner in this message." }
+}
+
+function verb(step: BatchStep, tools: ActionTools<undefined>): Promise<Answer> {
+  return desktop(stepParams(step), tools)
+}
+
+export const useComputerAction: Action = defineAction(computerUse, {
   tags: ["domain:computer-use", "capability:desktop-control", "effect:host-action"],
-  contexts: ["admin", "automation", "browser", "files", "screen_time", "terminal"],
-  contextGate: { anyOf: ["admin", "automation", "browser", "files", "screen_time", "terminal"] },
-  roleGate: { minRole: "OWNER" },
   toolSchemaStrict: true,
   similes: [
     "APPROVE_COMPUTER_USE",
@@ -299,243 +381,95 @@ export const useComputerAction: Action = {
   description:
     "Control the owner's desktop: screenshot, mouse, keyboard, scroll, drag, OCR/elements, launch/open/kill apps, approval resolution, or multi-step batch sequences in one turn.",
   descriptionCompressed:
-    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|approve",
+    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|resolve_approval",
   routingHint:
     "desktop/computer/native-app/Finder screenshots, input, or multi-step batch -> COMPUTER_USE",
-  parameters: [
-    {
-      name: "action",
-      description: "Desktop operation verb (use batch for multi-step sequences).",
-      descriptionCompressed: "Verb (use batch for multi-step).",
-      required: true,
-      schema: { type: "string", enum: [...DESKTOP_ACTION_ENUM] },
-    },
-    {
-      name: "app",
-      description: "Application name or executable for launch/kill_app.",
-      descriptionCompressed: "App name/path.",
-      required: false,
-      schema: { type: "string" },
-    },
-    {
-      name: "appArgs",
-      description: "Arguments for launch.",
-      descriptionCompressed: "Launch args.",
-      required: false,
-      schema: { type: "array", items: { type: "string" } },
-    },
-    {
-      name: "button",
-      description: "Mouse button: left, middle, or right.",
-      descriptionCompressed: "left|middle|right.",
-      required: false,
-      schema: { type: "string", enum: ["left", "middle", "right"] },
-    },
-    {
-      name: "coordinate",
-      description: "Target [x, y] pixel coordinate.",
-      descriptionCompressed: "[x,y].",
-      required: false,
-      schema: { type: "array", items: { type: "number" } },
-    },
-    {
-      name: "displayId",
-      description: "Target display id.",
-      descriptionCompressed: "Display id.",
-      required: false,
-      schema: { type: "number" },
-    },
-    {
-      name: "key",
-      description: "Key or combo string.",
-      descriptionCompressed: "Key/combo.",
-      required: false,
-      schema: { type: "string" },
-    },
-    {
-      name: "modifiers",
-      description: "Modifier keys for click_with_modifiers.",
-      descriptionCompressed: "Modifiers.",
-      required: false,
-      schema: { type: "array", items: { type: "string", enum: ["alt", "cmd", "command", "control", "ctrl", "meta", "option", "shift", "super"] } },
-    },
-    {
-      name: "path",
-      description: "Multi-point polyline [[x,y],...] for drag.",
-      descriptionCompressed: "Drag polyline.",
-      required: false,
-      schema: { type: "array", items: { type: "array", items: { type: "number" } } },
-    },
-    {
-      name: "scrollAmount",
-      description: "Scroll clicks.",
-      descriptionCompressed: "Scroll clicks.",
-      required: false,
-      schema: { type: "number" },
-    },
-    {
-      name: "scrollDirection",
-      description: "Scroll direction.",
-      descriptionCompressed: "up|down|left|right.",
-      required: false,
-      schema: { type: "string", enum: ["down", "left", "right", "up"] },
-    },
-    {
-      name: "startCoordinate",
-      description: "Start [x, y] for drag.",
-      descriptionCompressed: "Drag start [x,y].",
-      required: false,
-      schema: { type: "array", items: { type: "number" } },
-    },
-    {
-      name: "steps",
-      description: "Ordered steps for action=batch (1..16 steps executed in one turn).",
-      descriptionCompressed: "Batch steps (1..16).",
-      required: false,
-      schema: {
-        type: "array",
-        items: {
-          type: "object",
-          required: ["action"],
-          additionalProperties: true,
-          properties: {
-            action: { type: "string", enum: DESKTOP_ACTION_ENUM.filter((v) => v !== "batch") },
-            app: { type: "string" },
-            button: { type: "string", enum: ["left", "middle", "right"] },
-            coordinate: { type: "array", items: { type: "number" } },
-            key: { type: "string" },
-            scrollAmount: { type: "number" },
-            scrollDirection: { type: "string", enum: ["down", "left", "right", "up"] },
-            target: { type: "string" },
-            text: { type: "string" },
-            waitMs: { type: "number" },
-            x: { type: "number" },
-            y: { type: "number" },
-          },
-        },
-      },
-    },
-    {
-      name: "stopOnError",
-      description: "Stop batch on first failed step (default true).",
-      descriptionCompressed: "Halt batch on error.",
-      required: false,
-      schema: { type: "boolean", default: true },
-    },
-    {
-      name: "target",
-      description: "File, folder, or URL for open.",
-      descriptionCompressed: "Open target.",
-      required: false,
-      schema: { type: "string" },
-    },
-    {
-      name: "text",
-      description: "Text payload for type or set_value.",
-      descriptionCompressed: "Text.",
-      required: false,
-      schema: { type: "string" },
-    },
-  ],
+  assumed: "Screenshot",
+  describe: {
+    action: "Desktop operation. Use batch for a sequence. Resolve_approval, approve and deny read the decision in the owner’s reply.",
+    app: "Application name or executable for launch/kill_app.",
+    appArgs: "Arguments for launch.",
+    button: "Mouse button: left, middle, or right.",
+    coordinate: "Target [x, y] pixel coordinate.",
+    displayId: "Target display id.",
+    key: "Key or combo string.",
+    modifiers: "Modifier keys for click_with_modifiers.",
+    path: "Multi-point polyline [[x,y],...] for drag.",
+    scrollAmount: "Scroll clicks.",
+    scrollDirection: "Scroll direction.",
+    startCoordinate: "Start [x, y] for drag.",
+    steps: "Ordered steps for action=batch (1..16 steps executed in one turn).",
+    stopOnError: "Stop batch on first failed step (default true).",
+    target: "File, folder, or URL for open.",
+    text: "Text payload for type or set_value.",
+  },
   summarize: (result, params) => {
     const action = typeof params?.action === "string" ? params.action : "screenshot"
     return `COMPUTER_USE ${action} ${result?.success ? "ok" : `err=${result?.error ?? "failed"}`}`
   },
-  validate: async (runtime: IAgentRuntime): Promise<boolean> => {
-    return getComputerUseService(runtime) !== null
+  validate: async (runtime: IAgentRuntime): Promise<boolean> => getComputerUseService(runtime) !== null,
+  handle: {
+    Approve: answerApproval,
+    Batch: ({ steps, stopOnError }, tools) => desktop({ action: "batch", steps: steps.map(stepParams), stopOnError: given(stopOnError) }, tools),
+    Click: verb,
+    ClickWithModifiers: verb,
+    Deny: answerApproval,
+    DetectElements: verb,
+    DoubleClick: verb,
+    Drag: verb,
+    GetCursorPosition: verb,
+    Key: verb,
+    KeyCombo: verb,
+    KeyDown: verb,
+    KeyUp: verb,
+    KillApp: verb,
+    Launch: verb,
+    MiddleClick: verb,
+    MouseDown: verb,
+    MouseMove: verb,
+    MouseUp: verb,
+    Ocr: verb,
+    Open: verb,
+    ResolveApproval: answerApproval,
+    RightClick: verb,
+    Screenshot: verb,
+    Scroll: verb,
+    SetValue: verb,
+    Type: verb,
   },
-  handler: createComputerUseHandler(async ({ service, raw: rawParams, message, signal, callback, runRelayed }) => {
-    const approvalDecision = parseApprovalDecision(message)
-    if (approvalDecision) {
-      if (approvalDecision.ownerMismatch) {
-        return { success: false, error: approvalDecision.reason, text: approvalDecision.reason ?? "Owner mismatch." }
-      }
-      const resolved = service.resolveApproval(approvalDecision.approvalId, approvalDecision.approved, approvalDecision.reason)
-      if (!resolved) {
-        return { success: false, error: `Pending approval ${approvalDecision.approvalId} not found`, text: "Pending approval not found." }
-      }
-      const text = `Approval ${resolved.id} (${resolved.command}) ${resolved.approved ? "approved" : "denied"}.`
-      if (callback) await callback({ text })
-      return {
-        success: true,
-        text,
-        promptDataMode: "replace-data",
-        promptData: { action: "resolve_approval", approvalId: resolved.id, approved: resolved.approved, command: resolved.command },
-        data: { source: "computeruse", computerUseAction: "resolve_approval", resolution: resolved },
-      }
-    }
-    const requested = typeof rawParams.action === "string" ? rawParams.action : "screenshot"
-    if (!(DESKTOP_ACTION_ENUM as readonly string[]).includes(requested)) {
-      return { success: false, error: `Unsupported COMPUTER_USE action "${requested}"`, text: `Unsupported COMPUTER_USE action "${requested}".` }
-    }
-    const action = requested as DesktopActionType
-    const desktopParams: DesktopActionParams = { ...(rawParams as Omit<DesktopActionParams, "action">), action }
-    const result = await runRelayed(() => service.executeDesktopAction(desktopParams, signal))
-    const text = result.success
-      ? (result.message ?? `Completed ${action}.`)
-      : `Desktop action failed: ${result.error ?? "unknown error"}`
-    if (callback) {
-      await callback({ text })
-    }
-    return {
-      success: result.success,
-      text,
-      ...(result.success ? {} : { error: result.error ?? "Computer-use failed" }),
-      promptDataMode: "replace-data",
-      promptData: compactPromptProjection(action, result),
-      data: {
-        source: "computeruse",
-        computerUseAction: action,
-        result: { ...result, hasScreenshot: Boolean(result.screenshot), screenshot: undefined },
-      },
-    }
-  }),
+})
+
+interface WindowTarget {
+  readonly appName: MaybeText
+  readonly windowId: MaybeText
+  readonly windowTitle: MaybeText
 }
 
-interface ComputerUseHandlerContext {
-  readonly runtime: IAgentRuntime
-  readonly service: ComputerUseService
-  readonly message: Memory
-  readonly raw: Record<string, unknown>
-  readonly signal: AbortSignal | undefined
-  readonly callback: HandlerCallback | undefined
-  readonly runRelayed: <R>(fn: () => Promise<R>) => Promise<R>
+function targeting({ appName, windowId, windowTitle }: WindowTarget): Pick<WindowActionParams, "appName" | "windowId" | "windowTitle"> {
+  return { appName: given(appName), windowId: given(windowId), windowTitle: given(windowTitle) }
 }
 
-function createComputerUseHandler(
-  fn: (ctx: ComputerUseHandlerContext) => Promise<ActionResult>,
-): Action["handler"] {
-  return async (
-    runtime: IAgentRuntime,
-    message: Memory,
-    _state?: State,
-    options?: HandlerOptions | Record<string, unknown>,
-    callback?: HandlerCallback,
-  ): Promise<ActionResult> => {
-    const service = getComputerUseService(runtime)
-    if (!service) {
-      return { success: false, error: "ComputerUseService not available", text: "ComputerUseService not available." }
-    }
-    const raw = resolveActionParams<Record<string, unknown>>(message, options)
-    const signal = (options as { readonly abortSignal?: AbortSignal } | undefined)?.abortSignal
-    const ownerId = approvalOwnerIdFromMemory(message)
-    return fn({
-      runtime,
-      service,
-      message,
-      raw,
-      signal,
-      callback,
-      runRelayed: (task) => withApprovalRelay(service, callback, task, { ownerId }),
-    })
+async function windowCommand(params: WindowActionParams, tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const result = await relayed(service, tools, () => service.executeWindowAction(params, tools.signal))
+  const text = result.message ?? result.error ?? `Completed window ${params.action}.`
+  await told(tools.callback, text)
+  const shown = {
+    promptDataMode: "replace-data" as const,
+    promptData: {
+      action: params.action,
+      ok: result.success,
+      ...(result.windowId ? { windowId: result.windowId } : {}),
+      ...(result.windows ? { windowCount: result.windows.length, windows: result.windows.slice(0, 15).map((w) => ({ id: w.id, app: w.app, title: w.title })) } : {}),
+      ...(result.bounds ? { bounds: result.bounds } : {}),
+    },
+    data: { source: "computeruse", computerUseAction: `window:${params.action}`, result },
   }
+  return result.success ? { ...shown, text, filed: [] } : { ...shown, refused: text }
 }
 
-export const windowAction: Action = {
-  name: "WINDOW",
-  contexts: ["automation", "screen_time"],
-  contextGate: { anyOf: ["automation", "screen_time"] },
-  roleGate: { minRole: "OWNER" },
+export const windowAction: Action = defineAction(windowTool, {
   modelClass: "TEXT_SMALL",
   toolSchemaStrict: true,
   similes: ["MANAGE_WINDOW", "USE_WINDOW", "WINDOW", "WINDOW_ACTION"],
@@ -543,35 +477,20 @@ export const windowAction: Action = {
     "Manage desktop windows: list, focus, switch, arrange, move, minimize, maximize, restore, close, or query bounds/size/position.",
   descriptionCompressed:
     "Window: list|focus|switch|arrange|move|minimize|maximize|restore|close|bounds|size|position",
-  parameters: [
-    {
-      name: "action",
-      description: "Window operation verb.",
-      descriptionCompressed: "Verb.",
-      required: true,
-      schema: { type: "string", enum: [...WINDOW_ACTION_ENUM] },
-    },
-    {
-      name: "appName",
-      description: "Application name filter.",
-      descriptionCompressed: "App filter.",
-      required: false,
-      schema: { type: "string" },
-    },
-    {
-      name: "arrangement",
-      description: "Layout for arrange.",
-      descriptionCompressed: "tile|cascade|vertical|horizontal.",
-      required: false,
-      schema: { type: "string", enum: ["cascade", "horizontal", "tile", "vertical"] },
-    },
-    { name: "height", description: "Height for set_bounds.", descriptionCompressed: "Height.", required: false, schema: { type: "number", minimum: 1 } },
-    { name: "width", description: "Width for set_bounds.", descriptionCompressed: "Width.", required: false, schema: { type: "number", minimum: 1 } },
-    { name: "windowId", description: "Window identifier.", descriptionCompressed: "Window id.", required: false, schema: { type: "string" } },
-    { name: "windowTitle", description: "Window title query.", descriptionCompressed: "Title query.", required: false, schema: { type: "string" } },
-    { name: "x", description: "Target X coordinate.", descriptionCompressed: "X.", required: false, schema: { type: "number" } },
-    { name: "y", description: "Target Y coordinate.", descriptionCompressed: "Y.", required: false, schema: { type: "number" } },
-  ],
+  assumed: "ListWindows",
+  aliases: { list: "ListWindows" },
+  describe: {
+    action: "Window operation verb.",
+    appName: "Application name filter.",
+    arrangement: "Layout for arrange.",
+    height: "Height for set_bounds.",
+    width: "Width for set_bounds.",
+    windowId: "Window identifier.",
+    windowTitle: "Window title query.",
+    x: "Target X coordinate.",
+    y: "Target Y coordinate.",
+  },
+  bounds: { height: { minimum: 1 }, width: { minimum: 1 } },
   summarize: (result, params) => {
     const action = typeof params?.action === "string" ? params.action : "list"
     return `WINDOW ${action} ${result?.success ? "ok" : `err=${result?.error ?? "failed"}`}`
@@ -580,57 +499,74 @@ export const windowAction: Action = {
     const service = getComputerUseService(runtime)
     return service !== null && service.getCapabilities().windowList.available
   },
-  handler: createComputerUseHandler(async ({ service, raw, signal, callback, runRelayed }) => {
-    const token = String(raw.action ?? raw.subaction ?? raw.op ?? "list").trim().toLowerCase().replaceAll(/[\s-]+/g, "_") as WindowActionType
-    const params: WindowActionParams = { ...(raw as Omit<WindowActionParams, "action">), action: token }
-    const result = await runRelayed(() => service.executeWindowAction(params, signal))
-    const text = result.message ?? result.error ?? `Completed window ${token}.`
-    if (callback) await callback({ text })
-    return {
-      success: result.success,
-      text,
-      ...(result.success ? {} : { error: result.error ?? "Window action failed" }),
-      promptDataMode: "replace-data",
-      promptData: {
-        action: token,
-        ok: result.success,
-        ...(result.windowId ? { windowId: result.windowId } : {}),
-        ...(result.windows ? { windowCount: result.windows.length, windows: result.windows.slice(0, 15).map((w) => ({ id: w.id, app: w.app, title: w.title })) } : {}),
-        ...(result.bounds ? { bounds: result.bounds } : {}),
-      },
-      data: { source: "computeruse", computerUseAction: `window:${token}`, result },
-    }
-  }),
-}
+  handle: {
+    Arrange: ({ arrangement }, tools) => windowCommand({ action: "arrange", arrangement: given(arrangement)?.toLowerCase() }, tools),
+    Close: (target, tools) => windowCommand({ action: "close", ...targeting(target) }, tools),
+    Focus: (target, tools) => windowCommand({ action: "focus", ...targeting(target) }, tools),
+    GetApplicationWindows: ({ appName }, tools) => windowCommand({ action: "get_application_windows", appName }, tools),
+    GetCurrentWindowId: (_, tools) => windowCommand({ action: "get_current_window_id" }, tools),
+    GetWindowPosition: (target, tools) => windowCommand({ action: "get_window_position", ...targeting(target) }, tools),
+    GetWindowSize: (target, tools) => windowCommand({ action: "get_window_size", ...targeting(target) }, tools),
+    ListWindows: (_, tools) => windowCommand({ action: "list" }, tools),
+    Maximize: (target, tools) => windowCommand({ action: "maximize", ...targeting(target) }, tools),
+    Minimize: (target, tools) => windowCommand({ action: "minimize", ...targeting(target) }, tools),
+    Move: (target, tools) => windowCommand({ action: "move", ...targeting(target), x: target.x, y: target.y }, tools),
+    Restore: (target, tools) => windowCommand({ action: "restore", ...targeting(target) }, tools),
+    SetBounds: (target, tools) => windowCommand({ action: "set_bounds", ...targeting(target), x: target.x, y: target.y, width: target.width, height: target.height }, tools),
+    Switch: (target, tools) => windowCommand({ action: "switch", ...targeting(target) }, tools),
+  },
+})
 
 const CLIPBOARD_PREVIEW_CODE_UNITS = 4096
 
-export const clipboardAction: Action = {
-  name: "CLIPBOARD",
-  contexts: ["automation", "files", "screen_time"],
-  contextGate: { anyOf: ["automation", "files", "screen_time"] },
-  roleGate: { minRole: "OWNER" },
+async function readClipboard(tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const res = await relayed(service, tools, () => service.executeCommand("clipboard_read", {}, tools.signal))
+  if (!res.success) return { refused: res.error ?? "Clipboard read failed." }
+  const fullText = toWellFormedUnicode(String((res.data as { readonly text?: unknown } | undefined)?.text ?? ""))
+  const preview = fullText.length > CLIPBOARD_PREVIEW_CODE_UNITS
+    ? `${truncateWellFormed(fullText, CLIPBOARD_PREVIEW_CODE_UNITS - 1)}…`
+    : fullText
+  const text = fullText.length === 0 ? "Clipboard is empty." : preview
+  await told(tools.callback, text)
+  return {
+    text,
+    promptDataMode: "replace-data",
+    promptData: { action: "read", chars: fullText.length, truncated: fullText.length > CLIPBOARD_PREVIEW_CODE_UNITS, preview },
+    data: { source: "computeruse", computerUseAction: "clipboard:read", text: fullText },
+    filed: [],
+  }
+}
+
+async function writeClipboard(written: string, tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const res = await relayed(service, tools, () => service.executeCommand("clipboard_write", { text: written }, tools.signal))
+  if (!res.success) return { refused: res.error ?? "Clipboard write failed." }
+  const bytes = utf8ByteLength(written)
+  const text = `Wrote ${bytes} bytes to clipboard.`
+  await told(tools.callback, text)
+  return {
+    text,
+    promptDataMode: "replace-data",
+    promptData: { action: "write", bytes },
+    data: { source: "computeruse", computerUseAction: "clipboard:write", bytes },
+    filed: [],
+  }
+}
+
+export const clipboardAction: Action = defineAction(clipboardTool, {
   modelClass: "TEXT_SMALL",
   toolSchemaStrict: true,
   similes: ["CLIPBOARD", "CLIPBOARD_ACTION", "READ_CLIPBOARD", "USE_CLIPBOARD", "WRITE_CLIPBOARD"],
   description: "Read or write the host system clipboard (approval-gated).",
   descriptionCompressed: "Clipboard: read|write",
-  parameters: [
-    {
-      name: "action",
-      description: "Clipboard operation: read or write.",
-      descriptionCompressed: "read|write.",
-      required: true,
-      schema: { type: "string", enum: [...CLIPBOARD_ACTION_ENUM] },
-    },
-    {
-      name: "text",
-      description: "Text payload for action=write.",
-      descriptionCompressed: "Write text.",
-      required: false,
-      schema: { type: "string" },
-    },
-  ],
+  assumed: "Read",
+  describe: {
+    action: "Clipboard operation: read or write.",
+    text: "Text payload for action=write.",
+  },
   summarize: (result, params) => {
     const action = typeof params?.action === "string" ? params.action : "read"
     return `CLIPBOARD ${action} ${result?.success ? "ok" : `err=${result?.error ?? "failed"}`}`
@@ -639,45 +575,11 @@ export const clipboardAction: Action = {
     const service = getComputerUseService(runtime)
     return service !== null && service.getCapabilities().clipboard.available
   },
-  handler: createComputerUseHandler(async ({ service, raw, signal, callback, runRelayed }) => {
-    const op = String(raw.action ?? raw.subaction ?? raw.op ?? "read").trim().toLowerCase()
-    if (op === "read") {
-      const res = await runRelayed(() => service.executeCommand("clipboard_read", {}, signal))
-      if (!res.success) return { success: false, error: res.error, text: res.error ?? "Clipboard read failed." }
-      const fullText = toWellFormedUnicode(String((res.data as { readonly text?: unknown } | undefined)?.text ?? ""))
-      const preview = fullText.length > CLIPBOARD_PREVIEW_CODE_UNITS
-        ? `${truncateWellFormed(fullText, CLIPBOARD_PREVIEW_CODE_UNITS - 1)}…`
-        : fullText
-      const text = fullText.length === 0 ? "Clipboard is empty." : preview
-      if (callback) await callback({ text })
-      return {
-        success: true,
-        text,
-        promptDataMode: "replace-data",
-        promptData: { action: "read", chars: fullText.length, truncated: fullText.length > CLIPBOARD_PREVIEW_CODE_UNITS, preview },
-        data: { source: "computeruse", computerUseAction: "clipboard:read", text: fullText },
-      }
-    }
-    if (op === "write") {
-      if (typeof raw.text !== "string") {
-        return { success: false, error: "text is required for clipboard write", text: "text is required for clipboard write." }
-      }
-      const res = await runRelayed(() => service.executeCommand("clipboard_write", { text: raw.text }, signal))
-      if (!res.success) return { success: false, error: res.error, text: res.error ?? "Clipboard write failed." }
-      const bytes = utf8ByteLength(raw.text)
-      const text = `Wrote ${bytes} bytes to clipboard.`
-      if (callback) await callback({ text })
-      return {
-        success: true,
-        text,
-        promptDataMode: "replace-data",
-        promptData: { action: "write", bytes },
-        data: { source: "computeruse", computerUseAction: "clipboard:write", bytes },
-      }
-    }
-    return { success: false, error: `Unknown clipboard action: ${op}`, text: `Unknown clipboard action: ${op}` }
-  }),
-}
+  handle: {
+    Read: (_, tools) => readClipboard(tools),
+    Write: ({ text }, tools) => writeClipboard(text, tools),
+  },
+})
 
 export interface ComputerUseAgentParams {
   readonly goal: string
@@ -753,7 +655,7 @@ export async function runComputerUseAgentLoop(
   const startedAt = now()
   const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
   const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
-  const cascade = new Cascade({ brain, actor: getRegisteredActor() })
+  const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
   const trajectorySink: Array<Record<string, unknown>> = []
   const middlewares: AgentMiddleware[] = deps.middleware
@@ -894,54 +796,63 @@ export async function runComputerUseAgentLoop(
   }
 }
 
-export const computerUseAgentAction: Action = {
-  name: "COMPUTER_USE_AGENT",
-  contexts: ["admin", "automation", "screen_time"],
-  contextGate: { anyOf: ["admin", "automation", "screen_time"] },
-  roleGate: { minRole: "OWNER" },
+const IMAGE_POLICY: { readonly [P in ImagePolicy]: NonNullable<ComputerUseAgentParams["imagePolicy"]> } = { Always: "always", Never: "never", OnEscalation: "on-escalation" }
+
+export const computerUseAgentAction: Action = defineAction(computerUseAgent, {
   toolSchemaStrict: true,
   similes: ["DESKTOP_AGENT", "RUN_COMPUTER_AGENT", "SCREEN_AGENT"],
   description:
     "Autonomous desktop agent loop: observes the scene with dHash deduplication and text-first grounding, plans steps, and dispatches until the goal finishes.",
   descriptionCompressed: "Autonomous desktop loop for multi-step visual goals.",
-  parameters: [
-    { name: "goal", description: "Goal to achieve on screen.", descriptionCompressed: "Goal.", required: true, schema: { type: "string" } },
-    { name: "imagePolicy", description: "Image attachment policy: on-escalation, always, or never.", descriptionCompressed: "Image policy.", required: false, schema: { type: "string", enum: ["always", "never", "on-escalation"] } },
-    { name: "imageRetentionLast", description: "Max recent step screenshots retained.", descriptionCompressed: "Retain N images.", required: false, schema: { type: "number", minimum: 1 } },
-    { name: "maxDurationMs", description: "Wall-clock budget in ms.", descriptionCompressed: "Budget ms.", required: false, schema: { type: "number", minimum: 0 } },
-    { name: "maxSteps", description: "Maximum loop steps (default 10).", descriptionCompressed: "Max steps.", required: false, schema: { type: "number", minimum: 1, maximum: 30 } },
-    { name: "streamProgress", description: "Emit compact step progress updates.", descriptionCompressed: "Stream progress.", required: false, schema: { type: "boolean", default: false } },
-  ],
+  describe: {
+    goal: "Goal to achieve on screen.",
+    imagePolicy: "Image attachment policy: on_escalation, always, or never.",
+    imageRetentionLast: "Max recent step screenshots retained.",
+    maxDurationMs: "Wall-clock budget in ms.",
+    maxSteps: "Maximum loop steps (default 10).",
+    streamProgress: "Emit compact step progress updates.",
+  },
+  bounds: { goal: { minLength: 1 }, imageRetentionLast: { minimum: 1 }, maxDurationMs: { minimum: 0 }, maxSteps: { minimum: 1, maximum: 30 } },
   summarize: (result) => `COMPUTER_USE_AGENT ${result?.success ? "finished" : `stopped(${result?.error ?? "err"})`}`,
   validate: async (runtime: IAgentRuntime): Promise<boolean> => getComputerUseService(runtime) !== null,
-  handler: createComputerUseHandler(async ({ runtime, service, raw, signal, callback, runRelayed }) => {
-    const params = raw as unknown as ComputerUseAgentParams
-    if (!params.goal || typeof params.goal !== "string") {
-      return { success: false, error: "COMPUTER_USE_AGENT requires a goal string", text: "COMPUTER_USE_AGENT requires a goal string." }
-    }
-    const report = await runRelayed(() => runComputerUseAgentLoop(runtime, { ...params, signal }, service, {
-      onCompactStepProgress: callback ? async (content) => { await callback(content, "COMPUTER_USE_AGENT") } : undefined,
-    }))
-    const text = report.reason === "finish"
-      ? `Computer-use agent finished after ${report.steps.length} step(s): goal="${report.goal}"`
-      : `Computer-use agent stopped (${report.reason}) after ${report.steps.length} step(s): ${report.error ?? report.reason}`
-    if (callback) await callback({ text })
-    return {
-      success: report.reason === "finish",
-      ...(report.reason === "finish" ? {} : { error: report.error ?? text }),
-      text,
-      promptDataMode: "replace-data",
-      promptData: {
-        goal: report.goal,
-        reason: report.reason,
-        stepCount: report.steps.length,
-        tokensSaved: report.tokensSaved,
-        tailSteps: report.steps.slice(-3).map((s) => ({ step: s.step, kind: s.actionKind, ok: s.result.success })),
-      },
-      data: { source: "computeruse", computerUseAction: "COMPUTER_USE_AGENT", report },
-    }
-  }),
-}
+  handle: {
+    PursueGoal: async ({ goal, imagePolicy, imageRetentionLast, maxDurationMs, maxSteps, streamProgress }, tools) => {
+      const service = getComputerUseService(tools.runtime)
+      if (!service) return NO_SERVICE
+      if (goal.length === 0) return { refused: "COMPUTER_USE_AGENT requires a goal string." }
+      const policy = given(imagePolicy)
+      const { callback } = tools
+      const params: ComputerUseAgentParams = {
+        goal,
+        maxSteps: given(maxSteps),
+        streamProgress: given(streamProgress),
+        maxDurationMs: given(maxDurationMs),
+        imageRetentionLast: given(imageRetentionLast),
+        imagePolicy: policy === undefined ? undefined : IMAGE_POLICY[policy],
+        signal: tools.signal,
+      }
+      const report = await relayed(service, tools, () => runComputerUseAgentLoop(tools.runtime, params, service, {
+        onCompactStepProgress: callback ? async (content) => { await callback(content, "COMPUTER_USE_AGENT") } : undefined,
+      }))
+      const text = report.reason === "finish"
+        ? `Computer-use agent finished after ${report.steps.length} step(s): goal="${report.goal}"`
+        : `Computer-use agent stopped (${report.reason}) after ${report.steps.length} step(s): ${report.error ?? report.reason}`
+      await told(callback, text)
+      const shown = {
+        promptDataMode: "replace-data" as const,
+        promptData: {
+          goal: report.goal,
+          reason: report.reason,
+          stepCount: report.steps.length,
+          tokensSaved: report.tokensSaved,
+          tailSteps: report.steps.slice(-3).map((s) => ({ step: s.step, kind: s.actionKind, ok: s.result.success })),
+        },
+        data: { source: "computeruse", computerUseAction: "COMPUTER_USE_AGENT", report },
+      }
+      return report.reason === "finish" ? { ...shown, text, filed: [] } : { ...shown, refused: text }
+    },
+  },
+})
 
 const EXPLICIT_COMPUTER_USE_PATTERN =
   /\b(?:use|via|with|using)\s+(?:computer\s*use|computeruse|desktop\s*control)\b|\b(?:computer\s*use|computeruse)\s+(?:to|and)\b/i

@@ -1,32 +1,34 @@
-// spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
+// spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/shellSession.md, "SHELL runs commands and manages background jobs and history for an admin"; spec/codingTools/worktree.md, "WORKTREE enters and exits git worktrees for an admin"
 import {
+  defineAction,
   hasOwnerAccess,
+  serviceOf,
   type Action,
   type ActionResult,
   type HandlerCallback,
   type IAgentRuntime,
   type Memory,
   type ProviderDataRecord,
-  type State,
 } from "@elizaos/core"
 import { mayRunCommand } from "../../gen/codingTools.effect.vibe"
-import { mayWriteBackgroundStdin } from "../../gen/codingTools__shellSession.effect.vibe"
+import { mayWriteBackgroundStdin, shellTool, type ShellToolInput } from "../../gen/codingTools__shellSession.effect.vibe"
+import { worktreeTool, type WorktreeToolInput } from "../../gen/codingTools__worktree.effect.vibe"
 import {
   beginLocalWorkspaceDeltaObservation,
   finishLocalWorkspaceDeltaObservation,
   persistShellOutputArtifact,
   readShellOutputArtifactPage,
-  type ShellOutputArtifactStream,
 } from "../lib/artifacts.vibe"
 import {
   DEFAULT_OUTPUT_MAX_BYTES,
   DEFAULT_OUTPUT_MAX_LINES,
   failureToActionResult,
-  readBoolParam,
-  readNumberParam,
+  filedBy,
+  given,
   readPositiveIntSetting,
-  readStringParam,
   readStringSetting,
+  refusedBy,
+  settled,
   successActionResult,
   summarizeShellCommand,
   truncateTail,
@@ -43,10 +45,15 @@ import {
   type StdinTarget,
 } from "../lib/security.vibe"
 import {
+  backgroundShellServiceKey,
   platformShellDialect,
   resolveInputPath,
   runGitCommand,
   runShellProcessNode,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
+  shellServiceKey,
+  statPathNode,
   workspaceAccess,
   type BackgroundShellService,
   type BackgroundShellSessionSnapshot,
@@ -54,62 +61,13 @@ import {
   type SessionCwdService,
   type ShellService,
 } from "../services/services.vibe"
-import {
-  BACKGROUND_SHELL_SERVICE,
-  CODING_TOOLS_CONTEXTS,
-  SANDBOX_SERVICE,
-  SESSION_CWD_SERVICE,
-  SHELL_SERVICE,
-} from "../types.vibe"
 
 const TIMEOUT_MIN_MS = 100
 const TIMEOUT_MAX_MS = 600_000
 const DEFAULT_TIMEOUT_MS = 120_000
 
-type ShellSubaction =
-  | "run"
-  | "read_output_artifact"
-  | "start_background"
-  | "poll_background"
-  | "write_background"
-  | "kill_background"
-  | "list_background"
-  | "clear_history"
-  | "view_history"
-
-function normalizeShellSubaction(raw: string | undefined): ShellSubaction | undefined {
-  if (raw === undefined || raw.trim() === "") return "run"
-  const norm = raw.trim().toLowerCase().replace(/-/g, "_")
-  switch (norm) {
-    case "run":
-    case "exec":
-    case "execute":
-      return "run"
-    case "read_artifact":
-    case "read_output_artifact":
-      return "read_output_artifact"
-    case "start_background":
-      return "start_background"
-    case "poll_background":
-      return "poll_background"
-    case "write_background":
-      return "write_background"
-    case "kill_background":
-      return "kill_background"
-    case "list_background":
-      return "list_background"
-    case "clear_history":
-    case "history_clear":
-      return "clear_history"
-    case "view_history":
-    case "show_history":
-    case "list_history":
-    case "history_view":
-      return "view_history"
-    default:
-      return undefined
-  }
-}
+type ShellRequest<V extends Exclude<ShellToolInput, string>["tag"]> = Omit<Extract<ShellToolInput, { readonly tag: V }>, "tag">
+type Confirmation = Pick<ShellRequest<"Run">, "confirm" | "confirmation_challenge">
 
 function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefined): { readonly ok: true; readonly ms: number } | { readonly ok: false; readonly message: string } {
   const configuredRaw = runtime.getSetting("CODING_TOOLS_SHELL_TIMEOUT_MS")
@@ -134,8 +92,8 @@ async function resolveValidatedCwd(
   conversationId: string,
   requestedCwd: string | undefined,
 ): Promise<{ readonly ok: true; readonly cwd: string; readonly root: string } | { readonly ok: false; readonly result: ActionResult }> {
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) {
     return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   }
@@ -154,20 +112,27 @@ async function resolveValidatedCwd(
       result: failureToActionResult({ reason: check.reason === "blocked" ? "path_blocked" : "invalid_param", message: check.message }),
     }
   }
+  const stat = await statPathNode(check.resolved)
+  if (!stat.exists) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `working directory does not exist: ${check.resolved}` }) }
+  }
+  if (!stat.isDirectory) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `working directory is not a directory: ${check.resolved}` }) }
+  }
   return { ok: true, cwd: check.resolved, root: check.root }
 }
 
 async function requireOwnerConfirmation(params: {
   readonly runtime: IAgentRuntime
   readonly message: Memory
-  readonly options: unknown
+  readonly confirmation: Confirmation
   readonly callback: HandlerCallback | undefined
   readonly command: string
   readonly cwd: string
   readonly reason: string
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly result: ActionResult }> {
-  const challenge = readStringParam(params.options, "confirmation_challenge")
-  if (readBoolParam(params.options, "confirm") !== true || !challenge) {
+  const challenge = given(params.confirmation.confirmation_challenge)
+  if (given(params.confirmation.confirm) !== true || !challenge) {
     if (!params.callback) {
       return {
         ok: false,
@@ -220,7 +185,7 @@ function extraDeniedCommands(runtime: IAgentRuntime): string[] {
 async function gateBackgroundStdin(params: {
   readonly runtime: IAgentRuntime
   readonly message: Memory
-  readonly options: unknown
+  readonly confirmation: Confirmation
   readonly callback: HandlerCallback | undefined
   readonly snapshot: BackgroundShellSessionSnapshot
   readonly target: StdinTarget
@@ -236,7 +201,7 @@ async function gateBackgroundStdin(params: {
   const confirmation = await requireOwnerConfirmation({
     runtime: params.runtime,
     message: params.message,
-    options: params.options,
+    confirmation: params.confirmation,
     callback: params.callback,
     command: params.stdin,
     cwd: params.snapshot.cwd,
@@ -248,35 +213,265 @@ async function gateBackgroundStdin(params: {
     : { ok: false, result: failureToActionResult({ reason: "path_blocked", message: "stdin refused by the command policy" }) }
 }
 
-export const shellAction: Action = {
-  name: "SHELL",
-  contexts: [...CODING_TOOLS_CONTEXTS],
-  contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS] },
-  roleGate: { minRole: "ADMIN" },
+const NO_ROOM = failureToActionResult({ reason: "missing_param", message: "no roomId" })
+const NO_BACKGROUND = failureToActionResult({ reason: "internal", message: "background shell service unavailable" })
+const NO_HISTORY = failureToActionResult({ reason: "internal", message: "shell history service unavailable" })
+
+function backgroundOf(runtime: IAgentRuntime): BackgroundShellService | null {
+  return serviceOf(runtime, backgroundShellServiceKey)
+}
+
+function historyOf(runtime: IAgentRuntime): ShellService | null {
+  return serviceOf(runtime, shellServiceKey)
+}
+
+async function admitCommand(params: {
+  readonly runtime: IAgentRuntime
+  readonly message: Memory
+  readonly callback: HandlerCallback | undefined
+  readonly conversationId: string
+  readonly command: string
+  readonly cwd: string | undefined
+  readonly confirmation: Confirmation
+}): Promise<{ readonly ok: true; readonly cwd: string } | { readonly ok: false; readonly result: ActionResult }> {
+  const { runtime, command } = params
+  if (command.trim().length === 0) {
+    return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "command is required" }) }
+  }
+  const dialect = platformShellDialect()
+  const deniedPattern = isForbiddenCommand(command, extraDeniedCommands(runtime), dialect)
+  if (deniedPattern) {
+    return { ok: false, result: failureToActionResult({ reason: "path_blocked", message: `command denied by policy: ${deniedPattern}` }) }
+  }
+  const cwdRes = await resolveValidatedCwd(runtime, params.conversationId, params.cwd)
+  if (!cwdRes.ok) return cwdRes
+  const verdict = classifyDestructiveCommand(command, dialect)
+  if (verdict.destructive) {
+    const confirmation = await requireOwnerConfirmation({
+      runtime,
+      message: params.message,
+      confirmation: params.confirmation,
+      callback: params.callback,
+      command,
+      cwd: cwdRes.cwd,
+      reason: verdict.reason ?? "high risk",
+    })
+    if (!confirmation.ok) return confirmation
+  }
+  const commandKey = destructiveCommandDigest(command)
+  const access = workspaceAccess(cwdRes.root, verdict.destructive)
+  if (!mayRunCommand(access, { inWorkspace: cwdRes.root, commandKey, needsApproval: verdict.destructive }, verdict.destructive ? commandKey : "")) {
+    return { ok: false, result: failureToActionResult({ reason: "path_blocked", message: "command is not authorized in this workspace" }) }
+  }
+  return { ok: true, cwd: cwdRes.cwd }
+}
+
+async function runCommand(
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+  conversationId: string,
+  run: ShellRequest<"Run">,
+): Promise<ActionResult> {
+  const { command } = run
+  const admitted = await admitCommand({ runtime, message, callback, conversationId, command, cwd: given(run.cwd), confirmation: run })
+  if (!admitted.ok) return admitted.result
+  const { cwd } = admitted
+
+  const timeoutRes = resolveShellTimeout(runtime, given(run.timeout))
+  if (!timeoutRes.ok) return failureToActionResult({ reason: "invalid_param", message: timeoutRes.message })
+
+  const deltaObs = await beginLocalWorkspaceDeltaObservation(cwd)
+  const proc = await runShellProcessNode(command, { cwd, timeoutMs: timeoutRes.ms })
+  const delta = await finishLocalWorkspaceDeltaObservation(deltaObs)
+
+  const redactedCmd = redactShellText(runtime, command)
+  const redactedCwd = redactShellText(runtime, cwd)
+  const redactedOut = redactShellText(runtime, proc.stdout)
+  const redactedErr = redactShellText(runtime, proc.stderr)
+
+  historyOf(runtime)?.recordHistory(conversationId, {
+    command: redactedCmd,
+    cwd: redactedCwd,
+    exitCode: proc.exitCode,
+    timestamp: Date.now(),
+    stdoutPreview: redactedOut.slice(0, 200),
+  })
+
+  const outTail = truncateTail(redactedOut, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  const errTail = truncateTail(redactedErr, 100, 6144)
+  const needsSpill = outTail.truncated || errTail.truncated
+  const artifact = needsSpill
+    ? await persistShellOutputArtifact({ conversationId, stdout: redactedOut, stderr: redactedErr })
+    : undefined
+
+  const sections: string[] = [`$ ${redactedCmd}`, `[exit ${proc.exitCode}]`]
+  if (outTail.text) sections.push(outTail.text)
+  if (errTail.text) sections.push(`[stderr]\n${errTail.text}`)
+  if (artifact) {
+    sections.push(`[Output spilled: handle=${artifact.handle} stdout=${artifact.source.stdout.lines}L/${artifact.source.stdout.bytes}B stderr=${artifact.source.stderr.lines}L/${artifact.source.stderr.bytes}B. Use SHELL action=read_output_artifact]`)
+  }
+  const deltaCount = delta.created.length + delta.modified.length + delta.deleted.length
+  if (deltaCount > 0) {
+    sections.push(`[Workspace delta: +${delta.created.length} ~${delta.modified.length} -${delta.deleted.length}]`)
+  }
+  const combinedOutput = sections.join("\n")
+  const diagnostics = proc.exitCode !== 0 ? extractCompactFailureDiagnostics(`${redactedOut}\n${redactedErr}`) : []
+  const verification = shellVerificationReceipt({ command: redactedCmd, exitCode: proc.exitCode, output: `${redactedOut}\n${redactedErr}` })
+
+  const fullData: ProviderDataRecord = {
+    command: redactedCmd,
+    cwd: redactedCwd,
+    exit_code: proc.exitCode,
+    signal: proc.signal,
+    output_truncated: needsSpill,
+    ...(artifact ? { output_artifact_handle: artifact.handle, output_artifact_revision: artifact.contentRevision } : {}),
+    workspace_delta: delta,
+    ...(diagnostics.length > 0 ? { diagnostics } : {}),
+  }
+  const promptData: ProviderDataRecord = {
+    exit_code: proc.exitCode,
+    ...(artifact ? { output_artifact_handle: artifact.handle } : {}),
+    ...(diagnostics.length > 0 ? { diagnostics } : {}),
+    ...(deltaCount > 0 ? { delta_counts: { created: delta.created.length, modified: delta.modified.length, deleted: delta.deleted.length } } : {}),
+  }
+
+  if (proc.outcome === "spawn_failed" || proc.outcome === "output_overflow") {
+    const failureMessage = proc.outcome === "output_overflow"
+      ? "command output exceeded the 16 MiB capture buffer"
+      : `shell could not start (${proc.errorCode ?? "unknown"})`
+    return failureToActionResult({ reason: "io_error", message: `${failureMessage}\n${combinedOutput}` }, fullData, promptData)
+  }
+  if (proc.timedOut) {
+    return {
+      ...(verification ? { verification } : {}),
+      ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms\n${combinedOutput}` }, fullData, promptData),
+    }
+  }
+  if (proc.exitCode !== 0) {
+    return {
+      ...(verification ? { verification } : {}),
+      ...failureToActionResult({ reason: "command_failed", message: `exit ${proc.exitCode}\n${combinedOutput}` }, fullData, promptData),
+    }
+  }
+  return {
+    ...(verification ? { verification } : {}),
+    ...successActionResult(combinedOutput, fullData, promptData),
+  }
+}
+
+async function readOutputArtifact(conversationId: string, read: ShellRequest<"ReadOutputArtifact">): Promise<ActionResult> {
+  const stream = read.artifact_stream === "Stderr" ? "stderr" : "stdout"
+  const pageRes = await readShellOutputArtifactPage({
+    conversationId,
+    handle: read.handle,
+    stream,
+    offset: given(read.artifact_offset),
+    limit: given(read.artifact_limit),
+  })
+  if (!pageRes.ok) return failureToActionResult({ reason: "invalid_param", message: pageRes.message })
+  const p = pageRes.page
+  const suffix = p.hasMore ? `\n[More ${stream}: offset=${p.nextOffset}/${p.totalChars} handle=${p.handle}]` : ""
+  const summary: ProviderDataRecord = {
+    handle: p.handle,
+    stream: p.stream,
+    offset: p.offset,
+    next_offset: p.nextOffset,
+    total_chars: p.totalChars,
+    has_more: p.hasMore,
+  }
+  return successActionResult(p.content + suffix, summary, summary)
+}
+
+function pollBackground(runtime: IAgentRuntime, conversationId: string, poll: ShellRequest<"PollBackground">): ActionResult {
+  const bgSvc = backgroundOf(runtime)
+  if (!bgSvc) return NO_BACKGROUND
+  const polled = bgSvc.poll({
+    conversationId,
+    handle: poll.handle,
+    stdoutOffset: given(poll.stdout_offset),
+    stderrOffset: given(poll.stderr_offset),
+  })
+  if (!polled.ok) return failureToActionResult({ reason: "invalid_param", message: polled.message })
+  const res = polled.result
+  const snap = res.snapshot
+  const parts = [`[${snap.handle} ${snap.status}${snap.exitCode !== null ? ` exit=${snap.exitCode}` : ""}${snap.signal !== null ? ` signal=${snap.signal}` : ""}]`]
+  if (res.stdout.text) parts.push(res.stdout.text)
+  if (res.stderr.text) parts.push(`[stderr]\n${res.stderr.text}`)
+  if (res.stdout.hasMore || res.stderr.hasMore) {
+    parts.push(`[More output: stdout ${res.stdout.nextOffset}/${res.stdout.totalChars}, stderr ${res.stderr.nextOffset}/${res.stderr.totalChars} chars. Poll again with stdout_offset=${res.stdout.nextOffset} stderr_offset=${res.stderr.nextOffset}]`)
+  }
+  if (snap.stdoutDroppedChars > 0 || snap.stderrDroppedChars > 0) {
+    parts.push(`[Dropped after the 1000000-char session buffer filled: stdout ${snap.stdoutDroppedChars} chars, stderr ${snap.stderrDroppedChars} chars]`)
+  }
+  const summary: ProviderDataRecord = {
+    handle: snap.handle,
+    status: snap.status,
+    exit_code: snap.exitCode,
+    signal: snap.signal,
+    stdout_offset: res.stdout.nextOffset,
+    stderr_offset: res.stderr.nextOffset,
+    truncated: res.stdout.hasMore || res.stderr.hasMore,
+    stdout_dropped_chars: snap.stdoutDroppedChars,
+    stderr_dropped_chars: snap.stderrDroppedChars,
+  }
+  return successActionResult(parts.join("\n"), { ...summary, snapshot: res.snapshot }, summary)
+}
+
+async function writeBackground(
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+  conversationId: string,
+  write: ShellRequest<"WriteBackground">,
+): Promise<ActionResult> {
+  const bgSvc = backgroundOf(runtime)
+  if (!bgSvc) return NO_BACKGROUND
+  const { handle, stdin } = write
+  const described = bgSvc.describe({ conversationId, handle })
+  if (!described.ok) return failureToActionResult({ reason: "invalid_param", message: described.message })
+  const target = bgSvc.stdinTarget({ conversationId, handle })
+  if (!target.ok) return failureToActionResult({ reason: "invalid_param", message: target.message })
+  const gate = await gateBackgroundStdin({ runtime, message, confirmation: write, callback, snapshot: described.snapshot, target: target.target, stdin })
+  if (!gate.ok) return gate.result
+  const written = bgSvc.write({ conversationId, handle, stdin })
+  if (!written.ok) return failureToActionResult({ reason: "invalid_param", message: written.message })
+  return successActionResult(`Wrote ${written.bytesWritten} bytes to ${handle}`, { handle, bytes_written: written.bytesWritten })
+}
+
+export const shellAction: Action = defineAction(shellTool, {
   cacheStable: true,
   cacheScope: "agent",
   toolSchemaStrict: true,
   similes: ["BASH", "RUN_COMMAND", "EXEC", "TERMINAL"],
   description: "Run shell commands with bounded tail output and artifact paging, manage background jobs, or view/clear shell history.",
-  descriptionCompressed: "SHELL: run|read_output_artifact|start/poll/write/kill/list_background|view/clear_history.",
-  parameters: [
-    { name: "action", description: "Subaction (default run).", descriptionCompressed: "Subaction", required: false, schema: { type: "string", enum: ["clear_history", "kill_background", "list_background", "poll_background", "read_output_artifact", "run", "start_background", "view_history", "write_background"] } },
-    { name: "artifact_limit", description: "Artifact page chars (max 20000).", descriptionCompressed: "Page chars", required: false, schema: { type: "number" } },
-    { name: "artifact_offset", description: "Artifact char offset.", descriptionCompressed: "Char offset", required: false, schema: { type: "number" } },
-    { name: "artifact_stream", description: "stdout or stderr.", descriptionCompressed: "Stream", required: false, schema: { type: "string", enum: ["stderr", "stdout"] } },
-    { name: "command", description: "Shell command to run.", descriptionCompressed: "Command", required: false, schema: { type: "string" } },
-    { name: "confirm", description: "Confirm destructive command.", descriptionCompressed: "Confirm", required: false, schema: { type: "boolean" } },
-    { name: "confirmation_challenge", description: "One-time challenge token.", descriptionCompressed: "Challenge token", required: false, schema: { type: "string" } },
-    { name: "cwd", description: "Working directory.", descriptionCompressed: "Cwd", required: false, schema: { type: "string" } },
-    { name: "description", description: "Short command label.", descriptionCompressed: "Label", required: false, schema: { type: "string" } },
-    { name: "handle", description: "Background or artifact handle.", descriptionCompressed: "Handle", required: false, schema: { type: "string" } },
-    { name: "limit", description: "History limit.", descriptionCompressed: "Limit", required: false, schema: { type: "number" } },
-    { name: "stderr_offset", description: "Background stderr cursor.", descriptionCompressed: "Stderr offset", required: false, schema: { type: "number" } },
-    { name: "stdin", description: "Text to write to background stdin.", descriptionCompressed: "Stdin", required: false, schema: { type: "string" } },
-    { name: "stdout_offset", description: "Background stdout cursor.", descriptionCompressed: "Stdout offset", required: false, schema: { type: "number" } },
-    { name: "timeout", description: "Hard timeout ms [100..600000].", descriptionCompressed: "Timeout ms", required: false, schema: { type: "number" } },
-  ],
-  validate: async () => true,
+  descriptionCompressed: "Run commands, page artifacts, manage background jobs and history.",
+  assumed: "Run",
+  aliases: {
+    exec: "Run",
+    execute: "Run",
+    read_artifact: "ReadOutputArtifact",
+    history_clear: "ClearHistory",
+    show_history: "ViewHistory",
+    list_history: "ViewHistory",
+    history_view: "ViewHistory",
+  },
+  describe: {
+    action: "Op (default run)",
+    artifact_limit: "Page chars",
+    artifact_offset: "Char offset",
+    artifact_stream: "Stream",
+    command: "Command",
+    confirm: "Confirm",
+    confirmation_challenge: "Challenge token",
+    cwd: "Cwd",
+    handle: "Handle",
+    limit: "History limit",
+    stderr_offset: "Stderr offset",
+    stdin: "Stdin",
+    stdout_offset: "Stdout offset",
+    timeout: "Timeout ms",
+  },
   summarize: (result, params) => {
     if (!result) return undefined
     const data = result.data as Record<string, unknown> | undefined
@@ -287,280 +482,101 @@ export const shellAction: Action = {
     const code = data?.exit_code
     return cmd ? `${cmd}${typeof code === "number" ? ` [exit ${code}]` : ""}` : undefined
   },
-  handler: async (runtime, message, _state, options, callback): Promise<ActionResult> => {
-    const conversationId = conversationIdOf(message)
-    if (!conversationId) return failureToActionResult({ reason: "missing_param", message: "no roomId" })
-
-    const subaction = normalizeShellSubaction(readStringParam(options, "action"))
-    if (!subaction) {
-      return failureToActionResult({ reason: "invalid_param", message: "unsupported SHELL action" })
-    }
-
-    if (subaction === "read_output_artifact") {
-      const handle = readStringParam(options, "handle")
-      const streamRaw = readStringParam(options, "artifact_stream")
-      if (!handle) return failureToActionResult({ reason: "missing_param", message: "handle is required" })
-      if (streamRaw !== "stdout" && streamRaw !== "stderr") {
-        return failureToActionResult({ reason: "missing_param", message: "artifact_stream must be stdout or stderr" })
-      }
-      const stream: ShellOutputArtifactStream = streamRaw
-      const pageRes = await readShellOutputArtifactPage({
-        conversationId,
-        handle,
-        stream,
-        offset: readNumberParam(options, "artifact_offset"),
-        limit: readNumberParam(options, "artifact_limit"),
-      })
-      if (!pageRes.ok) return failureToActionResult({ reason: "invalid_param", message: pageRes.message })
-      const p = pageRes.page
-      const suffix = p.hasMore ? `\n[More ${stream}: offset=${p.nextOffset}/${p.totalChars} handle=${p.handle}]` : ""
-      const summary: ProviderDataRecord = {
-        handle: p.handle,
-        stream: p.stream,
-        offset: p.offset,
-        next_offset: p.nextOffset,
-        total_chars: p.totalChars,
-        has_more: p.hasMore,
-      }
-      return successActionResult(p.content + suffix, summary, summary)
-    }
-
-    if (subaction === "clear_history" || subaction === "view_history") {
-      const shellSvc = runtime.getService(SHELL_SERVICE) as ShellService | null
-      if (!shellSvc) return failureToActionResult({ reason: "internal", message: "shell history service unavailable" })
-      if (subaction === "clear_history") {
-        shellSvc.clearHistory(conversationId)
-        return successActionResult("Shell command history cleared.", { cleared: true })
-      }
-      const entries = shellSvc.getHistory(conversationId, readNumberParam(options, "limit"))
-      const lines = entries.length === 0
-        ? "(no shell history)"
-        : entries.map((e, i) => `${i + 1}. [exit ${e.exitCode}] ${e.command} (${e.cwd})`).join("\n")
-      return successActionResult(lines, { count: entries.length, entries }, { count: entries.length })
-    }
-
-    const bgSvc = runtime.getService(BACKGROUND_SHELL_SERVICE) as BackgroundShellService | null
-    if (subaction === "list_background") {
-      if (!bgSvc) return failureToActionResult({ reason: "internal", message: "background shell service unavailable" })
+  handle: {
+    Run: async (run, { runtime, message, callback }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      return filedBy(await runCommand(runtime, message, callback, conversationId, run), conversationId, () => shellTool.debt("shell.run"))
+    },
+    ReadOutputArtifact: async (read, { message }) => {
+      const conversationId = conversationIdOf(message)
+      return settled(conversationId ? await readOutputArtifact(conversationId, read) : NO_ROOM)
+    },
+    StartBackground: async (start, { runtime, message, callback }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      const bgSvc = backgroundOf(runtime)
+      if (!bgSvc) return refusedBy(NO_BACKGROUND)
+      const admitted = await admitCommand({ runtime, message, callback, conversationId, command: start.command, cwd: given(start.cwd), confirmation: start })
+      if (!admitted.ok) return refusedBy(admitted.result)
+      const started = bgSvc.startSession({ conversationId, command: start.command, cwd: admitted.cwd, history: historyOf(runtime) })
+      if (!started.ok) return refusedBy(failureToActionResult({ reason: "invalid_param", message: started.message }))
+      const snap = started.snapshot
+      const summary: ProviderDataRecord = { handle: snap.handle, status: snap.status, cwd: snap.cwd, stdout_offset: 0, stderr_offset: 0 }
+      return filedBy(successActionResult(`Started background session ${snap.handle}`, { ...summary, snapshot: snap }, summary), snap.handle, () => shellTool.debt("shell.start_background"))
+    },
+    PollBackground: async (poll, { runtime, message }) => {
+      const conversationId = conversationIdOf(message)
+      return settled(conversationId ? pollBackground(runtime, conversationId, poll) : NO_ROOM)
+    },
+    WriteBackground: async (write, { runtime, message, callback }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      return filedBy(await writeBackground(runtime, message, callback, conversationId, write), write.handle, () => shellTool.debt("shell.write_background"))
+    },
+    KillBackground: async (kill, { runtime, message }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      const bgSvc = backgroundOf(runtime)
+      if (!bgSvc) return refusedBy(NO_BACKGROUND)
+      const killed = bgSvc.kill({ conversationId, handle: kill.handle })
+      if (!killed.ok) return refusedBy(failureToActionResult({ reason: "invalid_param", message: killed.message }))
+      return filedBy(successActionResult(killed.snapshot.status === "exited" ? `Background session ${kill.handle} already exited` : `Terminated ${kill.handle}`, { handle: kill.handle, status: killed.snapshot.status }), kill.handle, () => shellTool.debt("shell.kill_background"))
+    },
+    ListBackground: async (_, { runtime, message }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      const bgSvc = backgroundOf(runtime)
+      if (!bgSvc) return refusedBy(NO_BACKGROUND)
       const sessions = bgSvc.list(conversationId)
       const text = sessions.length === 0
         ? "(no background sessions)"
         : sessions.map((s) => `- ${s.handle} [${s.status}] ${s.command}`).join("\n")
-      return successActionResult(text, { sessions }, { count: sessions.length, handles: sessions.map((s) => s.handle) })
-    }
-
-    if (subaction === "poll_background") {
-      if (!bgSvc) return failureToActionResult({ reason: "internal", message: "background shell service unavailable" })
-      const handle = readStringParam(options, "handle")
-      if (!handle) return failureToActionResult({ reason: "missing_param", message: "handle is required" })
-      const polled = bgSvc.poll({
-        conversationId,
-        handle,
-        stdoutOffset: readNumberParam(options, "stdout_offset"),
-        stderrOffset: readNumberParam(options, "stderr_offset"),
-      })
-      if (!polled.ok) return failureToActionResult({ reason: "invalid_param", message: polled.message })
-      const res = polled.result
-      const snap = res.snapshot
-      const parts = [`[${snap.handle} ${snap.status}${snap.exitCode !== null ? ` exit=${snap.exitCode}` : ""}]`]
-      if (res.stdout.text) parts.push(res.stdout.text)
-      if (res.stderr.text) parts.push(`[stderr]\n${res.stderr.text}`)
-      if (res.stdout.hasMore || res.stderr.hasMore) {
-        parts.push(`[More output: stdout ${res.stdout.nextOffset}/${res.stdout.totalChars}, stderr ${res.stderr.nextOffset}/${res.stderr.totalChars} chars. Poll again with stdout_offset=${res.stdout.nextOffset} stderr_offset=${res.stderr.nextOffset}]`)
-      }
-      if (snap.stdoutDroppedChars > 0 || snap.stderrDroppedChars > 0) {
-        parts.push(`[Dropped after the 1000000-char session buffer filled: stdout ${snap.stdoutDroppedChars} chars, stderr ${snap.stderrDroppedChars} chars]`)
-      }
-      const summary: ProviderDataRecord = {
-        handle: snap.handle,
-        status: snap.status,
-        exit_code: snap.exitCode,
-        stdout_offset: res.stdout.nextOffset,
-        stderr_offset: res.stderr.nextOffset,
-        truncated: res.stdout.hasMore || res.stderr.hasMore,
-        stdout_dropped_chars: snap.stdoutDroppedChars,
-        stderr_dropped_chars: snap.stderrDroppedChars,
-      }
-      return successActionResult(parts.join("\n"), { ...summary, snapshot: res.snapshot }, summary)
-    }
-
-    if (subaction === "write_background") {
-      if (!bgSvc) return failureToActionResult({ reason: "internal", message: "background shell service unavailable" })
-      const handle = readStringParam(options, "handle")
-      const stdin = readStringParam(options, "stdin")
-      if (!handle) return failureToActionResult({ reason: "missing_param", message: "handle is required" })
-      if (stdin === undefined) return failureToActionResult({ reason: "missing_param", message: "stdin is required" })
-      const described = bgSvc.describe({ conversationId, handle })
-      if (!described.ok) return failureToActionResult({ reason: "invalid_param", message: described.message })
-      const target = bgSvc.stdinTarget({ conversationId, handle })
-      if (!target.ok) return failureToActionResult({ reason: "invalid_param", message: target.message })
-      const gate = await gateBackgroundStdin({ runtime, message, options, callback, snapshot: described.snapshot, target: target.target, stdin })
-      if (!gate.ok) return gate.result
-      const written = bgSvc.write({ conversationId, handle, stdin })
-      if (!written.ok) return failureToActionResult({ reason: "invalid_param", message: written.message })
-      return successActionResult(`Wrote ${written.bytesWritten} bytes to ${handle}`, { handle, bytes_written: written.bytesWritten })
-    }
-
-    if (subaction === "kill_background") {
-      if (!bgSvc) return failureToActionResult({ reason: "internal", message: "background shell service unavailable" })
-      const handle = readStringParam(options, "handle")
-      if (!handle) return failureToActionResult({ reason: "missing_param", message: "handle is required" })
-      const killed = bgSvc.kill({ conversationId, handle })
-      if (!killed.ok) return failureToActionResult({ reason: "invalid_param", message: killed.message })
-      return successActionResult(`Terminated ${handle}`, { handle, status: killed.snapshot.status })
-    }
-
-    const command = readStringParam(options, "command")
-    if (!command || command.trim().length === 0) {
-      return failureToActionResult({ reason: "missing_param", message: "command is required" })
-    }
-
-    const dialect = platformShellDialect()
-    const deniedPattern = isForbiddenCommand(command, extraDeniedCommands(runtime), dialect)
-    if (deniedPattern) {
-      return failureToActionResult({ reason: "path_blocked", message: `command denied by policy: ${deniedPattern}` })
-    }
-
-    const cwdRes = await resolveValidatedCwd(runtime, conversationId, readStringParam(options, "cwd"))
-    if (!cwdRes.ok) return cwdRes.result
-    const cwd = cwdRes.cwd
-
-    const verdict = classifyDestructiveCommand(command, dialect)
-    if (verdict.destructive) {
-      const confirmation = await requireOwnerConfirmation({ runtime, message, options, callback, command, cwd, reason: verdict.reason ?? "high risk" })
-      if (!confirmation.ok) return confirmation.result
-    }
-    const commandKey = destructiveCommandDigest(command)
-    const access = workspaceAccess(cwdRes.root, verdict.destructive)
-    if (!mayRunCommand(access, { inWorkspace: cwdRes.root, commandKey, needsApproval: verdict.destructive }, verdict.destructive ? commandKey : "")) {
-      return failureToActionResult({ reason: "path_blocked", message: "command is not authorized in this workspace" })
-    }
-
-    if (subaction === "start_background") {
-      if (!bgSvc) return failureToActionResult({ reason: "internal", message: "background shell service unavailable" })
-      const started = bgSvc.startSession({ conversationId, command, cwd })
-      if (!started.ok) return failureToActionResult({ reason: "invalid_param", message: started.message })
-      const snap = started.snapshot
-      const summary: ProviderDataRecord = {
-        handle: snap.handle,
-        status: snap.status,
-        cwd: snap.cwd,
-        stdout_offset: 0,
-        stderr_offset: 0,
-      }
-      return successActionResult(`Started background session ${snap.handle}`, { ...summary, snapshot: snap }, summary)
-    }
-
-    const timeoutRes = resolveShellTimeout(runtime, readNumberParam(options, "timeout"))
-    if (!timeoutRes.ok) return failureToActionResult({ reason: "invalid_param", message: timeoutRes.message })
-
-    const deltaObs = await beginLocalWorkspaceDeltaObservation(cwd)
-    const proc = await runShellProcessNode(command, { cwd, timeoutMs: timeoutRes.ms })
-    const delta = await finishLocalWorkspaceDeltaObservation(deltaObs)
-
-    const redactedCmd = redactShellText(runtime, command)
-    const redactedCwd = redactShellText(runtime, cwd)
-    const redactedOut = redactShellText(runtime, proc.stdout)
-    const redactedErr = redactShellText(runtime, proc.stderr)
-
-    const shellSvc = runtime.getService(SHELL_SERVICE) as ShellService | null
-    shellSvc?.recordHistory(conversationId, {
-      command: redactedCmd,
-      cwd: redactedCwd,
-      exitCode: proc.exitCode,
-      timestamp: Date.now(),
-      stdoutPreview: redactedOut.slice(0, 200),
-    })
-
-    const outTail = truncateTail(redactedOut, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-    const errTail = truncateTail(redactedErr, 100, 6144)
-    const needsSpill = outTail.truncated || errTail.truncated
-    const artifact = needsSpill
-      ? await persistShellOutputArtifact({ conversationId, stdout: redactedOut, stderr: redactedErr })
-      : undefined
-
-    const sections: string[] = [`$ ${redactedCmd}`, `[exit ${proc.exitCode}]`]
-    if (outTail.text) sections.push(outTail.text)
-    if (errTail.text) sections.push(`[stderr]\n${errTail.text}`)
-    if (artifact) {
-      sections.push(`[Output spilled: handle=${artifact.handle} stdout=${artifact.source.stdout.lines}L/${artifact.source.stdout.bytes}B stderr=${artifact.source.stderr.lines}L/${artifact.source.stderr.bytes}B. Use SHELL action=read_output_artifact]`)
-    }
-    const deltaCount = delta.created.length + delta.modified.length + delta.deleted.length
-    if (deltaCount > 0) {
-      sections.push(`[Workspace delta: +${delta.created.length} ~${delta.modified.length} -${delta.deleted.length}]`)
-    }
-    const combinedOutput = sections.join("\n")
-    const diagnostics = proc.exitCode !== 0 ? extractCompactFailureDiagnostics(`${redactedOut}\n${redactedErr}`) : []
-    const verification = shellVerificationReceipt({ command: redactedCmd, exitCode: proc.exitCode, output: `${redactedOut}\n${redactedErr}` })
-
-    const fullData: ProviderDataRecord = {
-      command: redactedCmd,
-      cwd: redactedCwd,
-      exit_code: proc.exitCode,
-      signal: proc.signal,
-      output_truncated: needsSpill,
-      ...(artifact ? { output_artifact_handle: artifact.handle, output_artifact_revision: artifact.contentRevision } : {}),
-      workspace_delta: delta,
-      ...(diagnostics.length > 0 ? { diagnostics } : {}),
-    }
-    const promptData: ProviderDataRecord = {
-      exit_code: proc.exitCode,
-      ...(artifact ? { output_artifact_handle: artifact.handle } : {}),
-      ...(diagnostics.length > 0 ? { diagnostics } : {}),
-      ...(deltaCount > 0 ? { delta_counts: { created: delta.created.length, modified: delta.modified.length, deleted: delta.deleted.length } } : {}),
-    }
-
-    if (proc.outcome === "spawn_failed" || proc.outcome === "output_overflow") {
-      const failureMessage = proc.outcome === "output_overflow"
-        ? "command output exceeded the 16 MiB capture buffer"
-        : `shell could not start (${proc.errorCode ?? "unknown"})`
-      return failureToActionResult({ reason: "io_error", message: failureMessage }, fullData, promptData)
-    }
-    if (proc.timedOut) {
-      return {
-        ...(verification ? { verification } : {}),
-        ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms` }, fullData, promptData),
-      }
-    }
-    if (proc.exitCode !== 0) {
-      return {
-        ...(verification ? { verification } : {}),
-        ...failureToActionResult({ reason: "command_failed", message: `exit ${proc.exitCode}\n${combinedOutput}` }, fullData, promptData),
-      }
-    }
-    return {
-      ...(verification ? { verification } : {}),
-      ...successActionResult(combinedOutput, fullData, promptData),
-    }
+      return settled(successActionResult(text, { sessions }, { count: sessions.length, handles: sessions.map((s) => s.handle) }))
+    },
+    ClearHistory: async (_, { runtime, message }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      const shellSvc = historyOf(runtime)
+      if (!shellSvc) return refusedBy(NO_HISTORY)
+      shellSvc.clearHistory(conversationId)
+      return filedBy(successActionResult("Shell command history cleared.", { cleared: true }), conversationId, () => shellTool.debt("shell.clear_history"))
+    },
+    ViewHistory: async (view, { runtime, message }) => {
+      const conversationId = conversationIdOf(message)
+      if (!conversationId) return refusedBy(NO_ROOM)
+      const shellSvc = historyOf(runtime)
+      if (!shellSvc) return refusedBy(NO_HISTORY)
+      const entries = shellSvc.getHistory(conversationId, given(view.limit))
+      const lines = entries.length === 0
+        ? "(no shell history)"
+        : entries.map((e, i) => `${i + 1}. [exit ${e.exitCode}] ${e.command} (${e.cwd})`).join("\n")
+      return settled(successActionResult(lines, { count: entries.length, entries }, { count: entries.length }))
+    },
   },
-}
+})
+
+type WorktreeRequest<V extends WorktreeToolInput["tag"]> = Omit<Extract<WorktreeToolInput, { readonly tag: V }>, "tag">
 
 function resolveWorktreeContext(
   runtime: IAgentRuntime,
   message: Memory,
 ): { readonly ok: true; readonly conversationId: string; readonly sandbox: SandboxService; readonly session: SessionCwdService } | { readonly ok: false; readonly result: ActionResult } {
   const conversationId = conversationIdOf(message)
-  if (!conversationId) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "no roomId" }) }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  if (!conversationId) return { ok: false, result: NO_ROOM }
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   return { ok: true, conversationId, sandbox, session }
 }
 
-export async function enterWorktreeHandler(
-  runtime: IAgentRuntime,
-  message: Memory,
-  _state?: State,
-  options?: unknown,
-  _callback?: HandlerCallback,
-): Promise<ActionResult> {
+async function enterWorktree(runtime: IAgentRuntime, message: Memory, enter: WorktreeRequest<"Enter">): Promise<ActionResult> {
   const ctx = resolveWorktreeContext(runtime, message)
   if (!ctx.ok) return ctx.result
   const { conversationId, sandbox, session } = ctx
-  const branch = readStringParam(options, "branch") ?? readStringParam(options, "name")
-  const rawPath = readStringParam(options, "path")
-  const base = readStringParam(options, "base") ?? "HEAD"
-  if (!branch) return failureToActionResult({ reason: "missing_param", message: "branch (or name) is required" })
+  const { branch, path: rawPath } = enter
+  const base = given(enter.base) ?? "HEAD"
+  if (!branch) return failureToActionResult({ reason: "missing_param", message: "branch is required" })
   if (!rawPath) return failureToActionResult({ reason: "missing_param", message: "path is required" })
 
   const input = resolveInputPath(runtime, conversationId, rawPath)
@@ -584,81 +600,80 @@ export async function enterWorktreeHandler(
   return successActionResult(text, data, data)
 }
 
-export async function exitWorktreeHandler(
+async function exitWorktree(
   runtime: IAgentRuntime,
   message: Memory,
-  _state?: State,
-  options?: unknown,
-  callback?: HandlerCallback,
-): Promise<ActionResult> {
+  callback: HandlerCallback | undefined,
+  exit: WorktreeRequest<"Exit">,
+): Promise<{ readonly result: ActionResult; readonly entered?: string }> {
   const ctx = resolveWorktreeContext(runtime, message)
-  if (!ctx.ok) return ctx.result
+  if (!ctx.ok) return { result: ctx.result }
   const { conversationId, sandbox, session } = ctx
 
-  const cleanup = readBoolParam(options, "cleanup") ?? false
-  const force = readBoolParam(options, "force") ?? false
+  const cleanup = given(exit.cleanup) ?? false
+  const force = given(exit.force) ?? false
   const active = session.peekWorktree(conversationId)
-  if (!active) return failureToActionResult({ reason: "invalid_param", message: "no active worktree to exit" })
+  if (!active) return { result: failureToActionResult({ reason: "invalid_param", message: "no active worktree to exit" }) }
 
   if (cleanup) {
     if (force) {
       const confirmation = await requireOwnerConfirmation({
         runtime,
         message,
-        options,
+        confirmation: exit,
         callback,
         command: `git worktree remove --force ${active.entered}`,
         cwd: active.previousCwd,
         reason: "git worktree remove --force deletes uncommitted work",
       })
-      if (!confirmation.ok) return confirmation.result
+      if (!confirmation.ok) return { result: confirmation.result }
     }
     const gitArgs = force ? ["worktree", "remove", "--force", active.entered] : ["worktree", "remove", active.entered]
     const gitRes = await runGitCommand({ cwd: active.previousCwd, gitArgs })
     if (gitRes.outcome !== "exited" || gitRes.exitCode !== 0) {
-      return failureToActionResult(
-        { reason: "io_error", message: `git worktree remove failed; the worktree is still active: ${gitRes.stderr.trim()}` },
-        { active: active.entered, cleaned: false },
-      )
+      return {
+        result: failureToActionResult(
+          { reason: "io_error", message: `git worktree remove failed; the worktree is still active: ${gitRes.stderr.trim()}` },
+          { active: active.entered, cleaned: false },
+        ),
+      }
     }
   }
   const popped = session.popWorktree(conversationId, cleanup)
-  if (!popped) return failureToActionResult({ reason: "invalid_param", message: "no active worktree to exit" })
+  if (!popped) return { result: failureToActionResult({ reason: "invalid_param", message: "no active worktree to exit" }) }
   sandbox.removeRoot(conversationId, popped.entered)
-  const cleaned = cleanup
-  const text = cleaned
+  const text = cleanup
     ? `Exited and removed worktree ${popped.entered}; cwd -> ${popped.previousCwd}`
     : `Exited worktree ${popped.entered}; cwd -> ${popped.previousCwd}`
-  const data: ProviderDataRecord = { exited: popped.entered, restoredTo: popped.previousCwd, cleaned }
-  return successActionResult(text, data, data)
+  const data: ProviderDataRecord = { exited: popped.entered, restoredTo: popped.previousCwd, cleaned: cleanup }
+  return { result: successActionResult(text, data, data), entered: popped.entered }
 }
 
-export const worktreeAction: Action = {
-  name: "WORKTREE",
-  contexts: [...CODING_TOOLS_CONTEXTS],
-  contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS] },
-  roleGate: { minRole: "ADMIN" },
+export const worktreeAction: Action = defineAction(worktreeTool, {
   cacheStable: true,
   cacheScope: "agent",
   toolSchemaStrict: true,
   description: "Enter or exit a git worktree on the per-conversation directory stack.",
-  descriptionCompressed: "WORKTREE: enter (branch, path, base?) or exit (cleanup?, force?).",
-  parameters: [
-    { name: "action", description: "enter or exit.", descriptionCompressed: "enter|exit", required: true, schema: { type: "string", enum: ["enter", "exit"] } },
-    { name: "base", description: "Base git ref (default HEAD).", descriptionCompressed: "Base ref", required: false, schema: { type: "string" } },
-    { name: "branch", description: "New branch name for enter.", descriptionCompressed: "Branch", required: false, schema: { type: "string" } },
-    { name: "cleanup", description: "Remove worktree dir on exit (refused when it has uncommitted changes).", descriptionCompressed: "Remove on exit", required: false, schema: { type: "boolean" } },
-    { name: "confirm", description: "Confirm a forced removal.", descriptionCompressed: "Confirm", required: false, schema: { type: "boolean" } },
-    { name: "confirmation_challenge", description: "Challenge from the owner's reply.", descriptionCompressed: "Challenge token", required: false, schema: { type: "string" } },
-    { name: "force", description: "Force cleanup of a dirty worktree; needs owner confirmation.", descriptionCompressed: "Force cleanup", required: false, schema: { type: "boolean" } },
-    { name: "path", description: "Absolute worktree path.", descriptionCompressed: "Path", required: false, schema: { type: "string" } },
-  ],
-  validate: async () => true,
-  summarize: (result, params) => result?.success === true ? `WORKTREE ${String(params.action ?? "")}` : undefined,
-  handler: async (runtime, message, state, options, callback) => {
-    const op = (readStringParam(options, "action") ?? "").trim().toLowerCase()
-    if (op === "enter") return enterWorktreeHandler(runtime, message, state, options, callback)
-    if (op === "exit") return exitWorktreeHandler(runtime, message, state, options, callback)
-    return failureToActionResult({ reason: "missing_param", message: "WORKTREE requires action=enter|exit" })
+  descriptionCompressed: "Enter or exit a git worktree.",
+  describe: {
+    action: "enter|exit",
+    base: "Base ref",
+    branch: "Branch",
+    cleanup: "Remove on exit",
+    confirm: "Confirm force",
+    confirmation_challenge: "Challenge token",
+    force: "Force cleanup",
+    path: "Worktree path",
   },
-}
+  summarize: (result, params) => result?.success === true ? `WORKTREE ${String(params.action ?? "")}` : undefined,
+  handle: {
+    Enter: async (enter, { runtime, message }) => {
+      const result = await enterWorktree(runtime, message, enter)
+      return filedBy(result, String(result.data?.worktreePath ?? enter.path), () => worktreeTool.debt("worktree.enter"))
+    },
+    Exit: async (exit, { runtime, message, callback }) => {
+      const { result, entered } = await exitWorktree(runtime, message, callback, exit)
+      return filedBy(result, entered ?? "", () => worktreeTool.debt("worktree.exit"))
+    },
+  },
+})

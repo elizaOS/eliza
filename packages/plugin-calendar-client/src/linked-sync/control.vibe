@@ -10,6 +10,7 @@ import type { CalendarLinkStorage } from "./linked-store.vibe"
 export interface LinkedCalendarDestination {
   readonly connectorAccountId: string
   readonly providerCalendarId: string
+  readonly grantId?: string
 }
 
 export interface LinkedCalendarControl {
@@ -38,6 +39,7 @@ export interface LinkedCalendarCandidate extends LinkedCalendarDestination {
   readonly accessRole: string
   readonly primary: boolean
   readonly accountEmail: string | null
+  readonly summary?: string
 }
 
 export interface LinkedCalendarMapping {
@@ -113,32 +115,55 @@ const reports: Record<string, LinkedCalendarSyncReport> = {
 const refused = (code: string, message: string) => new LinkedControlRefused({ code, message })
 const rejected = () => refused("LINKED_CALENDAR_CONTROL_TRANSITION_REJECTED", "Calendar sync changed or is not ready for this transition. Refresh its review.")
 const invalid = () => refused("LINKED_CALENDAR_CONTROL_INVALID", "The saved calendar sync control is invalid.")
-const destinationName = (destination: LinkedCalendarDestination) => JSON.stringify(["destination", destination.connectorAccountId, destination.providerCalendarId])
+const destinationName = (destination: LinkedCalendarDestination) => destination.grantId === undefined
+  ? JSON.stringify(["destination", destination.connectorAccountId, destination.providerCalendarId])
+  : JSON.stringify(["destination", destination.connectorAccountId, destination.providerCalendarId, destination.grantId])
 const sameDestination = (left: LinkedCalendarDestination | null, right: LinkedCalendarDestination | null) =>
   left !== null && right !== null && left.connectorAccountId === right.connectorAccountId && left.providerCalendarId === right.providerCalendarId
+  && (left.grantId ?? "") === (right.grantId ?? "")
 const reviewOf = (mapping: LinkedCalendarMapping) => JSON.stringify([mapping.linkId, mapping.localEventId, mapping.destination?.connectorAccountId ?? null,
-  mapping.destination?.providerCalendarId ?? null, mapping.providerEventId, mapping.handoffKey, mapping.localOnly, mapping.staged, mapping.state])
+  mapping.destination?.providerCalendarId ?? null, ...(mapping.destination?.grantId === undefined ? [] : [mapping.destination.grantId]),
+  mapping.providerEventId, mapping.handoffKey, mapping.localOnly, mapping.staged, mapping.state])
 // eslint-disable-next-line no-control-regex -- Link control text excludes C0 controls and DEL.
 const plain = (value: unknown, max = 1024) => typeof value === "string" && value.trim() !== "" && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
 
 function lexical(request: LinkedCalendarControlRequest): boolean {
   return Number.isSafeInteger(request.expectedRevision) && request.expectedRevision >= 0 && plain(request.idempotencyKey)
     && (request.review === undefined || plain(request.review))
-    && (request.operation !== "select" || request.destination === null || (plain(request.destination.connectorAccountId) && plain(request.destination.providerCalendarId)))
+    && (request.operation !== "select" || request.destination === null
+      || (plain(request.destination.connectorAccountId) && plain(request.destination.providerCalendarId)
+        && (request.destination.grantId === undefined || plain(request.destination.grantId))))
 }
 
 export function eligibleDestination(candidate: LinkedCalendarCandidate): boolean {
   return candidate.side === "owner" && (candidate.accessRole === "owner" || candidate.accessRole === "writer")
 }
 
-export function chooseLinkDestination(saved: LinkedCalendarDestination | null, candidates: readonly LinkedCalendarCandidate[], approvedEmail: string | null):
+export function chooseLinkDestination(saved: LinkedCalendarDestination | null, candidates: readonly LinkedCalendarCandidate[], approvedEmail: string | readonly string[] | null):
   { readonly choice: DestinationChoice; readonly destination: LinkedCalendarDestination | null } {
-  const eligible = candidates.filter((candidate) => eligibleDestination(candidate) && candidate.accountEmail !== null && candidate.accountEmail === approvedEmail)
-  const listed = saved === null ? undefined : eligible.find((candidate) => sameDestination(candidate, saved))
+  const approvedSet = new Set(
+    (approvedEmail === null ? [] : typeof approvedEmail === "string" ? [approvedEmail] : approvedEmail)
+      .map((email) => email.trim().toLowerCase())
+      .filter((email) => email !== "")
+  )
+  const eligible = candidates.filter((candidate) =>
+    eligibleDestination(candidate) && candidate.accountEmail !== null && approvedSet.has(candidate.accountEmail.trim().toLowerCase()))
+  const matches = saved === null ? [] : saved.grantId !== undefined
+    ? eligible.filter((candidate) => sameDestination(candidate, saved))
+    : eligible.filter((candidate) => candidate.connectorAccountId === saved.connectorAccountId && candidate.providerCalendarId === saved.providerCalendarId)
+  const listed = matches.length === 1 ? matches[0] : undefined
   const primaries = eligible.filter((candidate) => candidate.primary)
   const choice = linkChoice(saved !== null, listed !== undefined, listed !== undefined, primaries.length)
-  const destination = choice === "ResumeDestination" ? saved : choice === "SelectPrimary"
-    ? { connectorAccountId: primaries[0].connectorAccountId, providerCalendarId: primaries[0].providerCalendarId } : null
+  const picked = primaries[0]
+  const duplicateKey = picked !== undefined
+    && candidates.filter((candidate) => candidate.connectorAccountId === picked.connectorAccountId && candidate.providerCalendarId === picked.providerCalendarId).length > 1
+  const destination = choice === "ResumeDestination" ? saved : choice === "SelectPrimary" && picked !== undefined
+    ? {
+        connectorAccountId: picked.connectorAccountId,
+        providerCalendarId: picked.providerCalendarId,
+        ...(duplicateKey && picked.grantId !== undefined ? { grantId: picked.grantId } : {}),
+      }
+    : null
   return { choice, destination }
 }
 
@@ -149,7 +174,10 @@ export function destinationWritable(check: LinkedCalendarDestinationCheck): bool
 
 export effect function controlOperationKey(owner: string, operation: LinkedCalendarControlRequest["operation"] | "retain_local" | "rebind", revision: number,
   destination: LinkedCalendarDestination | null): string!CalendarSyncRefused {
-  return `linked-calendar-control:${try digestText(JSON.stringify([owner, operation, revision, destination?.connectorAccountId ?? null, destination?.providerCalendarId ?? null]))}`
+  const parts = destination?.grantId === undefined
+    ? [owner, operation, revision, destination?.connectorAccountId ?? null, destination?.providerCalendarId ?? null]
+    : [owner, operation, revision, destination.connectorAccountId, destination.providerCalendarId, destination.grantId]
+  return `linked-calendar-control:${try digestText(JSON.stringify(parts))}`
 }
 
 export effect function linkedCalendarControl(ports: LinkedCalendarControlPorts) {
@@ -280,7 +308,9 @@ export effect function linkedCalendarControl(ports: LinkedCalendarControlPorts) 
 
   effect function fingerprintOf(request: LinkedCalendarControlRequest): string!LinkedControlRefused {
     const detail = request.operation === "select"
-      ? [request.destination?.connectorAccountId.trim() ?? null, request.destination?.providerCalendarId.trim() ?? null]
+      ? request.destination?.grantId === undefined
+        ? [request.destination?.connectorAccountId.trim() ?? null, request.destination?.providerCalendarId.trim() ?? null]
+        : [request.destination.connectorAccountId.trim(), request.destination.providerCalendarId.trim(), request.destination.grantId.trim()]
       : request.operation === "recover" ? [request.dispatchReference] : []
     const normalized = [request.operation, request.expectedRevision, request.review ?? null, ...detail]
     return try mapError(digestText(JSON.stringify(normalized)), () => invalid())

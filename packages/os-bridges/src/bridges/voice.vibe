@@ -33,8 +33,6 @@ import { cloudSpeechPlugin } from capacitor
 export { cloudSpeechPlugin }
 
 module renderer {
-  import { Effect, Fiber } from "effect"
-
   /** @throws {never} */
   export function abortError(message: string): Error {
     return typeof DOMException === "function" ? new DOMException(message, "AbortError") : Object.assign(new Error(message), { name: "AbortError" })
@@ -51,19 +49,20 @@ module renderer {
   }
 
   /** @throws {never} */
-  export function after(ms: number, run: () => void): () => void {
-    const fiber = Effect.runFork(Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(run))))
-    return () => {
-      Effect.runFork(Fiber.interrupt(fiber))
-    }
-  }
-
-  /** @throws {never} */
   export function ownedAbort(): AbortController {
     return new AbortController()
   }
 }
-import { abortError, after, now, ownedAbort, randomId } from renderer
+import { abortError, now, ownedAbort, randomId } from renderer
+
+error RawFailure { cause: unknown }
+
+async function unwrap<A>(program: A!RawFailure): Promise<A> {
+  const done = await runPromiseExit(program)
+  if (Exit.isSuccess(done)) return done.value
+  const failure = Cause.squash(done.cause)
+  throw failure instanceof RawFailure ? failure.cause : failure
+}
 
 export error CloudSpeechUnavailable { code: string; data: object | undefined }
 
@@ -135,30 +134,25 @@ const unsettled = {
 async function settleMute(mute: Promise<unknown>, final: Promise<void>, replyPlaying: () => boolean): Promise<MuteSettlement> {
   let confirmed = false
   let turnEnded = false
-  let cancelTimer = () => {}
-  try {
-    await Promise.race([
-      mute.then(async () => {
-        confirmed = true
-        await final
-        turnEnded = true
-      }),
-      new Promise<void>((resolve) => {
-        cancelTimer = after(muteSettleMs, resolve)
-      }),
-    ])
-  } finally {
-    cancelTimer()
-  }
+  await unwrap(effect {
+    const settledTurn = effect {
+      try tryPromise({ try: () => mute, catch: (cause) => new RawFailure({ cause }) })
+      confirmed = true
+      try tryPromise({ try: () => final, catch: (cause) => new RawFailure({ cause }) })
+      turnEnded = true
+    }
+    try timeoutOption(settledTurn, muteSettleMs)
+  })
   return muteSettlement(confirmed, turnEnded, replyPlaying())
 }
 
 function pend(utterances: Map<string, PendingUtterance>, utteranceId: UtteranceId, onStarted: () => void): { done: Promise<void>; reject(error: unknown): void } {
   let reject: (error: unknown) => void = () => {}
-  const done = new Promise<void>((resolve, failed) => {
+  const done = unwrap(callback<void, RawFailure>((resume) => {
+    const failed = (cause: unknown) => resume(fail(new RawFailure({ cause })))
     reject = failed
-    utterances.set(utteranceId, { started: false, onStarted, resolve, reject: failed })
-  })
+    utterances.set(utteranceId, { started: false, onStarted, resolve: () => resume(succeed(undefined)), reject: failed })
+  }))
   void done.catch(() => {})
   return { done, reject: (error) => reject(error) }
 }
@@ -197,18 +191,13 @@ async function awaitWithAbort(pending: Promise<unknown>, signal: AbortSignal | u
     return
   }
   signal.throwIfAborted()
-  let onAbort = () => {}
-  try {
-    await Promise.race([
-      pending,
-      new Promise<never>((_, fail) => {
-        onAbort = () => fail(signal.reason ?? stopped())
-        signal.addEventListener("abort", onAbort, { once: true })
-      }),
-    ])
-  } finally {
-    signal.removeEventListener("abort", onAbort)
-  }
+  const waitAbort = callback<never, RawFailure>((resume) => {
+    const onAbort = () => resume(fail(new RawFailure({ cause: signal.reason ?? stopped() })))
+    signal.addEventListener("abort", onAbort, { once: true })
+    return sync(() => { signal.removeEventListener("abort", onAbort) })
+  })
+  const waitPending = tryPromise({ try: () => pending, catch: (cause) => new RawFailure({ cause }) })
+  await unwrap(effect { try.race [waitPending, waitAbort] })
 }
 
 async function speakUtterance(
@@ -482,7 +471,7 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
     draining = settled.promise.finally(() => { draining = undefined })
     const work = async () => {
       checkCurrent()
-      const final = speechActive ? new Promise<void>((resolve) => (ended = resolve)) : Promise.resolve()
+      const final = speechActive ? runPromise(callback<void>((resume) => { ended = () => resume(succeed(undefined)) })) : Promise.resolve()
       await waitMuteSettlement(port, sessionId, final, () => utterances.size > 0, () => { ended = () => {} }, replaceSession)
     }
     void work().then(settled.resolve, settled.reject)
@@ -565,9 +554,9 @@ export function createNativeSpeechRequests(binding: NativeSpeechRequestBinding):
     const owned = ownedAbort()
     const requestId = binding.newRequestId?.() ?? (randomId() as NativeSpeechRequestId)
     let reject: (reason: unknown) => void = () => {}
-    const interrupted = new Promise<never>((_, fail) => {
-      reject = fail
-    })
+    const interrupted = unwrap(callback<never, RawFailure>((resume) => {
+      reject = (cause) => resume(fail(new RawFailure({ cause })))
+    }))
     void interrupted.catch(() => {})
     const cancelBridge = () => {
       try {

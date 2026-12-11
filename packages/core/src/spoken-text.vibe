@@ -1,12 +1,12 @@
 // spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
-import { REASONING_TAG_NAMES } from "./utils/reasoning-tags.vibe"
+import { REASONING_TAG_NAMES, stripPairedTagBlocks, stripSelfClosingTags, stripUnclosedTagSuffix } from "./utils/reasoning-tags.vibe"
 import { looksLikeStageDirection } from "./utils/stage-directions.vibe"
 
 const NON_SPEECH_TAGS = [...REASONING_TAG_NAMES, "tool_calls?", "tools?"].join(
   "|",
 )
-const NON_SPEECH_BLOCK = new RegExp(
-  `<(${NON_SPEECH_TAGS})(?=[\\s/>])[^>]*>[\\s\\S]*?(?:<\\/\\1>|$)`,
+const NON_SPEECH_TAG_START = new RegExp(
+  `<\\s*(?:${NON_SPEECH_TAGS})(?=[\\s/>])`,
   "gi",
 )
 const INCOMPLETE_NON_SPEECH_TAG = new RegExp(
@@ -18,18 +18,79 @@ function collapseWhitespace(input: string): string {
   return input.replace(/\s+/g, " ").trim()
 }
 
+const CANDIDATE_URL_PATTERN =
+  /\b(?:https?|ftps?):\/\/\S+|(?<![@\p{L}\p{N}._-])mailto:\S+|(?<![@\p{L}\p{N}._/-])www\.[\p{L}\p{N}.-]+(?::\d{1,5})?(?:[/?#]\S*)?/giu
+const TRAILING_URL_PUNCTUATION = /[.,;:!?…，。！？；："'”’*]/u
+const VALID_SCHEME_URL_PATTERN = /^(?:https?|ftps?):\/\/\S+$/i
+const VALID_MAILTO_URL_PATTERN =
+  /^mailto:(?:\S+(?:@|%40)(?:[\p{L}\p{N}]|\[)|\?[\p{L}\p{N}_%+-])\S*$/iu
+const VALID_WWW_URL_PATTERN =
+  /^www\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)*\.(?:xn--[\p{L}\p{N}-]*[\p{L}\p{N}]|\p{L}{2,})(?::\d{1,5})?(?:[/?#]\S*)?$/iu
+const URL_CLOSER_TO_OPENER: Readonly<Record<string, string>> = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+}
+
+function countChar(text: string, target: string): number {
+  let count = 0
+  for (const char of text) {
+    if (char === target) count += 1
+  }
+  return count
+}
+
+function splitTrailingUrlPunctuation(raw: string): {
+  readonly url: string
+  readonly suffix: string
+} {
+  let end = raw.length
+  while (end > 0) {
+    const last = raw[end - 1] ?? ""
+    if (TRAILING_URL_PUNCTUATION.test(last)) {
+      end -= 1
+      continue
+    }
+    const opener = URL_CLOSER_TO_OPENER[last]
+    if (opener !== undefined) {
+      const candidate = raw.slice(0, end)
+      if (countChar(candidate, last) > countChar(candidate, opener)) {
+        end -= 1
+        continue
+      }
+    }
+    break
+  }
+  return { url: raw.slice(0, end), suffix: raw.slice(end) }
+}
+
+function isStrippableUrl(url: string): boolean {
+  return (
+    VALID_SCHEME_URL_PATTERN.test(url)
+    || VALID_MAILTO_URL_PATTERN.test(url)
+    || VALID_WWW_URL_PATTERN.test(url)
+  )
+}
+
 function stripUrls(input: string): string {
-  return input.replace(/\bhttps?:\/\/\S+/gi, " ")
+  return input.replace(CANDIDATE_URL_PATTERN, (match) => {
+    const { url, suffix } = splitTrailingUrlPunctuation(match)
+    return isStrippableUrl(url) ? ` ${suffix}` : match
+  })
 }
 
 function stripThinkingAndMarkup(input: string): string {
   let text = input
-  text = text.replace(NON_SPEECH_BLOCK, " ")
+  text = text.replace(NON_SPEECH_TAG_START, " $&")
+  text = stripPairedTagBlocks(text, NON_SPEECH_TAGS)
+  text = stripUnclosedTagSuffix(text, NON_SPEECH_TAGS)
+  text = stripSelfClosingTags(text, NON_SPEECH_TAGS)
   text = text.replace(INCOMPLETE_NON_SPEECH_TAG, " ")
   text = text.replace(/```[\s\S]*?```/g, " ")
 
   text = text.replace(/```[\s\S]*$/, " ")
   text = text.replace(/`([^`]+)`/g, "$1")
+  text = text.replace(/!\[([^[\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, (_match, alt: string) => ` ${alt} `)
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
   text = text.replace(/<(?:\/?[A-Za-z]|!)[^<>\n]*>/g, " ")
   text = stripUrls(text)
@@ -44,8 +105,8 @@ function peelStarSpan(
   offset: number,
   source: string,
 ): string {
+  if (match.startsWith("**") && match.endsWith("**")) return inner
   if (looksLikeStageDirection(inner)) return " "
-  if (match.startsWith("**")) return inner
 
   const before = source.slice(0, offset).trimEnd()
   const opensSentence = before === "" || /[.!?。！？\n]$/u.test(before)

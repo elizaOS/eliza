@@ -1,0 +1,27 @@
+{
+  "id": "pty",
+  "name": "Interactive PTY Terminal",
+  "description": "Interactive PTY terminal service for elizaOS — registers PTY_SERVICE so the app's web terminal can drive a real interactive CLI.",
+  "npmName": "@elizaos/plugin-pty",
+  "shortIds": ["pty", "terminal"],
+  "version": "4.0.0-alpha.0",
+  "source": "bundled",
+  "tags": ["pty", "terminal", "shell", "devtools"],
+  "config": {},
+  "render": {
+    "visible": true,
+    "pinTo": [],
+    "style": "card",
+    "icon": "Terminal",
+    "group": "devtools",
+    "groupOrder": 6,
+    "actions": ["enable"]
+  },
+  "resources": {
+    "homepage": "https://elizaos.ai",
+    "repository": "https://github.com/elizaos/eliza"
+  },
+  "dependsOn": [],
+  "kind": "plugin",
+  "subtype": "devtools"
+}

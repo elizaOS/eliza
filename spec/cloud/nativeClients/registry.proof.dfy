@@ -225,7 +225,7 @@ lemma EntriesNameAReturn(r: Registration, url: ReturnUrl)
   ensures url in returnsOf(r)
 {
   var asks := (p: ReturnPurpose) => hasReturn(r, p, url);
-  var purposes := [typed0_cloud__nativeClients__registry(ReturnPurpose.SignInPurpose), typed0_cloud__nativeClients__registry(ReturnPurpose.BillingPurpose), typed0_cloud__nativeClients__registry(ReturnPurpose.ConnectPurpose)];
+  var purposes := [ReturnPurpose.SignInPurpose, ReturnPurpose.BillingPurpose, ReturnPurpose.ConnectPurpose];
   assert |ProofLib.Filter(asks, purposes)| > 0;
   ProofLib.FilterNone(asks, purposes);
   var k :| 0 <= k < |purposes| && asks(purposes[k]);
@@ -236,7 +236,7 @@ lemma EntriesAtMostOne(r: Registration, url: ReturnUrl)
   ensures |entriesAt(r, url)| <= 1
 {
   var asks := (p: ReturnPurpose) => hasReturn(r, p, url);
-  var purposes := [typed0_cloud__nativeClients__registry(ReturnPurpose.SignInPurpose), typed0_cloud__nativeClients__registry(ReturnPurpose.BillingPurpose), typed0_cloud__nativeClients__registry(ReturnPurpose.ConnectPurpose)];
+  var purposes := [ReturnPurpose.SignInPurpose, ReturnPurpose.BillingPurpose, ReturnPurpose.ConnectPurpose];
   var urls := returnsOf(r);
   var isUrl := (v: ReturnUrl) => (v == url);
   forall i, j | 0 <= i < j < 3 && asks(purposes[i]) && asks(purposes[j]) ensures false {

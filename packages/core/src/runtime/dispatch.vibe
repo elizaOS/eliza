@@ -2,6 +2,7 @@
 import { Machine, machine, type Diagnostics, type Event as DiagnosticsEvent, type Rejected as DiagnosticsRejected, type Severity } from "../../gen/core__diagnostics.effect.vibe"
 import { type Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError, toElizaError, type ElizaErrorSeverity, type ReportedError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { own, type Owned } from "../owned.vibe"
 import type { AgentRuntime } from "../runtime.vibe"
 import { processingPolicyFor } from "../security/processing-policy.vibe"
@@ -35,7 +36,7 @@ import { ProviderStateComposer } from "./state-composition.vibe"
 import type { Store } from "./store.vibe"
 import type { TurnAbortedError } from "./turn-aborted-error.vibe"
 import type { UnstableJson } from "./context-hash.vibe"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 
 export error EmptyGenerateTextInput { message: string }
 export error StructuredPromptExecutorMissing { message: string }
@@ -291,7 +292,7 @@ effect function admitModeAction(run: ModeRun, action: Action): boolean!(ElizaErr
   if (Result.isFailure(validation)) {
     const err = validation.failure.cause
     runtime.logger.warn(
-      { src: "agent", agentId: runtime.agentId, action: action.name, mode, err: errorText(err) },
+      { src: "agent", agentId: runtime.agentId, action: action.name, mode, err: formatError(err) },
       "runActionsByMode validate failed",
     )
     runtime.reportError("AgentRuntime.modeActionValidate", err, { action: action.name, mode })
@@ -384,7 +385,7 @@ effect function runModeAction(run: ModeRun, action: Action, composedState: State
   let outcome: ModeOutcome
   if (Result.isFailure(executed)) {
     const err = thrownValue(executed.failure)
-    outcome = { success: false, errorMsg: errorText(err) }
+    outcome = { success: false, errorMsg: formatError(err) }
     runtime.logger.warn(
       { src: "agent", agentId: runtime.agentId, action: action.name, mode, err: outcome.errorMsg },
       "runActionsByMode handler failed",
@@ -561,9 +562,15 @@ interface AgentEventStream {
   emit?: (event: { runId: string; stream: string; data: Record<string, unknown> }) => void
 }
 
+const agentEventStreamServiceKey = serviceContractKey(
+  ServiceType.AGENT_EVENT,
+  (found): found is Required<AgentEventStream> =>
+    typeof found === "object" && found !== null && "emit" in found && typeof found.emit === "function",
+)
+
 function forwardToAgentEventStream(runtime: AgentRuntime, entry: ReportedError, runId: UUID | undefined): void {
-  const service = runtime.getService(ServiceType.AGENT_EVENT) as AgentEventStream | null
-  if (!service || typeof service.emit !== "function") return
+  const service = serviceOf(runtime, agentEventStreamServiceKey)
+  if (!service) return
   try {
     service.emit({
       runId: runId ?? "runtime",

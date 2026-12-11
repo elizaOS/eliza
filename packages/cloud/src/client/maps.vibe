@@ -35,13 +35,11 @@ export interface CacheDirectives {
 
 const deltaSecondsCap = 2 ** 31
 
-/** Reads an HTTP delta-seconds value, `0` when absent or invalid. */
 export function deltaSecondsOf(value: string | null | undefined): number {
   const match = /^"?(\d+)"?$/.exec(value?.trim() ?? "")
   return match === null ? 0 : Math.min(Number(match[1]), deltaSecondsCap)
 }
 
-/** Reads a `Cache-Control` header: `max-age` is `0` when absent, invalid, repeated, `no-store` or `no-cache`. */
 export function cacheDirectivesOf(header: string | null | undefined): CacheDirectives {
   const directives = (header ?? "").split(",").map((part) => {
     const [name, value] = part.split("=", 2)

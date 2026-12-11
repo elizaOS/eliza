@@ -119,6 +119,68 @@ pure def lawNothingTakenAfterTheCutoffIsSent(takenAtMs: int, cutoffMs: int, disc
   takenAtMs > cutoffMs implies not(sentAfterStop(takenAtMs, cutoffMs, discard, waiting))
 ```
 
+### Over a playing reply, sustained voice asks the owner's agent for the words heard so far, and only those words are reported
+
+A capture started with barge-in, routed to the owner's agent, asks that
+agent's voice session for the words heard so far in its open segment, and
+only while a reply is still playing: from its first audible sound until
+it ends or stops, the gaps while the next sentence is synthesised
+included. It asks first once the segment holds its barge-in time of
+voiced windows (windows at or above 0.5; 288 ms, nine windows, unless the
+capture asks for another), then once per 12 more voiced windows (384 ms).
+A quieter window pauses the count without restarting it, and the
+segment's end restarts it. Asks draw on a bucket of four that refills one
+per 47 windows (about 1.5 s), so a long segment cannot ask without
+bound. An ask goes after every frame taken before it, at most one waits
+for its answer, and none is sent after the stop's cutoff. An ask that
+falls due while no reply plays or another ask waits is not sent and
+sends nothing early; it stays due and goes with the first voiced window
+after that, and the 12 windows to the next one count from it. The answer
+reaches the host as `liveCaptureTranscript` `{captureId, soFar: {turnId,
+text, heardMs, levelDbfs}}`, in order with the finals, so a segment's
+words so far come before its final. The capture never decides what was
+said: it reports blank text too, and the host decides. Sound over the
+reply is reported in no other way.
+
+```quint
+type SoFarClock = { firstWindows: int, voiced: int, nextAt: int, tokens: int, refill: int }
+type SoFarStep = { clock: SoFarClock, ask: bool }
+pure val soFarEveryWindows = 12
+pure val soFarBucket = 4
+pure val soFarRefillWindows = 47
+pure def soFarStart(firstWindows: int): SoFarClock =
+  { firstWindows: firstWindows, voiced: 0, nextAt: firstWindows, tokens: soFarBucket, refill: 0 }
+pure def soFarWindow(c: SoFarClock, speaking: bool, voiced: bool, askable: bool): SoFarStep = {
+  val refilled = c.tokens < soFarBucket and c.refill + 1 >= soFarRefillWindows
+  val tokens = if (refilled) c.tokens + 1 else c.tokens
+  val refill = if (refilled or c.tokens >= soFarBucket) 0 else c.refill + 1
+  val heard = if (voiced) c.voiced + 1 else c.voiced
+  if (not(speaking)) { clock: { ...c, voiced: 0, nextAt: c.firstWindows, tokens: tokens, refill: refill }, ask: false }
+  else { clock: { ...c, voiced: heard, tokens: tokens, refill: refill }, ask: voiced and heard >= c.nextAt and tokens > 0 and askable }
+}
+pure def soFarTaken(s: SoFarStep): SoFarClock =
+  if (s.ask) { ...s.clock, nextAt: s.clock.voiced + soFarEveryWindows, tokens: s.clock.tokens - 1 } else s.clock
+pure def soFarClockAdmitted(c: SoFarClock): bool =
+  c.firstWindows >= 1 and c.voiced >= 0 and c.nextAt >= c.firstWindows and c.tokens >= 0 and c.tokens <= soFarBucket and c.refill >= 0
+pure val cValues = Set(
+  { firstWindows: 9, voiced: 0, nextAt: 9, tokens: 4, refill: 0 }, { firstWindows: 9, voiced: 8, nextAt: 9, tokens: 4, refill: 0 },
+  { firstWindows: 9, voiced: 20, nextAt: 21, tokens: 0, refill: 46 }, { firstWindows: 9, voiced: 21, nextAt: 21, tokens: 1, refill: 10 },
+  { firstWindows: 9, voiced: 30, nextAt: 33, tokens: 0, refill: 3 }, { firstWindows: 1, voiced: 0, nextAt: 1, tokens: 4, refill: 0 })
+pure def lawNoAskOutsideASegment(c: SoFarClock, voiced: bool, askable: bool): bool = not(soFarWindow(c, false, voiced, askable).ask)
+pure def lawNoAskBeforeTheFirstVoicedWindows(c: SoFarClock, speaking: bool, voiced: bool, askable: bool): bool =
+  (soFarClockAdmitted(c) and soFarWindow(c, speaking, voiced, askable).ask) implies soFarWindow(c, speaking, voiced, askable).clock.voiced >= c.firstWindows
+pure def lawTheBucketIsNeverOverdrawn(c: SoFarClock, speaking: bool, voiced: bool, askable: bool): bool =
+  soFarClockAdmitted(c) implies soFarClockAdmitted(soFarTaken(soFarWindow(c, speaking, voiced, askable)))
+pure def lawAnAskWaitsTwelveMoreVoicedWindows(c: SoFarClock, speaking: bool, voiced: bool, askable: bool): bool = {
+  val asked = soFarWindow(c, speaking, voiced, askable)
+  asked.ask implies (c.voiced + 1 >= c.nextAt and soFarTaken(asked).nextAt == asked.clock.voiced + soFarEveryWindows)
+}
+pure def lawNoAskWhileNoReplyPlaysOrAnAskWaits(c: SoFarClock, speaking: bool, voiced: bool): bool =
+  not(soFarWindow(c, speaking, voiced, false).ask)
+pure def lawAnAskThatCannotGoStaysDue(c: SoFarClock, voiced: bool): bool =
+  soFarWindow(c, true, voiced, false).clock.nextAt == c.nextAt
+```
+
 ### An availability probe keeps at most one idle detector, which the next capture takes
 
 Asking whether VAD is usable opens its context and at most one idle

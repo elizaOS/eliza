@@ -1,9 +1,9 @@
 // spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"
-import { cloudServiceType, deviceConversation, type AgentModule, type AgentPlugin, type CloudLinkService, type ModuleFactory } from "@elizaos/agent-host"
-import type { IAgentRuntime, Memory } from "@elizaos/core"
+import { cloudServiceType, deviceConversation, type AgentModule, type AgentPlugin, type CloudLinkService, type LocalRoute, type ModuleFactory } from "@elizaos/agent-host"
+import { serviceContractKey, serviceOf, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { MapsFailure } from "@elizaos/plugin-maps-client"
 import { createMapsPlugin, mapsPluginName } from "./plugin.vibe"
-import { conversationNavigation, mapsNavigationRelay, mapsNavigationRoute, type MapsDeviceNavigation } from "./relay.vibe"
+import { conversationNavigation, mapsNavigationPath, mapsNavigationRelay, mapsNavigationRoute, type MapsDeviceNavigation, type MapsNavigationRelay } from "./relay.vibe"
 import { savedPlaceFiles, type AgentSavedPlaceStore } from "./saves.vibe"
 
 type TurnNavigation = (message: Memory) => (MapsDeviceNavigation | undefined)!MapsFailure
@@ -22,30 +22,63 @@ export function registerMapsSavedPlaces(runtime: IAgentRuntime, store: AgentSave
   else savedPlaceStores.set(runtime, store)
 }
 
-const relay = runSync(mapsNavigationRelay())
+const relays = new WeakMap<IAgentRuntime, MapsNavigationRelay>()
+
+function relayOf(runtime: IAgentRuntime): MapsNavigationRelay {
+  const held = relays.get(runtime)
+  if (held !== undefined) return held
+  const created = runSync(mapsNavigationRelay())
+  relays.set(runtime, created)
+  return created
+}
 
 effect function turnNavigation(runtime: IAgentRuntime, message: Memory): (MapsDeviceNavigation | undefined)!MapsFailure {
   const room = try mapError(tryPromise(() => runtime.getRoom(message.roomId)), () => new MapsFailure({ code: "storage", message: "The conversation of this turn could not be read." }))
   const conversationId = room === null ? undefined : (try mapError(Effect.try(() => deviceConversation(room)), () => new MapsFailure({ code: "storage", message: "The conversation of this turn could not be read." })))?.id
   const turn = runtime.turnControllers.signalFor(message.roomId)
   const turnActive = () => turn !== null && !turn.aborted && runtime.turnControllers.signalFor(message.roomId) === turn
-  return conversationId === undefined ? undefined : conversationNavigation(relay, conversationId, turnActive)
+  return conversationId === undefined ? undefined : conversationNavigation(relayOf(runtime), conversationId, turnActive)
 }
 
-const plugin = createMapsPlugin({
-  cloud: (runtime) => runtime.getService<CloudLinkService>(cloudServiceType) ?? undefined,
-  navigation: (runtime, message) => navigations.get(runtime)?.(message) ?? sync(() => undefined),
-  savedPlaces: (runtime) => savedPlaceStores.get(runtime),
-})
+const isCloudLinkService = (value: unknown): value is CloudLinkService =>
+  typeof value === "object" && value !== null && "request" in value && typeof Reflect.get(value, "request") === "function"
 
-export const mapsPlugin: AgentPlugin = {
-  ...plugin,
-  routes: [mapsNavigationRoute(relay)],
-  init: async (config, runtime) => {
-    await plugin.init?.(config, runtime)
-    if (!navigations.has(runtime)) registerMapsNavigation(runtime, (message) => turnNavigation(runtime, message))
-  },
+const cloudLinkServiceKey = serviceContractKey(cloudServiceType, isCloudLinkService)
+
+function buildMapsPlugin(boundRelay?: MapsNavigationRelay): AgentPlugin {
+  let initializedRuntime: IAgentRuntime | undefined
+  let fallbackRelay: MapsNavigationRelay | undefined
+  const activeRelay = (): MapsNavigationRelay => {
+    if (boundRelay !== undefined) return boundRelay
+    if (initializedRuntime !== undefined) return relayOf(initializedRuntime)
+    if (fallbackRelay === undefined) fallbackRelay = runSync(mapsNavigationRelay())
+    return fallbackRelay
+  }
+  const route: LocalRoute = {
+    method: "POST",
+    path: mapsNavigationPath,
+    maxBodyBytes: 8192,
+    handler: (input) => mapsNavigationRoute(activeRelay()).handler(input),
+  }
+  const plugin = createMapsPlugin({
+    cloud: (runtime) => serviceOf(runtime, cloudLinkServiceKey) ?? undefined,
+    navigation: (runtime, message) => navigations.get(runtime)?.(message) ?? sync(() => undefined),
+    savedPlaces: (runtime) => savedPlaceStores.get(runtime),
+  })
+  return {
+    ...plugin,
+    routes: [route],
+    init: async (config, runtime) => {
+      initializedRuntime = runtime
+      if (boundRelay !== undefined) relays.set(runtime, boundRelay)
+      else relayOf(runtime)
+      await plugin.init?.(config, runtime)
+      if (!navigations.has(runtime)) registerMapsNavigation(runtime, (message) => turnNavigation(runtime, message))
+    },
+  }
 }
+
+export const mapsPlugin: AgentPlugin = buildMapsPlugin()
 
 export default mapsPlugin
 
@@ -60,7 +93,9 @@ import { savedPlacesDirectory } from node
 
 export const mapsModule: ModuleFactory<never> = effect ({ runtime, launch, stateDirectory }) => {
   if (launch.persistMemory === true) registerMapsSavedPlaces(runtime, savedPlaceFiles(savedPlacesDirectory(stateDirectory), runtime))
-  return { name: mapsPluginName, plugin: mapsPlugin } satisfies AgentModule
+  const runtimeRelay = try mapsNavigationRelay()
+  relays.set(runtime, runtimeRelay)
+  return { name: mapsPluginName, plugin: buildMapsPlugin(runtimeRelay) } satisfies AgentModule
 }
 
 export { createMapsPlugin, mapsPluginName, phonePositionProvider, type MapsPluginPorts } from "./plugin.vibe"

@@ -1,5 +1,5 @@
 // spec/core/concurrency.md, "Story: Own each room through durable settlement"; spec/core/concurrency.md, "Room leases admit bounded FIFO requests and one owner per room"; spec/core/concurrency.md, "Release closes write admission and waits for every admitted write"; spec/core/roomQueueObservers.md, "Story: Observe and drain room queues without racing their owners"; spec/core/roomQueueObservers.md, "Queue identities and idle promises follow actual admission and drain"; spec/core/roomQueueObservers.md, "Live telemetry observers finish nested emissions before resuming"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import * as EffectSemaphore from "effect/Semaphore"
 import { Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -378,7 +378,7 @@ effect function settleRoomWork(
         emit(table, {
           type: "errored",
           roomId,
-          error: errorText(error),
+          error: formatError(error),
         })
       }
       throw failure

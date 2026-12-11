@@ -19,7 +19,8 @@ Registration does not wait for anyone to remember it. `vibestack link`, the
 that runs on each `git worktree add`, whichever agent or person runs it, and
 records the worktree's branch, creation time and maker: the agent its
 environment names, else the agent whose directory it is in (`~/.codex`,
-`~/.gemini/antigravity`, `~/.grok`, `~/.cursor`, `<main>/.claude/worktrees`), else
+`~/.gemini/antigravity`, `~/.grok`, `~/.cursor`, `<main>/.claude/worktrees`,
+`<main>/.muse/worktrees`, which the project's `.gitignore` ignores), else
 `human` at a terminal, else `unknown`. A worktree made again at a path an
 old one had gets a fresh entry, and no later checkout changes an entry: git
 reports a checkout out of an unborn branch (`git switch --orphan`, or the
@@ -72,16 +73,21 @@ worktree's entry and, in a linked worktree with no purpose, prints the
 
 | Agent | File | Before it runs |
 |---|---|---|
-| Claude Code; Grok Build in the terminal reads it too | `.agents/claude-settings.json`, linked as `.claude/settings.json` | `vibestack link` in that worktree, as its `pnpm install` runs, since the link is not committed; Grok Build: `/hooks-trust` |
+| Claude Code | `.agents/claude-settings.json`, linked as `.claude/settings.json` | `vibestack link` in that worktree, as its `pnpm install` runs, since the link is not committed |
 | Codex | `.codex/hooks.json` | trust the project, then the hook in `/hooks` |
 | Antigravity | `.agents/hooks.json` | nothing |
-| Grok Build's Agents Window and Cursor | `.cursor/hooks.json` | nothing |
+| Cursor and Grok Build's Agents Window | `.cursor/hooks.json` | trust the workspace |
+| Gemini CLI | `.gemini/settings.json` | approve the project's hook when Gemini CLI asks, again after its command changes |
+| Factory Droid | `.factory/hooks.json` | trust the folder in the TUI; `droid exec` runs it untrusted |
 
-The other agents `link` gives the skills to get no agent hook: Gemini CLI
-(`.gemini`), Factory Droid (`.factory`, `.droid`), Grokbot (`.grokbot`), Muse
-(`.muse`) and T3 Code (`.t3`). The git hook registers their worktrees as it
-does everyone's, but their session asks for nothing, so give a worktree its
-purpose yourself with `note` as soon as you are in one.
+Grok Build in the terminal runs both Claude Code's and Cursor's hooks once
+the project is trusted (`/hooks-trust`), and reads no SessionStart output:
+Cursor's records its session, Claude Code's does nothing, and neither asks
+for a purpose. T3 Code runs Codex and Claude Code, whose hooks it inherits.
+Grokbot (`.grokbot`) and Muse (`.muse`) get no agent hook. The git hook
+registers every agent's worktrees, but where the session asks for nothing,
+in Grok Build, Grokbot and Muse, give a worktree its purpose yourself with
+`note` as soon as you are in one.
 
 To check it: `vibestack doctor` shows `worktree hook`; `vibestack worktrees`
 shows the agent of each worktree. `vibestack worktrees hook uninstall`
@@ -108,7 +114,8 @@ turn it back on.
 `vibestack clean` gives each worktree one class and removes only `prunable`
 and `integrated` by default: `idle` with `--idle`, and the agents' orphans
 with `--orphans`. It never removes the main worktree, the one it runs in, a
-locked one (an agent holds it), one that another worktree sits inside, one with uncommitted or untracked changes
+locked one (an agent holds it), one that another worktree sits inside, one
+whose ignored files hold a git repository with work found nowhere else, one with uncommitted or untracked changes
 (whatever `status.showUntrackedFiles` says), one used in the last hour, or a
 long-lived branch (`main`, `master`, `develop`, `trunk`, `stable`,
 `release/*` and the base's own name). Removing a worktree deletes its ignored
@@ -118,19 +125,23 @@ files too: `node_modules`, builds and local environment files.
 |---|---|---|
 | `moved` | its repository moved, so git's links to it broke | never: `--apply` relinks it with `git worktree repair` |
 | `holds` | another worktree of the repository is inside its directory, where removing it would delete that one's files | never |
+| `nested` | it would be `integrated` or `idle`, but a git repository among its ignored files (a clone under `vendor/`, say) has changes or commits no remote of its own has; the detail names it | never: push or move that repository, and it is removable again |
 | `offline` | its directory is missing but may be on a disk that is not mounted | never |
 | `prunable` | its directory is gone for certain | by default, with `git worktree remove` |
 | `stranded` | its directory is gone, but its detached `HEAD` holds commits no branch, tag or remote has | never: `git branch <name> <head>` keeps them, and it is `prunable` after |
 | `integrated` | commits were made in it, and its head is in the base branch: merged, cherry-picked, squashed (merging it changes nothing), or a merged pull request's head. A fresh checkout of the base is not | by default, with `git worktree remove`, and its branch |
 | `idle` | clean, every commit pushed, untouched for 14 days (`--days`) | with `--idle`; the branch stays |
 | `gone` | its upstream was deleted but its commits are not in the base | never: read it and decide |
-| `orphans` | a directory under `~/.codex/worktrees`, `~/.gemini/antigravity/worktrees`, `~/.grok/worktrees` or `~/.cursor/worktrees` that holds no clone and whose every `.git` names a repository no longer at its path for certain: not one this repository can relink, nor one on an unmounted disk. A repository moved without its worktrees looks the same from another one: run `vibestack clean --apply` in it first, which relinks them | with `--orphans` |
+| `orphans` | a directory under `~/.codex/worktrees`, `~/.gemini/antigravity/worktrees`, `~/.grok/worktrees` or `~/.cursor/worktrees` that holds no clone and whose every `.git` names a repository no longer at its path for certain: not one this repository can relink, nor one on an unmounted disk. A repository moved without its worktrees looks the same from another one: run `vibestack clean --apply` in it first, which relinks them | with `--orphans`, unless a git repository inside it has changes or commits no remote of its own has: then it is listed as kept, with that repository, until it is pushed or moved |
 
 Sizing orphans and the rest of the machine is slow, so it waits for a flag:
 `--orphans` sizes the orphans, and `--machine` also sizes what else fills the
-disk (transcripts, sessions, emulator images, caches), each with the command
-that frees it. `vibestack clean` deletes none of those; tell the user what
-they take.
+disk (transcripts, sessions, Android emulator images, Gradle caches, the pnpm
+store and, on a Mac, the iOS Simulator's devices and Xcode's DerivedData),
+each with the command that frees it. `--machine --apply` deletes only stale
+entries of Vibestack's own cache (`e2e-*` checkouts and logs older than 7
+days, program builds abandoned for an hour) and none of the rest; tell the
+user what they take.
 
 ## Habits
 

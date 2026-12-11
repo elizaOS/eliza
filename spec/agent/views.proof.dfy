@@ -114,7 +114,7 @@ lemma ViewsPrepare(h: ViewHost, requestId: string, clientId: string, viewId: str
     ViewsDeclaredAtFilter(retired, viewId);
   }
   var nw := Waiter(core__views_request(core__views_initial, requestId, clientId, declaredAt(h, viewId).installationId, viewId), WaiterKind.Navigation, Claim.Unclaimed, WaitOutcome.Waiting);
-  assert after == withNewWaiter(WaiterKind.Navigation, requestId, clientId, viewId, retired).(openNavigation := h.openNavigation[("$" + clientId) := requestId]);
+  assert after == withNewWaiter(WaiterKind.Navigation, requestId, clientId, viewId, retired).(openNavigation := h.openNavigation[clientId := requestId]);
   assert after.requestIds == h.requestIds + [requestId];
   assert after.views == h.views;
   assert retire ==> prev != requestId;
@@ -197,13 +197,13 @@ lemma ViewsAsk(h: ViewHost, requestId: string, clientId: string, viewId: string)
 // spec/agent/views.md: closing stops every pending request and changes nothing else.
 lemma ViewsCloseFold(start: map<string, Waiter>, ids: seq<string>)
   ensures forall k :: (k in Std.Collections.Seq.FoldLeft((m: map<string, Waiter>, id: string) => stopped(m, id), start, ids)) == (k in start)
-  ensures forall k :: k in start ==> Std.Collections.Seq.FoldLeft((m: map<string, Waiter>, id: string) => stopped(m, id), start, ids)[k] == (if (exists i :: i in ids && k == "$" + i) && start[k].req.phase.Pending? then start[k].(req := core__views_retire(start[k].req), outcome := WaitOutcome.Stopped) else start[k])
+  ensures forall k :: k in start ==> Std.Collections.Seq.FoldLeft((m: map<string, Waiter>, id: string) => stopped(m, id), start, ids)[k] == (if (exists i :: i in ids && k == i) && start[k].req.phase.Pending? then start[k].(req := core__views_retire(start[k].req), outcome := WaitOutcome.Stopped) else start[k])
   decreases |ids|
 {
   var f := (m: map<string, Waiter>, id: string) => stopped(m, id);
   if |ids| > 0 {
     var m1 := stopped(start, ids[0]);
-    var k0 := "$" + ids[0];
+    var k0 := ids[0];
     assert Std.Collections.Seq.FoldLeft(f, start, ids) == Std.Collections.Seq.FoldLeft(f, m1, ids[1..]);
     ViewsCloseFold(m1, ids[1..]);
     var r := Std.Collections.Seq.FoldLeft(f, start, ids);
@@ -213,17 +213,17 @@ lemma ViewsCloseFold(start: map<string, Waiter>, ids: seq<string>)
     {
     }
     forall k | k in start
-      ensures r[k] == (if (exists i :: i in ids && k == "$" + i) && start[k].req.phase.Pending? then start[k].(req := core__views_retire(start[k].req), outcome := WaitOutcome.Stopped) else start[k])
+      ensures r[k] == (if (exists i :: i in ids && k == i) && start[k].req.phase.Pending? then start[k].(req := core__views_retire(start[k].req), outcome := WaitOutcome.Stopped) else start[k])
     {
       assert ids[0] in ids;
       if k == k0 {
-        assert exists i :: i in ids && k == "$" + i;
+        assert exists i :: i in ids && k == i;
         if start[k].req.phase.Pending? {
           assert !m1[k].req.phase.Pending?;
         }
       } else {
-        assert (exists i :: i in ids && k == "$" + i) == (exists i :: i in ids[1..] && k == "$" + i) by {
-          forall i | i in ids && k == "$" + i ensures i in ids[1..] {
+        assert (exists i :: i in ids && k == i) == (exists i :: i in ids[1..] && k == i) by {
+          forall i | i in ids && k == i ensures i in ids[1..] {
             var j :| 0 <= j < |ids| && ids[j] == i;
             assert j != 0;
             assert ids[1..][j - 1] == i;
@@ -248,10 +248,10 @@ lemma ViewsClose(h: ViewHost)
   var after := closeHost(h);
   ViewsCloseFold(h.waiters, h.requestIds);
   forall id | id in h.requestIds
-    ensures ("$" + id) in after.waiters
+    ensures id in after.waiters
     ensures waiterAt(after, id) == (if pending(waiterAt(h, id)) then waiterAt(h, id).(req := core__views_retire(waiterAt(h, id).req), outcome := WaitOutcome.Stopped) else waiterAt(h, id))
   {
-    assert ("$" + id) in h.waiters;
+    assert id in h.waiters;
   }
   forall id | id in after.requestIds
     ensures namesDeclaredView(after.views, id, waiterAt(after, id))

@@ -142,8 +142,15 @@ function leadingYear(before: string, thisYear: number): number | undefined {
 
 const nextBeforeDate = /(?<![\p{L}\p{M}\p{N}_])next\s*$/u
 
-function yearOfStatedDate(before: string, month: number, day: number, today: LocalDate): number {
-  return leadingYear(before, today.year) ?? (nextMeansNextYear(false, nextBeforeDate.test(before), notLaterThanToday(month, day, today)) ? today.year + 1 : today.year)
+function trailingYear(after: string, thisYear: number): number | undefined {
+  if (/^\s*,?\s*(?:[일日]\s*)?(?:next\s+year|내년|明年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear + 1
+  if (/^\s*,?\s*(?:[일日]\s*)?(?:this\s+year|올해|今年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear
+  return undefined
+}
+
+function yearOfStatedDate(before: string, after: string, month: number, day: number, today: LocalDate): number {
+  return leadingYear(before, today.year) ?? trailingYear(after, today.year)
+    ?? (nextMeansNextYear(false, nextBeforeDate.test(before), notLaterThanToday(month, day, today)) ? today.year + 1 : today.year)
 }
 
 type ParsedLocalDate = LocalDate | "UnresolvedDate" | undefined
@@ -171,15 +178,17 @@ function weekdayDate(text: string, today: LocalDate): ParsedLocalDate {
 const meridiemToken = String.raw`[ap]\.?m\.?`
 const meridiem = `(${meridiemToken})`
 const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
+const mixedSeparatorDate = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/
 const leadingClockSuffix = compiled(String.raw`^(?::\d{2})?\s*${meridiem}(?![a-z])`, "i")
 
 function explicitLocalDate(value: string, timeZone: string, now: Date, use: DateReading): ParsedLocalDate {
   const text = normalized(value)
   const today = getZonedDateParts(now, timeZone)
   if (today === undefined) return undefined
-  const iso = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(text)
+  const iso = /\b(\d{4})([-/])(\d{1,2})\2(\d{1,2})\b/.exec(text)
+  if (iso === null && mixedSeparatorDate.test(text)) return undefined
   if (iso !== null) {
-    const date = { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) }
+    const date = { year: Number(iso[1]), month: Number(iso[3]), day: Number(iso[4]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   const named = monthNamePattern.exec(text)
@@ -187,14 +196,14 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   if (named !== null && (dayFirst === null || named.index <= dayFirst.index)) {
     const month = monthMap[lookupKey(named[1] ?? "")]
     if (month === undefined) return undefined
-    const year = named[3] !== undefined ? Number(named[3]) : yearOfStatedDate(text.slice(0, named.index), month + 1, Number(named[2]), today)
+    const year = named[3] !== undefined ? Number(named[3]) : yearOfStatedDate(text.slice(0, named.index), text.slice(named.index + named[0].length), month + 1, Number(named[2]), today)
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   if (dayFirst !== null) {
     const month = monthMap[lookupKey(dayFirst[2] ?? "")]
     if (month === undefined) return undefined
-    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : yearOfStatedDate(text.slice(0, dayFirst.index), month + 1, Number(dayFirst[1]), today)
+    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : yearOfStatedDate(text.slice(0, dayFirst.index), text.slice(dayFirst.index + dayFirst[0].length), month + 1, Number(dayFirst[1]), today)
     const date = { year, month: month + 1, day: Number(dayFirst[1]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
@@ -204,7 +213,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
     if (/\d:$/.test(before)) continue
-    const year = raw === undefined ? yearOfStatedDate(before, Number(numeric[1]), Number(numeric[3]), today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const year = raw === undefined ? yearOfStatedDate(before, text.slice(index + numeric[0].length), Number(numeric[1]), Number(numeric[3]), today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
     const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
     const clockSuffix = leadingClockSuffix.test(text.slice(index + numeric[0].length))
@@ -269,12 +278,13 @@ export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | "U
   return { date, followsName, marksTheEvent: cut !== -1 || eventDayMarker.test(about) }
 }
 
-const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
-const clockRangeJoin = "(?:-|–|—|until|till|through|to)"
+const wordClockSource = "(?:noon|midday|midnight)"
+const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midday|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
+const clockRangeJoin = "(?:-|–|—|until|till|through|thru|to)"
 const clockRangeEnd = String.raw`(?![\p{L}\p{M}\p{N}:]|\.\d)`
 const clockRange = compiled(
-  String.raw`\b(\d{1,2})(?::(\d{2}))?\s*(?=${meridiemToken}|${clockRangeJoin}\s*\d{1,2}(?::\d{2})?\s*${meridiemToken}${clockRangeEnd})`
-    + String.raw`${meridiem}?\s*${clockRangeJoin}\s*(\d{1,2})(?::(\d{2}))?(?:\s*${meridiem})?${clockRangeEnd}`,
+  String.raw`\b(?:(?<startHour>\d{1,2})(?::(?<startMinute>\d{2}))?\s*(?=${meridiemToken}|${clockRangeJoin}\s*\d{1,2}(?::\d{2})?\s*${meridiemToken}${clockRangeEnd}|${clockRangeJoin}\s*${wordClockSource}${clockRangeEnd})(?:\s*(?<startHalf>${meridiemToken}))?|(?<startWord>${wordClockSource}))`
+    + String.raw`\s*${clockRangeJoin}\s*(?:(?<endHour>\d{1,2})(?::(?<endMinute>\d{2}))?(?:\s*(?<endHalf>${meridiemToken}))?${clockRangeEnd}|\b(?<endWord>${wordClockSource})${clockRangeEnd})`,
   "iu",
 )
 const clockRange24 = compiled(String.raw`\b(?<!\d[/.\-])([01]?\d|2[0-3])(?::([0-5]\d))?\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
@@ -282,6 +292,8 @@ const clockRange24Stated = (text: string): RegExpExecArray | null => {
   const match = clockRange24.exec(text)
   return match !== null && (match[2] !== undefined || match[4] !== undefined) ? match : null
 }
+const rangeClockSide = String.raw`(?:${wordClockSource}|\d{1,2}(?::\d{2})?\s*(?:${meridiemToken})?${clockRangeEnd})`
+const betweenRangeJoin = compiled(String.raw`\b(between\s+${rangeClockSide})\s+and\s+(?=${rangeClockSide})`, "gi")
 
 function clockOf(hourText: string | undefined, minuteText: string | undefined, half: string | undefined): StatedClockTime | undefined {
   if (hourText === undefined) return undefined
@@ -292,19 +304,31 @@ function clockOf(hourText: string | undefined, minuteText: string | undefined, h
   return { hour: (hour % 12) + (half.toLowerCase().startsWith("p") ? 12 : 0), minute }
 }
 
+function wordClockOf(word: string): StatedClockTime {
+  return { hour: word.toLowerCase() === "midnight" ? 0 : 12, minute: 0 }
+}
+
 export function parseStatedClockTimes(value: string): StatedClockTimes {
-  const text = normalized(value)
+  const raw = normalized(value)
+  const text = raw.replace(betweenRangeJoin, "$1 until ")
   const range = clockRange.exec(text)
+  const side = range?.groups ?? {}
+  const bareEnd = side.startWord !== undefined && side.endWord === undefined && side.endHalf === undefined
+    && side.endMinute === undefined && side.endHour !== undefined ? Number(side.endHour) : undefined
+  if (range !== null && bareEnd !== undefined && !(bareEnd >= 1 && bareEnd <= 12)) return { kind: "several" }
+  const bareStart = side.startWord === undefined && side.startHalf === undefined && side.endWord !== undefined
+    && side.startHour !== undefined ? Number(side.startHour) : undefined
+  if (range !== null && bareStart === 12) return { kind: "several" }
   let remainder = text
   let start: StatedClockTime | undefined
   let end: StatedClockTime | undefined
   if (range !== null) {
-    start = clockOf(range[1], range[2], range[3] ?? range[6])
-    end = clockOf(range[4], range[5], range[6] ?? range[3])
+    start = side.startWord !== undefined ? wordClockOf(side.startWord) : clockOf(side.startHour, side.startMinute, side.startHalf ?? side.endHalf)
+    end = side.endWord !== undefined ? wordClockOf(side.endWord) : clockOf(side.endHour, side.endMinute, side.endHalf ?? side.startHalf)
     if (start === undefined || end === undefined) return { kind: "several" }
     if (start.hour * 60 + start.minute > end.hour * 60 + end.minute) {
-      if (range[3] === undefined) start = { ...start, hour: (start.hour + 12) % 24 }
-      if (range[6] === undefined) end = { ...end, hour: (end.hour + 12) % 24 }
+      if (side.startHalf === undefined && side.startWord === undefined) start = { ...start, hour: (start.hour + 12) % 24 }
+      if (side.endHalf === undefined && side.endWord === undefined) end = { ...end, hour: (end.hour + 12) % 24 }
     }
     remainder = `${text.slice(0, range.index)} ${text.slice(range.index + range[0].length)}`
   } else {
@@ -318,7 +342,7 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
   }
   const mentions: StatedClockTime[] = []
   for (const match of remainder.matchAll(compiled(clockMentionSource, "gi"))) {
-    const mention = match[4] !== undefined ? { hour: match[4].toLowerCase() === "noon" ? 12 : 0, minute: 0 }
+    const mention = match[4] !== undefined ? wordClockOf(match[4])
       : match[5] !== undefined ? clockOf(match[5], match[6], undefined) : clockOf(match[1], match[2], match[3])
     if (mention === undefined) return { kind: "several" }
     mentions.push(mention)
@@ -344,16 +368,24 @@ function minuteNames(minute: number): readonly string[] {
   return minute < 10 ? [`oh ${unitNames[minute]}`, `o ${unitNames[minute]}`] : [countName(minute)]
 }
 
-function plainSpellings(clock: StatedClockTime): readonly string[] {
+function clockParts(clock: StatedClockTime) {
   const { hour, minute } = clock
-  const twelve = hour % 12 === 0 ? 12 : hour % 12
-  const name = hourNames[hour % 12] ?? ""
-  const padded = String(hour).padStart(2, "0")
+  return {
+    hour,
+    minute,
+    twelve: hour % 12 === 0 ? 12 : hour % 12,
+    name: hourNames[hour % 12] ?? "",
+    padded: String(hour).padStart(2, "0"),
+    mm: String(minute).padStart(2, "0"),
+  }
+}
+
+function plainSpellings(clock: StatedClockTime): readonly string[] {
+  const { hour, minute, twelve, name, padded, mm } = clockParts(clock)
   if (minute === 0) {
     return [String(twelve), `${twelve}:00`, `${hour}:00`, `${padded}:00`, String(hour), name, `${name} oclock`, `${twelve} oclock`,
       ...(hour === 12 ? ["noon", "midday"] : hour === 0 ? ["midnight"] : [])]
   }
-  const mm = String(minute).padStart(2, "0")
   const next = hourNames[(hour + 1) % 12] ?? ""
   return [`${twelve}:${mm}`, `${hour}:${mm}`, `${padded}:${mm}`, `${twelve}.${mm}`, `${twelve} ${mm}`, ...minuteNames(minute).map((words) => `${name} ${words}`),
     ...(minute === 30 ? [`half past ${name}`, `half past ${twelve}`] : minute === 15 ? [`quarter past ${name}`, `quarter past ${twelve}`]
@@ -372,11 +404,7 @@ function plainWords(text: string): string {
 const toWords = ["to", "of", "till", "til", "before"]
 
 function clockSpellings(clock: StatedClockTime): readonly string[] {
-  const { hour, minute } = clock
-  const twelve = hour % 12 === 0 ? 12 : hour % 12
-  const name = hourNames[hour % 12] ?? ""
-  const padded = String(hour).padStart(2, "0")
-  const mm = String(minute).padStart(2, "0")
+  const { hour, minute, twelve, name, padded, mm } = clockParts(clock)
   const hours = [name, String(twelve)]
   const digits = [...new Set([`${twelve}:${mm}`, `${hour}:${mm}`, `${padded}:${mm}`, `${twelve}.${mm}`, `${hour}.${mm}`, `${padded}.${mm}`, `${padded}${mm}`, ...(hour >= 13 || hour < 10 ? [`${padded} h${mm}`] : [])])]
   if (minute === 0) {
@@ -484,7 +512,7 @@ function spelledAsAClock({ words, list, clauseEnds }: ClockWords): (spelled: str
 }
 
 function spelledIn(text: string): (clock: StatedClockTime) => boolean {
-  const plain = plainWords(text)
+  const plain = plainWords(text.normalize("NFKC").replace(writtenDate, " date "))
   const read = clockWords(text)
   const further = spelledAsAClock(read)
   return (clock) => noteClockHeld(heldIn(clock, plain, plainSpellings(clock), () => true), heldIn(clock, read.words, clockSpellings(clock), further))
@@ -498,6 +526,10 @@ const dayClocks: readonly StatedClockTime[] = Array.from({ length: 1440 }, (_, a
 
 export function wordsGiveAClock(text: string): boolean {
   return dayClocks.some(spelledIn(text))
+}
+
+export function clocksInWords(text: string): readonly StatedClockTime[] {
+  return dayClocks.filter(spelledIn(text))
 }
 
 function sideClocks(side: string): readonly StatedClockTime[] {
@@ -662,7 +694,8 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 export function addressWrittenInWords(address: string, text: string): boolean {
   const asked = address.trim().toLowerCase()
-  const pattern = String.raw`(?<![\w.+@-])` + literal(asked) + String.raw`(?![\w@+-])`
+  const addressWord = String.raw`\p{L}\p{M}\p{N}_`
+  const pattern = String.raw`(?<![${addressWord}.+@-])${literal(asked)}(?![${addressWord}@+-]|\.[${addressWord}])`
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(asked) && compiled(pattern, "u").test(text.normalize("NFKC").toLowerCase())
 }
 
@@ -740,7 +773,8 @@ export function zoneNamedIn(text: string): NamedZone {
   if (offset !== null) {
     const hours = Number(offset[2]), minutes = Number(offset[3] ?? "0")
     if (minutes !== 0 || hours > 14) return { kind: "unknown" }
-    return { kind: "zone", zone: hours === 0 ? "UTC" : `Etc/GMT${offset[1] === "+" ? "-" : "+"}${hours}` }
+    const zone = hours === 0 ? "UTC" : `Etc/GMT${offset[1] === "+" ? "-" : "+"}${hours}`
+    return knownTimeZone(zone) ? { kind: "zone", zone } : { kind: "unknown" }
   }
   const iana = ianaName.exec(text)?.[1]
   if (iana !== undefined) return knownTimeZone(iana) ? { kind: "zone", zone: iana } : { kind: "unknown" }

@@ -4,10 +4,19 @@ import {
   type ActionResult, type EvaluatorRunOptions, type EvaluatorRunResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type State,
 } from "@elizaos/core"
 import {
-  Machine, canAdvanceSection, canOpenBatch, evaluatorInput, fresh, laneAt, machine,
-  type Candidate, type EvaluatorInput, type Evaluators, type GateResult, type PrepareResult,
+  Machine, canAdvanceSection, canOpenBatch, evaluatorInput, fresh, initial as initialRunner, laneAt, machine, machineOver as runnerOver,
+  type Candidate, type EvaluatorInput, type Evaluators, type Event as RunnerEvent, type GateResult, type PrepareResult,
 } from "../../gen/assistant__evaluatorRunner.effect.vibe"
 import { commitEvaluatorProgress, evidenceOf, sourceOf, stageEvaluatorOutput, stagedOutput, type ProgressScope } from "./progress.vibe"
+
+export effect function evaluatorRunnerSession() {
+  const held = try Ref.make(initialRunner)
+  const m = try runnerOver(() => Ref.get(held), (next) => Ref.set(held, next))
+  return {
+    state: () => m.get(),
+    step: effect (event: RunnerEvent): (Evaluators | undefined)!! => m.send(event) catch () => undefined,
+  }
+}
 
 export interface EvaluatorRun {
   readonly runtime: IAgentRuntime
@@ -64,7 +73,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
     if (!canOpenBatch(try batch.get(), route, false, candidates)) return { lanes: [] as Evaluators["lanes"], results }
     let state = try send({ type: "openBatch", route, background: false, candidates })
     const context = { runtime: run.runtime, message: run.message, state: run.state, options: run.options }
-    const gates = try.allSettled entries.map((entry) => entry.staged !== undefined ? Effect.succeed(true)
+    const gates = try.allSettled entries.map<boolean!string>((entry) => entry.staged !== undefined ? Effect.succeed(true)
       : tryPromise({ try: () => entry.evaluator.shouldRun(context), catch: reason }))
     for (const [position, gate] of gates.entries()) {
       if (laneAt(state, position).phase !== "GatePending") continue
@@ -81,7 +90,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
     const prepared: unknown[] = []
     const prompts: string[] = []
     const resolvedOutput: Array<string | undefined> = []
-    const preparations = try.allSettled entries.map((entry) => tryPromise({ try: async () => entry.evaluator.prepare === undefined ? undefined : await entry.evaluator.prepare({ ...context, state: composed }), catch: reason }))
+    const preparations = try.allSettled entries.map<unknown!string>((entry) => tryPromise({ try: async () => entry.evaluator.prepare === undefined ? undefined : await entry.evaluator.prepare({ ...context, state: composed }), catch: reason }))
     for (const [position, entry] of entries.entries()) {
       if (laneAt(state, position).phase !== "PreparePending") continue
       const preparation = preparations[position]

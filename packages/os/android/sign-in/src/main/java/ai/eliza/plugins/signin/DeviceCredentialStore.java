@@ -147,7 +147,7 @@ public final class DeviceCredentialStore implements CredentialReader {
     synchronized (lock) {
       advance();
       if (!(state.custody() instanceof Custody.Active a)) return null;
-      return new Credential(a.version(), a.credentialId(), keyOf(a.version()), a.account(), a.keyExpiresAt());
+      return new Credential(a.version(), a.credentialId(), keyOf(a.version()), a.account(), a.keyExpiresAt(), a.ownerGeneration());
     }
   }
 

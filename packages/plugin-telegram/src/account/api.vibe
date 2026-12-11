@@ -1,5 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
-import type { ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramChat, TelegramChatPhoto, TelegramMessage } from "@elizaos/plugin-telegram-client"
+import type {
+  ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramBotCallbackAnswer, TelegramBotCommands, TelegramChat, TelegramChatPhoto, TelegramMediaData, TelegramMeProfile, TelegramMessage, TelegramPeerProfile, TelegramProfilePhotoUpload, TelegramSendMediaKind, TelegramSendMediaMime, TelegramWebApp,
+} from "@elizaos/plugin-telegram-client"
 
 export type SignInAnswer =
   | { readonly kind: "user"; readonly user: Person; readonly session: string }
@@ -44,6 +46,55 @@ export interface TelegramTrouble {
 
 export type ObserveSendReceipt = (messageId: number) => void
 
+export interface MeProfileUpdate {
+  readonly firstName?: string
+  readonly lastName?: string
+  readonly about?: string
+  readonly photo?: TelegramProfilePhotoUpload
+  readonly clearPhoto?: boolean
+}
+
+export interface ForwardRequest {
+  readonly fromChat: string
+  readonly toChat: string
+  readonly messages: readonly number[]
+  readonly dropAuthor: boolean
+  readonly silent: boolean
+}
+
+export interface PinRequest {
+  readonly chat: string
+  readonly message: number
+  readonly unpin: boolean
+  readonly silent: boolean
+  readonly bothSides: boolean
+}
+
+export interface SendMediaRequest {
+  readonly chat: string
+  readonly kind: TelegramSendMediaKind
+  readonly mime: TelegramSendMediaMime
+  readonly base64: string
+  readonly fileName?: string
+  readonly caption?: string
+  readonly replyTo: number
+  readonly duration?: number
+  readonly key: string
+}
+
+export interface BotCallbackRequest {
+  readonly chat: string
+  readonly message: number
+  readonly data: Uint8Array
+}
+
+export interface RequestWebAppRequest {
+  readonly chat: string
+  readonly bot: string
+  readonly url?: string
+  readonly simple: boolean
+}
+
 export interface TelegramUserApi {
   sendCode(phone: string, signal: AbortSignal): Promise<SentCode>
   resendCode(signal: AbortSignal): Promise<SentCode>
@@ -59,14 +110,23 @@ export interface TelegramUserApi {
   chats(query: DialogQuery, signal: AbortSignal): Promise<ChatPage>
   chat(chat: string, signal: AbortSignal): Promise<TelegramChat | undefined>
   chatPhoto(chat: string, revision: string, signal: AbortSignal): Promise<TelegramChatPhoto | undefined>
+  messageMedia(chat: string, message: number, id: string, signal: AbortSignal): Promise<TelegramMediaData | undefined>
   history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<MessagePage>
   search(text: string, chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SearchPage>
   send(chat: string, text: string, key: string, replyTo: number, signal: AbortSignal, observeReceipt?: ObserveSendReceipt): Promise<TelegramMessage>
+  sendMedia(request: SendMediaRequest, signal: AbortSignal): Promise<TelegramMessage>
   edit(chat: string, message: number, text: string, signal: AbortSignal): Promise<TelegramMessage>
   remove(chat: string, messages: readonly number[], signal: AbortSignal): Promise<void>
   react(chat: string, message: number, emoji: string, signal: AbortSignal): Promise<TelegramMessage>
+  forward(request: ForwardRequest, signal: AbortSignal): Promise<readonly TelegramMessage[]>
+  pin(request: PinRequest, signal: AbortSignal): Promise<void>
+  botCallback(request: BotCallbackRequest, signal: AbortSignal): Promise<TelegramBotCallbackAnswer>
+  botCommands(chat: string, signal: AbortSignal): Promise<TelegramBotCommands>
+  requestWebApp(request: RequestWebAppRequest, signal: AbortSignal): Promise<TelegramWebApp>
   markRead(chat: string, upTo: number, signal: AbortSignal): Promise<{ readonly unread: number; readonly readUpTo: number }>
   mute(chat: string, muteUntil: number, signal: AbortSignal): Promise<number>
+  profile(chat: string, offset: number, limit: number, signal: AbortSignal): Promise<TelegramPeerProfile>
+  updateMeProfile(update: MeProfileUpdate, signal: AbortSignal): Promise<TelegramMeProfile>
   resolve(name: string, signal: AbortSignal): Promise<{ readonly person: Person; readonly chat: string } | undefined>
   contacts(signal: AbortSignal): Promise<readonly Person[]>
   catchUp(signal: AbortSignal): Promise<CatchUp>

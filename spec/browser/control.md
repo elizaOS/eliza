@@ -144,6 +144,21 @@ pure def lawACommandAnswersOnlyWithoutTheControl(negotiated: Negotiated, command
   historyHome(negotiated, commandReachable) == HistoryAsCommand implies (commandReachable and not(controlOffered(HistoryControl, negotiated)))
 ```
 
+### The BROWSER command goes back, forward or reloads for the owner
+
+The BROWSER command is offered to the owner in the browser and general
+contexts. It goes back, goes forward, or reloads the page, and a reload
+says whether the owner's message asked for it; the model may leave that
+out. It sends the command and files nothing, since a command sent proves
+dispatch only.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type BrowserActionInput = Back | Forward | Reload({ ownerAskedReload: O::MaybeFlag })
+pure val browserAction: Action = { name: "BROWSER", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
 ### An address my whole message asked for opens at once only on a phone that negotiated it, and every other open waits for my review
 
 A phone that negotiated `browser.open-direct.v1` opens an address at once,
@@ -177,9 +192,10 @@ pure def lawOnlyAPhoneThatOpensDirectlyOpensAtOnce(bound: bool): bool = not(open
 A Browser request my phone opens without review is told as sent, in the
 Browser's own sentence, which is the whole reply and says what the phone is
 about to do, never that it did it ("Opening wikipedia.org." for an open,
-"Switching to the “reddit” tab." for a switch, "Going back." for a history
-move), since the phone runs it only after the reply. One proposed
-again after it applied is reported from its stored receipt with no sentence of the Browser's own, so
+"Looking for the “reddit” tab; if no open tab matches, the tab in front
+stays." for a switch, which the phone may find no tab for, "Going back."
+for a history move), since the phone runs it only after the reply. One
+proposed again after it applied is reported from its stored receipt with no sentence of the Browser's own, so
 the model words the reply from that historical result and never says how
 the page looks.
 
@@ -402,6 +418,17 @@ pure def lawScreenOpenOpensOnlyWhenGroundedAndAskedOrChosen(screenOpen: ScreenOp
   (screenOpenOutcome(screenOpen) == ScreenOpenOpened) iff (screenOpen.grounded and (screenOpen.wholeMessage or screenOpen.ownerChoseOpen))
 pure def lawScreenOpenReportsOpeningOnlyForAWholeMessage(grounded: bool, wholeMessage: bool): bool =
   (screenOpenReport(grounded, wholeMessage) == ScreenReportOpening) iff (grounded and wholeMessage)
+```
+
+### BROWSER_OPEN opens one address on the screen the owner asked from
+
+BROWSER_OPEN is offered to the owner in the browser and general contexts,
+and takes the one https address to open. It hands the open back to the
+screen and files nothing.
+
+```quint
+type BrowserOpenInput = OpenAddress({ url: str })
+pure val browserOpen: Action = { name: "BROWSER_OPEN", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
 
 ## Story: Tell me you cannot read my page, and never reload it unasked

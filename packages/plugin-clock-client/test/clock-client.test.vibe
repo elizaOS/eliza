@@ -1,0 +1,207 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"; spec/clock/stopwatch.md, "Story: Time laps with the stopwatch"
+import { assert, it } from "@effect/vitest"
+import {
+  AlarmIntent,
+  AlarmsMachine,
+  ClockInvalid,
+  ClockLabel,
+  ClockRefused,
+  ClockUnreachable,
+  ScreenMachine,
+  StopwatchMachine,
+  TimerIntent,
+  TimersMachine,
+  WorldIntent,
+  WorldMachine,
+  alarmEvent,
+  cities,
+  cityById,
+  cityForZone,
+  clockClient,
+  clockRoot,
+  decodeSnapshot,
+  deviceAlerts,
+  deviceZone,
+  findCity,
+  isTimeZone,
+  nextAlarmAt,
+  ringingAlarm,
+  ringingTimer,
+  searchCities,
+  timerEvent,
+  worldEvent,
+  type ClockSnapshot,
+} from "../src/index.vibe"
+
+const sampleSnapshot = (now = Date.UTC(2026, 11, 1, 7, 0)): ClockSnapshot => ({
+  now,
+  zone: "UTC",
+  alarms: AlarmsMachine.initial,
+  timers: TimersMachine.initial,
+  world: WorldMachine.initial,
+})
+
+it.effect('Wire schemas and snapshot decoding validate Clock intents and reject malformed frames (spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world")', () => effect {
+  const validLabel = Schema.decodeUnknownOption(ClockLabel)("Morning run")
+  const badControl = Schema.decodeUnknownOption(ClockLabel)("Bad\u0007label")
+  const alarm = Schema.decodeUnknownOption(AlarmIntent)({
+    type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "Wake", sound: "Radar",
+  })
+  const timer = Schema.decodeUnknownOption(TimerIntent)({
+    type: "create", durationMs: 60_000, autoStart: true, label: "Tea",
+  })
+  const validWorld = Schema.decodeUnknownOption(WorldIntent)({ type: "addCity", cityId: 1 })
+  const unknownWorld = Schema.decodeUnknownOption(WorldIntent)({ type: "addCity", cityId: 999_999 })
+  const snap = try decodeSnapshot(sampleSnapshot())
+  const badFrame = try Effect.flip(decodeSnapshot({ now: "nope" }))
+  const badAlarms = try Effect.flip(decodeSnapshot({ ...sampleSnapshot(), alarms: { bad: true } }))
+
+  try Effect.try(() => {
+    assert.isTrue(Option.isSome(validLabel))
+    assert.isTrue(Option.isNone(badControl))
+    assert.isTrue(Option.isSome(alarm))
+    assert.isTrue(Option.isSome(timer))
+    assert.isTrue(Option.isSome(validWorld))
+    assert.isTrue(Option.isNone(unknownWorld))
+    assert.strictEqual(snap.zone, "UTC")
+    assert.strictEqual(badFrame.reason, "frame")
+    assert.strictEqual(badAlarms.reason, "alarms")
+  })
+})
+
+it.effect('Clock HTTP client routes requests, parses refusals, and catches unreadable bodies (spec/clock/index.md, "Story: Move between Clock tabs and sheets")', () => effect {
+  const calls: string[] = []
+  const good = clockClient({
+    request: (method, path) => effect {
+      calls.push(`${method} ${path}`)
+      return { status: 200, body: sampleSnapshot() }
+    },
+  })
+  const s1 = try good.snapshot()
+  const s2 = try good.alarm({ type: "undoDelete" })
+  const s3 = try good.timer({ type: "reset", id: 1 })
+  const s4 = try good.world({ type: "addCity", cityId: 1 })
+
+  const refused = clockClient({
+    request: () => Effect.succeed({ status: 409, body: { error: { code: "CLOCK_REFUSED", message: "Refused" } } }),
+  })
+  const refErr = try Effect.flip(refused.snapshot())
+
+  const unreadable = clockClient({
+    request: () => Effect.succeed({ status: 200, body: { broken: true } }),
+  })
+  const invErr = try Effect.flip(unreadable.snapshot())
+
+  const down = clockClient({
+    request: () => Effect.fail(new ClockUnreachable({ reason: "offline" })),
+  })
+  const downErr = try Effect.flip(down.snapshot())
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(calls, [
+      `GET ${clockRoot}`,
+      `POST ${clockRoot}/alarms`,
+      `POST ${clockRoot}/timers`,
+      `POST ${clockRoot}/world`,
+    ])
+    assert.strictEqual(s1.zone, "UTC")
+    assert.strictEqual(s2.zone, "UTC")
+    assert.strictEqual(s3.zone, "UTC")
+    assert.strictEqual(s4.zone, "UTC")
+    assert.instanceOf(refErr, ClockRefused)
+    assert.strictEqual(refErr.status, 409)
+    assert.strictEqual(refErr.code, "CLOCK_REFUSED")
+    assert.instanceOf(invErr, ClockInvalid)
+    assert.strictEqual(invErr.path, clockRoot)
+    assert.instanceOf(downErr, ClockUnreachable)
+  })
+})
+
+it.effect('Clock event mappers and alert projections drive alarms, timers, and ringing banners (spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers")', () => effect {
+  const at = { now: Date.UTC(2026, 11, 1, 6, 0), zone: "UTC" }
+  const createEv = alarmEvent(
+    { type: "create", hour: 6, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "Run", sound: "Chime" },
+    AlarmsMachine.initial,
+    at,
+  )
+  const createdAlarms = AlarmsMachine.step(AlarmsMachine.initial, createEv)
+  const alarmId = createdAlarms.items[0]!.id
+  const fireAt = createdAlarms.items[0]!.fireAt
+  const ringingAlarms = AlarmsMachine.step(createdAlarms, { type: "trigger", id: alarmId, now: fireAt })
+
+  const createTimerEv = timerEvent({ type: "create", durationMs: 60_000, autoStart: true, label: "Pasta" }, at)
+  const createdTimers = TimersMachine.step(TimersMachine.initial, createTimerEv)
+  const timerId = createdTimers.items[0]!.id
+  const ringingTimers = TimersMachine.step(createdTimers, { type: "finish", id: timerId, now: at.now + 60_000 })
+
+  const snap: ClockSnapshot = {
+    now: fireAt,
+    zone: "UTC",
+    alarms: ringingAlarms,
+    timers: ringingTimers,
+    world: WorldMachine.step(WorldMachine.initial, worldEvent({ type: "addCity", cityId: 118 })),
+  }
+  const projection = deviceAlerts(snap)
+
+  provide ScreenMachine.machine() {
+    const screen = try ScreenMachine.Machine
+    const synced = try screen.send({
+      type: "syncAlerts",
+      alarmId: ringingAlarm(ringingAlarms),
+      timerId: ringingTimer(ringingTimers),
+    })
+    const muted = try screen.send({ type: "muteAlert" })
+    try Effect.try(() => {
+      assert.strictEqual(ringingAlarm(ringingAlarms), alarmId)
+      assert.strictEqual(ringingTimer(ringingTimers), timerId)
+      assert.isTrue(projection.ready)
+      assert.strictEqual(projection.alerts.length, 2)
+      assert.isTrue(projection.alerts.every((alert) => alert.ringing))
+      assert.isTrue(synced.soundOn)
+      assert.isFalse(muted.soundOn)
+      assert.isTrue(muted.muted)
+    })
+  }
+})
+
+it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately (spec/clock/world.md, "Story: Track times around the world"; spec/clock/stopwatch.md, "Story: Time laps with the stopwatch")', () => effect {
+  const nyc = findCity("nyc")
+  const tokyo = cityById(118)
+  const byZone = cityForZone("Europe/London", "London")
+  const results = searchCities("japan")
+  const now = Date.UTC(2026, 2, 8, 6, 30)
+  const dstNext = nextAlarmAt(2, 30, 0, now, "America/New_York")
+  const berlinFirst = nextAlarmAt(2, 30, 0, Date.UTC(2026, 9, 24, 22, 0), "Europe/Berlin")
+  const berlinSecond = nextAlarmAt(2, 30, 0, Date.UTC(2026, 9, 25, 0, 45), "Europe/Berlin")
+  const newYorkFirst = nextAlarmAt(1, 30, 0, Date.UTC(2026, 10, 1, 4, 0), "America/New_York")
+  const lordHoweFirst = nextAlarmAt(1, 45, 0, Date.UTC(2026, 3, 4, 13, 0), "Australia/Lord_Howe")
+  const berlinGap = nextAlarmAt(2, 30, 0, Date.UTC(2026, 2, 29, 0, 45), "Europe/Berlin")
+
+  provide StopwatchMachine.machine() {
+    const sw = try StopwatchMachine.Machine
+    try sw.send({ type: "start", now: 1_000 })
+    try sw.send({ type: "lap", now: 2_500 })
+    const paused = try sw.send({ type: "pause", now: 4_000 })
+    const reset = try sw.send({ type: "reset" })
+    try Effect.try(() => {
+      assert.isAbove(cities.length, 100)
+      assert.strictEqual(nyc?.city, "New York")
+      assert.strictEqual(tokyo?.timeZone, "Asia/Tokyo")
+      assert.strictEqual(byZone?.city, "London")
+      assert.isTrue(results.some((entry) => entry.city === "Tokyo"))
+      assert.isTrue(isTimeZone("America/New_York"))
+      assert.isFalse(isTimeZone("Mars/Olympus_Mons"))
+      assert.isTrue(isTimeZone(deviceZone()))
+      assert.isAbove(dstNext, now)
+      assert.strictEqual(berlinFirst, Date.UTC(2026, 9, 25, 0, 30))
+      assert.strictEqual(berlinSecond, Date.UTC(2026, 9, 25, 1, 30))
+      assert.strictEqual(newYorkFirst, Date.UTC(2026, 10, 1, 5, 30))
+      assert.strictEqual(lordHoweFirst, Date.UTC(2026, 3, 4, 14, 45))
+      assert.strictEqual(berlinGap, Date.UTC(2026, 2, 29, 1, 30))
+      assert.strictEqual(paused.accumulatedMs, 3_000)
+      assert.strictEqual(paused.laps.length, 1)
+      assert.strictEqual(reset.status, "Reset")
+      assert.strictEqual(reset.laps.length, 0)
+    })
+  }
+})

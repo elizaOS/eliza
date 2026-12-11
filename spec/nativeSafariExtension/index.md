@@ -120,3 +120,36 @@ pure def sometimesSafariActionDismissed(s: SafariActionState): bool =
 pure val actionIdValues = Set("", "act-1")
 pure val targetDomainValues = Set("", "amazon.com", "chase.com")
 ```
+
+### The Safari actions search, analyze and propose for the owner
+
+`SAFARI_MEMORY_SEARCH` searches the captured pages, and may be told how many
+to return. `SAFARI_ANALYZE_ACTIVE_TAB` answers a question about the active
+tab, or checks it for hidden fees when no question is asked.
+`SAFARI_PROPOSE_ACTION` queues one browser action of a kind on a target domain
+with a reason for the owner's review, and may name a selector, a value and an
+address. Each is offered to the owner alone, the search in the browser,
+general and memory contexts and the others in the browser and general ones,
+and none of them files a receipt.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type ProposedKind = Navigate | Click | Type | Submit | Scroll | Extract
+type SafariMemorySearchInput = SearchMemory({ query: str, limit: O::MaybeInt })
+type SafariAnalyzeTabInput = AnalyzeTab({ question: O::MaybeText })
+type SafariProposeInput = Propose({ kind: ProposedKind, targetDomain: str, reason: str, selector: O::MaybeText, value: O::MaybeText, url: O::MaybeText })
+pure val safariMemorySearch: Action = { name: "SAFARI_MEMORY_SEARCH", contexts: Set(C::Browser, C::General, C::Memory), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val safariAnalyzeTab: Action = { name: "SAFARI_ANALYZE_ACTIVE_TAB", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val safariPropose: Action = { name: "SAFARI_PROPOSE_ACTION", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+### The active tab and recent Safari memories are offered to the owner alone, and only where the owner alone hears them
+
+The active Safari tab and the most recent captured pages are offered in the
+browser, general and memory contexts, to the owner, and reach a turn only
+where the owner alone will hear the reply.
+
+```quint
+pure val safariMemoryProvider: Provider = { name: "SAFARI_MEMORY_CONTEXT", contexts: Set(C::Browser, C::General, C::Memory), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```

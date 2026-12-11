@@ -1,4 +1,5 @@
 // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+import type { SettingInstance } from "../kinds/setting.vibe"
 import type { RemotePluginAppManifest } from "../capabilities/protocol.vibe"
 import type { ConnectorSourceDefinition } from "../connectors.vibe"
 import type { ResponseHandlerEvaluator } from "../runtime/response-handler-evaluators.vibe"
@@ -559,6 +560,8 @@ export interface Plugin {
   ) => Promise<void> | void
 
   config?: Record<string, string | number | boolean | null>
+
+  settings?: readonly SettingInstance[]
 
   services?: ServiceClass[]
 

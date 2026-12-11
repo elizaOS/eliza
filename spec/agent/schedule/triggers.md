@@ -168,6 +168,103 @@ pure val weight_tick = 8
 pure val weight_fire = 12
 ```
 
+### A scheduled Messages source needs the owner's current review of the exact occurrence
+
+A communications recap can opt in to a reviewed Messages source. The review
+names the trigger and its saved revision, the original conversation, the
+owner, the enrolled device and enrollment, the owner generation, and when
+the grant was reviewed and expires. It must have been reviewed by the
+occurrence's scheduled time. The private source boundary checks the current grant kept
+by the owner's native authority and the latest saved trigger together. A
+stop, sign-out or loss of the enrolled device supplies no current authority.
+An edit, disable, removal, expired or replaced grant, manual run, event run,
+or stale occurrence cannot admit a Messages read. An ordinary prompt has no
+Messages source. The grant and its admission do not enter the trigger API or
+the model's context. Admission is checked again before returning a native
+read and a revoked or superseded read yields no message data.
+Recording a native approval locks the saved trigger and checks its room,
+revision, cron schedule, owner scope and the digest of the review that
+was displayed. The review receipt and grant update are one write
+transaction. A used review ID cannot change the grant again. Revocation
+removes only the reviewed grant, and cannot undo a newer grant.
+Before presenting this review, the native owner asks privately for the
+exact saved row and its live enrollment. The review names the recurrence
+and saved time zone, the published originating conversation, and the grant
+expiry. It explains that the configured AI uses sent and received phone SMS
+and MMS from the start of that local day through the scheduled time to
+write the recap, which goes to that conversation. Preparing a review changes
+nothing. If its row, recurrence, origin or enrollment has moved on, a review
+is stale. The focused, unlocked native dialog offers the owner one explicit
+choice to approve or revoke the exact terms it shows. Dismissing the dialog,
+leaving the foreground, losing the launch or owner, or reaching the review
+deadline before pressing the positive button gives no consent. A changed or
+expired review must be shown again before the owner can consent.
+The native reader receives only the window from the start of the saved
+local day to the scheduled instant. It rechecks the active review during
+the read. The scheduler checks the same grant again before handing the
+result to the turn. An out-of-window result or a stale grant supplies no
+message data.
+Only the scheduled occurrence of the communications recap passes an
+admitted result to recap synthesis. The current sealed owner and enrollment
+are checked during the read. With no available native reader the recap
+reports Phone Messages as unavailable. A successful read reports whether
+its text excerpts were partial.
+
+```quint
+type ScheduledMessagesGrant = { grantId: str, triggerId: str, revision: int, conversationId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, reviewedAt: int, expiresAt: int }
+type ScheduledCommunicationsSource = OrdinaryPrompt | ReviewedMessages({ grant: ScheduledMessagesGrant })
+type ScheduledMessagesAuthority = NoMessagesAuthority | CurrentMessagesAuthority({ grantId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, conversationId: str })
+type ScheduledMessagesOccurrence = { triggerId: str, revision: int, conversationId: str, scheduledAt: int }
+pure val sampleMessagesGrant: ScheduledMessagesGrant = { grantId: "review", triggerId: "trigger", revision: 2, conversationId: "room1", ownerId: "owner", deviceId: "phone", enrollmentId: "enrollment", ownerGeneration: 3, reviewedAt: 900, expiresAt: 3000 }
+pure val sampleMessagesAuthority: ScheduledMessagesAuthority = CurrentMessagesAuthority({ grantId: "review", ownerId: "owner", deviceId: "phone", enrollmentId: "enrollment", ownerGeneration: 3, conversationId: "room1" })
+pure val sampleMessagesOccurrence: ScheduledMessagesOccurrence = { triggerId: "trigger", revision: 2, conversationId: "room1", scheduledAt: 1000 }
+pure val messagesSourceValues = Set(OrdinaryPrompt, ReviewedMessages({ grant: sampleMessagesGrant }))
+pure val messagesAuthorityValues = Set(NoMessagesAuthority, sampleMessagesAuthority)
+pure val messagesOccurrenceValues = Set(sampleMessagesOccurrence, { ...sampleMessagesOccurrence, revision: 1 })
+pure def scheduledMessagesReviewFor(t: Trigger, revision: int, conversationId: str): bool =
+  t.life == Saved and t.enabled and t.schedule == CronSchedule and t.revision == revision and t.room == conversationId
+pure def lawDisabledTriggersCannotAuthorizeMessages(t: Trigger, revision: int, conversationId: str): bool =
+  not(t.enabled) implies not(scheduledMessagesReviewFor(t, revision, conversationId))
+pure def scheduledMessagesGrantMatches(messagesGrant: ScheduledMessagesGrant, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence, checkedAt: int): bool =
+  messagesGrant.triggerId != "" and messagesGrant.triggerId == messagesOccurrence.triggerId and messagesGrant.revision == messagesOccurrence.revision and
+    messagesGrant.conversationId == messagesOccurrence.conversationId and messagesGrant.reviewedAt >= 0 and
+    messagesGrant.reviewedAt <= messagesOccurrence.scheduledAt and checkedAt < messagesGrant.expiresAt and
+    match messagesAuthority {
+      | NoMessagesAuthority => false
+      | CurrentMessagesAuthority(a) =>
+          a.grantId != "" and a.grantId == messagesGrant.grantId and a.ownerId != "" and a.ownerId == messagesGrant.ownerId and
+          a.conversationId == messagesGrant.conversationId and a.deviceId != "" and a.deviceId == messagesGrant.deviceId and
+          a.enrollmentId != "" and a.enrollmentId == messagesGrant.enrollmentId and a.ownerGeneration > 0 and a.ownerGeneration == messagesGrant.ownerGeneration
+    }
+pure def admitsScheduledMessages(t: Trigger, messagesSource: ScheduledCommunicationsSource, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence): bool = {
+  val activity = t.activity
+  t.life == Saved and t.enabled and t.schedule == CronSchedule and t.lastFiredAt == messagesOccurrence.scheduledAt and t.lastFiredAt > 0 and
+    t.revision == messagesOccurrence.revision and t.room == messagesOccurrence.conversationId and
+    match activity {
+      | Idle => false
+      | Running(r) => r.source == Scheduled and r.revision == t.revision and r.room == t.room and
+          match messagesSource {
+            | OrdinaryPrompt => false
+            | ReviewedMessages(s) => scheduledMessagesGrantMatches(s.grant, messagesAuthority, messagesOccurrence, t.now)
+          }
+    }
+}
+pure def lawAnOrdinaryPromptCannotReadScheduledMessages(t: Trigger, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence): bool =
+  not(admitsScheduledMessages(t, OrdinaryPrompt, messagesAuthority, messagesOccurrence))
+pure def lawARevokedReviewCannotReadScheduledMessages(t: Trigger, messagesSource: ScheduledCommunicationsSource, messagesOccurrence: ScheduledMessagesOccurrence): bool =
+  not(admitsScheduledMessages(t, messagesSource, NoMessagesAuthority, messagesOccurrence))
+pure def lawAChangedTriggerCannotReadScheduledMessages(t: Trigger, messagesSource: ScheduledCommunicationsSource, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence): bool = {
+  val activity = t.activity
+  admitsScheduledMessages(t, messagesSource, messagesAuthority, messagesOccurrence) implies
+    match activity { | Idle => false | Running(r) => r.revision == t.revision and r.room == t.room }
+}
+pure def lawTheExactCurrentScheduledMessagesReviewIsAdmitted(messagesOccurrence: ScheduledMessagesOccurrence): bool = {
+  val t = { ...initial, life: Saved, schedule: CronSchedule, enabled: true, revision: 2, room: "room1", nextAt: 2000,
+    activity: Running({ source: Scheduled, revision: 2, room: "room1" }), now: 1000, lastFiredAt: 1000 }
+  messagesOccurrence == sampleMessagesOccurrence implies admitsScheduledMessages(t, ReviewedMessages({ grant: sampleMessagesGrant }), sampleMessagesAuthority, messagesOccurrence)
+}
+```
+
 ### An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events
 
 When a conversation turn has released its room, it raises core `EventType`
@@ -257,7 +354,12 @@ The run stores its prompt as the message its turn answers, worded
 `Scheduled trigger "<displayName>" fired. Do this now: <instructions>`,
 with the source `trigger-prompt` and the trigger's id, so the model reads
 it as a saved prompt that fired, never as something the owner just said,
-in this turn and in the history of later ones. It is stored for the owner,
+in this turn and in the history of later ones. A cron run appends the
+saved schedule's zone and local date as a note from the agent host. Its window
+for today begins at the start of that civil date, inclusive, and ends at
+the scheduled occurrence, exclusive. Run now uses the instant it began
+instead. The window uses the saved revision that started the run, even
+when the prompt is edited during delivery. It is stored for the owner,
 so the turn keeps the owner's authority. The conversation's history pages,
 jumps and search leave it out: the owner sees the reply the run stored,
 shown as any reply is, and never a message they did not write.
@@ -267,6 +369,43 @@ type TurnInput = SaidByOwner | FiredByTrigger
 pure def historyShows(fromAgent: bool, origin: TurnInput): bool = fromAgent or origin == SaidByOwner
 pure def lawAFiredPromptIsNeverShownAsTheOwners(fromAgent: bool): bool = historyShows(fromAgent, FiredByTrigger) iff fromAgent
 pure def lawWhatTheOwnerSaidIsShown(fromAgent: bool): bool = historyShows(fromAgent, SaidByOwner)
+```
+
+### A communications recap accounts for its three owner-scoped reads
+
+When the owner's request positively lists Slack, Telegram and email for a
+scheduled recap, the trigger saves that program for its named
+conversation. The workflow action recognizes a list directly after the
+summary verb or introduced by a preposition, including a day qualifier.
+It applies the program after the planner proposes creating the schedule,
+even when the proposed arguments leave the program unspecified. An
+explicitly proposed program with an exclusion or ambiguous list is refused.
+The trigger read returns its saved program and originating conversation
+when the program is present. The ordinary trigger and chat request bodies
+cannot supply the program.
+An edit can change its title and cron while keeping its existing
+instructions and conversation. Each run attempts those three reads
+through the current owner's existing action gates, using the local day's
+start and the admitted run's cutoff. The model writes the briefing from
+the returned evidence. The host accounts for each source in the reply even
+when the model omits it. A refused or missing read is unavailable and a
+bounded response with omissions is partial. The host selects Slack's
+bounded multi-workspace mode through its private tool execution options.
+It reports the coverage of each attempted workspace and any unread
+workspaces. If more than one Gmail account has read access, the existing
+owner gate refuses that read and the recap says why.
+Phone Messages is listed as unavailable in the recap until the program
+can read from a current reviewed native source.
+
+```quint
+type RecapCoverage = RecapRead | RecapPartial | RecapUnavailable
+pure def recapTriggerAdmitted(cron: bool, conversationNamed: bool): bool = cron and conversationNamed
+pure def recapEditAdmitted(cron: bool, sameConversation: bool, sameInstructions: bool): bool =
+  recapTriggerAdmitted(cron, sameConversation) and sameInstructions
+pure def recapCoverage(readSucceeded: bool, allReportedEvidence: bool): RecapCoverage =
+  if (not(readSucceeded)) RecapUnavailable else if (allReportedEvidence) RecapRead else RecapPartial
+pure def lawAnUnreadRecapSourceIsUnavailable(allReportedEvidence: bool): bool =
+  recapCoverage(false, allReportedEvidence) == RecapUnavailable
 ```
 
 ### A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing
@@ -287,4 +426,22 @@ pure def announcedReplies(roomExists: bool, storedReplies: int): int = if (roomE
 pure val storedRepliesValues = Set(0, 1, 2)
 pure def lawARunWithoutItsRoomSendsNoReply(storedReplies: int): bool = announcedReplies(false, storedReplies) == 0
 pure def lawEachStoredReplyIsSentOnce(storedReplies: int): bool = storedReplies >= 0 implies announcedReplies(true, storedReplies) == storedReplies
+```
+
+### A run that stored a reply leaves the owner one notice that opens its conversation
+
+A run's result reaches the owner even when no screen is open: once its turn
+stored a reply, the run also posts one notice through the agent's
+notifications ([notifications](../notifications.md)), of category
+`workflow`, titled with the trigger's name, with the first stored reply's
+text, cut to 400 characters, as its body, grouped by the trigger, and with
+the `/chat` link that names the run's conversation and that reply, so a tap
+opens the conversation at the result. A run that stored no reply, or whose
+room was gone, posts none. A notice that cannot be posted never changes the
+run's outcome.
+
+```quint
+pure def runNoticed(roomExists: bool, storedReplies: int): bool = announcedReplies(roomExists, storedReplies) > 0
+pure def lawOnlyAStoredReplyIsNoticed(roomExists: bool, storedReplies: int): bool =
+  runNoticed(roomExists, storedReplies) iff (roomExists and storedReplies > 0)
 ```

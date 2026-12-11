@@ -1,11 +1,11 @@
-// spec/os/browser/tabHost/storage.md, "Story: Keep my normal tabs and history across restarts"; spec/os/browser/tabHost/storage.md, "A visit time is kept only for a kept history address, as a positive whole number of milliseconds"
+// spec/os/browser/tabHost/storage.md, "Story: Keep my normal tabs and history across restarts"; spec/os/browser/tabHost/storage.md, "A visit time is kept only for a kept history address, as a positive whole number of milliseconds"; spec/os/browser/surface/commands.md, "Story: Drive a page only as the app asks"; spec/os/browser/surface/commands.md, "Story: Keep a guarded page on the sites the app approved"
 import { assert, it } from "@effect/vitest"
 import { browsingSnapshot, normalizeBrowsing, restoreNativeBrowsing } from "@elizaos/os-bridges"
 
 module node {
   import { execFileSync } from "node:child_process"
   import path from "node:path"
-  import { orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
+  import { compileAdapter, orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
 
   export async function nativeSessions(records: readonly unknown[]): Promise<unknown[]> {
     const main = "ai.eliza.plugins.browsersurface.SessionRecordJourney"
@@ -13,8 +13,14 @@ module node {
     const out = execFileSync(java, ["-cp", await orgJsonAdapterClasspath(main), main], { input: records.map((record) => JSON.stringify(record)).join("\n") + "\n", encoding: "utf8", timeout: 120_000 })
     return out.trim().split("\n").map((line): unknown => JSON.parse(line))
   }
+
+  export function mainFrameGateChecks(): string {
+    const main = "ai.eliza.plugins.browsersurface.MainFrameGateJourney"
+    const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java"
+    return execFileSync(java, ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
+  }
 }
-import { nativeSessions } from node
+import { mainFrameGateChecks, nativeSessions } from node
 
 it.effect("The native session record keeps history visit times and committed normal tab membership (spec/os/browser/tabHost/storage.md, \"Story: Keep my normal tabs and history across restarts\"; spec/os/browser/tabHost/storage.md, \"A visit time is kept only for a kept history address, as a positive whole number of milliseconds\"; spec/os/browser/tabHost/storage.md, \"A native save can carry the exact normal tab membership in the same record\")", () => effect {
   const history = ["https://news.example.test/today", "http://docs.example.test/guide"]
@@ -47,4 +53,9 @@ it.effect("The native session record keeps history visit times and committed nor
     assert.isTrue(Exit.isFailure(refused))
     assert.isUndefined(restoreNativeBrowsing(record, { visits: [] }, false))
   }
+}, 180_000)
+
+it.effect(`A guarded surface admits main-frame requests only for its committed origin or an approved load, and never widens on redirects (spec/os/browser/surface/commands.md, "Story: Drive a page only as the app asks"; spec/os/browser/surface/commands.md, "Story: Keep a guarded page on the sites the app approved"; spec/os/browser/surface/commands.md, "A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing")`, () => effect {
+  const answer = try Effect.try(() => mainFrameGateChecks())
+  try Effect.try(() => assert.match(answer, /^MainFrameGateJourney checks: \d+$/))
 }, 180_000)

@@ -1,4 +1,6 @@
 // spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"; spec/agent/models/binding.md, "A key is held only in the slot of the backend it was given for, and only as a bearer credential that slot accepts"
+import { Redacted } from "effect"
+
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50), Schema.isTrimmed())
 const Nonblank = Schema.String.check(Schema.isPattern(/\S/))
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0))
@@ -13,24 +15,22 @@ const Zone = Schema.String.check(Schema.makeFilter((name) => {
   catch { return false }
 }))
 const Secret = Schema.RedactedFromValue(Nonblank)
-const NativeWalletKey = Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)))
+const NativeApprovalKey = Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)))
 const BearerKey = Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^[\x21-\x7e]{8,16384}$/)))
-const View = Schema.Struct({
+export const LaunchViewSchema = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),
   label: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80), Schema.isTrimmed(), Schema.isPattern(/^[^\p{Cc}]*$/u)),
   path: Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/)),
   aliases: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?$/))).check(Schema.isMinLength(1), Schema.isMaxLength(4))),
 })
-const Views = Schema.Array(View).check(Schema.isMaxLength(48), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384))
+const Views = Schema.Array(LaunchViewSchema).check(Schema.isMaxLength(48), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384))
 
 const Examples = Schema.Array(Schema.Struct({
   name: Nonblank,
   content: Schema.Struct({ text: Schema.optionalKey(Schema.String), actions: Schema.optionalKey(Schema.Array(Nonblank)) }),
 }))
 
-const Character = Schema.Struct({
-  name: Name,
-  system: Nonblank,
+export const LaunchCharacterExtraFields = {
   bio: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   adjectives: Schema.optionalKey(Schema.Array(Schema.String)),
   style: Schema.optionalKey(Schema.Struct({
@@ -39,6 +39,12 @@ const Character = Schema.Struct({
     post: Schema.optionalKey(Schema.Array(Schema.String)),
   })),
   messageExamples: Schema.optionalKey(Schema.Array(Schema.Union([Schema.Struct({ examples: Examples }), Examples]))),
+} as const
+
+const Character = Schema.Struct({
+  name: Name,
+  system: Nonblank,
+  ...LaunchCharacterExtraFields,
 })
 
 const Sampling = Schema.Literals(["takes-temperature", "default-temperature-only"])
@@ -87,12 +93,23 @@ export const LaunchFrame = Schema.Struct({
   epoch: PositiveInteger,
   credential: Schema.optionalKey(Schema.Struct({ version: PositiveInteger, value: BearerKey })),
   storageKey: Schema.optionalKey(Secret),
-  nativeWalletKey: Schema.optionalKey(NativeWalletKey),
-})
+  nativeWalletKey: Schema.optionalKey(NativeApprovalKey),
+  nativeMessagesReviewKey: Schema.optionalKey(NativeApprovalKey),
+  nativeMessagesReviewOwnerGeneration: Schema.optionalKey(PositiveInteger.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
+  nativeScheduledMessages: Schema.optionalKey(Schema.Struct({
+    port: PositiveInteger.check(Schema.isLessThanOrEqualTo(65535)), token: NativeApprovalKey,
+  })),
+}).check(Schema.makeFilter(({ nativeWalletKey, nativeMessagesReviewKey, nativeMessagesReviewOwnerGeneration }) =>
+  (nativeMessagesReviewKey === undefined) === (nativeMessagesReviewOwnerGeneration === undefined)
+  && (nativeWalletKey === undefined || nativeMessagesReviewKey === undefined || Redacted.value(nativeWalletKey) !== Redacted.value(nativeMessagesReviewKey))),
+Schema.makeFilter(({ nativeScheduledMessages, nativeMessagesReviewKey, nativeWalletKey, token, storageKey, credential }) =>
+  nativeScheduledMessages === undefined || (nativeMessagesReviewKey !== undefined && storageKey !== undefined
+    && [nativeMessagesReviewKey, nativeWalletKey, token, storageKey, credential?.value]
+      .every((key) => key === undefined || Redacted.value(key) !== Redacted.value(nativeScheduledMessages.token)))))
 
 export type LaunchDocument = typeof LaunchDocument.Type
 export type LaunchFrame = typeof LaunchFrame.Type
-export type ViewDeclaration = typeof View.Type
+export type ViewDeclaration = typeof LaunchViewSchema.Type
 
 export error LaunchDocumentRejected
 export error LaunchFrameRejected

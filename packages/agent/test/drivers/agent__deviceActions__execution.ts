@@ -2,42 +2,45 @@
 import { Cause, Effect, Exit } from "effect";
 import type { Driver, Options } from "../../gen/agent__deviceActions__execution.conformance.ts";
 import type { DeviceAttempt, DeviceEffect, Event, JournalAnswer } from "../../gen/agent__deviceActions__execution.ts";
-import { openAttempt, reserve, type AttemptBinding, type JournaledAttempt, type JournalIdentity } from "../../src/client/device-execution.vibe";
-import { fileJournal, type FileJournal } from "../support/device-journal.ts";
-import { scratchDirectory, type Scratch } from "../support/scratch.ts";
+import { openAttempt, reserve, type AttemptBinding, type DeviceJournal, type JournalEntry, type JournaledAttempt, type JournalIdentity } from "../../src/client/device-execution.vibe";
 
 const identity: JournalIdentity = { ownerId: "owner-1", agentId: "agent-1", origin: "http://127.0.0.1", installationId: "agent-1", enrollmentId: "enrollment-1" };
 const operation = JSON.stringify({ type: "calendar.create.v1", title: "Dentist" });
 
-let opened: { readonly scratch: Scratch; readonly journal: FileJournal } | undefined;
+const entries = new Map<string, JournalEntry>();
 const attempts = new Map<string, JournaledAttempt>();
 const outputs = new Map<string, DeviceEffect[]>();
 
-const bindingFor = (key: string): AttemptBinding => ({ proposalId: `proposal-${key}`, digest: `digest-${key}`, operationId: "op1", operation });
+const store: DeviceJournal = {
+  get: (proposalId) => Promise.resolve(entries.get(proposalId)),
+  edit: (proposalId, expectedRevision, next) => {
+    const current = entries.get(proposalId);
+    if ((current === undefined ? 0 : current.revision) !== expectedRevision) return Promise.resolve(false);
+    entries.set(proposalId, next);
+    return Promise.resolve(true);
+  },
+  list: () => Promise.resolve([...entries.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, entry]) => entry)),
+};
 
-async function journal(): Promise<FileJournal> {
-  if (opened === undefined) {
-    const scratch = await scratchDirectory("device-execution-driver");
-    opened = { scratch, journal: await fileJournal(scratch.file("journal")) };
-  }
-  return opened.journal;
-}
+const bindingFor = (key: string): AttemptBinding => ({ proposalId: `proposal-${key}`, digest: `digest-${key}`, operationId: "op1", operation });
 
 async function attemptFor(key: string): Promise<JournaledAttempt> {
   const found = attempts.get(key);
   if (found !== undefined) return found;
-  const made = await Effect.runPromise(openAttempt(await journal(), identity, bindingFor(key)));
+  const made = await Effect.runPromise(openAttempt(store, identity, bindingFor(key)));
   attempts.set(key, made);
   return made;
 }
 
-async function seed(key: string, answer: JournalAnswer): Promise<void> {
-  const store = await journal();
+function seed(key: string, answer: JournalAnswer): void {
   const binding = bindingFor(key);
-  if (answer === "NewEntry") return await store.remove(binding.proposalId);
+  if (answer === "NewEntry") {
+    entries.delete(binding.proposalId);
+    return;
+  }
   const earlier: DeviceAttempt = { phase: { tag: "Reserved" }, operationId: binding.operationId, attemptId: 0, authority: "Approval", retired: false, calls: 0, uploads: 0 };
   const owner = answer === "UnclaimedReservation" ? identity.ownerId : "another-owner";
-  await store.put(binding.proposalId, { ...binding, ...identity, ownerId: owner, revision: 3, attempt: earlier, evidence: {}, acknowledged: false });
+  entries.set(binding.proposalId, { ...binding, ...identity, ownerId: owner, revision: 3, attempt: earlier, evidence: {}, acknowledged: false });
 }
 
 async function outcome(work: Effect.Effect<{ readonly out: DeviceEffect[] } | undefined, unknown>, key: string): Promise<"accepted" | "refused"> {
@@ -56,7 +59,7 @@ async function send(key: string, event: Event): Promise<"accepted" | "refused"> 
   const attempt = await attemptFor(key);
   outputs.set(key, []);
   if (event.type === "reserve" && !attempt.slot.written && event.operationId === attempt.slot.binding.operationId) {
-    await seed(key, event.journal);
+    seed(key, event.journal);
     return await outcome(reserve(attempt, event.check), key);
   }
   return await outcome(attempt.machine.send(event), key);
@@ -67,22 +70,15 @@ async function observe(key: string): Promise<DeviceAttempt> {
   return await Effect.runPromise(attempt.machine.get());
 }
 
-export const driver: Driver & { [Symbol.asyncDispose](): Promise<void> } = {
-  async reset() {
-    const store = await journal();
-    for (const key of attempts.keys()) await store.remove(bindingFor(key).proposalId);
+export const driver: Driver = {
+  reset() {
+    entries.clear();
     attempts.clear();
     outputs.clear();
   },
   dispatch: (key, event) => send(key, event),
   observe,
   observeOutput: (key) => outputs.get(key) ?? [],
-  async [Symbol.asyncDispose]() {
-    const held = opened;
-    opened = undefined;
-    attempts.clear();
-    if (held !== undefined) await held.scratch.remove();
-  },
 };
 
 export const options: Options = { keys: ["a", "b"] };

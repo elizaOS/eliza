@@ -136,7 +136,7 @@ lemma advanceWriter_ensures(a: AtomicWriters, ok: bool)
 }
 
 lemma AtomicWriterUpdate(before: AtomicWriters, after: AtomicWriters, id: string, value: Writer, adding: bool)
-  requires after.writers == before.writers[("$" + id) := value]
+  requires after.writers == before.writers[id := value]
   requires adding ==> id !in before.ids
   requires !adding ==> id in before.ids
   requires after.ids == (if adding then before.ids + ProofLib.Filter((member: string) => !(member in before.ids), [id]) else before.ids)
@@ -153,14 +153,8 @@ lemma AtomicWriterUpdate(before: AtomicWriters, after: AtomicWriters, id: string
       }
     }
   }
-  assert "$" + id in after.writers;
+  assert id in after.writers;
   forall prior | prior != id ensures writerAt(after, prior) == writerAt(before, prior) {
-    assert "$" + prior != "$" + id by {
-      if "$" + prior == "$" + id {
-        assert ("$" + prior)[1..] == prior;
-        assert ("$" + id)[1..] == id;
-      }
-    }
   }
 }
 

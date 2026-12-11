@@ -175,12 +175,85 @@ function findIbanSpans(
       }
     }
     const validCountrySpan = countrySpan.replace(/ /g, "").length === countryLength && ibanValid(countrySpan)
-    if (!validCountrySpan && !ibanValid(candidate)) continue
+    if (!validCountrySpan && !ibanValid(candidate)) {
+      IBAN_CANDIDATE.lastIndex = match.index + 4
+      continue
+    }
     const value = validCountrySpan ? countrySpan : candidate
     spans.push({ value, start: match.index, end: match.index + value.length })
     IBAN_CANDIDATE.lastIndex = match.index + value.length
   }
   return spans
+}
+
+const CREDIT_CARD_CANDIDATE =
+  /\b\d{13,19}\b|\b\d{4}([ -])\d{4}\1\d{4}\1\d{4}\1\d{1,3}\b|\b\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{1,7}\b|\b\d{4}[ -]\d{6}[ -]\d{4,5}\b/g
+
+function findCreditCardSpans(
+  text: string,
+): Array<{ value: string; start: number; end: number }> {
+  const spans: Array<{ value: string; start: number; end: number }> = []
+  CREDIT_CARD_CANDIDATE.lastIndex = 0
+  for (
+    let match = CREDIT_CARD_CANDIDATE.exec(text);
+    match;
+    match = CREDIT_CARD_CANDIDATE.exec(text)
+  ) {
+    const candidate = match[0]
+    if (creditCardValid(candidate)) {
+      spans.push({ value: candidate, start: match.index, end: match.index + candidate.length })
+      CREDIT_CARD_CANDIDATE.lastIndex = match.index + candidate.length
+      continue
+    }
+    const fiveGroupSep = match[1]
+    if (fiveGroupSep !== undefined) {
+      const fourGroup = candidate.slice(0, candidate.lastIndexOf(fiveGroupSep))
+      if (creditCardValid(fourGroup)) {
+        spans.push({ value: fourGroup, start: match.index, end: match.index + fourGroup.length })
+        CREDIT_CARD_CANDIDATE.lastIndex = match.index + fourGroup.length
+        continue
+      }
+    }
+    if (candidate.includes(" ") || candidate.includes("-")) {
+      CREDIT_CARD_CANDIDATE.lastIndex = match.index + 4
+    }
+  }
+  return spans
+}
+
+function countChar(text: string, end: number, target: number): number {
+  let count = 0
+  for (let i = 0; i < end; i += 1) {
+    if (text.charCodeAt(i) === target) count += 1
+  }
+  return count
+}
+
+function trimUrlCredentialSpan(raw: string): string {
+  const atIndex = raw.indexOf("@")
+  if (atIndex < 0) return ""
+  let end = raw.length
+  while (end > atIndex) {
+    const ch = raw[end - 1]
+    if (ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "!" || ch === "?") {
+      end -= 1
+      continue
+    }
+    if (ch === ")" && countChar(raw, end, 41) > countChar(raw, end, 40)) {
+      end -= 1
+      continue
+    }
+    if (ch === "]" && countChar(raw, end, 93) > countChar(raw, end, 91)) {
+      end -= 1
+      continue
+    }
+    if (ch === "}" && countChar(raw, end, 125) > countChar(raw, end, 123)) {
+      end -= 1
+      continue
+    }
+    break
+  }
+  return end > atIndex + 1 ? raw.slice(0, end) : ""
 }
 
 function basicAuthValid(b64: string): boolean {
@@ -201,8 +274,9 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "credit-card",
-    pattern: /\b\d{13,19}\b|\b\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{1,7}\b|\b\d{4}[ -]\d{6}[ -]\d{5}\b/g,
+    pattern: CREDIT_CARD_CANDIDATE,
     validate: (match) => creditCardValid(match),
+    findSpans: (text) => findCreditCardSpans(text),
   },
 
   {
@@ -242,8 +316,8 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "url-credentials",
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@]+@[^\s"'<>]+/gi,
-    extract: (match) => match[0],
+    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#\\@"'<>`]*:[^\s/?#\\@"'<>`]+@[^\s"'<>`]+/gi,
+    extract: (match) => trimUrlCredentialSpan(match[0]),
   },
 
   {
@@ -299,7 +373,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
 
-  { kind: "slack-token", pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },
+  { kind: "slack-token", pattern: /\bxox[baprsoe]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },
 
   {
     kind: "private-key",
@@ -366,7 +440,7 @@ export function detectPii(
       }
       const value = extractValue(detector, match)
       if (!value) continue
-      const start = (match.index ?? 0) + whole.indexOf(value)
+      const start = (match.index ?? 0) + whole.lastIndexOf(value)
       candidates.push({
         kind: detector.kind,
         value,

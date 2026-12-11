@@ -1,0 +1,35 @@
+ext {
+    androidxCoreVersion = rootProject.ext.has('androidxCoreVersion') ? rootProject.ext.androidxCoreVersion : '1.16.0'
+    androidxWorkVersion = rootProject.ext.has('androidxWorkVersion') ? rootProject.ext.androidxWorkVersion : '2.11.2'
+    junitVersion = rootProject.ext.has('junitVersion') ? rootProject.ext.junitVersion : '4.13.2'
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = "ai.eliza.os.launcherupdate"
+    compileSdk rootProject.ext.has('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36
+    defaultConfig {
+        minSdk Math.max(29, rootProject.ext.has('minSdkVersion') ? (rootProject.ext.minSdkVersion as int) : 29)
+        targetSdk rootProject.ext.has('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+repositories {
+    google()
+    maven { url = uri(rootProject.ext.has('mavenCentralMirrorUrl') ? rootProject.ext.mavenCentralMirrorUrl : 'https://repo.maven.apache.org/maven2') }
+    mavenCentral()
+}
+
+dependencies {
+    implementation project(':capacitor-android')
+    implementation "androidx.core:core:$androidxCoreVersion"
+    implementation "androidx.work:work-runtime:$androidxWorkVersion"
+
+    testImplementation "junit:junit:$junitVersion"
+}

@@ -1,4 +1,5 @@
 // spec/os/android/camera.md, "Story: See the live view I opened"; spec/os/android/camera.md, "Story: Capture with the camera only from the live view"
+import { gate } from "../support/bridge-helpers.ts"
 import { assert, it } from "@effect/vitest"
 import {
   cameraAccessDenied,
@@ -135,20 +136,8 @@ module android {
       removeAllListeners: async () => {},
     }
   }
-
-  export interface Gate {
-    readonly passed: Promise<void>
-    open(): void
-  }
-
-  /** @throws {never} */
-  export function gate(): Gate {
-    let open = () => {}
-    const passed = new Promise<void>((resolve) => { open = resolve })
-    return { passed, open: () => open() }
-  }
 }
-import { androidCamera, answerHeld, device, gate, previewHeld, type Device } from android
+import { androidCamera, answerHeld, device, previewHeld, type Device } from android
 
 interface Host {
   readonly adopted: string[]
@@ -180,8 +169,12 @@ function sessionOn(phone: Device, client: CameraClient, host: Host, registered =
 
 effect function refusal(call: () => Promise<unknown>) {
   const { cause } = try flip(tryPromise(() => call()))
-  if (typeof cause !== "object" || cause === null) return cause
-  return "_tag" in cause ? cause._tag : "code" in cause ? cause.code : cause instanceof Error ? cause.message : cause
+  if (typeof cause === "object" && cause !== null) {
+    if ("_tag" in cause) return cause._tag
+    if ("code" in cause) return cause.code
+    if (cause instanceof Error) return cause.message
+  }
+  return cause
 }
 
 it.live("See the live view I opened (spec/os/android/camera.md, \"Story: See the live view I opened\"; spec/os/android/camera.md, \"Only the answer to the current foreground start can make the viewfinder ready\"; spec/os/android/camera.md, \"Only Android's explicit permission refusal counts as a denial\"; spec/os/android/camera.md, \"Permission recovery rearms the view only on a read of the current grant\")", () => effect {

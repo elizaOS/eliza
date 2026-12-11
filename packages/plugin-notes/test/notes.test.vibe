@@ -1,4 +1,4 @@
-// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { negotiation, validate, type DeviceOperation, type LocalRoute } from "@elizaos/agent"
@@ -107,7 +107,7 @@ function action(plugin: ReturnType<typeof notesPlugin>, name: string, runtime?: 
 
 const voice = (id: string, audioId: string) => ({ kind: "voice", data: { recordingId: audioId, audio: { audioId }, lines: [{ s: "speaker-1", t: `Said in ${id}` }] } })
 
-it.effect(`Keep notes as one collection edited only on the owner's words (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "A move by name takes the identical copies of the note along"; spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A note's title and body are saved as well-formed text")`, effect () => {
+it.effect(`Keep notes as one collection edited only on the owner's words (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "A move by name takes the identical copies of the note along"; spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A note's title and body are saved as well-formed text")`, effect () => {
   const f = fixture()
   const notes = notesOver(f)
   const first = try notes.create({ content: "Groceries\n- milk", creationId: "step-1" })
@@ -201,6 +201,25 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const packing = [try notes.create({ content: "Packing\n- tent", forceNew: true }), try notes.create({ content: "Packing\n- tent", forceNew: true })].map((made) => made.value.note.id)
   try notes.move({ selector: "query", value: "packing" }, findNoteFolder(folders ?? [], "work")?.id ?? null)
   assert.deepEqual((try notes.snapshot()).notes.filter((note) => packing.includes(note.id)).map((note) => note.format?.data.folderId), ["folder-work", "folder-work"])
+  const movedCopy = try promise(() => notesInteract(notes, "get-note", { title: "packing" }))
+  assert.isTrue(movedCopy.success)
+  assert.isTrue(movedCopy.success && packing.includes(movedCopy.data?.note.id ?? ""))
+  const resavedPacking = try notes.create({ content: "Packing\n- tent" })
+  assert.isTrue(resavedPacking.value.replayed)
+  assert.isTrue(packing.includes(resavedPacking.value.note.id))
+  const movedDelete = try notes.delete({ selector: "query", value: "packing" }, byModel)
+  assert.isTrue(packing.includes(movedDelete.value.id))
+  const afterPacking = try notes.snapshot()
+  assert.deepEqual([afterPacking.notes.filter((note) => packing.includes(note.id)).length, afterPacking.trash?.filter((entry) => packing.includes(entry.note.id)).length], [0, 2])
+  const tagged = [try notes.create({ content: "Memo\n- call", format: { kind: "text", data: { source: "device-a" } } }), try notes.create({ content: "Memo\n- call", format: { kind: "text", data: { source: "device-b" } } })].map((made) => made.value.note.id)
+  assert.equal(try code(notes.delete({ selector: "query", value: "memo" }, byModel)), "NOTES_AMBIGUOUS_NOTE")
+  const plainMemo = try notes.create({ content: "Memo\n- call" })
+  assert.isFalse(plainMemo.value.replayed)
+  assert.isFalse(tagged.includes(plainMemo.value.note.id))
+  const foldered = [try notes.create({ content: "Foldered\n- x", format: { kind: "text", data: { folderId: "folder-a" } } }), try notes.create({ content: "Foldered\n- x", format: { kind: "text", data: { folderId: "folder-b" } } })].map((made) => made.value.note.id)
+  assert.isTrue(foldered.includes((try notes.delete({ selector: "query", value: "foldered" }, byModel)).value.id))
+  const afterFoldered = try notes.snapshot()
+  assert.deepEqual([afterFoldered.notes.filter((note) => foldered.includes(note.id)).length, afterFoldered.trash?.filter((entry) => foldered.includes(entry.note.id)).length], [0, 2])
   assert.isUndefined(readNoteFolders({ notesFolders: [{ id: "a", name: "Work" }, { id: "b", name: "work" }] }))
 
   const listed = try action(plugin, "NOTES_LIST")(message("latest note"), { latestBy: "createdAt" })
@@ -214,6 +233,19 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     content: "packing", dateRange: { field: "createdAt", start: new Date(dated.clock.ms).toISOString() },
   })
   assert.deepEqual((packingSinceYesterday.data?.notes as readonly { id: string }[]).map(({ id }) => id), [recentPacking.id])
+  dated.clock.ms += day
+  const pineapple = (try datedNotes.create({ content: "Pineapple\nbuy a ripe one for Sunday" })).value.note
+  const listing = action(notesPlugin(datedNotes), "NOTES_LIST")
+  const fruit = try listing(message("where was that thing about a fruit"), { content: "fruit" })
+  const named = try listing(message("my pineapple note"), { content: "pineapple" })
+  const nothingSaved = try action(notesPlugin(notesOver(fixture())), "NOTES_LIST")(message("where was that thing about a fruit"), { content: "fruit" })
+  assert.deepEqual([fruit.success, (fruit.data?.notes as readonly unknown[]).length, (fruit.data?.unmatchedNotes as readonly { id: string }[] | undefined)?.[0]?.id, fruit.text?.includes("None of them is a match"),
+    named.data?.unmatchedNotes, nothingSaved.data?.unmatchedNotes],
+    [true, 0, pineapple.id, true, undefined, undefined])
+  dated.clock.ms += day
+  try datedNotes.create({ content: "Errands\npost office" })
+  const latestFruit = try listing(message("my latest note about a fruit"), { content: "fruit", latestBy: "updatedAt" })
+  assert.include((latestFruit.data?.unmatchedNotes as readonly { id: string }[]).map(({ id }) => id), pineapple.id)
   assert.isTrue((plugin.actions ?? []).every((candidate) => satisfiesContextGate(["general"], { contexts: candidate.contexts }, ["OWNER"])))
   const farEast = { voiceUi: { uiTimeZone: "Pacific/Kiritimati" } }
   const zoned = [try action(plugin, "NOTES_GET")(message("when did I write note-1", farEast), { noteId: "note-1" }), try action(plugin, "NOTES_GET")(message("when did I write note-1"), { noteId: "note-1" }),
@@ -232,7 +264,7 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   assert.equal(try code(notes.assertSourceReference({ ...reference, agentId: "another-agent" })), "CALENDAR_NOTE_SOURCE_CONFLICT")
   try notes.update({ id: "note-1" }, { textEdit: { field: "title", oldText: "Groceries", newText: "Shopping" } })
   assert.equal(try code(notes.assertSourceReference(reference)), "CALENDAR_NOTE_SOURCE_CONFLICT")
-  assert.deepEqual(f.published, ["note:created", "note:created", "note:updated", "note:updated", "note:deleted", "note:created", "note:deleted", "note:created", "note:created", "note:deleted", "note:created", "note:created", "note:updated", "note:deleted", "note:created", "note:created", "note:updated", "note:created", "note:created", "note:updated", "note:updated", "note:updated", "note:moved", "note:created", "note:created", "note:moved", "note:updated"])
+  assert.deepEqual(f.published, ["note:created", "note:created", "note:updated", "note:updated", "note:deleted", "note:created", "note:deleted", "note:created", "note:created", "note:deleted", "note:created", "note:created", "note:updated", "note:deleted", "note:created", "note:created", "note:updated", "note:created", "note:created", "note:updated", "note:updated", "note:updated", "note:moved", "note:created", "note:created", "note:moved", "note:deleted", "note:created", "note:created", "note:created", "note:created", "note:created", "note:deleted", "note:updated"])
   const asked = try action(plugin, "NOTES_CREATE")(message("add a note: call the plumber Tuesday"), { content: "Call the plumber Tuesday" })
   assert.deepEqual([asked.success, asked.data?.op, (try notes.snapshot()).notes.some((note) => note.title === "Call the plumber Tuesday")], [true, "create", true])
   const creating = action(plugin, "NOTES_CREATE")
@@ -301,7 +333,7 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const uniqueEditedTitle = try getting(message("open the note about movie night"), { title: "Movie Night" })
   const planForMovie = try notes.create({ content: "Movie Night Plan\nPick a film" })
   const twoEditedTitles = try getting(message("open the note about movie night"), { title: "Movie Night" })
-  const editor = (try promise(() => notesServiceClass(notes).start(undefined as never))) as unknown as { matchesSavedEditor(noteId: string, query: string): Promise<boolean> }
+  const editor: { matchesSavedEditor(noteId: string, query: string): Promise<boolean> } = (try promise(() => notesServiceClass(notes).start(undefined as never))) as never
   const opensBy = (query: string) => promise(() => editor.matchesSavedEditor(plan.value.note.id, query))
   const editorMatches = [try opensBy(plan.value.note.id), try opensBy("Taco Night Plan"), try opensBy("Taco Night"), try opensBy(shopping.value.note.id)]
   const trekIds = [trek.data?.noteId, trekAgain.data?.noteId]
@@ -639,7 +671,17 @@ it.effect('Read and save through the owner\'s client, adopting only the committe
   assert.deepEqual(deleted.target, { id: note.id, revision: updated.state.revision + 1 })
   assert.deepEqual(state, { ...deleted.state, deleteAtRevision: true })
   const row = state.trash![0]!
-  const erased = try promise(() => client.eraseTrash({ scope: "entry", expectedRevision: state.revision, id: row.note.id, deletedAt: row.deletedAt }))
+  const uncheckedRestore = try exit(promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision })))
+  assert.isTrue(Exit.isFailure(uncheckedRestore))
+  const mismatchedRestore = try exit(promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision, deletedAt: "2020-01-01T00:00:00.000Z" })))
+  assert.isTrue(Exit.isFailure(mismatchedRestore))
+  const restored = try promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision, deletedAt: row.deletedAt }))
+  assert.deepEqual([restored.note, restored.state.trash], [updated.note, []])
+  const redeleted = try promise(() => client.interact("delete-note", { id: note.id, expectedRevision: restored.state.revision }))
+  const stateAfterRedelete = try promise(() => client.readState())
+  const redeletedRow = stateAfterRedelete.trash![0]!
+  assert.equal(redeleted.target?.revision, stateAfterRedelete.revision)
+  const erased = try promise(() => client.eraseTrash({ scope: "entry", expectedRevision: stateAfterRedelete.revision, id: redeletedRow.note.id, deletedAt: redeletedRow.deletedAt }))
   assert.deepEqual([erased.erased, erased.recordingCleanup, erased.state.trash], [1, [], []])
   assert.deepEqual(try promise(() => client.readTrashRecordingCleanup()), [])
 })
@@ -847,7 +889,7 @@ const openPhoneNote = { kind: "note", id: phoneNote.noteId, revision: phoneNote.
 function phoneModel(replies: string[]) {
   const asked: string[] = []
   const cache = new Map<string, unknown>()
-  const runtime = {
+  const runtime: IAgentRuntime = {
     useModel: async (_type: unknown, params: { readonly messages?: readonly { readonly content: string }[] }) => {
       asked.push(params.messages?.[0]?.content ?? "")
       return replies.shift() ?? ""
@@ -858,7 +900,7 @@ function phoneModel(replies: string[]) {
       return true
     },
     logger: { warn: () => undefined },
-  } as unknown as IAgentRuntime
+  } as never
   return { runtime, asked }
 }
 
@@ -958,7 +1000,7 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   ])
   const erase = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "erase" }
   assert.deepEqual([family.prepare?.(erase), phoneTurn(model.runtime, "erase my groceries note", home).admit(family.prepare?.(erase) ?? erase)], [erase, undefined])
-  const unkept = { ...model.runtime, setCache: async () => { throw new Error("cache unavailable") } } as unknown as IAgentRuntime
+  const unkept: IAgentRuntime = { ...model.runtime, setCache: async () => { throw new Error("cache unavailable") } } as never
   const unkeptFamily = notesDeviceFamily(unkept)
   const unkeptGrounding = (words: string, call: unknown) => {
     const turn = phoneTurn(unkept, words, home)
@@ -1104,4 +1146,16 @@ it.effect('NOTES_RESTORE uses tiered lookup so an exact title beats a substring 
     [camp.id, milk.id].sort(),
     [almond.id, dupA.id, dupB.id].sort(),
   ])
+})
+
+it.effect('Decode a list filter only by text and kind, and refuse the rest (spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it")', effect () => {
+  assert.deepEqual(try decodeNotesOrganizeOperation({ type: "notes_list_filter", text: "groceries", kind: "text" }), { type: "notes_list_filter", text: "groceries", kind: "text" })
+  assert.deepEqual(try decodeNotesOrganizeOperation({ type: "notes_list_filter", kind: "list" }), { type: "notes_list_filter", kind: "list" })
+  const refusedReason = (value: unknown) => map(Effect.flip(decodeNotesOrganizeOperation(value)), (error) => error.reason)
+  assert.deepEqual([
+    try refusedReason({ type: "notes_list_filter", folder: "Work" }),
+    try refusedReason({ type: "notes_list_filter", kind: "bogus" }),
+    try refusedReason({ type: "notes_list_filter" }),
+    try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
+  ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })

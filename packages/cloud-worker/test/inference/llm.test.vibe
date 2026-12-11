@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { createCloudClient, type ChatChunk, type ChatRequest, abort, chunkFrame, feed, finish, Deployment } from "@elizaos/cloud"
 import { addCredits } from "../../src/billing/funds.vibe"
 import { issueSession } from "../../src/identity/sessions.vibe"
+import { maxChatBodyBytes } from "../../src/services/chat-request.vibe"
 import { setModelPrice } from "../../src/services/models.vibe"
 import { Store } from "../../src/store/connection.vibe"
 import { complete, retryAfter, stream, type LlmFailure } from "../../src/providers/llm.vibe"
@@ -144,10 +145,12 @@ const chatRequest: ChatRequest = { ...request, model: "test-chat", messages: [{ 
 const chatKey = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`
 const code = (answer: Answer) => [answer.status, (answer.body as { readonly error?: string }).error]
 
+error LlmTestFailure { message: string }
+
 effect function fundedPrices(cloud: TestCloud, organizationId: string) {
   try cloud.inside(effect {
     const settings = (try Deployment).settings.inference
-    if (settings === undefined) throw new Error("The test profile offers no inference model")
+    if (settings === undefined) throw new LlmTestFailure({ message: "The test profile offers no inference model" })
     const store = try Store
     try store.transaction((tx) => setModelPrice(tx, settings, { modelId: "test-chat", inputPer1K: 1000, outputPer1K: 2000 }))
     try addCredits({ organizationId, amount: 1_000_000, requestKey: "fund-chat" })
@@ -187,7 +190,7 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
     cloud.call(chatPath, { headers: { ...headers, "idempotency-key": chatKey(n) }, json: body })
   const unauthenticated = try call(1, chatRequest, {})
   const invalid = try call(2, { ...chatRequest, unsupported: true })
-  const greaterThanLimit = try promise(() => callDeclaring(cloud.url, chatPath, 256 * 1024 + 1, caller.headers))
+  const greaterThanLimit = try promise(() => callDeclaring(cloud.url, chatPath, maxChatBodyBytes + 1, caller.headers))
   const unsupported = try call(3, { ...chatRequest, model: "unpriced" })
   const insufficient = try call(4, chatRequest, empty.headers)
   const noHolds = try usageRows(cloud)
@@ -197,7 +200,7 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
     { kind: "stream" }, { kind: "hang", after: 1 }))
   const worked = try Effect.all([call(5), call(5)], { concurrency: "unbounded" })
   const first = worked.find((answer) => answer.status === 200)
-  if (first === undefined) throw new Error("Neither request admitted the funded chat")
+  if (first === undefined) throw new LlmTestFailure({ message: "Neither request admitted the funded chat" })
   const duplicate = try call(5, { ...chatRequest, messages: [{ role: "user", content: "Do not spend twice" }] }, { authorization: `Bearer ${session.accessToken}` })
   const textStream = (n: number, includeUsage = false) => call(n, { ...chatRequest, stream: true, ...(includeUsage ? { stream_options: { include_usage: true } } : {}) })
   const streamed = try textStream(6, true)
@@ -233,10 +236,16 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
       first.value?.choices[0]?.delta.role, await pending]
   })
   try timeout(promise(() => llm.untilAborted(2)), "10 seconds")
-  try sync(() => llm.script({ kind: "longStream" }))
+  try sync(() => llm.script({ kind: "longStream" }, { kind: "whole" }))
   const uncapped = { model: chatRequest.model, messages: chatRequest.messages, stream: true, stream_options: { include_usage: true } }
   const longAnswer = try call(17, uncapped)
   const replayedLong = try call(17, uncapped)
+  const largeImageRequest = {
+    model: chatRequest.model,
+    messages: [{ role: "user", content: [{ type: "text", text: "Say hello" }, { type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(300 * 1024)}` } }] }],
+    max_tokens: 16,
+  }
+  const largeImage = try call(18, largeImageRequest)
   let settled = try usageRows(cloud)
   for (let attempt = 0; settled.find((row) => row.request === chatKey(16))?.phase !== "settled" && attempt < 80; attempt += 1) {
     try sleep("25 millis")
@@ -260,6 +269,7 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
       longText.endsWith(longCompletionUsageFrame.replaceAll(upstreamModel, chatRequest.model) + doneFrame),
       longText.split(doneFrame).length - 1, code(replayedLong)],
     [200, longCompletionFrames, false, true, 1, [409, "already_dispatched"]])
+    assert.deepStrictEqual([largeImage.status, largeImage.body], [200, { ...wholeAnswer, model: chatRequest.model }])
     assert.isAbove(Number(refused.headers["retry-after"]), 0)
     assert.deepStrictEqual([live.status, live.type, partial.startsWith(cloudFrames[0] ?? ""), beforeCancel?.phase, llm.aborted, decoded],
       [200, "text/event-stream", true, "dispatched", 2, [replyText, 1, "assistant", true]])
@@ -270,12 +280,13 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
       [chatKey(11), "settled", "known", 42, 0], [chatKey(12), "settled", "known", 42, 31],
       [chatKey(13), "settled", "known", 42, 31], [chatKey(14), "settled", "known", 42, 6],
       [chatKey(15), "settled", "known", 42, 31], [chatKey(16), "settled", "known", 42, 4],
-      [chatKey(17), "settled", "known", 1204, 9844],
+      [chatKey(17), "settled", "known", 1204, 9844], [chatKey(18), "settled", "known", 42, 31],
     ])
     assert.deepStrictEqual(llm.bodies, [
       request,
       ...Array.from({ length: 11 }, () => ({ ...request, stream: true, stream_options: { include_usage: true } })),
       { ...uncapped, model: upstreamModel },
+      { ...largeImageRequest, model: upstreamModel },
     ])
   })
 }), 90_000)

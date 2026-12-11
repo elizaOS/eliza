@@ -1,11 +1,13 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
-import { NotificationService, Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/telegram/account.md, "The app's API hash leaves only to its shape check, the MTProto client and the QR login request"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { notificationServiceKey, Service, serviceOf, truncateWellFormed, type IAgentRuntime, type NotificationService, type ServiceClass } from "@elizaos/core"
 import { showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
 import { telegramAccountEvent, telegramChatDeepLink, telegramProposalDeepLink, type AccountEvent } from "@elizaos/plugin-telegram-client"
 import { openTelegramAgent, telegramAccountProvider, telegramActions, telegramContext, type ProposalNotices } from "./agent.vibe"
 import type { TelegramUserApi } from "./api.vibe"
 import { personalAccountId, registerTelegramAccountConnector, unregisterTelegramAccountConnector } from "./connector.vibe"
 import { mtcuteTelegram } from "./mtproto.vibe"
+import { instances as accountSettings, Schemas as AccountSchemas, telegramApiHash } from "../../gen/telegram__account.effect.vibe"
+import { telegramApiHashWellFormed } from "./mtproto.egress.vibe"
 import { telegramAccountRoutes } from "./routes.vibe"
 import { openTelegramAccount, type NoticePort, type TelegramAccount } from "./service.vibe"
 
@@ -24,8 +26,8 @@ function setting(runtime: IAgentRuntime, key: string): string {
 
 export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string): TelegramUserApi | undefined {
   const id = setting(runtime, "TELEGRAM_API_ID")
-  const hash = setting(runtime, "TELEGRAM_API_HASH")
-  if (!/^[1-9][0-9]{0,11}$/.test(id) || !/^[0-9a-f]{32}$/i.test(hash)) return undefined
+  const hash = runtime.getSecret(telegramApiHash.instance, AccountSchemas.SecretTelegramApiHash)
+  if (!/^[1-9][0-9]{0,11}$/.test(id) || hash === undefined || !telegramApiHashWellFormed(hash)) return undefined
   return mtcuteTelegram({
     apiId: Number(id), apiHash: hash,
     deviceModel: setting(runtime, "TELEGRAM_DEVICE_MODEL") || "elizaOS agent",
@@ -35,8 +37,7 @@ export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string):
 }
 
 function notificationsOf(runtime: IAgentRuntime): NotificationService | undefined {
-  const found = runtime.getService(NotificationService.serviceType)
-  return found instanceof NotificationService ? found : undefined
+  return serviceOf(runtime, notificationServiceKey) ?? undefined
 }
 
 const proposalNotices = "telegram:proposal"
@@ -47,7 +48,7 @@ function proposalNoticePort(runtime: IAgentRuntime): ProposalNotices {
   return {
     async show(proposal) {
       await notificationsOf(runtime)?.notify({
-        title: `Telegram message to ${proposal.title} waits for your review`, body: proposal.text.slice(0, noticeLength), category: "message", source: "telegram",
+        title: `Telegram message to ${proposal.title} waits for your review`, body: truncateWellFormed(proposal.text, noticeLength), category: "message", source: "telegram",
         groupKey: proposalNotices, deepLink: telegramProposalDeepLink(proposal.id),
       })
     },
@@ -96,7 +97,9 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
     })
     const agent = try openTelegramAgent(account, publish, proposalNoticePort(runtime))
     const registered = try Ref.make<string | undefined>(undefined)
+    const session = { signedIn: false }
     try account.onSession(effect (signedIn) => {
+      session.signedIn = signedIn
       const prior = try Ref.getAndSet(registered, undefined)
       if (prior !== undefined) Effect.try(() => unregisterTelegramAccountConnector(runtime, prior)) catch () => undefined
       if (!signedIn) return
@@ -106,7 +109,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
       Effect.try(() => registerTelegramAccountConnector(runtime, account, accountId)) catch () => undefined
       try Ref.set(registered, accountId)
     })
-    const actions = telegramActions(account, agent)
+    const actions = telegramActions(account, agent, () => session.signedIn, context.timeZone)
     for (const action of actions) showsApp(action, telegramContext.id)
     return {
       name: telegramAccountModuleName,
@@ -114,6 +117,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
         name: telegramAccountModuleName,
         description: "The owner's own Telegram account, held by the agent: sign-in, chats, messages and notices for the phone, bounded reads for the agent, and sends the owner approves",
         contexts: [telegramContext.id],
+        settings: accountSettings.Setting,
         init: async (_config, started) => {
           started.contexts.tryRegister(telegramContext)
           runFork(account.restore())

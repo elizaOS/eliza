@@ -1,0 +1,65 @@
+// spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"; spec/os/image/provisioning.md, "A staged launcher is a privileged product app holding each permission it asks for in a way Android allows"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { frameworkProtections, stagedHoldings } from "../src/image/holdings.vibe"
+
+it.layer(NodeServices.layer)("holdings XML comment and protectionLevel parsing", (it) => {
+  it.effect('Ignore XML comments in stagedHoldings and normalize protectionLevel flag order in frameworkProtections (spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for")', () => effect {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const root = try files.makeTempDirectoryScoped({ prefix: "eliza-holdings-" })
+    const apk = path.join(root, "Launcher.apk")
+    try files.writeFile(apk, new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
+    try files.writeFileString(
+      path.join(root, "Android.bp"),
+      'android_app_import {\n    name: "Launcher",\n    apk: "Launcher.apk",\n    privileged: true,\n    product_specific: true,\n}\n',
+    )
+    try files.writeFileString(
+      path.join(root, "policy.xml"),
+      [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        "<permissions>",
+        "  <!--",
+        '  <privapp-permissions package="example.launcher">',
+        '    <permission name="android.permission.COMMENTED_PRIV" />',
+        "  </privapp-permissions>",
+        '  <exception package="example.launcher">',
+        '    <permission name="android.permission.COMMENTED_GRANT" />',
+        "  </exception>",
+        '  <allow-in-power-save package="example.launcher" />',
+        '  <feature name="example.launcher.aosp_image" />',
+        "  <preferred-activities>",
+        '    <item name="example.launcher/.HomeActivity" />',
+        "    <category>android.intent.category.HOME</category>",
+        "  </preferred-activities>",
+        '  <string name="config_defaultAssistant">example.launcher</string>',
+        "  -->",
+        '  <privapp-permissions package="example.launcher">',
+        '    <permission name="android.permission.ACTIVE_PRIV" />',
+        "  </privapp-permissions>",
+        "</permissions>",
+      ].join("\n"),
+    )
+
+    const staged = try stagedHoldings(root, apk, "example.launcher")
+    const protections = frameworkProtections([
+      "<manifest>",
+      '  <permission android:name="android.permission.REORDERED_PRIV" android:protectionLevel="privileged|signature" />',
+      '  <permission android:name="android.permission.REORDERED_APPOP" android:protectionLevel="appop|signature" />',
+      '  <permission android:name="android.permission.STANDARD_PRIV" android:protectionLevel="signature|privileged" />',
+      '  <permission android:name="android.permission.STANDARD_DANGEROUS" android:protectionLevel="dangerous|instant" />',
+      "</manifest>",
+    ].join("\n"))
+
+    try Effect.try(() => {
+      assert.strictEqual(staged.productPrivApp, true)
+      assert.deepStrictEqual(staged.allowList, ["android.permission.ACTIVE_PRIV"], "commented privapp-permissions must not be counted")
+      assert.deepStrictEqual(staged.grants, [], "commented exception grants must not be counted")
+      assert.deepStrictEqual(staged.access, [], "commented power-save, feature, home, and assistant entries must not be counted")
+      assert.strictEqual(protections.get("android.permission.REORDERED_PRIV"), "PrivilegedPermission")
+      assert.strictEqual(protections.get("android.permission.REORDERED_APPOP"), "AppOpPermission")
+      assert.strictEqual(protections.get("android.permission.STANDARD_PRIV"), "PrivilegedPermission")
+      assert.strictEqual(protections.get("android.permission.STANDARD_DANGEROUS"), "DangerousPermission")
+    })
+  })
+})

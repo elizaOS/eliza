@@ -29,6 +29,46 @@ enum TalkModeBridgeContract {
         ]
     }
 
+    static func audioFramePayload(
+        pcm16: String,
+        sampleRate: Int,
+        channels: Int = 1,
+        samples: Int,
+        rms: Double,
+        timestamp: Double,
+        frameIndex: Int
+    ) -> [String: Any] {
+        [
+            "pcm16": pcm16,
+            "sampleRate": sampleRate,
+            "channels": channels,
+            "samples": samples,
+            "rms": rms,
+            "timestamp": timestamp,
+            "frameIndex": frameIndex,
+        ]
+    }
+
+    static func playbackFramePayload(
+        provider: String,
+        pcm16: String,
+        sampleRate: Int,
+        channels: Int,
+        samples: Int,
+        timestamp: Double,
+        frameIndex: Int
+    ) -> [String: Any] {
+        [
+            "provider": provider,
+            "pcm16": pcm16,
+            "sampleRate": sampleRate,
+            "channels": channels,
+            "samples": samples,
+            "timestamp": timestamp,
+            "frameIndex": frameIndex,
+        ]
+    }
+
     static func shouldInterruptSpeech(transcript: String, lastSpokenText: String?) -> Bool {
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return false }

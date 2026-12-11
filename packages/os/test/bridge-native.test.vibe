@@ -1,4 +1,4 @@
-// spec/os/android/camera.md, "A preview binds its photo stream only at an aspect ratio the device lists"; spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"; spec/os/android/notificationProjection.md, "A new-mail count counts the notices still unread, a notice the shade cap withdrew included"; spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim"; spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/os/android/notificationProjection.md, "Story: Show the agent's notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"
+// spec/os/android/camera.md, "A preview binds its photo stream only at an aspect ratio the device lists"; spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"; spec/os/android/notificationProjection.md, "A new-mail count counts the notices still unread, a notice the shade cap withdrew included"; spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim"; spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/os/android/notificationProjection.md, "Story: Show the agent's notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"; spec/os/appUpdate/health.md, "Story: Accept an update only after the app proves healthy"; spec/os/voice/liveCapture.md, "Story: Talk to my agent on the device without the renderer hearing my audio"
 import { assert, it } from "@effect/vitest"
 import { ANDROID_CALENDAR_CREATION_METHODS, ANDROID_CALENDAR_METHODS } from "@elizaos/os-bridges"
 
@@ -37,8 +37,12 @@ module node {
     const main = "ai.eliza.files.StorageBrowsingCheck"
     return execFileSync(java, ["-cp", await orgJsonAdapterClasspath(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
   }
+
+  export function pureJvmJourney(main: "ai.eliza.plugins.agent.health.HealthWorkJourney" | "ai.eliza.voice.LiveCaptureJourney"): string {
+    return execFileSync(java, ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
+  }
 }
-import { aspectRatioChecks, calendarDeletion, calendarSelectedReceipt, hostChecks, storageBrowsing } from node
+import { aspectRatioChecks, calendarDeletion, calendarSelectedReceipt, hostChecks, pureJvmJourney, storageBrowsing } from node
 
 it.effect("A preview binds its photo stream only at an aspect ratio the device lists (spec/os/android/camera.md, \"A preview binds its photo stream only at an aspect ratio the device lists\")", () => effect {
   const answer = try Effect.try(() => aspectRatioChecks())
@@ -47,7 +51,7 @@ it.effect("A preview binds its photo stream only at an aspect ratio the device l
 
 it.effect(`An approval notice's title is part of its receipt, and a call that names no title means the configured one (spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one")`, () => effect {
   const answer = try tryPromise(() => hostChecks("NoticeTitlesTest"))
-  try Effect.try(() => assert.strictEqual(answer, "NoticeTitlesTest checks: 24"))
+  try Effect.try(() => assert.strictEqual(answer, "NoticeTitlesTest checks: 28"))
 }, 180_000)
 
 it.effect('A new-mail count counts the notices still unread, a notice the shade cap withdrew included (spec/os/android/notificationProjection.md, "A new-mail count counts the notices still unread, a notice the shade cap withdrew included")', () => effect {
@@ -68,6 +72,16 @@ it.effect('A leased background mail check is admitted only in the foreground for
 it.effect('Browse stored files and preserve unreadable Trash data (spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/files/storage.md, "Listing erases only an entry past its 30 days, and removes the record only after the data is gone")', () => effect {
   const answer = try tryPromise(() => storageBrowsing())
   try Effect.try(() => assert.match(answer, /^StorageBrowsingCheck checks: (21|24)$/))
+}, 180_000)
+
+it.effect(`App update health evidence admits only timely supervisor requests and passes only a ready agent, storage and visible screen of the same launch (spec/os/appUpdate/health.md, "Story: Accept an update only after the app proves healthy"; spec/os/appUpdate/health.md, "A foreign sender is answered Unauthorized, and only a well-timed updater request for this version starts the worker"; spec/os/appUpdate/health.md, "The agent half is the agent service's verdict for the current launch, and storage counts only from a ready agent"; spec/os/appUpdate/health.md, "Only a failing agent fails an update, and a pass needs a ready agent, its storage and visible content of the same launch"; spec/os/appUpdate/health.md, "Story: Check the screen without disturbing me")`, () => effect {
+  const answer = try Effect.try(() => pureJvmJourney("ai.eliza.plugins.agent.health.HealthWorkJourney"))
+  try Effect.try(() => assert.match(answer, /^HealthWorkJourney checks: \d+$/))
+}, 180_000)
+
+it.effect(`Live voice capture opens segments only after a speech run, closes after its hangover and paces barge-in words-so-far asks (spec/os/voice/liveCapture.md, "Story: Talk to my agent on the device without the renderer hearing my audio"; spec/os/voice/liveCapture.md, "Only a speech segment and its short pre-roll leave the capture, and nothing is stored"; spec/os/voice/liveCapture.md, "Over a playing reply, sustained voice asks the owner's agent for the words heard so far, and only those words are reported")`, () => effect {
+  const answer = try Effect.try(() => pureJvmJourney("ai.eliza.voice.LiveCaptureJourney"))
+  try Effect.try(() => assert.match(answer, /^LiveCaptureJourney checks: \d+$/))
 }, 180_000)
 
 const HOUR = 3_600_000

@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { buildChromium, prepareChromium } from "./browser/index.vibe"
 import { main as qualifyDevice, QualificationUsage } from "./image/device-qualification.vibe"
 import { NATIVE_INSTALLS, NATIVE_TARGETS, decrypt, finalizeNative, generate, otaMain, parseArgs, signRelease, signReleaseRequest, stageLauncher, verifyImage, writeReleaseRecord } from "./image/index.vibe"
+import { buildApkReleaseManifest, buildOsOtaManifest, hashArtifactFile, otaDoctor, verifyApkChannel, verifyOsChannel } from "./release/index.vibe"
 
 module node {
   /** @throws {never} */
@@ -42,9 +43,12 @@ const USAGE = [
   "eliza-os stage-launcher --descriptor FILE --apk FILE --output NEW_DIR [--aapt PATH] [--apksigner PATH] [--development] [--companion MODULE=FILE ...] [--native-abi arm64-v8a|x86_64 [--native-install make|soong]] [--defer-soong | --admission-only]",
   "eliza-os stage-launcher --finalize-soong --output DIR",
   "eliza-os ota check|apply|status|fallback|stock-archive|verify-stock|retain-known-good [options]",
-  "eliza-os verify-image --target pixel10a|cuttlefish --serial SERIAL --user N --expected FILE [--adb PATH] [--out NEW_FILE]",
+  "eliza-os verify-image --target pixel10a|pixel10|pixel_tablet|cuttlefish --serial SERIAL --user N --expected FILE [--adb PATH] [--out NEW_FILE]",
   "eliza-os sign-release --request FILE [--dry-run]",
   "eliza-os release-record --request FILE",
+  "eliza-os release build-apk-manifest --schema S --variant V --version-code N --version-name S --apk-url URL --apk FILE --signer SHA256 --hosts h1,h2 [--out FILE] [--allow-loopback-http]",
+  "eliza-os release build-os-manifest --product P --device D --url URL --ota FILE --fingerprint FP --timestamp N --hosts h1,h2 [--out FILE] [--allow-loopback-http]",
+  "eliza-os release verify-channel|doctor --kind apk|os --manifest-url URL --hosts h1,h2 [--schema S] [--variant V] [--signer SHA256] [--product P] [--device D] [--verify-artifact] [--check-range] [--allow-loopback-http]",
   "eliza-os qualify-device --serial SERIAL [--requirements FILE] [--out NEW_DIR] [--adb PATH | --fastboot [--fastboot-bin PATH]]",
   "eliza-os keys generate --output NEW_DIR --passphrase-file FILE --manifest FILE [--organization NAME] [--only a,b] [--test-keys]",
   "eliza-os keys decrypt --input DIR --output NEW_DIR --passphrase-file FILE [--only a,b]",
@@ -186,7 +190,9 @@ effect function verifyBootedImage(argv: readonly string[]) {
   const files = try FileSystem.FileSystem
   const found = try flags(argv, { valued: ["target", "serial", "user", "expected", "adb", "out"] })
   const [target = "", serial = "", user = "", expectedFile = ""] = try required(found, "target", "serial", "user", "expected")
-  if (target !== "pixel10a" && target !== "cuttlefish") throw new UsageError({ message: "--target must be pixel10a or cuttlefish" })
+  if (target !== "pixel10a" && target !== "pixel10" && target !== "pixel_tablet" && target !== "cuttlefish") {
+    throw new UsageError({ message: "--target must be pixel10a, pixel10, pixel_tablet or cuttlefish" })
+  }
   const text = try files.readFileString(expectedFile)
   const expected: unknown = try Effect.try({ try: () => JSON.parse(text), catch: () => new UsageError({ message: `${expectedFile} is not JSON` }) })
   const report = try verifyImage({ target, serial, user, expected, ...(found.values.adb === undefined ? {} : { adb: found.values.adb }) })
@@ -232,6 +238,94 @@ effect function chromium(argv: readonly string[]) {
   }
 }
 
+effect function releaseCommand(argv: readonly string[]) {
+  const files = try FileSystem.FileSystem
+  const [command, ...rest] = argv
+  switch (command) {
+    case "build-apk-manifest": {
+      const found = try flags(rest, {
+        valued: ["schema", "variant", "version-code", "version-name", "apk-url", "apk", "signer", "hosts", "out"],
+        switches: ["allow-loopback-http"],
+      })
+      const [schema = "", variant = "", versionCodeRaw = "", versionName = "", apkUrl = "", apkFile = "", signer = "", hostsRaw = ""] =
+        try required(found, "schema", "variant", "version-code", "version-name", "apk-url", "apk", "signer", "hosts")
+      const versionCode = Number(versionCodeRaw)
+      if (!Number.isInteger(versionCode) || versionCode <= 0) throw new UsageError({ message: "--version-code must be a positive integer" })
+      const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
+      const artifact = try hashArtifactFile(apkFile)
+      const manifest = try buildApkReleaseManifest(
+        { schema, variant, versionCode, versionName, apkUrl, sha256: artifact.sha256, sizeBytes: artifact.sizeBytes, signerSha256: signer },
+        { allowedHosts: hosts, pinnedSignerSha256: signer, expectedSchema: schema, expectedVariant: variant, allowLoopbackHttp: found.switches.has("allow-loopback-http") },
+      )
+      if (found.values.out !== undefined) {
+        try files.writeFileString(found.values.out, `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" })
+      }
+      return manifest
+    }
+    case "build-os-manifest": {
+      const found = try flags(rest, {
+        valued: ["product", "device", "url", "ota", "fingerprint", "timestamp", "hosts", "out"],
+        switches: ["allow-loopback-http"],
+      })
+      const [product = "", device = "", url = "", otaFile = "", fingerprint = "", timestampRaw = "", hostsRaw = ""] =
+        try required(found, "product", "device", "url", "ota", "fingerprint", "timestamp", "hosts")
+      const buildTimestamp = Number(timestampRaw)
+      if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) throw new UsageError({ message: "--timestamp must be a positive integer" })
+      const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
+      const artifact = try hashArtifactFile(otaFile)
+      const manifest = try buildOsOtaManifest(
+        { schema: 1, product, device, url, sha256: artifact.sha256, sizeBytes: artifact.sizeBytes, buildFingerprint: fingerprint, buildTimestamp },
+        { allowedHosts: hosts, product, device, allowLoopbackHttp: found.switches.has("allow-loopback-http") },
+      )
+      if (found.values.out !== undefined) {
+        try files.writeFileString(found.values.out, `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" })
+      }
+      return manifest
+    }
+    case "verify-channel":
+    case "doctor": {
+      const found = try flags(rest, {
+        valued: ["kind", "manifest-url", "hosts", "schema", "variant", "signer", "product", "device"],
+        switches: ["verify-artifact", "check-range", "allow-loopback-http"],
+      })
+      const [kind = "", manifestUrl = "", hostsRaw = ""] = try required(found, "kind", "manifest-url", "hosts")
+      const hosts = hostsRaw.split(",").map((h) => h.trim()).filter(Boolean)
+      const verifyArtifact = found.switches.has("verify-artifact")
+      const checkRange = found.switches.has("check-range")
+      const allowLoopbackHttp = found.switches.has("allow-loopback-http")
+      if (kind === "apk") {
+        const [signer = ""] = try required(found, "signer")
+        const apkOptions = {
+          manifestUrl,
+          verifyArtifact,
+          checkRange,
+          policy: {
+            allowedHosts: hosts,
+            pinnedSignerSha256: signer,
+            ...(found.values.schema === undefined ? {} : { expectedSchema: found.values.schema }),
+            ...(found.values.variant === undefined ? {} : { expectedVariant: found.values.variant }),
+            allowLoopbackHttp,
+          },
+        }
+        return command === "doctor" ? try otaDoctor({ apk: apkOptions }) : try verifyApkChannel(apkOptions)
+      }
+      if (kind === "os") {
+        const [product = "", device = ""] = try required(found, "product", "device")
+        const osOptions = {
+          manifestUrl,
+          verifyArtifact,
+          checkRange,
+          policy: { allowedHosts: hosts, product, device, allowLoopbackHttp },
+        }
+        return command === "doctor" ? try otaDoctor({ os: osOptions }) : try verifyOsChannel(osOptions)
+      }
+      throw new UsageError({ message: "--kind must be apk or os" })
+    }
+    default:
+      throw new UsageError({ message: `release takes build-apk-manifest, build-os-manifest, verify-channel or doctor, not ${command ?? "nothing"}` })
+  }
+}
+
 export effect function cli(argv: readonly string[]) {
   const [command, ...rest] = argv
   switch (command) {
@@ -243,6 +337,8 @@ export effect function cli(argv: readonly string[]) {
       return try signReleaseCommand(rest)
     case "release-record":
       return try releaseRecordCommand(rest)
+    case "release":
+      return try releaseCommand(rest)
     case "qualify-device":
       return qualifyDevice(rest) catch effect (failure) => {
         if (failure instanceof QualificationUsage) throw new UsageError({ message: failure.reason })

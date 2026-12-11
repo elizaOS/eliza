@@ -41,8 +41,8 @@ type DeviceSupport = SupportUnknown | Supports({ isolatedRenderer: bool, multiPr
 type Keyboard = { visible: bool, height: int }
 type SurfaceHost = { support: DeviceSupport, leases: List[Realm], surfaces: List[NativeSurface], issued: int, keyboard: Keyboard }
 pure val initial: SurfaceHost = { support: SupportUnknown, leases: List(), surfaces: List(), issued: 0, keyboard: { visible: false, height: 0 } }
-pure def admits(s: SurfaceHost, realm: Realm): bool = s.leases.includes(realm)
-pure def owns(s: SurfaceHost, realm: Realm, id: str): bool = admits(s, realm) and s.surfaces.some(x => x.id == id and x.realm == realm)
+pure def admitsRealm(s: SurfaceHost, realm: Realm): bool = s.leases.includes(realm)
+pure def owns(s: SurfaceHost, realm: Realm, id: str): bool = admitsRealm(s, realm) and s.surfaces.some(x => x.id == id and x.realm == realm)
 pure def hasSurface(s: SurfaceHost, id: str): bool = s.surfaces.some(x => x.id == id)
 pure def canReconcileOwner(s: SurfaceHost, realm: Realm, desiredIds: Set[str]): bool =
   realm.owner != "" and realm.session != "" and realm.epoch > 0 and
@@ -55,7 +55,7 @@ pure def canDestroySurface(s: SurfaceHost, realm: Realm, id: str): bool = owns(s
 pure def destroySurface(s: SurfaceHost, realm: Realm, id: str): SurfaceHost = { ...s, surfaces: s.surfaces.select(x => x.id != id) }
 pure def alwaysOneLeasePerOwner(s: SurfaceHost): bool =
   s.leases.every(a => a.owner != "" and a.epoch > 0 and s.leases.every(b => a.owner != b.owner or a == b))
-pure def alwaysSurfacesBelongToTheirOwnersLease(s: SurfaceHost): bool = s.surfaces.every(x => admits(s, x.realm))
+pure def alwaysSurfacesBelongToTheirOwnersLease(s: SurfaceHost): bool = s.surfaces.every(x => admitsRealm(s, x.realm))
 pure def stepLeaseMovesOnlyToANewerEpoch(before: SurfaceHost, after: SurfaceHost): bool =
   before.leases.every(a => after.leases.some(b => b == a or (b.owner == a.owner and b.epoch > a.epoch)))
 pure val appRealm: Realm = { owner: "app", session: "s1", epoch: 1 }
@@ -85,7 +85,7 @@ pure def honoured(support: DeviceSupport, policy: SurfacePolicy): bool = match s
 }
 pure def validStorage(policy: SurfacePolicy): bool = policy.storage != KeyedProfile({ key: "" })
 pure def canCreateSurface(s: SurfaceHost, realm: Realm, id: str, policy: SurfacePolicy, url: str): bool =
-  admits(s, realm) and id != "" and not(hasSurface(s, id)) and honoured(s.support, policy) and validStorage(policy)
+  admitsRealm(s, realm) and id != "" and not(hasSurface(s, id)) and honoured(s.support, policy) and validStorage(policy)
 pure def createSurface(s: SurfaceHost, realm: Realm, id: str, policy: SurfacePolicy, url: str): SurfaceHost =
   { ...s, issued: s.issued + 1, surfaces: s.surfaces.append({ id: id, realm: realm, gen: s.issued + 1, policy: policy,
     presented: false, paused: false, hostRectsSet: false, bounds: { x: 0, y: 0, width: 0, height: 0 },
@@ -117,7 +117,7 @@ focus and the keyboard from it and keeps its touches from it until
 `resumeSurface`; presenting does not resume it.
 
 ```quint
-pure def canPresentSurface(s: SurfaceHost, realm: Realm, id: str): bool = admits(s, realm) and (id == "" or owns(s, realm, id))
+pure def canPresentSurface(s: SurfaceHost, realm: Realm, id: str): bool = admitsRealm(s, realm) and (id == "" or owns(s, realm, id))
 pure def presentSurface(s: SurfaceHost, realm: Realm, id: str): SurfaceHost =
   { ...s, surfaces: s.surfaces.listMap(x => if (x.realm.owner == realm.owner) { ...x, presented: x.id == id } else x) }
 pure def canPauseSurface(s: SurfaceHost, realm: Realm, id: str): bool = owns(s, realm, id)
@@ -216,7 +216,7 @@ pure def keyedProfilePurged(s: SurfaceHost, owner: str, key: str): SurfaceChange
   closeOnPurge(s.surfaces.select(x => x.realm.owner == owner and x.policy.storage == KeyedProfile({ key: key })), s)
 pure def allProfilesPurged(s: SurfaceHost): SurfaceChange = closeOnPurge(s.surfaces.select(x => x.policy.storage != HostStorage), s)
 pure def closedAndLive(before: SurfaceHost, after: SurfaceHost, ev: SurfaceEvent): bool =
-  admits(before, ev.realm) and before.surfaces.some(x => x.id == ev.id and x.realm == ev.realm) and not(hasSurface(after, ev.id))
+  admitsRealm(before, ev.realm) and before.surfaces.some(x => x.id == ev.id and x.realm == ev.realm) and not(hasSurface(after, ev.id))
 pure def closureReported(n: SurfaceNotice, before: SurfaceHost, after: SurfaceHost): bool = match n {
   | SurfaceCrashed(ev) => closedAndLive(before, after, { id: ev.id, realm: ev.realm })
   | SurfaceClosed(ev) => closedAndLive(before, after, { id: ev.id, realm: ev.realm })
@@ -261,7 +261,7 @@ pure def pageFinished(s: SurfaceHost, id: str): SurfaceChange = {
   { state: changed, out: reported(changed, id) }
 }
 pure def sentAsIs(n: SurfaceNotice, after: SurfaceHost): bool = match n {
-  | NavigationChanged(r) => after.surfaces.some(x => admits(after, x.realm) and x.id == r.id and x.realm == r.realm and
+  | NavigationChanged(r) => after.surfaces.some(x => admitsRealm(after, x.realm) and x.id == r.id and x.realm == r.realm and
     x.page == { href: r.href, result: r.result } and x.presented == r.presented and x.paused == r.paused)
   | _ => true
 }

@@ -160,5 +160,208 @@ it.effect("GuardedStreamScanner releases no fragment of a detected value at any 
     }
   }
 
-  assert.isAtLeast(plansChecked, 1500)
+    assert.isAtLeast(plansChecked, 1500)
+  })
+
+const credentialBoundarySamples: {
+  readonly label: string
+  readonly text: string
+  readonly sensitive: readonly string[]
+  readonly visibleRestores?: boolean
+}[] = [
+  {
+    label: "snake_case JSON access_token",
+    text: "{\"access_token\": \"tok_live_secret_val_987654\"}",
+    sensitive: ["tok_live_secret_val_987654"],
+  },
+  {
+    label: "prefixed kebab-case JSON key",
+    text: "{\"x-api-key\": \"key_live_secret_val_987654\"}",
+    sensitive: ["key_live_secret_val_987654"],
+  },
+  {
+    label: "space-separated JSON credential key",
+    text: "{\"api key\": \"spaced_key_secret_987654\"}",
+    sensitive: ["spaced_key_secret_987654"],
+  },
+  {
+    label: "single-quoted snake_case credential key",
+    text: "'client_secret': 'single_quoted_secret_987654'",
+    sensitive: ["single_quoted_secret_987654"],
+  },
+  {
+    label: "cookie header assignment with spaces",
+    text: "cookie: \"sid=secret_cookie_987654; HttpOnly\"",
+    sensitive: ["sid=secret_cookie_987654; HttpOnly"],
+  },
+  {
+    label: "connection_string assignment",
+    text: "connection_string = \"postgres://db_secret_conn_987654\"",
+    sensitive: ["postgres://db_secret_conn_987654"],
+  },
+  {
+    label: "JSON password with escaped quote and whitespace",
+    text: "{\"password\": \"ab\\\"cd efgh_secret_987654\"}",
+    sensitive: ["efgh_secret_987654"],
+  },
+  {
+    label: "assignment with multi-word double-quoted passphrase",
+    text: "password = \"correct horse battery staple\"",
+    sensitive: ["correct horse battery staple"],
+  },
+  {
+    label: "hyphenated key with contraction in single-quoted secret",
+    text: "api-key = 'can't leak secret_987654'",
+    sensitive: ["secret_987654"],
+  },
+  {
+    label: "CLI flags with multi-word and snake/kebab names",
+    text: "curl --password \"cli flag secret 987654\" --api-key 'cli_tok_secret_987654' --access-token='cli_eq_secret_987654'",
+    sensitive: ["cli flag secret 987654", "cli_tok_secret_987654", "cli_eq_secret_987654"],
+  },
+  {
+    label: "escaped inner JSON credential with spaces and escaped quotes",
+    text: "{\"payload\": \"{\\\"access_token\\\": \\\"ab\\\\\\\"cd inner_secret_987654\\\"}\"}",
+    sensitive: ["inner_secret_987654"],
+  },
+  {
+    label: "standalone Bearer token",
+    text: "Header: Bearer AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    sensitive: ["AbCdEfGhIjKlMnOpQrStUvWxYz012345"],
+  },
+  {
+    label: "multiline Authorization Basic header",
+    text: "Authorization:\n  Basic dXNlcm5hbWU6cGFzc3dvcmQxMjM0",
+    sensitive: ["dXNlcm5hbWU6cGFzc3dvcmQxMjM0"],
+  },
+  {
+    label: "lowercase spaced IBAN",
+    text: "gb29 nwbk 6016 1331 9268 19",
+    sensitive: ["gb29 nwbk 6016 1331 9268 19"],
+    visibleRestores: true,
+  },
+]
+
+it.effect("GuardedStreamScanner holds credential openers, escaped quotes, Bearer/Authorization tails, and lowercase spaced IBANs across chunk boundaries (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
+  for (const sample of credentialBoundarySamples) {
+    const text = `Here it is:\n${sample.text}\nthanks`
+    const whole = try scan([text])
+    assertNoFragmentReleased(whole.safe, [...sample.sensitive])
+    assert.strictEqual(whole.safe.includes("__ELIZA_"), true, `${sample.label}: unchunked scan must emit a placeholder (${JSON.stringify(whole.safe)})`)
+
+    for (const plan of chunkings(text)) {
+      const output = try scan(plan.chunks)
+      assertNoFragmentReleased(output.safe, [...sample.sensitive])
+      assertNoFragmentReleased(output.visible, sample.visibleRestores ? [] : [...sample.sensitive])
+      assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label}, ${plan.name}: no placeholder was emitted (${JSON.stringify(output.safe)})`)
+      if (sample.visibleRestores) {
+        assert.strictEqual(output.visible, text, `${sample.label}, ${plan.name}: visible output must restore personal detail`)
+      }
+    }
+  }
+
+  const proseScanner = new GuardedStreamScanner({
+    secretSession: new SecretSwapSession({ stableKey: "guarded-stream-prose" }),
+    piiSession: new PseudonymSession(),
+  })
+  const proseOut = try Effect.try(() =>
+    proseScanner.push("The monkey ate a cookie in 2026 this morning and the ring bearer walked homeward "),
+  )
+  assert.strictEqual(
+    proseOut.visible,
+    "The monkey ate a cookie in 2026 this morning and the ring bearer walked homeward ",
+  )
+
+  const compoundCliPending = [
+    "Here it is:\ncurl --access-token \"cli tok secret 987654",
+    "Here it is:\ncurl --client-secret \"cli space secret 987654",
+    "Here it is:\ncurl --refresh-token 'cli ref secret 987654",
+    "Here it is:\ncurl --private-key \"cli pk secret 987654",
+    "Here it is:\ncurl --seed-phrase \"custom words 987654",
+    "Here it is:\ncurl --my-app-auth-token \"cli auth secret 987654",
+  ]
+  for (const pending of compoundCliPending) {
+    const cliScanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({ stableKey: "guarded-stream-cli-flags" }),
+      piiSession: new PseudonymSession(),
+    })
+    const partial = try Effect.try(() => cliScanner.push(pending))
+    assert.strictEqual(
+      partial.visible,
+      "Here it is:\ncurl ",
+      `compound CLI flag should hold back before flag in ${JSON.stringify(pending)} (got ${JSON.stringify(partial.visible)})`,
+    )
+    const rest = try Effect.try(() => cliScanner.flush())
+    assert.strictEqual(partial.visible + rest.visible, pending)
+  }
+
+  for (const benignCli of [
+    "Here it is:\ncurl --max-tokens unlimited ",
+    "Here it is:\ncurl --sort-key createdAt ",
+    "Here it is:\nvitest --seed deterministic ",
+  ]) {
+    const cliScanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({ stableKey: "guarded-stream-benign-cli" }),
+      piiSession: new PseudonymSession(),
+    })
+    const streamed = try Effect.try(() => cliScanner.push(benignCli))
+    assert.strictEqual(
+      streamed.visible,
+      benignCli,
+      `benign CLI flag should stream without holding: ${JSON.stringify(benignCli)}`,
+    )
+  }
+})
+
+it.effect("GuardedStreamScanner bounds repeated opener walk-backs in O(window) per push without leaking trailing secrets (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
+  const secretBearer = "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+  const secretEscaped = "inner_perf_secret_987654"
+  const secretSingle = "single_perf_secret_987654"
+  const repeatedCases: {
+    readonly label: string
+    readonly text: string
+    readonly sensitive: readonly string[]
+  }[] = [
+    {
+      label: "Bearer x2000 + end",
+      text: `${"Bearer ".repeat(2000)}end`,
+      sensitive: [],
+    },
+    {
+      label: "Bearer x2000 + token",
+      text: `${"Bearer ".repeat(2000)}${secretBearer}`,
+      sensitive: [secretBearer],
+    },
+    {
+      label: "escaped quote prefix x2000 + secret",
+      text: `${"\\\"api ".repeat(2000)}\\"api_key\\": \\"${secretEscaped}\\"`,
+      sensitive: [secretEscaped],
+    },
+    {
+      label: "single-quoted prefix x2000 + secret",
+      text: `${"'api ".repeat(2000)}'api_key': '${secretSingle}'`,
+      sensitive: [secretSingle],
+    },
+  ]
+
+  for (const sample of repeatedCases) {
+    const chunks16 = sample.text.match(/[\s\S]{1,16}/g) ?? [sample.text]
+    for (const [mode, chunks] of [["whole", [sample.text]], ["16-char chunks", chunks16]] as const) {
+      const startMs = Date.now()
+      const output = try scan([...chunks])
+      const elapsedMs = Date.now() - startMs
+      assert.isBelow(
+        elapsedMs,
+        1000,
+        `${sample.label} (${mode}) took ${elapsedMs}ms (expected < 1000ms)`,
+      )
+      if (sample.sensitive.length === 0) {
+        assert.strictEqual(output.visible, sample.text, `${sample.label} (${mode}) must conserve plain text`)
+      } else {
+        assertNoFragmentReleased(output.safe, [...sample.sensitive])
+        assertNoFragmentReleased(output.visible, [...sample.sensitive])
+        assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label} (${mode}) must swap trailing secret`)
+      }
+    }
+  }
 })

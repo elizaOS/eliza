@@ -1,5 +1,6 @@
 // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
 import type { ReportedError } from "../errors.vibe"
+import type { SecretSettingInput, SecretSettingInstance } from "../kinds/setting.vibe"
 import type { Logger } from "../logger.vibe"
 import type { FetchLike } from "./fetch.vibe"
 import type { ConnectorInteractionCapabilityProfile } from "../messaging/interaction-profiles.vibe"
@@ -700,6 +701,8 @@ export interface IAgentRuntime extends RuntimeDatabaseAdapterSurface {
   ): void
 
   getSetting(key: string): string | boolean | number | null
+
+  getSecret<S>(setting: SecretSettingInstance, input: SecretSettingInput<S>): Redacted.Redacted<S> | undefined
 
   getConversationLength(): number
 

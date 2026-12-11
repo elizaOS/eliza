@@ -1,6 +1,6 @@
 // spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
 import { deflateSync } from "node:zlib"
-import { base64ToBytes, bytesToBase64, makeTempFilePath } from "../../src/platform-native.ts"
+import { base64ToBytes, bytesToBase64, makeTempFilePath } from "../../src/platform-native.vibe"
 
 export { base64ToBytes, bytesToBase64, makeTempFilePath }
 

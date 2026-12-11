@@ -1,0 +1,91 @@
+// spec/agent/plugins/profile.md, "Story: Swap a listed plugin's code while the agent runs"; spec/console/index.md, "Story: See each saved change reach my running agent"
+module node {
+  import { randomUUID } from "node:crypto"
+  import { registerHooks } from "node:module"
+  import { Effect, Queue, Stream } from "effect"
+  import type { HotPayload } from "vite"
+  import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner"
+  import type { AgentCli, PluginReload, ReloadChannel } from "@elizaos/agent-host"
+  import type { Event as ConsoleEvent } from "../../gen/console.ts"
+  import { toAgent, type PluginModule } from "./launch.vibe"
+
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith("@elizaos/")) throw new Error(`${specifier} would load a second copy beside the module runner's`)
+      return nextResolve(specifier, context)
+    },
+  })
+
+  const toConsole = (event: ConsoleEvent) => process.send?.({ kind: "console", event })
+  const invocations = new Map<string, (answer: unknown) => void>()
+
+  function keepsEvaluatedModule(payload: HotPayload): boolean {
+    if (payload.type !== "custom" || typeof payload.data !== "object" || payload.data === null) return false
+    const { name, data } = payload.data as { name?: unknown; data?: unknown }
+    return name === "fetchModule" && Array.isArray(data) && typeof data[2] === "object" && data[2] !== null && "cached" in data[2] && data[2].cached === true
+  }
+
+  const runner = new ModuleRunner({
+    transport: {
+      invoke: (payload) => {
+        if (keepsEvaluatedModule(payload)) return Promise.resolve({ result: { cache: true } })
+        const id = randomUUID()
+        return new Promise((answered) => {
+          invocations.set(id, answered as (answer: unknown) => void)
+          process.send?.({ kind: "invoke", id, payload })
+        })
+      },
+    },
+    hmr: false,
+    sourcemapInterceptor: "node",
+  }, new ESModulesEvaluator())
+
+  async function pluginOf(module: PluginModule): Promise<unknown> {
+    const exported: { default?: unknown; plugin?: unknown } = await runner.import(module.id)
+    return exported.default ?? exported.plugin
+  }
+
+  export function runDevAgent(): void {
+    process.once("disconnect", () => process.kill(process.pid, "SIGTERM"))
+    const requests = Effect.runSync(Queue.unbounded<PluginReload>())
+    process.on("message", (raw: unknown) => {
+      const message = toAgent(raw)
+      if (message === undefined) return
+      if (message.kind === "invoked") {
+        invocations.get(message.id)?.(message.answer)
+        return void invocations.delete(message.id)
+      }
+      if (message.kind === "start") return void start(message.plugins)
+      for (const file of message.invalidate) for (const node of runner.evaluatedModules.getModulesByFile(file) ?? []) runner.evaluatedModules.invalidateModule(node)
+      void (async () => {
+        for (const module of message.plugins) {
+          const plugin = await pluginOf(module).then((loaded) => ({ loaded }), (error: unknown) => {
+            process.stderr.write(`${module.name} could not be imported: ${String(error)}\n`)
+            return undefined
+          })
+          if (plugin === undefined) toConsole({ type: "notLoaded", name: module.name, loadCause: "ImportFailed" })
+          else Queue.offerUnsafe(requests, { packageName: module.name, plugin: plugin.loaded })
+        }
+      })()
+    })
+
+    async function start(plugins: readonly PluginModule[]) {
+      const reloads: ReloadChannel = {
+        requests: Stream.fromQueue(requests),
+        serving: (status) => toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map(({ name }) => name) }),
+        report: (report) => {
+          if (report.kind === "restart") return void process.send?.({ kind: "restart", cause: report.cause })
+          if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, loadCause: report.cause })
+          toConsole({ type: "swapDone", name: report.packageName, verdict: report.outcome, ms: report.ms, handles: report.handles })
+        },
+      }
+      const host: { runAgentCli(cli: AgentCli): void } = await runner.import("@elizaos/agent-host")
+      const bundled = await Promise.all(plugins.map(async (module) => ({ packageName: module.name, plugin: await pluginOf(module) })))
+      host.runAgentCli({ bundled, reloads })
+    }
+  }
+}
+
+import { runDevAgent } from node
+
+runDevAgent()

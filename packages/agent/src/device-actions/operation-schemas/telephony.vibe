@@ -106,20 +106,29 @@ function mmsEvidence(result: typeof MmsSent.Type, operation: typeof MmsSend.Type
     result.bindingHash === bindingHash({ attachments, body, recipients, subscriptionId, type }) ? modemOutcome(result.status) : undefined
 }
 
-const PhoneDial = Schema.Struct({ type: Schema.Literal("phone_dial"), target: Recipient })
-const PhoneCall = Schema.Struct({ type: Schema.Literal("phone_call"), target: Recipient })
+schema PhoneDial {
+  readonly type: "phone_dial"
+  readonly target: Recipient
+}
+schema PhoneCall {
+  readonly type: "phone_call"
+  readonly target: Recipient
+}
 const PhoneKeypad = Schema.Struct({ type: Schema.Literal("phone_keypad"), number: Schema.optionalKey(PhoneNumber) })
-const KeypadOpened = Schema.Struct({ kind: Schema.Literal("phone-keypad"), status: Schema.Literals(["opened", "unavailable"]) })
+schema KeypadOpened {
+  readonly kind: "phone-keypad"
+  readonly status: "opened" | "unavailable"
+}
 const Dialed = Schema.Struct({
   kind: Schema.Literal("phone-dial"), status: Schema.Literals(["handed-off", "unavailable", "cancelled", "failed"]),
   handler: Schema.NullOr(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256), Schema.makeFilter(safeText))),
   contact: Schema.Boolean
 }).check(Schema.makeFilter(({ status, handler }) => status === "handed-off" || handler === null))
-const Called = Schema.Struct({
-  kind: Schema.Literal("phone-call"),
-  status: Schema.Literals(["placed", "emergency-handoff", "not-found", "busy", "unavailable", "cancelled", "failed"]),
-  contact: Schema.Boolean
-})
+schema Called {
+  readonly kind: "phone-call"
+  readonly status: "placed" | "emergency-handoff" | "not-found" | "busy" | "unavailable" | "cancelled" | "failed"
+  readonly contact: boolean
+}
 
 const PhoneNumbers = Schema.Array(PhoneNumber).check(Schema.isMaxLength(8), Schema.makeFilter((values) => new Set(values).size === values.length))
 const Email = Schema.String.check(Schema.isPattern(/^[^\s@]{1,64}@[^\s@]{1,189}$/), Schema.makeFilter(safeText))
@@ -130,7 +139,10 @@ const ContactCreate = Schema.Struct({
     displayName: Schema.optionalKey(Query), phoneNumbers: Schema.optionalKey(PhoneNumbers), emailAddresses: Schema.optionalKey(Emails)
   }),
 })
-const ContactDrafted = Schema.Struct({ kind: Schema.Literal("contact-draft"), status: Schema.Literals(["opened", "unavailable"]) })
+schema ContactDrafted {
+  readonly kind: "contact-draft"
+  readonly status: "opened" | "draft-open" | "unavailable"
+}
 const ContactChanges = Schema.Struct({
   displayName: Schema.optionalKey(Query), phoneNumbers: Schema.optionalKey(PhoneNumbers), emailAddresses: Schema.optionalKey(Emails)
 }).check(Schema.makeFilter((value) => Object.keys(value).length > 0))
@@ -145,8 +157,14 @@ const ContactUpdate = Schema.Struct({
   valueFields.every((field) => (set?.[field] === undefined || (add?.[field] === undefined && remove?.[field] === undefined)) &&
     !(add?.[field] ?? []).some((value) => (remove?.[field] ?? []).includes(value)))))
 const ContactDelete = Schema.Struct({ type: Schema.Literal("contact_delete"), query: Query })
-const ContactShow = Schema.Struct({ type: Schema.Literal("contact_show"), query: Query })
-const ContactShown = Schema.Struct({ kind: Schema.Literal("contact-show"), status: Schema.Literals(["shown", "not-found", "unavailable"]) })
+schema ContactShow {
+  readonly type: "contact_show"
+  readonly query: Query
+}
+schema ContactShown {
+  readonly kind: "contact-show"
+  readonly status: "shown" | "not-found" | "unavailable"
+}
 const ContactWritten = Schema.Struct({
   kind: Schema.Literal("contact-write"),
   status: Schema.Literals(["saved", "deleted", "not-found", "unchanged", "stale", "unavailable", "cancelled", "failed", "unknown"])
@@ -192,10 +210,14 @@ const SmsComposed = Schema.Struct({
   kind: Schema.Literal("sms-compose"),
   status: Schema.Literals(["opened", "ambiguous", "drafted", "submitted", "sent", "delivered", "unknown", "not-found", "unavailable", "cancelled", "failed"])
 })
-const SmsReply = Schema.Struct({ type: Schema.Literal("sms_reply_selected"), body: MessageBody })
-const SmsReplied = Schema.Struct({
-  kind: Schema.Literal("sms-reply"), status: Schema.Literals(["drafted", "none-selected", "occupied", "unavailable"])
-})
+schema SmsReply {
+  readonly type: "sms_reply_selected"
+  readonly body: MessageBody
+}
+schema SmsReplied {
+  readonly kind: "sms-reply"
+  readonly status: "drafted" | "none-selected" | "occupied" | "unavailable"
+}
 
 const sendStatuses: ReadonlySet<string> = new Set(["submitted", "sent", "delivered", "unknown"])
 
@@ -212,10 +234,18 @@ function composeEvidence({ status }: typeof SmsComposed.Type, operation: SmsComp
   }
 }
 
-const MessagesRead = Schema.Struct({ type: Schema.Literal("messages_read_selected") })
-const VoicemailRead = Schema.Struct({ type: Schema.Literal("voicemail_read_selected") })
-const VoicemailDelete = Schema.Struct({ type: Schema.Literal("voicemail_delete_selected") })
-const ContactRead = Schema.Struct({ type: Schema.Literal("contact_read_selected") })
+schema MessagesRead {
+  readonly type: "messages_read_selected"
+}
+schema VoicemailRead {
+  readonly type: "voicemail_read_selected"
+}
+schema VoicemailDelete {
+  readonly type: "voicemail_delete_selected"
+}
+schema ContactRead {
+  readonly type: "contact_read_selected"
+}
 const ReadMessage = Schema.Struct({ direction: Schema.Literals(["in", "out"]), date: count, body: BodyText(1_600) })
 const NoSelection = Schema.Literals(["none-selected", "unavailable"])
 const MessagesTail = Schema.Union([
@@ -325,9 +355,10 @@ function callsEvidence(result: typeof CallsRecent.Type, operation: typeof CallsR
   return operation.missedOnly === true && result.calls.some((call) => !unansweredDirections.has(call.direction)) ? undefined : applied
 }
 
-const VoicemailDeleted = Schema.Struct({
-  kind: Schema.Literal("voicemail-delete"), status: Schema.Literals(["deleted", "none-selected", "unavailable", "cancelled", "failed"])
-})
+schema VoicemailDeleted {
+  readonly kind: "voicemail-delete"
+  readonly status: "deleted" | "none-selected" | "unavailable" | "cancelled" | "failed"
+}
 
 export const telephonyOperations = {
   sms_send: outcome(SmsSend, SmsSent, "SmsSend", smsEvidence),
@@ -337,7 +368,7 @@ export const telephonyOperations = {
   phone_call: outcome(PhoneCall, Called, "PhoneCall", (result, operation) =>
     operation.target.kind !== "contact" && (result.contact || result.status === "not-found") ? undefined :
     result.status === "placed" || result.status === "emergency-handoff" ? applied : failed),
-  contact_create: outcome(ContactCreate, ContactDrafted, "ContactCreate", appliedWhen("opened")),
+  contact_create: outcome(ContactCreate, ContactDrafted, "ContactCreate", (result) => result.status === "unavailable" ? failed : applied),
   contact_update: outcome(ContactUpdate, ContactWritten, (operation) => ({
     opType: "ContactUpdate", versionTwo: operation.add !== undefined || operation.remove !== undefined,
   }), contactEvidence),

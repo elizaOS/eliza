@@ -7,6 +7,7 @@ import {
   decryptStringValue,
   encryptStringValue,
   EventType,
+  Foreign,
   getStreamingContext,
   getTrajectoryContext,
   isLoopbackBindHost,
@@ -50,8 +51,8 @@ import { type Handler, loopback, loopbackTls, pinnedLookup } from "./support/ser
 
 module node {
   import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-  import { createServer, type IncomingMessage, type Server } from "node:http"
-  import type { AddressInfo } from "node:net"
+  import { createServer, IncomingMessage, type Server } from "node:http"
+  import { type AddressInfo, Socket } from "node:net"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
 
@@ -115,7 +116,11 @@ module node {
 
   /** @throws {never} */
   export function fakeRequest(remoteAddress: string, headers: Record<string, string | string[] | undefined>): IncomingMessage {
-    return { socket: { remoteAddress }, headers } as unknown as IncomingMessage
+    const socket = new Socket()
+    Object.defineProperty(socket, "remoteAddress", { value: remoteAddress })
+    const request = new IncomingMessage(socket)
+    request.headers = headers
+    return request
   }
 
   /** @throws {never} */
@@ -136,7 +141,7 @@ module proxyClient {
 import { trustVerdict } from proxyClient
 
 effect function host<A>(f: () => Promise<A>) {
-  return try Effect.tryPromise({ try: f, catch: (error) => error })
+  return try Effect.tryPromise({ try: f, catch: (cause) => new Foreign({ cause }) })
 }
 
 effect function scratch(prefix: string) {
@@ -336,7 +341,8 @@ it.live('HookService and first-party catalog registry run on Node (spec/core/plu
       registerRegistryEntry({ ...entry!, description: "updated in node test" })
       assert.strictEqual(loadRegistry().byId.get("agent-orchestrator")?.description, "updated in node test")
       const rejected = try Effect.flip(Effect.try(() => {
-        registerRegistryEntry({ ...entry!, kind: "app", subtype: "tool", launch: { type: "internal-tab" } } as unknown as typeof entry & object)
+        const invalidEntry = JSON.parse(JSON.stringify({ ...entry!, kind: "app", subtype: "tool", launch: { type: "internal-tab" } }))
+        registerRegistryEntry(invalidEntry)
       }))
       assert.isDefined(rejected)
     }, sync(() => removeDir(dir)))
@@ -353,6 +359,10 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     "attachment; filename*=iso-8859-1'en'caf%E9.txt",
     "attachment; filename=\"a;b \\\"c\\\".txt\"; size=5",
     "attachment; filename=\"../../etc/passwd.png\"",
+    "attachment; filename=\"..\"",
+    "attachment; filename*=UTF-8''inv%00oice%0D%0A%7F.txt",
+    "attachment; filename=\"clean.txt\"; filename*=UTF-8''bad%ZZ.txt",
+    "attachment; filename=\"fallback.txt\"; filename*=SHIFT_JIS''%82%A0.txt",
   ]
   const loops: Record<string, string> = { "/loop/self": "/loop/self", "/loop/a": "/loop/b", "/loop/b": "/loop/a", "/loop/frag": "#second" }
   const handler: Handler = (request, response) => {
@@ -427,7 +437,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     return { thrown: String(error) }
   }
   const outcome = <A>(f: () => Promise<A>) => Effect.match(host(f), {
-    onFailure: (error) => ({ rejected: describe(error) }),
+    onFailure: (error) => ({ rejected: describe(error.cause) }),
     onSuccess: (value) => ({ resolved: value }),
   })
   const imageLookup = () => pinnedLookup({ "image.test": "127.0.0.1" })
@@ -471,6 +481,8 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     try media("/big", { maxBytes: 4000 }),
     try media("/sized", { maxBytes: 4000 }),
     try media("/oversized"),
+    try media("/sized", { maxBytes: Number.NaN }),
+    try Effect.map(media("/photo", { timeoutMs: 0 }), (r) => "resolved" in r ? r.resolved.contentType : r),
     try timed(fetchMedia("/stall", { timeoutMs: 300 })),
     try Effect.andThen(
       Effect.forkScoped(Effect.delay(Effect.sync(() => hold.abort()), "200 millis")),
@@ -485,6 +497,10 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     return guarded.response.status
   })
   const statuses = try forEach([599, 600, 999], (status) => guardedStatus(`/status/${status}`))
+  const hosted = [
+    try guardedStatus("/status/204", { init: { headers: { Host: "169.254.169.254" } } }),
+    server.requests.filter((request) => request.path === "/status/204").map((request) => request.host),
+  ]
 
   const redirects = [
     try guardedStatus("/loop/self", { maxRedirects: 1 }),
@@ -516,7 +532,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     Effect.as(Effect.sleep("2 seconds"), false),
   ))
 
-  try Effect.try(() => assert.deepStrictEqual({ inferred, screened, bounded, statuses, redirects, errorBodies, names, handles, closed }, {
+  try Effect.try(() => assert.deepStrictEqual({ inferred, screened, bounded, statuses, hosted, redirects, errorBodies, names, handles, closed }, {
     inferred: [
       { resolved: { bytes: [...png], contentType: "image/png", fileName: "photo.png" } },
       { resolved: { bytes: [...zip], contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", fileName: "report.docx" } },
@@ -536,6 +552,8 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
       { rejected: { MediaFetchError: "max_bytes", message: "Failed to fetch media from response: payload exceeds maxBytes 4000", cause: undefined } },
       failure(at("/sized"), "content length 6000 exceeds maxBytes 4000", "max_bytes"),
       failure(at("/oversized"), "content length 62914560 exceeds maxBytes 52428800", "max_bytes"),
+      failure(at("/sized"), "maxBytes must be a non-negative finite number", "invalid_response"),
+      "image/png",
       { value: { rejected: { Error: "ECONNRESET", message: "aborted" } }, withinDeadline: true },
       { value: { rejected: { Error: "ECONNRESET", message: "aborted" } }, withinDeadline: true },
       { value: failure(at("/photo"), "TimeoutError: The operation was aborted due to timeout", "fetch_failed", "TimeoutError"), withinDeadline: true },
@@ -545,6 +563,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
       { rejected: { Error: undefined, message: "invalid upstream HTTP status 600" } },
       { rejected: { Error: undefined, message: "invalid upstream HTTP status 999" } },
     ],
+    hosted: [{ resolved: 204 }, [`image.test:${server.port}`]],
     redirects: [
       { rejected: { SsrfBlockedError: "Redirect loop detected" } },
       { rejected: { SsrfBlockedError: "Redirect loop detected" } },
@@ -555,7 +574,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
       failure(at("/long-error"), `HTTP 500 Internal Server Error; body: ${"x".repeat(199)}…`, "http_error"),
       { value: failure(at("/endless-error"), `HTTP 502 Bad Gateway; body: ${"y".repeat(199)}…`, "http_error"), withinDeadline: true },
     ],
-    names: ["naïve file.txt", "café.txt", "a;b \"c\".txt", "passwd.png"],
+    names: ["naïve file.txt", "café.txt", "a;b \"c\".txt", "passwd.png", "4", "invoice.txt", "clean.txt", "fallback.txt"],
     handles: [
       { hostname: "localhost", pathname: `/api/media/${hash}.png` },
       { rejected: { MediaFetchError: "fetch_failed", message: "local media URL is not a canonical media-store handle", cause: undefined } },
@@ -725,7 +744,7 @@ it.live("Write durable JSON and log files on disk (spec/core/atomicPublication.m
 
   const blocked = `${dir}/blocked`
   try host(() => writeJsonAtomic(`${blocked}/target.json/keep.json`, { kept: true }))
-  const refused = host(() => writeJsonAtomic(`${blocked}/target.json`, { replaced: true })) catch (error) => (error as { code?: string }).code
+  const refused = host(() => writeJsonAtomic(`${blocked}/target.json`, { replaced: true })) catch (error) => (error.cause as { code?: string }).code
   const afterRefusal = [try host(() => readJsonFile(`${blocked}/target.json/keep.json`)), try inspect(blocked)]
   try removeTree(`${blocked}/target.json`)
   try host(() => writeJsonAtomic(`${blocked}/target.json`, { replaced: true }))

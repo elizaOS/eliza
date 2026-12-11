@@ -1,4 +1,5 @@
 // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { ServiceType } from "./service.vibe"
 
 export const SWARM_COORDINATOR_SERVICE_TYPE = ServiceType.SWARM_COORDINATOR
@@ -176,13 +177,14 @@ export interface SwarmCoordinatorRuntime {
   getService(serviceType: string): unknown
 }
 
+const swarmCoordinatorServiceKey = serviceContractKey(
+  SWARM_COORDINATOR_SERVICE_TYPE,
+  (found): found is ISwarmCoordinatorService => typeof found === "object" && found !== null,
+)
+
 export function getSwarmCoordinatorService(
   runtime: SwarmCoordinatorRuntime | null | undefined,
 ): ISwarmCoordinatorService | null {
   if (!runtime) return null
-  return (
-    (runtime.getService(
-      SWARM_COORDINATOR_SERVICE_TYPE,
-    ) as ISwarmCoordinatorService | null) ?? null
-  )
+  return serviceOf(runtime, swarmCoordinatorServiceKey)
 }

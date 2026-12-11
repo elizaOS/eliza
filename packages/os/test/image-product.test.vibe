@@ -1,7 +1,9 @@
 // spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { composeProduct, enrollUpdater, packBootAnimation, type ComposeRequest, type EnrollmentRequest } from "../src/image/compose-product.vibe"
+import { composeProduct, enrollUpdater, packBootAnimation, prepareProductContribution, type ComposeRequest, type EnrollmentRequest } from "../src/image/compose-product.vibe"
+import { listAndroidArtifactEntries } from "../src/image/apk.vibe"
+import { writeImageCapability } from "../src/image/provisioning.vibe"
 import { loadProfile } from "../src/image/source-lock.vibe"
 import { stageLauncher, validateDescriptor } from "../src/image/stage-launcher.vibe"
 import type { ProvisioningRequest } from "../gen/os__image__provisioning.effect.vibe"
@@ -9,7 +11,27 @@ import { androidTools, buildApk, testSigner } from "./support/android-tools.ts"
 import { pinnedCheckout, readTree, scratch, writeTree } from "./support/scratch.vibe"
 
 module node {
+  import { execFileSync } from "node:child_process"
   import { X509Certificate, createHash } from "node:crypto"
+  import { join } from "node:path"
+  import { compileAdapter } from "./drivers/jvm-adapter.ts"
+
+  export function firstRunSettlement() {
+    const main = "ai.eliza.firstrun.FirstRunReplay"
+    const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", "java") : "java"
+    return execFileSync(java, ["-cp", compileAdapter(main), main, "--settlement"], { encoding: "utf8", timeout: 30_000 }).trim()
+  }
+
+  export function effectiveProductPackages(checkout: string, product: string): string[] {
+    const makefile = [
+      "inherit-product = $(eval include $(strip $(1)))",
+      "inherit-product-if-exists = $(eval -include $(strip $(1)))",
+      `include vendor/acme/${product}.mk`,
+      "packages:",
+      "\t@printf '%s\\n' $(PRODUCT_PACKAGES)",
+    ].join("\n")
+    return execFileSync("make", ["-rR", "-s", "-f", "-", "packages"], { cwd: checkout, input: makefile, encoding: "utf8", timeout: 10_000 }).trim().split(/\s+/)
+  }
 
   /** @throws {never} */
   export function sha256(bytes: Uint8Array | string): string {
@@ -47,7 +69,7 @@ module node {
 `
   }
 }
-import { fingerprint, launcherManifest, parsed, sha256 } from node
+import { effectiveProductPackages, fingerprint, firstRunSettlement, launcherManifest, parsed, sha256 } from node
 
 const tools = androidTools()
 const skipped = tools.kind === "missing" ? tools.reason : null
@@ -81,7 +103,7 @@ const CUTTLEFISH = {
   releaseConfig: "bp4a",
   launcher: { moduleName: LAUNCHER.moduleName, packageName: LAUNCHER.packageName },
 }
-const FRAMES = { "desc.txt": "1080 2400 30\np 1 0 part0\np 0 0 part1\n", "part0/00000.png": "frame-a", "part0/00001.png": "frame-b", "part1/00000.png": "frame-c" }
+const FRAMES = { "desc.txt": "1080 2400 30\np 1 0 part0\np 0 0 part1\n", "part0/00000.png": "frame-a", "part0/00001.png": "frame-b", "part0/trim.txt": "0 0 1080 2400\n", "part0/audio.wav": "audio", "part1/00000.png": "frame-c" }
 
 effect function pinnedSources(work: string, checkout: string) {
   const path = try Path.Path
@@ -149,7 +171,7 @@ effect function enrollmentOf(request: EnrollmentRequest) {
   return (enrollUpdater(request) |> map(%, (record): readonly string[] => [record.outcome])) catch (error): readonly string[] => (error._tag === "EnrollmentRefused" ? ["EnrollmentRefused", ...error.problems] : [error._tag])
 }
 
-it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with first run, the system updater and a pinned boot animation, refuse every unreviewed variant, and never overwrite it${suffix} (spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "A product targets the Pixel 10a or the Cuttlefish x86_64 phone, from the source profile pinned for it and a source verdict that admitted it"; spec/os/image/product.md, "Composition never overwrites the product list, the product makefile, the device templates, the brand assets, the record, the updater or first-run sources"; spec/os/image/product.md, "The boot animation is the stock one, or exactly the pinned archive of stored entries with a root desc.txt and a frame in every part"; spec/os/image/product.md, "A production composition has no unset or placeholder field, and a production Cuttlefish product pins its host packages and platform certificate"; spec/os/image/product.md, "The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once"; spec/os/image/product.md, "The composition record binds every staged artifact to the descriptor digest and claims staging only")`, effect () => {
+it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with first run, the system updater and a pinned boot animation, refuse every unreviewed variant, and never overwrite it${suffix} (spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "A product targets a pinned Pixel (10a, 10, or Tablet) or Cuttlefish (x86_64 or arm64) profile, from the source profile pinned for it and a source verdict that admitted it"; spec/os/image/product.md, "Composition never overwrites the product list, the product makefile, the device templates, the brand assets, the record, the updater or first-run sources"; spec/os/image/product.md, "The boot animation is the stock one, or exactly the pinned archive of stored entries with a root desc.txt and a frame in every part"; spec/os/image/product.md, "A production composition has no unset or placeholder field, and a production Cuttlefish product pins its host packages and platform certificate"; spec/os/image/product.md, "The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once"; spec/os/image/product.md, "The composition record binds every staged artifact to the descriptor digest and claims staging only")`, effect () => {
   provide NodeServices.layer {
     const staged = try stagedOverlay("image-product-pixel")
     if (staged === undefined) return
@@ -158,7 +180,11 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     const frames = path.join(staged.work, "frames")
     try writeTree(frames, FRAMES)
     const packed = try packBootAnimation(frames)
-    const pixel = { ...PIXEL, bootAnimation: { sha256: packed.sha256 } }
+    const animation = path.join(staged.work, "bootanimation.zip")
+    try files.writeFile(animation, packed.bytes)
+    assert.include(try listAndroidArtifactEntries(animation), "part0/trim.txt")
+    assert.include(try listAndroidArtifactEntries(animation), "part0/audio.wav")
+    const pixel = { ...PIXEL, productName: "acme_stallion_phone", bootAnimation: { sha256: packed.sha256 } }
     const base = { output: staged.output, source: staged.sources.pixel, purpose: "Production" as const, provisioning: PROVISIONING, bootAnimation: { kind: "frames" as const, directory: frames } }
     const at = (name: string, value: unknown) => writeJson(path.join(staged.work, `${name}.json`), value)
     const before = Object.keys(try readTree(staged.output)).sort()
@@ -166,6 +192,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("unset", { ...pixel, model: "UNSET" }) }), ["PlaceholderInProduction"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("brand", { ...pixel, brand: "Other" }) }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("target", { ...pixel, productName: "acme_cf_x86_64_phone" }) }), ["SourceNotAdmitted"])
+    assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("unknown-phone", { ...pixel, productName: "acme_stallion_phone_phone" }) }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("pixel", pixel), source: staged.sources.developmentPixel }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("pixel", pixel), source: staged.sources.cuttlefish }), ["SourceNotAdmitted"])
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: try at("pixel", pixel), source: staged.sources.virtualPixel }), ["SourceNotAdmitted"])
@@ -185,22 +212,52 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
 
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    Camera2 # DeskClock is added by composition\n" })
     const descriptorFile = try at("pixel", pixel)
-    const record = try composeProduct({ ...base, descriptor: descriptorFile })
+    const launcherBefore = try files.readFileString(path.join(staged.output, "product.mk"))
+    const payload = new Uint8Array([0, 255, 43, 0, 82])
+    const contribution = try prepareProductContribution((output) => effect {
+      try writeImageCapability(output, "com.acme.home")
+      try files.writeFile(path.join(output, "probe.bin"), payload, { flag: "wx" })
+    })
+    const withFeatures = { ...base, descriptor: descriptorFile, contribution }
+    assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: { kind: "PreparedProductContribution" } }), ["ProductInputUnreadable"])
+    const linked = prepareProductContribution((output) => files.symlink(descriptorFile, path.join(output, "linked.mk")))
+    assert.strictEqual((linked |> map(%, () => "accepted")) catch (error) => error._tag, "ProductInputUnreadable")
+    try writeTree(staged.output, { "brand/image-features/product.mk": "PRODUCT_PACKAGES += Unreviewed\n" })
+    assert.deepStrictEqual(try problemsOf(withFeatures), ["OutputExists"])
+    try files.remove(path.join(staged.output, "brand"), { recursive: true })
+    try files.writeFileString(path.join(staged.output, "product.mk"), "PRODUCT_PACKAGES += Unreviewed\n", { flag: "a" })
+    assert.deepStrictEqual(try problemsOf(withFeatures), ["ProductInputUnreadable"])
+    try files.writeFileString(path.join(staged.output, "product.mk"), launcherBefore)
+    const unusedClock = try prepareProductContribution((output) => writeTree(output, { "unused/optional.mk": "PRODUCT_PACKAGES += DeskClock\n" }))
+    assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: unusedClock }), ["ProductInputUnreadable"])
+    const unsafe = try prepareProductContribution((output) => writeTree(output, { "product.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock DeskClock\n" }))
+    assert.deepStrictEqual([...(try problemsOf({ ...withFeatures, contribution: unsafe }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
+    const attempts = [Effect.result(composeProduct(withFeatures)), Effect.result(composeProduct(withFeatures))]
+    const published = try all(attempts, { concurrency: 2 })
+    const successful = published.flatMap((attempt) => attempt._tag === "Success" ? [attempt.success] : [])
+    assert.deepStrictEqual(published.flatMap((attempt) => attempt._tag === "Failure" && attempt.failure._tag === "ProductRefused" ? [attempt.failure.problems] : []), [["OutputExists"]])
+    const record = successful[0]
+    if (record === undefined) assert.fail("Neither product composition was published")
     const descriptorSha256 = sha256(new Uint8Array(try files.readFile(descriptorFile)))
     const tree = try readTree(staged.output)
-    assert.strictEqual(record.lunch, "acme_stallion-bp4a-user")
-    assert.deepStrictEqual(record.lunchChoices, ["acme_stallion-bp4a-userdebug", "acme_stallion-bp4a-user"])
+    assert.strictEqual(record.lunch, "acme_stallion_phone-bp4a-user")
+    assert.deepStrictEqual(record.lunchChoices, ["acme_stallion_phone-bp4a-userdebug", "acme_stallion_phone-bp4a-user"])
     assert.strictEqual(record.device, "stallion")
     assert.deepStrictEqual(record.claims, ["ProductStaged"])
     assert.deepStrictEqual(record.firstRun, { roles: ["home=com.acme.home", "assistant=com.acme.home"] })
     assert.deepStrictEqual(record.bootAnimation, { sha256: packed.sha256, parts: ["part0", "part1"] })
     assert.isTrue(record.artifacts.length > 0 && record.artifacts.every((artifact) => artifact.descriptorSha256 === descriptorSha256))
-    assert.deepStrictEqual(record.artifacts.filter((artifact) => !artifact.path.endsWith(".zip")).filter((artifact) => artifact.sha256 !== sha256(tree[artifact.path] ?? "")), [])
+    for (const artifact of record.artifacts) assert.strictEqual(artifact.sha256, sha256(try files.readFile(path.join(staged.output, artifact.path))))
+    assert.strictEqual(try files.readFileString(path.join(staged.output, "product.mk")), launcherBefore)
+    assert.deepStrictEqual(new Uint8Array(try files.readFile(path.join(staged.output, "brand", "image-features", "probe.bin"))), payload)
+    assert.include(tree["brand/image-features/product.mk"] ?? "", "PRODUCT_COPY_FILES += $(image_capability_dir)/com.acme.home.aosp_image.xml")
+    assert.isDefined(tree["brand/image-features/image-capability/com.acme.home.aosp_image.xml"])
     assert.deepStrictEqual(parsed(tree["physical-product.json"] ?? ""), parsed(JSON.stringify(record)))
-    assert.strictEqual(tree["AndroidProducts.mk"], "PRODUCT_MAKEFILES := $(LOCAL_DIR)/acme_stallion.mk\nCOMMON_LUNCH_CHOICES := \\\n    acme_stallion-bp4a-userdebug \\\n    acme_stallion-bp4a-user\n")
-    const makefile = tree["acme_stallion.mk"] ?? ""
+    assert.strictEqual(tree["AndroidProducts.mk"], "PRODUCT_MAKEFILES := $(LOCAL_DIR)/acme_stallion_phone.mk\nCOMMON_LUNCH_CHOICES := \\\n    acme_stallion_phone-bp4a-userdebug \\\n    acme_stallion_phone-bp4a-user\n")
+    const makefile = tree["acme_stallion_phone.mk"] ?? ""
+    assert.strictEqual(makefile.split("$(call inherit-product, vendor/acme/brand/image-features/product.mk)").length, 2)
     assert.include(makefile, "USE_STOCK_KERNEL := true\n$(call inherit-product, vendor/google_devices/stallion/stallion.mk)\n$(call inherit-product, vendor/acme/product.mk)\n")
-    assert.include(makefile, "PRODUCT_NAME := acme_stallion\nPRODUCT_DEVICE := stallion\nPRODUCT_MODEL := Acme Phone\nPRODUCT_BRAND := Acme\nPRODUCT_MANUFACTURER := Acme\n")
+    assert.include(makefile, "PRODUCT_NAME := acme_stallion_phone\nPRODUCT_DEVICE := stallion\nPRODUCT_MODEL := Acme Phone\nPRODUCT_BRAND := Acme\nPRODUCT_MANUFACTURER := Acme\n")
     assert.include(makefile, "PRODUCT_COPY_FILES += vendor/acme/brand/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip\n")
     assert.include(makefile, "PRODUCT_PACKAGES += DeskClock\n")
     assert.include(makefile, "$(call inherit-product, vendor/acme/system-updater/product.mk)\n")
@@ -213,47 +270,101 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.strictEqual(sha256(new Uint8Array(try files.readFile(path.join(staged.output, "brand", "bootanimation.zip")))), packed.sha256)
     assert.include(tree["system-updater/res/values/config.xml"] ?? "", `<bool name="os_update_enabled">false</bool>`)
     const roles = tree["first-run/overlay/vendor/acme/first-run/res/values/config.xml"] ?? ""
+    // spec/os/image/firstRun.md, "First run is done only when every required role reads back as the product's, and otherwise tries again at the next boot"
+    assert.strictEqual(try Effect.try(firstRunSettlement), "UNSAVED ASSIGNING DONE FINISHED 1")
     assert.include(roles, `<bool name="first_run_enabled">true</bool>`)
     assert.include(roles, "<item>home=com.acme.home</item>\n        <item>assistant=com.acme.home</item>")
 
     assert.deepStrictEqual(try problemsOf({ ...base, descriptor: descriptorFile }), ["OutputExists"])
-    assert.strictEqual(try files.readFileString(path.join(staged.output, "acme_stallion.mk")), makefile)
+    assert.strictEqual(try files.readFileString(path.join(staged.output, "acme_stallion_phone.mk")), makefile)
   }
 }, 240_000)
+
+it.effect(`Pack a frames boot animation with its part trim and sound (spec/os/image/product.md, "The boot animation is the stock one, or exactly the pinned archive of stored entries with a root desc.txt and a frame in every part")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const work = try scratch("image-product-boot-animation-extras")
+    const frames = path.join(work, "frames")
+    try writeTree(frames, { "desc.txt": "1080 2400 30\np 1 0 part0\n", "part0/00000.png": "frame-a", "part0/trim.txt": "0 0 1080 2400\n", "part0/audio.wav": "audio" })
+    const packed = try packBootAnimation(frames)
+    const animation = path.join(work, "bootanimation.zip")
+    try files.writeFile(animation, packed.bytes)
+    assert.deepStrictEqual([...(try listAndroidArtifactEntries(animation))].sort(), ["desc.txt", "part0/00000.png", "part0/audio.wav", "part0/trim.txt"])
+  }
+})
 
 it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on the stock device tree, refuse a production one without pinned host packages, and refuse a Pixel launcher on the system partition${suffix} (spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "The lunch choices are the product with its release configuration as userdebug and user, and production builds user"; spec/os/image/product.md, "The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once"; spec/os/image/product.md, "The product's launcher is the staged launcher, and on a Pixel it stays off the system partition and apart from the hardware config identity")`, effect () => {
   provide NodeServices.layer {
     const staged = try stagedOverlay("image-product-cuttlefish")
     if (staged === undefined) return
-    const files = try FileSystem.FileSystem
     const path = try Path.Path
     const at = (name: string, value: unknown) => writeJson(path.join(staged.work, `${name}.json`), value)
     const base = { output: staged.output, source: staged.sources.cuttlefish, provisioning: PROVISIONING }
     assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Production", descriptor: try at("unpinned", CUTTLEFISH) }), ["CuttlefishHostUnpinned"])
     const pinned = { ...CUTTLEFISH, hostPackages: [{ name: "cuttlefish-base", version: "1.0", sha256: sha256("base") }], platformCertificateSha256: "UNSET" }
     assert.deepStrictEqual([...(try problemsOf({ ...base, purpose: "Production", descriptor: try at("certificate", pinned) }))].sort(), ["CuttlefishHostUnpinned", "PlaceholderInProduction"])
-    try writeTree(staged.output, { "permissive.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock\nPRODUCT_PACKAGES += DeskClock\n" })
-    assert.deepStrictEqual([...(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
-    try files.remove(path.join(staged.output, "permissive.mk"))
+    const development: ComposeRequest = { ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }
+    const fromClock = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "include vendor/acme/brand/image-features/extra.inc\n",
+      "extra.inc": "$(call inherit-product, \\\n    vendor/acme/clock.mk)\n",
+    }))
+    const fromRelativeClock = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "include $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/../../clock.mk\n",
+    }))
+    const optionalClock = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "-include clock.mk\n",
+    }))
+    const conditionalClock = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "ifeq (1,0)\ninclude vendor/acme/clock.mk\nendif\n",
+    }))
+    try writeTree(staged.output, { "clock.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock\nPRODUCT_PACKAGES += DeskClock\n" })
+    assert.deepStrictEqual([...(try problemsOf({ ...development, contribution: fromClock }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += DeskClock Camera2\nPRODUCT_PACKAGES += DeskClock\n" })
-    assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }), ["ClockNamedTwice"])
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromRelativeClock }), ["ClockNamedTwice"])
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2\nPRODUCT_PACKAGES += DeskClock\n" })
-    assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }), ["ClockNamedTwice"])
-    try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 # DeskClock is already listed above\n" })
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ClockNamedTwice"])
+    try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += DeskClock:64\n" })
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
+    try writeTree(staged.output, { "clock.mk": "flavor := sample\nvendor_$(flavor)_label := Demo\n" })
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: fromClock }), ["ProductInputUnreadable"])
+    const clockInFragment = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "include vendor/acme/brand/image-features/clock.inc\n",
+      "clock.inc": "PRODUCT_PACKAGES += DeskClock\n",
+    }))
+    assert.deepStrictEqual(try problemsOf({ ...development, contribution: clockInFragment }), ["ProductInputUnreadable"])
+    const qualifiedPackages = ["libbinder:32", "libbase:64", "android.hardware.graphics.allocator@4.0-service"]
+    try writeTree(staged.output, { "clock.mk": `PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 ${qualifiedPackages.join(" ")} # DeskClock is already listed above\n` })
 
-    const record = try composeProduct({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) })
+    assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("foreign-phone", { ...CUTTLEFISH, productName: "acme_stallion_phone" }) }), ["SourceNotAdmitted"])
+    const stock = { "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk": "" }
+    try writeTree(staged.checkout, stock)
+    const record = try composeProduct({ ...development, contribution: optionalClock })
     const tree = try readTree(staged.output)
     assert.strictEqual(record.lunch, "acme_cf_x86_64_phone-bp4a-userdebug")
     assert.strictEqual(record.device, "vsoc_x86_64_only")
     assert.strictEqual(record.systemUpdater, null)
     assert.strictEqual(record.firstRun, null)
     assert.strictEqual(record.bootAnimation, null)
-    assert.isUndefined(Object.keys(tree).find((name) => name.startsWith("stallion/") || name.startsWith("brand/") || name.startsWith("system-updater/") || name.startsWith("first-run/")))
+    assert.isUndefined(Object.keys(tree).find((name) => name.startsWith("stallion/") || name.startsWith("system-updater/") || name.startsWith("first-run/")))
     const makefile = tree["acme_cf_x86_64_phone.mk"] ?? ""
     assert.include(makefile, "$(call inherit-product, device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk)\n$(call inherit-product, vendor/acme/product.mk)\n")
     assert.include(makefile, "PRODUCT_DEVICE := vsoc_x86_64_only\n")
     assert.include(makefile, "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n")
-    assert.notInclude(makefile, "DeskClock")
+    assert.deepStrictEqual(try Effect.try(() => effectiveProductPackages(staged.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock"])
+
+    const inherited = try stagedOverlay("image-product-cuttlefish-clock")
+    if (inherited === undefined) return
+    try writeTree(inherited.checkout, stock)
+    try writeTree(inherited.output, { "clock.mk": tree["clock.mk"] ?? "" })
+    const inheritedRequest = { ...development, output: inherited.output, source: inherited.sources.cuttlefish }
+    const aliasedClock = try prepareProductContribution((output) => writeTree(output, {
+      "product.mk": "$(call inherit-product, vendor/acme/clock.mk)\n$(call inherit-product, ./vendor/acme/clock.mk)\n",
+    }))
+    assert.deepStrictEqual(try problemsOf({ ...inheritedRequest, contribution: aliasedClock }), ["ClockNamedTwice"])
+    assert.deepStrictEqual(try problemsOf({ ...inheritedRequest, contribution: conditionalClock }), ["ProductInputUnreadable"])
+    try composeProduct({ ...inheritedRequest, contribution: fromClock })
+    assert.deepStrictEqual(try Effect.try(() => effectiveProductPackages(inherited.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock", "Camera2", ...qualifiedPackages])
 
     const system = try stagedOverlay("image-product-system", "system")
     if (system === undefined) return
@@ -269,7 +380,16 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
     const files = try FileSystem.FileSystem
     const path = try Path.Path
     const descriptor = try writeJson(path.join(staged.work, "pixel.json"), PIXEL)
-    try composeProduct({ output: staged.output, source: staged.sources.pixel, purpose: "Production", provisioning: PROVISIONING, descriptor })
+    const composition: ComposeRequest = { output: staged.output, source: staged.sources.pixel, purpose: "Production", provisioning: PROVISIONING, descriptor }
+    const aosp = path.join(staged.work, "aosp")
+    try files.copy(try path.fromFileUrl(new URL("../aosp", import.meta.url)), aosp)
+    const source = path.join(aosp, "system-updater", "product.mk")
+    const reviewed = try files.readFileString(source)
+    try files.writeFileString(source, `${reviewed}\n`)
+    assert.deepStrictEqual(try problemsOf({ ...composition, aosp }), ["UpdaterNotReviewed"])
+    assert.isFalse(try files.exists(path.join(staged.output, "system-updater")))
+    try files.writeFileString(source, reviewed)
+    try composeProduct({ ...composition, aosp })
     const certificate = try path.fromFileUrl(new URL("./fixtures/product/releasekey.x509.pem", import.meta.url))
     const other = try path.fromFileUrl(new URL("./fixtures/product/otherkey.x509.pem", import.meta.url))
     const otaCertificateSha256 = fingerprint(new Uint8Array(try files.readFile(certificate)))
@@ -282,6 +402,11 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
 
     assert.deepStrictEqual(try enrollmentOf(request), ["EnrollmentPlanned"])
     assert.isFalse(try files.exists(enrollment))
+    const composed = try files.readFileString(makefile)
+    const commented = composed.replace("$(call inherit-product, vendor/acme/system-updater/product.mk)", "# $(call inherit-product, vendor/acme/system-updater/product.mk)")
+    try files.writeFileString(makefile, commented)
+    assert.deepStrictEqual(try enrollmentOf({ ...request, productMakefileSha256: sha256(commented) }), ["EnrollmentRefused"])
+    try files.writeFileString(makefile, composed)
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, manifestUrl: "http://updates.acme.test/m.json" } }), ["EnrollmentRefused", "ManifestNotHttps"])
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, hosts: ["cdn.acme.test"] } }), ["EnrollmentRefused", "ManifestHostNotListed"])
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, device: "vsoc_x86_64_only" } }), ["EnrollmentRefused", "DeviceDiffers"])

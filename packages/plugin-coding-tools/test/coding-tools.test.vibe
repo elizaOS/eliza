@@ -1,6 +1,7 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { assert, it } from "@effect/vitest"
-import { actionToTool, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID } from "@elizaos/core"
+import { offeredActions } from "@elizaos/agent-host"
+import { actionToTool, AgentRuntime, Service, type Content, type IAgentRuntime, type Memory, processEnv, type State, type UUID, validateToolArgs } from "@elizaos/core"
 import {
   BACKGROUND_SHELL_SERVICE,
   BackgroundShellService,
@@ -26,33 +27,46 @@ import {
   createCodingAgentContext,
   createWebFetchAction,
   createWebFetchEdgeAction,
+  deleteShellOutputArtifact,
   detectSecrets,
   detectTerminalSupported,
   editAction,
   extractCompactFailureDiagnostics,
   fileAction,
   htmlToReadableText,
+  isBlockedPseudoPath,
   isCodingWebSearchEnabled,
   isForbiddenCommand,
   parseKeylessSearchResponse,
   readAction,
+  redactShellText,
   shellAction,
   shellHistoryProvider,
   shellVerificationReceipt,
   splitShellArgs,
   truncateHead,
   truncateTail,
+  type CommandHistoryEntry,
   webFetchAction,
   webSearchAction,
   worktreeAction,
   writeAction,
 } from "../src/index.vibe"
+import { createWebSearchAction } from "../src/actions/web-ops.vibe"
+import { fallbackGrepWalkNode } from "../src/services/services.vibe"
 
 module node {
   import { execFileSync, spawnSync } from "node:child_process"
   import * as fs from "node:fs/promises"
   import { tmpdir } from "node:os"
   import * as path from "node:path"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    const character = { name: "CodingToolsTest", bio: [] as string[] }
+    return new CoreAgentRuntime({ character, logLevel: "fatal" })
+  }
 
   export async function makeTempWorkspace(prefix: string): Promise<string> {
     const dir = await fs.mkdtemp(path.join(tmpdir(), prefix))
@@ -68,8 +82,23 @@ module node {
     await fs.writeFile(filePath, content, "utf8")
   }
 
+  export async function writeEmptyFiles(directory: string, count: number): Promise<void> {
+    await fs.mkdir(directory, { recursive: true })
+    for (let start = 0; start < count; start += 128) {
+      await Promise.all(Array.from({ length: Math.min(128, count - start) }, (_, i) => fs.writeFile(path.join(directory, `m-${start + i}.txt`), "")))
+    }
+  }
+
   export async function readDiskFile(filePath: string): Promise<string> {
     return fs.readFile(filePath, "utf8")
+  }
+
+  export async function rewritePreservingTimes(filePath: string, content: string): Promise<void> {
+    const timesPath = `${filePath}.times`
+    execFileSync("cp", ["-p", filePath, timesPath])
+    await fs.writeFile(filePath, content, "utf8")
+    execFileSync("touch", ["-r", timesPath, filePath])
+    await fs.rm(timesPath, { force: true })
   }
 
   export async function createSymlink(target: string, linkPath: string): Promise<void> {
@@ -118,9 +147,54 @@ module node {
   }
 }
 
-import { createSymlink, fileMode, initGitRepoSync, joinFs, makeTempWorkspace, pathExists, readDiskFile, removeDir, ripgrepIsMissing, setFileMode, waitBriefly, writeDiskFile } from node
+import { createSymlink, fileMode, initGitRepoSync, joinFs, makeBaseRuntime, makeTempWorkspace, pathExists, readDiskFile, removeDir, rewritePreservingTimes, ripgrepIsMissing, setFileMode, waitBriefly, writeDiskFile, writeEmptyFiles } from node
 
 const check = (fn: () => void) => Effect.try(fn)
+
+class MockDeviceFilesystemService extends Service {
+  static override serviceType = "device_filesystem"
+  override capabilityDescription = "In-memory device filesystem bridge for tests."
+  private readonly files: Map<string, string>
+  private readonly shouldFail: () => boolean
+
+  constructor(runtime: IAgentRuntime, files: Map<string, string>, shouldFail: () => boolean) {
+    super(runtime)
+    this.files = files
+    this.shouldFail = shouldFail
+  }
+
+  override async stop(): Promise<void> {}
+
+  async read(filePath: string, encoding?: "utf8" | "base64"): Promise<string> {
+    const found = this.files.get(filePath)
+    if (this.shouldFail() || found === undefined) throw new Error(`ENOENT: ${filePath}`)
+    if (encoding !== "base64") return found
+    const bytes = new TextEncoder().encode(found)
+    let binary = ""
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    }
+    return btoa(binary)
+  }
+
+  async write(filePath: string, content: string): Promise<void> {
+    this.files.set(filePath, content)
+  }
+
+  async list(dir: string): Promise<readonly { readonly name: string; readonly type: "file" | "directory" }[]> {
+    const prefix = dir === "." || dir === "" || dir === "/" ? "" : `${dir.replace(/\/+$/u, "")}/`
+    const entries: { readonly name: string; readonly type: "file" | "directory" }[] = []
+    for (const key of this.files.keys()) {
+      if (prefix === "") {
+        if (!key.includes("/")) entries.push({ name: key, type: "file" })
+      } else if (key.startsWith(prefix)) {
+        const rest = key.slice(prefix.length)
+        if (!rest.includes("/")) entries.push({ name: rest, type: "file" })
+      }
+    }
+    return entries
+  }
+}
 
 async function createTestRuntime(settings: Record<string, string>): Promise<{
   readonly runtime: IAgentRuntime
@@ -128,13 +202,12 @@ async function createTestRuntime(settings: Record<string, string>): Promise<{
   readonly stopAll: () => Promise<void>
 }> {
   const services = new Map<string, Service>()
-  const runtime = {
-    agentId: "00000000-0000-0000-0000-000000000001" as UUID,
-    getSetting: (key: string) => settings[key],
-    getService: (type: string) => services.get(type) ?? null,
-    getRoom: async () => null,
-    reportError: () => undefined,
-  } as unknown as IAgentRuntime
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  runtime.redactSecrets = (text: string) => text
+  runtime.getService = <T extends Service = Service>(type: string): T | null => (services.get(type) as T | undefined) ?? null
+  runtime.getRoom = async () => null
+  runtime.reportError = () => undefined
 
   services.set(SANDBOX_SERVICE, await SandboxService.start(runtime))
   services.set(FILE_STATE_SERVICE, await FileStateService.start(runtime))
@@ -199,6 +272,10 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
       const modeAfterEdit = try tryPromise(() => fileMode(app))
       try tryPromise(() => writeDiskFile(app, "#!/bin/sh\necho three\n"))
       const stale = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: app, old_string: "echo three", new_string: "echo four" }))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: app }))
+      try tryPromise(() => rewritePreservingTimes(app, "#!/bin/sh\necho THREE\n"))
+      const preservedStale = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: app, old_string: "echo three", new_string: "echo four" }))
+      const appDisk = try tryPromise(() => readDiskFile(app))
       const envRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: joinFs(root, ".env") }))
       const envWrite = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: joinFs(root, ".env.local"), content: "X=1\n" }))
       const gitGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { action: "grep", pattern: "core", path: joinFs(root, ".git") }))
@@ -212,6 +289,9 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
         assert.equal(modeAfterEdit, 0o755)
         assert.equal(stale.success, false)
         assert.match(stale.text ?? "", /stale_read/)
+        assert.equal(preservedStale.success, false)
+        assert.match(preservedStale.text ?? "", /stale_read/)
+        assert.equal(appDisk, "#!/bin/sh\necho THREE\n")
         assert.equal(envRead.success, false)
         assert.match(envRead.text ?? "", /protected/)
         assert.equal(envWrite.success, false)
@@ -233,6 +313,7 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
   const outside = try tryPromise(() => makeTempWorkspace("ct-outside-"))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
   const msg = makeMessage("room-file-journey")
+  const artifacts: string[] = []
   try Effect.ensuring(
     effect {
       const aPath = joinFs(root, "src", "alpha.ts")
@@ -255,6 +336,25 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         expectedRevision: String(firstData.revision),
         offset: 1,
         limit: 1,
+      }))
+      const tailRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, {
+        reference: String(firstData.reference),
+        expectedRevision: String(firstData.revision),
+        offset: 2,
+        limit: 1,
+      }))
+      const lastLineRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, {
+        reference: String(firstData.reference),
+        expectedRevision: String(firstData.revision),
+        offset: 3,
+        limit: 1,
+      }))
+      const lastLineNumbered = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, {
+        reference: String(firstData.reference),
+        expectedRevision: String(firstData.revision),
+        offset: 3,
+        limit: 1,
+        line_numbers: true,
       }))
 
       const batchRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [aPath, bPath], line_numbers: true }))
@@ -316,12 +416,48 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         action: "ls",
         path: joinFs(root, "src"),
       }))
-      try tryPromise(() => Promise.all(Array.from({ length: 5001 }, (_, i) => writeDiskFile(joinFs(root, "many", `m-${i}.txt`), ""))))
-      const cappedGlob = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
-        action: "glob",
-        pattern: "many/*.txt",
-        path: root,
+      const manyMatches = joinFs(root, "many-matches.txt")
+      try tryPromise(() => writeDiskFile(manyMatches, Array.from({ length: 400 }, (_, i) => `needle line ${i} ${"ü".repeat(80)}`).join("\n")))
+      const truncatedGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "needle",
+        path: manyMatches,
+        output_mode: "content",
       }))
+      const oneMatchGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "needle",
+        path: manyMatches,
+        output_mode: "content",
+        head_limit: 1,
+      }))
+      const twoMatchGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "needle",
+        path: manyMatches,
+        output_mode: "content",
+        head_limit: 2,
+      }))
+      const hardCapMatches = joinFs(root, "a")
+      try tryPromise(() => writeDiskFile(hardCapMatches, Array.from({ length: 2001 }, () => "x").join("\n")))
+      const defaultCapGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "x",
+        path: hardCapMatches,
+        output_mode: "content",
+        show_line_numbers: false,
+      }))
+      const hardCapGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "x",
+        path: hardCapMatches,
+        output_mode: "content",
+        head_limit: 5000,
+      }))
+      for (const result of [truncatedGrep, oneMatchGrep, twoMatchGrep, defaultCapGrep, hardCapGrep]) {
+        const handle = (result.data as Record<string, unknown> | undefined)?.output_artifact_handle
+        if (typeof handle === "string") artifacts.push(handle)
+      }
       const longA = joinFs(root, "long", "a.txt")
       const longB = joinFs(root, "long", "b.txt")
       const longText = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n")
@@ -343,6 +479,18 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
       }))
       const clobber = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: deltaPath, content: "x\n", overwrite: true }))
       const deltaDisk = try tryPromise(() => readDiskFile(deltaPath))
+
+      const epsilonPath = joinFs(root, "src", "epsilon.ts")
+      try tryPromise(() => writeDiskFile(epsilonPath, "one\ntwo\n"))
+      const pastEndRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: epsilonPath, offset: 999 }))
+      const blindOverwrite = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: epsilonPath, content: "clobbered\n", overwrite: true }))
+      const epsilonDisk = try tryPromise(() => readDiskFile(epsilonPath))
+      const pastEndBatch = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [epsilonPath], offset: 999 }))
+      const batchBlindOverwrite = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: epsilonPath, content: "clobbered\n", overwrite: true }))
+      const zetaPath = joinFs(root, "src", "zeta.ts")
+      try tryPromise(() => writeDiskFile(zetaPath, ""))
+      const emptyRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: zetaPath }))
+      const emptyOverwrite = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: zetaPath, content: "filled\n", overwrite: true }))
       try check(() => {
         assert.equal(blockedOutside.success, false)
         assert.equal(blockedSymlink.success, false)
@@ -351,6 +499,14 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         assert.match(firstRead.text ?? "", /1\|const a = 1/)
         assert.equal(refContinue.success, true)
         assert.match(refContinue.text ?? "", /^const b = 2\n\[Showing lines 2-2 of 4\./)
+        assert.equal(tailRead.success, true)
+        assert.match(tailRead.text ?? "", /^const c = 3\n\[Showing lines 3-3 of 4\./)
+        assert.equal(lastLineRead.success, true)
+        assert.equal((lastLineRead.data as Record<string, unknown>).end, 4)
+        assert.equal((lastLineRead.data as Record<string, unknown>).hasMore, false)
+        assert.equal((lastLineRead.text ?? "").includes("Showing lines"), false)
+        assert.equal(lastLineNumbered.success, true)
+        assert.equal(lastLineNumbered.text ?? "", "4|")
         assert.equal(batchRead.success, true)
         assert.match(batchRead.text ?? "", /alpha\.ts/)
         assert.match(batchRead.text ?? "", /beta\.ts/)
@@ -368,30 +524,148 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         assert.match(staleContinue.text ?? "", /stale_read/)
         assert.equal(clobber.success, false)
         assert.equal(deltaDisk, "one\ntwo-external\n")
+        assert.equal(pastEndRead.success, true)
+        assert.equal(pastEndRead.text ?? "", "")
+        assert.equal(blindOverwrite.success, false)
+        assert.match(blindOverwrite.text ?? "", /must be read in this conversation/)
+        assert.equal(epsilonDisk, "one\ntwo\n")
+        assert.match(pastEndBatch.text ?? "", /Not shown, and not recorded as read/)
+        assert.equal(batchBlindOverwrite.success, false)
+        assert.equal(emptyRead.success, true)
+        assert.equal(emptyOverwrite.success, true)
         const fallback = ripgrepIsMissing(joinFs(root, ".."))
         assert.equal(lookaround.success, fallback)
         assert.match(lookaround.text ?? "", fallback ? /gamma\.ts:1:export const gamma = 43/ : /invalid_param: ripgrep failed/)
         assert.equal(grepRes.success, true)
         assert.match(grepRes.text ?? "", /gamma/)
         assert.match(grepRes.text ?? "", /beta/)
+        assert.notMatch(grepRes.text ?? "", /\[Truncated:/)
+        assert.isUndefined((grepRes.data as Record<string, unknown>).output_artifact_handle)
+        assert.equal(truncatedGrep.success, true)
+        const truncatedLines = (truncatedGrep.text ?? "").split("\n")
+        assert.ok(truncatedLines.length <= 300, `returned ${truncatedLines.length} lines`)
+        assert.ok(new TextEncoder().encode(truncatedGrep.text ?? "").length <= 16384, `returned ${new TextEncoder().encode(truncatedGrep.text ?? "").length} bytes`)
+        const truncationNotice = /\[Truncated: (\d+)\/400 lines shown/.exec(truncatedGrep.text ?? "")
+        assert.ok(truncationNotice, (truncatedGrep.text ?? "").slice(-200))
+        assert.equal(truncatedLines.length, Number(truncationNotice[1]) + 1)
+        assert.equal(oneMatchGrep.success, true)
+        assert.match(oneMatchGrep.text ?? "", /^\[Truncated: 0\/400 lines shown[^\n]+\]$/)
+        assert.equal(twoMatchGrep.success, true)
+        assert.match(twoMatchGrep.text ?? "", /needle line 0/)
+        assert.notMatch(twoMatchGrep.text ?? "", /needle line 1/)
+        assert.match(twoMatchGrep.text ?? "", /\[Truncated: 1\/400 lines shown/)
+        assert.equal((twoMatchGrep.text ?? "").split("\n").length, 2)
+        assert.equal(defaultCapGrep.success, true)
+        const defaultCapLines = (defaultCapGrep.text ?? "").split("\n")
+        const defaultCapNotice = /\[Truncated: (\d+)\/2001 lines shown/.exec(defaultCapLines.at(-1) ?? "")
+        assert.ok(defaultCapNotice)
+        assert.equal(defaultCapLines.length, Number(defaultCapNotice[1]) + 1)
+        assert.ok(defaultCapLines.length <= 300, `returned ${defaultCapLines.length} lines`)
+        assert.equal(hardCapGrep.success, true)
+        const hardCapLines = (hardCapGrep.text ?? "").split("\n")
+        assert.ok(hardCapLines.length <= 2000, `returned ${hardCapLines.length} lines`)
+        assert.ok(new TextEncoder().encode(hardCapGrep.text ?? "").length <= 16384, `returned ${new TextEncoder().encode(hardCapGrep.text ?? "").length} bytes`)
+        const hardCapNotice = /\[Truncated: (\d+)\/2001 lines shown/.exec(hardCapGrep.text ?? "")
+        assert.ok(hardCapNotice, (hardCapGrep.text ?? "").slice(-200))
+        assert.equal(hardCapLines.length, Number(hardCapNotice[1]) + 1)
         assert.equal(globRes.success, true)
         assert.match(globRes.text ?? "", /gamma\.ts/)
         assert.equal(lsRes.success, true)
         assert.match(lsRes.text ?? "", /alpha\.ts/)
-        const cappedData = cappedGlob.data as Record<string, unknown>
-        assert.equal(cappedData.walkCapped, true)
-        assert.equal(cappedData.complete, false)
-        assert.match(cappedGlob.text ?? "", /Walk stopped after 5000 files/)
         assert.equal((longBatch.data as Record<string, unknown>).truncated, true)
         assert.match(longBatch.text ?? "", /Stopped at line \d+ of 300 because the batch output limit was reached/)
       })
     },
     Effect.ignore(effect {
+      try tryPromise(() => Promise.all(artifacts.map((handle) => deleteShellOutputArtifact({ conversationId: String(msg.roomId), handle }))))
       try tryPromise(() => env.stopAll())
       try tryPromise(() => removeDir(root))
       try tryPromise(() => removeDir(outside))
     }),
   )
+})
+
+it.effect('Report an incomplete glob when its workspace scan reaches the file limit (spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("ct-glob-cap-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  const msg = makeMessage("room-file-glob-cap")
+  try Effect.ensuring(effect {
+    try tryPromise(() => writeEmptyFiles(joinFs(root, "many"), 5001))
+    const result = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+      action: "glob",
+      pattern: "many/*.csv",
+      path: root,
+    }))
+    try check(() => {
+      const data = result.data as Record<string, unknown>
+      assert.equal(result.success, true)
+      assert.equal(data.walkCapped, true)
+      assert.equal(data.complete, false)
+      assert.deepEqual(data.files, [])
+      assert.match(result.text ?? "", /Walk stopped after 5000 files/)
+    })
+  }, Effect.ignore(effect {
+    try tryPromise(() => env.stopAll())
+    try tryPromise(() => removeDir(root))
+  }))
+})
+
+it.effect('Page a redacted grep snapshot in the conversation that searched (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin"; spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("ct-search-page-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  const msg = makeMessage("room-file-search-output")
+  let artifactHandle = ""
+  try Effect.ensuring(effect {
+    const matchFile = joinFs(root, "matches.txt")
+    const seed = "AKIA1234567890ABCDEF"
+    const matchText = `needle ${seed} ${"🪴".repeat(97)}`
+    const matchLines = Array.from({ length: 150 }, (_, i) => `${matchText} line ${i}`)
+    try tryPromise(() => writeDiskFile(matchFile, matchLines.join("\n")))
+    const searched = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { action: "grep", pattern: "needle", path: matchFile, output_mode: "content" }))
+    const raw = searched.data as Record<string, unknown> | undefined
+    artifactHandle = typeof raw?.output_artifact_handle === "string" ? raw.output_artifact_handle : ""
+    try check(() => {
+      assert.equal(searched.success, true)
+      assert.match(artifactHandle, /^grep_/)
+      assert.include(searched.text ?? "", `reference=${artifactHandle}`)
+      assert.notInclude(searched.text ?? "", seed)
+    })
+    const request = { action: "read_search_output", reference: artifactHandle }
+    const deniedPage = try tryPromise(() => fileAction.handler(env.runtime, makeMessage("other-grep-room"), emptyState, request))
+    const pastSearchOutput = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { ...request, offset: 1_000_000 }))
+    const wrongToolPage = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "read_output_artifact", handle: artifactHandle }))
+    try tryPromise(() => writeDiskFile(matchFile, "different contents after search"))
+    const pages: string[] = []
+    let offset = 0
+    let hasMore = true
+    for (let i = 0; i < 20 && hasMore; i += 1) {
+      const page = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { ...request, offset }))
+      const data = page.data as Record<string, unknown> | undefined
+      const next = data?.next_offset
+      const content = page.text ?? ""
+      try check(() => {
+        assert.equal(page.success, true)
+        assert.equal(data?.offset, offset)
+        assert.equal(data?.output_artifact_revision, raw?.output_artifact_revision)
+        assert.ok(typeof next === "number" && next > offset)
+        assert.ok(content.isWellFormed())
+        assert.ok(content.split("\n").length <= 300 && new TextEncoder().encode(content).length <= 16_384)
+      })
+      offset = typeof next === "number" ? next : offset
+      hasMore = data?.has_more === true
+      pages.push(content.replace(/\n\[More search output: offset=\d+\.\]$/, ""))
+    }
+    try check(() => {
+      const restored = pages.join("")
+      assert.deepEqual([deniedPage.success, pastSearchOutput.success, wrongToolPage.success, hasMore], [false, false, false, false])
+      assert.notInclude(restored, seed)
+      assert.deepEqual(restored.split("\n").map((line) => line.slice(line.indexOf("needle"))), matchLines.map((line) => line.replace(seed, "[REDACTED:aws_access_key]")))
+    })
+  }, Effect.ignore(effect {
+    if (artifactHandle.length > 0) try tryPromise(() => deleteShellOutputArtifact({ conversationId: String(msg.roomId), handle: artifactHandle }))
+    try tryPromise(() => env.stopAll())
+    try tryPromise(() => removeDir(root))
+  }))
 })
 
 it.effect('SHELL destructive confirmation challenge, redaction, artifact spill & paging, background jobs, history, and verification diagnostics (spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts")', effect () => {
@@ -419,22 +693,11 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }, owner.callback))
       const ownerReply = makeMessage("room-shell-journey", "owner-1", "msg-shell-2", `confirm ${challenge}`)
       const strangerReply = makeMessage("room-shell-journey", "stranger-1", "msg-shell-3", `confirm ${challenge}`)
-      const strangerConfirmed = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, {
-        command: `rm -rf "${targetDir}"`,
-        confirm: true,
-        confirmation_challenge: challenge,
-      }, owner.callback))
+      const confirmOpts = { command: `rm -rf "${targetDir}"`, confirm: true, confirmation_challenge: challenge }
+      const strangerConfirmed = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, confirmOpts, owner.callback))
       const survivedSelfConfirm = try tryPromise(() => pathExists(targetDir))
-      const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, {
-        command: `rm -rf "${targetDir}"`,
-        confirm: true,
-        confirmation_challenge: challenge,
-      }, owner.callback))
-      const replayBlocked = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, {
-        command: `rm -rf "${targetDir}"`,
-        confirm: true,
-        confirmation_challenge: challenge,
-      }, owner.callback))
+      const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, confirmOpts, owner.callback))
+      const replayBlocked = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, confirmOpts, owner.callback))
       const keptDir = joinFs(root, "kept")
       try tryPromise(() => writeDiskFile(joinFs(keptDir, "k.txt"), "keep"))
       const bypassAttempts = [
@@ -486,11 +749,23 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         handle: bgHandle,
         stdout_offset: 0,
       }))
+      let bgSettledData = bgPoll.data as Record<string, unknown>
+      for (let attempt = 0; attempt < 40 && bgSettledData.status === "running"; attempt++) {
+        try tryPromise(() => waitBriefly(150))
+        const bgSettled = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+          action: "poll_background",
+          handle: bgHandle,
+          stdout_offset: 0,
+        }))
+        bgSettledData = bgSettled.data as Record<string, unknown>
+      }
       const bgList = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "list_background" }))
       const bgKill = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "kill_background", handle: bgHandle }))
+      const floodPadding = 175
+      const floodCommand = `node -e "console.log('x'.repeat(${floodPadding}) + ' gh' + 'p_' + 'A'.repeat(36)); for (let i = 1; i <= 450; i++) console.log('bg-line-' + i)"`
       const bgFlood = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
-        command: "node -e \"for (let i = 1; i <= 450; i++) console.log('bg-line-' + i)\"",
+        command: floodCommand,
       }))
       const floodHandle = String((bgFlood.data as Record<string, unknown>).handle)
       let floodFirst = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: floodHandle, stdout_offset: 0 }))
@@ -507,8 +782,86 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }))
 
       const historyView = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "view_history" }))
+      const otherRoom = makeMessage("room-shell-elsewhere", "owner-1", "msg-shell-other")
+      const otherHistoryView = try tryPromise(() => shellAction.handler(env.runtime, otherRoom, emptyState, { action: "view_history" }))
       const historyProviderRes = try tryPromise(() => shellHistoryProvider.get(env.runtime, msg, emptyState))
       const historyClear = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "clear_history" }))
+
+      const exactLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"for (let i = 1; i <= 300; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
+      }))
+      const overLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"for (let i = 1; i <= 301; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
+      }))
+      const astral = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"process.stdout.write('123456789' + '\\u{1F600}' + 'x'.repeat(20000))\"",
+      }))
+      const astralHandle = String((astral.data as Record<string, unknown>).output_artifact_handle)
+      const astralPage1 = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact",
+        handle: astralHandle,
+        artifact_stream: "stdout",
+        artifact_offset: 0,
+        artifact_limit: 10,
+      }))
+      const astralPage2 = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact",
+        handle: astralHandle,
+        artifact_stream: "stdout",
+        artifact_offset: Number((astralPage1.data as Record<string, unknown>).next_offset),
+        artifact_limit: 10,
+      }))
+      const astralPage3 = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact",
+        handle: astralHandle,
+        artifact_stream: "stdout",
+        artifact_offset: 9,
+        artifact_limit: 1,
+      }))
+      const failed = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "printf 'fail-out\\n'; printf 'fail-err\\n' >&2; exit 3",
+      }))
+      const overflow = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "node -e \"for (let i = 1; i <= 200000; i++) console.log('overflow-line-' + i + '-' + 'x'.repeat(100))\"",
+      }))
+      const timedOut = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "printf 'partial-before-timeout\\n'; sleep 5",
+        timeout: 500,
+      }))
+      const bgSignal = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "start_background",
+        command: "kill -SEGV $$",
+      }))
+      const signalHandle = String((bgSignal.data as Record<string, unknown>).handle)
+      let signalPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: signalHandle, stdout_offset: 0 }))
+      let signalPollData = signalPoll.data as Record<string, unknown>
+      for (let attempt = 0; attempt < 40 && signalPollData.status === "running"; attempt++) {
+        try tryPromise(() => waitBriefly(150))
+        signalPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: signalHandle, stdout_offset: 0 }))
+        signalPollData = signalPoll.data as Record<string, unknown>
+      }
+      const subDir = joinFs(root, "sub")
+      try tryPromise(() => writeDiskFile(joinFs(subDir, "marker.txt"), "in-sub\n"))
+      const specifiedRelative = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "cat marker.txt",
+        cwd: "sub",
+      }))
+      const missingDir = joinFs(root, "missing-dir")
+      const specifiedMissing = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "pwd",
+        cwd: missingDir,
+      }))
+      const fileAsDir = joinFs(root, "afile.txt")
+      try tryPromise(() => writeDiskFile(fileAsDir, "not a dir\n"))
+      const specifiedFile = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        command: "pwd",
+        cwd: fileAsDir,
+      }))
+      const bgMissing = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "start_background",
+        command: "pwd",
+        cwd: missingDir,
+      }))
 
       const diag = extractCompactFailureDiagnostics("src/a.ts(4,1): error TS2322: Type 'string' is not assignable to type 'number'")
       const verif = shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "5 passed" })
@@ -533,6 +886,33 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.ok(artifactHandle.startsWith("shell_"))
         assert.equal(page1.success, true)
         assert.match(page1.text ?? "", /line-1-/)
+        assert.equal(exactLines.success, true)
+        assert.match(exactLines.text ?? "", /row-1\n/)
+        assert.match(exactLines.text ?? "", /row-300/)
+        assert.equal((exactLines.text ?? "").includes("Output spilled"), false)
+        assert.equal((exactLines.data as Record<string, unknown>).output_truncated, false)
+        assert.equal(overLines.success, true)
+        assert.equal((overLines.text ?? "").includes("row-1\n"), false)
+        assert.match(overLines.text ?? "", /row-2\n/)
+        assert.match(overLines.text ?? "", /row-301/)
+        assert.match(overLines.text ?? "", /stdout=301L\//)
+        assert.equal((overLines.data as Record<string, unknown>).output_truncated, true)
+        assert.equal(astral.success, true)
+        assert.equal(astralPage1.success, true)
+        assert.equal(astralPage1.text ?? "", (astralPage1.text ?? "").toWellFormed())
+        assert.equal(astralPage2.success, true)
+        assert.ok((astralPage2.text ?? "").startsWith("\u{1F600}"))
+        assert.equal(astralPage3.success, true)
+        assert.ok((astralPage3.text ?? "").startsWith("\u{1F600}"))
+        assert.equal(Number((astralPage3.data as Record<string, unknown>).next_offset), 11)
+        assert.equal(failed.success, false)
+        assert.match(failed.text ?? "", /exit 3/)
+        assert.match(failed.text ?? "", /fail-out/)
+        assert.match(failed.text ?? "", /fail-err/)
+        assert.equal(overflow.success, false)
+        assert.match(overflow.text ?? "", /output exceeded the 16 MiB capture buffer/)
+        assert.match(overflow.text ?? "", /overflow-line-\d+/)
+        assert.match(overflow.text ?? "", /Output spilled: handle=shell_/)
         assert.equal(bgStart.success, true)
         assert.equal(bgWrite.success, true)
         assert.equal(bgPoll.success, true)
@@ -542,12 +922,43 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.equal((floodFirst.text ?? "").includes("bg-line-450"), false)
         assert.match(floodNext.text ?? "", /bg-line-450/)
         assert.equal((floodNext.text ?? "").includes("bg-line-299\n"), false)
+        assert.equal(bgSettledData.status, "exited")
         assert.equal(bgList.success, true)
+        assert.match(bgList.text ?? "", /\[exited\]/)
         assert.equal(bgKill.success, true)
+        assert.equal((bgKill.data as Record<string, unknown>).status, "exited")
+        assert.match(bgKill.text ?? "", /already exited/)
+        assert.equal((bgKill.text ?? "").includes("Terminated"), false)
+        assert.equal(signalPollData.status, "exited")
+        assert.match(signalPoll.text ?? "", /signal=SIGSEGV/)
+        assert.equal((signalPoll.promptData as Record<string, unknown>).signal, "SIGSEGV")
+        assert.equal(specifiedRelative.success, true)
+        assert.match(specifiedRelative.text ?? "", /in-sub/)
+        assert.equal((specifiedRelative.data as Record<string, unknown>).cwd, subDir)
+        assert.equal(specifiedMissing.success, false)
+        assert.match(specifiedMissing.text ?? "", /working directory does not exist/)
+        assert.equal((specifiedMissing.text ?? "").includes(missingDir), true)
+        assert.equal(specifiedFile.success, false)
+        assert.match(specifiedFile.text ?? "", /working directory is not a directory/)
+        assert.equal((specifiedFile.text ?? "").includes(fileAsDir), true)
+        assert.equal(bgMissing.success, false)
+        assert.match(bgMissing.text ?? "", /working directory does not exist/)
         assert.equal(historyView.success, true)
+        assert.match(historyView.text ?? "", /head -n 1/)
+        const history = historyView.data as { readonly count: number; readonly entries: readonly CommandHistoryEntry[] }
+        assert.equal(history.count, 5)
+        assert.deepEqual(history.entries.filter((entry) => entry.command === floodCommand).map((entry) => entry.stdoutPreview), [
+          `${"x".repeat(floodPadding)} [REDACTED:github_token]\n`,
+        ])
+        assert.equal(otherHistoryView.success, true)
+        assert.equal((otherHistoryView.data as Record<string, unknown>).count, 0)
         assert.equal(historyProviderRes.referenceBodyDeferred, true)
         assert.match(historyProviderRes.discoveryText ?? "", /Shell history:/)
+        assert.match(historyProviderRes.text ?? "", /head -n 1/)
         assert.equal(historyClear.success, true)
+        assert.equal(timedOut.success, false)
+        assert.match(timedOut.text ?? "", /timed out/)
+        assert.match(timedOut.text ?? "", /partial-before-timeout/)
         assert.equal(diag.length, 1)
         assert.equal(verif?.status, "passed")
       })
@@ -607,7 +1018,7 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
-it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
   try Effect.ensuring(
@@ -626,8 +1037,39 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         { path: "/raw/comment-gt", html: "<!-- <title>Commented Title</title> if a > b --><head><title>Live Title</title></head><body><p>Visible content</p></body>", text: "Live Title\n\nVisible content" },
       ]
       const queryRequests: string[] = []
+      const longByteBody = "🪴".repeat(6000)
       const mockFetchAction = createWebFetchAction(async (url) => {
         if (new URL(url).pathname === "/api") queryRequests.push(url)
+        if (url.endsWith("/missing")) {
+          return {
+            ok: false,
+            status: 404,
+            url,
+            contentType: "text/html; charset=utf-8",
+            text: "<html><head><title>Not Found</title></head><body><h1>Not Found</h1><p>missing page body</p></body></html>",
+          }
+        }
+        if (url.endsWith("/plain-price")) {
+          return {
+            ok: true,
+            status: 200,
+            url,
+            contentType: "text/plain; charset=utf-8",
+            text: JSON.stringify({ market: { btc: { usd: 95000 } } }),
+          }
+        }
+        if (url.endsWith("/long")) {
+          return {
+            ok: true,
+            status: 200,
+            url,
+            contentType: "text/plain; charset=utf-8",
+            text: Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n"),
+          }
+        }
+        if (url.endsWith("/long-bytes")) {
+          return { ok: true, status: 200, url, contentType: "text/plain", text: longByteBody }
+        }
         if (url.includes("json")) {
           return {
             ok: true,
@@ -665,6 +1107,17 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         url: "https://api.example.com/json",
         extract: "market.btc.usd",
       }))
+      const plainExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://api.example.com/plain-price",
+        extract: "market.btc.usd",
+      }))
+      const plainNoExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://api.example.com/plain-price",
+      }))
+      const htmlExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/guide",
+        extract: "title",
+      }))
       const rootArray = (extract: string) => tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://api.example.com/array-json", extract }))
       const arrayItem = try rootArray("[0].id")
       const emptySegment = try rootArray("[0]..id")
@@ -679,13 +1132,41 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const htmlRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
         url: "https://docs.example.com/guide",
       }))
+      const longRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/long",
+      }))
+      const longByteRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/long-bytes",
+      }))
       const rawTextResults: Array<{ readonly success: boolean; readonly text: string | undefined }> = []
       for (const page of htmlCases) {
         const result = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: `https://docs.example.com${page.path}` }))
         rawTextResults.push({ success: result.success, text: result.text })
       }
+      const missingRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/missing",
+      }))
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+      const lineOutput = Array.from({ length: 400 }, (_, i) => `result line ${i}`).join("\n")
+      const byteOutput = "🧭".repeat(6_000)
+      const searchOutputs = new Map([["long", lineOutput], ["wide", byteOutput], ["short", "one result"]])
+      const searchQueries: string[] = []
+      const searchAction = createWebSearchAction(async (query) => {
+        searchQueries.push(query)
+        const text = searchOutputs.get(query)
+        return text === undefined ? undefined : { text, provider: "fixture" }
+      })
+      const searchEnabled = try tryPromise(() => searchAction.validate(env.runtime, msg, emptyState))
+      const search = (query: string) => tryPromise(async () => {
+        const validated = validateToolArgs(searchAction, { query })
+        if (typeof validated.args?.query !== "string") throw new Error(validated.errors.join("\n"))
+        return searchAction.handler(env.runtime, msg, emptyState, { parameters: { query: validated.args.query } })
+      })
+      const longSearch = try search("  long  ")
+      const wideSearch = try search("wide")
+      const shortSearch = try search("short")
+      const emptySearch = try search("empty")
 
       const p1 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
       const p2 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
@@ -701,32 +1182,25 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       )
       const schemaOk = Schema.is(CodingAgentContextSchema)(ctx)
 
-      const compressedSchemaChars = (codingToolsPlugin.actions ?? []).reduce((acc, action) => {
-        return acc + JSON.stringify({
-          name: action.name,
-          description: action.descriptionCompressed ?? action.description,
-          parameters: (action.parameters ?? []).map((p) => ({
-            name: p.name,
-            description: p.descriptionCompressed ?? p.description,
-            required: p.required,
-            schema: p.schema,
-          })),
-        }).length
-      }, 0)
-      const piCoreChars = (codingToolsPlugin.actions ?? [])
-        .filter((a) => a.name === "READ" || a.name === "WRITE" || a.name === "EDIT" || a.name === "SHELL")
-        .reduce((acc, action) => {
-          return acc + JSON.stringify({
-            name: action.name,
-            description: action.descriptionCompressed ?? action.description,
-            parameters: (action.parameters ?? []).map((p) => ({
-              name: p.name,
-              description: p.descriptionCompressed ?? p.description,
-              required: p.required,
-              schema: p.schema,
-            })),
-          }).length
-        }, 0)
+      const schemaCharCount = (actions: typeof codingToolsPlugin.actions) =>
+        (actions ?? []).reduce(
+          (acc, action) =>
+            acc + JSON.stringify({
+              name: action.name,
+              description: action.descriptionCompressed ?? action.description,
+              parameters: (action.parameters ?? []).map((p) => ({
+                name: p.name,
+                description: p.descriptionCompressed ?? p.description,
+                required: p.required,
+                schema: p.schema,
+              })),
+            }).length,
+          0,
+        )
+      const compressedSchemaChars = schemaCharCount(codingToolsPlugin.actions)
+      const piCoreChars = schemaCharCount(
+        (codingToolsPlugin.actions ?? []).filter((a) => a.name === "READ" || a.name === "WRITE" || a.name === "EDIT" || a.name === "SHELL"),
+      )
 
       const execSvc = env.runtime.getService(EXEC_APPROVAL_SERVICE) as ExecApprovalService
       execSvc.addAllowlistEntry("pnpm test")
@@ -745,6 +1219,17 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "upstream fail" }] } }),
         "application/json",
       )
+      const malformedParsed = [
+        parseKeylessSearchResponse("", "application/json"),
+        parseKeylessSearchResponse("{}", "application/json"),
+        parseKeylessSearchResponse(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), "application/json"),
+        parseKeylessSearchResponse(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [] } }), "application/json"),
+        parseKeylessSearchResponse("data: [DONE]\n\n", "text/event-stream"),
+      ]
+      const zeroHitParsed = parseKeylessSearchResponse(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{\"search_id\":\"s1\",\"results\":[]}" }] } }),
+        "application/json",
+      )
 
       const byteRoot = try tryPromise(() => makeTempWorkspace("ct-byte-"))
       const bigPath = joinFs(byteRoot, "big.txt")
@@ -758,23 +1243,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       }))
       const deviceFiles = new Map<string, string>(Array.from({ length: 400 }, (_, i) => [`f-${i}.txt`, `content ${i}`]))
       deviceFiles.set("big.b64", "QUJD".repeat(10_000))
+      deviceFiles.set("sub/f-9.txt", "keep me")
       let deviceFailing = false
-      const deviceRuntime = {
-        ...byteEnv.runtime,
-        getService: (type: string) => type === "device_filesystem"
-          ? {
-              read: async (filePath: string) => {
-                const found = deviceFiles.get(filePath)
-                if (deviceFailing || found === undefined) throw new Error(`ENOENT: ${filePath}`)
-                return found
-              },
-              write: async (filePath: string, content: string) => {
-                deviceFiles.set(filePath, content)
-              },
-              list: async () => [...deviceFiles.keys()].map((name) => ({ name, type: "file" as const })),
-            }
-          : byteEnv.runtime.getService(type),
-      } as unknown as IAgentRuntime
+      byteEnv.services.set("device_filesystem", new MockDeviceFilesystemService(byteEnv.runtime, deviceFiles, () => deviceFailing))
+      const deviceRuntime = byteEnv.runtime
       const deviceFile = (params: Record<string, unknown>) => tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, { target: "device", ...params }))
       const deviceCreated = try deviceFile({ action: "write", file_path: "notes.txt", content: "first" })
       const deviceBlindOverwrite = try deviceFile({ action: "write", file_path: "f-1.txt", content: "clobber", overwrite: true })
@@ -786,6 +1258,20 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       deviceFiles.set("f-3.txt", "changed elsewhere")
       const deviceStale = try deviceFile({ action: "write", file_path: "f-3.txt", content: "mine", overwrite: true })
       const deviceReplaced = try deviceFile({ action: "write", file_path: "f-1.txt", content: "replaced", overwrite: true })
+      const devicePastEnd = try deviceFile({ action: "read", file_path: "f-4.txt", offset: 999 })
+      const devicePastEndOverwrite = try deviceFile({ action: "write", file_path: "f-4.txt", content: "clobber", overwrite: true })
+      const deviceBackslashBlind = try deviceFile({ action: "write", file_path: "sub\\f-9.txt", content: "clobber", overwrite: true })
+      const afterBackslashBlind = deviceFiles.get("sub/f-9.txt")
+      try deviceFile({ action: "read", file_path: "f-2.txt" })
+      const deviceDotSpelling = try deviceFile({ action: "write", file_path: "./f-2.txt", content: "dot replaced", overwrite: true })
+      const afterDotSpelling = deviceFiles.get("f-2.txt")
+      const deviceSlashBlind = try deviceFile({ action: "write", file_path: "/sub/f-9.txt", content: "clobber", overwrite: true })
+      const deviceDotDotBlind = try deviceFile({ action: "write", file_path: "sub/../sub/f-9.txt", content: "clobber", overwrite: true })
+      const afterVariantBlind = deviceFiles.get("sub/f-9.txt")
+      try deviceFile({ action: "read", file_path: "sub/f-9.txt" })
+      const deviceBackslashRead = try deviceFile({ action: "write", file_path: "sub\\f-9.txt", content: "backslash replaced", overwrite: true })
+      const deviceSlashRead = try deviceFile({ action: "write", file_path: "/sub/f-9.txt", content: "slash replaced", overwrite: true })
+      const afterSlashRead = deviceFiles.get("sub/f-9.txt")
       const deviceBig = try deviceFile({ action: "read", file_path: "big.b64", encoding: "base64", offset: 6 })
       deviceFailing = true
       const deviceBridgeError = try deviceFile({ action: "read", file_path: "f-1.txt" })
@@ -801,6 +1287,12 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         target: "device",
         path: ".",
       }))
+      const deviceLsIgnored = try tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, {
+        action: "ls",
+        target: "device",
+        path: ".",
+        ignore: ["f-*.txt", "big.b64"],
+      }))
       try tryPromise(() => codingToolsPlugin.dispose?.(byteEnv.runtime) ?? Promise.resolve())
       try tryPromise(() => removeDir(byteRoot))
 
@@ -815,6 +1307,12 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const fileTool = try Effect.try(() => actionToTool(fileAction))
       const editItems = (editTool.function.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown>; required?: readonly string[] } }> | undefined)?.edits?.items
       const fileEditItems = (fileTool.function.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown>; required?: readonly string[] } }> | undefined)?.edits?.items
+      const exactTail = truncateTail(Array.from({ length: 300 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const overTail = truncateTail(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const overHead = truncateHead(Array.from({ length: 301 }, (_, i) => `row-${i + 1}`).join("\n") + "\n", 300, 16_384)
+      const emptyRowHead = truncateHead("a\n", 2, 16_384)
+      const longTail = truncateTail("a".repeat(200) + "\n", 10, 64)
+      const longLastLine = truncateTail("ok\n" + "x".repeat(200) + "\n", 10, 64)
 
       try check(() => {
         assert.deepEqual(Object.keys(editItems?.properties ?? {}).sort(), ["new_string", "old_string", "replace_all"])
@@ -826,6 +1324,8 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.deepEqual(sseParsed, { kind: "ok", text: "alpha result" })
         assert.deepEqual(emptyParsed, { kind: "empty" })
         assert.equal(rpcErrParsed.kind, "error")
+        assert.deepEqual(malformedParsed.map((parsed) => parsed.kind), ["error", "error", "error", "error", "error"])
+        assert.deepEqual(zeroHitParsed, { kind: "empty" })
         assert.equal(byteRead.success, true)
         assert.equal((byteRead.data as Record<string, unknown>).end, 50_000)
         assert.match(byteRead.text ?? "", /\[Showing bytes 0-50000 of 60000\./)
@@ -842,6 +1342,23 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(deviceReplaced.success, true)
         assert.equal(deviceReplaced.effectReceipts?.[0]?.operation, "filesystem.write")
         assert.equal(deviceFiles.get("f-1.txt"), "replaced")
+        assert.equal(devicePastEnd.success, true)
+        assert.equal(devicePastEndOverwrite.success, false)
+        assert.equal(deviceFiles.get("f-4.txt"), "content 4")
+        assert.equal(deviceBackslashBlind.success, false)
+        assert.match(deviceBackslashBlind.text ?? "", /not read at its current content/)
+        assert.equal(afterBackslashBlind, "keep me")
+        assert.equal(deviceDotSpelling.success, true)
+        assert.equal(afterDotSpelling, "dot replaced")
+        assert.equal(deviceSlashBlind.success, false)
+        assert.match(deviceSlashBlind.text ?? "", /outside the Files workspace/)
+        assert.equal(deviceDotDotBlind.success, false)
+        assert.match(deviceDotDotBlind.text ?? "", /outside the Files workspace/)
+        assert.equal(afterVariantBlind, "keep me")
+        assert.equal(deviceBackslashRead.success, true)
+        assert.equal(deviceSlashRead.success, false)
+        assert.match(deviceSlashRead.text ?? "", /outside the Files workspace/)
+        assert.equal(afterSlashRead, "backslash replaced")
         const bigData = deviceBig.data as Record<string, unknown>
         assert.equal(bigData.truncated, true)
         assert.equal(bigData.start, 4)
@@ -852,6 +1369,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.match(deviceBridgeError.text ?? "", /device read failed/)
         assert.equal(deviceLsBounded.success, true)
         assert.equal((deviceLsBounded.data as Record<string, unknown>).truncated, true)
+        assert.equal(deviceLsIgnored.success, true)
+        assert.equal(deviceLsIgnored.text, "notes.txt")
+        assert.deepEqual((deviceLsIgnored.data as Record<string, unknown>).entries, [{ name: "notes.txt", type: "file" }])
+        assert.equal((deviceLsIgnored.data as Record<string, unknown>).truncated, false)
         assert.equal(allParamsSorted, true)
         assert.equal(autoEnableOn, true)
         assert.equal(autoEnableOff, false)
@@ -864,17 +1385,69 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         )
         assert.equal(jsonExtract.success, true)
         assert.equal(jsonExtract.text, "95000")
+        assert.equal(plainExtract.success, true)
+        assert.equal(plainExtract.text, "95000")
+        assert.equal(plainNoExtract.success, true)
+        assert.equal(plainNoExtract.text, JSON.stringify({ market: { btc: { usd: 95000 } } }))
+        assert.equal(htmlExtract.success, false)
+        assert.match(htmlExtract.text ?? "", /invalid_param/)
+        assert.match(htmlExtract.text ?? "", /extract requires a JSON response/)
         assert.deepStrictEqual(
           [arrayItem.success, arrayItem.text, emptySegment.success, objectName.success, objectName.text, nestedItem.success, nestedItem.text, malformedObjectPaths],
           [true, "7", false, true, "Ada", true, "7", [false, false, false, false]],
         )
         assert.equal(htmlRead.success, true)
+        assert.notMatch(htmlRead.text ?? "", /\[Truncated:/)
+        assert.equal(longRead.success, true)
+        assert.equal((longRead.data as Record<string, unknown>).truncated, true)
+        const longLines = (longRead.text ?? "").split("\n")
+        const longFooter = /^\[Truncated: showing (\d+)\/400 lines \((\d+)\/(\d+) bytes\)\]$/.exec(longLines[longLines.length - 1] ?? "")
+        assert.notEqual(longFooter, null)
+        assert.equal(longLines.length <= 300, true)
+        assert.equal(new TextEncoder().encode(longRead.text ?? "").byteLength <= 16384, true)
+        assert.equal(Number(longFooter?.[1]), longLines.length - 1)
+        assert.equal(Number(longFooter?.[2]), new TextEncoder().encode(longLines.slice(0, -1).join("\n")).byteLength)
+        assert.equal(Number(longFooter?.[3]), new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n")).byteLength)
+        assert.equal(longByteRead.success, true)
+        const byteText = longByteRead.text ?? ""
+        const [bytePreview, byteNotice] = byteText.split("\n")
+        const shownBytes = new TextEncoder().encode(bytePreview ?? "").byteLength
+        assert.ok(longByteBody.startsWith(bytePreview ?? "") && bytePreview?.isWellFormed())
+        assert.ok(new TextEncoder().encode(byteText).byteLength <= 16_384)
+        assert.equal(byteNotice, `[Truncated: showing 1/1 lines (${shownBytes}/24000 bytes)]`)
         assert.match(htmlRead.text ?? "", /Doc & Guide/)
         assert.equal((htmlRead.text ?? "").includes("evil()"), false)
         assert.deepStrictEqual(rawTextResults, htmlCases.map((page) => ({ success: true, text: page.text })))
+        assert.equal(missingRead.success, false)
+        assert.match(missingRead.text ?? "", /HTTP 404/)
+        assert.equal((missingRead.text ?? "").includes("missing page body"), false)
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
-        assert.equal(availableToolsProvider.cacheStable, true)
+        assert.equal(searchEnabled, true)
+        assert.deepStrictEqual(searchQueries, ["long", "wide", "short", "empty"])
+        assert.equal(longSearch.success, true)
+        assert.equal((longSearch.data as Record<string, unknown>).truncated, true)
+        const longSearchLines = (longSearch.text ?? "").split("\n")
+        const longSearchFooter = /^\[Truncated: showing (\d+)\/400 lines \((\d+)\/(\d+) bytes\)\]$/.exec(longSearchLines[longSearchLines.length - 1] ?? "")
+        assert.notEqual(longSearchFooter, null)
+        assert.equal(longSearchLines.length <= 300, true)
+        assert.equal(new TextEncoder().encode(longSearch.text ?? "").byteLength <= 16384, true)
+        assert.equal(Number(longSearchFooter?.[1]), longSearchLines.length - 1)
+        assert.equal(Number(longSearchFooter?.[2]), new TextEncoder().encode(longSearchLines.slice(0, -1).join("\n")).byteLength)
+        assert.equal(Number(longSearchFooter?.[3]), new TextEncoder().encode(lineOutput).byteLength)
+        assert.equal(wideSearch.success, true)
+        assert.equal((wideSearch.data as Record<string, unknown>).truncated, true)
+        const [widePreview, wideFooter] = (wideSearch.text ?? "").split("\n")
+        const wideShownBytes = new TextEncoder().encode(widePreview ?? "").byteLength
+        assert.equal(wideFooter, `[Truncated: showing 1/1 lines (${wideShownBytes}/24000 bytes)]`)
+        assert.equal((widePreview ?? "").replaceAll("🧭", ""), "")
+        assert.equal(new TextEncoder().encode(wideSearch.text ?? "").byteLength <= 16384, true)
+        assert.equal(shortSearch.success, true)
+        assert.equal(shortSearch.text, "one result")
+        assert.equal((shortSearch.data as Record<string, unknown>).truncated, false)
+        assert.equal(emptySearch.success, false)
+        assert.include(emptySearch.text, "no_match")
+        assert.equal(availableToolsProvider.cacheScope, "turn")
         assert.equal(p1.text, p2.text)
         assert.equal(schemaOk, true)
         assert.equal(analysis.allowlisted, true)
@@ -884,11 +1457,44 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(compressedSchemaChars < 8_500, true)
         assert.equal(piCoreChars < 4_000, true)
         assert.equal(detectSecrets("ghp_123456789012345678901234567890123456").length, 1)
+        const githubPatToken = ["github_pat_11ABCDEFGH_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcdefghij"].join("")
+        const githubRefreshToken = `ghr_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const githubRefreshToken76 = ["ghr_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "aBcD"].join("")
+        const npmToken = `npm_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const awsSessionKey = `ASIA${"ABCDEFGHIJKLMNOP"}`
+        const stripeWebhookSecret = `whsec_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ01234567"}`
+        assert.equal(detectSecrets(`token ${githubPatToken}`).some((match) => match.name === "github_fine_grained_pat"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken76}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(redactShellText(undefined, `token ${githubRefreshToken76}`).includes(githubRefreshToken76), false)
+        assert.equal(detectSecrets(`token ${npmToken}`).some((match) => match.name === "npm_token"), true)
+        assert.equal(detectSecrets(`key ${awsSessionKey}`).some((match) => match.name === "aws_access_key"), true)
+        assert.equal(detectSecrets(`secret ${stripeWebhookSecret}`).some((match) => match.name === "stripe_webhook"), true)
+        assert.equal(redactShellText(undefined, `token ${githubPatToken}`).includes(githubPatToken), false)
+        assert.equal(detectSecrets("plain word npm").length, 0)
+        assert.equal(detectSecrets("plain word ASIA").length, 0)
+        const slackXoxoToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+        const slackXoxeToken = ["xoxe-1-", "abcdefghij", "1234567890"].join("")
+        const slackXoxbToken = ["xoxb-1-", "abcdefghij", "1234567890"].join("")
+        assert.equal(detectSecrets(`token ${slackXoxoToken}`).some((match) => match.name === "slack_token"), true)
+        assert.equal(detectSecrets(`token ${slackXoxeToken}`).some((match) => match.name === "slack_token"), true)
+        assert.equal(detectSecrets(`token ${slackXoxbToken}`).some((match) => match.name === "slack_token"), true)
+        assert.equal(redactShellText(undefined, `token ${slackXoxeToken}`).includes(slackXoxeToken), false)
+        assert.equal(redactShellText(undefined, `token ${slackXoxoToken}`).includes(slackXoxoToken), false)
+        assert.equal(detectSecrets("plain word xoxo").length, 0)
         assert.equal(classifyDestructiveCommand("git reset --hard HEAD").destructive, true)
         assert.equal(isForbiddenCommand("rm -rf /") !== undefined, true)
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
         assert.equal(truncateHead("a\nb\nc\nd\ne", 2, 100).truncated, true)
         assert.equal(truncateTail("a\nb\nc\nd\ne", 2, 100).text, "d\ne")
+        assert.deepEqual([exactTail.truncated, exactTail.totalLines, exactTail.shownLines, exactTail.startLine, exactTail.endLine], [false, 300, 300, 1, 300])
+        assert.deepEqual([overTail.truncated, overTail.totalLines, overTail.shownLines, overTail.startLine, overTail.endLine], [true, 301, 300, 2, 301])
+        assert.deepEqual([overHead.truncated, overHead.totalLines, overHead.shownLines, overHead.startLine, overHead.endLine], [true, 302, 300, 1, 300])
+        assert.deepEqual([emptyRowHead.truncated, emptyRowHead.totalLines, emptyRowHead.shownLines, emptyRowHead.startLine, emptyRowHead.endLine], [false, 2, 2, 1, 2])
+        assert.equal(longTail.text, "a".repeat(63) + "\n")
+        assert.deepEqual([longTail.shownLines, longTail.startLine, longTail.endLine], [1, 1, 1])
+        assert.equal(longLastLine.text, "x".repeat(63) + "\n")
+        assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)
@@ -898,12 +1504,23 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
-it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside for the web search plugin's WEB_SEARCH (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\"; spec/codingTools/fileSession.md, \"WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
-  const env = try tryPromise(() => createTestRuntime({}))
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Coding search", bio: [] } }))
   const msg = makeMessage("room-web-kill-switch")
+  runtime.registerAction(webSearchAction)
+  const observeSearch = async () => {
+    const catalog = await availableToolsProvider.get(runtime, msg, emptyState)
+    const codingTools = catalog.data?.codingTools
+    return {
+      offered: offeredActions(runtime, msg, () => undefined).map(({ name }) => name),
+      validated: await webSearchAction.validate(runtime, msg, emptyState),
+      mentioned: catalog.text?.includes(webSearchAction.name) === true,
+      listed: Array.isArray(codingTools) && codingTools.includes(webSearchAction.name),
+    }
+  }
   try Effect.ensuring(
     effect {
       const settings = [
@@ -912,21 +1529,33 @@ it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGua
         ["false", "off", "ELIZA_WEB_SEARCH"],
         ["on", "on", undefined],
       ] as const
+      const observed = []
       for (const [master, inline, disabledBy] of settings) {
         liveEnv.ELIZA_WEB_SEARCH = master
         liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
-        const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
-        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
-        assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
+        observed.push(try tryPromise(observeSearch))
+        const answer = try tryPromise(() => webSearchAction.handler(runtime, msg, emptyState, { query: "" }))
+        assert.deepEqual([isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }
+      runtime.registerAction({ ...webSearchAction, name: "WEB_SEARCH" })
+      const withCanonical = try tryPromise(observeSearch)
+      runtime.unregisterAction("WEB_SEARCH")
+      const afterRemovingCanonical = try tryPromise(observeSearch)
+      const hidden = { offered: [], validated: false, mentioned: false, listed: false }
+      const fallback = { offered: ["CODING_WEB_SEARCH"], validated: true, mentioned: true, listed: true }
+      assert.deepStrictEqual({ observed, withCanonical, afterRemovingCanonical }, {
+        observed: [hidden, hidden, hidden, fallback],
+        withCanonical: { ...hidden, offered: ["WEB_SEARCH"] },
+        afterRemovingCanonical: fallback,
+      })
     },
     Effect.ignore(effect {
       if (savedSearch === undefined) delete liveEnv.ELIZA_WEB_SEARCH
       else liveEnv.ELIZA_WEB_SEARCH = savedSearch
       if (savedInline === undefined) delete liveEnv.ELIZA_INLINE_WEB_SEARCH
       else liveEnv.ELIZA_INLINE_WEB_SEARCH = savedInline
-      try tryPromise(() => env.stopAll())
+      try tryPromise(() => runtime.stop())
     }),
   )
 })
@@ -1166,6 +1795,46 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const netZeroEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: files[0],
+        edits: [
+          { old_string: "row one\n", new_string: "row uno\n" },
+          { old_string: "row uno\n", new_string: "row one\n" },
+        ],
+      }))
+      const netZeroDisk = try tryPromise(() => readDiskFile(files[0]))
+      const netZeroRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: files[0] }))
+      const longLinePath = joinFs(root, "long-line.txt")
+      try tryPromise(() => writeDiskFile(longLinePath, `${"x".repeat(20_000)}TAIL\nsecond\n`))
+      const longLineRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: longLinePath }))
+      const longLineResume = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: longLinePath, unit: "byte", offset: 16_384 }))
+      const onlyLinePath = joinFs(root, "only-line.txt")
+      try tryPromise(() => writeDiskFile(onlyLinePath, "y".repeat(20_000)))
+      const onlyLineRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: onlyLinePath }))
+      const editDisplayPath = joinFs(root, "edit-display.txt")
+      const displayBlock = (tag: string) => Array.from({ length: 9 }, (_, i) => `${tag} line ${i}`).join("\n")
+      try tryPromise(() => writeDiskFile(editDisplayPath, `${displayBlock("alpha")}\n${displayBlock("beta")}\n${displayBlock("gamma")}\n`))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: editDisplayPath }))
+      const bigEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: editDisplayPath,
+        edits: [
+          { old_string: displayBlock("alpha"), new_string: displayBlock("ALPHA") },
+          { old_string: displayBlock("beta"), new_string: displayBlock("BETA") },
+          { old_string: displayBlock("gamma"), new_string: displayBlock("GAMMA") },
+        ],
+      }))
+      const editDisplayDisk = try tryPromise(() => readDiskFile(editDisplayPath))
+      const editCapPath = joinFs(root, "edit-cap.txt")
+      const capBlock = (tag: string) => Array.from({ length: 8 }, (_, i) => `${tag} cap ${i}`).join("\n")
+      try tryPromise(() => writeDiskFile(editCapPath, `${capBlock("cap")}\n`))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: editCapPath }))
+      const capEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: editCapPath, old_string: `${capBlock("cap")}\n`, new_string: `${capBlock("CAP")}\n` }))
+      const emptyPath = joinFs(root, "empty.txt")
+      const emptyWrite = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: emptyPath, content: "" }))
+      const emptyDisk = try tryPromise(() => readDiskFile(emptyPath))
+      const emptyBatch = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [emptyPath, files[0]], limit: 5 }))
+      const emptyEntries = (emptyBatch.data as { readonly files: readonly Record<string, unknown>[] }).files
+      const emptySingle = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: emptyPath }))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1179,8 +1848,43 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.match(batch.text ?? "", /Not shown, and not recorded as read/)
         assert.equal((batch.text ?? "").includes("row 300"), false)
         assert.equal(editShown.success, true)
+        assert.notMatch(editShown.text ?? "", /Diff truncated/)
+        assert.equal((editShown.data as Record<string, unknown>).diffTruncated, false)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(netZeroEdit.success, false)
+        assert.match(netZeroEdit.text ?? "", /unchanged/)
+        assert.equal(netZeroDisk, body.replace("row 1\n", "row one\n"))
+        assert.equal(netZeroRead.success, true)
+        assert.equal((netZeroRead.data as Record<string, unknown>).revision, (editShown.data as Record<string, unknown>).revision)
+        assert.equal(longLineRead.success, true)
+        assert.match(longLineRead.text ?? "", /Line 1 was cut at byte 16384 of 20004/)
+        assert.match(longLineRead.text ?? "", /Continue with unit=byte offset=16384/)
+        assert.equal((longLineRead.text ?? "").includes("TAIL"), false)
+        assert.equal((longLineRead.data as Record<string, unknown>).hasMore, true)
+        assert.equal(longLineResume.success, true)
+        assert.match(longLineResume.text ?? "", /TAIL\nsecond/)
+        assert.equal(onlyLineRead.success, true)
+        assert.match(onlyLineRead.text ?? "", /Line 1 was cut at byte 16384 of 20000/)
+        assert.equal((onlyLineRead.data as Record<string, unknown>).hasMore, true)
+        assert.equal(bigEdit.success, true)
+        assert.match(bigEdit.text ?? "", /Diff truncated: showing \d+\/\d+ diff lines/)
+        assert.equal((bigEdit.data as Record<string, unknown>).diffTruncated, true)
+        assert.equal(editDisplayDisk, `${displayBlock("ALPHA")}\n${displayBlock("BETA")}\n${displayBlock("GAMMA")}\n`)
+        assert.equal(capEdit.success, true)
+        assert.notMatch(capEdit.text ?? "", /more removed line/)
+        assert.notMatch(capEdit.text ?? "", /more added line/)
+        assert.equal((capEdit.data as Record<string, unknown>).diffTruncated, false)
+        assert.equal(emptyWrite.success, true)
+        assert.match(emptyWrite.text ?? "", /0 bytes/)
+        assert.equal(emptyDisk, "")
+        assert.equal(emptyBatch.success, true)
+        assert.equal(emptyEntries[0]?.shown, true)
+        assert.equal(emptyEntries[0]?.total, 0)
+        assert.equal(emptyEntries[0]?.end, 0)
+        assert.match(emptyBatch.text ?? "", /empty\.txt \[0\.\.0\/0 /)
+        assert.equal(emptySingle.success, true)
+        assert.equal((emptySingle.data as Record<string, unknown>).total, 0)
       })
     },
     Effect.ignore(effect {
@@ -1312,4 +2016,376 @@ it.effect('Nested shell option operands and git global value flags cannot bypass
       safeForms.map(() => [true, false]),
     )
   })
+})
+
+it.effect('FILE glob and ls translate wildcards inside brace alternations without throwing (spec/codingTools/index.md, "Story: Read and edit my authorized project files")', effect () => {
+  const blockedDirectory = "private-fixtures"
+  const workspace = try tryPromise(() => makeTempWorkspace("eliza-file-ops-"))
+  const env = try tryPromise(() => createTestRuntime({
+    CODING_TOOLS_WORKSPACE_ROOTS: workspace,
+    CODING_TOOLS_BLOCKED_PATHS: `${workspace}/${blockedDirectory}`,
+  }))
+  const message = makeMessage("room-file-ops", "owner-file-ops", "msg-file-ops", "file ops check")
+  try Effect.ensuring(
+    effect {
+      const tsFile = joinFs(workspace, "src/alpha.ts")
+      const jsFile = joinFs(workspace, "src/beta.js")
+      const singleChar = joinFs(workspace, "src/a1c.ts")
+      const skipped = joinFs(workspace, "src/ac.ts")
+      const nestedFile = joinFs(workspace, "src/docs/notes.ts")
+      try tryPromise(() => writeDiskFile(tsFile, "export const a = 1\n"))
+      try tryPromise(() => writeDiskFile(jsFile, "export const b = 2\n"))
+      try tryPromise(() => writeDiskFile(singleChar, "export const c = 3\n"))
+      try tryPromise(() => writeDiskFile(skipped, "export const d = 4\n"))
+      try tryPromise(() => writeDiskFile(nestedFile, "export const docs = 5\n"))
+      try tryPromise(() => writeDiskFile(joinFs(workspace, "notes.log"), "log\n"))
+      try tryPromise(() => writeDiskFile(joinFs(workspace, "keep.txt"), "keep\n"))
+
+      const globWildcard = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/{*.ts,*.js}" }))
+      const globQuestion = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/{a?c,b?c}.ts" }))
+      const globDirectory = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/{**,docs}/*.ts" }))
+      const listed = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "ls", ignore: ["{*.log,*.tmp}"] }))
+      const badResults: Array<{ readonly pattern: string; readonly success: boolean; readonly text: string }> = []
+      for (const badPattern of ["//etc/passwd", "\\\\server\\share\\*.ts", "C:foo/*.ts"]) {
+        const rejected = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: badPattern }))
+        badResults.push({ pattern: badPattern, success: rejected.success, text: rejected.text ?? "" })
+      }
+      try check(() => {
+        assert.strictEqual(globWildcard.success, true)
+        const matched = (globWildcard.data?.files as string[]) ?? []
+        assert.strictEqual(matched.includes(tsFile), true)
+        assert.strictEqual(matched.includes(jsFile), true)
+        assert.strictEqual(globQuestion.success, true)
+        const qFiles = (globQuestion.data?.files as string[]) ?? []
+        assert.deepStrictEqual(qFiles, [singleChar])
+        assert.strictEqual(qFiles.includes(skipped), false)
+        assert.strictEqual(globDirectory.success, true)
+        assert.deepStrictEqual(
+          new Set((globDirectory.data?.files as string[]) ?? []),
+          new Set([tsFile, singleChar, skipped, nestedFile]),
+        )
+        assert.strictEqual(listed.success, true)
+        const names = ((listed.data?.entries as Array<{ name: string }>) ?? []).map((e) => e.name)
+        assert.strictEqual(names.includes("notes.log"), false)
+        assert.strictEqual(names.includes("keep.txt"), true)
+        for (const item of badResults) {
+          assert.strictEqual(item.success, false, item.pattern)
+          assert.match(item.text, /glob pattern must be relative/)
+        }
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(workspace))
+    }),
+  )
+})
+
+it.effect('A device binary file read as utf8 is refused as binary instead of shown mangled (spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content")', effect () => {
+  const env = try tryPromise(() => createTestRuntime({}))
+  const msg = makeMessage("room-device-binary")
+  try Effect.ensuring(
+    effect {
+      const deviceBytes = new Map<string, Uint8Array>([
+        ["img.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])],
+        ["raw.bin", new Uint8Array([0xff, 0xfe, 0x41])],
+        ["ctrl.bin", new Uint8Array([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0e, 0x0f, 0x10, 0x7f, 0x48, 0x44, 0x52])],
+        ["note.txt", new TextEncoder().encode("a\uFFFDb")],
+        ["ansi.log", new TextEncoder().encode("\u001b[31mERROR\u001b[0m build failed\n\u001b[32mOK\u001b[0m done")],
+        ["page.txt", new TextEncoder().encode("page one\fpage two")],
+      ])
+      class MockByteDeviceFilesystemService extends Service {
+        static override serviceType = "device_filesystem"
+        override capabilityDescription = "In-memory byte device filesystem bridge for tests."
+        override async stop(): Promise<void> {}
+        async read(filePath: string, encoding?: string): Promise<string> {
+          const found = deviceBytes.get(filePath)
+          if (found === undefined) throw new Error(`ENOENT: ${filePath}`)
+          return encoding === "base64"
+            ? btoa(String.fromCharCode(...found))
+            : new TextDecoder("utf-8").decode(found)
+        }
+        async write(filePath: string, content: string, encoding?: string): Promise<void> {
+          deviceBytes.set(filePath, encoding === "base64"
+            ? Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0))
+            : new TextEncoder().encode(content))
+        }
+        async list(): Promise<readonly { readonly name: string; readonly type: "file" | "directory" }[]> {
+          return [...deviceBytes.keys()].map((name) => ({ name, type: "file" as const }))
+        }
+      }
+      env.services.set("device_filesystem", new MockByteDeviceFilesystemService(env.runtime))
+      const deviceRuntime = env.runtime
+      const deviceFile = (params: Record<string, unknown>) => tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, { target: "device", ...params }))
+      const binaryRead = try deviceFile({ action: "read", file_path: "img.png" })
+      const binaryOverwrite = try deviceFile({ action: "write", file_path: "img.png", content: "clobber", overwrite: true })
+      const invalidRead = try deviceFile({ action: "read", file_path: "raw.bin" })
+      const controlRead = try deviceFile({ action: "read", file_path: "ctrl.bin" })
+      const binaryBase64 = try deviceFile({ action: "read", file_path: "img.png", encoding: "base64" })
+      const replacementTextRead = try deviceFile({ action: "read", file_path: "note.txt" })
+      const ansiRead = try deviceFile({ action: "read", file_path: "ansi.log" })
+      const pageRead = try deviceFile({ action: "read", file_path: "page.txt" })
+      const ansiOverwrite = try deviceFile({ action: "write", file_path: "ansi.log", content: "replaced", overwrite: true })
+      const binaryWriteAfterBase64Read = try deviceFile({ action: "write", file_path: "img.png", content: "clobber", overwrite: true })
+      try check(() => {
+        assert.equal(binaryRead.success, false)
+        assert.match(binaryRead.text ?? "", /binary/)
+        assert.match(binaryRead.text ?? "", /base64/)
+        assert.equal(binaryOverwrite.success, false)
+        assert.deepEqual([...(deviceBytes.get("img.png") ?? [])], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
+        assert.equal(invalidRead.success, false)
+        assert.match(invalidRead.text ?? "", /binary/)
+        assert.equal(controlRead.success, true)
+        assert.equal(ansiRead.success, true)
+        assert.equal(ansiRead.text, "\u001b[31mERROR\u001b[0m build failed\n\u001b[32mOK\u001b[0m done")
+        assert.equal(pageRead.success, true)
+        assert.equal(pageRead.text, "page one\fpage two")
+        assert.equal(ansiOverwrite.success, true)
+        assert.equal(new TextDecoder().decode(deviceBytes.get("ansi.log")), "replaced")
+        assert.equal(binaryWriteAfterBase64Read.success, false)
+        assert.match(binaryWriteAfterBase64Read.text ?? "", /write it with encoding=base64/)
+        assert.equal(binaryBase64.success, true)
+        assert.equal(binaryBase64.text, btoa(String.fromCharCode(...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])))
+        assert.equal(replacementTextRead.success, true)
+        assert.equal(replacementTextRead.text, "a\uFFFDb")
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+    }),
+  )
+})
+
+it.effect('EDIT blocks secrets assembled across existing prefixes or multiple edits (spec/codingTools/fileSession.md, "Editing or overwriting requires a fresh read, unambiguous match, and clean content")', effect () => {
+  const workspace = try tryPromise(() => makeTempWorkspace("eliza-file-secrets-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: workspace }))
+  const message = makeMessage("room-file-secrets", "owner-file-secrets", "msg-file-secrets", "file secrets check")
+  try Effect.ensuring(
+    effect {
+      const target = joinFs(workspace, "config.ts")
+      try tryPromise(() => writeDiskFile(target, 'export const token = "AKIAIOSFODNN"\n'))
+      const readRes = try tryPromise(() => readAction.handler(env.runtime, message, undefined, { file_path: target }))
+      const editPrefix = try tryPromise(() => editAction.handler(env.runtime, message, undefined, {
+        file_path: target,
+        old_string: 'FODNN"',
+        new_string: 'FODNN7EXAMPLE"',
+      }))
+      const targetAfter = try tryPromise(() => readDiskFile(target))
+
+      const splitTarget = joinFs(workspace, "split.ts")
+      try tryPromise(() => writeDiskFile(splitTarget, 'export const a = "PLACEHOLDER_A"\nexport const b = "PLACEHOLDER_B"\n'))
+      const readSplit = try tryPromise(() => readAction.handler(env.runtime, message, undefined, { file_path: splitTarget }))
+      const splitEdit = try tryPromise(() => editAction.handler(env.runtime, message, undefined, {
+        file_path: splitTarget,
+        edits: [
+          { old_string: '"PLACEHOLDER_A"\nexport const b = ', new_string: '"AKIAIOSFODNN' },
+          { old_string: '"PLACEHOLDER_B"', new_string: '7EXAMPLE"' },
+        ],
+      }))
+      const splitAfter = try tryPromise(() => readDiskFile(splitTarget))
+
+      const existingKey = `${"AKIAIOSFODNN"}${"7EXAMPLE"}`
+      const fileMarker = "synthetic non-key bytes"
+      const legacyBlock = `const k = "${existingKey}"\n-----BEGIN PRIVATE KEY-----\n${fileMarker}\n-----END PRIVATE KEY-----`
+      const original = `${legacyBlock}\nconst label = "old"\n`
+      const preexisting = joinFs(workspace, "legacy.ts")
+      try tryPromise(() => writeDiskFile(preexisting, original))
+      const readLegacy = try tryPromise(() => readAction.handler(env.runtime, message, undefined, { file_path: preexisting }))
+      const unrelatedEdit = try tryPromise(() => editAction.handler(env.runtime, message, undefined, {
+        file_path: preexisting,
+        old_string: 'label = "old"',
+        new_string: 'label = "new"',
+      }))
+      const legacyUnchanged = try tryPromise(() => readDiskFile(preexisting))
+      const removed = try tryPromise(() => editAction.handler(env.runtime, message, undefined, {
+        file_path: preexisting,
+        old_string: legacyBlock,
+        new_string: 'const k = "removed"',
+      }))
+      const legacyAfter = try tryPromise(() => readDiskFile(preexisting))
+
+      try check(() => {
+        assert.strictEqual(readRes.success, true)
+        assert.strictEqual(editPrefix.success, false)
+        assert.match(editPrefix.text ?? "", /refusing to .*secrets/)
+        assert.strictEqual(targetAfter, 'export const token = "AKIAIOSFODNN"\n')
+        assert.strictEqual(readSplit.success, true)
+        assert.strictEqual(splitEdit.success, false)
+        assert.match(splitEdit.text ?? "", /refusing to .*secrets/)
+        assert.strictEqual(splitAfter, 'export const a = "PLACEHOLDER_A"\nexport const b = "PLACEHOLDER_B"\n')
+        assert.strictEqual(readLegacy.success, true)
+        assert.strictEqual(unrelatedEdit.success, false)
+        assert.strictEqual(legacyUnchanged, original)
+        assert.strictEqual(removed.success, true)
+        assert.strictEqual(legacyAfter, 'const k = "removed"\nconst label = "old"\n')
+        assert.strictEqual((removed.text ?? "").includes(existingKey), false)
+        assert.strictEqual((removed.text ?? "").includes(fileMarker), false)
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(workspace))
+    }),
+  )
+})
+
+it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbor (spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots")', effect () => {
+  const blockedDirectory = "private-fixtures"
+  const workspace = try tryPromise(() => makeTempWorkspace("eliza-file-blocked-"))
+  const env = try tryPromise(() => createTestRuntime({
+    CODING_TOOLS_WORKSPACE_ROOTS: workspace,
+    CODING_TOOLS_BLOCKED_PATHS: `${workspace}/${blockedDirectory}`,
+  }))
+  const message = makeMessage("room-file-blocked", "owner-file-blocked", "msg-file-blocked", "file blocked check")
+  try Effect.ensuring(
+    effect {
+      const blockedFile = joinFs(workspace, `${blockedDirectory}/entry.txt`)
+      const blockedDotDotFile = joinFs(workspace, `${blockedDirectory}/..entry.txt`)
+      const ordinaryFile = joinFs(workspace, "docs/entry.txt")
+      const ordinaryDotDotFile = joinFs(workspace, "..notes.txt")
+      try tryPromise(() => writeDiskFile(blockedFile, "private fixture contents\n"))
+      try tryPromise(() => writeDiskFile(blockedDotDotFile, "dotdot private fixture contents\n"))
+      try tryPromise(() => writeDiskFile(ordinaryFile, "ordinary fixture contents\n"))
+      try tryPromise(() => writeDiskFile(ordinaryDotDotFile, "dotdot ordinary fixture contents\n"))
+      const denied = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedFile }))
+      const deniedDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedDotDotFile }))
+      const ordinary = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryFile }))
+      const ordinaryDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryDotDotFile }))
+      const pseudoPaths = [
+        "/proc/self/environ",
+        "/proc/1/mem",
+        "/proc/self/task/1/cmdline",
+        "/proc/thread-self/environ",
+        "/proc/kcore",
+        "/proc/kallsyms",
+        "/dev//urandom",
+        "/proc//self/environ",
+      ]
+      try check(() => {
+        assert.strictEqual(denied.success, false)
+        assert.match(denied.text ?? "", /path_blocked: path is blocked by sandbox policy/)
+        assert.strictEqual((denied.text ?? "").includes("private fixture contents"), false)
+        assert.strictEqual(deniedDotDot.success, false)
+        assert.match(deniedDotDot.text ?? "", /path_blocked: path is blocked by sandbox policy/)
+        assert.strictEqual((deniedDotDot.text ?? "").includes("dotdot private fixture contents"), false)
+        assert.strictEqual(ordinary.success, true)
+        assert.match(ordinary.text ?? "", /ordinary fixture contents/)
+        assert.strictEqual(ordinaryDotDot.success, true)
+        assert.match(ordinaryDotDot.text ?? "", /dotdot ordinary fixture contents/)
+        assert.deepStrictEqual(pseudoPaths.filter((p) => !isBlockedPseudoPath(p)), [])
+        assert.deepStrictEqual([
+          ordinaryFile,
+          `${workspace}/proc/self/cmdline`,
+          `${workspace}/dev/fd/entry.txt`,
+        ].filter(isBlockedPseudoPath), [])
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(workspace))
+    }),
+  )
+})
+
+it('Shell wrappers and chained find -exec clauses cannot bypass forbidden or destructive checks (spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge")', () => {
+  assert.deepStrictEqual(
+    {
+      commandLookupSafe: isForbiddenCommand("command -v rm"),
+      commandClusterLookupSafe: isForbiddenCommand("command -pv rm"),
+      commandVerboseArgForbidden: isForbiddenCommand("command rm -rf / -v"),
+      commandVerboseArgDestructive: classifyDestructiveCommand("command rm -rf / -v").destructive,
+      sudoClusterForbidden: isForbiddenCommand("sudo -iu root rm -rf /"),
+      sudoClusterDestructive: classifyDestructiveCommand("sudo -iu root rm -rf /").destructive,
+      doasClusterForbidden: isForbiddenCommand("doas -nu root rm -rf /"),
+      timeoutClusterForbidden: isForbiddenCommand("timeout -vk 5 10 rm -rf /"),
+      xargsClusterForbidden: isForbiddenCommand("xargs -0n 1 rm -rf /"),
+      secondFindExecForbidden: isForbiddenCommand("find / -exec echo ok \\; -exec rm -rf / \\;"),
+      secondFindExecDestructive: classifyDestructiveCommand("find / -exec echo ok \\; -exec rm -rf / \\;").destructive,
+      plusMidArgForbidden: isForbiddenCommand("find / -exec rm + -rf / \\;"),
+      plusMidArgDestructive: classifyDestructiveCommand("find / -exec rm + -rf / \\;").destructive,
+      batchedExecSafe: classifyDestructiveCommand("find . -name x -exec grep foo {} +").destructive,
+      sudoChrootForbidden: isForbiddenCommand("sudo -R / rm -rf /"),
+      sudoRoleForbidden: isForbiddenCommand("sudo --role r rm -rf /"),
+      sudoAbbreviatedUserForbidden: isForbiddenCommand("sudo --use root rm -rf /"),
+      doasStyleForbidden: isForbiddenCommand("doas -a style rm -rf /"),
+      timeFormatForbidden: isForbiddenCommand("time -f %e rm -rf /"),
+      timeOutputForbidden: isForbiddenCommand("/usr/bin/time -o out rm -rf /"),
+      xargsMaxCharsForbidden: isForbiddenCommand("xargs --max-chars 100 rm -rf /"),
+    },
+    {
+      commandLookupSafe: undefined,
+      commandClusterLookupSafe: undefined,
+      commandVerboseArgForbidden: "rm -rf /",
+      commandVerboseArgDestructive: true,
+      sudoClusterForbidden: "rm -rf /",
+      sudoClusterDestructive: true,
+      doasClusterForbidden: "rm -rf /",
+      timeoutClusterForbidden: "rm -rf /",
+      xargsClusterForbidden: "rm -rf /",
+      secondFindExecForbidden: "rm -rf /",
+      secondFindExecDestructive: true,
+      plusMidArgForbidden: "rm -rf /",
+      plusMidArgDestructive: true,
+      batchedExecSafe: false,
+      sudoChrootForbidden: "rm -rf /",
+      sudoRoleForbidden: "rm -rf /",
+      sudoAbbreviatedUserForbidden: "rm -rf /",
+      doasStyleForbidden: "rm -rf /",
+      timeFormatForbidden: "rm -rf /",
+      timeOutputForbidden: "rm -rf /",
+      xargsMaxCharsForbidden: "rm -rf /",
+    },
+  )
+})
+
+it.effect('A ripgrep fallback search honours a path glob against the path relative to the search root (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-glob-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "a.test.ts"), "const needle = 1\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "b.ts"), "const needle = 2\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "axb.ts"), "const needle = 6\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "nested", "c.ts"), "const needle = 5\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "top.test.ts"), "const needle = 3\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "other.txt"), "needle\n"))
+  const admit = async (_filePath: string) => true
+  const search = (glob: string) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit,
+    regex: /needle/,
+    glob,
+    mode: "content",
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const starStar = try search("**/*.test.ts")
+  const srcStar = try search("src/*.ts")
+  const bareStar = try search("*.ts")
+  const question = try search("src/?.ts")
+  const questionName = try search("src/a?b.ts")
+  const questionSlash = try search("src?nested/c.ts")
+  try check(() => {
+    assert.match(starStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(starStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(starStar.stdout, /b\.ts/)
+    assert.notMatch(starStar.stdout, /other\.txt/)
+    assert.match(srcStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(srcStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(srcStar.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(srcStar.stdout, /src\/nested\/c\.ts/)
+    assert.notMatch(srcStar.stdout, /top\.test\.ts/)
+    assert.notMatch(srcStar.stdout, /other\.txt/)
+    assert.match(question.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.notMatch(question.stdout, /axb\.ts/)
+    assert.notMatch(question.stdout, /a\.test\.ts/)
+    assert.match(questionName.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(questionSlash.stdout, /needle/)
+    assert.match(bareStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(bareStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(bareStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(bareStar.stdout, /other\.txt/)
+  })
+  try tryPromise(() => removeDir(root))
 })

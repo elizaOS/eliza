@@ -543,16 +543,16 @@ export function createStructuredOutputProgressTracker(): ProgressTracker {
   }
 }
 
-function asOptionalRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
+function asOptionalRecord(input: unknown): Record<string, unknown> | undefined {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined
+  return input as Record<string, unknown>
 }
 
 export function isCerebrasReasoningPart(value: unknown, model: string): value is CerebrasReasoningPart {
   const part = asOptionalRecord(value)
-  const binding = asOptionalRecord(asOptionalRecord(part?.providerOptions)?.cerebras)
-  return part?.type === "reasoning" && typeof part.text === "string" && binding?.model === model
+  const providerOpts = asOptionalRecord(part?.providerOptions)
+  const cerebras = asOptionalRecord(providerOpts?.cerebras)
+  return part?.type === "reasoning" && typeof part.text === "string" && cerebras?.model === model
 }
 
 export function cerebrasReasoningContent(reasoning: string | null | undefined, model: string): CerebrasReasoningPart[] {

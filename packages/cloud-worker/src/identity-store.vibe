@@ -4,6 +4,7 @@ import { foreign, toInt, type Tx } from "./store/connection.vibe"
 import { SecureRandom } from "effect/crypto"
 import { opensBrowserSession } from "../gen/cloud.effect.vibe"
 import { apply, decodeState, initial, accepts, canRefresh, canLogout, type Family } from "../gen/cloud__identity__sessions.effect.vibe"
+import { fileReceipt } from "../gen/_machine.ts"
 import { landAccount } from "./identity/accounts.vibe"
 import { accountFactors } from "./identity/second-factor.vibe"
 import { Refused } from "./http/refusal.vibe"
@@ -11,7 +12,7 @@ import { secretText, tokenDigest } from "./shared/credential-crypto.vibe"
 import { bearerToken } from "./identity/sessions.vibe"
 
 export type Account = { id: string; email: string | null }
-export type Identity = { provider: "google" | "email" | "sms"; subject: string; email: string | null }
+export type Identity = { provider: "google" | "email" | "sms"; subject: string; email: string | null; hostedDomain?: string | undefined }
 type AccountRow = Account & { organization_id: string; sessions_revoked_before: string; status: "active" | "deleting" | "erased"; state: unknown }
 type SessionRow = AccountRow & { key: string; state: unknown; access_digest: string; generation: number | null }
 export type BrowserSession = { account: Account; access: string; refresh: string; accessSeconds: number; refreshSeconds: number }
@@ -136,8 +137,9 @@ effect function forAccount(db: Client, id: string) {
 
 const methods = { google: "GoogleSignIn", email: "EmailSignIn", sms: "PhoneSignIn" } as const
 
-effect function accountForIdentity(db: Client, proof: Identity, now: number) {
-  const landed = landAccount(identityTx(db), { method: methods[proof.provider], subject: proof.subject }, proof.email ?? undefined, now) catch effect (failure) => match (failure) {
+effect function accountForIdentity(db: Client, proof: Identity, now: number, domain: string | undefined) {
+  const landed = landAccount(identityTx(db), { method: methods[proof.provider], subject: proof.subject }, proof.email ?? undefined, now, undefined,
+    domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: proof.hostedDomain }) catch effect (failure) => match (failure) {
     when Refused: throw failure;
     default: throw new StorageUnavailable();
   }
@@ -157,9 +159,9 @@ function browserSession(account: AccountRow, access: string, refresh: string, se
   }
 }
 
-effect function openSignInFamily(db: Client, identity: Identity) {
+effect function openSignInFamily(db: Client, identity: Identity, domain: string | undefined) {
   const now = try Clock.currentTimeMillis
-  const account = try accountForIdentity(db, identity, now)
+  const account = try accountForIdentity(db, identity, now, domain)
   const factors = accountFactors(identityTx(db), account.id, now) catch effect () => { throw new StorageUnavailable() }
   if (!opensBrowserSession(factors)) throw new SecondFactorRequired()
   const epoch = Number(account.sessions_revoked_before)
@@ -178,9 +180,9 @@ effect function openSignInFamily(db: Client, identity: Identity) {
   return { account, key, access, refresh, state }
 }
 
-export effect function signInWithProof(db: Client, identity: Identity) {
+export effect function signInWithProof(db: Client, identity: Identity, domain?: string) {
   return try accountTransaction(db, effect {
-    const { account, access, refresh, state } = try openSignInFamily(db, identity)
+    const { account, access, refresh, state } = try openSignInFamily(db, identity, domain)
     return browserSession(account, access, refresh, state)
   })
 }
@@ -236,6 +238,7 @@ export effect function renewBrowserSession(request: Request, db: Client) {
       const revoked = changed.out[0]
       if (!revoked || revoked.tag !== "RevokePersonSessions") throw new StorageUnavailable()
       try authQuery(db, "UPDATE accounts SET sessions_revoked_before = $2, updated_at = $3 WHERE key = $1", [account.id, revoked.toEpoch, now])
+      fileReceipt("cloud__identity__sessions", revoked.tag, changed)
       try authQuery(db, "UPDATE sessions SET state = $2, revision = revision + 1, live = false, updated_at = $3 WHERE key = $1", [row.key, after, now])
       return null
     }

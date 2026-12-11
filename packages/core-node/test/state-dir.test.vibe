@@ -1,0 +1,56 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  getElizaNamespace,
+  getOptimizationRootDir,
+  resolveStateDir,
+} from "../src/utils/state-dir.vibe"
+
+it('resolveStateDir honors getHome for tilde paths, expands tilde in XDG_STATE_HOME, rejects traversal namespaces, and trims getOptimizationRootDir (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const fakeHome = () => "/tmp/eliza-test-home"
+
+  assert.deepStrictEqual(
+    [
+      resolveStateDir({ ELIZA_STATE_DIR: "~/custom-state" }, fakeHome),
+      resolveStateDir({ XDG_STATE_HOME: "~/xdg-state" }, fakeHome),
+      resolveStateDir({ ELIZA_NAMESPACE: "../../escape" }, fakeHome),
+      getElizaNamespace({ ELIZA_NAMESPACE: "../escape" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "nested/ns" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: ".. " }),
+      getElizaNamespace({ ELIZA_NAMESPACE: ".. ." }),
+      getElizaNamespace({ ELIZA_NAMESPACE: ". " }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "..." }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "con" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "CON.txt" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "nul" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "com1" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "a:b" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "eliza." }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "my-agent_2" }),
+      getElizaNamespace({ ELIZA_NAMESPACE: "agent.v2" }),
+      getOptimizationRootDir("   "),
+      getOptimizationRootDir("  /tmp/opt-root  "),
+    ],
+    [
+      "/tmp/eliza-test-home/custom-state",
+      "/tmp/eliza-test-home/xdg-state/eliza",
+      "/tmp/eliza-test-home/.local/state/eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "eliza",
+      "my-agent_2",
+      "agent.v2",
+      `${resolveStateDir()}/optimization`,
+      "/tmp/opt-root",
+    ],
+  )
+})

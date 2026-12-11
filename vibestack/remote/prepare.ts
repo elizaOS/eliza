@@ -6,6 +6,7 @@
 //   ~/.vibestack/node-<version>/          one directory per exact Node version
 //   ~/.vibestack/state/<key>/setup.json   the setup steps done in this worktree
 //   ~/.vibestack/state/<key>/started      the boot and start commands this worktree last ran
+//   ~/.vibestack/state/<key>/provisioned  the boot this worktree last ran provision on, or heard it was up to date
 //   <depot>/provisioned/<repoKey>.json    what provision left on this box
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,7 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { depotPaths, type Depot } from "./depot.ts";
-import { withLock } from "./lock.ts";
+import { withLock, writeAtomically } from "./lock.ts";
+import { pnpmSubcommand } from "./project.ts";
 import { expandInclude } from "./tree.ts";
 import type { RunRequest } from "./wire.ts";
 
@@ -26,12 +28,24 @@ const RETRY_MS = 20_000;
 /** Lockfile digests a provision record remembers, so worktrees on different lockfiles do not reprovision each other. */
 const PROVISION_LOCKS = 32;
 const LOCKFILE = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?)$/;
+/** Besides the lockfiles, what decides what an install installs: manifests, workspace and registry settings, hooks and patches. */
+const INSTALL_INPUT = /(?:^|\/)(?:package\.json5?|package\.yaml|pnpm-workspace\.yaml|\.npmrc|\.pnpmfile\.c?m?js|\.yarnrc(?:\.yml)?)$|(?:^|\/)patches\//;
 const BOOTSTRAP = path.join(import.meta.dirname, "bootstrap.sh");
-const TOOL_HOMES = [".cache/ms-playwright", ".cache/vibestack", ".quint"];
-const DPKG_STATUS = "/var/lib/dpkg/status";
+const RESTORE_WAIT_MS = 10 * 60_000;
+const RESTORE_POLL_MS = 3_000;
+const RESTORE_SAY_MS = 60_000;
+/** Questions to boat in a row that may go unanswered (several runs asking at once) before the restore wait gives up asking. */
+const RESTORE_UNANSWERED = 3;
+const RESTORE_ASK_AGAIN_MS = 1_000;
 
 const digest = (...parts: readonly string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const envNonNeg = (name: string, fallback: number): number => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export interface SetupStep { readonly command: string; readonly inputs: string }
@@ -43,7 +57,7 @@ export interface SetupRecord {
   readonly steps: readonly SetupStep[];
 }
 
-/** What provision left on this box: its commands, the lockfiles it ran against (newest first), and the tool homes it saw afterwards. */
+/** What provision left on this box: its commands, the lockfiles and provision inputs it ran against (newest first), and the tool homes it saw afterwards. */
 export interface ProvisionRecord {
   readonly commands: string;
   readonly locks: readonly string[];
@@ -61,30 +75,34 @@ export function planSetup(recorded: SetupRecord | null, wanted: SetupRecord, ins
   return { keep, run: wanted.steps.slice(keep) };
 }
 
+/** A tool directory a provision record keeps: not a hidden one a tool makes and prunes itself (`programs/.corrupt-*`), nor the package database's size and time an older record holds. */
+const isToolDir = (tool: string) => !tool.startsWith("dpkg ") && !path.basename(tool).startsWith(".");
+
 /**
  * Pure. Provision runs when its commands changed, when it never ran against
- * these lockfiles (its commands read node_modules: Playwright's browser, the
- * Quint evaluator's version), or when a tool home lost something it held.
+ * these lockfiles and provision inputs (its commands read node_modules and
+ * vendored source: Playwright's browser, the Quint evaluator's version, the
+ * Dafny a vendored doctor.ts names), or when a tool home lost something it held.
+ * An apt upgrade, another repository's provision included, is none of these.
  */
 export function provisionDue(record: ProvisionRecord | null, commands: string, locks: string, tools: readonly string[]): boolean {
   if (!record || record.commands !== commands || !record.locks.includes(locks)) return true;
   const now = new Set(tools);
-  return record.tools.some((tool) => !now.has(tool));
+  return record.tools.some((tool) => isToolDir(tool) && !now.has(tool));
 }
 
 /**
- * The directories, two levels deep, of ~/.cache/ms-playwright, ~/.cache/vibestack
- * and ~/.quint, plus the size and mtime of the dpkg status file. Directories
- * only: the files beside them are caches their tools prune. Directory metadata
- * only, so a disk that is still hydrating is never asked for file contents.
+ * The directories, two levels deep, of ms-playwright and vibestack in the
+ * commands' `cache` home and of ~/.quint, hidden ones apart. Directories only:
+ * the files beside them are caches their tools prune. Directory metadata only,
+ * so a disk that is still hydrating is never asked for file contents.
  */
-export function toolFingerprint(home = HOME): string[] {
+export function toolFingerprint(cache: string, home = HOME): string[] {
   const dirs = (dir: string) => {
-    try { return fs.readdirSync(path.join(home, dir), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => `${dir}/${entry.name}`); } catch { return []; }
+    try { return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join(dir, entry.name)).filter(isToolDir); } catch { return []; }
   };
-  const tools = TOOL_HOMES.flatMap((base) => dirs(base).flatMap((dir) => [dir, ...dirs(dir)]));
-  const dpkg = fs.statSync(DPKG_STATUS, { throwIfNoEntry: false });
-  return [...tools, ...(dpkg ? [`dpkg ${dpkg.size} ${dpkg.mtimeMs}`] : [])].sort();
+  const homes = [path.join(cache, "ms-playwright"), path.join(cache, "vibestack"), path.join(home, ".quint")];
+  return homes.flatMap((base) => dirs(base).flatMap((dir) => [dir, ...dirs(dir)])).sort();
 }
 
 function readJson<T>(file: string, parse: (value: Record<string, unknown>) => T | null): T | null {
@@ -102,14 +120,13 @@ const parseProvision = (value: Record<string, unknown>): ProvisionRecord | null 
   typeof value.commands === "string" && isStrings(value.locks) && isStrings(value.tools) && typeof value.at === "string"
     ? { commands: value.commands, locks: value.locks, tools: value.tools, at: value.at } : null;
 
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify(value));
-  fs.renameSync(`${file}.${process.pid}`, file);
-};
+const writeJson = (file: string, value: unknown) => writeAtomically(file, JSON.stringify(value));
 
-const run = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv) => new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
-  execFile(command, args, { env, timeout: 10 * 60_000, maxBuffer: 1 << 24 }, (error, stdout, stderr) => resolve({ ok: !error, stdout, stderr }));
+const run = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv, timeout = 10 * 60_000) => new Promise<{ ok: boolean; stdout: string; stderr: string; missing: boolean }>((resolve) => {
+  execFile(command, args, { env, timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    resolve({ ok: !error, stdout, stderr, missing: code === "ENOENT" || code === 126 || code === 127 });
+  });
 });
 
 /**
@@ -137,25 +154,93 @@ function uptimeSeconds(): number | null {
   try { return Number(fs.readFileSync("/proc/uptime", "utf8").split(" ")[0]); } catch { return null; }
 }
 
-/** Whether boat is still copying this box's disk in; any failure to ask counts as no. */
-async function hydrating(): Promise<boolean> {
-  const info = await run("boat", ["info", "self", "--json"], { ...process.env, BOAT_NO_UPDATE: "1" });
-  if (!info.ok) return false;
-  try { return (JSON.parse(info.stdout) as { sandbox?: { hydrated?: unknown } }).sandbox?.hydrated === false; } catch { return false; }
+/**
+ * What `<cli> info self --json` says of this box's disk: whether boat is still copying it in and how far it is, done
+ * when its answer says nothing of that (a box not made from a snapshot, an older boat) or it cannot ask (no such
+ * command), and null when it did not answer. `known`: the answer this process got from boat moments ago, if any, asked instead.
+ */
+async function restoring(cli = "boat", known: string | null = null): Promise<{ readonly done: boolean; readonly percent: number | null } | null> {
+  const info = known !== null ? { ok: true, stdout: known, missing: false } : await run(cli, ["info", "self", "--json"], { ...process.env, BOAT_NO_UPDATE: "1" }, 30_000);
+  if (!info.ok) return info.missing ? { done: true, percent: null } : null;
+  try {
+    const { sandbox } = JSON.parse(info.stdout) as { sandbox?: { hydrated?: unknown; hydration?: { percent?: unknown } | null } };
+    if (typeof sandbox?.hydrated !== "boolean") return { done: true, percent: null };
+    return { done: sandbox.hydrated, percent: typeof sandbox.hydration?.percent === "number" ? Math.floor(sandbox.hydration.percent) : null };
+  } catch { return { done: true, percent: null }; }
 }
 
-/** Digests of the setup inputs' names and contents, files inside submodules included: of all of them, and of the lockfiles alone. */
-function inputDigests(worktree: string, globs: readonly string[]): { readonly all: string; readonly locks: string } {
-  const all = createHash("sha256");
-  const locks = createHash("sha256");
-  for (const file of expandInclude(worktree, globs, { submodules: true })) {
-    const body = fs.readFileSync(path.join(worktree, file));
-    for (const hash of LOCKFILE.test(file) ? [all, locks] : [all]) hash.update(file).update("\0").update(body).update("\0");
+/**
+ * Waits until boat has finished copying a resumed box's disk in. Until then
+ * tool homes, the depot and the worktree are there in part: provision would
+ * install again what is on its way, and a check would see its tools replaced
+ * under it. Asked through the CLI that keeps the box on, on every run: a
+ * resume can keep the boot while the disk is copied in again. Says so each
+ * minute it waits; gives up after `waitMs`, when `stop` resolves, when the CLI
+ * cannot say, or when it leaves `RESTORE_UNANSWERED` questions in a row unanswered.
+ */
+export async function restored(
+  want: { readonly cli: string; readonly say: (text: string) => void; readonly stop: Promise<unknown>; readonly known?: string | null },
+  waitMs = RESTORE_WAIT_MS, pollMs = RESTORE_POLL_MS,
+): Promise<void> {
+  let stopped = false;
+  void want.stop.then(() => { stopped = true; });
+  const began = Date.now();
+  let known = want.known ?? null;
+  let unanswered = 0;
+  for (let saidAt = -Infinity; !stopped; await Promise.race([sleep(unanswered ? Math.min(pollMs, RESTORE_ASK_AGAIN_MS) : pollMs), want.stop])) {
+    const disk = await restoring(want.cli, known);
+    known = null;
+    if (!disk) { if (++unanswered >= RESTORE_UNANSWERED) return; continue; }
+    unanswered = 0;
+    if (disk.done) return;
+    if (Date.now() - began >= waitMs) {
+      want.say(`[remote] the box's disk is still restoring after ${Math.round(waitMs / 60_000)} minutes; starting anyway\n`);
+      return;
+    }
+    if (Date.now() - saidAt >= RESTORE_SAY_MS) {
+      want.say(`[remote] the box's disk is still restoring${disk.percent === null ? "" : ` (${disk.percent}%)`}; waiting for it\n`);
+      saidAt = Date.now();
+    }
   }
-  return { all: all.digest("hex").slice(0, 24), locks: locks.digest("hex").slice(0, 24) };
+}
+
+/**
+ * Digests of names and contents, files inside submodules included: `setup` of the setup inputs, `install` of the
+ * ones among them that decide what a package install installs, and `provision` of the lockfiles among them and of
+ * the provision inputs, which decide what provision installs.
+ */
+function inputDigests(worktree: string, setupInputs: readonly string[], provisionInputs: readonly string[]): { readonly setup: string; readonly install: string; readonly provision: string } {
+  const setup = createHash("sha256");
+  const install = createHash("sha256");
+  const provision = createHash("sha256");
+  const add = (hash: ReturnType<typeof createHash>, file: string, body: Buffer) => hash.update(file).update("\0").update(body).update("\0");
+  const among = (file: string, globs: readonly string[]) => globs.some((glob) => path.matchesGlob(file, glob));
+  for (const file of expandInclude(worktree, [...setupInputs, ...provisionInputs], { submodules: true })) {
+    const body = fs.readFileSync(path.join(worktree, file));
+    if (among(file, setupInputs)) add(setup, file, body);
+    if ((LOCKFILE.test(file) || INSTALL_INPUT.test(file)) && among(file, setupInputs)) add(install, file, body);
+    if ((LOCKFILE.test(file) && among(file, setupInputs)) || among(file, provisionInputs)) add(provision, file, body);
+  }
+  return { setup: setup.digest("hex").slice(0, 24), install: install.digest("hex").slice(0, 24), provision: provision.digest("hex").slice(0, 24) };
+}
+
+/**
+ * A setup step that only installs packages (`pnpm --dir tools install --frozen-lockfile`). Followed by a step that
+ * does more, it runs again when what it installs changes, not on every edit of a setup input: the steps after it
+ * answer for the rest, so what an install's lifecycle scripts make from other inputs belongs in such a step.
+ */
+function installsPackages(command: string): boolean {
+  if (/[;&|<>`$()]/.test(command)) return false;
+  const [tool, ...args] = command.trim().split(/\s+/);
+  if (tool === "pnpm") return ["install", "i"].includes(pnpmSubcommand(args).name ?? "");
+  return (tool === "npm" && ["ci", "install", "i"].includes(args[0] ?? "")) || (tool === "yarn" && (args.length === 0 || args[0] === "install"));
 }
 
 const isInstall = (argv: readonly string[]) => /^(?:pnpm|npm|yarn)$/.test(argv[0] ?? "") && ["install", "i", "add", "remove", "rm", "update", "up"].includes(argv[1] ?? "");
+
+export type PreparePhase = "setup" | "provision" | "start";
+/** The command list that stopped a run before its command, and its exit code. */
+export interface PrepareFailure { readonly phase: PreparePhase; readonly command: string; readonly code: number }
 
 export interface PrepareWant {
   readonly run: RunRequest;
@@ -167,95 +252,114 @@ export interface PrepareWant {
   readonly boot: string;
   /** Runs one setup, provision or start command in the worktree; resolves with its exit code. */
   readonly shell: (command: string) => Promise<number>;
-  readonly phase: (phase: "setup" | "provision" | "start", detail: string) => void;
+  readonly phase: (phase: PreparePhase, detail: string) => void;
   readonly say: (text: string) => void;
   readonly stopped: () => boolean;
+  readonly whenStopped?: Promise<unknown>;
+  /** Resolves once the box's disk is restored (or cannot be asked); a step that failed on a young box waits for it before trying again. */
+  readonly restored?: () => Promise<void>;
+  /** Optional clock override returning box uptime in seconds; defaults to `/proc/uptime`. */
+  readonly uptime?: () => number | null;
 }
 
 /**
- * Provision, the setup steps not yet done and the start commands, under the
- * worktree's lock, with provision's own lock inside it. Provision goes first
- * when node_modules already holds what the first setup step made of these
- * inputs, so setup's Turbo hashes see the tools later runs see; otherwise it
- * needs setup's node_modules and goes after. An install command is its own
- * setup: nothing runs before it but the setup of a node_modules another Node
- * or store made, which pnpm replaces only when told it has no terminal.
- * Resolves with the first failing exit code, or 0.
+ * The setup steps not yet done, then provision, then the start commands,
+ * under the worktree's lock, with provision's own lock inside it. Provision
+ * never goes before a setup step that is still to run: its commands need what
+ * setup installs, and a run that stopped mid-setup must not leave every later
+ * run failing in provision. The inputs are read inside the lock, so a run
+ * that waited for another's setup records the files that are there now. An
+ * install command is its own setup: nothing runs before it but the setup of a
+ * node_modules another Node or store made, which pnpm replaces only when told
+ * it has no terminal. Resolves with the first command list that failed, or null.
  */
-export async function prepare(want: PrepareWant): Promise<number> {
+export async function prepare(want: PrepareWant): Promise<PrepareFailure | null> {
   const { run: request, worktree, stateDir, depot } = want;
   const { needs } = request;
-  const digests = inputDigests(worktree, needs.setupInputs);
   const file = path.join(stateDir, "setup.json");
-  const wanted: SetupRecord = { epoch: digest(needs.node, depotPaths(depot, request.repoKey).store), steps: needs.setup.map((command) => ({ command, inputs: digests.all })) };
+  const paths = depotPaths(depot, request.repoKey);
   return withLock(path.join(stateDir, "lock"), async () => {
+    await withLock(paths.storeLock, () => undefined);
+    const digests = inputDigests(worktree, needs.setupInputs, needs.provisionInputs);
+    const later = (i: number) => needs.setup.slice(i + 1).some((command) => !installsPackages(command));
+    const steps = needs.setup.map((command, i) => ({ command, inputs: installsPackages(command) && later(i) ? digests.install : digests.setup }));
+    const wanted: SetupRecord = { epoch: digest(needs.node, paths.store), steps };
     const installed = fs.existsSync(path.join(worktree, "node_modules")) || !fs.existsSync(path.join(worktree, "package.json"));
     const recorded = readJson(file, parseSetup);
     const plan = planSetup(recorded, wanted, installed);
-    const setUp = async (): Promise<number> => {
+    const setUp = async (): Promise<PrepareFailure | null> => {
       if (plan.run.length) writeJson(file, { epoch: wanted.epoch, steps: wanted.steps.slice(0, plan.keep) } satisfies SetupRecord);
       for (const [i, step] of plan.run.entries()) {
         want.phase("setup", step.command);
         const code = await want.shell(step.command);
-        if (code !== 0) return code;
+        if (code !== 0) return { phase: "setup", command: step.command, code };
         writeJson(file, { epoch: wanted.epoch, steps: wanted.steps.slice(0, plan.keep + i + 1) } satisfies SetupRecord);
       }
-      return 0;
+      return null;
     };
-    if (isInstall(request.argv)) return installed && recorded?.epoch !== wanted.epoch ? setUp() : 0;
-    const ready = installed && (plan.keep > 0 || wanted.steps.length === 0);
-    let code = ready ? await provisionIfDue(want, digests.locks) : 0;
-    if (code === 0) code = await setUp();
-    if (code === 0 && !ready) code = await provisionIfDue(want, digests.locks);
-    return code === 0 ? startIfDue(want) : code;
+    if (isInstall(request.argv)) return installed && recorded?.epoch !== wanted.epoch ? setUp() : null;
+    return await setUp() ?? await provisionIfDue(want, digests.provision) ?? startIfDue(want);
   });
 }
 
-async function provisionIfDue(want: PrepareWant, locks: string): Promise<number> {
-  const { provision } = want.run.needs;
-  if (!provision.length) return 0;
-  const file = depotPaths(want.depot, want.run.repoKey).provisioned;
+/**
+ * Provision when it is due. When it is not, the worktree's first run on each
+ * boot hears so once, and, with no start commands, that provision does not
+ * run again after a restart: what it used to start on every boot is not running.
+ */
+async function provisionIfDue(want: PrepareWant, inputs: string): Promise<PrepareFailure | null> {
+  const { provision, start } = want.run.needs;
+  if (!provision.length) return null;
+  const { provisioned: file, cache } = depotPaths(want.depot, want.run.repoKey);
   const commands = digest(...provision);
+  const heard = path.join(want.stateDir, "provisioned");
+  const mark = `boot ${want.boot}`;
   return withLock(path.join(path.dirname(file), "lock"), async () => {
     const recorded = readJson(file, parseProvision);
-    if (!provisionDue(recorded, commands, locks, toolFingerprint())) return 0;
-    for (const command of provision) {
-      want.phase("provision", command);
-      const code = await patiently(want, "provision", command);
-      if (code !== 0) return code;
+    if (provisionDue(recorded, commands, inputs, toolFingerprint(cache))) {
+      for (const command of provision) {
+        want.phase("provision", command);
+        const code = await patiently(want, "provision", command);
+        if (code !== 0) return { phase: "provision", command, code };
+      }
+      const earlier = recorded?.commands === commands ? recorded.locks.filter((seen) => seen !== inputs) : [];
+      writeJson(file, { commands, locks: [inputs, ...earlier].slice(0, PROVISION_LOCKS), tools: toolFingerprint(cache), at: new Date().toISOString() } satisfies ProvisionRecord);
+    } else if (fs.readFileSync(heard, { encoding: "utf8", flag: "a+" }) !== mark) {
+      want.phase("provision", start.length ? "up to date" : "up to date; it does not run again after a restart, so what must (a database, a daemon) belongs in remote.start");
     }
-    const earlier = recorded?.commands === commands ? recorded.locks.filter((seen) => seen !== locks) : [];
-    writeJson(file, { commands, locks: [locks, ...earlier].slice(0, PROVISION_LOCKS), tools: toolFingerprint(), at: new Date().toISOString() } satisfies ProvisionRecord);
-    return 0;
+    fs.writeFileSync(heard, mark);
+    return null;
   });
 }
 
 /** The start commands, when this worktree has not run exactly them since the box booted: what they started does not outlive a stop. */
-async function startIfDue(want: PrepareWant): Promise<number> {
+async function startIfDue(want: PrepareWant): Promise<PrepareFailure | null> {
   const { start } = want.run.needs;
-  if (!start.length) return 0;
+  if (!start.length) return null;
   const file = path.join(want.stateDir, "started");
   const mark = digest(want.boot, ...start);
-  if (fs.readFileSync(file, { encoding: "utf8", flag: "a+" }) === mark) return 0;
+  if (fs.readFileSync(file, { encoding: "utf8", flag: "a+" }) === mark) return null;
   for (const command of start) {
     want.phase("start", command);
     const code = await patiently(want, "start", command);
-    if (code !== 0) return code;
+    if (code !== 0) return { phase: "start", command, code };
   }
   fs.writeFileSync(file, mark);
-  return 0;
+  return null;
 }
 
-/** A provision or start command that fails on a box up for under 15 minutes, or one boat is still hydrating, is retried up to 3 times 20 s apart: that disk is slow, not broken. */
+/** A provision or start command that fails on a box up for under 15 minutes is retried up to 3 times 20 s apart: that disk is slow, not broken. */
 async function patiently(want: PrepareWant, what: "provision" | "start", command: string): Promise<number> {
+  const youngS = envNonNeg("VS_YOUNG_S", YOUNG_S);
+  const retryMs = envNonNeg("VS_PREPARE_RETRY_MS", RETRY_MS);
   for (let retry = 0; ; retry++) {
     const code = await want.shell(command);
     if (code === 0 || retry === RETRIES || want.stopped()) return code;
-    const uptime = uptimeSeconds();
-    const why = uptime !== null && uptime < YOUNG_S ? "the box started minutes ago" : await hydrating() ? "the box's disk is still hydrating" : null;
-    if (!why) return code;
-    want.say(`[remote] ${what} step failed with exit ${code} while ${why}; retrying in ${RETRY_MS / 1000}s\n`);
-    await sleep(RETRY_MS);
+    const uptime = want.uptime ? want.uptime() : uptimeSeconds();
+    if (uptime === null || uptime >= youngS) return code;
+    want.say(`[remote] ${what} step failed with exit ${code} while the box started minutes ago; retrying once its disk is restored and ${retryMs / 1000}s have passed\n`);
+    const wait = Promise.all([want.restored?.(), sleep(retryMs)]);
+    await (want.whenStopped ? Promise.race([wait, want.whenStopped]) : wait);
     if (want.stopped()) return code;
   }
 }

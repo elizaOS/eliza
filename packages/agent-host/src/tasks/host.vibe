@@ -5,7 +5,7 @@ import {
   type TaskOwner, type TaskTransition,
 } from "@elizaos/core"
 import {
-  canFailStorage, canReconcile, dispatchIsCurrent, enabled, holdsSlot, machineOver, noOwner, presentationForConversation as presentation, reportedOutcome, serves,
+  Machine, canFailStorage, canReconcile, dispatchIsCurrent, enabled, holdsSlot, machine, machineOver, noOwner, presentationForConversation as presentation, reportedOutcome, serves,
   type Actuator, type Control, type Event, type Presentation, type TaskHost as TaskHostModel,
 } from "../../gen/agent__tasks.effect.vibe"
 import { initial as emptyTask, ownedRevision, type Interactive, type Operation, type OperationStatus, type Owner } from "../../gen/core__interactiveTask.effect.vibe"
@@ -686,19 +686,27 @@ export effect function createTaskHost(options: TaskHostOptions) {
       const next = try changed(base, owner, expectedRevision, [{ type: "extend-origin", origin, checkRef }], host.clock)
       const event: Event = { type: "extendOrigin", expectedRevision, origin, hostChecked: true }
       try host.gate(event)
-      try host.persist(next, false)
-      try host.commit(event, next)
+      const helper = host.actuator
+      const apply = helper?.scopeChanged?.bind(helper)
+      if (apply !== undefined) {
+        try tryPromise({
+          try: () => apply({ owner, taskId, epoch: next.task.epoch, allowedOrigins: [...next.task.allowedOrigins] }),
+          catch: () => refused("TASK_SCOPE_UNCONFIRMED", "The task scope changed, but the page policy was not confirmed"),
+        })
+      }
+      const saved = try exit(effect {
+        try host.persist(next, false)
+        try host.commit(event, next)
+      })
+      if (Exit.isFailure(saved)) {
+        try exit(host.persist(base, false))
+        if (apply !== undefined) {
+          try exit(tryPromise(() => apply({ owner, taskId, epoch: base.task.epoch, allowedOrigins: [...base.task.allowedOrigins] })))
+        }
+        throw Cause.squash(saved.cause)
+      }
       return next.task
     })
-    const helper = host.actuator
-    const apply = helper?.scopeChanged?.bind(helper)
-    const owner = host.launch
-    if (apply !== undefined && owner !== undefined) {
-      try tryPromise({
-        try: () => apply({ owner, taskId, epoch: task.epoch, allowedOrigins: [...task.allowedOrigins] }),
-        catch: () => refused("TASK_SCOPE_UNCONFIRMED", "The task scope changed, but the page policy was not confirmed"),
-      })
-    }
     return task
   }
 
@@ -743,6 +751,12 @@ export effect function createTaskHost(options: TaskHostOptions) {
     storageProbe: () => store.storageStatus(),
     settle: host.settle,
     close: host.close,
+  }
+}
+
+export effect function openTaskHostCustody() {
+  provide machine() {
+    return try Machine
   }
 }
 

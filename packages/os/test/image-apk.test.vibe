@@ -324,3 +324,108 @@ it.effect("Refuse an update that changes the signer or keeps the version, and re
   assert.deepStrictEqual(apkUpdateReceipt({ ...readback, installed: { sha256: undefined, versionCode: 7 }, candidate: { sha256: undefined, versionCode: 7 }, dataBefore: before, dataAfter: reordered }).passed, false)
   assert.deepStrictEqual(parseDigest("NOT-A-DIGEST"), { tag: "NotADigest" })
 })
+
+it.effect("Reject truncated ZIP64 extra fields and unverified local UNSET32 sizes when reading APK archives (spec/os/image/apk.md, \"Story: Put only a reviewed release APK into an image\")", effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const root = try scratch("apk-zip64")
+    const enc = new TextEncoder()
+    const payload = enc.encode("abc")
+    const crc = 0x352441c2
+    const name = enc.encode("AndroidManifest.xml")
+
+    const makeZip = (opts: {
+      readonly localSize?: number
+      readonly localCompressed?: number
+      readonly localExtra?: Uint8Array
+      readonly centralSize?: number
+      readonly centralCompressed?: number
+      readonly centralExtra?: Uint8Array
+    }): Uint8Array => {
+      const localExtra = opts.localExtra ?? new Uint8Array(0)
+      const centralExtra = opts.centralExtra ?? new Uint8Array(0)
+      const localLen = 30 + name.length + localExtra.length
+      const centralOffset = localLen + payload.length
+      const centralLen = 46 + name.length + centralExtra.length
+      const out = new Uint8Array(centralOffset + centralLen + 22)
+      const view = new DataView(out.buffer)
+
+      view.setUint32(0, 0x04034b50, true)
+      view.setUint16(4, 45, true)
+      view.setUint32(14, crc, true)
+      view.setUint32(18, opts.localCompressed ?? payload.length, true)
+      view.setUint32(22, opts.localSize ?? payload.length, true)
+      view.setUint16(26, name.length, true)
+      view.setUint16(28, localExtra.length, true)
+      out.set(name, 30)
+      out.set(localExtra, 30 + name.length)
+      out.set(payload, localLen)
+
+      view.setUint32(centralOffset, 0x02014b50, true)
+      view.setUint16(centralOffset + 4, 45, true)
+      view.setUint16(centralOffset + 6, 45, true)
+      view.setUint32(centralOffset + 16, crc, true)
+      view.setUint32(centralOffset + 20, opts.centralCompressed ?? payload.length, true)
+      view.setUint32(centralOffset + 24, opts.centralSize ?? payload.length, true)
+      view.setUint16(centralOffset + 28, name.length, true)
+      view.setUint16(centralOffset + 30, centralExtra.length, true)
+      out.set(name, centralOffset + 46)
+      out.set(centralExtra, centralOffset + 46 + name.length)
+
+      const eocd = centralOffset + centralLen
+      view.setUint32(eocd, 0x06054b50, true)
+      view.setUint16(eocd + 8, 1, true)
+      view.setUint16(eocd + 10, 1, true)
+      view.setUint32(eocd + 12, centralLen, true)
+      view.setUint32(eocd + 16, centralOffset, true)
+      return out
+    }
+
+    const zip64Extra = (values: readonly bigint[], declaredLength?: number): Uint8Array => {
+      const actual = values.length * 8
+      const buf = new Uint8Array(4 + actual)
+      const view = new DataView(buf.buffer)
+      view.setUint16(0, 0x0001, true)
+      view.setUint16(2, declaredLength ?? actual, true)
+      values.forEach((value, idx) => view.setBigUint64(4 + idx * 8, value, true))
+      return buf
+    }
+
+    const expectInvalid = effect (file: string, bytes: Uint8Array) => {
+      const target = path.join(root, file)
+      try files.writeFile(target, bytes)
+      const tag = (listAndroidArtifactEntries(target) catch (error) => error._tag)
+      assert.strictEqual(tag, "ArchiveInvalid", `${file} must be rejected`)
+    }
+
+    const truncatedZip64 = new Uint8Array(12)
+    const tv = new DataView(truncatedZip64.buffer)
+    tv.setUint16(0, 0x0001, true)
+    tv.setUint16(2, 4, true)
+    tv.setUint32(4, payload.length, true)
+    tv.setUint16(8, 0x0000, true)
+    tv.setUint16(10, 0x0000, true)
+    try expectInvalid("truncated-zip64.apk", makeZip({ centralSize: 0xffffffff, centralExtra: truncatedZip64 }))
+
+    try expectInvalid("local-unset-no-extra.apk", makeZip({ localSize: 0xffffffff }))
+
+    try expectInvalid("local-unset-mismatch.apk", makeZip({
+      localSize: 0xffffffff,
+      localCompressed: 0xffffffff,
+      localExtra: zip64Extra([999n, 3n]),
+    }))
+
+    const validPath = path.join(root, "valid-zip64.apk")
+    try files.writeFile(validPath, makeZip({
+      localSize: 0xffffffff,
+      localCompressed: 0xffffffff,
+      localExtra: zip64Extra([3n, 3n]),
+      centralSize: 0xffffffff,
+      centralCompressed: 0xffffffff,
+      centralExtra: zip64Extra([3n, 3n]),
+    }))
+    const listed = try listAndroidArtifactEntries(validPath)
+    assert.deepStrictEqual(listed, ["AndroidManifest.xml"])
+  }
+})

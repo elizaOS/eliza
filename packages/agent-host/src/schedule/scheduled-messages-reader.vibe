@@ -1,0 +1,20 @@
+// spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
+export interface ScheduledMessagesWindow {
+  readonly startAt: number
+  readonly endAt: number
+}
+
+export interface ReviewedPhoneText {
+  readonly kind: "SMS" | "MMS"
+  readonly direction: "INCOMING" | "OUTGOING"
+  readonly date: number
+  readonly body: string
+}
+
+export type ReviewedPhoneMessages =
+  | { readonly kind: "Read"; readonly texts: readonly ReviewedPhoneText[]; readonly partial: boolean }
+  | { readonly kind: "Unavailable" }
+
+export type ScheduledMessagesReader = (
+  window: ScheduledMessagesWindow, current: () => Promise<boolean>, signal: AbortSignal,
+) => Promise<ReviewedPhoneMessages>

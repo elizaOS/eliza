@@ -67,6 +67,7 @@ export function describeClockHandoff(operation: ClockHandoffOperation, product: 
 export function normalizeClockTimeZone(zone: unknown): string | undefined {
   if (typeof zone !== "string") return undefined
   if (zone === "+00:00" || zone === "-00:00") return "UTC"
+  if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(zone)) return resolveZone(zone) !== undefined ? zone : undefined
   return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)*$/u.test(zone) && zone.length <= 100 && resolveZone(zone) !== undefined ? zone : undefined
 }
 
@@ -117,13 +118,20 @@ export interface ClockHandoffForm {
 
 export type FormRefusal = { readonly refused: string }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export function buildClockHandoffRequest(form: ClockHandoffForm, timeZone: string): ClockHandoffRequest | FormRefusal {
   switch (form.action) {
     case "set": {
       const time = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(form.time)
       const zone = normalizeClockTimeZone(timeZone)
-      // eslint-disable-next-line no-control-regex -- Clock labels exclude C0 controls and DEL before the draft is offered.
-      if (time === null || form.label.length > 200 || /[\u0000-\u001f\u007f]/u.test(form.label)) return { refused: "Choose a valid time and a label up to 200 characters." }
+      if (time === null || form.label.length > 200 || hasControlChar(form.label)) return { refused: "Choose a valid time and a label up to 200 characters." }
       if (zone === undefined) return { refused: "The phone's time zone is not one Clock accepts." }
       const days = ascending(form.days)
       if (form.days.length > 0 && (days.length > 7 || new Set(days).size !== days.length || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7))) return { refused: "Choose each repeat day once." }

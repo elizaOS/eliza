@@ -1,11 +1,13 @@
 // spec/agent/plugins/profile.md, "Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last"; spec/agent/plugins/profile.md, "A refused plan loads nothing more"; spec/agent/plugins/profile.md, "The product plugin must be in the bundle"; spec/agent/plugins/profile.md, "A product route never claims a route prefix an agent module owns"; spec/agent/plugins/profile.md, "The agent is ready only when every allowed action is registered"; spec/agent/plugins/profile.md, "The worker is installed only after its executable digest matches the launch"; spec/agent/plugins/profile.md, "The worker never receives the credential, the launch token or the storage key"
+// spec/agent/plugins/profile.md, "Story: Swap a listed plugin's code while the agent runs"; spec/agent/plugins/profile.md, "A swap that claims another owner's route or action, or leaves the allowlist stale, restores the plugin it replaced"
 // spec/agent/access/routes.md, "A list is loaded whole or not at all"; spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"
 import { AgentRuntime, logger, type Character, type IMessageService, type RuntimeSettings, type UUID } from "@elizaos/core"
 import type { BootFailure, LaunchPolicy } from "../../gen/agent__host__launch.ts"
-import { Machine, cloudLinkPlugin, machine, overlaps, privacyPlugin, storagePlugin, type PlanFailure, type PlanPhase, type ProcessValue, type WorkerLaunch } from "../../gen/agent__plugins__profile.effect.vibe"
+import { Machine, cloudLinkPlugin, machine, overlaps, privacyPlugin, storagePlugin, swapClaims, type PlanFailure, type PlanPhase, type ProcessValue, type SwapOutcome, type WorkerLaunch } from "../../gen/agent__plugins__profile.effect.vibe"
 import type { LocalRoute } from "@elizaos/agent"
 import { pluginRouteListAccepted } from "../access/router.vibe"
 import { builtinModuleFactories } from "../plugins/profile.vibe"
+import { isAgentPlugin } from "../plugins/product.vibe"
 import { liveAsrRoutes } from "../voice/live-asr.vibe"
 import { ModuleRefused, actionNames, routePrefix, routePrefixes, type AgentPlugin, type ModuleContext, type ModuleFactory } from "./module.vibe"
 
@@ -35,11 +37,23 @@ export interface ComposeInput {
 
 export type ActionGate = (action: { readonly name: string }) => string | undefined
 
+export interface PluginReload {
+  readonly packageName: string
+  readonly plugin: unknown
+}
+
+export type SwapResult =
+  | { readonly kind: "settled"; readonly outcome: SwapOutcome }
+  | { readonly kind: "notLoaded"; readonly cause: "NotAPlugin" | "Renamed" }
+  | { readonly kind: "restart"; readonly cause: "AdapterChanged" | "AgentCrashed" }
+
 interface ComposedAgent {
   readonly runtime: AgentRuntime
-  readonly routes: readonly LocalRoute[]
+  readonly routesByPlugin: ReadonlyMap<string, readonly LocalRoute[]>
   readonly allowed: ReadonlySet<string>
+  routes(): readonly LocalRoute[]
   workerEnvironment(offered: readonly ProcessValue[]): ProcessValue[]!WorkerNotVerified
+  swap(reload: PluginReload): SwapResult!!
 }
 
 export error RuntimeFailed { cause: unknown }
@@ -60,7 +74,7 @@ export function bootFailureOf(failure: ComposeFailure): BootFailure {
   }
 }
 
-effect function planMachine() {
+export effect function openPluginPlan() {
   provide machine() {
     return try Machine
   }
@@ -70,6 +84,16 @@ effect function settled(plan: Machine.Shape, plugin: string) {
   const state = try plan.get()
   if (state.phase.tag === "Refused") throw new PlanRefused({ cause: state.phase.cause, plugin })
   return state
+}
+
+function adapterOwned(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  if ("_tag" in error && error._tag === "PluginAdapterRequiresReload") return true
+  return "cause" in error && adapterOwned(error.cause)
+}
+
+function ownedActions(runtime: AgentRuntime, name: string): string[] {
+  return (runtime.getPluginOwnership(name)?.actions ?? []).map((action) => action.name)
 }
 
 effect function register(runtime: AgentRuntime, plugin: AgentPlugin) {
@@ -111,7 +135,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     modules: input.modules ?? builtinModuleFactories,
     context: { ...input.context, runtime },
   }
-  const plan = try planMachine()
+  const plan = try openPluginPlan()
   plan.send({
     type: "choosePlan",
     bundled: [...sources.bundled.keys()],
@@ -122,14 +146,16 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     throw new PlanNotAdmitted({ phase: rejected.state.phase })
   }
   const voiceRoutes = liveAsrRoutes(runtime)
-  const routes: LocalRoute[] = [...voiceRoutes]
+  const routesByPlugin = new Map<string, readonly LocalRoute[]>([["@elizaos/agent/voice", voiceRoutes]])
+  const registered = new Map<string, AgentPlugin>()
   const voicePrefixes = [...new Set(voiceRoutes.map(({ path }) => routePrefix(path)))]
   let state = try settled(plan, "load list")
   while (state.next < state.order.length) {
     const name = state.order[state.next]
     const plugin = try planned(name, input, sources)
     const actions = try register(runtime, plugin)
-    routes.push(...(plugin.routes ?? []))
+    registered.set(name, plugin)
+    routesByPlugin.set(name, plugin.routes ?? [])
     const owned = name === storagePlugin ? [...routePrefixes(plugin), ...(input.hostRoutes ?? []), ...voicePrefixes] : routePrefixes(plugin)
     try orDie(plan.send({ type: "registerNext", actions, routes: owned }))
     state = try settled(plan, name)
@@ -140,7 +166,10 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     const prefixes = routePrefixes(product)
     const claimed = overlaps(prefixes, state.moduleRoutes)
     const actions = claimed ? [] : try register(runtime, product)
-    if (!claimed) routes.push(...(product.routes ?? []))
+    if (!claimed) {
+      registered.set(name, product)
+      routesByPlugin.set(name, product.routes ?? [])
+    }
     try orDie(plan.send({ type: "registerProduct", actions, routes: prefixes }))
     state = try settled(plan, name)
   }
@@ -151,15 +180,60 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
   try orDie(plan.send({ type: "finishPlan" }))
   state = try settled(plan, "allowlist")
   const refusedRoutes = new ModuleRefused({ module: "routes", reason: "The route list was refused whole" })
-  const routeListAccepted = try Effect.try({ try: () => pluginRouteListAccepted(routes), catch: () => refusedRoutes })
+  const routesOf = (owners: ReadonlyMap<string, readonly LocalRoute[]>) => [...owners.values()].flat()
+  const routeListAccepted = try Effect.try({ try: () => pluginRouteListAccepted(routesOf(routesByPlugin)), catch: () => refusedRoutes })
   if (!routeListAccepted) throw refusedRoutes
   const allowed: ReadonlySet<string> = new Set(state.allowed)
   runtime.messageService = input.messageService(runtime, (action) =>
     allowed.has(action.name) ? undefined : `Action ${action.name} is not available in this product`)
+  const restore = effect (previous: AgentPlugin) => {
+    const restored = try exit(tryPromise(() => runtime.reloadPlugin(previous)))
+    if (Exit.isSuccess(restored)) return true
+    logger.error({ src: "agent", agentId: runtime.agentId, plugin: previous.name, error: String(Cause.squash(restored.cause)) }, "The replaced plugin could not be registered again")
+    return false
+  }
+  const failedSwap = effect (restored: boolean): SwapResult!! => {
+    const failed = try orDie(plan.send({ type: "failSwap", restored }))
+    return failed.swap.tag === "RetireForRecovery" ? { kind: "restart", cause: "AgentCrashed" } : { kind: "settled", outcome: failed.lastSwap }
+  }
   return {
     runtime,
-    routes,
+    routesByPlugin,
+    routes: () => routesOf(routesByPlugin),
     allowed,
+    swap: effect (reload: PluginReload): SwapResult!! => {
+      const next = reload.plugin
+      if (!isAgentPlugin(next)) return { kind: "notLoaded", cause: "NotAPlugin" }
+      if (next.name !== reload.packageName) return { kind: "notLoaded", cause: "Renamed" }
+      const previous = registered.get(next.name)
+      if (previous === undefined) return { kind: "restart", cause: "AdapterChanged" }
+      const began = try exit(plan.send({ type: "beginSwap", name: next.name, priorActions: ownedActions(runtime, next.name) }))
+      if (Exit.isFailure(began)) return { kind: "restart", cause: "AdapterChanged" }
+      const declared = [...new Set((next.actions ?? []).map((action) => action.name))]
+      const routes = routePrefixes(next)
+      const candidate = new Map(routesByPlugin)
+      candidate.set(next.name, next.routes ?? [])
+      const listAccepted = Effect.try({ try: () => pluginRouteListAccepted(routesOf(candidate)), catch: () => new ModuleRefused({ module: next.name, reason: "The route list was refused whole" }) }) catch () => false
+      if (swapClaims(began.value, declared, routes, listAccepted).tag !== "Swapped") {
+        const refused = try orDie(plan.send({ type: "finishSwap", actions: declared, routes, listAccepted }))
+        return { kind: "settled", outcome: refused.lastSwap }
+      }
+      const reloaded = try exit(tryPromise(() => runtime.reloadPlugin(next)))
+      if (Exit.isFailure(reloaded)) {
+        if (adapterOwned(Cause.squash(reloaded.cause))) return { kind: "restart", cause: "AdapterChanged" }
+        logger.error({ src: "agent", agentId: runtime.agentId, plugin: next.name, error: String(Cause.squash(reloaded.cause)) }, "The new plugin code could not be registered")
+        return try failedSwap(try restore(previous))
+      }
+      const actions = [...new Set([...declared, ...ownedActions(runtime, next.name)])]
+      if (swapClaims(began.value, actions, routes, listAccepted).tag !== "Swapped" && !(try restore(previous))) return try failedSwap(false)
+      const settledPlan = try orDie(plan.send({ type: "finishSwap", actions, routes, listAccepted }))
+      if (settledPlan.lastSwap.tag === "Swapped") {
+        registered.set(next.name, next)
+        routesByPlugin.set(next.name, next.routes ?? [])
+      }
+      logger.info({ src: "agent", agentId: runtime.agentId, plugin: next.name, outcome: settledPlan.lastSwap.tag }, "Plugin swapped")
+      return { kind: "settled", outcome: settledPlan.lastSwap }
+    },
     workerEnvironment: effect (offered: readonly ProcessValue[]) => {
       const next = plan.send({ type: "spawnWorker", offered: [...offered] }) catch effect (rejected) => {
         throw new WorkerNotVerified({ phase: rejected.state.phase })

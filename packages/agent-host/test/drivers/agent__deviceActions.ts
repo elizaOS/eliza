@@ -12,6 +12,7 @@ import {
   type RequestTerms,
 } from "../../src/device-actions/store.vibe";
 import { openDeviceStorage } from "../../src/storage/index.vibe";
+import { fixedClock } from "../support/driver-harness.ts";
 import { scratchDirectory, type Scratch } from "../support/scratch.ts";
 import { tracedOwner } from "../support/traced-owner.auth.ts";
 
@@ -48,15 +49,7 @@ let claimBinding: ClaimRef | undefined;
 
 Date.now = () => (clockActive ? now : wallClock());
 
-const clock: Clock.Clock = {
-  currentTimeMillisUnsafe: () => now,
-  currentTimeMillis: Effect.sync(() => now),
-  currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
-  currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
-  monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
-  monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
-  sleep: () => Effect.void,
-};
+const clock: Clock.Clock = fixedClock(() => now);
 
 async function withClock<A>(work: () => Promise<A>): Promise<A> {
   clockActive = true;

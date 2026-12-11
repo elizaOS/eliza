@@ -1,10 +1,26 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+function isValidEmailDomain(domain: string): boolean {
+  if (domain.length < 3 || domain.startsWith(".") || domain.endsWith(".")) return false
+  const labels = domain.split(".")
+  if (labels.length < 2) return false
+  for (const label of labels) {
+    if (label.length === 0 || label.startsWith("-") || label.endsWith("-")) return false
+    for (let i = 0; i < label.length; i += 1) {
+      const code = label.charCodeAt(i)
+      if (!isDomainChar(code) || code === 46) return false
+    }
+  }
+  return true
+}
+
 export function basicEmailValid(value: string): boolean {
   const at = value.indexOf("@")
   if (at <= 0 || at !== value.lastIndexOf("@")) return false
   if (containsAsciiWhitespace(value)) return false
+  const local = value.slice(0, at)
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
   const domain = value.slice(at + 1)
-  return domain.length >= 3 && domain.slice(1, -1).includes(".")
+  return isValidEmailDomain(domain)
 }
 
 export function findBasicEmailSpans(
@@ -108,6 +124,7 @@ function isEmailAtomChar(code: number): boolean {
     || code === 43
     || code === 45
     || code === 47
+    || code === 61
     || code === 63
     || code === 94
     || code === 95

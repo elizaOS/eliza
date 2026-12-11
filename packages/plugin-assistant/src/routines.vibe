@@ -1,10 +1,11 @@
-// spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"
-import { createReminderPresentation, stringToUuid, type Action, type ActionResult, type IAgentRuntime, type Provider } from "@elizaos/core"
+// spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"; spec/assistant/routines.md, "The owner's routines are offered to a turn that asks for them"; spec/assistant/routines.md, "OWNER_ROUTINES manages the owner's recurring habits and routines for the owner alone"
+import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type Routines } from "../gen/assistant__routines.effect.vibe"
-import { Facts, Scheduler, onAgent, parametersOf, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
+import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type MaybeRoutineActionDays, type MaybeRoutineActionWindows, type RoutineActionDay, type RoutineActionWindow, type Routines, ownerRoutinesAction as ownerRoutinesActionInstance, ownerRoutinesProvider as ownerRoutinesProviderInstance } from "../gen/assistant__routines.effect.vibe"
+import type { MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
+import { Facts, Scheduler, issueReminderPresentation, onAgent, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
-import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt } from "./replies.vibe"
+import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "./requests.schema.vibe"
 import { hhmm, minuteOf } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
@@ -121,8 +122,8 @@ export effect function createRoutine(input: RoutineCreate) {
 
 effect function offerTemplate(templateKey: string) {
   provide stored(offeredKey) {
-    const offered = (try Machine).send({ type: "seedRoutine", templateKey }) catch (refused) => refused
-    return !(offered instanceof Rejected)
+    const offered = (try Machine).send({ type: "seedRoutine", templateKey }) catch () => undefined
+    return offered !== undefined
   }
 }
 
@@ -193,7 +194,7 @@ effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
     lastShown !== undefined && current.definition === "DefinitionActive" && current.occurrence === "OccurrencePending" && current.shown &&
     current.occurrences === lastShown.occurrence && current.snoozes === (lastShown.snoozes ?? 0)
   if (answer.op === "unmute" && lastShown !== undefined && taskIdsOf(record).includes(lastShown.taskId) && restorable(state)) {
-    const presentation = Effect.try({ try: () => createReminderPresentation(record.title, record.title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
+    const presentation = try issueReminderPresentation(record.title, record.title, "Routine")
     if (presentation !== undefined) {
       const shown = stepRoutine(routineId, { type: "showOccurrence" }, restorable) catch () => undefined
       if (shown !== undefined) {
@@ -227,7 +228,7 @@ export effect function deliverRoutine(task: TaskRow) {
     return { kind: "undeliverable", error: "The task is not scheduled for this routine" } satisfies DeliveryAnswer
   }
   const title = typeof task.metadata.title === "string" && task.metadata.title.trim() !== "" ? task.metadata.title : task.promptInstructions
-  const presentation = Effect.try({ try: () => createReminderPresentation(title, title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
+  const presentation = try issueReminderPresentation(title, title, "Routine")
   if (presentation === undefined) return { kind: "undeliverable", error: "The routine has no text to present" } satisfies DeliveryAnswer
   let state = try routineState(routineId)
   if (state.definition !== "DefinitionActive") return { kind: "undeliverable", error: "The routine is not active" } satisfies DeliveryAnswer
@@ -291,7 +292,7 @@ export effect function deliverRoutineNudge(task: TaskRow) {
   const waiting = state.definition === "DefinitionActive" && !state.muted && state.occurrence === "OccurrenceVisible" && state.occurrences === occurrence && state.snoozes === snoozes
   if (!waiting) return { kind: "delivered" } satisfies DeliveryAnswer
   const body = `${task.promptInstructions.trim()} is still waiting for you`
-  const presentation = Effect.try({ try: () => createReminderPresentation(body, body, "Routine"), catch: () => "unpresentable" }) catch () => undefined
+  const presentation = try issueReminderPresentation(body, body, "Routine")
   if (presentation === undefined) return { kind: "undeliverable", error: "The routine has no text to present" } satisfies DeliveryAnswer
   return try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
 }
@@ -322,7 +323,7 @@ export function routineRoutes(agent: () => IAgentRuntime | undefined): LocalRout
       method: "POST", path: "/api/personal-assistant/routines",
       handler: ({ body }) => {
         const input = decodeCreate(body)
-        return Option.isNone(input) || routineCrons(input.value) === undefined ? malformed : run(async (runtime) => {
+        return Option.isNone(input) || input.value.title.trim() === "" || routineCrons(input.value) === undefined ? malformed : run(async (runtime) => {
           const made = await onAgent(runtime, createRoutine(input.value))
           return { status: made.created ? 201 : 200, body: { routine: made.routine, idempotency: { key: input.value.idempotencyKey, replayed: !made.created } } }
         })
@@ -388,6 +389,9 @@ export effect function changeRoutine(input: unknown, messageId: string) {
     return { success: true, text: routines.length === 0 ? "You have no routines." : routines.map((routine) => `- "${routine.title}" (${routine.status}, ${routineTimes(routine)})`).join("\n"), data: { routines } } satisfies ActionResult
   }
   if (request.op === "create") {
+    if (request.title.trim() === "") {
+      return { success: false, text: "What should the routine be called?", data: { outcome: "ROUTINE_TITLE_MISSING" } } satisfies ActionResult
+    }
     if (routineCrons(request) === undefined) {
       return { success: false, text: "Say when the routine comes: morning, afternoon, evening or night, or exact times such as 07:30, every day or on named weekdays.", data: { outcome: "ROUTINE_TIME_INVALID" } } satisfies ActionResult
     }
@@ -435,29 +439,64 @@ export effect function changeRoutine(input: unknown, messageId: string) {
   }
 }
 
-export const ownerRoutinesAction: Action = {
-  name: routineActionName,
+const routineWindowWire: Readonly<Record<RoutineActionWindow, string>> = { Morning: "morning", Afternoon: "afternoon", Evening: "evening", Night: "night" }
+const routineDayWire: Readonly<Record<RoutineActionDay, string>> = { Mon: "mon", Tue: "tue", Wed: "wed", Thu: "thu", Fri: "fri", Sat: "sat", Sun: "sun" }
+const maybeRoutineText = (value: MaybeText) => value.tag === "SomeText" ? value.given : undefined
+const maybeRoutineTexts = (value: MaybeTexts) => value.tag === "SomeTexts" ? [...value.given] : undefined
+const maybeRoutineWindows = (value: MaybeRoutineActionWindows) => value.tag === "SomeRoutineActionWindows" ? value.given.map((w) => routineWindowWire[w]) : undefined
+const maybeRoutineDays = (value: MaybeRoutineActionDays) => value.tag === "SomeRoutineActionDays" ? value.given.map((d) => routineDayWire[d]) : undefined
+
+const settledRoutine = (result: ActionResult) => settledActionResult(result, "The routine could not be changed.")
+
+const runRoutineOp = (runtime: IAgentRuntime, messageId: string, input: Record<string, unknown>) =>
+  onAgent(runtime, Effect.catch(changeRoutine(input, messageId), (failed) => Effect.succeed({ success: false, text: "The routine could not be changed.", ...forTheOwner("Your routines couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))
+
+export const ownerRoutinesAction: Action = defineAction(ownerRoutinesActionInstance, {
   description: "Owner's recurring habits/routines (use OWNER_REMINDERS for one-time reminders). Create with windows or HH:MM times; changes match 1 routine by title or id.",
   similes: ["ROUTINES", "HABITS", "CREATE_ROUTINE", "ADD_HABIT", "PAUSE_ROUTINE", "DELETE_ROUTINE", "COMPLETE_ROUTINE"],
-  parameters: [
-    { name: "op", required: true, description: "Op.", schema: { type: "string", enum: ["create", "pause", "resume", "archive", "delete", "list", "complete", "skip", "snooze", "mute", "unmute"] } },
-    { name: "title", required: false, description: "create: title.", schema: { type: "string" } },
-    { name: "windows", required: false, description: "create: morning(09:00), afternoon(15:00), evening(18:00), night(21:00).", schema: { type: "array", items: { type: "string", enum: ["morning", "afternoon", "evening", "night"] } } },
-    { name: "times", required: false, description: "create: HH:MM (owner clock) if named.", schema: { type: "array", items: { type: "string", maxLength: 5 } } },
-    { name: "days", required: false, description: "create: mon..sun if named (default daily).", schema: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } } },
-    { name: "target", required: false, description: "Non-create/list: title or id.", schema: { type: "string" } },
-  ],
-  tags: ["domain:routines", "capability:write", "effect:receipt-required"],
-  roleGate: { minRole: "OWNER" },
-  validate: async () => true,
-  handler: async (runtime, message, _state, options) => {
-    const { messageId } = requestOf(message)
-    return onAgent(runtime, Effect.catch(changeRoutine(parametersOf(options), messageId), (failed) => Effect.succeed({ success: false, text: "The routine could not be changed.", ...forTheOwner("Your routines couldn't be reached just now."), data: { outcome: failed._tag } } satisfies ActionResult)))
+  describe: {
+    action: "Op.",
+    title: "create: title.",
+    windows: "create: morning(09:00), afternoon(15:00), evening(18:00), night(21:00).",
+    times: "create: HH:MM (owner clock) if named.",
+    days: "create: mon..sun if named (default daily).",
+    target: "Non-create/list: title or id.",
   },
+  aliases: { list: "ListRoutines" },
+  tags: ["domain:routines", "capability:write", "effect:receipt-required"],
+  handle: {
+    Create: async ({ title, windows, times, days }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, {
+      op: "create",
+      ...(maybeRoutineText(title) === undefined ? {} : { title: maybeRoutineText(title) }),
+      ...(maybeRoutineWindows(windows) === undefined ? {} : { windows: maybeRoutineWindows(windows) }),
+      ...(maybeRoutineTexts(times) === undefined ? {} : { times: maybeRoutineTexts(times) }),
+      ...(maybeRoutineDays(days) === undefined ? {} : { days: maybeRoutineDays(days) }),
+    })),
+    Pause: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "pause", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Resume: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "resume", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Archive: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "archive", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Delete: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "delete", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    ListRoutines: async (_input, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "list" })),
+    Complete: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "complete", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Skip: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "skip", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Snooze: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "snooze", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Mute: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "mute", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+    Unmute: async ({ target }, { runtime, message }) => settledRoutine(await runRoutineOp(runtime, requestOf(message).messageId, { op: "unmute", ...(maybeRoutineText(target) === undefined ? {} : { target: maybeRoutineText(target) }) })),
+  },
+})
+
+export effect function routineStep(routineId: string, event: Event) {
+  provide stored(stateKey(routineId)) {
+    const machine = try Machine
+    return machine.send(event) catch () => undefined
+  }
 }
 
-export const ownerRoutinesProvider: Provider = {
-  name: "PERSONAL_ASSISTANT_ROUTINES",
+export effect function routineStateOf(routineId: string) {
+  return try routineState(routineId)
+}
+
+export const ownerRoutinesProvider = defineProvider(ownerRoutinesProviderInstance, {
   description: "The owner's routines, with their status, times and ids.",
   dynamic: true,
   private: true,
@@ -466,4 +505,4 @@ export const ownerRoutinesProvider: Provider = {
     const lines = routines.map((routine) => `- "${routine.title}" (${routine.status}, ${routineTimes(routine)}) id ${routine.id}`)
     return { text: lines.length === 0 ? "" : ["# Owner routines", ...lines].join("\n"), data: { routines } }
   },
-}
+})

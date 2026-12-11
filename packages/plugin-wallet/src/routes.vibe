@@ -1,7 +1,11 @@
 // spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { WalletAsk, WalletDecision, WalletNativeExport, WalletNativeImportFinish, WalletNativeImportPreview, WalletSwitch, walletPaths, type WalletRefusal } from "@elizaos/plugin-wallet-client"
-import { familyOf } from "./networks.vibe"
+import {
+  WalletAsk, WalletDecision, WalletNativeExport, WalletNativeImportFinish, WalletNativeImportPreview,
+  WalletOperationPreviewRequest, WalletSwitch, walletPaths,
+  type WalletOperationPreviewResponse, type WalletRefusal,
+} from "@elizaos/plugin-wallet-client"
+import { familyNames, familyOf } from "./networks.vibe"
 import { WalletRefused, WalletUnreachable, type Wallet } from "./wallet.vibe"
 
 module node {
@@ -17,6 +21,7 @@ const decideBody = Schema.decodeUnknownOption(WalletDecision, { onExcessProperty
 const exportBody = Schema.decodeUnknownOption(WalletNativeExport, { onExcessProperty: "error" })
 const importPreviewBody = Schema.decodeUnknownOption(WalletNativeImportPreview, { onExcessProperty: "error" })
 const importFinishBody = Schema.decodeUnknownOption(WalletNativeImportFinish, { onExcessProperty: "error" })
+const previewOperationBody = Schema.decodeUnknownOption(WalletOperationPreviewRequest, { onExcessProperty: "error" })
 
 export type WalletRoute = NonNullable<AgentPlugin["routes"]>[number]
 type Answer = { readonly status: number; readonly body: object }
@@ -111,10 +116,11 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         const sent = Option.getOrUndefined(askBody(body ?? {}))
         const family = familyOf(sent?.family ?? "")
         if (sent === undefined || family === undefined) return malformed
-        return replied(wallet.ask({
+        return replied(Effect.map(wallet.ask({
           family, token: sent.token ?? "", recipient: sent.recipient.trim(), amount: sent.amount.trim(),
           ...(sent.account === undefined ? {} : { account: sent.account }),
-        }, "OwnerAsks"), signal)
+          ...(sent.service === undefined ? {} : { service: sent.service }),
+        }, "OwnerAsks"), ({ request }) => request), signal)
       },
     },
     {
@@ -130,6 +136,53 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         const id = requestId(parameters)
         const sent = Option.getOrUndefined(decideBody(body ?? {}))
         return id === undefined || sent === undefined ? malformed : replied(wallet.decide(id, sent), signal)
+      },
+    },
+    {
+      method: "GET", path: walletPaths.spendRoom,
+      query: [
+        { key: "family", accepts: { kind: "pattern", pattern: "(evm|solana)" } },
+        { key: "asset", accepts: { kind: "pattern", pattern: "[A-Za-z0-9._:-]{1,64}" } },
+        { key: "service", accepts: { kind: "pattern", pattern: "[A-Za-z0-9._:-]{1,64}" } },
+      ],
+      handler: ({ query, signal }) => {
+        const family = familyOf(query.get("family") ?? "")
+        if (family === undefined) return malformed
+        const asset = query.get("asset")
+        const service = query.get("service")
+        return replied(wallet.spendRoom({
+          family,
+          ...(asset === undefined ? {} : { asset }),
+          ...(service === undefined ? {} : { service }),
+        }), signal)
+      },
+    },
+    {
+      method: "POST", path: walletPaths.previewOperation, maxBodyBytes: 4096,
+      handler: ({ body, signal }) => {
+        const sent = Option.getOrUndefined(previewOperationBody(body ?? {}))
+        const family = familyOf(sent?.family ?? "")
+        if (sent === undefined || family === undefined) return malformed
+        const { family: _familyName, ...rest } = sent
+        return replied(Effect.map(wallet.previewOperation({ ...rest, family }), (preview): WalletOperationPreviewResponse => ({
+          intentId: preview.run.intent.intentId,
+          commitment: preview.run.intent.commitment,
+          family: familyNames[preview.terms.family],
+          chainId: preview.terms.chainId,
+          backend: preview.terms.backend,
+          operation: preview.terms.operation,
+          intentMode: sent.intentMode,
+          account: preview.terms.account,
+          recipient: preview.terms.recipient,
+          asset: preview.terms.asset,
+          atomicUnits: preview.terms.atomicUnits,
+          venueId: preview.quote.venueId,
+          observedAt: preview.quote.observedAt,
+          quoteUntil: preview.run.quoteUntil,
+          maximumFee: preview.maximumFee,
+          simulationOk: preview.simulationOk,
+          requiresReview: preview.requiresReview,
+        })), signal)
       },
     },
   ]

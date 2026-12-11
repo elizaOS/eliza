@@ -1,0 +1,9 @@
+// spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export type StoreDriver = Sender<"RouteOperator" | "ChatOwner">
+
+export const routeOperator: Sender<"RouteOperator"> = authenticated("RouteOperator")
+export function chatOwner(signedIn: "ChatOwner"): Sender<"ChatOwner"> {
+  return authenticated(signedIn)
+}

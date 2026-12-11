@@ -1,0 +1,80 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildAgentMainSessionKey,
+  buildAgentSessionKey,
+  normalizeAccountId,
+  normalizeAgentId,
+  parseAgentSessionKey,
+  resolveThreadParentSessionKey,
+  toAgentStoreSessionKey,
+} from "../src/utils/session-key.vibe"
+
+describe("Session key parsing and ID normalization (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  it("does not misparse agentId 'thread' or empty thread suffixes as threaded session keys", () => {
+    const threadAgent = parseAgentSessionKey("agent:thread:main")
+    assert.isNotNull(threadAgent)
+    assert.strictEqual(threadAgent.agentId, "thread")
+    assert.strictEqual(threadAgent.rest, "main")
+    assert.isUndefined(threadAgent.threadId)
+    assert.isUndefined(threadAgent.parentKey)
+    assert.strictEqual(resolveThreadParentSessionKey("agent:thread:main"), "agent:thread:main")
+
+    const rootThread = parseAgentSessionKey("agent:main:thread:123")
+    assert.isNotNull(rootThread)
+    assert.isUndefined(rootThread.parentKey)
+    assert.isUndefined(rootThread.threadId)
+
+    const emptyThread = parseAgentSessionKey("agent:main:discord:channel:42:thread:")
+    assert.isNotNull(emptyThread)
+    assert.isUndefined(emptyThread.threadId)
+    assert.isUndefined(emptyThread.parentKey)
+
+    const validThread = parseAgentSessionKey("agent:main:discord:channel:42:thread:99")
+    assert.isNotNull(validThread)
+    assert.strictEqual(validThread.threadId, "99")
+    assert.strictEqual(validThread.parentKey, "agent:main:discord:channel:42")
+    assert.strictEqual(resolveThreadParentSessionKey("agent:main:discord:channel:42:thread:99"), "agent:main:discord:channel:42")
+  })
+
+  it("normalizes the agent segment in generic session keys like the main-session builder", () => {
+    assert.strictEqual(
+      buildAgentSessionKey("My Agent", "main"),
+      buildAgentMainSessionKey({ agentId: "My Agent" }),
+    )
+    assert.strictEqual(buildAgentSessionKey("", "main"), "agent:main:main")
+    assert.notStrictEqual(
+      buildAgentSessionKey("a:b", "main"),
+      buildAgentSessionKey("a", "b:main"),
+    )
+    assert.strictEqual(
+      parseAgentSessionKey(buildAgentSessionKey("a:b", "main"))?.agentId,
+      "a-b",
+    )
+  })
+
+  it("normalizes agent and account IDs to satisfy valid identifier rules and handles case-insensitive MAIN requestKey", () => {
+    const validIdRe = /^[a-z0-9][a-z0-9_-]{0,63}$/
+    for (const raw of ["___bot", "-_bot", "___", `${"a".repeat(63)} b`, `${"x".repeat(62)}--y`]) {
+      const normalizedAgent = normalizeAgentId(raw)
+      const normalizedAccount = normalizeAccountId(raw)
+      assert.match(normalizedAgent, validIdRe, `normalizeAgentId(${JSON.stringify(raw)}) => ${normalizedAgent}`)
+      assert.isFalse(normalizedAgent.endsWith("-"), `trailing dash in ${normalizedAgent}`)
+      assert.match(normalizedAccount, validIdRe, `normalizeAccountId(${JSON.stringify(raw)}) => ${normalizedAccount}`)
+      assert.isFalse(normalizedAccount.endsWith("-"), `trailing dash in ${normalizedAccount}`)
+    }
+    assert.strictEqual(normalizeAgentId("___bot"), "bot")
+    assert.strictEqual(normalizeAgentId("___"), "main")
+    assert.strictEqual(normalizeAccountId("___"), "default")
+    assert.strictEqual(normalizeAgentId(`${"a".repeat(63)} b`), "a".repeat(63))
+
+    assert.strictEqual(
+      toAgentStoreSessionKey({ agentId: "alpha", requestKey: "MAIN", mainKey: "custom" }),
+      "agent:alpha:custom",
+    )
+    assert.strictEqual(
+      toAgentStoreSessionKey({ agentId: "alpha", requestKey: " main ", mainKey: "custom" }),
+      "agent:alpha:custom",
+    )
+  })
+})

@@ -1,0 +1,25 @@
+{
+  "origin": "journey \"Story: Settle every call once\" / \"A known outcome charges the actual cost, beyond the hold only from free credits, and leaves the rest uncollected\"",
+  "seed": 1,
+  "trace": [
+    [
+      "a",
+      {
+        "type": "reserve",
+        "key": {
+          "service": "MeteredMaps",
+          "caller": "c1",
+          "requestId": "m1",
+          "part": {
+            "tag": "WholeRequest"
+          }
+        },
+        "quote": 1,
+        "lane": "SponsoredMaps",
+        "allowanceAvailable": 2,
+        "creditAvailable": 1,
+        "now": 8100000
+      }
+    ]
+  ]
+}

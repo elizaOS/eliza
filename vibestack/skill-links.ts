@@ -1,15 +1,31 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Single-quote a word for POSIX shells when it contains anything outside safe filename/flag characters. */
+export const shellQuote = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
 export const SKILL_ROOT = ".agents/skills";
+
+/** A Vibestack command as every hint names it: through pnpm, since a project's `vibestack` is a dependency's bin and not on PATH. */
+export function vibestackCommand(args: string): string {
+  return `pnpm exec vibestack ${args}`;
+}
+
 /** Where `vibestack worktrees add` puts a worktree, under the main worktree's root. */
 export const WORKTREE_DIR = ".worktrees";
 /** The worktree registry, at the main worktree's root and ignored by git. */
 export const REGISTRY = ".worktrees.json";
 export const TOOL_IGNORE_DIRS = ["gen", ".spec-cache", ".studio", "dist", ".vibe", ".cache", ".turbo", ".alchemy", ".wrangler", WORKTREE_DIR] as const;
 export const GENERATED_AGENT_DIRECTORIES = [".claude", ".codex", ".cursor", ".droid", ".factory", ".gemini", ".grok", ".grokbot", ".muse", ".t3"];
-export const GENERATED_AGENT_IGNORES = ["/.claude/", "/CLAUDE.md", ...GENERATED_AGENT_DIRECTORIES.filter((agent) => agent !== ".claude").map((agent) => `/${agent}/skills`)];
+/** Where agents keep worktrees inside the repository, under the main worktree's root. */
+export const IN_REPO_WORKTREES = { claude: ".claude/worktrees", muse: ".muse/worktrees" } as const;
+/** What git ignores of the agents' directories: the links `link` makes, and the worktrees an agent keeps in the repository. */
+export const GENERATED_AGENT_IGNORES = ["/.claude/", "/CLAUDE.md", ...GENERATED_AGENT_DIRECTORIES.filter((agent) => agent !== ".claude").map((agent) => `/${agent}/skills`), `/${IN_REPO_WORKTREES.muse}/`];
 
 export interface PackageAssets {
   pkgRoot: string;
@@ -17,6 +33,8 @@ export interface PackageAssets {
   agentsMd: string;
   specMd: string;
   claudeSettings: string;
+  /** The starter template's pnpm-workspace.yaml, whose overrides a workspace root an upgrade repairs gains. */
+  templateWorkspace: string;
   skillsDirs: string[];
   packageJson: Record<string, unknown>;
 }
@@ -54,6 +72,7 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
     agentsMd: pickFile("AGENTS.md", "AGENTS.md"),
     specMd: pickFile("SPEC.md", "SPEC.md"),
     claudeSettings: pickFile("claude-settings.json", ".agents/claude-settings.json"),
+    templateWorkspace: pickFile("pnpm-workspace.yaml", "vibestack/template/pnpm-workspace.yaml"),
     skillsDirs,
     packageJson: pkgJson,
   };
@@ -108,6 +127,11 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
       if (!availableDirectory(parent, warn)) continue;
       const destination = path.join(parent, "skills");
       if (fs.lstatSync(destination, { throwIfNoEntry: false })?.isDirectory()) {
+        for (const entry of fs.readdirSync(destination, { withFileTypes: true })) {
+          const link = path.join(destination, entry.name);
+          const target = entry.isSymbolicLink() ? path.resolve(destination, fs.readlinkSync(link)) : undefined;
+          if (target && path.dirname(target) === canonical && !fs.existsSync(target)) fs.unlinkSync(link);
+        }
         for (const name of skills) ensureLink(path.join(canonical, name), path.join(destination, name), "dir");
       } else ensureLink(canonical, destination, "dir");
       if (agent === ".claude" && fs.existsSync(settingsPath)) ensureLink(settingsPath, path.join(parent, "settings.json"), "file");
@@ -119,8 +143,13 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
   if (fs.existsSync(agentsFile)) {
     const existing = fs.lstatSync(claudeFile, { throwIfNoEntry: false });
     if (!existing) {
-      fs.symlinkSync("AGENTS.md", claudeFile, "file");
-      linked.push("CLAUDE.md");
+      try {
+        fs.symlinkSync("AGENTS.md", claudeFile, "file");
+        linked.push("CLAUDE.md");
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        if (!pointsTo(claudeFile, agentsFile)) warn(`Preserved ${claudeFile}. Expected a link to AGENTS.md.`);
+      }
     } else if (existing.isSymbolicLink() && !pointsTo(claudeFile, agentsFile)) {
       warn(`Preserved ${claudeFile}. Expected a link to AGENTS.md.`);
     }
@@ -162,6 +191,10 @@ const OUR_LINES = [`# ${HOOK_MARKER}`, POST_CHECKOUT_LINE];
 const POST_CHECKOUT = `#!/bin/sh\n${OUR_LINES.join("\n")}\n`;
 
 const sessionStartCommand = (host: AgentHost) => throughLauncher(`worktrees hook session-start --host ${host}`);
+/** The guard every tool call passes first (guard.ts): it refuses edits to what the tools own and new Markdown documents, and asks before `accept unproved`. */
+const PRE_TOOL_COMMAND = throughLauncher("worktrees hook pre-tool");
+/** The tools whose calls the guard sees, in Claude Code's and Factory Droid's names. */
+const GUARDED_TOOLS = "Edit|Write|MultiEdit|NotebookEdit|Create|Bash|Execute";
 
 /**
  * The launcher: any `vibestack` command through this clone's Node and Vibestack. A hook's call does nothing where that
@@ -187,17 +220,23 @@ exec "$node" "$entry" "$@"
 
 const commandHook = (command: string) => ({ hooks: [{ type: "command", command, timeout: 30 }] });
 
-/** Each agent host that runs a SessionStart hook from the project: the file it reads, the object and event that hold the hook list, and one entry. */
+/**
+ * Each agent host that runs a SessionStart hook from the project: the file it reads, the object that holds the events
+ * (none for the file's top level), the event that holds the hook list, and one entry.
+ */
 const AGENT_HOOKS = {
-  claude: { file: ".agents/claude-settings.json", group: "hooks", event: "SessionStart", entry: commandHook },
-  codex: { file: ".codex/hooks.json", group: "hooks", event: "SessionStart", entry: commandHook },
-  antigravity: { file: ".agents/hooks.json", group: "vibestack-worktrees", event: "SessionStart", entry: (command: string) => ({ type: "command", command }) },
-  cursor: { file: ".cursor/hooks.json", group: "hooks", event: "sessionStart", entry: (command: string) => ({ command }) },
+  claude: { file: ".agents/claude-settings.json", group: "hooks", event: "SessionStart", entry: commandHook, guarded: true },
+  codex: { file: ".codex/hooks.json", group: "hooks", event: "SessionStart", entry: commandHook, guarded: false },
+  antigravity: { file: ".agents/hooks.json", group: "vibestack-worktrees", event: "SessionStart", entry: (command: string) => ({ type: "command", command }), guarded: false },
+  cursor: { file: ".cursor/hooks.json", group: "hooks", event: "sessionStart", entry: (command: string) => ({ command }), guarded: false },
+  gemini: { file: ".gemini/settings.json", group: "hooks", event: "SessionStart", entry: (command: string) => ({ hooks: [{ type: "command", command, timeout: 30_000 }] }), guarded: false },
+  droid: { file: ".factory/hooks.json", group: undefined, event: "SessionStart", entry: commandHook, guarded: true },
 } as const;
+const preToolHook = () => ({ matcher: GUARDED_TOOLS, hooks: [{ type: "command", command: PRE_TOOL_COMMAND, timeout: 10 }] });
 export type AgentHost = keyof typeof AGENT_HOOKS;
 export const AGENT_HOSTS = Object.keys(AGENT_HOOKS) as AgentHost[];
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isObject = isRecord;
 
 const readText = (file: string) => { try { return fs.readFileSync(file, "utf8"); } catch { return undefined; } };
 
@@ -221,12 +260,12 @@ function placeOurHook(items: unknown[], fresh: Record<string, unknown> | undefin
     if (isOurHook(item)) return once(fresh);
     if (!isObject(item) || !Array.isArray(item.hooks) || !item.hooks.some(isOurHook)) return [item];
     const hooks = item.hooks.flatMap((hook) => isOurHook(hook) ? once(inner) : [hook]);
-    return hooks.length ? [{ ...item, hooks }] : [];
+    return hooks.length ? [{ ...item, ...(fresh && "matcher" in fresh ? { matcher: fresh.matcher } : {}), hooks }] : [];
   });
   return placed ? kept : [...kept, fresh];
 }
 
-/** Put Vibestack's SessionStart entry in, or with `remove` take it out of, each agent's hook file; the files changed. */
+/** Put Vibestack's SessionStart entry, and where the host can refuse a tool call its PreToolUse guard, in each agent's hook file, or with `remove` take them out; the files changed. */
 function editAgentHooks(project: string, warn: (message: string) => void, remove: boolean): string[] {
   const changed: string[] = [];
   for (const host of AGENT_HOSTS) {
@@ -236,17 +275,25 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
     if (text === undefined && remove) continue;
     let json: unknown;
     try { json = text === undefined ? (host === "cursor" ? { version: 1 } : {}) : JSON.parse(text); } catch { json = undefined; }
-    const holder = isObject(json) ? json[group] ?? {} : undefined;
+    const holder = !isObject(json) ? undefined : group === undefined ? json : json[group] ?? {};
     if (!isObject(json) || !isObject(holder) || !(holder[event] === undefined || Array.isArray(holder[event]))) {
-      warn(`Preserved ${file}. Expected a JSON object with a list at ${group}.${event}, so its worktree hook is not set.`);
+      warn(`Preserved ${file}. Expected a JSON object with a list at ${group === undefined ? "" : `${group}.`}${event}, so its worktree hook is not set.`);
       continue;
     }
     const before = JSON.stringify(json);
-    const kept = placeOurHook((holder[event] ?? []) as unknown[], remove ? undefined : entry(sessionStartCommand(host)));
-    if (kept.length) holder[event] = kept;
-    else delete holder[event];
-    if (Object.keys(holder).length) json[group] = holder;
-    else delete json[group];
+    const events: [string, Record<string, unknown>][] = [[event, entry(sessionStartCommand(host))]];
+    if (AGENT_HOOKS[host].guarded) events.push(["PreToolUse", preToolHook()]);
+    if (events.some(([name]) => !(holder[name] === undefined || Array.isArray(holder[name])))) {
+      warn(`Preserved ${file}. Expected a list at each of ${events.map(([name]) => name).join(", ")}, so its hooks are not set.`);
+      continue;
+    }
+    for (const [name, fresh] of events) {
+      const kept = placeOurHook((holder[name] ?? []) as unknown[], remove ? undefined : fresh);
+      if (kept.length) holder[name] = kept;
+      else delete holder[name];
+    }
+    if (group !== undefined && Object.keys(holder).length) json[group] = holder;
+    else if (group !== undefined) delete json[group];
     if (text !== undefined && JSON.stringify(json) === before) continue;
     if (Object.keys(json).every((key) => key === "version")) fs.rmSync(where);
     else {
@@ -285,9 +332,20 @@ function configHooks(project: string): boolean {
 }
 
 function writeExecutable(file: string, text: string): boolean {
-  if (readText(file) === text && (fs.statSync(file).mode & 0o111) !== 0) return false;
-  fs.writeFileSync(file, text, { mode: 0o755 });
-  fs.chmodSync(file, 0o755);
+  const current = readText(file);
+  const mode = current === text ? fs.statSync(file, { throwIfNoEntry: false })?.mode : undefined;
+  if (current === text && mode !== undefined && (mode & 0o111) !== 0) return false;
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
+  try {
+    fs.writeFileSync(tmp, text, { mode: 0o755 });
+    fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
   return true;
 }
 
@@ -400,13 +458,14 @@ function linkWorktreeHook(project: string): string[] {
 export function worktreeHookStatus(project: string): { ok: boolean; detail: string } | undefined {
   const place = hookPlace(project);
   if (!place) return undefined;
-  if (optedOut(project)) return { ok: true, detail: `off (${OPT_OUT}=false): \`git config --local --unset ${OPT_OUT}\` and \`vibestack link\` turn it on` };
+  if (optedOut(project)) return { ok: true, detail: `off (${OPT_OUT}=false): \`git config --local --unset ${OPT_OUT}\` and \`${vibestackCommand("link")}\` turn it on` };
   const registered = { ok: true, detail: "each `git worktree add` is registered" };
-  const absent = { ok: false, detail: "not installed: run `vibestack link`" };
+  const absent = { ok: false, detail: `not installed: run \`${vibestackCommand("link")}\`` };
   if (!fs.existsSync(place.launcher)) return absent;
   const entry = launcherEntry(place.launcher);
-  if (!entry) return { ok: false, detail: `${place.launcher} runs a Vibestack that is not there: run \`vibestack link\`` };
-  if (!runsHook(entry)) return { ok: false, detail: `${place.launcher} runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run \`vibestack link\`` };
+  if (!entry) return { ok: false, detail: `${place.launcher} runs a Vibestack that is not there: run \`${vibestackCommand("link")}\`` };
+  const self = ownEntry();
+  if (entry !== self && !runsHook(entry)) return { ok: false, detail: `${place.launcher} runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run \`${vibestackCommand("link")}\`` };
   if (configHooks(project)) return configHook(project) === POST_CHECKOUT_LINE ? registered : absent;
   const script = ownScript(place);
   if (script) return readText(script) === scriptText(script) ? registered : absent;
@@ -414,7 +473,7 @@ export function worktreeHookStatus(project: string): { ok: boolean; detail: stri
   if (readText(theirs)?.includes(LAUNCHER)) return registered;
   return {
     ok: false,
-    detail: `${place.inside ? `${theirs} is another tool's` : `core.hooksPath is ${place.hooks}`} and git before 2.54 runs no hook beside it: upgrade git and run \`vibestack link\`, or add \`${POST_CHECKOUT_LINE}\` to ${place.inside ? "it" : theirs}`,
+    detail: `${place.inside ? `${theirs} is another tool's` : `core.hooksPath is ${place.hooks}`} and git before 2.54 runs no hook beside it: upgrade git and run \`${vibestackCommand("link")}\`, or add \`${POST_CHECKOUT_LINE}\` to ${place.inside ? "it" : theirs}`,
   };
 }
 

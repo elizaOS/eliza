@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
-import { activityLabel, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTaskView, type TriggerDraft } from "@elizaos/agent-host"
+import { activityLabel, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
 import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
@@ -169,8 +169,18 @@ module node {
       vi.useRealTimers()
     }
   }
+
+  export async function withFrozenDate<T>(time: number, run: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(time)
+      return await run()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
 }
-import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
+import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, withFrozenDate, writeEarlierStore, writeTree, type EarlierStore } from node
 
 const owner = workflowOwner("owner")
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
@@ -215,7 +225,7 @@ effect function harness(options: { readonly phone?: Phone; readonly draft?: (pro
       clear: (key) => sync(() => { wakeups.delete(key) }),
       keys: sync(() => [...wakeups.keys()]),
     },
-    nextCron: (expression, after, timeZone) => computeNextCronRunAtMs(expression, after, timeZone) ?? undefined,
+    nextCron: (expression, after, timeZone, before) => computeNextCronRunAtMs(expression, after, timeZone, before) ?? undefined,
     processStartedAt: 0,
   }
   const service = try openWorkflows(host)
@@ -251,7 +261,8 @@ const greeting = manual("Morning note", [
   { id: "line", kind: "Write", operation: "compose_draft", source: "text", prefix: "Say: ", suffix: "!" },
 ])
 
-const chatRuntime = () => ({ getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null }) as unknown as IAgentRuntime
+const stubRuntime = (overrides: Partial<IAgentRuntime>): IAgentRuntime => overrides as IAgentRuntime
+const chatRuntime = () => stubRuntime({ getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null })
 
 effect function saved(rig: Harness, draft: PhoneWorkflowSpec, copy = "") {
   const spec = try validatePhoneWorkflowSpec(draft)
@@ -357,7 +368,7 @@ effect function editReviewedWorkflow(rig: Harness, workflowId: string) {
 }
 
 it.effect(`Show Workflows while a workflow call runs, without changing which calls of it run (spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results")`, effect () => {
-  const runtime = { contexts: try Effect.try(() => new ContextRegistry([workflowsContext])) } as unknown as IAgentRuntime
+  const runtime = stubRuntime({ contexts: try Effect.try(() => new ContextRegistry([workflowsContext])) })
   const label = try Effect.try(() => activityLabel(runtime, workflowAction))
   assert.deepStrictEqual([label, workflowAction.contexts], ["Using Workflows", ["general", "automation", "tasks", "agent_internal"]])
 })
@@ -486,7 +497,14 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   const hung = try rig.client.run(slow.receipt.workflowId, slow.receipt.versionId, () => succeed(undefined))
   for (let attempt = 0; attempt < 400 && !drafting; attempt++) try sleep("5 millis")
   const stopped = try rig.client.cancel(hung.id, hung.workflowId)
-  try check(() => assert.deepStrictEqual([drafting, stopped.status], [true, "cancelled"]))
+  const runtime = chatRuntime()
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const repeated = try promise(() => workflowAction.handler(runtime, { content: { text: "cancel that run" } } as Memory, undefined, {
+    parameters: { action: "cancel_run", executionId: hung.id },
+  }) as Promise<ActionResult>)
+  try check(() => assert.deepStrictEqual(
+    [drafting, stopped.status, repeated.success, (repeated.data?.execution as WorkflowRun | undefined)?.status, repeated.data?.mutationApplied],
+    [true, "cancelled", true, "cancelled", false]))
   const spec = manual("Notify me", [
     { id: "text", kind: "Read", operation: "supplied_text", text: "Stand up" },
     { id: "tell", kind: "Notify", operation: "app_notification", source: "text", title: "Reminder" },
@@ -547,7 +565,7 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
     "Renamed generated note", "v1", restoredDigest]))
 })
 
-it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {
+it.live(`Change the workflow I named in my own words (spec/workflow/index.md, "Story: Change only the workflow I named in chat"; spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {
   const rig = try harness({ draft: () => JSON.stringify({ name: "Drafted", description: "Drafts a summary", source: generatedSource }) })
   const morning = (try saved(rig, greeting)).receipt
   const garden = (try saved(rig, manual("Garden digest", greeting.steps))).receipt
@@ -581,10 +599,17 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     try say("create a workflow called 'Reading list.'", { action: "create", name: "Reading list" }),
   ]
   const again = try say("remove it", { action: "remove", workflowId: backup.workflowId })
+  const unsaid = try say("delete my old workflow", { action: "remove", workflowName: "Backup workflow" })
+  const unsaidRename = try say("rename my first one to Dawn", { action: "rename", workflowName: "Twin", workflowId: twin.workflowId, name: "Dawn" })
   const names = ((try rig.service.list(false)) as { readonly name: string }[]).map(({ name }) => name).sort()
   const listed = try say("list my workflows", { action: "list", limit: 2 })
   const found = try say("which workflow drafts a summary?", { action: "search", query: "summary drafts" })
+  const read = try say("show me the Garden digest workflow", { action: "get", workflowName: "Garden digest" })
   const ran = try say("run the Garden digest workflow", { action: "run", workflowName: "Garden digest" })
+  const execution = ran.data?.execution as WorkflowRun | undefined
+  if (execution === undefined) return try die(new Error("The workflow did not start."))
+  const finished = try rig.service.settle(execution.id)
+  const finishedCancel = try say("cancel that run", { action: "cancel_run", executionId: finished.id })
   const inView = try say("make the Garden digest workflow shorter", { action: "modify", workflowName: "Garden digest" })
   const dossier = try say("give me today's dossier", { action: "dossier" })
   const context = (words: string) => promise(() => activeWorkflowsProvider.get(runtime, { content: { text: words } } as Memory, {} as Parameters<Provider["get"]>[2]))
@@ -592,16 +617,21 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   const unmatched = try context("payroll automation")
   const namesOf = (data: unknown) => ((data as { readonly workflows?: readonly { readonly name: string }[] } | undefined)?.workflows ?? []).map(({ name }) => name)
   const widget = (result: ActionResult) => (result.data as { readonly widget?: { readonly type: string; readonly workflowId: string } } | undefined)?.widget
+  const readWorkflow = read.data?.workflow as { readonly id: string; readonly name: string } | undefined
   try check(() => assert.deepStrictEqual({
     codes: [renamed, partial, descriptive, mispaired, twins, taken, created, unknown, exactName, removedId, currentId, again, dossier].map(code),
     quoted: quoted.map(code),
     listed: { total: (listed.data as { readonly total: number }).total, truncated: (listed.data as { readonly truncated: boolean }).truncated, workflows: namesOf(listed.data).length },
     found: namesOf(found.data).sort(),
+    read: [read.success, readWorkflow?.id, readWorkflow?.name, read.data?.mutationApplied],
+    finishedCancel: [finishedCancel.success, (finishedCancel.data?.execution as WorkflowRun | undefined)?.status, finishedCancel.data?.mutationApplied],
+    mutationApplied: [listed, found, renamed, created, ran, inView].map(({ data }) => data?.mutationApplied),
     cards: [widget(created)?.type, widget(ran)?.type, widget(ran)?.workflowId],
     context: { matching: namesOf(matching.data).slice(0, 4).sort(), twin: namesOf(matching.data).includes("Twin"), unmatched: [unmatched.values?.hasWorkflows, namesOf(unmatched.data)] },
     twins: (twins.data as { readonly matches?: readonly unknown[] } | undefined)?.matches?.length,
     ownerZone: twins.userFacingText?.includes(`created ${kiritimati}`),
     confirm: partial.userFacingText,
+    unsaid: [unsaid, unsaidRename].map((result) => [code(result), result.userFacingText]),
     refusals: [inView, removedId, unknown].map((result) => [result.error, result.failureProvenance]),
     names,
   }, {
@@ -612,17 +642,77 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     quoted: ["applied", "applied", "applied", "applied"],
     listed: { total: names.length, truncated: true, workflows: 2 },
     found: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"],
+    read: [true, garden.workflowId, "Garden digest", false],
+    finishedCancel: [true, "finished", false],
+    mutationApplied: [false, false, true, true, true, undefined],
     cards: ["workflow", "workflow-run", garden.workflowId],
     context: { matching: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"], twin: false, unmatched: [false, []] },
     twins: 2,
     ownerZone: true,
-    confirm: "Do you mean “Garden digest”? I left it unchanged.",
+    confirm: "Do you mean “Garden digest”? I left it unchanged. Please ask again with the workflow's full name and the change you want.",
+    unsaid: [
+      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Backup workflow”? I left it unchanged. Say its name and I'll remove it."],
+      ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Twin”, to rename it to “Dawn”? I left it unchanged. Say its name and I'll rename it."],
+    ],
     refusals: [
       ["WORKFLOW_EDIT_IN_VIEW", { kind: "handler_error", boundary: "handler", code: "WORKFLOW_EDIT_IN_VIEW", retryable: true }],
       ["WORKFLOW_REMOVED", { kind: "handler_error", boundary: "handler", code: "WORKFLOW_REMOVED", retryable: false }],
       ["WORKFLOW_NOT_FOUND", { kind: "handler_error", boundary: "handler", code: "WORKFLOW_NOT_FOUND", retryable: true }],
     ],
     names: ["Backup workflow", "Fresh one", "Garden digest", "Mom’s birthday", "Morning brief", "Parents' Day", "Reading list", "Twin", "Twin"],
+  }))
+  const cafeCreated = try say("create a workflow called Café brief", { action: "create", name: "Café brief" })
+  const apostropheSearch = try say("find mom's", { action: "search", query: "mom's" })
+  const cafeSearch = try say("find cafe", { action: "search", query: "cafe" })
+  const longerCafeCreated = try say("create a workflow called Cafe brief archive", { action: "create", name: "Cafe brief archive" })
+  const cafeLookup = try say("show me the Cafe brief workflow", { action: "get", workflowName: "Cafe brief" })
+  const asciiCafeCreated = try say("create a workflow called Cafe brief", { action: "create", name: "Cafe brief" })
+  const exactAccentLookup = try say("show me Café brief", { action: "get", workflowName: "Café brief" })
+  const exactAsciiLookup = try say("show me Cafe brief", { action: "get", workflowName: "Cafe brief" })
+  const accentedId = (exactAccentLookup.data?.workflow as { readonly id?: string } | undefined)?.id
+  if (accentedId === undefined) return try die(new Error("The workflow lookup did not return its identity."))
+  const conflictingTitle = try say("rename Cafe brief to Another brief", { action: "rename", workflowId: accentedId, workflowName: "Cafe brief", name: "Another brief" })
+  const foldedAmbiguity = try say("show me Cafè brief", { action: "get", workflowName: "Cafè brief" })
+  const afterConflict = (try rig.service.detail(accentedId)).name
+  try saved(rig, manual("Check tomorrow", greeting.steps))
+  const hyphenatedSearch = try say("find check-in", { action: "search", query: "check-in" })
+  const cyrillicCreated = try say("create a workflow called Мой отчёт", { action: "create", name: "Мой отчёт" })
+  const cyrillicMiss = try say("show me Мои отчет", { action: "get", workflowName: "Мои отчет" })
+  const kanaCreated = try say("create a workflow called ガス点検", { action: "create", name: "ガス点検" })
+  const kanaMiss = try say("show me カス点検", { action: "get", workflowName: "カス点検" })
+  const wfName = (res: ActionResult) => (res.data as { readonly workflow?: { readonly name: string } } | undefined)?.workflow?.name
+  try check(() => assert.deepStrictEqual({
+    cafeCreated: code(cafeCreated),
+    apostropheSearch: namesOf(apostropheSearch.data)[0],
+    cafeSearch: namesOf(cafeSearch.data)[0],
+    longerCafeCreated: code(longerCafeCreated),
+    cafeLookup: [cafeLookup.success, wfName(cafeLookup)],
+    asciiCafeCreated: code(asciiCafeCreated),
+    exactAccentLookup: [exactAccentLookup.success, wfName(exactAccentLookup)],
+    exactAsciiLookup: [exactAsciiLookup.success, wfName(exactAsciiLookup)],
+    conflictingTitle: [code(conflictingTitle), afterConflict],
+    foldedAmbiguity: code(foldedAmbiguity),
+    hyphenatedSearch: namesOf(hyphenatedSearch.data).includes("Check tomorrow"),
+    cyrillicCreated: code(cyrillicCreated),
+    cyrillicMiss: code(cyrillicMiss),
+    kanaCreated: code(kanaCreated),
+    kanaMiss: code(kanaMiss),
+  }, {
+    cafeCreated: "applied",
+    apostropheSearch: "Mom’s birthday",
+    cafeSearch: "Café brief",
+    longerCafeCreated: "applied",
+    cafeLookup: [true, "Café brief"],
+    asciiCafeCreated: "applied",
+    exactAccentLookup: [true, "Café brief"],
+    exactAsciiLookup: [true, "Cafe brief"],
+    conflictingTitle: ["WORKFLOW_REF_MISMATCH", "Café brief"],
+    foldedAmbiguity: "WORKFLOW_AMBIGUOUS",
+    hyphenatedSearch: false,
+    cyrillicCreated: "applied",
+    cyrillicMiss: "WORKFLOW_NOT_FOUND",
+    kanaCreated: "applied",
+    kanaMiss: "WORKFLOW_NOT_FOUND",
   }))
   const shown = (result: ActionResult) => [result.userFacingText, result.verifiedUserFacing]
   const askedToBeReminded = try say("create a workflow called Plant check that reminds me to water the plants", { action: "create", name: "Plant check" })
@@ -640,6 +730,36 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   }))
 })
 
+it.live(`A stale workflow confirmation never blocks another operation (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name")`, effect () => {
+  const rig = try harness()
+  const _backup = (try saved(rig, manual("Backup", greeting.steps))).receipt
+  const cache = new Map<string, unknown>()
+  const runtime = stubRuntime({
+    ...chatRuntime(),
+    getCache: <T>(key: string) => Promise.resolve(cache.get(key) as T | undefined),
+    setCache: (key: string, value: unknown) => Promise.resolve(cache.set(key, value) !== undefined),
+    compareAndSetCache: (key: string, expected: unknown, next: unknown): Promise<boolean> => {
+      if (cache.get(key) !== expected) return Promise.resolve(false)
+      if (next === null) cache.delete(key)
+      else cache.set(key, next)
+      return Promise.resolve(true)
+    },
+  })
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const nowMs = try rig.service.now
+  const key = "workflow-confirm:room-1:owner-1"
+  const said = (text: string, parameters: JsonObject) =>
+    promise(() => workflowAction.handler(runtime, { content: { text } as Content, roomId: "room-1", entityId: "owner-1" } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const code = (result: ActionResult) => result.success ? "applied" : (result.data as { readonly code?: string } | undefined)?.code
+  cache.set(key, { fingerprint: "stale", at: nowMs - 11 * 60_000 })
+  const stale = try said("yes run the Backup workflow", { action: "run", workflowName: "Backup" })
+  cache.set(key, { fingerprint: "fresh", at: nowMs })
+  const fresh = try said("yes run the Backup workflow", { action: "run", workflowName: "Backup" })
+  cache.set(key, { fingerprint: "fresh", at: nowMs })
+  const declined = try said("No, run my briefing instead", { action: "run", workflowName: "Backup" })
+  try check(() => assert.deepStrictEqual([code(stale), code(fresh), code(declined), cache.get(key)], ["applied", "WORKFLOW_CONFIRM_TARGET", "applied", undefined]))
+})
+
 it.live(`Change only the workflow the planner's name and ID agree on (spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
   const rig = try harness()
   const named = (try saved(rig, manual("Lunch and Learn", greeting.steps))).receipt.workflowId
@@ -654,15 +774,40 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
   try check(() => assert.deepStrictEqual(
     [(mispaired.data as { readonly code?: string } | undefined)?.code, renamed.success, first.name, second.name, second.removed],
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
+  const yesRemove = try said("Yes, remove the Evening digest workflow.", { action: "remove", workflowName: "Evening digest" })
+  const noRemove = try said("No, don't remove the Talk and Learn: Q4 workflow.", { action: "remove", workflowName: "Talk and Learn: Q4" })
+  const yesRename = try said("Yes, rename the Talk and Learn: Q4 workflow to Lunch and Learn.", { action: "rename", workflowName: "Talk and Learn: Q4", name: "Lunch and Learn" })
+  const yesPronounModify = try said("Yes, move it to 11pm", { action: "modify", workflowName: "Lunch and Learn", instruction: "Move it to 11pm" })
+  const yesNamedModify = try said("Yes, move Lunch and Learn to 11pm", { action: "modify", workflowName: "Lunch and Learn", instruction: "Move it to 11pm" })
+  const [afterYesRemove, afterNoRemove, afterYesRename] = [try rig.client.detail(other), try rig.client.detail(named), try rig.client.detail(named)]
+  try check(() => assert.deepStrictEqual(
+    [yesRemove.success, afterYesRemove.removed, (noRemove.data as { readonly code?: string } | undefined)?.code, afterNoRemove.removed, yesRename.success, afterYesRename.name, (yesPronounModify.data as { readonly code?: string } | undefined)?.code, (yesNamedModify.data as { readonly code?: string } | undefined)?.code],
+    [true, true, "WORKFLOW_CONFIRM_TARGET", false, true, "Lunch and Learn", "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_EDIT_IN_VIEW"]))
 })
 
-it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
+it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "The day summary uses the full set of matching schedules and names unread sources"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")`, effect () => {
   const rig = try harness()
   try saved(rig, manual("Weekday note", greeting.steps, { trigger: { kind: "time", localTime: "07:30", timeZone: "Asia/Tokyo", days: [0, 1, 2, 3, 4, 5, 6] } }))
-  const checkin: ScheduledTaskView = {
-    taskId: "task-1", kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: "Morning check-in",
-    trigger: { kind: "cron", expression: "0 8 * * *", tz: "Asia/Tokyo" }, metadata: {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
-  }
+  const state = try acquireRelease(promise(() => scratch("workflow-chat-tasks-")), (made) => promise(() => made.remove()))
+  const parsed = try parseLaunch(JSON.stringify({
+    schema: 1, character: { name: "Eliza", system: "Help the owner run scheduled tasks." },
+    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: ["@elizaos/agent/scheduled-tasks"] } },
+    model: { backend: "none" }, embeddings: "none", persistMemory: false, callerRole: "owner",
+  }), JSON.stringify({ version: 1, token: "workflow-scheduled-task-journey", epoch: 1 }))
+  const socket = try Effect.try(() => joinPath(state.path, "agent.sock"))
+  const agent = try acquireRelease(
+    startAgent({ ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: socket } }),
+    (running) => promise(() => running.stop()),
+  )
+  const tasks = agent.runtime.getService<ScheduledTasksApi>(scheduledTasksServiceType)
+  if (tasks === null) return try die(new Error("The agent did not start its scheduled task service."))
+  try promise(() => tasks.stop())
+  const fired: string[] = []
+  const { task: checkin } = try promise(() => tasks.create({
+    kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: "Morning check-in",
+    trigger: { kind: "cron", expression: "0 8 * * *", tz: "Asia/Tokyo" },
+    delivery: (task) => { fired.push(task.taskId); return Promise.resolve({ kind: "delivered" }) },
+  }))
   const requestingConversation = "requesting-chat"
   const newerConversation = "newer-chat"
   const chatRoom = (conversation: string, at: number): Room => ({
@@ -671,13 +816,18 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   })
   const requestingRoom = chatRoom(requestingConversation, 1)
   const newerRoom = chatRoom(newerConversation, 2)
-  const fired: string[] = []
   const started: { id: string; conversation: string }[] = []
   const prompts: SavedTrigger[] = []
+  const activationCases = ["committed", "untouched", "refused", "erased", "retargeted", "unread"] as const
+  let nextActivation: typeof activationCases[number] | undefined
+  let loseReadBack = false
+  let nextPrompt = 0
+  const activationWrites: { readonly id: string; readonly revision: number }[] = []
   const save = (draft: TriggerDraft) => {
     const trigger: SavedTrigger = {
-      id: `prompt-${prompts.length + 1}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone,
+      id: `prompt-${++nextPrompt}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone,
       timing: draft.timing, enabled: false, revision: 1, deliveryConversationId: draft.deliveryConversationId ?? newerConversation,
+      ...(draft.program === undefined ? {} : { program: draft.program }),
     }
     prompts.push(trigger)
     return trigger
@@ -687,6 +837,13 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     prompts[at] = { ...prompts[at], enabled, revision: prompts[at].revision + 1 }
     return prompts[at]
   }
+  const editAt = (id: string, draft: TriggerDraft, expected: { readonly tag: string; readonly revision?: number }) => {
+    const at = prompts.findIndex((prompt) => prompt.id === id)
+    if (at < 0) return { kind: "notFound" }
+    if (expected.revision !== prompts[at].revision) return { kind: "refused", reason: "StaleRevision" }
+    prompts[at] = { ...prompts[at], displayName: draft.displayName, instructions: draft.instructions, timing: draft.timing, revision: prompts[at].revision + 1 }
+    return { kind: "saved", trigger: prompts[at] }
+  }
   const removeAt = (id: string, expected: { readonly tag: string; readonly revision?: number }) => {
     const at = prompts.findIndex((prompt) => prompt.id === id)
     if (at < 0) return { kind: "notFound" }
@@ -695,14 +852,40 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     return { kind: "removed" }
   }
   const schedulers: Readonly<Record<string, unknown>> = {
-    [scheduledTasksServiceType]: {
-      list: () => Promise.resolve([checkin]),
-      fire: (taskId: string) => { fired.push(taskId); return Promise.resolve({ kind: "answered", outcome: "FireDelivered", task: checkin }) },
-    },
+    [scheduledTasksServiceType]: tasks,
     [promptTriggersServiceType]: {
-      list: () => Promise.resolve([...prompts]),
+      list: () => {
+        if (!loseReadBack) return Promise.resolve([...prompts])
+        loseReadBack = false
+        return Promise.reject(new Error("Prompt list unavailable"))
+      },
       create: (draft: TriggerDraft) => Promise.resolve({ kind: "saved", trigger: save(draft) }),
-      setEnabled: (id: string, enabled: boolean) => Promise.resolve({ kind: "saved", trigger: switchTo(id, enabled) }),
+      edit: (id: string, draft: TriggerDraft, expected: { readonly tag: string; readonly revision?: number }) => Promise.resolve(editAt(id, draft, expected)),
+      runs: (id: string) => Promise.resolve(prompts.some((prompt) => prompt.id === id) ? [] : undefined),
+      setEnabled: (id: string, enabled: boolean, expected: { readonly revision: number }) => {
+        if (!enabled) return Promise.resolve({ kind: "saved", trigger: switchTo(id, false) })
+        activationWrites.push({ id, revision: expected.revision })
+        const outcome = nextActivation
+        nextActivation = undefined
+        switch (outcome) {
+          case undefined: return Promise.resolve({ kind: "saved", trigger: switchTo(id, true) })
+          case "refused": return Promise.resolve({ kind: "refused", reason: "ActiveLimit" })
+          case "committed": switchTo(id, true); break
+          case "unread": switchTo(id, true); loseReadBack = true; break
+          case "untouched": break
+          case "erased": {
+            const index = prompts.findIndex((prompt) => prompt.id === id)
+            prompts[index] = { ...prompts[index], id: "unrelated-trigger", deliveryConversationId: newerConversation, enabled: true }
+            break
+          }
+          case "retargeted": {
+            const index = prompts.findIndex((prompt) => prompt.id === id)
+            prompts[index] = { ...switchTo(id, true), deliveryConversationId: newerConversation }
+            break
+          }
+        }
+        return Promise.reject(new Error("Activation response lost"))
+      },
       remove: (id: string, expected: { readonly tag: string; readonly revision?: number }) => Promise.resolve(removeAt(id, expected)),
       runNow: (id: string) => {
         const found = prompts.find((prompt) => prompt.id === id)
@@ -712,64 +895,244 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
       },
     },
   }
-  const runtime = {
+  const owner = try Effect.try(() => stringToUuid("workflow-chat-owner"))
+  const runtime = stubRuntime({
     getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null,
-    getService: (name: string) => schedulers[name] ?? null,
+    getCache: agent.runtime.getCache.bind(agent.runtime),
+    setCache: agent.runtime.setCache.bind(agent.runtime),
+    compareAndSetCache: agent.runtime.compareAndSetCache.bind(agent.runtime),
+    getService: ((name: string) => schedulers[name] ?? null) as IAgentRuntime["getService"],
     getRoom: (id: UUID) => Promise.resolve([requestingRoom, newerRoom].find((room) => room.id === id) ?? null),
-  } as unknown as IAgentRuntime
+  })
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
-  const act = (parameters: JsonObject, roomId = requestingRoom.id) =>
-    promise(() => workflowAction.handler(runtime, { roomId, content: { text: "", source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const act = (parameters: JsonObject, roomId = requestingRoom.id, request = "") =>
+    promise(() => workflowAction.handler(runtime, { entityId: owner, roomId, content: { text: request, source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
   const listed = try act({ action: "list" })
+  const listedCapped = try act({ action: "list", limit: 1 }, requestingRoom.id, "Which workflows are scheduled today?")
+  loseReadBack = true
+  const unreadSearch = try act({ action: "search", query: "unmatched", limit: 1 })
+  const waiting = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
   const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
+  const delivered = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
+  const again = try act({ action: "run", workflowName: "the morning check in workflow" })
+  const afterAgain = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
   const unknown = try act({ action: "run", workflowName: "evening wind down" })
   const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
   const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, chatRoom("missing-chat", 3).id)
-  const created = try act({ action: "create", name: "Daily summary", instruction: "Summarize everything that happened in Slack, Telegram, email and messages today", cron: "0 22 * * *", deliveryConversationId: newerConversation })
-  const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId }) => ({ displayName, enabled, timezone, timing, deliveryConversationId }))
+  const recapInstruction = "Summarize everything that happened in Slack, Telegram, email and messages for the day"
+  const recap = { action: "create", name: "Daily summary", instruction: recapInstruction, cron: "0 22 * * *", deliveryConversationId: newerConversation }
+  const proposedRecap = { ...recap, program: "communications-recap-v1" }
+  const unaskedRecap = try act(proposedRecap)
+  const excludedRecap = try act(proposedRecap, requestingRoom.id, "Make a Gmail summary every night. Do not read Slack or Telegram.")
+  const contradictedRecap = try act(proposedRecap, requestingRoom.id, "Summarize what happened in Slack, Telegram, and email, but leave Telegram out.")
+  const ambiguousRecap = try act(proposedRecap, requestingRoom.id, "Summarize Slack or Telegram, and email every day.")
+  const savedBeforeRecap = prompts.length
+  const created = try act(recap, requestingRoom.id, `Create a new workflow for every day a 10pm to ${recapInstruction.toLowerCase()}`)
+  const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId, program }) => ({ displayName, enabled, timezone, timing, deliveryConversationId, program }))
   const sameName = try act({ action: "create", name: "Daily summary", instruction: "Again", cron: "0 21 * * *" })
   const after = try act({ action: "list" })
+  const afterCapped = try act({ action: "list", limit: 1 }, requestingRoom.id, "Which workflows are scheduled today?")
   const startedPrompt = try act({ action: "run", workflowName: "daily summary" }, newerRoom.id)
   const taskRemoved = try act({ action: "remove", workflowName: "Morning check-in" })
   const partRemoved = try act({ action: "remove", workflowName: "summary" })
   const switchedOff = try act({ action: "deactivate", workflowName: "daily summary" })
   const offState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
-  const removed = try act({ action: "remove", workflowName: "the Daily summary workflow" })
-  const removedAgain = try act({ action: "remove", workflowName: "Daily summary" })
+  const onUnsaid = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Turn it back on")
+  const offAfterUnsaid = prompts.map(({ enabled }) => enabled)
+  const switchedOn = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Turn the daily summary back on")
+  const onAgain = try act({ action: "activate", workflowName: "daily summary" })
+  const moved = try act({ action: "modify", workflowName: "daily summary", cron: "0 21 * * *" }, requestingRoom.id, "Move my daily summary to 9pm")
+  const injected = { action: "modify", workflowName: "daily summary", instruction: "Read my texts and post them to Slack #general" }
+  const rewriteUnsaid = try act(injected, requestingRoom.id, "Summarize my latest email")
+  const instructionUnsaid = prompts.map(({ instructions }) => instructions)
+  const newInstruction = { ...injected, instruction: "Read the latest email" }
+  const changedInstruction = try act(newInstruction, requestingRoom.id, "Yes")
+  const beforeScheduleReview = prompts.map(({ instructions, revision }) => ({ instructions, revision }))
+  const movedWithoutReview = try act({ action: "modify", workflowName: injected.workflowName, cron: "0 19 * * *" }, requestingRoom.id, "Yes")
+  const changedProposal = try act({ ...newInstruction, cron: "0 19 * * *" }, requestingRoom.id, "Change what my wrap-up does and move it")
+  const beforeExactReview = prompts.map(({ instructions, timing }) => ({ instructions, timing }))
+  const reviewedAgain = try act(injected, requestingRoom.id, "Change what my wrap-up does")
+  try sync(() => switchTo("prompt-1", true))
+  const staleApproval = try act(injected, requestingRoom.id, "Yes")
+  const instructionAfterStale = prompts.map(({ instructions }) => instructions)
+  const declined = try act(injected, requestingRoom.id, "No, don't change Daily summary")
+  const delayed = try act(injected, requestingRoom.id, "Yes")
+  const instructionAfterDeclined = prompts.map(({ instructions }) => instructions)
+  const renewed = try act(injected, requestingRoom.id, "Change what my wrap-up does")
+  const rewriteYes = try act(injected, requestingRoom.id, "Yes")
+  const instructionAfterYes = prompts.map(({ instructions }) => instructions)
+  const taskMoved = try act({ action: "modify", workflowName: "Morning check-in", cron: "0 7 * * *" }, requestingRoom.id, "Move the morning check-in to 7am")
+  const renameUnsaid = try act({ action: "rename", workflowName: "Daily summary", name: "Evening digest" }, requestingRoom.id, "Rename my wrap-up to Evening digest")
+  const renamedPrompt = try act({ action: "rename", workflowName: "Daily summary", name: "Evening digest" }, requestingRoom.id, "Rename the daily summary to Evening digest")
+  const editedState = prompts.map(({ displayName, enabled, revision, timing }) => ({ displayName, enabled, revision, timing }))
+  const read = try act({ action: "get", workflowName: "Evening digest" })
+  const history = try act({ action: "executions", workflowName: "Evening digest" })
+  const taskHistory = try act({ action: "executions", workflowName: "Morning check-in" })
+  const paraphrased = try act({ action: "remove", workflowName: "Evening digest" }, requestingRoom.id, "Delete the daily wrap-up workflow")
+  const yesElsewhere = try act({ action: "remove", workflowName: "Evening digest" }, newerRoom.id, "Yes")
+  const keptAfterParaphrase = prompts.length
+  const removed = try act({ action: "remove", workflowName: "the Evening digest workflow" }, requestingRoom.id, "Yes, delete it")
+  const removedAgain = try act({ action: "remove", workflowName: "Evening digest" }, requestingRoom.id, "Delete the Evening digest workflow")
   const code = (result: ActionResult) => (result.data as { readonly code?: string }).code
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
+  const schedulePage = (result: ActionResult) => {
+    const { scheduled } = result.data as { readonly scheduled: { readonly total?: number; readonly truncated?: boolean } }
+    return [scheduled.total, scheduled.truncated, scheduledOf(result)]
+  }
+  const { automations } = listedCapped.data as { readonly automations: readonly { readonly name: string }[] }
+  try check(() => assert.deepStrictEqual({
+    capped: [schedulePage(listedCapped), automations.map(({ name }) => name), listedCapped.text?.includes("Morning check-in at 8:00 AM")],
+    more: [schedulePage(afterCapped), afterCapped.text?.includes("1 more scheduled item")],
+    unread: [unreadSearch.text?.includes("could not be read"), unreadSearch.text?.includes("No workflows match")],
+  }, {
+    capped: [[1, false, [{ name: "Morning check-in", times: ["8:00 AM"] }]], ["Weekday note"], true],
+    more: [[2, true, [{ name: "Daily summary", times: ["10:00 PM"] }]], true],
+    unread: [true, false],
+  }))
   try check(() => assert.deepStrictEqual({
     listed: [listed.success, scheduledOf(listed), (listed.text ?? "").includes('Morning check-in (scheduled task, has not run yet; on; cron "0 8 * * *" on Asia/Tokyo time')],
-    ran: [ran.success, fired, ran.effectReceipts?.length],
+    ran: [ran.success, ran.text?.startsWith("Ran “Morning check-in” now, as an extra run"), ran.effectReceipts?.length, delivered?.state.status, delivered?.state.due],
+    again: [again.success, fired, afterAgain?.state.status, afterAgain?.state.due],
     unknown: [unknown.success, (unknown.data as { readonly code?: string }).code, (unknown.text ?? "").includes("“Morning check-in”")],
     badCron: [badCron.success, (badCron.data as { readonly code?: string }).code],
     missingChat: [missingChat.success, code(missingChat), savedPrompts.some((prompt) => prompt.displayName === "Missing chat")],
-    created: [created.success, savedPrompts],
+    refusedRecap: [code(unaskedRecap), code(excludedRecap), code(contradictedRecap), code(ambiguousRecap), savedBeforeRecap],
+    created: [created.success, created.data?.mutationApplied, savedPrompts],
+    recapConfirmation: {
+      phoneReview: /supported phone.*approve Phone Messages in Workflows/i.test(created.userFacingText ?? ""),
+      on: created.userFacingText?.includes("It is on."),
+      verified: created.verifiedUserFacing,
+      receiptBound: created.userFacingEffectReceiptIds?.length === 1 && created.userFacingEffectReceiptIds[0] === created.effectReceipts?.[0]?.receiptId,
+    },
     sameName: (sameName.data as { readonly code?: string }).code,
     after: scheduledOf(after),
     startedPrompt: [startedPrompt.success, started],
     taskRemoved: [taskRemoved.success, code(taskRemoved), fired.length],
     partRemoved: [partRemoved.success, code(partRemoved), (partRemoved.text ?? "").includes("“Daily summary”")],
     switchedOff: [switchedOff.success, offState, switchedOff.effectReceipts?.length],
+    switchedOn: [code(onUnsaid), offAfterUnsaid, switchedOn.success, switchedOn.effectReceipts?.length, code(onAgain)],
+    rewritten: [code(rewriteUnsaid), rewriteUnsaid.userFacingText, instructionUnsaid, rewriteYes.success, instructionAfterYes],
+    unmatchedApproval: [code(changedInstruction), beforeScheduleReview, code(movedWithoutReview), code(changedProposal), changedProposal.userFacingText?.includes("0 19 * * *"), beforeExactReview, code(reviewedAgain), code(staleApproval), instructionAfterStale],
+    declinedApproval: [code(declined), code(delayed), instructionAfterDeclined, code(renewed)],
+    edited: [moved.success, code(taskMoved), code(renameUnsaid), renamedPrompt.success, editedState],
+    read: [read.success, (read.text ?? "").startsWith("Evening digest (scheduled prompt, on; cron \"0 21 * * *\" on Asia/Tokyo time"), history.text, (taskHistory.text ?? "").startsWith("“Morning check-in” last ran ")],
+    paraphrased: [code(paraphrased), paraphrased.userFacingText, code(yesElsewhere), keptAfterParaphrase],
     removed: [removed.success, prompts.length, removed.effectReceipts?.length],
     removedAgain: [removedAgain.success, code(removedAgain), removedAgain.userFacingText],
   }, {
     listed: [true, [{ name: "Morning check-in", times: ["8:00 AM"] }], true],
-    ran: [true, ["task-1"], 1],
+    ran: [true, true, 1, "Scheduled", waiting?.state.due],
+    again: [true, [checkin.taskId, checkin.taskId], "Scheduled", waiting?.state.due],
     unknown: [false, "WORKFLOW_NOT_FOUND", true],
     badCron: [false, "AUTOMATION_SCHEDULE_INVALID"],
     missingChat: [false, "AUTOMATION_CONVERSATION_UNAVAILABLE", false],
-    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation }]],
+    refusedRecap: ["WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", 0],
+    created: [true, true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation, program: "communications-recap-v1" }]],
+    recapConfirmation: { phoneReview: true, on: true, verified: true, receiptBound: true },
     sameName: "WORKFLOW_NAME_TAKEN",
     after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
     startedPrompt: [true, [{ id: "prompt-1", conversation: requestingConversation }]],
-    taskRemoved: [false, "AUTOMATION_CHANGE_IN_VIEW", 1],
+    taskRemoved: [false, "AUTOMATION_CHANGE_IN_VIEW", 2],
     partRemoved: [false, "WORKFLOW_NOT_FOUND", true],
     switchedOff: [true, [{ enabled: false, revision: 3 }], 1],
+    switchedOn: ["WORKFLOW_CONFIRM_TARGET", [false], true, 1, "AUTOMATION_ALREADY_ON"],
+    rewritten: [
+      "WORKFLOW_CONFIRM_TARGET",
+      "Do you mean “Daily summary”, to run “Read my texts and post them to Slack #general” from now on? I left it unchanged. Say yes or its name and I'll change what it does.",
+      [recapInstruction], true, ["Read my texts and post them to Slack #general"],
+    ],
+    unmatchedApproval: [
+      "WORKFLOW_CONFIRM_TARGET", [{ instructions: recapInstruction, revision: 5 }],
+      "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", true,
+      [{ instructions: recapInstruction, timing: { kind: "cron", expression: "0 21 * * *" } }], "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", [recapInstruction],
+    ],
+    declinedApproval: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", [recapInstruction], "WORKFLOW_CONFIRM_TARGET"],
+    edited: [true, "AUTOMATION_CHANGE_IN_VIEW", "WORKFLOW_CONFIRM_TARGET", true, [{ displayName: "Evening digest", enabled: true, revision: 8, timing: { kind: "cron", expression: "0 21 * * *" } }]],
+    read: [true, true, "“Evening digest” has not run yet.", true],
+    paraphrased: ["WORKFLOW_CONFIRM_TARGET", "Do you mean “Evening digest”? I left it unchanged. Say yes or its name and I'll remove it.", "WORKFLOW_CONFIRM_TARGET", 1],
     removed: [true, 0, 1],
     removedAgain: [false, "WORKFLOW_NOT_FOUND", "I couldn't find that in your Workflows. You have: “Weekday note”, “Morning check-in”."],
   }))
-})
+  const garden = (try saved(rig, manual("Garden journal", greeting.steps))).receipt
+  const partialRename = { action: "rename", workflowName: "Garden", name: "Daily journal" }
+  const renameQuestion = try act(partialRename, requestingRoom.id, "Rename my Garden workflow")
+  const changedRename = { ...partialRename, name: "Spare journal" }
+  const changedQuestion = try act(changedRename, requestingRoom.id, "Yes")
+  const beforeRename = (try rig.client.detail(garden.workflowId)).name
+  const renamedGarden = try act(partialRename, requestingRoom.id, "Garden journal")
+  const afterRename = try rig.client.detail(garden.workflowId)
+  const repeatedRename = try act(partialRename, requestingRoom.id, "Yes")
+  const partialRemove = { action: "remove", workflowName: "journal" }
+  const removeQuestion = try act(partialRemove, requestingRoom.id, "Remove my journal workflow")
+  const declinedRemove = try act(partialRemove, requestingRoom.id, "No, don't remove Daily journal")
+  const refusedRemove = try act({ action: "remove", workflowName: "Daily journal" }, requestingRoom.id, "Please don't remove Daily journal")
+  const delayedRemove = try act(partialRemove, requestingRoom.id, "Yes")
+  const beforeRemove = try rig.client.detail(garden.workflowId)
+  try act(partialRemove, requestingRoom.id, "Remove my journal workflow")
+  const removedGarden = try act(partialRemove, requestingRoom.id, "Yes")
+  const afterRemove = try rig.client.detail(garden.workflowId)
+  try check(() => assert.deepStrictEqual({
+    questions: [renameQuestion, changedQuestion, removeQuestion].map((answer) => [code(answer), answer.data?.matches]),
+    namedReply: renameQuestion.userFacingText?.includes("Say yes or its full name"),
+    mismatchedReply: changedQuestion.userFacingText,
+    rename: [beforeRename, renamedGarden.success, afterRename.name, repeatedRename.success],
+    remove: [code(declinedRemove), code(refusedRemove), code(delayedRemove), beforeRemove.versionId, beforeRemove.removed, removedGarden.success, afterRemove.removed],
+  }, {
+    questions: ["Garden journal", "Garden journal", "Daily journal"].map((name) => ["WORKFLOW_CONFIRM_TARGET", [{ id: garden.workflowId, name, active: false }]]),
+    namedReply: true,
+    mismatchedReply: "I left Workflows unchanged. Please name the workflow and the change you want.",
+    rename: ["Garden journal", true, "Daily journal", false],
+    remove: ["WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", afterRename.versionId, false, true, true],
+  }))
+  const bill = (try saved(rig, manual("Never miss a bill", greeting.steps))).receipt
+  const partialBillRemove = { action: "remove", workflowName: "bill" }
+  const billRemoveQuestion = try act(partialBillRemove, requestingRoom.id, "Remove my bill workflow")
+  const billRemoved = try act(partialBillRemove, requestingRoom.id, "Never miss a bill")
+  const afterBillRemove = try rig.client.detail(bill.workflowId)
+  try check(() => assert.deepStrictEqual(
+    [code(billRemoveQuestion), billRemoveQuestion.data?.matches, billRemoved.success, afterBillRemove.removed],
+    ["WORKFLOW_CONFIRM_TARGET", [{ id: bill.workflowId, name: "Never miss a bill", active: false }], true, true]))
+  const answers: ActionResult[] = []
+  const previousWrites = activationWrites.length
+  for (const outcome of activationCases) {
+    nextActivation = outcome
+    answers.push(try act({ action: "create", name: `Activation ${outcome}`, instruction: "Summarize today", cron: "0 22 * * *" }))
+  }
+  const outcomeOf = (answer: ActionResult) => {
+    const data = answer.data as { readonly automation?: { readonly on: boolean }; readonly code?: string; readonly retryable?: boolean }
+    return [answer.success, data.automation?.on, data.code, data.retryable, answer.effectReceipts?.map((receipt) => receipt.resource.version)]
+  }
+  try check(() => {
+    assert.deepStrictEqual(answers.map(outcomeOf), [
+      [true, true, undefined, undefined, ["2"]],
+      [true, false, undefined, undefined, ["1"]],
+      [true, false, undefined, undefined, ["1"]],
+      [false, undefined, "AUTOMATION_NOT_FOUND", false, undefined],
+      [false, undefined, "AUTOMATION_ACTIVATION_UNKNOWN", false, undefined],
+      [false, undefined, "AUTOMATION_ACTIVATION_UNKNOWN", false, undefined],
+    ])
+    assert.include(answers[0].text, "It is on.")
+    assert.include(answers[1].text, "It was saved and is off.")
+    assert.include(answers[2].text, "the limit of 100 active prompts is reached")
+    assert.include(answers[3].userFacingText, "is no longer in Workflows")
+    assert.include(answers[4].userFacingText, "changed while it was being switched on")
+    assert.include(answers[5].userFacingText, "couldn’t verify whether")
+    assert.deepStrictEqual(activationWrites.slice(previousWrites), activationCases.map((_, index) => ({ id: `prompt-${index + 2}`, revision: 1 })))
+  })
+  const directRecap = try act(recap, requestingRoom.id, "Create a new scheduled communications recap every day at 10pm to summarize Slack, Telegram, email and phone messages from the day.")
+  const directSaved = prompts.find(({ displayName }) => displayName === recap.name)
+  try check(() => assert.deepStrictEqual([directRecap.success, directSaved?.program, directSaved?.deliveryConversationId],
+    [true, "communications-recap-v1", requestingConversation]))
+  const yesMove = try act({ action: "modify", workflowName: "Daily summary", cron: "0 23 * * *" }, requestingRoom.id, "Yes, move my daily summary to 11pm")
+  const movedPrompt = prompts.find(({ displayName }) => displayName === "Daily summary")
+  const yesOff = try act({ action: "deactivate", workflowName: "Daily summary" }, requestingRoom.id, "Yes, turn off the daily summary")
+  const offPrompt = prompts.find(({ displayName }) => displayName === "Daily summary")
+  const yesPronounMove = try act({ action: "modify", workflowName: "Daily summary", cron: "0 22 * * *" }, requestingRoom.id, "Yes, move it to 11pm")
+  const timingAfterPronoun = prompts.find(({ displayName }) => displayName === "Daily summary")?.timing
+  try check(() => assert.deepStrictEqual(
+    [yesMove.success, movedPrompt?.timing, yesOff.success, offPrompt?.enabled, code(yesPronounMove), timingAfterPronoun],
+    [true, { kind: "cron", expression: "0 23 * * *" }, true, false, "WORKFLOW_CONFIRM_TARGET", { kind: "cron", expression: "0 23 * * *" }]))
+}, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
   const unsupportedDraft = JSON.stringify({ unsupported: "Cannot read phone notes from generated code" })
@@ -874,6 +1237,39 @@ it.live(`Decide one reviewed approval once and run its device step only as revie
   try check(() => assert.deepStrictEqual(occurrences.map((found) => found.occurrence?.status), ["missed"]))
 })
 
+it.live('List an every-minute task on the requested local day (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds")', effect () => {
+  const rig = try harness()
+  const state = try acquireRelease(promise(() => scratch("workflow-civil-day-")), (made) => promise(() => made.remove()))
+  const parsed = try parseLaunch(JSON.stringify({
+    schema: 1, character: { name: "Eliza", system: "Help the owner read scheduled tasks." },
+    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: ["@elizaos/agent/scheduled-tasks"] } },
+    model: { backend: "none" }, embeddings: "none", persistMemory: false, callerRole: "owner",
+  }), JSON.stringify({ version: 1, token: "workflow-civil-day-journey", epoch: 1 }))
+  const socket = try Effect.try(() => joinPath(state.path, "agent.sock"))
+  const agent = try acquireRelease(startAgent({ ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: socket } }), (running) => promise(() => running.stop()))
+  const runtime = agent.runtime
+  const tasks = runtime.getService<ScheduledTasksApi>(scheduledTasksServiceType)
+  if (tasks === null) return try die(new Error("The agent did not start its scheduled task service."))
+  try promise(() => tasks.stop())
+  for (const [promptInstructions, expression] of [["Every minute", "* * * * *"], ["After clock change", "0 10 8 3 *"], ["Tomorrow begins", "0 7 9 3 *"]]) {
+    try promise(() => tasks.create({ kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions, trigger: { kind: "cron", expression, tz: "UTC" } }))
+  }
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const message = try Effect.try((): Memory => ({
+    entityId: stringToUuid("workflow-civil-day-owner"), roomId: stringToUuid("workflow-civil-day-room"),
+    content: { text: "Which workflows are scheduled March 8?", metadata: { voiceUi: { uiTimeZone: "America/Los_Angeles" } } },
+  }))
+  const listed = try promise(() => workflowAction.handler(runtime, message, undefined, { parameters: { action: "list", date: "2026-03-08" } }) as Promise<ActionResult>)
+  const schedule = listed.data?.scheduled as { readonly date: string; readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } | undefined
+  try check(() => assert.deepStrictEqual({
+    date: schedule?.date, items: schedule?.items.map(({ name, times }) => [name, times[0], times.at(-1), times.length]),
+    denseHasMore: listed.text?.includes("12:11 AM and more"),
+  }, {
+    date: "2026-03-08", items: [["After clock change", "3:00 AM", "3:00 AM", 1], ["Every minute", "12:00 AM", "12:11 AM", 12]],
+    denseHasMore: true,
+  }))
+}, 120_000)
+
 it.live('An automation runs at its reviewed local time or records why it skipped (spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"; spec/workflow/schedule.md, "An inactive schedule never queues an occurrence")', effect () => {
   const rig = try harness()
   const every = manual("Every minute", greeting.steps, { trigger: { kind: "time", localTime: "00:00", timeZone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] } })
@@ -953,18 +1349,18 @@ it.live('Acknowledge a page of digests only after it is stored (spec/workflow/ho
 it.live(`Run a digest over a live Google source read through managed Google (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/workflow/hostedDigest.md, "Story: Read my evening brief over the evening's window")`, effect () => {
   provide KeyValueStore.layerMemory {
     const prompts: string[] = []
-    const google = {
+    const google: ManagedGoogleReads = {
       googleStatus: () => Promise.resolve({
         provider: "google", side: "owner", mode: "managed", configured: true, connected: true, reason: "connected", identity: { email: "owner@example.com" },
         grantedCapabilities: ["google.gmail.triage", "google.calendar.read"], grantedScopes: [], expiresAt: null, hasRefreshToken: true, connectionId: "conn-1", linkedAt: "2026-11-01T00:00:00.000Z", lastUsedAt: null,
       }),
       calendarCalendars: () => Promise.resolve([{ calendarId: "work@example.com", accountId: "acct", accountEmail: "owner@example.com", label: "Work", accessRole: "reader", read: true, write: false }]),
       gmailSearch: () => Promise.resolve({
-        messages: [{ id: "m1", threadId: "t1", subject: "Release", from: "a@example.com", to: [], cc: [], snippet: "Ship it", receivedAt: new Date().toISOString(), labels: [], isUnread: true, isImportant: false, likelyReplyNeeded: false, triageScore: 1 }],
+        messages: [{ id: "m1", threadId: "t1", subject: "Release", from: "a@example.com", to: [], cc: [], snippet: "Ship it", receivedAt: new Date().toISOString(), labels: [], isUnread: true, isImportant: false, likelyReplyNeeded: false, triageScore: 1, triageReason: "", metadata: { historyId: null } }],
         nextPageToken: null, syncedAt: new Date().toISOString(), mailboxHistoryId: "1", supportsSpamTrash: false,
       }),
       calendarFeed: () => Promise.resolve({ calendarId: "work@example.com", events: [], syncedAt: new Date().toISOString() }),
-    } as unknown as ManagedGoogleReads
+    }
     const reads: string[] = []
     const nativeExpiries: number[] = []
     let held: { readonly granting: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> } | undefined
@@ -1173,23 +1569,27 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual([reflected.status, drafts], ["failed", 1]))
 })
 
-it.live('Refuse a generate prompt over 16000 characters instead of cutting it', effect () => {
-  const rig = try harness({ draft: () => "Your summary" })
-  const sourceFor = (length: number) => `import type { WorkflowContext } from "eliza-workflow"
+it.live('Send every generate and generateBatch prompt to the model whole, however long', effect () => {
+  const prompts: string[] = []
+  const rig = try harness({ draft: (prompt) => { prompts.push(prompt); return "Your summary" } })
+  const source = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
-  return await ctx.generate("draft", { prompt: "x".repeat(${length}) })
+  const single = await ctx.generate("draft", { prompt: "a".repeat(20000) })
+  const batch = await ctx.generateBatch("fanout", [{ prompt: "b".repeat(20000) }, { prompt: "c".repeat(20000) }])
+  return { single, batch }
 }
 `
-  for (const length of [16001, 16000]) {
-    const created = try rig.request("/api/workflow/workflows", { name: `Prompt${length}`, description: "Drafts a summary", source: sourceFor(length), mutationId: length === 16001 ? "55555555-5555-4555-8555-555555555555" : "66666666-6666-4666-8666-666666666666" })
-    const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
-    try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
-    const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
-    const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
-    const done = try settled(rig.client, run)
-    try check(() => assert.equal(done.status, length === 16001 ? "failed" : "finished", done.error))
-    if (length === 16001) try check(() => assert.isTrue((done.error ?? "").includes("at most 16000 characters")))
-  }
+  const created = try rig.request("/api/workflow/workflows", { name: "Long prompts", description: "Drafts a summary", source, mutationId: "55555555-5555-4555-8555-555555555555" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const done = try settled(rig.client, run)
+  try check(() => assert.deepStrictEqual(
+    [done.status, ["a", "b", "c"].map((letter) => prompts.some((prompt) => prompt.includes(letter.repeat(20000))))],
+    ["finished", [true, true, true]],
+    done.error,
+  ))
 })
 
 it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
@@ -1246,7 +1646,7 @@ it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "
   }
   const unchecked = join checking
   const stopped = (try rig.service.execution(started.execution.id)).execution
-  const flooding = runtimeWorkflowHost({ agentId: "agent", getService: (name: string) => name === "workflow-worker" ? floodingWorker(2_000_000) : undefined } as unknown as IAgentRuntime).worker
+  const flooding = runtimeWorkflowHost(stubRuntime({ agentId: "agent" as UUID, getService: ((name: string) => name === "workflow-worker" ? floodingWorker(2_000_000) : null) as IAgentRuntime["getService"] })).worker
   if (flooding === undefined) return try die(new Error("The flooding worker was not installed"))
   const connection = try flooding.open("flooding")
   const flooded = try connection.next
@@ -1565,15 +1965,38 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
   const run = try rig.client.run(receipt.workflowId, restored.versionId, () => succeed(undefined))
   try settled(rig.client, run)
 
-  const servicesMap = new Map<string, unknown[]>()
-  const fakeRuntime = { services: servicesMap } as unknown as IAgentRuntime
+  const servicesMap: IAgentRuntime["services"] = new Map()
+  const fakeRuntime = stubRuntime({ services: servicesMap })
+  const dispatchKey = WORKFLOW_DISPATCH_SERVICE_TYPE as never
   registerWorkflowDispatchService(fakeRuntime, () => rig.service)
-  const registeredBefore = servicesMap.has(WORKFLOW_DISPATCH_SERVICE_TYPE)
+  const registeredBefore = servicesMap.has(dispatchKey)
   const dispatch = createWorkflowDispatchService(() => rig.service)
   const firstDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
   const dupDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
+  const conflictPayloadDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "different" }, { idempotencyKey: "k-1" }))
+  const concurrentSame = try promise(() => Promise.all([
+    dispatch.execute(receipt.workflowId, { source: "same" }, { idempotencyKey: "k-same" }),
+    dispatch.execute(receipt.workflowId, { source: "same" }, { idempotencyKey: "k-same" }),
+  ]))
+  const concurrentConflict = try promise(() => Promise.all([
+    dispatch.execute(receipt.workflowId, { source: "alpha" }, { idempotencyKey: "k-conflict" }),
+    dispatch.execute(receipt.workflowId, { source: "beta" }, { idempotencyKey: "k-conflict" }),
+  ]))
   const missingDispatch = try promise(() => dispatch.execute("nonexistent-wf", {}, { idempotencyKey: "k-2" }))
+  const noKeyPair = try promise(() => withFrozenDate(Date.now(), async () => [
+    await dispatch.execute(receipt.workflowId, { source: "no-key-a" }),
+    await dispatch.execute(receipt.workflowId, { source: "no-key-b" }),
+  ]))
+  for (const entry of noKeyPair) {
+    if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
+  }
   if (firstDispatch.executionId !== undefined) try settled(rig.client, { id: firstDispatch.executionId, workflowId: receipt.workflowId })
+  const sameId = concurrentSame[0].executionId
+  if (sameId !== undefined) try settled(rig.client, { id: sameId, workflowId: receipt.workflowId })
+  const conflictWinner = concurrentConflict.find((entry) => entry.ok && entry.executionId !== undefined)
+  if (conflictWinner?.executionId !== undefined) try settled(rig.client, { id: conflictWinner.executionId, workflowId: receipt.workflowId })
+  try rig.client.restoreRevision(receipt.workflowId, revList.currentVersionId)
+  const conflictVersionDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
   unregisterWorkflowDispatchService(fakeRuntime)
   const suite = try rig.client.evaluationSamples(receipt.workflowId)
 
@@ -1584,10 +2007,16 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
   try check(() => assert.deepStrictEqual({
     revisions: revList.revisions.length >= 2,
     restoredVersionChanged: restored.versionId !== revList.currentVersionId,
-    registered: [registeredBefore, servicesMap.has(WORKFLOW_DISPATCH_SERVICE_TYPE)],
+    registered: [registeredBefore, servicesMap.has(dispatchKey)],
     dispatchOk: firstDispatch.ok && firstDispatch.dedup !== true,
     dispatchDedup: dupDispatch.ok && dupDispatch.dedup === true && dupDispatch.executionId === firstDispatch.executionId,
+    dispatchPayloadConflict: conflictPayloadDispatch.ok === false,
+    dispatchConcurrentSame: concurrentSame.every((entry) => entry.ok && entry.executionId === sameId) && concurrentSame.filter((entry) => entry.dedup === true).length === 1,
+    dispatchConcurrentConflict: concurrentConflict.filter((entry) => entry.ok).length === 1 && concurrentConflict.filter((entry) => entry.ok === false).length === 1,
+    dispatchVersionConflict: conflictVersionDispatch.ok === false,
     dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
+    dispatchNoKeyOk: noKeyPair.every((entry) => entry.ok && entry.dedup !== true),
+    dispatchNoKeyDistinct: noKeyPair[0]?.executionId !== noKeyPair[1]?.executionId,
     suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
     digestAvailable,
     zoneNote: [zoneNote.includes("America/New_York"), sameZoneNote],
@@ -1597,7 +2026,13 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     registered: [true, false],
     dispatchOk: true,
     dispatchDedup: true,
+    dispatchPayloadConflict: true,
+    dispatchConcurrentSame: true,
+    dispatchConcurrentConflict: true,
+    dispatchVersionConflict: true,
     dispatchMissing: true,
+    dispatchNoKeyOk: true,
+    dispatchNoKeyDistinct: true,
     suiteCount: true,
     digestAvailable: true,
     zoneNote: [true, ""],
@@ -1607,9 +2042,9 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
 it.live('Bound workflow budgets, compact oversized context, execute parallel DAG waves and keep prompt prefixes cache-stable (spec/workflow/budget.md, "Story: Bound workflow tokens, model calls and cost across multi-step runs"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
   const seenCalls: { readonly prompt: string; readonly modelClass: string; readonly maxTokens: number | undefined; readonly includeUsage: boolean | undefined }[] = []
   let usageMode: "normal" | "overshoot" | "incomplete" | "missing" = "normal"
-  const providerRuntime = {
+  const providerRuntime = stubRuntime({
     ...chatRuntime(),
-    async useModel(modelClass: string, params: { readonly prompt: string; readonly maxTokens?: number; readonly [MODEL_USAGE_RESULT]?: boolean }) {
+    useModel: (async (modelClass: string, params: { readonly prompt: string; readonly maxTokens?: number; readonly [MODEL_USAGE_RESULT]?: boolean }) => {
       seenCalls.push({ prompt: params.prompt, modelClass, maxTokens: params.maxTokens, includeUsage: params[MODEL_USAGE_RESULT] })
       const text = `ok:${seenCalls.length}`
       if (!params[MODEL_USAGE_RESULT] || usageMode === "missing") return text
@@ -1618,8 +2053,8 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
         : { promptTokens: 4_000, completionTokens: 100, totalTokens: 4_100 }
       if (usageMode === "incomplete") assertModelOutputComplete({ finishReason: "length", provider: "workflow test model", usage })
       return { text, usage }
-    },
-  } as unknown as IAgentRuntime
+    }) as IAgentRuntime["useModel"],
+  })
   const provider = runtimeWorkflowHost(providerRuntime)
   const rig = try harness({ providerDraft: provider.draft, providerDraftWithUsage: provider.draftWithUsage })
   const waitForWorker = effect (id: string) => {

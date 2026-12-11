@@ -1,7 +1,7 @@
 // spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"; spec/agent/schedule/triggers.md, "Enabling is refused past 100 active triggers, for a passed one-time trigger, and for an unsupported event"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/triggers.md, "An occurrence fires once, and one missed while the agent was not running is recorded and never run"; spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"; spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"
 import { Service, agentProcessStartedAtMs, computeNextCronRunAtMs, type AgentRuntime, type IAgentRuntime, type IDatabaseAdapter, type ServiceClass, type Task, type TaskWorker, type UUID } from "@elizaos/core"
 import {
-  enabled, eventSupported, finishRun as finished, machineOver, maxActiveTriggers, revisionMatches, runningScheduledOnce, runStatus, step,
+  enabled, eventSupported, finishRun as finished, machineOver, maxActiveTriggers, recapEditAdmitted, recapTriggerAdmitted, revisionMatches, runningScheduledOnce, runStatus, step,
   type Event, type RevisionCheck, type RunRecord, type Trigger, type TriggerType,
 } from "../../gen/agent__schedule__triggers.effect.vibe"
 import type { ConversationOwner } from "../conversation/conversations.vibe"
@@ -11,6 +11,7 @@ import {
   type StoredTrigger, type TriggerDetails, type TriggerRun as StoredRun,
 } from "./store.vibe"
 import { finishFacts, runError, triggerDelivery, type Delivery, type FiredPrompt, type ResolvedRoom, type TriggerDelivery } from "./trigger-delivery.vibe"
+import type { ScheduledMessagesOccurrenceReader } from "./reviewed-messages.vibe"
 import { startTriggerEvents, type TriggerEventTarget, type TriggerEvents } from "./trigger-events.vibe"
 import type {
   SavedTrigger, TriggerDraft, TriggerPort, TriggerRefusal, TriggerRemoval, TriggerRun, TriggerRunNow, TriggerService, TriggerTiming, TriggerWrite,
@@ -67,15 +68,17 @@ export const promptTriggersServiceType = "prompt-triggers"
 export interface PromptTriggersApi extends Service {
   list(): Promise<readonly SavedTrigger[]>
   create(draft: TriggerDraft): Promise<TriggerWrite>
+  edit(id: string, draft: TriggerDraft, expected: RevisionCheck): Promise<TriggerWrite>
   setEnabled(id: string, on: boolean, expected: RevisionCheck): Promise<TriggerWrite>
   remove(id: string, expected: RevisionCheck): Promise<TriggerRemoval>
   runNow(id: string): Promise<Fired>
+  runs(id: string): Promise<readonly TriggerRun[] | undefined>
 }
 
 function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!): ServiceClass {
   return class PromptTriggersModule extends Service implements PromptTriggersApi {
     static override serviceType = promptTriggersServiceType
-    override capabilityDescription = "List, save, switch, remove and start the owner's prompt triggers"
+    override capabilityDescription = "List, save, edit, switch, remove and start the owner's prompt triggers, and read their runs"
 
     static override async start(runtime: IAgentRuntime): Promise<Service> {
       return new PromptTriggersModule(runtime)
@@ -89,6 +92,10 @@ function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!)
       return runPromise(port.create(draft))
     }
 
+    edit(id: string, draft: TriggerDraft, expected: RevisionCheck): Promise<TriggerWrite> {
+      return runPromise(port.edit(id, draft, expected))
+    }
+
     setEnabled(id: string, on: boolean, expected: RevisionCheck): Promise<TriggerWrite> {
       return runPromise(port.setEnabled(id, on, expected))
     }
@@ -99,6 +106,10 @@ function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!)
 
     runNow(id: string): Promise<Fired> {
       return runPromise(startRun(id))
+    }
+
+    runs(id: string): Promise<readonly TriggerRun[] | undefined> {
+      return runPromise(port.runs(id))
     }
 
     override stop(): Promise<void> {
@@ -128,6 +139,14 @@ interface Moved {
 
 const scheduleOf = { once: "OnceAt", cron: "CronSchedule", event: "OnRuntimeEvent" } as const satisfies Record<TriggerTiming["kind"], TriggerType>
 
+function atOf(facts: ScheduleFacts, timing: TriggerTiming, timezone: string, now: number): number {
+  switch (timing.kind) {
+    case "once": return timing.at
+    case "cron": return facts.nextInstant(timing.expression, timezone, now) ?? 0
+    case "event": return 0
+  }
+}
+
 function timingOf(state: Trigger, details: TriggerDetails): TriggerTiming {
   switch (state.schedule) {
     case "OnceAt": return { kind: "once", at: state.nextAt }
@@ -140,15 +159,16 @@ function savedOf(id: string, state: Trigger, details: TriggerDetails): SavedTrig
   return {
     id, displayName: details.displayName, instructions: details.instructions, timezone: details.timezone,
     timing: timingOf(state, details), enabled: state.enabled, revision: state.revision, deliveryConversationId: state.room,
+    ...(details.program === undefined ? {} : { program: details.program }),
   }
 }
 
-function detailsOf(draft: TriggerDraft): TriggerDetails {
+function detailsOf(draft: TriggerDraft, program: TriggerDraft["program"]): TriggerDetails {
   const timing = draft.timing
   const own = { displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone }
   switch (timing.kind) {
     case "once": return { ...own, triggerType: "once", scheduledAtIso: new Date(timing.at).toISOString() }
-    case "cron": return { ...own, triggerType: "cron", cronExpression: timing.expression }
+    case "cron": return { ...own, triggerType: "cron", cronExpression: timing.expression, ...(program === undefined ? {} : { program }) }
     case "event": return { ...own, triggerType: "event", eventKind: timing.eventKind }
   }
 }
@@ -204,9 +224,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   let events: TriggerEvents | undefined
   let stopping = false
 
-  function serial<A>(work: A!!): A!! {
-    return lock.withPermits(1)(work)
-  }
+  function serial<A>(work: A!!): A!! { return lock.withPermits(1)(work) }
 
   effect function transition(id: string, event: Event, details?: TriggerDetails, record?: (before: Trigger, after: Trigger) => StoredRun | undefined): Moved!! {
     const write: { details?: TriggerDetails; run?: StoredRun } = details === undefined ? {} : { details }
@@ -261,7 +279,14 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       const activity = after.activity
       if (activity.tag === "Idle") return { kind: "missed" } satisfies Begun
       const controller = new AbortController()
-      const fiber = fork.detached perform(id, activity.room, row.details, startedAt, controller)
+      const { displayName, instructions, timezone, program } = row.details
+      const messagesOccurrence = program === "communications-recap-v1" && activity.source === "Scheduled"
+        ? { triggerId: id, revision: activity.revision, conversationId: activity.room, scheduledAt: moved.before.nextAt } : undefined
+      const prompt: FiredPrompt = moved.before.schedule === "CronSchedule"
+        ? { displayName, instructions, calendar: { timezone, cutoff: activity.source === "Scheduled" ? moved.before.nextAt : startedAt },
+          ...(program === undefined ? {} : { program }), ...(messagesOccurrence === undefined ? {} : { messagesOccurrence }) }
+        : { displayName, instructions }
+      const fiber = fork.detached perform(id, activity.room, prompt, startedAt, controller)
       const run: Run = { controller, fiber }
       running.set(id, run)
       return { kind: "started", run } satisfies Begun
@@ -285,32 +310,23 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
     return (try begin(id, { type: "fire", nextInstant, processStartedAt: facts.processStartedAt })).kind
   }
 
-  effect function startRun(id: string, request: RunRequest): Fired!! {
-    return (try begin(id, request)).kind
-  }
+  effect function startRun(id: string, request: RunRequest): Fired!! { return (try begin(id, request)).kind }
 
   effect function idle() {
     for (const run of [...running.values()]) try Fiber.await(run.fiber)
   }
 
-  function atOf(timing: TriggerTiming, timezone: string, now: number): number {
-    switch (timing.kind) {
-      case "once": return timing.at
-      case "cron": return facts.nextInstant(timing.expression, timezone, now) ?? 0
-      case "event": return 0
-    }
-  }
-
   effect function create(draft: TriggerDraft): TriggerWrite!! {
     return try serial(effect {
+      if (draft.program !== undefined && !recapTriggerAdmitted(draft.timing.kind === "cron", draft.deliveryConversationId !== undefined)) return refusal("Invalid")
       const resolved = try promise(() => delivery.resolveRoom(draft.deliveryConversationId))
       const now = try Clock.currentTimeMillis
       const id = newTriggerId()
-      const details = detailsOf(draft)
+      const details = detailsOf(draft, draft.program)
       const moved = try transition(id, {
         type: "create", schedule: scheduleOf[draft.timing.kind], requested: draft.deliveryConversationId ?? "",
         defaultRoom: resolved.kind === "Resolved" && draft.deliveryConversationId === undefined ? resolved.conversationId : "",
-        eventKind: draft.timing.kind === "event" ? draft.timing.eventKind : "", at: atOf(draft.timing, draft.timezone, now),
+        eventKind: draft.timing.kind === "event" ? draft.timing.eventKind : "", at: atOf(facts, draft.timing, draft.timezone, now),
         roomExists: resolved.kind === "Resolved",
       }, details)
       if (moved.after !== undefined) return { kind: "saved", trigger: savedOf(id, moved.after, details) } satisfies TriggerWrite
@@ -323,12 +339,14 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       const row = try orDie(getTrigger(host.adapter, id))
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
       const requested = draft.deliveryConversationId
+      const program = row.details.program
+      if (program !== undefined && !recapEditAdmitted(draft.timing.kind === "cron", requested === undefined || requested === row.state.room, draft.instructions === row.details.instructions)) return refusal("Invalid")
       const resolved = requested === undefined ? undefined : try promise(() => delivery.resolveRoom(requested))
       const now = try Clock.currentTimeMillis
-      const details = detailsOf(draft)
+      const details = detailsOf(draft, program)
       const moved = try transition(id, {
         type: "edit", schedule: scheduleOf[draft.timing.kind], requested: requested ?? "",
-        eventKind: draft.timing.kind === "event" ? draft.timing.eventKind : "", at: atOf(draft.timing, draft.timezone, now),
+        eventKind: draft.timing.kind === "event" ? draft.timing.eventKind : "", at: atOf(facts, draft.timing, draft.timezone, now),
         roomExists: resolved?.kind === "Resolved", expected,
       }, details)
       const after = moved.after
@@ -348,7 +366,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
       const activeOthers = try orDie(countEnabledTriggers(host.adapter, id))
       const now = try Clock.currentTimeMillis
-      const at = atOf(timingOf(row.state, row.details), row.details.timezone, now)
+      const at = atOf(facts, timingOf(row.state, row.details), row.details.timezone, now)
       const moved = try transition(id, { type: "setEnabled", on, at, activeOthers, expected })
       const after = moved.after
       if (after !== undefined) {
@@ -378,9 +396,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
     return { kind: "ran", run: try join begun.run.fiber } satisfies TriggerRunNow
   }
 
-  effect function saved(): StoredTrigger[]!! {
-    return try orDie(listTriggers(host.adapter))
-  }
+  effect function saved(): StoredTrigger[]!! { return try orDie(listTriggers(host.adapter)) }
 
   const port: TriggerPort = {
     list: effect () => (try saved()).map((row) => savedOf(row.id, row.state, row.details)),
@@ -470,10 +486,10 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   }
 }
 
-export function openPromptTriggers(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews): PromptTriggers {
+export function openPromptTriggers(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews, nativeMessages?: ScheduledMessagesOccurrenceReader): PromptTriggers {
   return promptTriggers({
     host: runtime,
-    delivery: triggerDelivery(runtime, owner, news),
+    delivery: triggerDelivery(runtime, owner, news, nativeMessages),
     listen: (target) => startTriggerEvents(runtime, target),
     facts: scheduleFacts,
   })

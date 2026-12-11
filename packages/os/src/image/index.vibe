@@ -46,15 +46,40 @@ export {
   provisioningComponents,
   requireClockProduct,
   verifySecureCameraSource,
+  writeDefaultLocationMode,
   writeImageCapability,
   writeImageProvisioningOverlay,
+  writeLauncherAccess,
   writeListenerActivation,
   writeProvisioningOverlay,
   writeRoleOverrides,
   writeSecureCameraOverlay,
+  writeSharedStorageDefault,
+  writeTelephonyDefaults,
 } from "./provisioning.vibe"
+export {
+  VERIFIED_BOOT_TARGETS,
+  VerifiedBootStagingRefused,
+  rewriteFstabAvbOwners,
+  stageVerifiedBoot,
+  type StageVerifiedBootOptions,
+  type VerifiedBootTarget,
+  type VerifiedBootTargetSpec,
+} from "./verified-boot.vibe"
+export {
+  appliedResources,
+  builtLauncher,
+  frameworkProtections,
+  launcherHoldings,
+  requestedPermissions,
+  stagedHoldings,
+  type AppliedResource,
+  type AppliedResourcesOptions,
+  type BuiltLauncherOptions,
+  type LauncherHoldingsOptions,
+} from "./holdings.vibe"
 export { listenerPermissions, prepareListenerSystemui, prepareListenerSystemuiSet, stageListener, verifyListenerQualification, verifyListenerSystemui } from "./listener.vibe"
-export { composeProduct, enrollUpdater } from "./compose-product.vibe"
+export { composeProduct, enrollUpdater, prepareProductContribution, type ProductContribution } from "./compose-product.vibe"
 export { archiveEntries as releaseArchiveEntries } from "./signing-archive.vibe"
 export { AppliedCandidateChallengeRefused, reviewAppliedCandidateChallenge, type AppliedCandidateChallenge } from "./applied-candidate.vibe"
 export {
@@ -73,6 +98,7 @@ export {
   writeReleaseRecord,
   type GateReview,
 } from "./signing.vibe"
+export { loadCandidate, loadUpdate } from "./ota-records.vibe"
 export { otaMain } from "./ota-operator.vibe"
 export { evaluate, main, qualifyDevice, validateRequirements, verifyImage } from "./verify-device.vibe"
 export {

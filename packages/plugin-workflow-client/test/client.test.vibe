@@ -1,8 +1,14 @@
-// spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"
+// spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Story: Keep a terminal digest result when the provisional cancellation returns again"; spec/workflow/notices.md, "Story: Reopen the exact run a workflow notice names"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs"
 import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  compactStepOutput, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens, nextParallelWaveIndices, selectWorkflowModelTier,
-  type PhoneStep,
+  WORKFLOW_ENGINE, WORKFLOW_OPERATION_LABELS, compactStepOutput, digestInbox, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens,
+  hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
+  revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
+  workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
+  workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
+  type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
+  WorkflowIntentConflict, WorkflowIntentUnreadable,
 } from "../src/index.vibe"
 
 it.effect('Compact oversized step outputs, plan parallel DAG waves without crossing barriers, and route model tiers (spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
@@ -40,4 +46,330 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
     tokens: [0, 100, true],
     zoneNote: true,
   }))
+})
+
+it.effect('Keep a terminal digest result when the provisional cancellation returns again (spec/workflow/hostedDigest.md, "Story: Keep a terminal digest result when the provisional cancellation returns again"; spec/workflow/hostedDigest.md, "Reconciliation preserves equivalent bytes and replaces only the matching cancellation")', effect () => {
+  provide KeyValueStore.layerMemory {
+    const baseRow = (cursor: number, status: string, output: unknown, sourceRevision = "a".repeat(64)): DigestResult => ({
+      cursor,
+      runId: "digest-run-1",
+      workflowId: "wf-digest",
+      workflowVersionId: "v1",
+      templateVersion: "hosted-digest-1",
+      scheduledAt: "2026-12-01T08:00:00.000Z",
+      source: { id: "src-1", revision: sourceRevision },
+      status,
+      startedAt: "2026-12-01T08:00:01.000Z",
+      completedAt: "2026-12-01T08:00:05.000Z",
+      output,
+      error: null,
+    })
+    let pages: DigestResult[][] = []
+    const acked: { readonly cursor: number; readonly runId: string }[] = []
+    const noticed: string[] = []
+    const request: WorkflowRequest = (path, body) => effect {
+      if (path.startsWith("/api/workflow/hosted/results?")) {
+        return { entries: pages.shift() ?? [] }
+      }
+      if (path === "/api/workflow/hosted/results/ack") {
+        const payload = body as { readonly cursor: number; readonly runId: string }
+        acked.push({ cursor: payload.cursor, runId: payload.runId })
+        return { ok: true }
+      }
+      throw workflowHttpError(404, { error: "not found" })
+    }
+    const protocol = hostedDigestProtocol(request)
+    const inbox = try digestInbox("scope-reconcile", (result) => sync(() => { noticed.push(`${result.runId}:${result.status}`) }))
+
+    pages = [[baseRow(1, "cancelled", { summary: "Provisional stop" })], []]
+    const afterCancel = try inbox.sync(protocol, 1)
+
+    pages = [[baseRow(3, "finished", { summary: "Final morning briefing" })], []]
+    const afterTerminal = try inbox.sync(protocol, 2)
+
+    pages = [[baseRow(1, "cancelled", { summary: "Provisional stop" })], []]
+    const afterStaleCancel = try inbox.sync(protocol, 3)
+
+    pages = [[baseRow(4, "finished", { summary: "Tampered provenance" }, "b".repeat(64))], []]
+    const conflict = try Effect.flip(inbox.sync(protocol, 4))
+    const preserved = try inbox.history()
+
+    try Effect.try(() => assert.deepStrictEqual({
+      cancelStatus: afterCancel.map((r) => [r.runId, r.status, r.cursor]),
+      terminalStatus: afterTerminal.map((r) => [r.runId, r.status, r.cursor]),
+      afterStaleStatus: afterStaleCancel.map((r) => [r.runId, r.status, r.cursor]),
+      preservedStatus: preserved.map((r) => [r.runId, r.status, r.cursor]),
+      conflictTag: conflict._tag,
+      noticed,
+      ackedCursors: acked.map((entry) => entry.cursor),
+    }, {
+      cancelStatus: [["digest-run-1", "cancelled", 1]],
+      terminalStatus: [["digest-run-1", "finished", 3]],
+      afterStaleStatus: [["digest-run-1", "finished", 3]],
+      preservedStatus: [["digest-run-1", "finished", 3]],
+      conflictTag: "DigestInboxFailed",
+      noticed: ["digest-run-1:cancelled", "digest-run-1:finished"],
+      ackedCursors: [1, 3, 1],
+    }))
+  }
+})
+
+it.effect('Reopen the exact run a workflow notice names and revalidate pending approval and result notices (spec/workflow/notices.md, "Story: Reopen the exact run a workflow notice names"; spec/workflow/notices.md, "A notice opens only its own run, at its own version, of a workflow still present"; spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version")', effect () => {
+  let workflowRemoved = false
+  let runVersion = "v1"
+  let runFinished = false
+  let cancellationRequested = false
+  let approvalStatus: "pending" | "approved" = "pending"
+  let epochMismatch = false
+  const expiresAt = Date.now() + 600_000
+
+  const request: WorkflowRequest = (path) => effect {
+    if (path === "/api/notifications?nativeTransport=true") {
+      return {
+        serviceStatus: "ready",
+        nativeEpoch: "epoch-1",
+        throughSequence: 2,
+        nextSequence: 1,
+        complete: false,
+        notifications: [
+          {
+            category: "workflow",
+            expiresAt,
+            data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0" },
+          },
+          { category: "other", title: "Ignored", body: "Not workflow" },
+        ],
+      }
+    }
+    if (path.startsWith("/api/notifications?nativeTransport=true&nativeEpoch=epoch-1&afterSequence=1&throughSequence=2")) {
+      return {
+        serviceStatus: "ready",
+        nativeEpoch: epochMismatch ? "epoch-2" : "epoch-1",
+        throughSequence: 2,
+        nextSequence: 2,
+        complete: true,
+        notifications: [
+          {
+            category: "workflow",
+            title: "Morning brief finished",
+            body: "Summary ready",
+            data: { kind: "result", workflowId: "wf-1", runId: "run-2", versionId: "v1" },
+          },
+        ],
+      }
+    }
+    if (path === "/api/workflow/status") {
+      return {
+        engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1, metadataMutationProtocol: 1,
+        lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1, typedScheduleProtocol: 1, hostedDigestProtocol: 1,
+      }
+    }
+    if (path === "/api/workflow/workflows/wf-1") {
+      return { id: "wf-1", name: "Morning brief", description: "", active: !workflowRemoved, removed: workflowRemoved, triggerCleanup: "complete", versionId: runVersion, steps: [] }
+    }
+    if (path === "/api/workflow/executions/run-1") {
+      return {
+        execution: {
+          id: "run-1", workflowId: "wf-1", workflowVersionId: runVersion, status: runFinished ? "finished" : "waiting-approval",
+          startedAt: "2026-12-01T08:00:00.000Z", finished: runFinished, events: [],
+        },
+      }
+    }
+    if (path === "/api/workflow/executions/run-1/approvals") {
+      return {
+        runId: "run-1",
+        workflowId: "wf-1",
+        workflowVersionId: runVersion,
+        finished: runFinished,
+        cancellationRequested,
+        approvals: [{
+          runId: "run-1", workflowId: "wf-1", workflowVersionId: runVersion, nodeId: "step-1", iteration: 0,
+          requestDigest: "d".repeat(64), status: approvalStatus, title: "Approve note", summary: "Save note",
+          operation: "Save a note", target: "Notes", account: "This phone", supported: true, expiresAt,
+        }],
+      }
+    }
+    throw workflowHttpError(404, { error: "not found" })
+  }
+
+  const offers = try workflowNoticeOffers(request)
+  epochMismatch = true
+  const badEpoch = try Effect.flip(workflowNoticeOffers(request))
+  epochMismatch = false
+
+  const route: WorkflowNoticeRoute = { scope: "phone", origin: "agent:local", ownerId: "owner-1", agentId: "agent-1", workflowId: "wf-1", runId: "run-1", versionId: "v1" }
+  const deepLink = workflowRunDeepLink(route)
+  const parsedLink = parseWorkflowRunDeepLink(deepLink)
+  const badLink = parseWorkflowRunDeepLink("https://evil.example/run-1")
+
+  const approvalId = try workflowApprovalNoticeIdentity(route, workflowApprovalProposalId({ nodeId: "step-1", iteration: 0 }))
+  const resultIdLocal = try workflowResultNoticeIdentity(route)
+  const resultIdCloud = try workflowResultNoticeIdentity({ ...route, origin: "agent:cloud" })
+
+  const client = workflowClient(request)
+  const reads = workflowNoticeReads(client)
+  const opened = try openWorkflowNotice(client, route)
+  const resumed = try revalidateWorkflowApprovalNotice({ ...approvalId, expiresAt, route }, reads, () => true)
+  const staleApproval = try revalidateWorkflowApprovalNotice({ ...approvalId, expiresAt, route }, reads, () => false)
+
+  cancellationRequested = true
+  const cancelledWithdraw = try revalidateWorkflowApprovalNotice({ ...approvalId, expiresAt, route }, reads, () => true)
+  cancellationRequested = false
+  approvalStatus = "approved"
+  const decidedWithdraw = try revalidateWorkflowApprovalNotice({ ...approvalId, expiresAt, route }, reads, () => true)
+
+  const unfinishedResult = try revalidateWorkflowResultNotice(route, reads, () => true)
+  runFinished = true
+  const finishedResult = try revalidateWorkflowResultNotice(route, reads, () => true)
+  const staleResult = try revalidateWorkflowResultNotice(route, reads, () => false)
+
+  runVersion = "v2"
+  const changedOpen = try openWorkflowNotice(client, route)
+  workflowRemoved = true
+  const removedOpen = try openWorkflowNotice(client, route)
+  const unreadableOpen = try openWorkflowNotice(client, { ...route, workflowId: "missing" })
+
+  try Effect.try(() => assert.deepStrictEqual({
+    offers: [offers.approvals.length, offers.results.length, badEpoch._tag],
+    deepLink: [parsedLink, badLink],
+    resultIdentityOriginInvariant: resultIdLocal.id === resultIdCloud.id && resultIdLocal.bindingHash !== resultIdCloud.bindingHash,
+    openedKind: opened.kind === "run" ? [opened.run.id, opened.pending.length] : opened.kind,
+    approvalRevalidation: [resumed, staleApproval, cancelledWithdraw, decidedWithdraw],
+    resultRevalidation: [unfinishedResult, finishedResult, staleResult],
+    unavailable: [changedOpen, removedOpen, unreadableOpen],
+  }, {
+    offers: [1, 1, "WorkflowHttpError"],
+    deepLink: [{ workflowId: "wf-1", runId: "run-1", versionId: "v1" }, undefined],
+    resultIdentityOriginInvariant: true,
+    openedKind: ["run-1", 1],
+    approvalRevalidation: ["resume", "stale", "withdraw", "withdraw"],
+    resultRevalidation: ["withdraw", "offer", "stale"],
+    unavailable: [
+      { kind: "unavailable", reason: "changed" },
+      { kind: "unavailable", reason: "removed" },
+      { kind: "unavailable", reason: "unreadable" },
+    ],
+  }))
+})
+
+it.effect('Exercise workflow-client HTTP protocol, intent store custody, and operation labels (spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs"; spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities")', effect () => {
+  provide KeyValueStore.layerMemory {
+    const owner = { origin: "agent:local", ownerId: "owner-a", agentId: "agent-a" }
+    const otherOwner = { origin: "agent:local", ownerId: "owner-b", agentId: "agent-a" }
+    const prefix = workflowIntentOwnerPrefix(owner)
+    const backend = try keyValueIntentBackend(prefix)
+    const store = try workflowIntentStore(owner, backend)
+    const key = store.key("wf-1")
+    const lifecycleKey = `${workflowIntentKey(owner, "wf-1")}:lifecycle`
+    const foreignKey = workflowIntentKey(otherOwner, "wf-1")
+
+    const lockedBeforeLoad = try store.locked(key)
+    const staleBeforeLoad = try store.stale()
+    try store.load()
+    const lockedAfterLoad = try store.locked(key)
+    const admitted = try store.admit(key, { workflowId: "wf-1", version: "v1" })
+    const lockedAfterAdmit = try store.locked(key)
+    const dupAdmit = try Effect.flip(store.admit(key, { workflowId: "wf-1", version: "v1" }))
+    const foreignAdmit = try Effect.flip(store.admit(foreignKey, { workflowId: "wf-1" }))
+    try store.load()
+    const lifecycleRaw = try store.admit(lifecycleKey, { op: "remove" })
+    const pendingLifecycle = try store.pendingLifecycle()
+    try store.acknowledge(lifecycleKey, lifecycleRaw)
+    try store.acknowledge(key, admitted)
+    const lockedAfterAck = try store.locked(key)
+    try store.invalidate()
+    const staleAfterInvalidate = try store.stale()
+
+    const recoveryDecisions = [
+      workflowRecovery({ currentOwner: false, canReconcile: true, receiptValid: true, receiptRun: true, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+      workflowRecovery({ currentOwner: true, canReconcile: true, receiptValid: true, receiptRun: true, ownVersion: "v1", observedBeforeReceipt: "v2" }),
+      workflowRecovery({ currentOwner: true, canReconcile: true, receiptValid: true, receiptRun: false, ownVersion: "v1", observedBeforeReceipt: "v2" }),
+      workflowRecovery({ currentOwner: true, canReconcile: true, receiptValid: true, receiptRun: false, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+      workflowRecovery({ currentOwner: true, canReconcile: false, receiptValid: true, receiptRun: false, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+    ]
+
+    const spec: PhoneWorkflowSpec = {
+      version: 1, name: "Client test", description: "Check client calls", trigger: { kind: "manual" },
+      steps: [{ id: "read", kind: "Read", operation: "supplied_text", text: "Hello" }],
+    }
+    const specDigest = try workflowSpecDigest(spec)
+    const catalogPayload = {
+      specVersion: 1, generationProtocol: 1, catalogRevision: "cat-1", compilerRevision: "comp-1", maximumSteps: 32, maximumSpecBytes: 65536,
+      triggers: [{ kind: "manual", available: true }],
+      palette: [{ kind: "Read", operations: [{ id: "supplied_text", label: "Text", available: true }] }],
+    }
+    let active = false
+    let version = "v1"
+    const wfRow = () => ({ id: "wf-1", name: spec.name, description: spec.description, active, removed: false, versionId: version, steps: [{ label: "Read supplied text" }] })
+    const clientRequest: WorkflowRequest = (path, body) => effect {
+      if (path === "/api/workflow/status") {
+        return {
+          engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1, metadataMutationProtocol: 1,
+          lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1, typedScheduleProtocol: 1, hostedDigestProtocol: 1,
+        }
+      }
+      if (path === "/api/workflow/phone/catalog") return catalogPayload
+      if (path === "/api/workflow/workflows" && body === undefined) return { workflows: [wfRow()] }
+      if (path === "/api/workflow/workflows/wf-1" && body === undefined) return wfRow()
+      if (path === "/api/workflow/phone/workflows" && body !== undefined) {
+        const req = body as { readonly mutationId: string }
+        return {
+          workflow: wfRow(),
+          receipt: {
+            mutationId: req.mutationId, workflowId: "wf-1", operation: "create", previousVersionId: null, versionId: "v1",
+            specDigest, compilerRevision: "comp-1", appliedAt: "2026-12-01T08:00:00.000Z",
+          },
+        }
+      }
+      if (path === "/api/workflow/workflows/wf-1/activate") {
+        active = true
+        version = "v2"
+        return wfRow()
+      }
+      if (path === "/api/workflow/workflows/wf-1/deactivate") {
+        active = false
+        version = "v3"
+        return wfRow()
+      }
+      if (path === "/api/workflow/workflows/wf-1/revisions") {
+        return { workflowId: "wf-1", currentVersionId: "v3", revisions: [{ versionId: "v1", name: spec.name, description: spec.description, specDigest, createdAt: "2026-12-01T08:00:00.000Z", reason: "create" }] }
+      }
+      throw workflowHttpError(404, { error: "not found" })
+    }
+    const client = workflowClient(clientRequest)
+    const status = try client.status()
+    const catalog = try client.phoneCatalog()
+    const saved = try client.savePhone(spec, catalog, {
+      mutationId: "11111111-1111-4111-8111-111111111111",
+      specDigest,
+      compilerRevision: catalog.compilerRevision,
+    })
+    const activated = try client.activate("wf-1", "v1")
+    const deactivated = try client.pause("wf-1", "v2")
+    const revisions = try client.revisions("wf-1")
+    const missed = workflowOccurrenceNotRun({ status: "missed", scheduledAt: "2026-12-01T08:00:00.000Z", text: "Missed" })
+    const clarify = workflowHttpError(422, { error: "Workflow needs clarification: add a step" })
+
+    const allOperationKeys: readonly PhoneStep["operation"][] = [
+      "supplied_text", "selected_notes", "selected_reminders", "calendar_range", "contains",
+      "compose_draft", "model_draft", "save_note", "app_notification", "read_aloud",
+    ]
+    const allOperationsLabeled = allOperationKeys.every((op) => typeof WORKFLOW_OPERATION_LABELS[op] === "string" && WORKFLOW_OPERATION_LABELS[op].length > 0)
+
+    try Effect.try(() => assert.deepStrictEqual({
+      intents: [
+        lockedBeforeLoad, staleBeforeLoad, lockedAfterLoad, lockedAfterAdmit,
+        dupAdmit instanceof WorkflowIntentConflict, foreignAdmit instanceof WorkflowIntentUnreadable,
+        pendingLifecycle, lockedAfterAck, staleAfterInvalidate,
+      ],
+      recoveryDecisions,
+      client: [status.ready, status.hostedDigests, saved.workflowId, activated.active, deactivated.active, revisions.revisions.length],
+      helpers: [missed?.status, clarify.clarification, allOperationsLabeled],
+    }, {
+      intents: [true, true, false, true, true, true, ["wf-1"], false, true],
+      recoveryDecisions: ["IgnoreRetiredRecovery", "PublishExistingRun", "ConfirmDidNotRun", "OfferSameSubmission", "PreserveUnverifiable"],
+      client: [true, true, "wf-1", true, false, 1],
+      helpers: ["missed", "Workflow needs clarification: add a step", true],
+    }))
+  }
 })

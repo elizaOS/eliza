@@ -19,6 +19,7 @@ module node {
   import { withinTransaction, type Sql } from "../storage/transaction.vibe"
   import { maxRunHistory, parseState as parseTrigger, type RunSource, type RunStatus, type Trigger } from "../../gen/agent__schedule__triggers.ts"
   import { parseState as parseTask, type ScheduledTask } from "../../gen/agent__schedule__scheduledTasks.ts"
+  import { Schemas } from "../../gen/agent__schedule__triggers.effect.vibe"
 
   export interface TriggerDetails {
     readonly displayName: string
@@ -28,6 +29,7 @@ module node {
     readonly scheduledAtIso?: string
     readonly cronExpression?: string
     readonly eventKind?: string
+    readonly program?: "communications-recap-v1"
   }
 
   export interface TriggerRun {
@@ -85,11 +87,12 @@ module node {
   const Details = Schema.Struct({
     displayName: Text, instructions: Text, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Text,
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
+    program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
   const Run = Schema.Struct({
     startedAt: Schema.Number, finishedAt: Schema.Number,
-    status: Schema.Literals(["RunSuccess", "RunError", "RunSkipped"]),
-    source: Schema.Literals(["RunNow", "Scheduled", "FromEvent"]),
+    status: Schemas.RunStatus,
+    source: Schemas.RunSource,
     error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
   })
   const TaskDetails = Schema.Struct({
@@ -130,12 +133,14 @@ module node {
 
   const saved = "data->'state'->>'life' = 'Saved'"
 
+  export async function triggerIn(sql: Sql, id: string, lock = false): Promise<StoredTrigger | undefined> {
+    const found = await sql.query<Row>(`SELECT revision, data FROM schedule_triggers WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id])
+    const row = found.rows[0]
+    return row === undefined ? undefined : trigger(id, row)
+  }
+
   export function readTrigger(adapter: IDatabaseAdapter, id: string): Promise<StoredTrigger | undefined> {
-    return within(adapter, async (sql) => {
-      const found = await sql.query<Row>("SELECT revision, data FROM schedule_triggers WHERE id = $1", [id])
-      const row = found.rows[0]
-      return row === undefined ? undefined : trigger(id, row)
-    })
+    return within(adapter, (sql) => triggerIn(sql, id))
   }
 
   export function savedTriggers(adapter: IDatabaseAdapter): Promise<StoredTrigger[]> {
@@ -256,6 +261,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
+export { triggerIn } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node

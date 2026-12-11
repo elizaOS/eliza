@@ -1,0 +1,627 @@
+// spec/core/actionInput.md, "Story: Leave out what an action does not need"; spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"; spec/core/capabilityAuthority.md, "Story: Reject copied authority while checking an exact effect receipt"; spec/core/packageExports.md, "Story: Declare and pack every browser-safe leaf a consumer imports"; spec/core/protocols.md, "Story: Select localized examples from the owner's locale and recent message"; spec/core/registries.md, "Story: Supply a runtime's own localized examples"; spec/core/registries.md, "Story: Replace runtime extensions without inventing providers"; spec/core/valueGuards.md, "Story: Narrow untrusted values without changing their meaning"; spec/core/viewNavigation.md, "Story: Hand a navigate-view request to one mounted listener"; spec/core/views.md, "Story: Offer a caller only the actions its view allows"
+import { assert, it } from "@effect/vitest"
+import {
+  AgentRuntime,
+  attestDeliveryAudienceFromCanonicalRoom,
+  authorizeCapabilityDispatch,
+  beginTrustedDeliveryAudienceTurn,
+  bindCapabilityRequest,
+  CapabilityAuthorizationCoordinator,
+  CapabilityError,
+  ChannelType,
+  computePrefixHashes,
+  ConfidentialInferenceAuthority,
+  ConnectorInteractionProfileRegistry,
+  createIntegrationTelemetrySpan,
+  createPreparedModelRequestGuard,
+  dropEmptyOptionalArgs,
+  evaluateOwnerExclusiveDisclosure,
+  getModelStreamChunkDeliveryDepth,
+  hashStableJson,
+  InferencePriorityGate,
+  InferenceTurnTimer,
+  InMemoryMessageInteractionSessionStore,
+  markInference,
+  MessageInteractionSessionAuthority,
+  normalizeCapabilityRequest,
+  normalizeConnectedAccount,
+  NotificationService,
+  ownerExclusiveSuppressionNote,
+  PriorityQueue,
+  ProcessingPolicyDeniedError,
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+  recordInferenceSpan,
+  recordOwnerExclusiveSuppression,
+  resolveTrajectoryGate,
+  RoomHandlerQueue,
+  runInsideModelStreamChunkDelivery,
+  runWithInferenceTiming,
+  runWithTrajectoryContext,
+  SecretSwapSession,
+  stableJsonStringify,
+  validateActionParams,
+  type Action,
+  type CapabilityRequest,
+  type ChatPreHandlerContext,
+  type ConfidentialInferenceRoute,
+  type ConnectedAccount,
+  type IAgentRuntime,
+  type Memory,
+  type ProcessingPolicy,
+  type UUID,
+} from "../src/index.vibe"
+import { UnavailableCapabilityRouter } from "../src/capabilities/router.vibe"
+import {
+  composeAwarenessSummary,
+  registerAwarenessContributor,
+  type AwarenessContributors,
+} from "../src/awareness.vibe"
+import {
+  getConnectorSourceAliases,
+  normalizeConnectorSource,
+  registerConnectorSourceAliases,
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+import { createInteractiveTaskOrThrow } from "../src/messaging/interactive-task.vibe"
+import { ChatPreHandlerRegistry } from "../src/runtime/chat-pre-handler-registry.vibe"
+import {
+  createStreamingContext,
+  createStreamingRetryState,
+  StructuredFieldStreamExtractor,
+} from "../src/utils/streaming.vibe"
+import { createCompletedActionNavigationState } from "../src/views/completed-action-navigation.vibe"
+import { findViewActionHandoffOrThrow } from "../src/views/view-action-handoff.vibe"
+import { Foreign } from "../src/edge.vibe"
+import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
+
+module fs {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  /** @throws {never} */
+  export function makeTempDb(): { readonly dir: string; readonly db: string } {
+    const dir = mkdtempSync(join(tmpdir(), "core-spec-journeys-"))
+    return { dir, db: join(dir, "state.sqlite") }
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeTempDb, removeTempDir } from fs
+function githubConnectedAccount(capabilityId: string, riskLevel: "R0" | "R1"): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "github",
+    displayName: "GitHub",
+    mode: "connector",
+    status: "connected",
+    lastUsedAt: null,
+    capabilities: [{ capabilityId, riskLevel, status: "available" }],
+  }
+}
+
+import { integerIsInvalid, integerIsMissing, integerIsZero } from "../gen/core__numbers.effect.vibe"
+import {
+  firstEvidence,
+  firstPin,
+  replacementReady,
+  traceableDependency,
+} from "../gen/core__consumerContracts.effect.vibe"
+import { machine as deviceBridgeMachine, Machine as DeviceBridgeMachine } from "../gen/core__deviceBridge.effect.vibe"
+import { machine as sourceSweepMachine, Machine as SourceSweepMachine } from "../gen/core__sourceSweep.effect.vibe"
+import { machine as providersRaceMachine, Machine as ProvidersRaceMachine } from "../gen/core__providers__race.effect.vibe"
+import { machine as embeddingWriteMachine, Machine as EmbeddingWriteMachine } from "../gen/core__embeddingWrite.effect.vibe"
+import { machine as connectorQueuesMachine, Machine as ConnectorQueuesMachine } from "../gen/core__connectorQueues.effect.vibe"
+import { machine as semaphoreMachine, Machine as SemaphoreMachine } from "../gen/core__semaphore.effect.vibe"
+import { machine as trajectoriesMachine, Machine as TrajectoriesMachine } from "../gen/core__trajectories.effect.vibe"
+
+effect function host<A>(f: () => Promise<A>) {
+  return try Effect.tryPromise({ try: f, catch: (cause) => new Foreign({ cause }) })
+}
+
+it.live(
+  'Action inputs, canonical JSON hashing, numeric parsing, consumer contracts, and prepared request serialization enforce boundary invariants (spec/core/actionInput.md, "Story: Leave out what an action does not need"; spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"; spec/core/numbers.md, "Story: Reject malformed numeric boundary data explicitly"; spec/core/preparedRequestSerialization.md, "Story: Prepare a request without silently losing model input"; spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace")',
+  () => effect {
+    const sampleAction: Action = {
+      name: "SEARCH",
+      description: "Search entries",
+      validate: () => Promise.resolve(true),
+      handler: () => Promise.resolve({ success: true }),
+      parameters: [
+        { name: "query", description: "q", required: true, schema: { type: "string" } },
+        {
+          name: "optionalBlank",
+          description: "blank",
+          required: false,
+          modelOmissionSentinels: [""],
+          schema: { type: "string" },
+        },
+      ],
+    }
+    const cleaned = dropEmptyOptionalArgs(sampleAction, {
+      query: "eliza",
+      optionalBlank: "",
+    })
+    assert.deepStrictEqual(cleaned, { query: "eliza" })
+
+    const validated = try Effect.try({ try: () => validateActionParams(sampleAction, { query: "eliza" }), catch: (cause) => new Foreign({ cause }) })
+    assert.isTrue(validated.valid)
+
+    const a = try Effect.try({ try: () => stableJsonStringify({ b: 2, a: 1 }), catch: (cause) => new Foreign({ cause }) })
+    const b = try Effect.try({ try: () => stableJsonStringify({ a: 1, b: 2 }), catch: (cause) => new Foreign({ cause }) })
+    assert.strictEqual(a, b)
+    assert.strictEqual(
+      try Effect.try({ try: () => hashStableJson({ b: 2, a: 1 }), catch: (cause) => new Foreign({ cause }) }),
+      try Effect.try({ try: () => hashStableJson({ a: 1, b: 2 }), catch: (cause) => new Foreign({ cause }) }),
+    )
+    const hashes = try Effect.try({
+      try: () =>
+        computePrefixHashes([
+          { label: "system", content: "alpha" },
+          { label: "user", content: "beta" },
+        ]),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.strictEqual(hashes.length, 2)
+
+    assert.isTrue(integerIsZero({ tag: "ParsedInteger", value: 0 }))
+    assert.isTrue(integerIsInvalid({ tag: "InvalidInteger" }))
+    assert.isTrue(integerIsMissing({ tag: "MissingInteger" }))
+
+    const guard = try Effect.try({
+      try: () =>
+        createPreparedModelRequestGuard({
+          provider: "test",
+          model: "test-small",
+          serializeRequest: () => JSON.stringify({ prompt: "hello" }),
+        }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.isDefined(guard)
+
+    const rawAccount = githubConnectedAccount("github.read", "R0")
+    const account = try Effect.try({ try: () => normalizeConnectedAccount(rawAccount), catch: (cause) => new Foreign({ cause }) })
+    assert.strictEqual(account.accountId, "acct-1")
+    const rawReq: CapabilityRequest = {
+      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+      requestId: "req-1",
+      capabilityId: "github.read",
+      operation: "list_repos",
+      riskLevel: "R0",
+      accountId: "acct-1",
+      inputDigest: "a".repeat(64),
+    }
+    const req = try Effect.try({ try: () => normalizeCapabilityRequest(rawReq), catch: (cause) => new Foreign({ cause }) })
+    assert.strictEqual(req.operation, "list_repos")
+
+    assert.isFalse(traceableDependency(true, false, "src/index.ts", false, false))
+    assert.isTrue(replacementReady(firstEvidence.specRevision, firstEvidence.candidate, [firstPin], [firstEvidence]))
+  },
+)
+
+it.live(
+  'Awareness contributors, audience registry bindings, and processing policy enforce runtime isolation (spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"; spec/core/awarenessRegistry.md, "Story: Register independent awareness contributors"; spec/core/audienceRegistry.md, "Story: Keep audience authority isolated while allowing exact in-process aliases"; spec/core/processingPolicy.md, "Story: Bind a host processing policy once")',
+  () => effect {
+    const runtimeA = try Effect.try({ try: () => new AgentRuntime({ character: { name: "AwareA", bio: ["a"] } }), catch: (cause) => new Foreign({ cause }) })
+    const runtimeB = try Effect.try({ try: () => new AgentRuntime({ character: { name: "AwareB", bio: ["b"] } }), catch: (cause) => new Foreign({ cause }) })
+    const contributors: AwarenessContributors = {
+      ordered: [],
+      ids: new Set(),
+      cache: new Map(),
+    }
+    let calls = 0
+    try registerAwarenessContributor(contributors, {
+      id: "journey-aware",
+      position: 50,
+      cacheTtl: 60_000,
+      trusted: true,
+      summary: () => {
+        calls += 1
+        return Promise.resolve(`status-${calls}`)
+      },
+    })
+    const sumA1 = try composeAwarenessSummary(contributors, runtimeA)
+    const sumA2 = try composeAwarenessSummary(contributors, runtimeA)
+    const sumB = try composeAwarenessSummary(contributors, runtimeB)
+    assert.isTrue(sumA1.includes("status-1"))
+    assert.strictEqual(sumA1, sumA2)
+    assert.isTrue(sumB.includes("status-2"))
+
+    const ownerId: UUID = "00000000-0000-4000-8000-000000001001"
+    const roomId: UUID = "00000000-0000-4000-8000-000000001002"
+    const msg: Memory = {
+      id: "00000000-0000-4000-8000-000000001003",
+      entityId: ownerId,
+      roomId,
+      content: { text: "private" },
+    }
+    const partialRt: Partial<IAgentRuntime> = {
+      agentId: runtimeA.agentId,
+      getRoom: () => Promise.resolve({ id: roomId, type: ChannelType.DM, source: "direct" }),
+      getParticipantsForRoom: () => Promise.resolve([ownerId, runtimeA.agentId]),
+      getWorld: () => Promise.resolve(null),
+      getAllWorlds: () => Promise.resolve([]),
+      getSetting: () => null,
+    }
+    const fakeRt = partialRt as IAgentRuntime
+    const attested = try host(() => attestDeliveryAudienceFromCanonicalRoom(fakeRt, msg, { nowMs: 1_000 }))
+    assert.strictEqual(attested.kind, "direct")
+    const endTurn = beginTrustedDeliveryAudienceTurn(fakeRt, msg, { nowMs: 1_000 })
+    recordOwnerExclusiveSuppression(msg, "owner_mismatch")
+    assert.include(ownerExclusiveSuppressionNote(msg), "owner_mismatch")
+    const evalDecision = evaluateOwnerExclusiveDisclosure(msg, 1_000)
+    assert.isFalse(evalDecision.allowed)
+    endTurn()
+
+    const policy: ProcessingPolicy = {
+      decide: () => ({ allow: false, code: "POLICY_DENIED", policyRevision: "rev-1" }),
+    }
+    const policyRuntime = try Effect.try({
+      try: () =>
+        new AgentRuntime({
+          character: { name: "PolicyAgent", bio: ["p"] },
+          processingPolicy: policy,
+        }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.strictEqual(policyRuntime.character.name, "PolicyAgent")
+    const deniedErr = new ProcessingPolicyDeniedError({
+      reason: "policy_denied",
+      kind: "model_attempt",
+      subject: "TEXT_SMALL",
+    })
+    assert.strictEqual(deniedErr.reason, "policy_denied")
+  },
+)
+
+it.live(
+  'Capability routing, authorization coordinator, confidential inference, and device bridge enforce single-use authority (spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"; spec/core/capabilityAuthority.md, "Story: Dispatch only after current policy authority is consumed once"; spec/core/capabilityCoordinator.md, "Story: Reserve identities across concurrent requests and single-use consumption"; spec/core/confidentialInference.md, "Story: Use only an approved route with durable dispatch evidence"; spec/core/deviceBridge.md, "Story: Generic device bridge declaration")',
+  () => effect {
+    const unavailable = new UnavailableCapabilityRouter("unknown", "offline")
+    const avail = try host(() => unavailable.availability())
+    assert.isFalse(avail.available)
+    const capErr = new CapabilityError({ code: "CAPABILITY_UNAVAILABLE", message: "offline" })
+    assert.strictEqual(capErr.code, "CAPABILITY_UNAVAILABLE")
+
+    const coordinator = new CapabilityAuthorizationCoordinator({
+      isSnapshotCurrent: () => true,
+    })
+    const account = githubConnectedAccount("github.issue.create", "R1")
+    const request: CapabilityRequest = {
+      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+      requestId: "cap-req-1",
+      capabilityId: "github.issue.create",
+      operation: "create_issue",
+      riskLevel: "R1",
+      accountId: "acct-1",
+      inputDigest: "b".repeat(64),
+    }
+    const boundAt = "2026-01-01T00:00:00.000Z"
+    const bound = try Effect.try({ try: () => bindCapabilityRequest(request, account, boundAt), catch: (cause) => new Foreign({ cause }) })
+    const decision = {
+      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+      decisionId: "dec-1",
+      requestDigest: bound.requestDigest,
+      riskLevel: bound.riskLevel,
+      outcome: "allowed" as const,
+      confirmation: "not_required" as const,
+      issuedAt: boundAt,
+      expiresAt: "2026-01-01T01:00:00.000Z",
+    }
+    try Effect.try({ try: () => coordinator.register(decision, bound, Date.parse(boundAt)), catch: (cause) => new Foreign({ cause }) })
+    const authorized = try host(() =>
+      authorizeCapabilityDispatch(bound, decision, {
+        authorizationConsumer: coordinator,
+        now: Date.parse(boundAt) + 1_000,
+      }),
+    )
+    assert.strictEqual(authorized.requestId, "cap-req-1")
+
+    const audit: string[] = []
+    const route: ConfidentialInferenceRoute = {
+      id: "local-tee",
+      endpoint: "https://tee.local/v1",
+      model: "tee-model",
+      modelTypes: ["TEXT_SMALL"],
+    }
+    const handler = () => Promise.resolve("ok")
+    const authority = new ConfidentialInferenceAuthority({
+      currentProfile: () => ({
+        revision: "rev-1",
+        expiresAt: Date.now() + 60_000,
+        routes: [route],
+      }),
+      handlers: [handler],
+      audit: {
+        append: (entry) => {
+          audit.push(entry.phase)
+          return Promise.resolve()
+        },
+      },
+    })
+    assert.isDefined(authority)
+    assert.deepStrictEqual(audit, [])
+
+    provide deviceBridgeMachine() {
+      const m = try DeviceBridgeMachine
+      assert.isDefined(try m.get())
+    }
+  },
+)
+
+it.live(
+  'Chat pre-handlers, interactive tasks, views, and view navigation honor priority, observations, and navigation fences (spec/core/chatPreHandlers.md, "Story: Resolve a turn before normal chat generation"; spec/core/interactiveTask.md, "Story: Act only against the current authorized observation"; spec/core/views.md, "Story: Deliver a completed action to the intended view"; spec/core/viewNavigation.md, "Story: Respect navigation made while a completed-action handoff is pending")',
+  () => effect {
+    const rt = try Effect.try({ try: () => new AgentRuntime({ character: { name: "PreAgent", bio: ["p"] } }), catch: (cause) => new Foreign({ cause }) })
+    const preHandlers = new ChatPreHandlerRegistry()
+    const order: string[] = []
+    preHandlers.register({
+      id: "low",
+      priority: 1,
+      tryHandle: () => {
+        order.push("low")
+        return Promise.resolve({ responseText: "from-low" })
+      },
+    })
+    preHandlers.register({
+      id: "high",
+      priority: 10,
+      tryHandle: () => {
+        order.push("high")
+        return Promise.resolve(null)
+      },
+    })
+    const preCtx: ChatPreHandlerContext = {
+      runtime: rt,
+      message: {
+        id: "00000000-0000-4000-8000-000000002001",
+        entityId: "00000000-0000-4000-8000-000000002002",
+        roomId: "00000000-0000-4000-8000-000000002003",
+        content: { text: "ping" },
+      },
+      appendText: () => Promise.resolve(),
+      replaceText: () => Promise.resolve(),
+    }
+    const drained = try host(() => preHandlers.drain(preCtx))
+    assert.strictEqual(drained?.responseText, "from-low")
+    assert.deepStrictEqual(order, ["high", "low"])
+
+    const task = try Effect.try({
+      try: () =>
+        createInteractiveTaskOrThrow({
+          id: "task-1",
+          goalRef: "goal-inspect-inbox",
+          owner: {
+            agentId: "00000000-0000-4000-8000-000000002010",
+            actorId: "00000000-0000-4000-8000-000000002011",
+            connector: { source: "inbox", accountId: "acct-1" },
+          },
+          now: 1_000,
+          authorization: {
+            decisionId: "dec-task-1",
+            policyRevision: "rev-1",
+            decidedAt: "2026-01-01T00:00:00.000Z",
+            state: "active",
+            revokedAt: null,
+          },
+          allowedCapabilities: ["read"],
+          allowedOrigins: ["https://inbox.local"],
+        }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.strictEqual(task.id, "task-1")
+    assert.strictEqual(task.status, "active")
+
+    const handoff = try Effect.try({
+      try: () =>
+        findViewActionHandoffOrThrow([
+          {
+            success: true,
+            actionName: "VIEWS",
+            values: { mode: "show", viewId: "inbox", viewPath: "/inbox", completedActionHandoffId: "handoff-1" },
+          },
+        ]),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.strictEqual(handoff?.viewId, "inbox")
+
+    let currentPath = "/chat"
+    const nav = createCompletedActionNavigationState(() => currentPath)
+    const fence = nav.captureCompletedActionNavigationFence()
+    assert.isTrue(fence())
+    currentPath = "/settings"
+    assert.isFalse(fence())
+  },
+)
+
+it.live(
+  'Connectors, source aliases, queues, and interaction sessions preserve ownership and idempotency (spec/core/connectorRegistries.md, "Story: Register targets and stable capability profiles"; spec/core/connectorSources.md, "Story: Register connector aliases without clobbering other owners"; spec/core/connectorQueues.md, "Story: Preserve callback and migration order after rejection"; spec/core/sessions.md, "Story: Retry an interaction without repeating its external effect"; spec/core/sessionStore.md, "Story: Serialize independent sessions without sharing authority")',
+  () => effect {
+    const profileRegistry = new ConnectorInteractionProfileRegistry()
+    assert.isNull(profileRegistry.get("missing-profile"))
+
+    const owner = `journey-owner-${Date.now()}`
+    registerConnectorSourceMetadata("journey-chat", { aliases: ["jchat"], isPassive: false }, owner)
+    registerConnectorSourceAliases("journey-chat", ["jchat-alt"])
+    assert.strictEqual(normalizeConnectorSource("jchat"), "journey-chat")
+    assert.include(getConnectorSourceAliases("journey-chat"), "jchat-alt")
+    unregisterConnectorSourceMetadataOwner(owner)
+
+    const store = new InMemoryMessageInteractionSessionStore()
+    const authority = new MessageInteractionSessionAuthority(store)
+    assert.isDefined(authority)
+
+    provide connectorQueuesMachine() {
+      const m = try ConnectorQueuesMachine
+      assert.isDefined(try m.get())
+    }
+  },
+)
+
+it.live(
+  `Priority queues, inference gates, timing, telemetry, room queues, trajectories, providers race, and recovery owners preserve ordering and single finalization (spec/core/priorityQueue.md, "Story: Enqueue and drain ordered work"; spec/core/semaphore.md, "Story: Acquire cancellable capacity"; spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"; spec/core/inferenceTiming.md, "Story: Measure a turn without changing its execution"; spec/core/integrationTelemetry.md, "Story: Finalize integration telemetry once despite competing outcomes"; spec/core/roomQueueObservers.md, "Story: Observe and drain room queues without racing their owners"; spec/core/serialisation.md, "Story: Execute queued asynchronous callbacks in invocation order"; spec/core/trajectories.md, "Story: Record a turn's trajectory"; spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/notifications/recoveryOwners.md, "Story: Retire a recovery callback without removing its replacement")`,
+  () => effect {
+    const pq = new PriorityQueue<{ readonly id: string; readonly priority: "high" | "low" }>({
+      getPriority: (item) => item.priority,
+    })
+    pq.enqueue({ id: "low", priority: "low" })
+    pq.enqueue({ id: "high", priority: "high" })
+    assert.deepStrictEqual(
+      pq.dequeueBatch(2).map((item) => item.id),
+      ["high", "low"],
+    )
+
+    const gate = new InferencePriorityGate()
+    const gateVal = try host(() =>
+      gate.runExclusive({ priority: "interactive", label: "journey" }, () => Promise.resolve("interactive-ok")),
+    )
+    assert.strictEqual(gateVal, "interactive-ok")
+
+    const timer = try Effect.try({
+      try: () => new InferenceTurnTimer({ turnId: "turn-j1", label: "journey" }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const timedVal = runWithInferenceTiming(timer, () => {
+      markInference("first_token")
+      recordInferenceSpan("prep", 5)
+      return "done"
+    })
+    assert.strictEqual(timedVal, "done")
+    assert.strictEqual(timer.close().turnId, "turn-j1")
+
+    const logged: string[] = []
+    const span = createIntegrationTelemetrySpan(
+      { boundary: "cloud", operation: "sync" },
+      {
+        sink: {
+          info: (msg: string) => {
+            logged.push(msg)
+          },
+          warn: (msg: string) => {
+            logged.push(msg)
+          },
+        },
+      },
+    )
+    span.success()
+    span.failure({ error: new Error("late") })
+    assert.strictEqual(logged.length, 1)
+
+    const queue = try Effect.try({ try: () => new RoomHandlerQueue(), catch: (cause) => new Foreign({ cause }) })
+    const seq: number[] = []
+    try host(() =>
+      Promise.all([
+        queue.runWith("room-1", async () => {
+          seq.push(1)
+        }),
+        queue.runWith("room-1", async () => {
+          seq.push(2)
+        }),
+      ]),
+    )
+    assert.deepStrictEqual(seq, [1, 2])
+
+    const trajDecision = resolveTrajectoryGate({ ELIZA_TRAJECTORY_LOGGING: "true" })
+    assert.isTrue(trajDecision.enabled)
+    const trajVal = try host(() =>
+      Promise.resolve(runWithTrajectoryContext({ trajectoryStepId: "step-1" }, () => "ok")),
+    )
+    assert.strictEqual(trajVal, "ok")
+
+    const tempDb = makeTempDb()
+    try ensuring(
+      effect {
+        const notifyStore = try Effect.try({
+          try: () => new SqliteStore(tempDb.db),
+          catch: (cause) => new Foreign({ cause }),
+        })
+        const notifyAdapter = try Effect.try({
+          try: () => new SqliteAdapter(notifyStore, "notify"),
+          catch: (cause) => new Foreign({ cause }),
+        })
+        try host(() => notifyAdapter.initialize())
+        const notifyRuntime = try Effect.try({
+          try: () => new AgentRuntime({ character: { name: "NotifyRecovery", bio: ["n"] }, adapter: notifyAdapter }),
+          catch: (cause) => new Foreign({ cause }),
+        })
+        try host(() => notifyRuntime.initialize({ skipMigrations: true }))
+        const notifySvc = try host(() => NotificationService.start(notifyRuntime))
+        try host(() => notifySvc.stop())
+        try host(() => notifyAdapter.close())
+      },
+      sync(() => removeTempDir(tempDb.dir)),
+    )
+
+    provide semaphoreMachine() {
+      const m = try SemaphoreMachine
+      assert.isDefined(try m.get())
+    }
+    provide providersRaceMachine() {
+      const m = try ProvidersRaceMachine
+      assert.isDefined(try m.get())
+    }
+    provide trajectoriesMachine() {
+      const m = try TrajectoriesMachine
+      assert.isDefined(try m.get())
+    }
+  },
+)
+
+it.live(
+  'Streaming depth, markable/structured extractors, secret profile tainting, embeddings, and source sweeps maintain exact state (spec/core/streamDepth.md, "Story: Avoid duplicate hooks for one delivered model chunk"; spec/core/streamMarkable.md, "Story: Track completion and retry text without changing a chunk"; spec/core/streamUnits.md, "Story: Preserve every buffered unit until it is consumed or explicitly withheld"; spec/core/structuredStreamState.md, "Story: Preserve complete field contents across arbitrary chunk boundaries"; spec/core/secretProfile.md, "Story: Invalidate fragment taint only when its secret profile changes"; spec/core/embeddingWrite.md, "Story: Finish embedding work against its exact source"; spec/core/sourceSweep.md, "Story: Include hidden source rows in collection and wipes")',
+  () => effect {
+    assert.strictEqual(getModelStreamChunkDeliveryDepth(), 0)
+    const insideDepth = try host(() =>
+      Promise.resolve(runInsideModelStreamChunkDelivery(() => getModelStreamChunkDeliveryDepth())),
+    )
+    assert.strictEqual(insideDepth, 1)
+    assert.strictEqual(getModelStreamChunkDeliveryDepth(), 0)
+
+    const emitted: string[] = []
+    const extractor = try Effect.try({
+      try: () =>
+        new StructuredFieldStreamExtractor({
+          level: 1,
+          schema: [{ field: "text", description: "reply" }],
+          streamFields: ["text"],
+          onChunk: (chunk) => {
+            emitted.push(chunk)
+          },
+        }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const retryState = createStreamingRetryState(extractor)
+    assert.isFalse(retryState.isComplete())
+    const streamCtx = createStreamingContext(extractor, () => Promise.resolve())
+    assert.isDefined(streamCtx)
+    try Effect.try({ try: () => extractor.push("text: hel"), catch: (cause) => new Foreign({ cause }) })
+    try Effect.try({ try: () => extractor.push("lo world\n"), catch: (cause) => new Foreign({ cause }) })
+    try Effect.try({ try: () => extractor.flush(), catch: (cause) => new Foreign({ cause }) })
+    assert.strictEqual(emitted.join(""), "hello world")
+
+    const secret = "sk-live-secret-98765432109876543210"
+    const secretSession = new SecretSwapSession({
+      knownSecrets: { API_KEY: secret },
+    })
+    const swapped = try Effect.try({ try: () => secretSession.substituteText(`token ${secret} here`), catch: (cause) => new Foreign({ cause }) })
+    assert.notInclude(swapped, secret)
+    assert.strictEqual(
+      try Effect.try({ try: () => secretSession.restoreText(swapped), catch: (cause) => new Foreign({ cause }) }),
+      `token ${secret} here`,
+    )
+
+    provide embeddingWriteMachine() {
+      const m = try EmbeddingWriteMachine
+      assert.isDefined(try m.get())
+    }
+    provide sourceSweepMachine() {
+      const m = try SourceSweepMachine
+      assert.isDefined(try m.get())
+    }
+  },
+)

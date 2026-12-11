@@ -189,10 +189,13 @@ lemma lawAWellFormedEnrollmentKeyCrosses_ensures(headers: seq<agent__client__run
   }
 }
 
-lemma ReactPreserves(s: AgentChannel, seq_: int, r: Reaction, via: string)
+lemma DeliveryPreservesChannel(s: AgentChannel, seq_: int, r: Reaction, via: string)
   requires inv(s)
   requires via == "reply" || via == "lost"
-  requires r.Deliver? ==> !entryAt(seq_, s).mode.Plain?
+  requires r.Deliver?
+  requires entryAt(seq_, s).seq_ >= 0
+  requires entryAt(seq_, s) in s.pending && entryAt(seq_, s).seq_ == seq_
+  requires !entryAt(seq_, s).mode.Plain?
   ensures var step := react(seq_, s, r);
     inv(step.state) &&
     stepRefusalOpensNothing(s, via, step.state, step.out) &&
@@ -206,78 +209,118 @@ lemma ReactPreserves(s: AgentChannel, seq_: int, r: Reaction, via: string)
   PendingIdsDistinctIff(s.pending);
   var step := react(seq_, s, r);
   var after := step.state;
-  var local_2 := entryAt(seq_, s);
-  if local_2.seq_ < 0 {
-    assert step == ChannelStep(s, []);
+  var entry := entryAt(seq_, s);
+  assert |after.pending| == |s.pending|;
+  forall i | 0 <= i < |after.pending|
+    ensures after.pending[i].seq_ == s.pending[i].seq_
+    ensures after.pending[i].id == s.pending[i].id
+    ensures after.pending[i].mode == s.pending[i].mode
+    ensures after.pending[i].epoch == s.pending[i].epoch
+  {
+  }
+  PendingSeqsDistinctIff(after.pending);
+  PendingIdsDistinctIff(after.pending);
+  ProofLib.FilterLengthPointwise((e: Entry) => isWatch(e.mode), (e: Entry) => isWatch(e.mode), s.pending, after.pending);
+  forall e | e in after.pending && isWatch(e.mode)
+    ensures |ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending)| == 1
+  {
+    var i :| 0 <= i < |after.pending| && after.pending[i] == e;
+    var orig := s.pending[i];
+    assert orig in s.pending && orig.mode == e.mode;
+    ProofLib.FilterLengthPointwise((o: Entry) => (o.mode == e.mode), (o: Entry) => (o.mode == e.mode), s.pending, after.pending);
+  }
+  var idx :| 0 <= idx < |s.pending| && s.pending[idx] == entry;
+  var updated := entry.(delivered := entry.delivered + 1);
+  assert after.pending[idx] == updated;
+  EntryAtMatches(after, seq_, updated);
+  SettledSeqsSingle(Delivered(entry.id, seq_, entry.delivered + 1));
+  assert settledSeqs(step.out) == [];
+  forall e | e in s.pending
+    ensures exists o :: o in after.pending && o.seq_ == e.seq_
+  {
+    var ei :| 0 <= ei < |s.pending| && s.pending[ei] == e;
+    assert after.pending[ei] in after.pending && after.pending[ei].seq_ == e.seq_;
+  }
+}
+
+lemma SettlementPreservesChannel(s: AgentChannel, seq_: int, r: Reaction, via: string)
+  requires inv(s)
+  requires via == "reply" || via == "lost"
+  requires r.Settle?
+  requires entryAt(seq_, s).seq_ >= 0
+  requires entryAt(seq_, s) in s.pending && entryAt(seq_, s).seq_ == seq_
+  ensures var step := react(seq_, s, r);
+    inv(step.state) &&
+    stepRefusalOpensNothing(s, via, step.state, step.out) &&
+    stepAcceptedTakesTheNextSeq(s, via, step.state, step.out) &&
+    stepEveryLeavingCallSettlesOnce(s, via, step.state, step.out) &&
+    stepFramesArriveInOrder(s, via, step.state, step.out) &&
+    stepAbortTouchesOnlyThatCall(s, via, step.state) &&
+    stepUnansweredFrameChangesNothing(s, via, step.state, step.out)
+{
+  PendingSeqsDistinctIff(s.pending);
+  PendingIdsDistinctIff(s.pending);
+  var step := react(seq_, s, r);
+  var after := step.state;
+  var entry := entryAt(seq_, s);
+  assert after.pending == ProofLib.Filter((o: Entry) => (o.seq_ != seq_), s.pending);
+  ProofLib.FilterKeepsDistinctBy((o: Entry) => (o.seq_ != seq_), s.pending, (e: Entry) => e.seq_);
+  ProofLib.FilterKeepsDistinctBy((o: Entry) => (o.seq_ != seq_), s.pending, (e: Entry) => e.id);
+  PendingSeqsDistinctIff(after.pending);
+  PendingIdsDistinctIff(after.pending);
+  forall e | e in after.pending
+    ensures e in s.pending && e.seq_ != seq_
+  {
+    ProofLib.FilterMember((o: Entry) => (o.seq_ != seq_), s.pending, e);
+  }
+  ProofLib.FilterOfFilterShorter((o: Entry) => (o.seq_ != seq_), (e: Entry) => isWatch(e.mode), s.pending);
+  assert feeds(after) <= feeds(s);
+  forall e | e in after.pending && isWatch(e.mode)
+    ensures |ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending)| == 1
+  {
+    ProofLib.FilterOfFilterShorter((o: Entry) => (o.seq_ != seq_), (o: Entry) => (o.mode == e.mode), s.pending);
+    ProofLib.FilterMember((o: Entry) => (o.mode == e.mode), after.pending, e);
+    assert e in ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending);
+  }
+  var outItem := settledOut(entry, r.outcome);
+  SettledSeqsSingle(outItem);
+  assert settledSeqs(step.out) == [seq_];
+  ProofLib.FilterOne((q: int) => (q == seq_), [seq_], 0);
+  forall e | e in s.pending
+    ensures (exists o :: o in after.pending && o.seq_ == e.seq_) || |ProofLib.Filter((q: int) => (q == e.seq_), settledSeqs(step.out))| == 1
+  {
+    if e.seq_ != seq_ {
+      ProofLib.FilterMember((o: Entry) => (o.seq_ != seq_), s.pending, e);
+      assert e in after.pending;
+    }
+  }
+}
+
+lemma ReactPreserves(s: AgentChannel, seq_: int, r: Reaction, via: string)
+  requires inv(s)
+  requires via == "reply" || via == "lost"
+  requires r.Deliver? ==> !entryAt(seq_, s).mode.Plain?
+  ensures var step := react(seq_, s, r);
+    inv(step.state) &&
+    stepRefusalOpensNothing(s, via, step.state, step.out) &&
+    stepAcceptedTakesTheNextSeq(s, via, step.state, step.out) &&
+    stepEveryLeavingCallSettlesOnce(s, via, step.state, step.out) &&
+    stepFramesArriveInOrder(s, via, step.state, step.out) &&
+    stepAbortTouchesOnlyThatCall(s, via, step.state) &&
+    stepUnansweredFrameChangesNothing(s, via, step.state, step.out)
+{
+  var entry := entryAt(seq_, s);
+  if entry.seq_ < 0 || r.Drop? {
+    assert react(seq_, s, r) == ChannelStep(s, []);
   } else {
-    var fEq := ProofLib.Filter((e: Entry) => (e.seq_ == seq_), s.pending);
-    assert |fEq| > 0;
-    ProofLib.FilterMember((e: Entry) => (e.seq_ == seq_), s.pending, fEq[0]);
-    assert local_2 in s.pending && local_2.seq_ == seq_;
+    var matching := ProofLib.Filter((e: Entry) => (e.seq_ == seq_), s.pending);
+    assert |matching| > 0;
+    ProofLib.FilterMember((e: Entry) => (e.seq_ == seq_), s.pending, matching[0]);
+    assert entry in s.pending && entry.seq_ == seq_;
     if r.Deliver? {
-      assert |after.pending| == |s.pending|;
-      forall i | 0 <= i < |after.pending|
-        ensures after.pending[i].seq_ == s.pending[i].seq_
-        ensures after.pending[i].id == s.pending[i].id
-        ensures after.pending[i].mode == s.pending[i].mode
-        ensures after.pending[i].epoch == s.pending[i].epoch
-      {
-      }
-      PendingSeqsDistinctIff(after.pending);
-      PendingIdsDistinctIff(after.pending);
-      ProofLib.FilterLengthPointwise((e: Entry) => isWatch(e.mode), (e: Entry) => isWatch(e.mode), s.pending, after.pending);
-      forall e | e in after.pending && isWatch(e.mode)
-        ensures |ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending)| == 1
-      {
-        var i :| 0 <= i < |after.pending| && after.pending[i] == e;
-        var orig := s.pending[i];
-        assert orig in s.pending && orig.mode == e.mode;
-        ProofLib.FilterLengthPointwise((o: Entry) => (o.mode == e.mode), (o: Entry) => (o.mode == e.mode), s.pending, after.pending);
-      }
-      var idx :| 0 <= idx < |s.pending| && s.pending[idx] == local_2;
-      var updated := local_2.(delivered := local_2.delivered + 1);
-      assert after.pending[idx] == updated;
-      EntryAtMatches(after, seq_, updated);
-      SettledSeqsSingle(Delivered(local_2.id, seq_, local_2.delivered + 1));
-      assert settledSeqs(step.out) == [];
-      forall e | e in s.pending
-        ensures exists o :: o in after.pending && o.seq_ == e.seq_
-      {
-        var ei :| 0 <= ei < |s.pending| && s.pending[ei] == e;
-        assert after.pending[ei] in after.pending && after.pending[ei].seq_ == e.seq_;
-      }
-    } else if r.Settle? {
-      assert after.pending == ProofLib.Filter((o: Entry) => (o.seq_ != seq_), s.pending);
-      ProofLib.FilterKeepsDistinctBy((o: Entry) => (o.seq_ != seq_), s.pending, (e: Entry) => e.seq_);
-      ProofLib.FilterKeepsDistinctBy((o: Entry) => (o.seq_ != seq_), s.pending, (e: Entry) => e.id);
-      PendingSeqsDistinctIff(after.pending);
-      PendingIdsDistinctIff(after.pending);
-      forall e | e in after.pending
-        ensures e in s.pending && e.seq_ != seq_
-      {
-        ProofLib.FilterMember((o: Entry) => (o.seq_ != seq_), s.pending, e);
-      }
-      ProofLib.FilterOfFilterShorter((o: Entry) => (o.seq_ != seq_), (e: Entry) => isWatch(e.mode), s.pending);
-      assert feeds(after) <= feeds(s);
-      forall e | e in after.pending && isWatch(e.mode)
-        ensures |ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending)| == 1
-      {
-        ProofLib.FilterOfFilterShorter((o: Entry) => (o.seq_ != seq_), (o: Entry) => (o.mode == e.mode), s.pending);
-        ProofLib.FilterMember((o: Entry) => (o.mode == e.mode), after.pending, e);
-        assert e in ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending);
-      }
-      var outItem := settledOut(local_2, r.outcome);
-      SettledSeqsSingle(outItem);
-      assert settledSeqs(step.out) == [seq_];
-      ProofLib.FilterOne((q: int) => (q == seq_), [seq_], 0);
-      forall e | e in s.pending
-        ensures (exists o :: o in after.pending && o.seq_ == e.seq_) || |ProofLib.Filter((q: int) => (q == e.seq_), settledSeqs(step.out))| == 1
-      {
-        if e.seq_ != seq_ {
-          ProofLib.FilterMember((o: Entry) => (o.seq_ != seq_), s.pending, e);
-          assert e in after.pending;
-        }
-      }
+      DeliveryPreservesChannel(s, seq_, r, via);
+    } else {
+      SettlementPreservesChannel(s, seq_, r, via);
     }
   }
 }
@@ -374,6 +417,7 @@ lemma abort_ensures(s: AgentChannel, owner: string, id: string)
       assert e in ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending);
     }
     var ending := if isWatch(found.mode) then Outcome.End else Outcome.Aborted;
+    assert step.out == [settledOut(found, ending)] by { reveal nthOr1_os__agentService__channel; }
     SettledSeqsSingle(settledOut(found, ending));
     assert settledSeqs(step.out) == [found.seq_];
     ProofLib.FilterOne((q: int) => (q == found.seq_), [found.seq_], 0);

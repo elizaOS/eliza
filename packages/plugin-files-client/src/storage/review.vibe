@@ -1,4 +1,5 @@
-// spec/files/reviewPin.md, "Story: Change only the file I reviewed"; spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing"; spec/files/shownTargets.md, "A card for shown positions exists only when every position resolved to one path, and it executes those paths"; spec/files/shownTargets.md, "A move or trash binds the identity of each reviewed file, and a share binds none"
+// spec/files/reviewPin.md, "Story: Change only the file I reviewed"; spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing"; spec/files/reviewPin.md, "One dispatch changes the reviewed object or nothing"; spec/files/shownTargets.md, "A card for shown positions exists only when every position resolved to one path, and it executes those paths"; spec/files/shownTargets.md, "A move or trash binds the identity of each reviewed file, and a share binds none"
+import { initial, machineOver, type FilesReview, type Machine as ReviewPinMachine } from "../../gen/files__reviewPin.effect.vibe"
 import { cardShown, identitiesReady } from "../../gen/files__shownTargets.effect.vibe"
 import { decodeFilesOperation, describeFilesOperation, filesForm, filesNeedsIdentity, filesOperationAdmitted, filesShownTarget,
   type FilesAgentOperation, type FilesAgentRunner, type FilesIdentity, type FilesPathOperation } from "../contract.vibe"
@@ -9,9 +10,27 @@ export type FilesReviewItem =
 
 type Pin = { readonly digest: string; readonly operation: FilesPathOperation }
 
+interface ReviewEntry {
+  readonly machine: ReviewPinMachine.Shape
+  readonly pinned: Ref.Ref<Pin | undefined>
+}
+
 export effect function filesReviews(runner: FilesAgentRunner, capabilities: readonly string[]) {
-  const pins = try Ref.make(new Map<string, Pin>())
-  const latest = try Ref.make(new Map<string, symbol>())
+  const entries = try Ref.make(new Map<string, ReviewEntry>())
+
+  effect function entryFor(proposalId: string): ReviewEntry!! {
+    const existing = (try Ref.get(entries)).get(proposalId)
+    if (existing !== undefined) return existing
+    const state = try Ref.make<FilesReview>(initial)
+    const machine = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+    const pinned = try Ref.make<Pin | undefined>(undefined)
+    const candidate: ReviewEntry = { machine, pinned }
+    return try Ref.modify(entries, (current) => {
+      const found = current.get(proposalId)
+      if (found !== undefined) return [found, current] as const
+      return [candidate, new Map(current).set(proposalId, candidate)] as const
+    })
+  }
 
   effect function bound(op: FilesAgentOperation): (FilesPathOperation | undefined)!! {
     const shown = filesShownTarget(op) ? (runner.shownPaths(op.shown) catch () => undefined) : undefined
@@ -34,28 +53,39 @@ export effect function filesReviews(runner: FilesAgentRunner, capabilities: read
     }
     const { title } = describeFilesOperation(op)
     const notice = { proposalId, kind: "notice", notice: `${title}: These files are not in Files.` } as const
-    const pinned = (try Ref.get(pins)).get(proposalId)
-    if (pinned !== undefined) return pinned.digest === digest ? { proposalId, kind: "card", operation: pinned.operation, ...describeFilesOperation(pinned.operation) } : notice
-    const review = Symbol(proposalId)
-    try Ref.update(latest, (current) => new Map(current).set(proposalId, review))
+    const entry = try entryFor(proposalId)
+    const existing = try Ref.get(entry.pinned)
+    if (existing !== undefined && existing.digest !== digest) return notice
+    const started = (entry.machine.send({ type: "startReview" }) catch () => undefined)
+    if (started === undefined) return notice
+    const reviewNumber = started.latest
     const operation = try bound(op)
-    if ((try Ref.get(latest)).get(proposalId) !== review) return notice
-    if (operation === undefined) return notice
-    const kept = (try Ref.get(pins)).get(proposalId)
-    if (kept !== undefined) return kept.digest === digest ? { proposalId, kind: "card", operation: kept.operation, ...describeFilesOperation(kept.operation) } : notice
-    try Ref.update(pins, (current) => new Map(current).set(proposalId, { digest, operation }))
-    return { proposalId, kind: "card", operation, ...describeFilesOperation(operation) }
+    if ((try Ref.get(entries)).get(proposalId) !== entry) return notice
+    if (operation === undefined && (try Ref.get(entry.pinned)) === undefined) return notice
+    const settled = (entry.machine.send({ type: "identityReturns", review: reviewNumber }) catch () => undefined)
+    if (settled === undefined || settled.latest !== reviewNumber || settled.pin < 0) return notice
+    const pinned = try Ref.modify(entry.pinned, (current) => {
+      if (current !== undefined) return [current, current] as const
+      if (operation === undefined) return [undefined, undefined] as const
+      const created: Pin = { digest, operation }
+      return [created, created] as const
+    })
+    if (pinned === undefined || pinned.digest !== digest) return notice
+    return { proposalId, kind: "card", operation: pinned.operation, ...describeFilesOperation(pinned.operation) }
   }
 
   effect function approved(proposalId: string, digest: string): (FilesPathOperation | undefined)!! {
-    const pinned = (try Ref.get(pins)).get(proposalId)
-    return pinned?.digest === digest ? pinned.operation : undefined
+    const entry = (try Ref.get(entries)).get(proposalId)
+    if (entry === undefined) return undefined
+    const pinned = try Ref.get(entry.pinned)
+    if (pinned === undefined || pinned.digest !== digest) return undefined
+    const dispatched = (entry.machine.send({ type: "dispatchChange" }) catch () => undefined)
+    return dispatched !== undefined ? pinned.operation : undefined
   }
 
   effect function retain(pending: readonly string[]): void!! {
     const keep = new Set(pending)
-    try Ref.update(pins, (current) => new Map([...current].filter(([id]) => keep.has(id))))
-    try Ref.update(latest, (current) => new Map([...current].filter(([id]) => keep.has(id))))
+    try Ref.update(entries, (current) => new Map([...current].filter(([id]) => keep.has(id))))
   }
 
   return { review, approved, retain }
