@@ -1,4 +1,5 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/schedule.md, "A fresh occurrence uses the current reviewed version and exact cron instant"
+import { workflowUuid } from "@elizaos/plugin-workflow-client"
 import type { IAgentRuntime } from "@elizaos/core"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
@@ -89,7 +90,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       const version = current.row.admission.version
       const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
         ? dispatchSubmissionId(idempotencyKey.trim())
-        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}`
+        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
       const input: Record<string, unknown> = {
         ...triggerData,
         ...(triggerChainDepth === undefined ? {} : { triggerChainDepth }),

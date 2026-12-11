@@ -261,6 +261,12 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
   const resolveTarget = try planned("resolve_target")
   const setPayload = try planned("set_payload")
   const topLevelBooleans = try Effect.try(() => mcpToolParameters({ type: "object", properties: { blocked: false, open: true } }).map((entry) => [entry.name, entry.description]))
+  const deepUnion = try Effect.try(() => {
+    let node: Record<string, unknown> = { type: "string" }
+    for (let level = 0; level < 10_000; level++) node = { anyOf: [node] }
+    const [parameter] = mcpToolParameters({ type: "object", properties: { value: node } })
+    return { types: parameter?.schema.anyOf?.map((branch) => branch.type), described: parameter?.description.startsWith("JSON schema: ") }
+  })
   const shapes = {
     pushFiles,
     setLabels,
@@ -268,6 +274,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     setFlagsDescription: setFlags?.properties.flags?.description,
     setFlagsEmptyDescription: setFlags?.properties.empty?.description,
     topLevelBooleans,
+    deepUnion,
     nestRootDescription: nest?.properties.root?.description,
     nestExactDescription: nest?.properties.exact?.description,
     nestArray5Description: nest?.properties.array5?.description,
@@ -299,6 +306,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
       setFlagsDescription: 'Feature flags JSON schema: {"type":"object","description":"Feature flags","properties":{"active":{"type":"boolean"},"legacy":false}}',
       setFlagsEmptyDescription: 'JSON schema: {"type":"array","items":false}',
       topLevelBooleans: [["blocked", "JSON schema: false"], ["open", ""]],
+      deepUnion: { types: ["string", "number", "boolean", "null", "object", "array"], described: true },
       nestRootDescription: `JSON schema: ${JSON.stringify(deep(7))}`,
       nestExactDescription: undefined,
       nestArray5Description: `JSON schema: ${JSON.stringify(deepArray(5))}`,
