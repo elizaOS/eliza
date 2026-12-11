@@ -9,7 +9,7 @@ import { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "../s
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
-import { SignalWireError } from "../src/account/wire.ts"
+import { normalizeE164Phone, SignalWireError } from "../src/account/wire.ts"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
@@ -885,4 +885,13 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+it('E.164 normalization rejects extension digits instead of absorbing them into a different number (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', () => {
+  assert.strictEqual(normalizeE164Phone("+1 415 555 0132 ext 89"), undefined)
+  assert.strictEqual(normalizeE164Phone("+14155550132x89"), undefined)
+  assert.strictEqual(normalizeE164Phone("+1 (415) 555-0132"), "+14155550132")
+  assert.strictEqual(normalizeE164Phone("+14155550132"), "+14155550132")
+  assert.strictEqual(normalizeE164Phone("14155550132"), undefined)
+  assert.strictEqual(normalizeE164Phone("++14155550132"), undefined)
 })
