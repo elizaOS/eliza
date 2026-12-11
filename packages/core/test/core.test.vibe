@@ -5297,6 +5297,8 @@ it("Redact multi-word quoted values followed by characters outside the closing d
     ['admin_password="admin"', 'admin_password="***"'],
     ['{"password":"password"}', '{"password":"***"}'],
     ["api_token='token'", "api_token='***'"],
+    [["xox", "e-1-A0123456789-1234567890123-abcdefghij"].join(""), "xoxe-1…ghij"],
+    [["xox", "o-123456789012-123456789012-abcdefghij"].join(""), "xoxo-1…ghij"],
   ]
   for (const [input, expected] of quotedValueFollowers) {
     assert.deepStrictEqual(redactSensitiveText(input), expected)
