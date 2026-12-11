@@ -150,4 +150,12 @@ public class ReminderQuestionTest {
   for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:org.robolectric.Shadows.shadowOf(context.getSystemService(AlarmManager.class)).getScheduledAlarms())if(alarm.getTriggerAtMs()==at)scheduled=alarm;
   assertNotNull(scheduled);assertTrue(scheduled.isAllowWhileIdle());assertEquals(org.robolectric.shadows.ShadowAlarmManager.WINDOW_HEURISTIC,scheduled.getWindowLengthMs());
  }
+
+ @Test public void relabelingConfigurationKeepsTheSameEngine()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();String name="labels"+UUID.randomUUID().toString().replace("-","");ReminderConfiguration plain=configuration(name,true);
+  ReminderConfiguration relabeled=new ReminderConfiguration(plain.envelopeName,plain.legacyName,plain.tapSlot,plain.channelId,"Pengingat","Pengingat jatuh tempo","Pengingat pribadi",plain.remindAction,plain.decisionAction,plain.openAction,plain.alarmUriPrefix,plain.decisionUriPrefix,plain.tapUriPrefix,plain.idExtra,plain.occurrenceExtra,plain.decisionExtra,plain.notificationTagPrefix,plain.receiverClass,plain.activityClass,"Tanya asisten");
+  assertEquals("Labels are presentation, not installed identity",plain.fingerprint(),relabeled.fingerprint());
+  ReminderEngine engine=ReminderEngine.get(context,plain,c->new Memory(name));
+  assertSame(engine,ReminderEngine.get(context,relabeled,c->new Memory(name)));
+ }
 }
