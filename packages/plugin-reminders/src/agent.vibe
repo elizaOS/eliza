@@ -213,7 +213,7 @@ effect function snoozeRoute(book: Book, runtime: IAgentRuntime | undefined, id: 
   if (expected !== undefined && (reviewed.revision !== expected || reviewed.completed || reviewed.dueDate === null || reviewed.alertMinutes === null)) return conflict("reminder_revision_changed")
   const now = try book.store.now()
   const until = count(body, "untilMs") ?? count(body, "snoozedUntilMs") ?? now + Math.max(1, Math.min(10_080, Math.trunc(count(body, "minutes") ?? 10))) * 60_000
-  if (until <= now) return invalid("invalid_reminder_snooze")
+  if (!Number.isSafeInteger(until) || until <= now || until > 8_640_000_000_000_000) return invalid("invalid_reminder_snooze")
   const followed = try snoozeFollowing(book, reviewed, until)
   if (!followed.followed || followed.item === undefined) return conflict("scheduled_task_kept")
   try notifySnoozed(runtime, followed.item)

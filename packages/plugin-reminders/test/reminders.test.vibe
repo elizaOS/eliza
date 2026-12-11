@@ -400,11 +400,12 @@ it.effect("Repeat a reminder, take back what I did, rename and snooze it: its on
     const afterRestore = { completed: back?.completed, task: task(back), notes: scheduled.tasks.get(back?.agentTaskId ?? "")?.metadata, reminders: (try readReminders()).items.length }
     const renamed = (try wrote({ kind: "updateItem", id: "rem-milk", item: { title: "Buy oat milk" } }, "k7")).item
     const early = try wrote({ kind: "snoozeItem", id: "rem-milk", snoozedUntilMs: start - 60_000 }, "k8")
+    const unrepresentable = try wrote({ kind: "snoozeItem", id: "rem-milk", snoozedUntilMs: 8_640_000_000_000_001 }, "k8-unrepresentable")
     const snoozed = (try wrote({ kind: "snoozeItem", id: "rem-milk", snoozedUntilMs: start + 3_600_000 }, "k9")).item
     const said = {
       created, again: { kind: again.kind, due: again.item?.dueDate }, afterAdvance, afterUndo,
       milk, afterComplete, afterRestore, renamed: task(renamed)?.says,
-      early: early.error, snoozed: { until: snoozed?.snoozedUntilMs, task: task(snoozed)?.trigger }, tasks: scheduled.tasks.size,
+      early: early.error, unrepresentable: unrepresentable.error, snoozed: { until: snoozed?.snoozedUntilMs, task: task(snoozed)?.trigger }, tasks: scheduled.tasks.size,
     }
     try Effect.try(() => assert.deepStrictEqual(said, {
       created: { id: "task-1", status: "Scheduled", trigger: { kind: "once", atIso: "2026-12-01T23:00:00.000Z" }, says: "Take pills" },
@@ -418,7 +419,7 @@ it.effect("Repeat a reminder, take back what I did, rename and snooze it: its on
         notes: { title: "Buy milk", notes: "2%, the organic one", reminderId: "rem-milk", listId: "default", priority: "none" }, reminders: 2,
       },
       renamed: "Buy oat milk",
-      early: "invalid_reminder_snooze",
+      early: "invalid_reminder_snooze", unrepresentable: "invalid_reminder_snooze",
       snoozed: { until: start + 3_600_000, task: { kind: "once", atIso: "2026-11-30T15:00:00.000Z" } },
       tasks: 2,
     }))
