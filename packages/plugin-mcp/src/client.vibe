@@ -18,7 +18,7 @@ export effect function createMcpInvocationSession<A, E, R>(
   invokeRemote: (args: Readonly<Record<string, unknown>>) => A!E!R,
 ): McpInvocationSession<A, E, R>!McpRefused {
   const validate = try Effect.try({
-    try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false }).compile(inputSchema),
+    try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false, validateFormats: false }).compile(inputSchema),
     catch: () => new McpRefused({ serverId, reason: "unsupported tool input schema" }),
   })
   const kept = try Ref.make(initial)
