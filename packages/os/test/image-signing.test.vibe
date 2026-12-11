@@ -460,8 +460,13 @@ it.live("Package field and historical updates together and retain each exact sig
       const original = try retained("2")
       const originalRelease = (retained: typeof original) => ({ targets: retained.signedTarget, record: retained.releaseRecord,
         ota: { file: path.join(path.dirname(retained.releaseRecord.file), retained.record.artifacts.ota.file), sha256: retained.record.artifacts.ota.sha256 } })
+      const otaTools = path.join(fixture.root, "retained-tools", "bin")
+      try writeTree(otaTools, { ota_from_target_files: { kind: "executable", content: try files.readFileString(path.join(tools, "ota_from_target_files")) } })
+      const otaKeys = path.join(fixture.root, "retained-ota-key")
+      try files.makeDirectory(otaKeys, { mode: 0o700 })
+      for (const name of ["releasekey.x509.pem", "releasekey.pk8"]) try files.copyFile(path.join(request.keysDir, name), path.join(otaKeys, name))
       const pair = { source: originalRelease(old), target: originalRelease(original), unsignedTarget: original.unsignedTarget,
-        channel: request.channel, keysDir: request.keysDir, releasetools: bin, out: path.join(fixture.root, "historical-only") }
+        channel: request.channel, keysDir: otaKeys, releasetools: otaTools, out: path.join(fixture.root, "historical-only") }
       const only = try packageRetainedIncremental(pair)
       const originalOnly = (try loadReleaseRecord(only.record, channel, "release")).record
       assert.deepStrictEqual((try files.readDirectory(pair.out)).sort(), [path.basename(only.record), path.basename(only.ota)].sort())
