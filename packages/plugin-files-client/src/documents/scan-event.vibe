@@ -1,6 +1,7 @@
-// spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"; spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"; spec/files/scan/event.md, "A repeat is only a hint the owner turns on"; spec/files/scan/event.md, "A draft holds only reviewed fields within their bounds, timed or all day as the owner reviewed it"
+// spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"; spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"; spec/files/scan/event.md, "A repeat is only a hint the owner turns on"; spec/files/scan/event.md, "A draft holds only reviewed fields within their bounds, timed or all day as the owner reviewed it"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 module edge {
   import { allDaySuggested, dateSuggested, repeatHinted, startWithTrailingMeridiem, timeSuggested, type ScanEventReview, type ZoneFacts } from "../../gen/files__scan__event.ts"
+  import { truncateWellFormed } from "@elizaos/core"
 
   export type ScanEventRepeat = "none" | "daily" | "weekdays" | "weekly"
   export type ScanEventFields = { readonly title: string; readonly date: string; readonly time: string; readonly minutes: number; readonly location: string }
@@ -321,7 +322,7 @@ module edge {
     const location = locations[0]
     return {
       fields: {
-        title: (lines[0] ?? "").slice(0, 200), date, time,
+        title: truncateWellFormed(lines[0] ?? "", 200), date, time,
         minutes: time !== "" && durations[0] !== undefined ? durations[0] : 60,
         location: location !== undefined && new Set(locations).size === 1 && location.length <= 500 ? location : "",
       },

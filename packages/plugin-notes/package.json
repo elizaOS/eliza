@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-notes",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Notes, their folders, Trash and recorded audio custody, changed only on the owner's words.",
   "license": "MIT",

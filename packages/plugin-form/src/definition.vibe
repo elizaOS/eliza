@@ -101,6 +101,7 @@ effect function collectControls(
     if (seen.has(path)) {
       throw new InvalidFormDefinition({ reason: `Duplicate normalized field path "${path}".`, fieldPath: path })
     }
+    seen.add(path)
     const normalizedDeps: string[] = [...parentDeps]
     for (const dep of control.dependsOn ?? []) {
       const depPath = try normalizeControlPath([dep])
@@ -109,7 +110,6 @@ effect function collectControls(
     if (control.children !== undefined && control.children.length > 0) {
       try collectControls(control.children, segments, path, normalizedDeps, out, seen)
     } else {
-      seen.add(path)
       out.push({
         path,
         segments,
