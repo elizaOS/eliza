@@ -270,8 +270,9 @@ export class AppControlCoordinator {
   }
 
   async resolveApp(query: string): Promise<AppDescriptor | undefined> {
-    const apps = await this.listApps()
     const needle = query.trim().toLowerCase()
+    if (needle === "") return undefined
+    const apps = await this.listApps()
     return apps.find((a) =>
       a.appId.toLowerCase() === needle
       || a.name.toLowerCase() === needle

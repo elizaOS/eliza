@@ -954,4 +954,26 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
     },
   )
+
+  it.effect("empty app query does not resolve to the first app", () =>
+    Effect.gen(function* () {
+      const coordinator = new AppControlCoordinator({
+        readiness: () => ({ accessibility: true, screenRecording: true }),
+        listApps: async () => [
+          { appId: "app-1", name: "First", pid: 101, windowCount: 1 },
+          { appId: "app-2", name: "Second", pid: 102, windowCount: 1 },
+        ],
+        captureElements: async () => ({ elements: [], axText: "" }),
+        performAction: async () => ({ executionMode: "semantic_ax", physicalPointerMoved: false }),
+      })
+      const empty = yield* Effect.promise(() => coordinator.resolveApp(""))
+      const whitespace = yield* Effect.promise(() => coordinator.resolveApp("   "))
+      const named = yield* Effect.promise(() => coordinator.resolveApp("second"))
+      yield* Effect.try(() => {
+        assert.strictEqual(empty, undefined)
+        assert.strictEqual(whitespace, undefined)
+        assert.strictEqual(named?.appId, "app-2")
+      })
+    }),
+  )
 })
