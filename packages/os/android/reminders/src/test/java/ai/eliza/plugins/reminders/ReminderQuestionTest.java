@@ -148,6 +148,19 @@ public class ReminderQuestionTest {
   assertTrue("A fired scheduling-failed alarm still posts",noticed(context,config,"reminder"));
   assertEquals("posted",engine.read("reminder").getString("status"));
  }
+ @Test public void undoingDeletionOfASchedulingFailedReminderRearmsIt()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();String name="undofailed"+UUID.randomUUID().toString().replace("-","");Memory memory=new Memory(name);ReminderConfiguration config=configuration(name,false);ReminderEngine engine=ReminderEngine.get(context,config,c->memory);
+  long at=System.currentTimeMillis()+7_200_000;engine.schedule("reminder","Synthetic reminder","Owned fixture",System.currentTimeMillis()+3_600_000,null,null);
+  synchronized(engine.store){SharedPreferences rows=new ReminderEnvelope(context,engine.store).records();JSONObject row=new JSONObject(rows.getString("reminder",null)).put("status","scheduling-failed").put("at",at);assertTrue(rows.edit().putString("reminder",row.toString()).commit());}
+  org.robolectric.shadows.ShadowAlarmManager alarms=org.robolectric.Shadows.shadowOf(context.getSystemService(AlarmManager.class));
+  JSONObject clock=new JSONObject().put("elapsed",1_000).put("wall",System.currentTimeMillis()).put("continuity","boot-a");
+  engine.stageDeletion("undo-token","owner",engine.selected("reminder"),clock);
+  for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:alarms.getScheduledAlarms())assertNotEquals("Staging a deletion cancels the alarm",at,alarm.getTriggerAtMs());
+  engine.settleDeletion("undo-token","owner",clock.put("elapsed",2_000),true);
+  assertEquals("scheduling-failed",engine.read("reminder").getString("status"));
+  boolean rearmed=false;for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:alarms.getScheduledAlarms())if(alarm.getTriggerAtMs()==at)rearmed=true;
+  assertTrue("Undo re-arms a scheduling-failed reminder like a scheduled one",rearmed);
+ }
  @org.robolectric.annotation.Implements(AlarmManager.class)
  public static class WithdrawnExactAlarm extends org.robolectric.shadows.ShadowAlarmManager {
   static int attempted;

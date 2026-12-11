@@ -260,7 +260,8 @@ final class ReminderStore {
    if(undo&&!noAlert(restored)){
     // Keep original occurrence/deadline; established delivery handles a missed
     // deadline. Recurrence advances only on Done, never because Undo was late.
-    if("scheduled".equals(restored.optString("status")))arm(context,id,restored.getLong("at"));
+    // A scheduling-failed reminder is still due (restore and deliver treat it as scheduled).
+    if("scheduled".equals(restored.optString("status"))||"scheduling-failed".equals(restored.optString("status")))arm(context,id,restored.getLong("at"));
     else if("posted".equals(restored.optString("status"))&&allowed(context))postNotification(context,id,restored,restored.optString("occurrenceId",null));
    }else if(!undo){cancelAlarm(context,id,restored.optString("occurrenceId",null));cancelAlarm(context,id,null);cancelNotification(context,id);}
   }
