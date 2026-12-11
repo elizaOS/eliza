@@ -622,7 +622,7 @@ describe("Android loopback Signal bridge adapter", () => {
     }
   })
 
-  it("delete for me survives the next history refresh and search", async () => 
+  it("delete for me survives the next history refresh and search", async () => { 
     const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
     const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-delete-for-me-"))
     try {
