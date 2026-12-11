@@ -52,7 +52,7 @@ public final class StorageBrowser {
   if(relative==null||relative.length()>1024)throw new IllegalArgumentException("Invalid path");
   String path=relative.replaceAll("^/+|/+$","");
   if(path.isEmpty()){if(allowRoot)return root;throw new IllegalArgumentException("Invalid path");}
-  if(path.equals(trashFolder)||path.startsWith(trashFolder+"/"))throw new IllegalArgumentException("Invalid path");
+  if(path.split("/",2)[0].equalsIgnoreCase(trashFolder))throw new IllegalArgumentException("Invalid path");
   File file=root;
   for(String part:path.split("/")){
    file=new File(file,validName(part));
