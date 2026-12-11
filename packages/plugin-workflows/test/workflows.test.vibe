@@ -730,7 +730,7 @@ it.live(`Change the workflow I named in my own words (spec/workflow/index.md, "S
   }))
 })
 
-it.live(`A stale workflow confirmation never blocks another operation (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/workflow/lifecycle.md, "When the Workflow action receives a refusal, it forgets the question even if the reply names the workflow"; spec/workflow/lifecycle.md, "Every other operation acts as the planner read it")`, effect () => {
+it.live(`A stale workflow confirmation never blocks another operation (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name")`, effect () => {
   const rig = try harness()
   const _backup = (try saved(rig, manual("Backup", greeting.steps))).receipt
   const cache = new Map<string, unknown>()
