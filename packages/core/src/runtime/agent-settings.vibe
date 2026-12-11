@@ -267,10 +267,11 @@ export effect function redactSecrets(text: string): string!!RuntimeKernel {
 
 export effect function getSecretsForRedaction(): Record<string, string>!!RuntimeKernel {
   const { runtime } = try Host
-  const secrets = runtime.character.settings?.secrets
   const result: Record<string, string> = {}
-  for (const [key, value] of Object.entries(secrets && typeof secrets === "object" ? secrets : {})) {
-    if (isCredentialKey(key) && typeof value === "string" && value.length > 0) result[key] = value
+  for (const source of [runtime.character.settings?.secrets, runtime.character.secrets]) {
+    for (const [key, value] of Object.entries(source && typeof source === "object" ? source : {})) {
+      if (isCredentialKey(key) && typeof value === "string" && value.length > 0) result[key] = value
+    }
   }
   for (const key of try sealedKeys()) {
     const value = storedSetting(key) catch () => null
