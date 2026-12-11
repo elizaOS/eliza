@@ -648,7 +648,6 @@ effect function packFrames(directory: string) {
       if ((try kind(place)) !== "File") issues.push(`${part}/${name} is not a regular file`)
       else if (name.toLowerCase().endsWith(".png")) frames += 1
       else if (!PART_EXTRAS.has(name)) issues.push(`${part}/${name} is not a frame, trim.txt or audio.wav`)
-      else continue
       if ((try kind(place)) === "File") entries.push({ name: `${part}/${name}`, bytes: try readBytes(place) })
     }
     if (frames === 0) issues.push(`part ${part} has no PNG frames`)
