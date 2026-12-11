@@ -610,6 +610,7 @@ interface LoopbackState {
   bridgeDisconnected: boolean
   linkedDevices: SignalDevice[]
   chats: Map<string, SignalChat>
+  localChatIds: Set<string>
   bridgeChatIds: Map<string, string>
   chatOverlays: Map<string, LoopbackChatOverlay>
   messages: Map<string, SignalMessage[]>
@@ -971,7 +972,8 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
     state.profile = undefined
     state.linkedDevices = []
     state.chats.clear()
-    state.bridgeChatIds.clear()
+    state.localChatIds.clear()
+  state.bridgeChatIds.clear()
     state.chatOverlays.clear()
     state.messages.clear()
     state.deletedMessageIds.clear()
@@ -1138,8 +1140,9 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
         }
       }
       const localOnly: SignalChat[] = []
-      for (const [wireId, localChat] of state.chats.entries()) {
-        if (!seen.has(wireId)) localOnly.push(localChat)
+      for (const wireId of state.localChatIds) {
+        const localChat = state.chats.get(wireId)
+        if (localChat !== undefined && !seen.has(wireId)) localOnly.push(localChat)
       }
       return filterChatsPage([...[...localOnly].reverse(), ...decoded], query)
     },
@@ -1178,6 +1181,7 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
         adminOnly: false,
       }
       state.chats.set(wireId, created)
+      state.localChatIds.add(wireId)
       emit({ kind: "changed", chat: wireId })
       return Promise.resolve(created)
     },
@@ -1199,6 +1203,7 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
       else if (decision === "block") applyLoopbackOverlay(state, wire, { requestState: "Blocked", blocked: true })
       else {
         state.chats.delete(wire)
+        state.localChatIds.delete(wire)
         state.messages.delete(wire)
       }
       emit({ kind: "changed", chat: wire })
@@ -1468,6 +1473,7 @@ export function createAndroidLoopbackSignalApi(baseUrl: string, bearerToken: str
     bridgeDisconnected: false,
     linkedDevices: [],
     chats: new Map(),
+    localChatIds: new Set(),
     bridgeChatIds: new Map(),
     chatOverlays: new Map(),
     messages: new Map(),
