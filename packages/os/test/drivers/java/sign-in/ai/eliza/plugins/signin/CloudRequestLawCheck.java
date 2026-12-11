@@ -1,4 +1,4 @@
-// spec/os/signIn/cloudRequests.md, "A cloud table is loaded only when every route is a device route the page may use"; spec/os/signIn/cloudRequests.md, "A session-only route is sent only with a live account session, never with the device key"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"; spec/os/signIn/cloudRequests.md, "A 401 goes to the credential with its reason and is not retried"; spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"; spec/os/signIn/cloudRequests.md, "Only an HTTPS page on the web host or a listed payment or consent host opens, in the system browser"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/os/signIn/cloudRequests.md, "A cloud table is loaded only when every route is a device route the page may use"; spec/os/signIn/cloudRequests.md, "A session-only route is sent only with a live account session, never with the device key"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"; spec/os/signIn/cloudRequests.md, "A 401 goes to the credential with its reason and is not retried"; spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"; spec/os/signIn/cloudRequests.md, "Only an HTTPS page on the web host or a listed payment or consent host opens, in the system browser"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.RouteGate;
@@ -343,8 +343,11 @@ public final class CloudRequestLawCheck {
         == (a.get() && a.bodiless() && a.loopbackHost() && !a.origin() && a.bearer())), brokerAsk(a));
       emit("lawAForeignAskIsNeverTreatedAsTheAgent", String.valueOf(!(a.origin() || !a.loopbackHost()) || v == GoogleBrokerPolicy.AskVerdict.NOT_PRIVATE), brokerAsk(a));
     }
-    List<List<String>> fieldLists = List.of(List.of(), List.of("side"), List.of("side", "grantId", "query", "maxResults", "pageToken"), List.of("side", "messageId"),
-      List.of("grantId"), List.of(""));
+    List<List<String>> fieldLists = List.of(List.of(), List.of("side"), List.of("side", "grantId", "query", "maxResults", "pageToken"),
+      List.of("side", "grantId", "expectedAccountId"),
+      List.of("side", "grantId", "calendarId", "expectedAccountId", "timeMin", "timeMax", "timeZone"),
+      List.of("side", "grantId", "calendarId", "expectedAccountId"),
+      List.of("side", "messageId"), List.of("grantId"), List.of(""));
     for (GoogleBrokerPolicy.Read read : GoogleBrokerPolicy.Read.values())
       for (List<String> fields : fieldLists)
         for (boolean owner : List.of(true, false)) {

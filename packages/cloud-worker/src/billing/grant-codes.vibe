@@ -1,3 +1,4 @@
+// spec/cloud/identity/accounts.md, "A deployment may grant lifetime Pro after proof of an email at its configured domain"
 // spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/billing/grantCodes.md, "Story: Stop a code or a grant"; spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"; spec/cloud/operator.md, "A complimentary offer can revoke only the grant it issued"
 import * as Codes from "../../gen/cloud__billing__grantCodes.effect.vibe"
 import { isLive } from "../../gen/cloud__billing__subscriptions.effect.vibe"
@@ -8,7 +9,7 @@ import { json, jsonBody, type Route } from "../http/routes.vibe"
 import { newId, randomOctets } from "../shared/credential-crypto.vibe"
 import { admitAll } from "../shared/rate-limit.vibe"
 import { keyedDigest } from "../shared/sealing.vibe"
-import { Store, toText, type Tx } from "../store/connection.vibe"
+import { Store, StoreFailure, toText, type Tx } from "../store/connection.vibe"
 import { loadRow, outputRows, RowCorrupt, stepRow } from "../store/rows.vibe"
 import { closePeriods, openGrantMonths } from "./allowance.vibe"
 import { grantCodeFromDraws, normalizeSubscriptionCode } from "@elizaos/cloud"
@@ -258,6 +259,12 @@ export effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, i
     const bearerReplay = audience === "VerifiedGmail" && Codes.hasRedeemed(loaded.state, organizationId)
     if (!bearerReplay && !Codes.recipientFits(audience, email !== undefined, exact)) throw refused("GrantCodeInvalid")
   }
+  return try redeemAuthorizedCode(tx, organizationId, key, idempotencyKey, loaded, account?.status === "active", now)
+}
+
+type LoadedCode = { readonly found: boolean; readonly state: Codes.Code }
+
+effect function redeemAuthorizedCode(tx: Tx, organizationId: string, key: string, idempotencyKey: string, loaded: LoadedCode, accountActive: boolean, now: number) {
   const grantId = newId()
   const prior = loaded.found ? try tx.query(
     "SELECT family, idempotency_key, code_key FROM grants WHERE organization_id = $1 AND (family = $2 OR idempotency_key = $3)",
@@ -265,7 +272,7 @@ export effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, i
   ) : []
   const event: Extract<Codes.Event, { type: "redeem" }> = {
     type: "redeem", organizationId, idempotencyKey, grantId, now,
-    accountActive: account?.status === "active",
+    accountActive,
     keyUsedForAnotherCode: prior.some((row) => row.idempotency_key === idempotencyKey && row.code_key !== key),
     familyHeld: prior.some((row) => row.family === loaded.state.family && row.code_key !== key),
     paidPlanOpen: loaded.state.requiresNoPaidPlan && (try paidPlanOpen(tx, organizationId))
@@ -296,6 +303,24 @@ export effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, i
   }
   const plan = planSummary(try readPolicy(tx, organizationId, now))
   return { replayed: answer.replayed, grant, entitlement: { plan } } satisfies RedeemAnswer
+}
+
+export effect function issueDomainPro(tx: Tx, organizationId: string, now: number): void!StoreFailure {
+  try mapError(effect {
+    const current = try tx.query(
+      "SELECT 1 FROM grants WHERE organization_id = $1 AND plan_key = 'pro_monthly' AND effective_from <= $2 AND effective_until IS NULL AND NOT revoked",
+      [organizationId, now]
+    )
+    if (current.length > 0) return
+    const key = `domain-lifetime-pro:${organizationId}`
+    const state = try mintedState({
+      type: "mint", family: "domain-lifetime-pro", planKey: "ProMonthly", term: { tag: "TermLifetime" },
+      requiresNoPaidPlan: false, maxRedemptions: 1, expiry: { tag: "NeverExpires" }
+    })
+    if (try insertCode(tx, key, state, now, false, null)) {
+      try redeemAuthorizedCode(tx, organizationId, key, key, { found: true, state }, true, now)
+    }
+  }, (cause) => new StoreFailure({ operation: "issue-domain-pro", cause }))
 }
 
 effect function claimAssignment(tx: Tx, caller: RecipientAccount, key: string, now: number): Assignment!{ readonly _tag: string }!Deployment {

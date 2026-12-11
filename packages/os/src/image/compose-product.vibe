@@ -315,7 +315,7 @@ const HEX64 = /^[0-9a-f]{64}$/
 const PRODUCT_PROPERTY = /^[a-zA-Z0-9._-]+=[^\r\n\0]+$/
 const PLACEHOLDER = /^(unset|todo|tbd)$/i
 const UPDATER_DISABLED = /<bool name="os_update_enabled">false<\/bool>/
-const REVIEWED_UPDATER_SHA256 = "366cdbfc8e15f684aed60aec23cccbf67e4bd6f73c28306b66e7ef5a1a2bce1d"
+const REVIEWED_UPDATER_SHA256 = "7cdf6a0afe7ecab420934245f44d748ec31ab53e62c575fffb2491d4b81329d9"
 const MAX_BOOT_ANIMATION_BYTES = 64 * 1024 * 1024
 const BOOT_ANIMATION_DESTINATION = "$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip"
 const CUTTLEFISH_PRODUCTS: Readonly<Record<"CuttlefishX86_64" | "CuttlefishArm64", string>> = {

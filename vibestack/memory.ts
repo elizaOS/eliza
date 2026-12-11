@@ -9,21 +9,22 @@ import { addAbortListener } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { workingSet } from "./remote/project.ts";
+
+export { workingSet };
 
 const GB = 1024 ** 3;
 /** What a program no run has measured yet is expected to take at its peak. */
 export const PRIOR_BYTES = 2.5 * GB;
-const POLL_MS = 500;
 const SAMPLE_MS = 1000;
 const MAX_PEAK_ENTRIES = 512;
 const ADMIT_LOCK_WAIT_MS = 20;
 const ADMIT_LOCK_MAX_WAIT_MS = 2_000;
+const ADMIT_LOCK_STALE_MS = 30_000;
 
 /** A cgroup level that limits memory: its directory and the smaller of its memory.max and memory.high. */
 export interface Level { readonly dir: string; readonly limit: number }
 
-/** A program admitted or waiting: who asked (`owner`), the program once it started (`pid`), and what it is expected to take. */
-export interface LeaseRecord { readonly owner: number; readonly pid?: number; readonly key: string; readonly estimate: number }
 
 const read = (file: string): string | undefined => { try { return fs.readFileSync(file, "utf8"); } catch { return undefined; } };
 
@@ -133,18 +134,19 @@ export function limitedLevels(selfCgroup: string, readFile: (file: string) => st
   const start = stripTrailingSlash(path.join(normRoot, relative));
   const levels: Level[] = [];
   for (let dir = start; dir === normRoot || dir.startsWith(normRoot === "/" ? "/" : `${normRoot}/`); dir = path.dirname(dir)) {
-    const limits = ["memory.max", "memory.high"].map((name) => Number(readFile(path.join(dir, name))?.trim())).filter(Number.isFinite);
-    if (limits.length) levels.push({ dir, limit: Math.min(...limits) });
+    const limit = limitOf(dir, readFile);
+    if (limit !== undefined) levels.push({ dir, limit });
     if (dir === normRoot) break;
   }
   return levels;
 }
 
-/** Pure. What a cgroup holds that the kernel cannot take back: memory.current less its page cache, shared memory kept. */
-export function workingSet(current: number, stat: string): number {
-  const field = (name: string) => Number(new RegExp(`^${name} (\\d+)$`, "m").exec(stat)?.[1] ?? 0);
-  return Math.max(0, current - field("file") + field("shmem"));
+/** Pure. The smaller of a cgroup's memory.max and memory.high, or none where both are "max" or missing. */
+export function limitOf(dir: string, readFile: (file: string) => string | undefined): number | undefined {
+  const limits = ["memory.max", "memory.high"].map((name) => Number(readFile(path.join(dir, name))?.trim())).filter(Number.isFinite);
+  return limits.length ? Math.min(...limits) : undefined;
 }
+
 
 /** Pure. What a program that peaked at `peaks` before is expected to take: a fifth more, never past the limit; the prior when it never ran. */
 export function estimateFor(learned: number | undefined, limit: number): number {
@@ -156,104 +158,406 @@ export function learnedAfter(previous: number | undefined, peak: number): number
   return Math.round(Math.max(peak, (previous ?? 0) * 0.85));
 }
 
-/**
- * Pure. Whether a program expected to take `estimate` may start: when nothing else admitted is running, always (so a
- * program that never fits still runs, alone); otherwise when the room left covers it, what the others are still
- * expected to grow by, and a margin.
- */
-export function admits(estimate: number, room: number, owedByOthers: number, margin: number, othersRunning: boolean): boolean {
-  return !othersRunning || estimate + owedByOthers + margin <= room;
-}
+interface ProcStatus { ppid: number; rss: number; swap: number }
 
-/** Pure. Parse PPid and VmRSS (bytes) from `/proc/<pid>/status`. */
-export function parseProcStatus(status: string): { ppid: number; rss: number } | undefined {
+/** Pure. Parse the parent PID, resident bytes and swapped bytes from `/proc/<pid>/status`. */
+export function parseProcStatus(status: string): ProcStatus | undefined {
   const ppidMatch = /^PPid:\s+(\d+)/m.exec(status);
   if (!ppidMatch) return undefined;
-  const rssMatch = /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
-  return { ppid: Number(ppidMatch[1]), rss: rssMatch ? Number(rssMatch[1]) * 1024 : 0 };
+  const rss = Number(/^VmRSS:\s+(\d+)\s+kB/m.exec(status)?.[1] ?? 0) * 1024;
+  const swap = Number(/^VmSwap:\s+(\d+)\s+kB/m.exec(status)?.[1] ?? 0) * 1024;
+  return { ppid: Number(ppidMatch[1]), rss, swap };
 }
 
-/** Every process's parent and resident memory, from /proc. */
-function processTable(): Map<number, { ppid: number; rss: number }> {
-  const table = new Map<number, { ppid: number; rss: number }>();
+/** Every process's parent and memory, from /proc. */
+function processTable(): Map<number, ProcStatus> {
+  const table = new Map<number, ProcStatus>();
   let names: string[];
   try { names = fs.readdirSync("/proc"); } catch { return table; }
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
-    const status = read(`/proc/${name}/status`);
-    if (status) {
-      const parsed = parseProcStatus(status);
-      if (parsed) {
-        table.set(Number(name), parsed);
-        continue;
-      }
-    }
-    const stat = read(`/proc/${name}/stat`);
-    const statm = read(`/proc/${name}/statm`);
-    if (!stat || !statm) continue;
-    const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-    table.set(Number(name), { ppid, rss: Number(statm.split(" ")[1]) * 4096 });
+    const parsed = parseProcStatus(read(`/proc/${name}/status`) ?? "");
+    if (parsed) table.set(Number(name), parsed);
   }
   return table;
 }
 
-/** Pure. The resident memory of `pid` and everything under it. */
-export function treeRss(pid: number, table: ReadonlyMap<number, { ppid: number; rss: number }>): number {
+/** Pure. Resident bytes for admission, and the task's resident and swapped bytes for peak learning, from one sample. */
+function sumTree(pid: number, leased: ReadonlySet<number>, visit: (pid: number) => { rss: number; swap: number; children: readonly number[] }) {
+  let resident = 0;
+  let own = 0;
+  const visited = new Set<number>();
+  const pending = [{ pid, own: true }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (visited.has(next.pid)) continue;
+    visited.add(next.pid);
+    const { rss, swap, children } = visit(next.pid);
+    resident += rss;
+    if (next.own) own += rss + swap;
+    for (const child of children) pending.push({ pid: child, own: next.own && !leased.has(child) });
+  }
+  return { resident, own };
+}
+
+/** Pure. The memory of `pid` and everything under it. */
+export function treeMemory(pid: number, table: ReadonlyMap<number, ProcStatus>, leased: ReadonlySet<number>) {
   const children = new Map<number, number[]>();
   for (const [child, info] of table) {
     const list = children.get(info.ppid);
     if (list) list.push(child);
     else children.set(info.ppid, [child]);
   }
-  let total = 0;
-  const visited = new Set<number>();
-  const pending = [pid];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (visited.has(next)) continue;
-    visited.add(next);
-    total += table.get(next)?.rss ?? 0;
-    const kids = children.get(next);
-    if (kids) for (const child of kids) if (!visited.has(child)) pending.push(child);
+  return sumTree(pid, leased, (next) => {
+    const status = table.get(next);
+    return { rss: status?.rss ?? 0, swap: status?.swap ?? 0, children: children.get(next) ?? [] };
+  });
+}
+
+/**
+ * Pure. The memory of `pid` and everything under it, read only along its tree: each process's children from
+ * `/proc/<pid>/task/<tid>/children`.
+ */
+export function subtreeMemory(pid: number, readFile: (file: string) => string | undefined, list: (dir: string) => string[] | undefined, leased: ReadonlySet<number>) {
+  return sumTree(pid, leased, (next) => {
+    const status = parseProcStatus(readFile(`/proc/${next}/status`) ?? "");
+    if (!status) return { rss: 0, swap: 0, children: [] };
+    const children = (list(`/proc/${next}/task`) ?? []).flatMap((tid) =>
+      (readFile(`/proc/${next}/task/${tid}/children`) ?? "").trim().split(/\s+/).filter(Boolean).map(Number));
+    return { rss: status.rss, swap: status.swap, children };
+  });
+}
+
+const listDir = (dir: string): string[] | undefined => { try { return fs.readdirSync(dir); } catch { return undefined; } };
+
+/** Whether the kernel lists each thread's children, so a tree is read along itself rather than from every process. */
+const LISTS_CHILDREN = process.platform === "linux" && read(`/proc/self/task/${process.pid}/children`) !== undefined;
+
+/** What `pid`'s tree holds now. */
+const measureTree = (pid: number, leased: ReadonlySet<number>) =>
+  LISTS_CHILDREN ? subtreeMemory(pid, read, listDir, leased) : treeMemory(pid, processTable(), leased);
+
+/** Pure. A process's start time, in clock ticks since boot, from its `/proc/<pid>/stat`; with the boot, it names one process for good. */
+export function startTimeOf(stat: string | undefined): string | undefined {
+  if (!stat) return undefined;
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+}
+
+/** The process and every process above it. */
+function chainOf(pid: number): number[] {
+  const chain: number[] = [];
+  for (let at = pid, hops = 0; at > 0 && hops < 512; hops++) {
+    chain.push(at);
+    const parent = parseProcStatus(read(`/proc/${at}/status`) ?? "")?.ppid;
+    if (!parent) break;
+    at = parent;
   }
-  return total;
+  return chain;
 }
 
-/** Pure. Whether `ancestor` is `pid` or above it. */
-export function descendsFrom(pid: number, ancestor: number, table: ReadonlyMap<number, { ppid: number; rss: number }>): boolean {
-  for (let at: number | undefined = pid, hops = 0; at && hops < 512; at = table.get(at)?.ppid, hops++) if (at === ancestor) return true;
-  return false;
+const BOOT = (read("/proc/sys/kernel/random/boot_id") ?? "").trim();
+
+/**
+ * A program admitted or asking, as every other program that asks sees it. `owner` took it, and `started` and `boot` name
+ * that process so a reused process id is not mistaken for it; `chain` is the owner and every process above it, so a
+ * lease whose program is above another's owner holds that lease within it; `cgroup` is the owner's innermost limiting
+ * cgroup. A lease `waiting` is not admitted yet, and `seen` says when it last asked. Once its program started, `pid` is
+ * that program, `rss` what its tree holds resident now, and `peak` what it held at most outside separately leased trees.
+ */
+export interface LeaseRecord {
+  readonly owner: number;
+  readonly started: string;
+  readonly boot: string;
+  readonly key: string;
+  readonly estimate: number;
+  readonly cgroup: string;
+  readonly chain: readonly number[];
+  readonly since: number;
+  readonly waiting?: true;
+  readonly seen?: number;
+  readonly pid?: number;
+  readonly rss?: number;
+  readonly peak?: number;
 }
 
-/** Pure. Total remaining expected memory growth across other leases, deduplicating nested ancestor/descendant leases. */
-export function sumOwed(
-  others: readonly Pick<LeaseRecord, "pid" | "estimate">[],
-  table: ReadonlyMap<number, { ppid: number; rss: number }>,
-): number {
-  const top = others.filter((lease, idx) => !lease.pid || !others.some((other, j) =>
-    j !== idx
-    && other.pid !== undefined
-    && (other.pid === lease.pid ? j < idx : descendsFrom(lease.pid!, other.pid, table))));
-  return top.reduce((sum, other) => sum + Math.max(0, other.estimate - (other.pid ? treeRss(other.pid, table) : 0)), 0);
+/** A lease asking for room: its estimate, its owner's chain, when it first asked and its file, which breaks ties in that order. */
+export interface Asking { readonly estimate: number; readonly chain: readonly number[]; readonly since: number; readonly file: string }
+
+/** A waiting lease that has not asked again for this long has stopped asking: its owner is stuck or about to end. */
+export const STALE_WAITER_MS = 10_000;
+
+/** Pure. The margin kept free at a level: a twentieth of its limit, at least half a gigabyte. */
+export const marginAt = (limit: number) => Math.max(512 * 1024 ** 2, limit * 0.05);
+
+/**
+ * Pure. Whether `me` may start now, beside `leases` (mine among them or not), given what each of my limiting cgroup
+ * levels has left (`room`, innermost first).
+ *
+ * A lease whose program holds another lease within its tree (a turbo task whose `vibestack check` asks for each program)
+ * is accounted by those leases, the finer ones, and one whose only leases within wait is not growing. A lease above me is
+ * mine to be within. Every other admitted lease is expected to grow by what it was estimated beyond what its tree holds.
+ *
+ * Programs ask in turn, level by level. A program inside admitted ones (a test's own run inside a turbo task) asks
+ * before every program that is not, since what is admitted cannot finish without it; among each kind the one that
+ * asked first goes first. At a level where nothing admitted runs and no one is ahead of me,
+ * I fit, whatever I am expected to take, so a program that never fits still runs once it is alone. At every other level
+ * the room left must cover me, what the leases there may still grow by, the first program ahead of me there inside
+ * admitted ones and the first that is not (so a large program is not passed over forever), and the margin. Another
+ * run's leases count only at the levels it shares with mine, such as the slice every run on a box sits in.
+ */
+export function admitsNow(me: Asking, leases: readonly (LeaseRecord & { file: string })[], levels: readonly (Level & { room: number })[], now: number): boolean {
+  const others = leases.filter((lease) => lease.file !== me.file && !(lease.pid !== undefined && me.chain.includes(lease.pid)));
+  const within = (outer: LeaseRecord & { file: string }) => outer.pid !== undefined
+    && leases.some((inner) => inner.file !== outer.file && inner.file !== me.file && inner.chain.includes(outer.pid!));
+  const running = others.filter((lease) => !lease.waiting && !within(lease));
+  const admitted = new Set(leases.flatMap((lease) => (!lease.waiting && lease.pid !== undefined ? [lease.pid] : [])));
+  const inside = (asking: Asking) => asking.chain.some((pid) => admitted.has(pid));
+  const turn = (a: Asking, b: Asking) => Number(inside(b)) - Number(inside(a)) || a.since - b.since || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+  const ahead = others
+    .filter((lease) => lease.waiting && now - (lease.seen ?? lease.since) < STALE_WAITER_MS && turn(lease, me) < 0)
+    .sort(turn);
+  const under = (lease: LeaseRecord, level: Level) => lease.cgroup === level.dir || lease.cgroup.startsWith(`${level.dir}/`);
+  return levels.every((level) => {
+    const there = running.filter((lease) => under(lease, level));
+    const heads = [true, false].flatMap((kind) => ahead.find((lease) => inside(lease) === kind && under(lease, level)) ?? []);
+    if (!there.length && !heads.length) return true;
+    const owed = there.reduce((sum, lease) => sum + Math.max(0, lease.estimate - (lease.rss ?? 0)), 0);
+    const kept = heads.reduce((sum, lease) => sum + lease.estimate, 0);
+    return me.estimate + owed + kept + marginAt(level.limit) <= level.room;
+  });
 }
+
+/** Pure. How long a waiting lease sleeps before asking again: longer the more wait, so many waiters do not crowd /proc and the lease files. */
+export const pollDelay = (waiting: number) => Math.min(5_000, 500 + 50 * waiting);
 
 interface Domain { readonly levels: readonly Level[]; readonly leases: string; readonly peaks: string }
+
+/** The variable that says where learned peaks and leases are kept, which a turbo task's preload sets from its address. */
+export const MEMORY_DIR = "VIBESTACK_MEMORY_DIR";
+
+/** Where learned peaks and leases are kept: `VIBESTACK_MEMORY_DIR`, or vibestack's part of the cache. */
+export const memoryDir = (): string =>
+  process.env[MEMORY_DIR] || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "vibestack", "memory");
 
 let cachedDomain: Domain | null | undefined;
 function domain(): Domain | null {
   if (cachedDomain !== undefined) return cachedDomain;
   const levels = process.platform === "linux" ? limitedLevels(read("/proc/self/cgroup") ?? "", read) : [];
   if (!levels.length) return (cachedDomain = null);
-  const base = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "vibestack", "memory");
-  const outermost = createHash("sha256").update(levels.at(-1)!.dir).digest("hex").slice(0, 16);
-  return (cachedDomain = { levels, leases: path.join(base, "leases", outermost), peaks: path.join(base, "peaks.json") });
+  const base = memoryDir();
+  const boot = `boot-${createHash("sha256").update(BOOT).digest("hex").slice(0, 12)}`;
+  // Leases live only as long as the boot that took them. Those of an earlier boot, or of a template this box started
+  // from, are gone with their processes; a directory untouched for a day is one, whoever else shares this one.
+  for (const name of listDir(path.join(base, "leases")) ?? []) {
+    const dir = path.join(base, "leases", name);
+    if (name !== boot && Date.now() - (fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 86_400_000) fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // Processes in another pid namespace, a container sharing this directory, are not this one's to count or judge.
+  let namespace = "";
+  try { namespace = fs.readlinkSync("/proc/self/ns/pid"); } catch { /* one namespace */ }
+  const outermost = createHash("sha256").update(`${levels.at(-1)!.dir}\0${namespace}`).digest("hex").slice(0, 16);
+  return (cachedDomain = { levels, leases: path.join(base, "leases", boot, outermost), peaks: path.join(base, "peaks.json") });
 }
 
-/** The memory left at the tightest of the domain's levels. */
-function room(levels: readonly Level[]): number {
-  return Math.min(...levels.map((level) => {
-    const current = Number(read(path.join(level.dir, "memory.current"))?.trim());
-    return Number.isFinite(current) ? level.limit - workingSet(current, read(path.join(level.dir, "memory.stat")) ?? "") : level.limit;
-  }));
+/** A level as it is now: its limit, which a box raises as other runs end, and what it has left below it. */
+function levelNow(level: Level): Level & { room: number } {
+  const limit = limitOf(level.dir, read) ?? level.limit;
+  const current = Number(read(path.join(level.dir, "memory.current"))?.trim());
+  return { dir: level.dir, limit, room: Number.isFinite(current) ? limit - workingSet(current, read(path.join(level.dir, "memory.stat")) ?? "") : limit };
+}
+
+/** Whether the process a lease names is the one that took it. */
+const holds = (record: LeaseRecord) =>
+  record.boot === BOOT && record.started !== undefined && startTimeOf(read(`/proc/${record.owner}/stat`)) === record.started;
+
+/** The leases whose owners still run; those of ended owners are removed, and the peak their program reached is learned. */
+function liveLeases(where: Domain): Array<LeaseRecord & { file: string }> {
+  return (listDir(where.leases) ?? []).filter((name) => name.endsWith(".json")).flatMap((name) => {
+    const file = path.join(where.leases, name);
+    let record: LeaseRecord;
+    try { record = JSON.parse(fs.readFileSync(file, "utf8")) as LeaseRecord; } catch { return []; }
+    if (record && typeof record === "object" && Array.isArray(record.chain) && holds(record)) return [{ ...record, file }];
+    fs.rmSync(file, { force: true });
+    // An owner killed with its program never released; what its program reached is still worth learning.
+    if (record?.peak && record.key) try { writePeakLocked(where.peaks, record.key, record.peak); } catch { /* learned next time */ }
+    return [];
+  });
+}
+
+/** Whether something limits this process's memory, so leases are taken at all. */
+export const memoryLimited = (): boolean => domain() !== null;
+
+/** Pure. The environment a turbo run's tasks start with where memory is limited: `preload` imported into each task's first Node process. */
+export function withPreload(env: NodeJS.ProcessEnv, preload: string): NodeJS.ProcessEnv {
+  return { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(" ") };
+}
+
+/** Pure. `NODE_OPTIONS` without the import of the module at `url`, so the processes a task starts do not load it again. */
+export function withoutPreload(options: string | undefined, url: string): string | undefined {
+  const path = (specifier: string) => { try { return new URL(specifier).pathname; } catch { return specifier; } };
+  // Only the preload's own import goes: every other option stays as written, its quoting and spacing too.
+  const kept = (options ?? "").replace(/(^|\s+)--import=(\S+)(?=\s|$)/g, (whole, _space: string, specifier: string) => path(specifier) === path(url) ? "" : whole).trim();
+  return kept || undefined;
+}
+
+/** Where a directory in no repository is: one place for all of them, as a scratch project's directory is new each time. */
+const LOOSE = "~";
+
+/** Pure. A word of a key: a script, subcommand or file name, and nothing else (inline code, a message), which would make every run's key new. */
+const keyWord = (word: string) => (/^[\w@.:+/-]{1,80}$/.test(word) ? word : "");
+
+/**
+ * Pure. Where `dir` is: the repository it belongs to, named by its main checkout so that every worktree of it is the
+ * same repository, and its path within its own checkout. Directories in no repository are one place.
+ */
+export function placeOf(dir: string, readFile: (file: string) => string | undefined, exists: (file: string) => boolean): { repo: string; within: string } {
+  for (let at = dir; ; at = path.dirname(at)) {
+    const dotGit = path.join(at, ".git");
+    if (exists(dotGit)) {
+      const gitdir = /^gitdir:\s*(.+)$/m.exec(readFile(dotGit) ?? "")?.[1]?.trim();
+      const linked = gitdir ? path.resolve(at, gitdir) : undefined;
+      const common = linked ? path.resolve(linked, readFile(path.join(linked, "commondir"))?.trim() || ".") : undefined;
+      const repo = common ? (path.basename(common) === ".git" ? path.dirname(common) : common) : at;
+      return { repo, within: path.relative(at, dir) || "." };
+    }
+    if (path.dirname(at) === at) return { repo: LOOSE, within: "." };
+  }
+}
+
+const places = new Map<string, { repo: string; within: string }>();
+const placeHere = (dir: string) => places.get(dir) ?? places.set(dir, placeOf(dir, read, fs.existsSync)).get(dir)!;
+
+/** Pure. The name a turbo task's memory is learned under: its place and its script, as `pnpm run <script>` there runs it. */
+export function taskKey(place: { repo: string; within: string }, argv: readonly string[]): string {
+  const run = argv.indexOf("run");
+  const script = argv.slice(run < 0 ? 2 : run + 1).find((arg) => !arg.startsWith("-")) ?? "";
+  return `${place.repo}:${place.within}#${keyWord(script)}`;
+}
+
+/** The name a turbo task running in `cwd` is learned under. */
+export const taskKeyHere = (cwd: string, argv: readonly string[]) => taskKey(placeHere(cwd), argv);
+
+/** The name a program is learned under: the place it is run for (the check's own directory by default), the program and what it is asked to do. */
+export function programKey(tool: string, sub: string, dir = process.cwd()): string {
+  const place = placeHere(dir);
+  return [`${place.repo}:${place.within}`, keyWord(tool), keyWord(sub)].filter(Boolean).join(" ");
+}
+
+export interface Lease {
+  /** Ties the lease to the program it admitted, whose memory it then measures. */
+  track(pid: number | undefined): void;
+  /** Ends the lease and learns the program's peak. */
+  release(): void;
+}
+
+const GRANTED: Lease = { track() {}, release() {} };
+
+/** A lease this process holds on a started program, with what it measured. */
+interface Holding { readonly file: string; record: LeaseRecord; peak: number; written: number }
+const holdings = new Set<Holding>();
+let sampler: NodeJS.Timeout | undefined;
+
+/** The programs admitted and tracked under leases in `dir`. */
+function leasedPrograms(dir: string): ReadonlySet<number> {
+  const programs = new Set<number>();
+  for (const name of listDir(dir) ?? []) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as LeaseRecord;
+      if (!record?.waiting && record?.pid !== undefined && holds(record)) programs.add(record.pid);
+    } catch { /* invalid or removed lease */ }
+  }
+  return programs;
+}
+
+/**
+ * Measures one program's tree, and writes what it holds where the others read it when that moved or a while passed. Its
+ * peak includes swap and excludes programs admitted under their own leases.
+ */
+function sample(holding: Holding, leased: ReadonlySet<number>) {
+  if (holding.record.pid === undefined) return;
+  const { resident: rss, own } = measureTree(holding.record.pid, leased);
+  holding.peak = Math.max(holding.peak, own);
+  const now = Date.now();
+  const change = Math.max(Math.abs(rss - (holding.record.rss ?? 0)), holding.peak - (holding.record.peak ?? 0));
+  if (change < 64 * 1024 ** 2 && now - holding.written < 5_000) return;
+  const record = { ...holding.record, rss, peak: holding.peak };
+  try {
+    writeWhole(holding.file, JSON.stringify(record));
+    holding.record = record;
+    holding.written = now;
+  } catch { /* try again next second */ }
+}
+
+/** Samples every lease this process holds, reading the lease files at most once. */
+function sampleAll(dir: string) {
+  const leased = leasedPrograms(dir);
+  for (const held of holdings) sample(held, leased);
+}
+
+/**
+ * Waits until a program known as `key` may start where memory is limited, then holds its place until `release`.
+ * Resolves at once where nothing limits memory, or when `signal` aborts.
+ */
+export async function lease(key: string, signal?: AbortSignal): Promise<Lease> {
+  const where = domain();
+  if (!where) return GRANTED;
+  const learned = readPeaks(where.peaks)[key];
+  const file = path.join(where.leases, `${process.pid}-${Math.random().toString(36).slice(2, 10)}.json`);
+  const since = Date.now();
+  const chain = chainOf(process.pid);
+  let record: LeaseRecord = {
+    owner: process.pid, started: startTimeOf(read(`/proc/${process.pid}/stat`)) ?? "", boot: BOOT, key,
+    estimate: estimateFor(learned, Math.min(...where.levels.map((level) => level.limit))),
+    cgroup: where.levels[0]!.dir, chain, since, waiting: true, seen: since,
+  };
+  let waiting = 0;
+  for (;;) {
+    if (signal?.aborted) break;
+    const admitted = await withAdmitLock(where.leases, signal, () => {
+      if (signal?.aborted) return false;
+      const now = Date.now();
+      const leases = liveLeases(where);
+      waiting = leases.filter((other) => other.waiting).length;
+      const levels = where.levels.map(levelNow);
+      const estimate = estimateFor(learned, Math.min(...levels.map((level) => level.limit)));
+      record = { ...record, estimate };
+      if (admitsNow({ estimate, chain, since, file }, leases, levels, now)) {
+        const { waiting: _, seen: __, ...admitted } = record;
+        record = admitted;
+      } else {
+        record = { ...record, seen: now };
+      }
+      writeWhole(file, JSON.stringify(record));
+      return !record.waiting;
+    });
+    if (admitted || signal?.aborted) break;
+    await sleepAbortable(pollDelay(waiting), signal);
+  }
+  if (signal?.aborted) {
+    fs.rmSync(file, { force: true });
+    return GRANTED;
+  }
+  const holding: Holding = { file, record, peak: 0, written: Date.now() };
+  let released = false;
+  return {
+    track(pid) {
+      if (!pid || released) return;
+      holding.record = { ...holding.record, pid };
+      holding.written = 0;
+      holdings.add(holding);
+      sample(holding, leasedPrograms(where.leases));
+      sampler ??= setInterval(sampleAll, SAMPLE_MS, where.leases).unref();
+    },
+    release() {
+      if (released) return;
+      released = true;
+      holdings.delete(holding);
+      if (!holdings.size && sampler) { clearInterval(sampler); sampler = undefined; }
+      fs.rmSync(file, { force: true });
+      if (!holding.peak) return;
+      try { writePeakLocked(where.peaks, key, holding.peak); } catch { /* a peak not learned is learned next time */ }
+    },
+  };
 }
 
 function readPeaks(file: string): Record<string, number> {
@@ -270,20 +574,6 @@ function readPeaks(file: string): Record<string, number> {
   }
 }
 
-function liveLeases(dir: string): Array<LeaseRecord & { file: string }> {
-  let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return []; }
-  return names.filter((name) => name.endsWith(".json")).flatMap((name) => {
-    const file = path.join(dir, name);
-    try {
-      const record = JSON.parse(fs.readFileSync(file, "utf8")) as LeaseRecord;
-      if (isPidAlive(record.owner)) return [{ ...record, file }];
-      fs.rmSync(file, { force: true });
-    } catch { /* being written or removed */ }
-    return [];
-  });
-}
-
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
@@ -298,30 +588,31 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function withAdmitLock<T>(dir: string, signal: AbortSignal | undefined, fn: () => T): Promise<T> {
+/**
+ * Runs `fn` holding the admission lock, so no two programs are admitted against the same room; `undefined` when the
+ * lock could not be had for a while, and the asker asks again later. A lock held past ADMIT_LOCK_STALE_MS, far longer
+ * than an admission takes, is a holder's that stopped, whose process id may have been reused: it is taken over.
+ */
+async function withAdmitLock<T>(dir: string, signal: AbortSignal | undefined, fn: () => T): Promise<T | undefined> {
   fs.mkdirSync(dir, { recursive: true });
   const lockFile = path.join(dir, ".admit.lock");
   const deadline = Date.now() + ADMIT_LOCK_MAX_WAIT_MS;
-  let release: (() => void) | undefined;
-  while (!signal?.aborted) {
+  while (!signal?.aborted && Date.now() < deadline) {
+    const held = fs.statSync(lockFile, { throwIfNoEntry: false });
+    if (held && Date.now() - held.mtimeMs > ADMIT_LOCK_STALE_MS) fs.rmSync(lockFile, { force: true });
     const taken = tryLock(lockFile);
     if (typeof taken === "function") {
-      release = taken;
-      break;
+      try { return fn(); } finally { taken(); }
     }
-    if (Date.now() >= deadline) break;
     await sleepAbortable(ADMIT_LOCK_WAIT_MS + Math.floor(Math.random() * 15), signal);
   }
-  try {
-    return fn();
-  } finally {
-    release?.();
-  }
+  return undefined;
 }
 
 function sleepBrief(ms: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
+
 
 function writePeakLocked(peaksFile: string, key: string, peak: number) {
   fs.mkdirSync(path.dirname(peaksFile), { recursive: true });
@@ -338,7 +629,9 @@ function writePeakLocked(peaksFile: string, key: string, peak: number) {
   if (!release) return;
   try {
     const peaks = readPeaks(peaksFile);
-    const updated: Record<string, number> = { ...peaks, [key]: learnedAfter(peaks[key], peak) };
+    const learned = learnedAfter(peaks[key], peak);
+    delete peaks[key];
+    const updated: Record<string, number> = { ...peaks, [key]: learned };
     const keys = Object.keys(updated);
     if (keys.length > MAX_PEAK_ENTRIES) {
       for (const staleKey of keys.slice(0, keys.length - MAX_PEAK_ENTRIES)) {
@@ -349,94 +642,4 @@ function writePeakLocked(peaksFile: string, key: string, peak: number) {
   } finally {
     release();
   }
-}
-
-/** Whether something limits this process's memory, so leases are taken at all. */
-export const memoryLimited = (): boolean => domain() !== null;
-
-/** Pure. The environment a turbo run's tasks start with where memory is limited: `preload` imported into each Node process. */
-export function withPreload(env: NodeJS.ProcessEnv, preload: string): NodeJS.ProcessEnv {
-  return { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(" ") };
-}
-
-/** Removes the scheduler import appended by withPreload before the task launches its children. */
-export function withoutPreload(options: string | undefined, preload: string): string | undefined {
-  const own = `--import=${preload}`;
-  if (options === own) return undefined;
-  return options?.endsWith(` ${own}`) ? options.slice(0, -own.length - 1) : options;
-}
-
-/** Pure. The name a turbo task's memory is learned under: its package and script, as `pnpm run <script>` in its directory runs it. */
-export function taskKey(cwd: string, argv: readonly string[], readFile = (file: string) => fs.readFileSync(file, "utf8")): string {
-  let name = path.basename(cwd);
-  try { name = (JSON.parse(readFile(path.join(cwd, "package.json"))) as { name?: string }).name ?? name; } catch { /* no manifest */ }
-  const run = argv.indexOf("run");
-  const script = argv.slice(run < 0 ? 2 : run + 1).find((arg) => !arg.startsWith("-")) ?? "";
-  return `${name}#${script}`;
-}
-
-export interface Lease {
-  /** Ties the lease to the program it admitted, whose memory it then measures. */
-  track(pid: number | undefined): void;
-  /** Ends the lease and learns the program's peak. */
-  release(): void;
-}
-
-const GRANTED: Lease = { track() {}, release() {} };
-
-/**
- * Waits until a program known as `key` may start where memory is limited, then holds its place until `release`.
- * Resolves at once where nothing limits memory, or when `signal` aborts.
- */
-export async function lease(key: string, signal?: AbortSignal): Promise<Lease> {
-  const where = domain();
-  if (!where) return GRANTED;
-  const limit = Math.min(...where.levels.map((level) => level.limit));
-  const estimate = estimateFor(readPeaks(where.peaks)[key], limit);
-  const margin = Math.max(512 * 1024 ** 2, limit * 0.05);
-  const file = path.join(where.leases, `${process.pid}-${Math.random().toString(36).slice(2, 10)}.json`);
-  let record: LeaseRecord = { owner: process.pid, key, estimate };
-  for (;;) {
-    if (signal?.aborted) return GRANTED;
-    const admitted = await withAdmitLock(where.leases, signal, () => {
-      if (signal?.aborted) return false;
-      const table = processTable();
-      const others = liveLeases(where.leases).filter((other) => other.file !== file && !(other.pid && descendsFrom(process.pid, other.pid, table)));
-      const owed = sumOwed(others, table);
-      if (!admits(estimate, room(where.levels), owed, margin, others.length > 0)) return false;
-      writeWhole(file, JSON.stringify(record));
-      return true;
-    });
-    if (signal?.aborted) {
-      fs.rmSync(file, { force: true });
-      return GRANTED;
-    }
-    if (admitted) break;
-    await sleepAbortable(POLL_MS, signal);
-  }
-  let peak = 0;
-  let sampler: NodeJS.Timeout | undefined;
-  let released = false;
-  return {
-    track(pid) {
-      if (!pid || released) return;
-      if (sampler) clearInterval(sampler);
-      record = { ...record, pid };
-      writeWhole(file, JSON.stringify(record));
-      const sample = () => { peak = Math.max(peak, treeRss(pid, processTable())); };
-      sample();
-      sampler = setInterval(sample, SAMPLE_MS);
-      sampler.unref();
-    },
-    release() {
-      if (released) return;
-      released = true;
-      if (sampler) clearInterval(sampler);
-      fs.rmSync(file, { force: true });
-      if (!peak) return;
-      try {
-        writePeakLocked(where.peaks, key, peak);
-      } catch { /* a peak not learned is learned next time */ }
-    },
-  };
 }

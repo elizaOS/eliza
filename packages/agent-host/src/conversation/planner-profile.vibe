@@ -1,0 +1,473 @@
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
+import {
+  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, satisfiesRoleGate, validateSchema, wrapExternalContent,
+  type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
+} from "@elizaos/core"
+import { readTurnContext } from "@elizaos/agent"
+import { negotiatedPart, offeredForms, registeredFamilies } from "../device-actions/proposal/registry.vibe"
+import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
+
+export const TOOL_SEARCH_NAME = "tool_search"
+export const RUN_ACTION_NAME = "run_action"
+export const GET_LIVE_CONTEXT_NAME = "get_live_context"
+
+export interface AppGuideSection {
+  readonly id: string
+  readonly title: string
+  readonly heading?: string
+  readonly keywords?: readonly string[]
+  readonly content: string
+}
+
+export interface LiveContextScope {
+  readonly name: string
+  readonly description?: string
+  readonly minRole?: RoleGateRole
+  readonly ownerExclusive?: boolean
+  readonly read: (runtime: IAgentRuntime, message: Memory) => Promise<unknown> | unknown
+}
+
+export interface PlannerProfile {
+  readonly coreTools?: readonly string[]
+  readonly directDeviceOps?: readonly string[]
+  readonly appGuideSections?: readonly AppGuideSection[]
+  readonly deferredProviders?: readonly string[]
+  readonly liveContextScopes?: readonly LiveContextScope[]
+}
+
+interface MutableProfile {
+  coreTools?: readonly string[]
+  directDeviceOps?: readonly string[]
+  appGuideSections: AppGuideSection[]
+  deferredProviders?: readonly string[]
+  liveContextScopes: Map<string, LiveContextScope>
+}
+
+const profiles = new WeakMap<IAgentRuntime, MutableProfile>()
+
+function ensureProfile(runtime: IAgentRuntime): MutableProfile {
+  const existing = profiles.get(runtime)
+  if (existing !== undefined) return existing
+  const created: MutableProfile = { appGuideSections: [], liveContextScopes: new Map() }
+  profiles.set(runtime, created)
+  return created
+}
+
+function csvSetting(runtime: IAgentRuntime, key: string): readonly string[] | undefined {
+  const raw = typeof runtime.getSetting === "function" ? runtime.getSetting(key) : undefined
+  if (typeof raw !== "string" || raw.trim() === "") return undefined
+  const parsed = raw.split(",").map((item) => item.trim()).filter(Boolean)
+  return parsed.length > 0 ? parsed : undefined
+}
+
+export function configurePlannerProfile(runtime: IAgentRuntime, profile: PlannerProfile): void {
+  const current = ensureProfile(runtime)
+  if (profile.coreTools !== undefined) current.coreTools = [...new Set(profile.coreTools.map((name) => name.trim()).filter(Boolean))]
+  if (profile.directDeviceOps !== undefined) current.directDeviceOps = [...new Set(profile.directDeviceOps.map((name) => name.trim()).filter(Boolean))]
+  if (profile.deferredProviders !== undefined) current.deferredProviders = [...new Set(profile.deferredProviders.map((name) => name.trim()).filter(Boolean))]
+  if (profile.appGuideSections !== undefined) {
+    current.appGuideSections = [...profile.appGuideSections]
+  }
+  if (profile.liveContextScopes !== undefined) {
+    for (const scope of profile.liveContextScopes) {
+      current.liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+    }
+  }
+}
+
+export function registerAppGuideSections(runtime: IAgentRuntime, sections: readonly AppGuideSection[]): void {
+  const current = ensureProfile(runtime)
+  const byId = new Map(current.appGuideSections.map((section) => [section.id, section]))
+  for (const section of sections) byId.set(section.id, section)
+  current.appGuideSections = [...byId.values()]
+}
+
+export function registerLiveContextScope(runtime: IAgentRuntime, scope: LiveContextScope): void {
+  ensureProfile(runtime).liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+}
+
+export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
+  const stored = profiles.get(runtime)
+  const coreTools = stored?.coreTools ?? csvSetting(runtime, "ELIZA_CORE_TOOLS")
+  const directDeviceOps = stored?.directDeviceOps ?? csvSetting(runtime, "ELIZA_DIRECT_DEVICE_OPS")
+  const deferredProviders = stored?.deferredProviders ?? csvSetting(runtime, "ELIZA_DEFERRED_PROVIDERS")
+  return {
+    ...(coreTools === undefined ? {} : { coreTools }),
+    ...(directDeviceOps === undefined ? {} : { directDeviceOps }),
+    ...(deferredProviders === undefined ? {} : { deferredProviders }),
+    ...(stored === undefined || stored.appGuideSections.length === 0 ? {} : { appGuideSections: stored.appGuideSections }),
+    ...(stored === undefined || stored.liveContextScopes.size === 0 ? {} : { liveContextScopes: [...stored.liveContextScopes.values()] }),
+  }
+}
+
+export function hasDeferredToolProfile(runtime: IAgentRuntime): boolean {
+  const profile = plannerProfileOf(runtime)
+  return (profile.coreTools !== undefined && profile.coreTools.length > 0)
+    || (profile.appGuideSections !== undefined && profile.appGuideSections.length > 0)
+    || (profile.liveContextScopes !== undefined && profile.liveContextScopes.length > 0)
+}
+
+const toolSearchTool: ToolDefinition = {
+  name: TOOL_SEARCH_NAME,
+  description: "Search deferred registered actions, rare device operations, or official app guide sections. Returns exact schemas or guide text in the tool result without mutating top-level tools.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      query: { type: "string", minLength: 1, description: "Keywords or intent to search for." },
+      kind: { type: "string", enum: ["all", "actions", "device_ops", "app_guide"], description: "Default 'all'. Use 'app_guide' for How-do-I / Where-do-I instructions." },
+      limit: { type: "integer", minimum: 1, maximum: 8 },
+    },
+    required: ["query"],
+  },
+}
+
+export const runActionTool: ToolDefinition = {
+  name: RUN_ACTION_NAME,
+  description: "Execute a deferred registered action or rare device operation discovered via tool_search. Enforces strict JSON-Schema validation, caller RBAC, and audience safety checks.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      action: { type: "string", minLength: 1, description: "Exact registered action name or registered device operation type." },
+      args: { type: "object", description: "Arguments matching the action's or device operation's schema returned by tool_search." },
+    },
+    required: ["action", "args"],
+  },
+}
+
+const getLiveContextTool: ToolDefinition = {
+  name: GET_LIVE_CONTEXT_NAME,
+  description: "Fetch on-demand live screen, browser page, reviewed email, device status, pending reviews, or deferred provider context.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      scopes: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string", minLength: 1 },
+        description: "Context scopes to fetch (e.g. screen, browser_page, reviewed_email, device_status, pending_reviews, accounts, external_app, or a provider name).",
+      },
+    },
+    required: ["scopes"],
+  },
+}
+
+export function pathEMetaTools(): readonly ToolDefinition[] {
+  return [getLiveContextTool, runActionTool, toolSearchTool]
+}
+
+const tokenize = (text: string): string[] =>
+  text
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, " ")
+    .split(/\s+/u)
+    .filter((token) => token.length >= 2)
+
+function scoreText(queryTokens: readonly string[], title: string, body: string, keywords: readonly string[] = []): number {
+  if (queryTokens.length === 0) return 0
+  const titleTokens = new Set(tokenize(title))
+  const keywordTokens = new Set(keywords.flatMap(tokenize))
+  const bodyTokens = tokenize(body)
+  const bodyCounts = new Map<string, number>()
+  for (const token of bodyTokens) bodyCounts.set(token, (bodyCounts.get(token) ?? 0) + 1)
+  const avgLen = 60
+  const k1 = 1.2
+  const b = 0.75
+  const dl = Math.max(bodyTokens.length, 1)
+  let score = 0
+  for (const q of queryTokens) {
+    if (titleTokens.has(q)) score += 4
+    else if ([...titleTokens].some((t) => t.startsWith(q) || q.startsWith(t))) score += 2
+    if (keywordTokens.has(q)) score += 3.5
+    else if ([...keywordTokens].some((t) => t.startsWith(q) || q.startsWith(t))) score += 1.5
+    const tf = bodyCounts.get(q) ?? 0
+    if (tf > 0) score += ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (dl / avgLen))))
+    else if (body.toLowerCase().includes(q)) score += 0.6
+  }
+  return score
+}
+
+function opTypeOfSchema(schema: { readonly properties?: Record<string, unknown> }): string | undefined {
+  const properties = schema.properties as Record<string, { const?: unknown; enum?: readonly unknown[] }> | undefined
+  const typeField = properties?.type
+  if (typeof typeField?.const === "string") return typeField.const
+  if (Array.isArray(typeField?.enum) && typeof typeField.enum[0] === "string") return typeField.enum[0]
+  return undefined
+}
+
+function isLocalChannelSource(source: string | undefined): boolean {
+  return source === undefined || source === "device" || source === "web" || source === "direct" || source === "test"
+}
+
+export function findDeviceOpType(runtime: IAgentRuntime, requested: string): string | undefined {
+  const lowered = requested.trim().toLowerCase()
+  if (lowered === "") return undefined
+  for (const family of registeredFamilies(runtime)) {
+    for (const form of family.forms) {
+      const opType = opTypeOfSchema(form.schema)
+      if (opType !== undefined && opType.toLowerCase() === lowered) return opType
+    }
+    for (const opType of family.types) {
+      if (opType.toLowerCase() === lowered) return opType
+    }
+  }
+  return undefined
+}
+
+export function validateDeviceOperation(runtime: IAgentRuntime, operation: unknown): string[] {
+  if (typeof operation !== "object" || operation === null || Array.isArray(operation)) {
+    return ["PROPOSE_DEVICE_ACTION requires an object 'operation' with a registered 'type'."]
+  }
+  const opType = typeof (operation as { type?: unknown }).type === "string" ? (operation as { type: string }).type.trim() : ""
+  if (opType === "") return ["PROPOSE_DEVICE_ACTION 'operation.type' must be a non-empty string."]
+  const matchingForms = registeredFamilies(runtime).flatMap((family) =>
+    family.forms.filter((form) => {
+      const formType = opTypeOfSchema(form.schema)
+      return formType === opType || form.types.includes(opType as typeof form.types[number])
+    }),
+  )
+  if (matchingForms.length === 0) {
+    return [`Unknown device operation type "${opType}". Use tool_search with kind="device_ops" to inspect available schemas.`]
+  }
+  let bestErrors: string[] | undefined
+  for (const form of matchingForms) {
+    const errors: string[] = []
+    validateSchema(form.schema as JsonSchema, operation, `operation(${opType})`, errors)
+    if (errors.length === 0) return []
+    if (bestErrors === undefined || errors.length < bestErrors.length) bestErrors = errors
+  }
+  return bestErrors ?? []
+}
+
+export function executeToolSearch(
+  runtime: AgentRuntime,
+  message: Memory,
+  allActions: readonly Action[],
+  params: Readonly<Record<string, unknown>>,
+  callerRoles: readonly RoleGateRole[] = ["GUEST"],
+  group = false,
+): ActionResult {
+  const query = typeof params.query === "string" ? params.query.trim() : ""
+  if (query === "") {
+    return { success: false, text: "tool_search requires a non-empty query string.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
+  }
+  const rawKind = typeof params.kind === "string" ? params.kind.trim().toLowerCase() : "all"
+  const kind = rawKind === "actions" || rawKind === "device_ops" || rawKind === "app_guide" ? rawKind : "all"
+  const rawLimit = typeof params.limit === "number" && Number.isFinite(params.limit) ? Math.trunc(params.limit) : 5
+  const limit = Math.max(1, Math.min(8, rawLimit))
+  const queryTokens = [...new Set(tokenize(query))]
+  const profile = plannerProfileOf(runtime)
+  const coreSet = new Set(profile.coreTools ?? [])
+
+  interface Hit {
+    readonly score: number
+    readonly entry: Record<string, unknown>
+  }
+  const hits: Hit[] = []
+
+  if (kind === "all" || kind === "actions") {
+    const visibleActions = allActions.filter((action) => {
+      if (action.disclosureGate?.require === "owner_exclusive" && (group || !callerRoles.includes("OWNER"))) return false
+      const gate = action.contextGate?.roleGate ?? action.roleGate
+      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) return false
+      if (action.roleGate !== undefined && !satisfiesRoleGate(callerRoles, action.roleGate)) return false
+      return true
+    })
+    const definitions = buildPlannerToolsFromActions([...visibleActions])
+    const defByName = new Map(definitions.map((def) => [def.name, def]))
+    for (const action of visibleActions) {
+      const def = defByName.get(action.name)
+      const keywords = [...(action.similes ?? []), ...(action.tags ?? [])]
+      const score = scoreText(queryTokens, action.name, `${action.description ?? ""} ${JSON.stringify(def?.parameters ?? {})}`, keywords)
+      if (score > 0) {
+        hits.push({
+          score: coreSet.has(action.name) ? score * 0.9 : score,
+          entry: {
+            kind: "action",
+            name: action.name,
+            deferred: coreSet.size > 0 && !coreSet.has(action.name),
+            description: def?.description ?? action.description ?? "",
+            parameters: def?.parameters ?? { type: "object", properties: {} },
+          },
+        })
+      }
+    }
+  }
+
+  if ((kind === "all" || kind === "device_ops") && !group && callerRoles.includes("OWNER")) {
+    const turn = deviceTurnFor(runtime, message)
+    const families = registeredFamilies(runtime)
+    const available = turn === undefined ? undefined : new Set(offeredForms(runtime, negotiatedPart(turn)))
+    for (const family of families) {
+      for (const form of family.forms) {
+        if (available !== undefined && !available.has(form)) continue
+        const opType = opTypeOfSchema(form.schema) ?? family.types[0] ?? family.name
+        const guideText = [...(form.guidance ?? [])].join(" ")
+        const score = scoreText(queryTokens, opType, `${family.name} ${guideText} ${JSON.stringify(form.schema)}`, family.types)
+        if (score > 0) {
+          hits.push({
+            score,
+            entry: {
+              kind: "device_op",
+              action: "PROPOSE_DEVICE_ACTION",
+              type: opType,
+              family: family.name,
+              guidance: guideText,
+              schema: form.schema,
+            },
+          })
+        }
+      }
+    }
+  }
+
+  if (kind === "all" || kind === "app_guide") {
+    for (const section of profile.appGuideSections ?? []) {
+      const score = scoreText(queryTokens, `${section.title} ${section.heading ?? ""}`, section.content, section.keywords ?? [])
+      if (score > 0) {
+        hits.push({
+          score,
+          entry: {
+            kind: "app_guide",
+            id: section.id,
+            title: section.title,
+            heading: section.heading ?? section.title,
+            content: section.content,
+          },
+        })
+      }
+    }
+  }
+
+  const ranked = hits.sort((left, right) => right.score - left.score).slice(0, limit).map(({ entry }) => entry)
+  return {
+    success: true,
+    text: JSON.stringify({ query, kind, count: ranked.length, results: ranked }),
+    data: { readOnlyOperation: true, query, kind, count: ranked.length, results: ranked as unknown as ProviderValue },
+  }
+}
+
+export async function executeGetLiveContext(
+  runtime: AgentRuntime,
+  message: Memory,
+  state: State,
+  params: Readonly<Record<string, unknown>>,
+  callerRoles: readonly RoleGateRole[] = ["GUEST"],
+  group = false,
+): Promise<ActionResult> {
+  const scopes = Array.isArray(params.scopes) ? params.scopes.filter((scope): scope is string => typeof scope === "string" && scope.trim() !== "") : []
+  if (scopes.length === 0) {
+    return { success: false, text: "get_live_context requires at least one scope.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
+  }
+  const profile = plannerProfileOf(runtime)
+  const custom = new Map((profile.liveContextScopes ?? []).map((scope) => [scope.name.trim().toLowerCase(), scope]))
+  const turnContext = readTurnContext(message)
+  const collected: Record<string, unknown> = {}
+  const deniedResult = { available: false, reason: "denied_for_role_or_audience" }
+  const localSource = isLocalChannelSource(message.content.source)
+  let ownerDisclosureAllowed: boolean | undefined
+  const checkOwnerExclusive = async (requireStrictAttestation: boolean): Promise<boolean> => {
+    if (group || !callerRoles.includes("OWNER")) return false
+    if (!requireStrictAttestation && localSource && getTrustedDeliveryAudience(message) === undefined) return true
+    if (ownerDisclosureAllowed === undefined) {
+      ownerDisclosureAllowed = (await authorizeOwnerExclusiveDisclosure(runtime, message)).allowed
+    }
+    return ownerDisclosureAllowed
+  }
+
+  for (const rawScope of scopes) {
+    const key = rawScope.trim().toLowerCase()
+    const registered = custom.get(key)
+    if (registered !== undefined) {
+      const ownerOnly = registered.ownerExclusive ?? (registered.minRole === undefined)
+      if (ownerOnly && !(await checkOwnerExclusive(false))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      if (registered.minRole !== undefined && !satisfiesRoleGate(callerRoles, { minRole: registered.minRole })) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      collected[rawScope] = await registered.read(runtime, message)
+      continue
+    }
+    if (key === "screen" || key === "device_status") {
+      if (!(await checkOwnerExclusive(false))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      collected[rawScope] = {
+        observation: turnContext.observation ?? null,
+        voiceUi: turnContext.voiceUi ?? null,
+        ...(turnContext.observation?.sensitive === true ? { privateView: true } : turnContext.screen === undefined ? {} : { screen: wrapExternalContent(JSON.stringify(turnContext.screen), { source: "device_screen" }) }),
+      }
+      continue
+    }
+    if (key === "browser_page") {
+      if (!(await checkOwnerExclusive(false))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      collected[rawScope] = turnContext.browserPage === undefined
+        ? { available: false }
+        : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.browserPage), { source: "browser_page" }) }
+      continue
+    }
+    if (key === "reviewed_email") {
+      if (!(await checkOwnerExclusive(false))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      collected[rawScope] = turnContext.reviewedEmail === undefined
+        ? { available: false }
+        : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.reviewedEmail), { source: "email" }) }
+      continue
+    }
+    if (key === "voice_note") {
+      if (!(await checkOwnerExclusive(false))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      collected[rawScope] = { useSelectedVoiceNoteTranscript: turnContext.useSelectedVoiceNoteTranscript === true }
+      continue
+    }
+    const provider = runtime.providers.find((item) => item.name.toLowerCase() === key)
+    if (provider !== undefined) {
+      const strictOwnerExclusive = provider.disclosureGate?.require === "owner_exclusive"
+      const privateProvider = provider.private === true
+      const gate = provider.contextGate?.roleGate ?? provider.roleGate
+      if (strictOwnerExclusive || privateProvider || (gate === undefined && (group || !callerRoles.includes("OWNER")))) {
+        if (!(await checkOwnerExclusive(strictOwnerExclusive))) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+      }
+      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      const value = await provider.get(runtime, message, state)
+      collected[rawScope] = { text: value.text ?? "", data: value.data ?? null }
+      continue
+    }
+    collected[rawScope] = { available: false, reason: "unknown_scope" }
+  }
+
+  return {
+    success: true,
+    text: JSON.stringify(collected),
+    data: { readOnlyOperation: true, scopes: scopes as unknown as ProviderValue, context: collected as unknown as ProviderValue },
+  }
+}
+
+export function validateActionArguments(action: Action, args: Readonly<Record<string, unknown>>): string[] {
+  const definitions = buildPlannerToolsFromActions([action])
+  const schema = definitions[0]?.parameters as JsonSchema | undefined
+  if (schema === undefined) return []
+  const errors: string[] = []
+  validateSchema(schema, args, action.name, errors)
+  return errors
+}

@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/agent",
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe client, voice, device-action operations, launch schemas, route gate and turn context contracts for the on-device agent.",
   "license": "MIT",

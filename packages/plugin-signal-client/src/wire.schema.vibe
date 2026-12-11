@@ -1,0 +1,267 @@
+// spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews"; spec/signal/chats.md, "The chat list holds the credential revision, selection, ticketed read, pagination cursors, mutation attempt, chat sets and counts"; spec/signal/conversation.md, "A conversation holds its kind, membership, request and safety states, read state, disappearing timer, reply target, delete review and change attempt"; spec/signal/agent.md, "The agent holds sign-in status, policy, pending review, active attempt, read-back, undo window and outcome"
+import { Schemas as AccountSchemas, type Account, type AccountMode, type Stage, type TransferMethod, type Transport, type Trouble, type Work } from "../gen/signal__account.effect.vibe"
+import { Schemas as AgentSchemas, type AgentPolicy, type OpKind, type PolicyMode, type Told } from "../gen/signal__agent.effect.vibe"
+import { Schemas as ConversationSchemas, type ChatKind, type RequestState, type SafetyState } from "../gen/signal__conversation.effect.vibe"
+
+const Text = Schema.String
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Positive = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const signalMaxReadLimit = 50
+export const signalMaxMessageChars = 4096
+export const signalMaxAttachmentBytes = 4 * 1024 * 1024
+
+export const SignalChatIdWire = Schema.String.check(
+  Schema.isPattern(/^(?:aci:[A-Za-z0-9_-]{1,64}|group:[A-Za-z0-9_-]{1,64}|note:self|\+[1-9][0-9]{6,14})$/),
+)
+
+export const SignalPhoneWire = Schema.String.check(
+  Schema.isPattern(/^\+[1-9][0-9]{6,14}$/),
+)
+
+export const SignalLinkUriWire = Schema.String.check(
+  Schema.isPattern(/^sgnl:\/\/linkdevice\?uuid=[A-Za-z0-9._~%-]+&pub_key=[A-Za-z0-9._~%+=/%-]+$/),
+)
+
+export const SignalFilterWire = Schema.Literals(["all", "unread", "direct", "groups", "requests", "archived", "note-to-self"])
+
+export const SignalDisappearingTimerWire = Schema.Literals([0, 30, 300, 3600, 86400, 604800, 2419200])
+
+export const SignalAttachmentMimeWire = Schema.Literals([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "audio/aac",
+  "audio/ogg",
+  "video/mp4",
+  "application/pdf",
+  "text/plain",
+  "application/octet-stream",
+])
+
+export const SignalAttachmentWire = Schema.Struct({
+  id: Text,
+  mime: SignalAttachmentMimeWire,
+  size: Count,
+  fileName: Schema.optionalKey(Text),
+  width: Schema.optionalKey(Count),
+  height: Schema.optionalKey(Count),
+  duration: Schema.optionalKey(Count),
+})
+
+export const SignalAttachmentDataWire = Schema.Struct({
+  id: Text,
+  mime: SignalAttachmentMimeWire,
+  base64: Text,
+  fileName: Schema.optionalKey(Text),
+})
+
+export const SignalReactionWire = Schema.Struct({
+  emoji: Text,
+  count: Count,
+  chosen: Schema.Boolean,
+})
+
+export const SignalQuoteWire = Schema.Struct({
+  id: Positive,
+  author: Text,
+  text: Text,
+})
+
+export const SignalReceiptStatusWire = Schema.Literals(["sending", "sent", "delivered", "read", "failed"])
+
+export const SignalMessageWire = Schema.Struct({
+  id: Positive,
+  chat: SignalChatIdWire,
+  senderId: Text,
+  senderName: Schema.optionalKey(Text),
+  timestamp: Count,
+  text: Text,
+  out: Schema.Boolean,
+  replyTo: Schema.optionalKey(Positive),
+  quote: Schema.optionalKey(SignalQuoteWire),
+  editCount: Schema.optionalKey(Count),
+  editedAt: Schema.optionalKey(Count),
+  reactions: Schema.Array(SignalReactionWire),
+  attachments: Schema.optionalKey(Schema.Array(SignalAttachmentWire)),
+  expiresInSeconds: Schema.optionalKey(SignalDisappearingTimerWire),
+  receiptStatus: Schema.optionalKey(SignalReceiptStatusWire),
+  deletedForMe: Schema.optionalKey(Schema.Boolean),
+  deletedForEveryone: Schema.optionalKey(Schema.Boolean),
+})
+
+export const SignalGroupMemberWire = Schema.Struct({
+  aci: Text,
+  name: Schema.optionalKey(Text),
+  phone: Schema.optionalKey(Text),
+  role: Schema.Literals(["member", "admin"]),
+})
+
+export const SignalChatWire = Schema.Struct({
+  chat: SignalChatIdWire,
+  title: Text,
+  kind: ConversationSchemas.ChatKind,
+  phone: Schema.optionalKey(Text),
+  aci: Schema.optionalKey(Text),
+  unread: Count,
+  pinned: Schema.Boolean,
+  muted: Schema.Boolean,
+  archived: Schema.Boolean,
+  blocked: Schema.Boolean,
+  requestState: ConversationSchemas.RequestState,
+  safetyState: ConversationSchemas.SafetyState,
+  disappearingSeconds: SignalDisappearingTimerWire,
+  isMember: Schema.Boolean,
+  isAdmin: Schema.Boolean,
+  adminOnly: Schema.Boolean,
+  memberCount: Schema.optionalKey(Count),
+  members: Schema.optionalKey(Schema.Array(SignalGroupMemberWire)),
+  typing: Schema.optionalKey(Schema.Boolean),
+  lastMessage: Schema.optionalKey(SignalMessageWire),
+})
+
+export const SignalDeviceWire = Schema.Struct({
+  deviceId: Positive,
+  name: Text,
+  isPrimary: Schema.Boolean,
+  createdAt: Count,
+  lastSeenAt: Count,
+})
+
+export const SignalSafetyNumberWire = Schema.Struct({
+  chat: SignalChatIdWire,
+  digits60: Text,
+  fingerprint: Text,
+  state: ConversationSchemas.SafetyState,
+  verifiedAt: Schema.optionalKey(Count),
+})
+
+export const SignalAccountProfileWire = Schema.Struct({
+  aci: Text,
+  pni: Schema.optionalKey(Text),
+  phone: Schema.optionalKey(Text),
+  displayName: Text,
+  deviceId: Positive,
+  deviceName: Text,
+  mode: AccountSchemas.AccountMode,
+  regLock: Schema.Boolean,
+})
+
+export const SignalStatusWire = Schema.Struct({
+  configured: Schema.Boolean,
+  auth: AccountSchemas.Account,
+  now: Count,
+  profile: Schema.optionalKey(SignalAccountProfileWire),
+  qrUri: Schema.optionalKey(Text),
+  sasCode: Schema.optionalKey(Text),
+  linkedDevices: Schema.optionalKey(Schema.Array(SignalDeviceWire)),
+  error: Schema.optionalKey(Text),
+})
+
+export const SignalChatPageWire = Schema.Struct({
+  chats: Schema.Array(SignalChatWire),
+  cursor: Text,
+  found: Count,
+  unread: Count,
+  requests: Count,
+  now: Count,
+})
+
+export const SignalMessagePageWire = Schema.Struct({
+  messages: Schema.Array(SignalMessageWire),
+  cursor: Text,
+  unread: Count,
+  readUpTo: Count,
+})
+
+export const SignalSearchPageWire = Schema.Struct({
+  messages: Schema.Array(SignalMessageWire),
+  chats: Schema.Array(SignalChatWire),
+  cursor: Text,
+})
+
+export const SignalOutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
+
+export const SignalChangeWire = Schema.Struct({
+  outcome: SignalOutcomeWire,
+  message: Schema.optionalKey(SignalMessageWire),
+  reason: Schema.optionalKey(Text),
+})
+
+export const SignalReadWire = Schema.Struct({
+  chat: SignalChatIdWire,
+  unread: Count,
+  readUpTo: Count,
+})
+
+export const SignalPolicyWire = Schema.Struct({
+  mode: AgentSchemas.PolicyMode,
+  autoChats: Schema.Array(SignalChatIdWire),
+  allowAutoReact: Schema.Boolean,
+  undoWindowMs: Count,
+})
+
+export const SignalProposalWire = Schema.Struct({
+  id: Positive,
+  opKind: AgentSchemas.OpKind,
+  chat: Text,
+  title: Text,
+  targetMsg: Count,
+  text: Text,
+  revision: Positive,
+  createdAt: Count,
+})
+
+export const SignalProposalsWire = Schema.Struct({
+  pending: Schema.optionalKey(SignalProposalWire),
+})
+
+export const SignalDecisionWire = Schema.Struct({
+  id: Positive,
+  told: AgentSchemas.Told,
+})
+
+export const SignalDevicesReplyWire = Schema.Struct({
+  devices: Schema.Array(SignalDeviceWire),
+})
+
+export const SignalAccountEventWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("status"), status: SignalStatusWire }),
+  Schema.Struct({ kind: Schema.Literal("chats") }),
+  Schema.Struct({ kind: Schema.Literal("messages"), chat: SignalChatIdWire }),
+  Schema.Struct({ kind: Schema.Literal("typing"), chat: SignalChatIdWire, typing: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literal("safety"), chat: SignalChatIdWire, state: ConversationSchemas.SafetyState }),
+  Schema.Struct({ kind: Schema.Literal("devices") }),
+  Schema.Struct({ kind: Schema.Literal("policy"), policy: SignalPolicyWire }),
+  Schema.Struct({ kind: Schema.Literal("proposal"), pending: Schema.optionalKey(SignalProposalWire), decided: Schema.optionalKey(SignalDecisionWire) }),
+])
+
+export type SignalFilter = typeof SignalFilterWire.Type
+export type SignalDisappearingTimer = typeof SignalDisappearingTimerWire.Type
+export type SignalAttachmentMime = typeof SignalAttachmentMimeWire.Type
+export type SignalAttachment = typeof SignalAttachmentWire.Type
+export type SignalAttachmentData = typeof SignalAttachmentDataWire.Type
+export type SignalReaction = typeof SignalReactionWire.Type
+export type SignalQuote = typeof SignalQuoteWire.Type
+export type SignalReceiptStatus = typeof SignalReceiptStatusWire.Type
+export type SignalMessage = typeof SignalMessageWire.Type
+export type SignalGroupMember = typeof SignalGroupMemberWire.Type
+export type SignalChat = typeof SignalChatWire.Type
+export type SignalDevice = typeof SignalDeviceWire.Type
+export type SignalSafetyNumber = typeof SignalSafetyNumberWire.Type
+export type SignalAccountProfile = typeof SignalAccountProfileWire.Type
+export type SignalStatus = typeof SignalStatusWire.Type
+export type SignalChatPage = typeof SignalChatPageWire.Type
+export type SignalMessagePage = typeof SignalMessagePageWire.Type
+export type SignalSearchPage = typeof SignalSearchPageWire.Type
+export type SignalOutcome = typeof SignalOutcomeWire.Type
+export type SignalChange = typeof SignalChangeWire.Type
+export type SignalRead = typeof SignalReadWire.Type
+export type SignalPolicy = typeof SignalPolicyWire.Type
+export type SignalProposal = typeof SignalProposalWire.Type
+export type SignalProposals = typeof SignalProposalsWire.Type
+export type SignalDecision = typeof SignalDecisionWire.Type
+export type SignalAccountEvent = typeof SignalAccountEventWire.Type
+
+export type { Account, AccountMode, AgentPolicy, ChatKind, OpKind, PolicyMode, RequestState, SafetyState, Stage, Told, TransferMethod, Transport, Trouble, Work }
