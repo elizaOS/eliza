@@ -5,7 +5,7 @@ import fs from "node:fs";
 import type { Socket } from "node:net";
 import os, { availableParallelism } from "node:os";
 import path from "node:path";
-import { isPidAlive, lease, tryLock, writeWhole, type Lease } from "./memory.ts";
+import { isPidAlive, lease, programKey, tryLock, writeWhole, type Lease } from "./memory.ts";
 import type { Job, Said } from "./simulator.ts";
 
 export { isPidAlive, tryLock, writeWhole };
@@ -878,7 +878,7 @@ export function exec(exe: string, args: string[] | ((slots: number) => string[])
   const leaf = LEAF_TOOLS.has(path.basename(exe).replace(/\.(?:cmd|exe)$/i, "").toLowerCase());
   const options: SlotOptions = { global: slotOptions?.global ?? leaf, slots: slotOptions?.slots };
   const memKey = slotOptions?.memoryKey ?? memoryKey(exe, args);
-  return inSlot(cancellation, priority, (granted) => leaseFor(memKey, cancellation, (held) => new Promise((resolve, reject) => {
+  return leaseFor(memKey, cancellation, (held) => inSlot(cancellation, priority, (granted) => new Promise((resolve, reject) => {
     const resolvedArgs = typeof args === "function" ? args(granted) : args;
     // On Windows anything but an .exe (an npm .cmd shim, or a name on the PATH) needs a shell, which reads each argument quoted for cmd.exe.
     const shell = WINDOWS && !/\.exe$/i.test(exe);
@@ -899,7 +899,7 @@ export function exec(exe: string, args: string[] | ((slots: number) => string[])
     child.once("close", (code, by) => resolve(run.outcome(code ?? -1, by)));
     // A tool may exit before reading its input; its exit status still reports the failure.
     if (input !== undefined) { child.stdin.on("error", () => {}); child.stdin.end(input); }
-  })), options);
+  }), options));
 }
 
 /** Runs `body` once memory admits the program known as `key` (memory.ts), and releases its lease whatever happens. */
@@ -908,11 +908,11 @@ async function leaseFor<T>(key: string, cancellation: AbortSignal | undefined, b
   try { return await body(held); } finally { held.release(); }
 }
 
-/** What a program's memory is learned under: the program and what it was asked to do. */
+/** What a program's memory is learned under: the project it runs for, the program and what it was asked to do. */
 const memoryKey = (exe: string, args: string[] | ((slots: number) => string[])) => {
   const tool = path.basename(exe).replace(/\.(?:cmd|exe)$/i, "");
   const sub = typeof args === "function" ? "" : args.find((arg) => !arg.startsWith("-")) ?? "";
-  return [tool, sub ? path.basename(sub) : ""].filter(Boolean).join(" ");
+  return programKey(tool, sub ? path.basename(sub) : "");
 };
 
 /**
@@ -1060,51 +1060,54 @@ async function acquireHeavyPermit(poolKey: string, cancellation?: AbortSignal): 
 export async function serve(owner: object, script: string, flags: string[], env: NodeJS.ProcessEnv | undefined, job: Job, cancellation?: AbortSignal, priority: Priority = 1, scriptStamp?: string, memKey?: string): Promise<Outcome> {
   const key = `${JSON.stringify([process.execPath, script, scriptStamp ?? stamp([script]), flags])}\0${envKeyFor(env)}`;
   const wantsHeavy = job.args[0] !== "run";
-  const releaseHeavy = wantsHeavy ? await acquireHeavyPermit(key, cancellation) : undefined;
-  if (wantsHeavy && !releaseHeavy) {
-    return { status: -1, stdout: "", stderr: "", stopped: "proof work was canceled after simulation failed" };
-  }
-  const workerMemKey = memKey ?? `${path.basename(script, path.extname(script))} ${job.args[0] ?? ""}`.trim();
-  try {
-    return await inSlot(cancellation, priority, () => leaseFor(workerMemKey, cancellation, (held) => new Promise((resolve, reject) => {
-      let matched: Worker | undefined;
-      for (const w of workers) {
-        if (w.job || !w.child.connected || w.owner !== owner || w.key !== key) continue;
-        if (w.heavy === wantsHeavy) {
-          if (!matched || matched.heavy !== wantsHeavy || w.idleSince > matched.idleSince) matched = w;
-        } else if (!matched || (matched.heavy !== wantsHeavy && w.idleSince > matched.idleSince)) {
-          matched = w;
+  const workerMemKey = memKey ?? programKey(path.basename(script, path.extname(script)), job.args[0] ?? "");
+  // Memory first: a job waiting for memory holds no permit or slot that a running job's task needs to go on.
+  return leaseFor(workerMemKey, cancellation, async (held) => {
+    const releaseHeavy = wantsHeavy ? await acquireHeavyPermit(key, cancellation) : undefined;
+    if (wantsHeavy && !releaseHeavy) {
+      return { status: -1, stdout: "", stderr: "", stopped: "proof work was canceled after simulation failed" };
+    }
+    try {
+      return await inSlot(cancellation, priority, () => new Promise<Outcome>((resolve, reject) => {
+        let matched: Worker | undefined;
+        for (const w of workers) {
+          if (w.job || !w.child.connected || w.owner !== owner || w.key !== key) continue;
+          if (w.heavy === wantsHeavy) {
+            if (!matched || matched.heavy !== wantsHeavy || w.idleSince > matched.idleSince) matched = w;
+          } else if (!matched || (matched.heavy !== wantsHeavy && w.idleSince > matched.idleSince)) {
+            matched = w;
+          }
         }
-      }
-      const worker = matched ?? startWorker(owner, key, script, flags, env, wantsHeavy);
-      if (wantsHeavy) worker.heavy = true;
-      held.track(worker.child.pid);
-      const run = supervise(worker.child, path.basename(script, path.extname(script)), cancellation, () => {
-        workers.delete(worker);
-        worker.child.stdout?.destroy();
-        worker.child.stderr?.destroy();
-      }, true);
-      const settle = () => {
-        worker.job = undefined;
-        worker.idleSince = performance.now();
-        hold(worker, false);
-        trimming ??= setTimeout(trimIdle, IDLE_GRACE).unref();
-      };
-      worker.job = {
-        take: run.take,
-        end: (status, by, ended) => { settle(); resolve(run.outcome(status, by, ended)); },
-        fail: (error) => { settle(); run.close(); reject(error); },
-      };
-      hold(worker, true);
-      if (worker.ready) {
-        try { worker.child.send(job); } catch (error) { worker.job?.fail(error as Error); }
-      } else {
-        worker.queued = job;
-      }
-    })), { global: true, slots: 1 });
-  } finally {
-    releaseHeavy?.();
-  }
+        const worker = matched ?? startWorker(owner, key, script, flags, env, wantsHeavy);
+        if (wantsHeavy) worker.heavy = true;
+        held.track(worker.child.pid);
+        const run = supervise(worker.child, path.basename(script, path.extname(script)), cancellation, () => {
+          workers.delete(worker);
+          worker.child.stdout?.destroy();
+          worker.child.stderr?.destroy();
+        }, true);
+        const settle = () => {
+          worker.job = undefined;
+          worker.idleSince = performance.now();
+          hold(worker, false);
+          trimming ??= setTimeout(trimIdle, IDLE_GRACE).unref();
+        };
+        worker.job = {
+          take: run.take,
+          end: (status, by, ended) => { settle(); resolve(run.outcome(status, by, ended)); },
+          fail: (error) => { settle(); run.close(); reject(error); },
+        };
+        hold(worker, true);
+        if (worker.ready) {
+          try { worker.child.send(job); } catch (error) { worker.job?.fail(error as Error); }
+        } else {
+          worker.queued = job;
+        }
+      }), { global: true, slots: 1 });
+    } finally {
+      releaseHeavy?.();
+    }
+  });
 }
 
 /** A shell command in a process group of its own, so that stopping it stops what it started too; `stop` waits until it has closed. */
