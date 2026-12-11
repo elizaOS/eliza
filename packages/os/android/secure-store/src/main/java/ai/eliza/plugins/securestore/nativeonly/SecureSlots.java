@@ -150,7 +150,7 @@ public final class SecureSlots {
   }
 
   private static long proposedBytes(String value) {
-    if (value.isEmpty()) return 0;
+    if (value.isEmpty() || !SecureSlotPolicy.wellFormed(value)) return 0;
     try {
       JsonCredentialSlots.parseJson(value);
     } catch (Exception notJson) {

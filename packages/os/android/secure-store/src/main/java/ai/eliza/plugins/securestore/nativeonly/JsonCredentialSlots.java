@@ -8,6 +8,10 @@ import java.io.FileOutputStream;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
@@ -57,6 +61,18 @@ public final class JsonCredentialSlots {
   if (value == null || value.isEmpty() || value.length() > max) throw new IllegalArgumentException();
   return value;
  }
+ private static byte[] utf8(String value) {
+  try {
+   ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder()
+       .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+       .encode(CharBuffer.wrap(value));
+   byte[] bytes = new byte[encoded.remaining()];
+   encoded.get(bytes);
+   return bytes;
+  } catch (CharacterCodingException malformed) {
+   throw new IllegalArgumentException("Value is not well-formed Unicode", malformed);
+  }
+ }
  private int slotLimit(String slot){
   int value=limits.maxBytes(slot);
   if(value<1||value>Integer.MAX_VALUE-64)throw new IllegalArgumentException("Invalid credential slot limit");
@@ -68,7 +84,7 @@ public final class JsonCredentialSlots {
   return value;
  }
  public String slotHash(String slot) throws Exception {
-  byte[] hash = MessageDigest.getInstance("SHA-256").digest(required(slot, 1024).getBytes(StandardCharsets.UTF_8));
+  byte[] hash = MessageDigest.getInstance("SHA-256").digest(utf8(required(slot, 1024)));
   StringBuilder result = new StringBuilder();
   for (byte b : hash) result.append(String.format(Locale.ROOT, "%02x", b & 255));
   return result.toString();
@@ -104,7 +120,7 @@ public final class JsonCredentialSlots {
     if (serialized.length() > ceiling) throw new CapacityException();
     String value = serialized;
     parseJson(value);
-    byte[] plain = value.getBytes(StandardCharsets.UTF_8);
+    byte[] plain = utf8(value);
     try {
     if (plain.length > ceiling) throw new CapacityException();
     synchronized (LOCK) {

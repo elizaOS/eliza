@@ -79,8 +79,18 @@ public final class SecureSlotPolicy {
     return name.equals(namespace) || name.startsWith(namespace + ":");
   }
 
+  public static boolean wellFormed(String text) {
+    for (int i = 0; i < text.length(); i++) {
+      char unit = text.charAt(i);
+      if (Character.isHighSurrogate(unit)) {
+        if (++i >= text.length() || !Character.isLowSurrogate(text.charAt(i))) return false;
+      } else if (Character.isLowSurrogate(unit)) return false;
+    }
+    return true;
+  }
+
   public SlotRule rule(String name) {
-    if (name == null || name.isEmpty() || name.length() > NAME_LIMIT) return null;
+    if (name == null || name.isEmpty() || name.length() > NAME_LIMIT || !wellFormed(name)) return null;
     if (within(name, DELEGATION_NAMESPACE))
       return new SlotRule(name, SlotFamily.DelegationSlot, SlotAccess.NativeOnly, defaultLimit, defaultLimit);
     SlotClass matched = null;

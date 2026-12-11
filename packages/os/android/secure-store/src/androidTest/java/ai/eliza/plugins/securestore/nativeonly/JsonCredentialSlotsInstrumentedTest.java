@@ -101,4 +101,29 @@ public final class JsonCredentialSlotsInstrumentedTest {
    assertEquals("{}",after.read("lowered"));
   }
  }
+ @Test public void unpairedSurrogatesInNamesAndValuesAreRefusedInsteadOfCollidingOrMangling()throws Exception{
+  try(Fixture f=new Fixture()){
+   JsonCredentialSlots store=f.store();store.write("a?","{}");
+   for(String name:new String[]{"a\uD800","a\uDC00","\uD800a","a\uD83D\uDE42\uD800"}){
+    try{store.write(name,"{\"other\":true}");fail("Unpaired-surrogate slot name written: "+name.length());}catch(IllegalArgumentException expected){}
+    try{store.read(name);fail("Unpaired-surrogate slot name read");}catch(IllegalArgumentException expected){}
+    try{store.remove(name);fail("Unpaired-surrogate slot name removed");}catch(IllegalArgumentException expected){}
+   }
+   assertEquals("{}",store.read("a?"));
+   for(String value:new String[]{"\"\uD800\"","\"x\uDC00\""}){
+    try{store.write("a?",value);fail("Unpaired-surrogate value written");}catch(IllegalArgumentException expected){}
+    assertEquals("{}",store.read("a?"));
+   }
+   String paired="\"\uD83D\uDE42\"";store.write("a?",paired);assertEquals(paired,store.read("a?"));
+   SecureSlots slots=new SecureSlots(f.root,f.alias,SecureSlotPolicy.DEFAULT);
+   assertEquals(SecureSlotPolicy.ExchangeOutcome.Refused,slots.write(SecureSlotPolicy.Caller.RendererCaller,"a\uD800","{}"));
+   assertTrue(slots.read(SecureSlotPolicy.Caller.RendererCaller,"a\uD800") instanceof SecureSlots.Refused);
+   assertEquals(SecureSlotPolicy.ExchangeOutcome.Refused,slots.remove(SecureSlotPolicy.Caller.RendererCaller,"a\uD800"));
+   assertEquals(paired,store.read("a?"));
+   assertEquals(SecureSlotPolicy.ExchangeOutcome.Refused,slots.write(SecureSlotPolicy.Caller.RendererCaller,"fresh","\"\uD800\""));
+   assertTrue(slots.read(SecureSlotPolicy.Caller.RendererCaller,"fresh") instanceof SecureSlots.Absent);
+   assertEquals(SecureSlotPolicy.ExchangeOutcome.Refused,slots.compareAndExchange(SecureSlotPolicy.Caller.NativeCaller,"fresh",null,"\"\uD800\""));
+   assertTrue(slots.read(SecureSlotPolicy.Caller.RendererCaller,"fresh") instanceof SecureSlots.Absent);
+  }
+ }
 }
