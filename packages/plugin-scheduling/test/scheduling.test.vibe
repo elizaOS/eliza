@@ -48,6 +48,8 @@ it.effect(`Report a next fire time only for a future instant the trigger can fir
   const epochOnce = evaluateTrigger({ kind: "once", atMs: 0 }, -1000)
   const invertedWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 10_000, windowEndMs: now + 5_000 }, now)
   const futureWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 10_000, windowEndMs: now + 20_000 }, now)
+  const nanInterval = evaluateTrigger({ kind: "interval", intervalMs: Number.NaN, lastFiredAt: now - 60_000 }, now)
+  const infiniteInterval = evaluateTrigger({ kind: "interval", intervalMs: Number.POSITIVE_INFINITY, lastFiredAt: now - 60_000 }, now)
 
   try Effect.try(() => {
     assert.deepStrictEqual([overdue.due, overdue.nextFireAtMs], [true, now + 30_000])
@@ -55,6 +57,8 @@ it.effect(`Report a next fire time only for a future instant the trigger can fir
     assert.deepStrictEqual([epochOnce.due, epochOnce.nextFireAtMs], [false, null])
     assert.deepStrictEqual([invertedWindow.due, invertedWindow.nextFireAtMs], [false, null])
     assert.deepStrictEqual([futureWindow.due, futureWindow.nextFireAtMs], [false, now + 10_000])
+    assert.strictEqual(nanInterval.nextFireAtMs, null)
+    assert.strictEqual(infiniteInterval.nextFireAtMs, null)
   })
 })
 

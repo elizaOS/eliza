@@ -180,7 +180,7 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: next ?? null }
   }
   if (spec.kind === "interval") {
-    if (spec.intervalMs <= 0) return { due, nextFireAtMs: null }
+    if (!Number.isFinite(spec.intervalMs) || spec.intervalMs <= 0) return { due, nextFireAtMs: null }
     let next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
     if (next <= nowMs) next += Math.ceil((nowMs - next + 1) / spec.intervalMs) * spec.intervalMs
     return { due, nextFireAtMs: next }
