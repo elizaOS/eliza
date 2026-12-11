@@ -79,7 +79,22 @@ public final class JsonCredentialSlots {
   return new AtomicFile(new File(directory, hash));
  }
  private SecretKey key() throws Exception { return key(true); }
- public void ensureKey() throws Exception { synchronized (LOCK) { key(); } }
+ public void ensureKey() throws Exception {
+  synchronized (LOCK) {
+   KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
+   if (!store.containsAlias(alias) && hasSlotFiles())
+    throw new IllegalStateException("Credential slot key is missing");
+   key();
+  }
+ }
+ private boolean hasSlotFiles() {
+  if (!directory.exists()) return false;
+  File[] files = directory.listFiles();
+  if (files == null) throw new IllegalStateException("Credential slot directory is unreadable");
+  for (File file : files)
+   if (file.getName().matches("[a-f0-9]{64}(\\.(bak|new))?")) return true;
+  return false;
+ }
  private SecretKey key(boolean create) throws Exception {
   KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
   if (!store.containsAlias(alias)) {
@@ -89,7 +104,9 @@ public final class JsonCredentialSlots {
      .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build());
    generator.generateKey();
   }
-  return (SecretKey) store.getKey(alias, null);
+  SecretKey key = (SecretKey) store.getKey(alias, null);
+  if (key == null) throw new IllegalStateException("Credential slot key is unavailable");
+  return key;
  }
  static Object parseJson(String value) throws Exception {
   JSONTokener parser = new JSONTokener(value);

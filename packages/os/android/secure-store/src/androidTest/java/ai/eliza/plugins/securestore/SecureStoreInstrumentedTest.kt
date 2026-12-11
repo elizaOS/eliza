@@ -218,6 +218,24 @@ class SecureStoreInstrumentedTest {
         assertFalse("A read must never create a replacement key", keys.containsAlias(alias))
     }
 
+    @Test fun statusProbeInitialisesAFreshStoreButNeverReKeysExistingSlots() {
+        val (directory, open) = scratchSlots(mapOf("slots" to listOf(mapOf("pattern" to "draft", "access" to "exchangeable", "limit" to 64))))
+        val alias = scratch.last().second
+        val slots = open()
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertFalse(keys.containsAlias(alias))
+        slots.ensureAvailable()
+        assertTrue("A fresh store may initialise its key", keys.containsAlias(alias))
+        assertEquals(ExchangeOutcome.Written, slots.write(Caller.RendererCaller, "draft", "{\"n\":1}"))
+        val stored = slotFile(directory, "draft").readBytes()
+        keys.deleteEntry(alias)
+        try { slots.ensureAvailable(); fail("Status probe created a replacement key over existing slots") }
+        catch (_: IllegalStateException) {}
+        assertFalse("A status probe must never create a replacement key", keys.containsAlias(alias))
+        assertArrayEquals(stored, slotFile(directory, "draft").readBytes())
+        assertTrue(slots.read(Caller.RendererCaller, "draft") is SecureSlots.Unreadable)
+    }
+
     @Test fun removalIsAcknowledgedOnlyWhenTheFileBackupAndStagedSiblingAreGone() {
         assertTrue(call("set", first, "{\"remove\":true}").getBoolean("ok"))
         val base = hostFile(first)
