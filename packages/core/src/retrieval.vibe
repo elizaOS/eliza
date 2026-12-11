@@ -1379,10 +1379,7 @@ export function rerankMemories<
 >(query: string | undefined, memories: T[]): T[] {
   if (!query) return memories
   const ranked = new BM25(
-    memories.map((memory) => ({
-      title: memory.id,
-      content: memory.content.text,
-    })),
+    memories.map((memory) => ({ content: memory.content.text })),
   ).search(query, memories.length)
   const indexes = new Set(ranked.map((result) => result.index))
   return [
