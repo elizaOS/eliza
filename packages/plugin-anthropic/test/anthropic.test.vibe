@@ -1008,8 +1008,23 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       assert.strictEqual(typeof emptyTurnsReply === "string" ? emptyTurnsReply : emptyTurnsReply.text, "attachment-ok")
       const emptyTurnsMessages = server.requests.at(-1)?.json?.messages as Array<{ role: string; content: unknown }>
       assert.deepStrictEqual(emptyTurnsMessages, [
-        { role: "user", content: "First question" },
-        { role: "user", content: [{ type: "text", text: "Second question" }] },
+        { role: "user", content: [{ type: "text", text: "First question" }, { type: "text", text: "Second question" }] },
+      ])
+
+      const adjacentAssistantReply = await handleTextSmall(rt, {
+        messages: [
+          { role: "user", content: "Question" },
+          { role: "assistant", content: "Part one" },
+          { role: "assistant", content: "Part two" },
+          { role: "user", content: "Follow-up" },
+        ],
+      })
+      assert.strictEqual(typeof adjacentAssistantReply === "string" ? adjacentAssistantReply : adjacentAssistantReply.text, "attachment-ok")
+      const adjacentAssistantMessages = server.requests.at(-1)?.json?.messages as Array<{ role: string; content: unknown }>
+      assert.deepStrictEqual(adjacentAssistantMessages, [
+        { role: "user", content: "Question" },
+        { role: "assistant", content: [{ type: "text", text: "Part one" }, { type: "text", text: "Part two" }] },
+        { role: "user", content: "Follow-up" },
       ])
 
       const replayReply = await handleTextSmall(rt, {

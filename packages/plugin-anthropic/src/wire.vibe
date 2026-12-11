@@ -373,23 +373,24 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
     : undefined
 }
 
-function mergeConsecutiveToolResultUsers(messages: readonly AnthropicWireMessage[]): AnthropicWireMessage[] {
+function wireContentBlocks(content: AnthropicWireMessage["content"]): AnthropicWireContentBlock[] {
+  if (Array.isArray(content)) return content
+  return content === "" ? [] : [{ type: "text", text: content }]
+}
+
+function mergeConsecutiveSameRole(messages: readonly AnthropicWireMessage[]): AnthropicWireMessage[] {
   const merged: AnthropicWireMessage[] = []
   for (const msg of messages) {
     const prev = merged[merged.length - 1]
-    if (
-      prev
-      && prev.role === "user"
-      && msg.role === "user"
-      && Array.isArray(prev.content)
-      && Array.isArray(msg.content)
-      && prev.content.every((block) => block.type === "tool_result")
-      && msg.content.every((block) => block.type === "tool_result")
-    ) {
-      merged[merged.length - 1] = {
-        role: "user",
-        content: [...prev.content, ...msg.content],
-      }
+    if (prev && prev.role === msg.role) {
+      const blocks = [...wireContentBlocks(prev.content), ...wireContentBlocks(msg.content)]
+      const content = msg.role === "user"
+        ? [
+            ...blocks.filter((block) => block.type === "tool_result"),
+            ...blocks.filter((block) => block.type !== "tool_result"),
+          ]
+        : blocks
+      merged[merged.length - 1] = { role: msg.role, content }
     } else {
       merged.push(msg)
     }
@@ -474,7 +475,7 @@ export function resolveSystemAndMessages(options: {
 
   let wireMessages: AnthropicWireMessage[]
   if (dedupedMessages && dedupedMessages.length > 0) {
-    const converted = mergeConsecutiveToolResultUsers(
+    const converted = mergeConsecutiveSameRole(
       dedupedMessages
         .map(toWireMessage)
         .filter((msg): msg is AnthropicWireMessage => msg !== undefined),
