@@ -84,6 +84,10 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   assert.deepEqual([resumed.status, "paused" in resumed.body && resumed.body.paused], [200, false])
   assert.deepEqual((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "2" }))).body, { report: "unconfirmed" })
   assert.deepEqual((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "1" }))).body, { report: "changed" })
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined))).status, 400)
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "" }))).status, 400)
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "0x2" }))).status, 400)
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "2e0" }))).status, 400)
 
   const { event: _event, ...reviewed } = view
   const early = try call("POST", "/links/{linkId}/disconnect", ask({ expectedRevision: 2, reviewed }, {}, { linkId: reviewed.linkId }))

@@ -88,8 +88,8 @@ function createFakeNotificationsBridge(options: {
 it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-preview notices, and allow open/dismiss while current (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
   const rows: readonly NoticeRow[] = [
     makeRow(1, { appLabel: "ChatApp", text: "See you at 5" }),
-    makeRow(2, { appLabel: "ChatApp", text: "2FA code 999111", redacted: true }),
-    makeRow(3, { appLabel: "BankApp", text: "Balance $5000" }),
+    makeRow(2, { appLabel: "ChatApp", title: "Bank alert", text: "2FA code 999111", redacted: true }),
+    makeRow(3, { appLabel: "BankApp", title: "Balance update", text: "Balance $5000" }),
   ]
   const { client, calls } = createFakeNotificationsBridge({ rows })
 
@@ -99,6 +99,7 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
 
   try equal({
     outcome: listed.outcome,
+    titles: listed.items.map((item) => item.title),
     texts: listed.items.map((item) => item.text),
     redactedFlags: listed.items.map((item) => item.redacted === true),
     openedAction: opened.action,
@@ -106,6 +107,7 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     calls,
   }, {
     outcome: "MirrorRows",
+    titles: ["Message 1", "", ""],
     texts: ["See you at 5", "", ""],
     redactedFlags: [false, true, true],
     openedAction: "open",

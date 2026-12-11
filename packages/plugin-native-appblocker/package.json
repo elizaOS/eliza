@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-appblocker",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Blocks selected apps on Android with Usage Access and an overlay shield, and on iPhone with Family Controls.",
   "license": "MIT",
