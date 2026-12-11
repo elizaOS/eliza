@@ -56,6 +56,23 @@ public final class TaskKeyCustodyInstrumentedTest {
     }
   }
 
+  @Test public void malformedOwnerStringsAreRefusedInsteadOfCollapsingAccounts() throws Exception {
+    // "a\uD800" would hash as the UTF-8 replacement character, the same tuple
+    // bytes as "a\uFFFD": two accounts, one owner identity, one task key.
+    for (String bad : new String[] {"a\uD800", "a\uDC00", "a\u0001b", " user-1", "user-1 "}) {
+      try { new TaskKeyCustody.Account(bad, "org-1"); fail("Malformed userId accepted"); }
+      catch (IllegalArgumentException expected) {}
+      try { new TaskKeyCustody.Account("user-1", bad); fail("Malformed organizationId accepted"); }
+      catch (IllegalArgumentException expected) {}
+    }
+    try (Fixture f = new Fixture()) {
+      try { new TaskKeyCustody(f.root, f.keys, "https://cloud.example\uD800"); fail("Malformed authority accepted"); }
+      catch (IllegalArgumentException expected) {}
+      assertFalse(f.custody.ownerIdentity(FIRST)
+          .equals(f.custody.ownerIdentity(new TaskKeyCustody.Account("user-1\uFFFD", "org-1"))));
+    }
+  }
+
   @Test public void eachAccountGetsItsOwnKeyOnlyForANewerLaunch() throws Exception {
     try (Fixture f = new Fixture()) {
       assertEquals(TaskKeyCustody.Refusal.NotVerifiedAccount, refusal(f.custody, FIRST, 1));

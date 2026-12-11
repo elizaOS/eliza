@@ -33,7 +33,7 @@ public final class TaskKeyCustody {
 
     @Override public String toString() { return "Account(" + userId + ", " + organizationId + ")"; }
 
-    private static boolean present(String value) { return value != null && !value.isEmpty() && value.length() <= 256; }
+    private static boolean present(String value) { return validOwnerString(value, 256); }
   }
 
   public enum Refusal { NotVerifiedAccount, StaleEpoch, KeyUnavailable }
@@ -85,7 +85,7 @@ public final class TaskKeyCustody {
 
   TaskKeyCustody(File records, TaskDataKeyStore keys, String authority) {
     if (!keys.isPerSlot()) throw new IllegalArgumentException("Task key custody requires per-slot keys");
-    if (authority == null || authority.isEmpty()) throw new IllegalArgumentException("Invalid task key authority");
+    if (!validOwnerString(authority, 2048)) throw new IllegalArgumentException("Invalid task key authority");
     this.records = Objects.requireNonNull(records);
     this.keys = keys;
     this.authority = authority;
@@ -162,6 +162,23 @@ public final class TaskKeyCustody {
       throw failed;
     }
     if (!id.equals(knownKey(owner))) throw new IllegalStateException("Task key custody record unavailable");
+  }
+
+  // VerifiedOwnerIdentity hashes the JSON tuple of these strings and requires
+  // validated input: an unpaired surrogate would encode as the UTF-8 replacement
+  // character and collapse two accounts onto one owner identity (and one task
+  // key), and a control character would diverge from the gateway's JSON bytes.
+  // Same validation as VerifiedAccountCredentialStore.required.
+  private static boolean validOwnerString(String value, int max) {
+    if (value == null || value.isEmpty() || value.length() > max || !value.equals(value.trim())) return false;
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (Character.isISOControl(c)) return false;
+      if (Character.isHighSurrogate(c)) {
+        if (++i >= value.length() || !Character.isLowSurrogate(value.charAt(i))) return false;
+      } else if (Character.isLowSurrogate(c)) return false;
+    }
+    return true;
   }
 
   String ownerIdentity(Account account) throws Exception {
