@@ -169,7 +169,7 @@ describe("WP5 Inference: chat completions", () => {
       try sql(cloud, "UPDATE subscriptions SET state=$2,period_end=$3 WHERE key=$1", [owner.organizationId, JSON.stringify({ ...subscription, periodEnd: now }), now])
       const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
       const after = try chat(request, {}, owner.accessToken)
-      try check(() => assert.deepStrictEqual([ended.includedPlanUsage, after.status], isStaff ? [true, 200] : [undefined, 402]))
+      try check(() => assert.deepStrictEqual([ended.includedPlanUsage, after.status], [isStaff || undefined, isStaff ? 200 : 402]))
     }
   }), 120_000)
 
