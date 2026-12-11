@@ -1960,6 +1960,11 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatch.execute(receipt.workflowId, { source: "beta" }, { idempotencyKey: "k-conflict" }),
   ]))
   const missingDispatch = try promise(() => dispatch.execute("nonexistent-wf", {}, { idempotencyKey: "k-2" }))
+  const longKeyPrefix = `tenant:acme:event:${"x".repeat(120)}`
+  const longKeyPair = try promise(() => Promise.all([
+    dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}:alpha` }),
+    dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}:beta` }),
+  ]))
   const noKeyPair = try promise(() => withFrozenDate(Date.now(), async () => [
     await dispatch.execute(receipt.workflowId, { source: "no-key-a" }),
     await dispatch.execute(receipt.workflowId, { source: "no-key-b" }),
@@ -1972,6 +1977,9 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
   if (sameId !== undefined) try settled(rig.client, { id: sameId, workflowId: receipt.workflowId })
   const conflictWinner = concurrentConflict.find((entry) => entry.ok && entry.executionId !== undefined)
   if (conflictWinner?.executionId !== undefined) try settled(rig.client, { id: conflictWinner.executionId, workflowId: receipt.workflowId })
+  for (const entry of longKeyPair) {
+    if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
+  }
   try rig.client.restoreRevision(receipt.workflowId, revList.currentVersionId)
   const conflictVersionDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
   unregisterWorkflowDispatchService(fakeRuntime)
@@ -1992,6 +2000,7 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchConcurrentConflict: concurrentConflict.filter((entry) => entry.ok).length === 1 && concurrentConflict.filter((entry) => entry.ok === false).length === 1,
     dispatchVersionConflict: conflictVersionDispatch.ok === false,
     dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
+    dispatchLongKeysDistinct: longKeyPair.every((entry) => entry.ok && entry.dedup !== true) && longKeyPair[0]?.executionId !== longKeyPair[1]?.executionId,
     dispatchNoKeyOk: noKeyPair.every((entry) => entry.ok && entry.dedup !== true),
     dispatchNoKeyDistinct: noKeyPair[0]?.executionId !== noKeyPair[1]?.executionId,
     suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
@@ -2008,6 +2017,7 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchConcurrentConflict: true,
     dispatchVersionConflict: true,
     dispatchMissing: true,
+    dispatchLongKeysDistinct: true,
     dispatchNoKeyOk: true,
     dispatchNoKeyDistinct: true,
     suiteCount: true,
