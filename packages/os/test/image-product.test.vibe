@@ -22,13 +22,14 @@ module node {
     return execFileSync(java, ["-cp", compileAdapter(main), main, "--settlement"], { encoding: "utf8", timeout: 30_000 }).trim()
   }
 
-  export function effectiveProductPackages(checkout: string, product: string): string[] {
+  export function effectiveProductValues(checkout: string, product: string, variable = "PRODUCT_PACKAGES"): string[] {
     const makefile = [
+      "soong_config_set = $(eval SOONG_CONFIG_$(1)_$(2) := $(3))",
       "inherit-product = $(eval include $(strip $(1)))",
       "inherit-product-if-exists = $(eval -include $(strip $(1)))",
       `include vendor/acme/${product}.mk`,
       "packages:",
-      "\t@printf '%s\\n' $(PRODUCT_PACKAGES)",
+      `\t@printf '%s\\n' $(${variable})`,
     ].join("\n")
     return execFileSync("make", ["-rR", "-s", "-f", "-", "packages"], { cwd: checkout, input: makefile, encoding: "utf8", timeout: 10_000 }).trim().split(/\s+/)
   }
@@ -69,7 +70,7 @@ module node {
 `
   }
 }
-import { effectiveProductPackages, fingerprint, firstRunSettlement, launcherManifest, parsed, sha256 } from node
+import { effectiveProductValues, fingerprint, firstRunSettlement, launcherManifest, parsed, sha256 } from node
 
 const tools = androidTools()
 const skipped = tools.kind === "missing" ? tools.reason : null
@@ -351,7 +352,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.include(makefile, "$(call inherit-product, device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk)\n$(call inherit-product, vendor/acme/product.mk)\n")
     assert.include(makefile, "PRODUCT_DEVICE := vsoc_x86_64_only\n")
     assert.include(makefile, "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n")
-    assert.deepStrictEqual(try Effect.try(() => effectiveProductPackages(staged.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock"])
+    assert.deepStrictEqual(try Effect.try(() => effectiveProductValues(staged.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock"])
 
     const inherited = try stagedOverlay("image-product-cuttlefish-clock")
     if (inherited === undefined) return
@@ -364,7 +365,7 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...inheritedRequest, contribution: aliasedClock }), ["ClockNamedTwice"])
     assert.deepStrictEqual(try problemsOf({ ...inheritedRequest, contribution: conditionalClock }), ["ProductInputUnreadable"])
     try composeProduct({ ...inheritedRequest, contribution: fromClock })
-    assert.deepStrictEqual(try Effect.try(() => effectiveProductPackages(inherited.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock", "Camera2", ...qualifiedPackages])
+    assert.deepStrictEqual(try Effect.try(() => effectiveProductValues(inherited.checkout, CUTTLEFISH.productName)), ["AcmeHome", "DeskClock", "Camera2", ...qualifiedPackages])
 
     const system = try stagedOverlay("image-product-system", "system")
     if (system === undefined) return
@@ -389,7 +390,9 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
     assert.deepStrictEqual(try problemsOf({ ...composition, aosp }), ["UpdaterNotReviewed"])
     assert.isFalse(try files.exists(path.join(staged.output, "system-updater")))
     try files.writeFileString(source, reviewed)
-    try composeProduct({ ...composition, aosp })
+    const dated = try composeProduct({ ...composition, aosp, updaterBuildDateUtc: 1796985458 })
+    assert.deepStrictEqual(dated.systemUpdater, { enabled: false, versionCode: 219148658 })
+    assert.deepStrictEqual(try Effect.try(() => effectiveProductValues(staged.checkout, "system-updater/product", "SOONG_CONFIG_eliza_system_updater_version_code")), ["219148658"])
     const certificate = try path.fromFileUrl(new URL("./fixtures/product/releasekey.x509.pem", import.meta.url))
     const other = try path.fromFileUrl(new URL("./fixtures/product/otherkey.x509.pem", import.meta.url))
     const otaCertificateSha256 = fingerprint(new Uint8Array(try files.readFile(certificate)))
