@@ -171,3 +171,31 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Refuse a second registration under an id a registry already holds (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  const hooks: string[] = []
+  try tryPromise(async () => {
+    assert.isTrue(service.registerGate({ id: "allow", evaluate: () => true }))
+    assert.isFalse(service.registerGate({ id: "allow", evaluate: () => false }))
+    assert.isTrue(await service.evaluateGates("dossier", 15_000))
+    assert.isTrue(service.registerCompletionCheck({ id: "done", isCompleted: () => true }))
+    assert.isFalse(service.registerCompletionCheck({ id: "done", isCompleted: () => false }))
+    assert.isTrue(service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000], maxSteps: 1 }))
+    assert.isFalse(service.registerEscalationLadder({ id: "urgent", delaysMs: [1], maxSteps: 1 }))
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+    assert.isTrue(service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 }))
+    assert.isFalse(service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 20_000 }))
+    assert.isTrue(service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] }))
+    assert.isFalse(service.registerConsolidationPolicy({ id: "dedup", consolidate: () => [] }))
+    assert.isTrue(service.registerTickHook({ id: "reminders", onTick: () => { hooks.push("first") } }))
+    assert.isFalse(service.registerTickHook({ id: "reminders", onTick: () => { hooks.push("second") } }))
+    const spine = service.getSpineState()
+    assert.deepStrictEqual(
+      [spine.gateCount, spine.completionCheckCount, spine.escalationLadderCount, spine.anchorProviderCount, spine.consolidationPolicyCount, spine.tickHooksRegistered],
+      [1, 1, 1, 1, 1, 1],
+    )
+    assert.deepStrictEqual(await service.runTick(15_000), { epoch: 1, hooksExecuted: 1 })
+    assert.deepStrictEqual(hooks, ["first"])
+  })
+})
