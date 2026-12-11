@@ -228,7 +228,11 @@ const step1bc = (s: StemWord): void => {
           ) {
             w[l] = 101
             ++l
-          } else if (w[l - 2] === w[l - 1] && isDouble(w[l - 1])) {
+          } else if (
+            w[l - 2] === w[l - 1]
+            && isDouble(w[l - 1])
+            && !(l === 3 && (w[0] === 97 || w[0] === 101 || w[0] === 111))
+          ) {
             --l
           } else if (r1 >= l && isShortV(w, l)) {
             w[l] = 101
