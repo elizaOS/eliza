@@ -111,11 +111,20 @@ function explicitCompatibleBase(baseURL: string | undefined, provider: string | 
   return openAiBaseUrlAllowedForProvider(owner, provider) ? baseURL : undefined
 }
 
+function baseUrlHostIs(baseURL: string, domain: string): boolean {
+  try {
+    const hostname = new URL(baseURL).hostname.toLowerCase().replace(/\.$/u, "")
+    return hostname === domain || hostname.endsWith(`.${domain}`)
+  } catch {
+    return false
+  }
+}
+
 export function isCerebrasMode(runtime: IAgentRuntime): boolean {
   const explicitProvider = compatibleProvider(getSetting(runtime, "ELIZA_PROVIDER"))
   if (explicitProvider) return explicitProvider === "cerebras"
   const baseURL = getTrimmedSetting(runtime, "OPENAI_BASE_URL")
-  if (baseURL && /(^|\.)cerebras\.ai(\/|$)/i.test(baseURL)) return true
+  if (baseURL && baseUrlHostIs(baseURL, "cerebras.ai")) return true
   if (hasCerebrasKey(runtime) && !hasKey(runtime, openAiApiKey.instance) && !baseURL) return true
   return false
 }
@@ -124,7 +133,7 @@ export function isEvoLinkMode(runtime: IAgentRuntime): boolean {
   const explicitProvider = compatibleProvider(getSetting(runtime, "ELIZA_PROVIDER"))
   if (explicitProvider) return explicitProvider === "evolink"
   const baseURL = getTrimmedSetting(runtime, "OPENAI_BASE_URL")
-  if (baseURL && /(^|\.)evolink\.ai(\/|$)/i.test(baseURL)) return true
+  if (baseURL && baseUrlHostIs(baseURL, "evolink.ai")) return true
   if (hasKey(runtime, evoLinkApiKey.instance) && !hasKey(runtime, openAiApiKey.instance) && !baseURL) return true
   return false
 }
@@ -165,13 +174,13 @@ export function resolveOpenAIBaseURL(readSetting: EndpointSettingReader, configu
   const openAIBaseURL = explicitCompatibleBase(read("OPENAI_BASE_URL"), explicitProvider)
   const cerebrasMode = explicitProvider
     ? explicitProvider === "cerebras"
-    : (openAIBaseURL !== undefined && /(^|\.)cerebras\.ai(\/|$)/i.test(openAIBaseURL))
+    : (openAIBaseURL !== undefined && baseUrlHostIs(openAIBaseURL, "cerebras.ai"))
       || (configured(cerebrasApiKey.instance)
         && !configured(openAiApiKey.instance)
         && openAIBaseURL === undefined)
   const evolinkMode = explicitProvider
     ? explicitProvider === "evolink"
-    : (openAIBaseURL !== undefined && /(^|\.)evolink\.ai(\/|$)/i.test(openAIBaseURL))
+    : (openAIBaseURL !== undefined && baseUrlHostIs(openAIBaseURL, "evolink.ai"))
       || (configured(evoLinkApiKey.instance)
         && !configured(openAiApiKey.instance)
         && openAIBaseURL === undefined)

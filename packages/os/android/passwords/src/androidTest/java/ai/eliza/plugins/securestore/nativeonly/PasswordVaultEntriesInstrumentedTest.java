@@ -37,6 +37,18 @@ public final class PasswordVaultEntriesInstrumentedTest {
       PasswordVaultStore reopened = new PasswordVaultStore(root, alias, aad, PasswordVaultStore.KeyPolicy.deviceUnlocked(context));
       assertFalse(reopened.entries().getJSONObject(0).has("password"));
       assertEquals(secret, reopened.get(id).getString("password"));
+      File marker = new File(root, "vault.device-unlocked-v1");
+      assertTrue(marker.delete());
+      try { vault.entries(); fail("Marker-less key with records accepted"); }
+      catch (java.io.IOException expected) { assertEquals("Device-unlocked key provenance is missing", expected.getMessage()); }
+      vault.destroy();
+      vault.saveEntry(null, "Orphan", "fixture-user", Arrays.asList("https://fixture.example.test"), secret);
+      assertTrue(new File(root, "vault.enc").delete());
+      new File(root, "vault.enc.bak").delete();
+      assertTrue(marker.delete());
+      String recovered = vault.saveEntry(null, "Recovered", "fixture-user", Arrays.asList("https://fixture.example.test"), secret);
+      assertEquals(secret, vault.get(recovered).getString("password"));
+      assertTrue(marker.exists());
     } finally { vault.destroy(); }
   }
 
