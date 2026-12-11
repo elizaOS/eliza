@@ -5,10 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { createAndroidLoopbackSignalApi } from "../src/account/backends.ts"
+import { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "../src/account/backends.ts"
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
+import { SignalWireError } from "../src/account/wire.ts"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
@@ -621,4 +622,19 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+})
+
+it('rejects a refused device link instead of fabricating a linked session (spec/signal/account.md, "Create, link, manage and migrate my Signal account safely")', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({ code: "LINK_REJECTED" }), { status: 401, headers: { "Content-Type": "application/json" } })) as typeof fetch
+  let linkErr: unknown
+  try {
+  await createSignalServiceHttpApi("http://signal.test").finishLink("Phone", new AbortController().signal)
+  } catch (err) {
+  linkErr = err
+  } finally {
+  globalThis.fetch = originalFetch
+  }
+  assert.ok(linkErr instanceof SignalWireError)
+assert.strictEqual((linkErr as SignalWireError).status, 401)
 })
