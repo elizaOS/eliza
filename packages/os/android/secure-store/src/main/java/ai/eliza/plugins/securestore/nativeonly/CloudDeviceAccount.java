@@ -623,10 +623,8 @@ public final class CloudDeviceAccount {
     if (acknowledged && upgradeFrom != null && !holdsToken(stored(), credential)) oweRevocation(duty(credential));
     return false;
    }
-   if (acknowledged) {
-    if (upgradeFrom == null) promote(credential);
-    else acknowledged = promoteUpgrade(credential, upgradeFrom);
-   }
+   if (acknowledged)
+    acknowledged = upgradeFrom == null ? promote(credential) : promoteUpgrade(credential, upgradeFrom);
    slots.remove(ACK);
    return acknowledged;
   }
@@ -644,21 +642,27 @@ public final class CloudDeviceAccount {
   return true;
  }
 
- private void promote(JSONObject acknowledged) throws Exception {
+ private boolean promote(JSONObject acknowledged) throws Exception {
   String stored = slots.read(CREDENTIAL);
   JSONObject current = stored == null ? null : new JSONObject(stored);
   String replaces = acknowledged.optString("replaces", null);
   acknowledged.remove("replaces");
   if (replaces == null) {
-   if (current != null) oweRevocation(duty(current));
+   if (current != null && !holdsToken(current, acknowledged)) oweRevocation(duty(current));
    slots.write(CREDENTIAL, acknowledged.toString());
-  } else if (current != null && replaces.equals(current.getString("token"))) {
+   return true;
+  }
+  if (current != null && replaces.equals(current.getString("token"))) {
    JSONObject replaced = new JSONObject().put("token", replaces).putOpt("credentialId", current.optString("credentialId", null));
    current.put("binding", bindingOf(current));
    for (String key : List.of("token", "credentialId", "issuedAt", "expiresAt")) current.putOpt(key, acknowledged.opt(key));
    slots.write(CREDENTIAL, current.toString());
    oweRevocation(replaced);
-  } else oweRevocation(duty(acknowledged));
+   return true;
+  }
+  if (holdsToken(current, acknowledged)) return true;
+  oweRevocation(duty(acknowledged));
+  return false;
  }
 
  public String credential() throws Exception {
