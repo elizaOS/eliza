@@ -355,6 +355,45 @@ async function openLoopbackHarness(baseUrl: string, sessionFile: string) {
   return { api, account, callRoute: createRouteCaller(signalAccountRoutes(account, agent)) }
 }
 
+it('keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 30)
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-local-chat-"))
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "local-chat-session.json"))
+    const ready = await callRoute("GET", "/api/signal/account/status")
+    assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+    const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat", new AbortController().signal)
+    assert.strictEqual(localChat.chat, "aci:77777777-8888-4999-8111-222222222222")
+    const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+    assert.strictEqual(chatsReply.status, 200)
+    const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string }> }
+    assert.strictEqual(chatsBody.chats.length, 25)
+    assert.ok(chatsBody.chats.some((chat) => chat.chat === localChat.chat))
+    let newestLocalChat = localChat
+    for (let i = 2; i <= 26; i++) {
+      const uuid = "77777777-8888-4999-8111-" + String(i).padStart(12, "0")
+      newestLocalChat = await api.createChat(
+        "aci:" + uuid,
+        "Local Loopback Chat " + i,
+        new AbortController().signal,
+      )
+    }
+    const fullChatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+    assert.strictEqual(fullChatsReply.status, 200)
+    const fullChatsBody = fullChatsReply.body as { chats: Array<{ chat: string; title: string }> }
+    assert.strictEqual(fullChatsBody.chats.length, 25)
+    assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
+    assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
 describe("Android loopback Signal bridge adapter", () => {
   it('routes link, status auto-restore, bidirectional UUIDs, caption-less media, large attachments, and disconnect with Bearer auth (spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests")', async () => {
     const fourMiB = randomBytes(4 * 1024 * 1024)
@@ -527,45 +566,6 @@ describe("Android loopback Signal bridge adapter", () => {
       assert.strictEqual((relinkQr.body as { auth: { stage: string } }).auth.stage, "LinkSecondaryNaming")
       const relinkedStatus = await callRoute("GET", "/api/signal/account/status")
       assert.strictEqual((relinkedStatus.body as { auth: { stage: string } }).auth.stage, "Authenticated")
-    } finally {
-      await bridge.close()
-      rmSync(tempDir, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
-    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 30)
-    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-local-chat-"))
-    try {
-      bridge.state.connected = true
-      bridge.state.aci = OWNER_UUID
-      bridge.state.deviceId = 2
-      bridge.state.deviceName = "Alpha Pixel"
-      const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "local-chat-session.json"))
-      const ready = await callRoute("GET", "/api/signal/account/status")
-      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
-      const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat", new AbortController().signal)
-      assert.strictEqual(localChat.chat, "aci:77777777-8888-4999-8111-222222222222")
-      const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
-      assert.strictEqual(chatsReply.status, 200)
-      const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string }> }
-      assert.strictEqual(chatsBody.chats.length, 25)
-      assert.ok(chatsBody.chats.some((chat) => chat.chat === localChat.chat))
-      let newestLocalChat = localChat
-      for (let i = 2; i <= 26; i++) {
-        const uuid = "77777777-8888-4999-8111-" + String(i).padStart(12, "0")
-        newestLocalChat = await api.createChat(
-          "aci:" + uuid,
-          "Local Loopback Chat " + i,
-          new AbortController().signal,
-        )
-      }
-      const fullChatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
-      assert.strictEqual(fullChatsReply.status, 200)
-      const fullChatsBody = fullChatsReply.body as { chats: Array<{ chat: string; title: string }> }
-      assert.strictEqual(fullChatsBody.chats.length, 25)
-      assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
-      assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
     } finally {
       await bridge.close()
       rmSync(tempDir, { recursive: true, force: true })
