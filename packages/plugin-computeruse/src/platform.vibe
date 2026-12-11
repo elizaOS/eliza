@@ -579,8 +579,7 @@ export function findWindowsByQuery(
   query: { readonly windowId?: string; readonly windowTitle?: string; readonly appName?: string },
 ): WindowInfo[] {
   if (query.windowId) {
-    const exact = windows.filter((w) => w.id === query.windowId)
-    if (exact.length > 0) return exact
+    return windows.filter((w) => w.id === query.windowId)
   }
   const titleNeedle = query.windowTitle?.trim().toLowerCase()
   const appNeedle = query.appName?.trim().toLowerCase()

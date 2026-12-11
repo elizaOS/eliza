@@ -36,6 +36,7 @@ import {
   diffBlocks,
   dispatchComputerUseMcpTool,
   findIosAppIntent,
+  findWindowsByQuery,
   frameDhash,
   getActiveComputerUseService,
   getAppControlRouteMatrix,
@@ -953,5 +954,19 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(new ComputerOperationRefused({ operationId: "x" })._tag, "ComputerOperationRefused")
       })
     },
+  )
+
+  it.effect("windowId query with no exact match returns no windows", () =>
+    Effect.gen(function* () {
+      const windows = [
+        { id: "win-1", title: "Notes", app: "Notes", displayId: 0 },
+        { id: "win-2", title: "Browser", app: "Browser", displayId: 0 },
+      ]
+      yield* Effect.try(() => {
+        assert.deepStrictEqual(findWindowsByQuery(windows, { windowId: "missing" }), [])
+        assert.deepStrictEqual(findWindowsByQuery(windows, { windowId: "win-2" }).map((w) => w.id), ["win-2"])
+        assert.deepStrictEqual(findWindowsByQuery(windows, { windowTitle: "notes" }).map((w) => w.id), ["win-1"])
+      })
+    }),
   )
 })
