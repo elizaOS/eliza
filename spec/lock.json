@@ -4111,14 +4111,23 @@
     },
     "spec/calendar/managedFeed.md": {
       "@document": [
-        "99384317f794"
+        "265f81198a1b"
       ],
       "## Story: Read the connected Calendar and keep its source information intact": [
         "a115b2480feb"
       ],
       "Story: Read the connected Calendar and keep its source information intact / The resident accepts only a whole Cloud answer for the exact selected calendar": [
-        "4b5f76812b96",
+        "5cb7b8ecf7c6",
         "84b03eb37da7"
+      ],
+      "Story: Read the connected Calendar and keep its source information intact / The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link": [
+        "c57cababe5c0",
+        "41779bdd70ce"
+      ],
+      "Story: Read the connected Calendar and keep its source information intact / The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "d9ffae64db2f",
+        "ce0142d3bc8d",
+        "28827681e449"
       ],
       "Story: Read the connected Calendar and keep its source information intact / A purge drains preexisting writes for its grant before acknowledging local removal": [
         "a0477855e5a6",
@@ -17945,7 +17954,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "83d4269f218d"
+        "2f4af476d349"
       ]
     },
     "spec/knowledge/index.md": {
@@ -21345,7 +21354,7 @@
         "8c8349d53e63"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential": [
-        "6930070e235a",
+        "5eaed9434153",
         "43ce5ba85312",
         "8c8349d53e63"
       ],
@@ -25189,15 +25198,15 @@
         "36b27d8bf3ae"
       ],
       "## Story: Let my agent read my mail without holding a mail credential": [
-        "846cc98bbc57"
+        "f07b6d5e82f5"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer": [
         "02c9c12eefed",
         "9d58a046bbbf"
       ],
-      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it": [
-        "5a6672a8aa76",
-        "0e6340068bab",
+      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
+        "2cb81e3e3b8c",
+        "09d5f5082105",
         "047d1760c6e5"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
@@ -26363,6 +26372,319 @@
         "d358a1cb6749",
         "df394ea52bc1",
         "536049abe7a4"
+      ]
+    },
+    "spec/signal/outside.md": {
+      "@document": [
+        "5612546a9916"
+      ],
+      "## Story: Read from outside": [
+        "28f8caa3e21d"
+      ],
+      "Story: Read from outside / A read is idle, loading, loaded or failed, under the ticket of its last asking": [
+        "e3b0c44298fc",
+        "39f6665cf835"
+      ],
+      "Story: Read from outside / Asking again takes the next ticket, whatever came before": [
+        "e3b0c44298fc",
+        "d8d1c295033f",
+        "2c44d364547b"
+      ],
+      "Story: Read from outside / Only the newest ticket's answer is taken, once": [
+        "e3b0c44298fc",
+        "97b8047d35bb",
+        "2c44d364547b"
+      ],
+      "Story: Read from outside / An answer to an older asking is refused, and an answer is not taken twice": [
+        "e3b0c44298fc",
+        "296c62328700",
+        "d893764d9cab"
+      ],
+      "Story: Read from outside / A read left behind returns to idle under its ticket and refuses later answers": [
+        "e3b0c44298fc",
+        "eb933ef823dc",
+        "f9eafe69fdff"
+      ],
+      "## Story: Do something outside, once": [
+        "7faa7b0601d3"
+      ],
+      "Story: Do something outside, once / An attempt is planned, recorded, sent, and then confirmed, refused or unknown": [
+        "e3b0c44298fc",
+        "919debc4c36c"
+      ],
+      "Story: Do something outside, once / A sent attempt ends as its own answer says, or as unknown when no answer can be trusted": [
+        "e3b0c44298fc",
+        "efae7460fb64",
+        "2f77743cb35c"
+      ],
+      "Story: Do something outside, once / An attempt whose outcome is unknown or confirmed is never concluded again, and one cut off in flight ends unknown": [
+        "e3b0c44298fc",
+        "db6cff04bcdd",
+        "68a09e84f4a7"
+      ],
+      "## Story: Confirm what was shown": [
+        "75d8d2a8aeff"
+      ],
+      "Story: Confirm what was shown / A review remembers which revision of the thing it showed, and the thing can change at any time": [
+        "e3b0c44298fc",
+        "8166e520b8f0"
+      ],
+      "Story: Confirm what was shown / Showing the review shows the thing as it is now": [
+        "e3b0c44298fc",
+        "0150a08d1061",
+        "14f8f85a605d"
+      ],
+      "Story: Confirm what was shown / Only an open review of the thing as it is now can be confirmed, and confirming closes it": [
+        "e3b0c44298fc",
+        "b2d452fa21b6",
+        "bc0ee030d50b"
+      ],
+      "## Story: Hold an action briefly for undo": [
+        "e6dc3aa9bf47"
+      ],
+      "Story: Hold an action briefly for undo / An undo slot is free, held until a deadline, released, or undone": [
+        "e3b0c44298fc",
+        "23edaa37d575"
+      ]
+    },
+    "spec/signal/account.md": {
+      "@document": [
+        "df081f4a4e43"
+      ],
+      "## Story: Create, link, manage and migrate my Signal account safely": [
+        "94964e51f4f6"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews": [
+        "c81feae87d7f",
+        "01b162b447b0",
+        "0a77e1ff5e5e"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Every onboarding, migration, companion-linking or unlink-review screen is sensitive": [
+        "e3b0c44298fc",
+        "472f535fb164",
+        "c17af5c946ba"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Onboarding opens to a choice of creating a new account, linking an existing account, or migrating from another device": [
+        "e3b0c44298fc",
+        "ca1f2b53814f",
+        "c17af5c946ba"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Creating a new primary account verifies E.164 phone, handles manual CAPTCHA handoff, registers identity keys and sets profile and PIN": [
+        "e3b0c44298fc",
+        "f4962236d665",
+        "c17af5c946ba"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Linking an existing Signal account as a secondary device issues a time-bounded QR code and finishes after device naming": [
+        "e3b0c44298fc",
+        "11444b17ec14",
+        "c17af5c946ba"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Only an authenticated Primary device can link or unlink companion devices, always behind Owner review, and device 1 can never be unlinked": [
+        "e3b0c44298fc",
+        "00b3ccd2c661",
+        "d61c62480a2c"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Migrating from another device enforces SVR2 10-try PIN lockout, owner-confirmed 6-digit SAS transfer, and authenticated encrypted backup import": [
+        "e3b0c44298fc",
+        "9413507ec8c6",
+        "c17af5c946ba"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Restoring on restart, revocation and sign-out maintain session durability and wipe secrets cleanly": [
+        "e3b0c44298fc",
+        "c9247aa04df3",
+        "c17af5c946ba"
+      ],
+      "Story: Create, link, manage and migrate my Signal account safely / Account invariants hold across every onboarding, linking, migration and wipe transition": [
+        "e3b0c44298fc",
+        "75e1e89ab191",
+        "489504a05d92"
+      ]
+    },
+    "spec/signal/agent.md": {
+      "@document": [
+        "7ccc2e571dd7"
+      ],
+      "## Story: Control Signal agentically with strict anti-injection boundaries": [
+        "14998f4d2182"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / The agent holds sign-in status, policy, pending review, active attempt, read-back, undo window and outcome": [
+        "e3b0c44298fc",
+        "2c7fe955ecad",
+        "6f60c00e6f95"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Signing out drops pending proposals and policy reviews and leaves any in-flight operation unknown": [
+        "e3b0c44298fc",
+        "5afbf3cf7d41",
+        "1fccfcba031f"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Bounded reads run only while signed in and change nothing": [
+        "e3b0c44298fc",
+        "6e1f9ecd8b6b",
+        "80535d2ea0d2"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Mutating operations are staged as proposals for Owner approval of the exact revision; critical operations always require Owner review": [
+        "e3b0c44298fc",
+        "1b4563c356e8",
+        "325b34a08fa3"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Policy changes require Owner staging and Owner review confirmation": [
+        "e3b0c44298fc",
+        "d526cbddf768",
+        "666ceeeaae1c"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Autonomous replies fire only under AutoReplyAllowlist for non-critical same-chat replies on accepted, safe threads": [
+        "e3b0c44298fc",
+        "7d57645282b5",
+        "80535d2ea0d2"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Operations end as Signal answers them, and an unknown send is read back at most once and never retried": [
+        "e3b0c44298fc",
+        "8c433aee2b96",
+        "0036bb52ff06"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Anti-injection, critical-operation, autonomous-scoping and at-most-once invariants hold in every state and step": [
+        "e3b0c44298fc",
+        "f491ad736bbc",
+        "ccc013ee028c"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / The Signal actions provide full read and owner-reviewed mutating control in the `signal` and general contexts": [
+        "597aef696462",
+        "d850b5c5c4b0",
+        "991ed11505c6"
+      ],
+      "Story: Control Signal agentically with strict anti-injection boundaries / Signal account and thread context providers are owner-only, and inbound triage evaluates decrypted remote envelopes as untrusted": [
+        "38e5f22aa493",
+        "3f0ac57213b8",
+        "d372b2bb85c0"
+      ]
+    },
+    "spec/signal/chats.md": {
+      "@document": [
+        "93f1169808f7"
+      ],
+      "## Story: Browse, filter, search and manage my Signal chats and message requests": [
+        "c56d795641b0"
+      ],
+      "Story: Browse, filter, search and manage my Signal chats and message requests / The chat list holds the credential revision, selection, ticketed read, pagination cursors, mutation attempt, chat sets and counts": [
+        "e3b0c44298fc",
+        "4b8e916c9a50",
+        "5963be4c2e37"
+      ],
+      "Story: Browse, filter, search and manage my Signal chats and message requests / A chat list is readable only while signed in and not revoked, and signing out wipes everything": [
+        "e3b0c44298fc",
+        "5b327f665adc",
+        "1abfd6180925"
+      ],
+      "Story: Browse, filter, search and manage my Signal chats and message requests / Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors": [
+        "e3b0c44298fc",
+        "720991f0cd46",
+        "b2f813eee5d6"
+      ],
+      "Story: Browse, filter, search and manage my Signal chats and message requests / Chat list mutations run one at a time, and deleting a request or blocking a sender requires the Owner": [
+        "e3b0c44298fc",
+        "0978183df09e",
+        "82cf0fbb9a38"
+      ],
+      "Story: Browse, filter, search and manage my Signal chats and message requests / Home attention reflects unread and pending request counts only for the signed-in account": [
+        "e3b0c44298fc",
+        "49d0caf76ee6",
+        "f52be38350e7"
+      ]
+    },
+    "spec/signal/conversation.md": {
+      "@document": [
+        "5cd24231fdfa"
+      ],
+      "## Story: Read and write a Signal conversation safely": [
+        "b66477b8c489"
+      ],
+      "Story: Read and write a Signal conversation safely / A conversation holds its kind, membership, request and safety states, read state, disappearing timer, reply target, delete review and change attempt": [
+        "e3b0c44298fc",
+        "d1557cb50281",
+        "0a6fa3a5cd3d"
+      ],
+      "Story: Read and write a Signal conversation safely / A conversation accepts outbound sends only when accepted, safety number is not changed, and the owner is a member": [
+        "e3b0c44298fc",
+        "968162565e69",
+        "4041d856aa9a"
+      ],
+      "Story: Read and write a Signal conversation safely / Opening a chat reads its newest page; closing or signing out clears state and refuses late answers": [
+        "e3b0c44298fc",
+        "15709beb716e",
+        "88074b171bf5"
+      ],
+      "Story: Read and write a Signal conversation safely / Read receipts emit only for accepted chats whose newest page is visible in front": [
+        "e3b0c44298fc",
+        "c58dbcfb5059",
+        "b5921612b6e4"
+      ],
+      "Story: Read and write a Signal conversation safely / Safety number changes block sends until the Owner explicitly verifies; replies, sends, reactions, bounded edits, timers, deletes and Group V2 mutations run one attempt at a time": [
+        "e3b0c44298fc",
+        "d7fcefb1a805",
+        "2bbd72943deb"
+      ],
+      "Story: Read and write a Signal conversation safely / Conversation invariants enforce safety number blocking, request gating, edit bounds, owner-reviewed delete-for-everyone and valid timers": [
+        "e3b0c44298fc",
+        "a1114021af6e",
+        "17cc63855fba"
+      ]
+    },
+    "spec/signal/index.md": {
+      "@document": [
+        "a1858194a29a"
+      ],
+      "## Story: Protect Signal transport boundaries, settings and protocol limits": [
+        "e343e5c5eb68"
+      ],
+      "Story: Protect Signal transport boundaries, settings and protocol limits / Loopback bridge and keystore secrets leave only to their named sinks": [
+        "089b0b1a30a1",
+        "93cc7f8895ab",
+        "28827681e449"
+      ],
+      "Story: Protect Signal transport boundaries, settings and protocol limits / The loopback Signal bridge admits only authenticated local requests": [
+        "9792f6eebb3e",
+        "e820cd73bbfc"
+      ],
+      "Story: Protect Signal transport boundaries, settings and protocol limits / Signal reads, message lengths and disappearing timers obey protocol bounds": [
+        "e3715b92cea5",
+        "3229071fbd15"
+      ]
+    },
+    "spec/signal/notices.md": {
+      "@document": [
+        "f7aba7a6a8c6"
+      ],
+      "## Story: Hear about new Signal messages without noise": [
+        "d489dad817f5"
+      ],
+      "Story: Hear about new Signal messages without noise / Watching holds sync status, notification permission, baseline, front chat hold, suppressed sets, active notices and posted count": [
+        "e3b0c44298fc",
+        "760106063fff"
+      ],
+      "Story: Hear about new Signal messages without noise / Own, Note to Self, muted, archived, blocked, pending-request and front-chat messages never notify": [
+        "e3b0c44298fc",
+        "ee4092e60373",
+        "2c9b5b19b9ab"
+      ],
+      "Story: Hear about new Signal messages without noise / Signing in starts the loop; losing permission or signing out withdraws all notices": [
+        "e3b0c44298fc",
+        "52148d559516",
+        "4958ddb5f4d2"
+      ],
+      "Story: Hear about new Signal messages without noise / The first catch-up sets the baseline quietly, and later arrivals post only eligible messages": [
+        "e3b0c44298fc",
+        "084712556bad",
+        "1144310732ea"
+      ],
+      "Story: Hear about new Signal messages without noise / Opening or reading a chat withdraws its notice, and front-chat holds expire after five minutes": [
+        "e3b0c44298fc",
+        "ce72dcff0efe",
+        "2c9b5b19b9ab"
+      ],
+      "Story: Hear about new Signal messages without noise / No notice posts before baseline or for a suppressed message; reading withdraws and sign-out withdraws all": [
+        "e3b0c44298fc",
+        "5f9ef41033e1",
+        "1144310732ea"
       ]
     },
     "spec/slack/accounts.md": {
