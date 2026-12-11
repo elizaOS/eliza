@@ -1,0 +1,17 @@
+// spec/core/packageExports.md, "Story: Speak only the prose of a reply"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText speaks bold and bold-italic emphasized words even when they share a stage-direction head verb (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    point: sanitizeSpeechText("That is the whole **point** of it."),
+    lookPhrase: sanitizeSpeechText("Please **look closely** before you **pause**."),
+    boldItalic: sanitizeSpeechText("The ***point*** stands."),
+    mixedWithStageDirection: sanitizeSpeechText("*smiles* That is the **point**, *nods* right?"),
+  }, {
+    point: "That is the whole point of it.",
+    lookPhrase: "Please look closely before you pause.",
+    boldItalic: "The point stands.",
+    mixedWithStageDirection: "That is the point, right?",
+  })
+})

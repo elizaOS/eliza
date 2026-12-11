@@ -28,7 +28,11 @@ function tidyAssistantTextSpacing(input: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n[ \t]+/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
-    .replace(/ ?([,.;!?])/g, "$1")
+    .replace(
+      / ?([,.;!?]+)(?![,.;!?])(?=$|\s|[)"'”’\]}>]|([*_~]+)(?:$|[\s)"'”’\]}>,.;:!?]))/gu,
+      (match: string, punctuation: string, closer: string | undefined, offset: number, source: string) =>
+        closer === undefined || source.slice(0, offset).includes(closer) ? punctuation : match,
+    )
     .replace(/\(\s+/g, "(")
     .replace(/\s+\)/g, ")")
 }

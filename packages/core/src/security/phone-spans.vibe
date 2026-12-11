@@ -1,7 +1,13 @@
 // spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
 import { mapCoordinate } from "../../gen/core__secretSession.effect.vibe"
 
-export const PHONE_PATTERN = /(?<!\d)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}(?!\d)|\+[1-9]\d{7,14}(?!\d)/g
+export const PHONE_PATTERN = /(?<!\d)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}(?!\d)|\+[1-9]\d{0,2}(?:[ -]?\(0\))?(?:[ -]\d{1,8}){2,7}(?!\d)|\+[1-9]\d{7,14}(?!\d)/g
+
+function e164Length(value: string): boolean {
+  if (!value.startsWith("+")) return true
+  const digits = value.replace("(0)", "").replace(/\D/g, "").length
+  return digits >= 8 && digits <= 15
+}
 
 const MAPS_CARD = /\[[ \t]*MAPSCARD[ \t]*\][ \t]*\r?\n[ \t]*\{[^\n]*\}[ \t]*(?=\r?\n|$)(?:\r?\n[ \t]*\[[ \t]*\/[ \t]*MAPSCARD[ \t]*\])?/g
 const COORDINATE_KEY_BEFORE = /(?:^|[^\p{L}\p{N}_])(?:lat|lng|lon|long|latitude|longitude)\\?["']?\s*[:=]\s*\\?["']?\s*[-+]?\s*$/iu
@@ -37,8 +43,9 @@ export function findPhoneSpans(text: string): Array<{ value: string; start: numb
   const cards = mapsCards(text)
   return [...text.matchAll(PHONE_PATTERN)]
     .map((phone) => ({ value: phone[0], start: phone.index, end: phone.index + phone[0].length }))
-    .filter(({ start, end }) =>
-      !cards.some(([from, to]) => start >= from && end <= to)
+    .filter(({ value, start, end }) =>
+      e164Length(value)
+      && !cards.some(([from, to]) => start >= from && end <= to)
       && !COORDINATE_KEY_BEFORE.test(text.slice(Math.max(0, start - 48), start))
       && !coordinateDecimal(text, start, end))
 }
