@@ -36,11 +36,11 @@ public final class SecretSurfaces {
       .setPositiveButton(action, null)
       .create();
     dialog.setOwnerActivity(activity);
-    boolean[] accepted = { false };
+    boolean[] settled = { false };
     dialog.setOnDismissListener(ignored -> {
       if (confirmation == dialog) confirmation = null;
       hold.close();
-      if (!accepted[0]) cancel.run();
+      if (!settled[0]) { settled[0] = true; cancel.run(); }
     });
     confirmation = dialog;
     try {
@@ -49,13 +49,15 @@ public final class SecretSurfaces {
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
         if (confirmation != dialog) return;
-        accepted[0] = true;
+        settled[0] = true;
         dialog.dismiss();
         accept.run();
       });
       return true;
     } catch (RuntimeException unavailable) {
-      confirmation = null;
+      settled[0] = true;
+      if (confirmation == dialog) confirmation = null;
+      try { dialog.dismiss(); } catch (RuntimeException ignored) { }
       hold.close();
       return false;
     }
@@ -79,8 +81,14 @@ public final class SecretSurfaces {
     dismiss();
     dialog.setOnDismissListener(closed -> { value.setText(""); surface.close(); if (current == closed) { current = null; currentSurface = null; REVEAL_TIMER.cancel(); } });
     current = dialog; currentSurface = surface;
-    dialog.show();
-    REVEAL_TIMER.after(REVEAL_MILLIS, () -> dismissReveal(dialog));
+    try {
+      dialog.show();
+      REVEAL_TIMER.after(REVEAL_MILLIS, () -> dismissReveal(dialog));
+    } catch (RuntimeException failure) {
+      value.setText("");
+      dismissReveal(dialog);
+      throw failure;
+    }
   }
 
   /** Native-only reuse for another protected credential; no secret is returned to a renderer.
@@ -93,11 +101,19 @@ public final class SecretSurfaces {
     reveal(activity, title, secret);
     AlertDialog owned = current;
     long started = android.os.SystemClock.elapsedRealtime();
-    REVEAL_TIMER.watch(() -> {
-      long elapsed = android.os.SystemClock.elapsedRealtime() - started;
-      return ownerCurrent.getAsBoolean() && elapsed >= 0 && elapsed < REVEAL_MILLIS
-          ? Math.min(250, REVEAL_MILLIS - elapsed) : 0;
-    }, () -> dismissReveal(owned));
+    try {
+      REVEAL_TIMER.watch(() -> {
+        long elapsed = android.os.SystemClock.elapsedRealtime() - started;
+        boolean owner;
+        try { owner = ownerCurrent.getAsBoolean(); }
+        catch (RuntimeException guardFailure) { return 0; }
+        return owner && elapsed >= 0 && elapsed < REVEAL_MILLIS
+            ? Math.min(250, REVEAL_MILLIS - elapsed) : 0;
+      }, () -> dismissReveal(owned));
+    } catch (RuntimeException failure) {
+      dismissReveal(owned);
+      throw failure;
+    }
     return () -> {
       Runnable close = () -> dismissReveal(owned);
       if (Looper.myLooper() == Looper.getMainLooper()) close.run(); else MAIN.post(close);

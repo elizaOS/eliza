@@ -175,6 +175,34 @@ public final class PasswordRetirementInstrumentedTest {
     }
   }
 
+  // spec/os/android/passwords/vault.md, "Native secret delivery checks the current owner and original unlock"
+  @Test public void throwingOwnerGuardDismissesTheRevealAndClosesItsSurface() {
+    AtomicInteger checks = new AtomicInteger();
+    try (var scenario = ActivityScenario.launch(ClipboardActivity.class)) {
+      try {
+        scenario.onActivity(activity -> SecretSurfaces.dismiss());
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        assertFalse(PasswordSurfaces.visible());
+        scenario.onActivity(activity -> {
+          try {
+            AutoCloseable reveal = SecretSurfaces.revealOwned(activity, "Synthetic", "synthetic-guard",
+                () -> {
+                  if (checks.incrementAndGet() == 1) return true;
+                  throw new IllegalStateException("Synthetic owner guard failure");
+                });
+            assertFalse("A failed owner guard must not leave the reveal up", PasswordSurfaces.visible());
+            reveal.close();
+          } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        assertFalse(PasswordSurfaces.visible());
+      } finally {
+        scenario.onActivity(activity -> SecretSurfaces.dismiss());
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+      }
+    }
+  }
+
   private static void assertSurfaces(AtomicInteger cancellations, int expected, boolean visible) {
     InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     assertEquals("Only captured confirmations are cancelled", expected, cancellations.get());
