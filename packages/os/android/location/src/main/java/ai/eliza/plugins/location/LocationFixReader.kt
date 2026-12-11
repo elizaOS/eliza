@@ -144,13 +144,7 @@ class LocationFixReader(private val context: Context) {
         }
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        val candidates = when {
-            accuracy == "passive" -> listOf(LocationManager.PASSIVE_PROVIDER)
-            !fine -> listOf(LocationManager.NETWORK_PROVIDER, "fused")
-            accuracy == "best" || accuracy == "high" ->
-                listOf(LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER)
-            else -> listOf(LocationManager.NETWORK_PROVIDER, "fused", LocationManager.GPS_PROVIDER)
-        }
+        val candidates = providerCandidates(accuracy, fine)
         val enabled = manager.getProviders(true)
         return candidates.firstOrNull { it in enabled }
             ?: throw IllegalStateException("No enabled location provider supports the requested accuracy and permission")
@@ -238,4 +232,19 @@ class LocationFixReader(private val context: Context) {
             if (!settled) finish()
         }
     }
+}
+
+/**
+ * Providers a read may use, most preferred first. The passive, fused, and GPS
+ * providers all require ACCESS_FINE_LOCATION, so a coarse-only (approximate)
+ * grant may only use the network provider — selecting a fine-only provider
+ * throws SecurityException and surfaces as PERMISSION_DENIED to a user who
+ * just granted approximate location.
+ */
+internal fun providerCandidates(accuracy: String, fineGranted: Boolean): List<String> = when {
+    !fineGranted -> listOf(LocationManager.NETWORK_PROVIDER)
+    accuracy == "passive" -> listOf(LocationManager.PASSIVE_PROVIDER)
+    accuracy == "best" || accuracy == "high" ->
+        listOf(LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER)
+    else -> listOf(LocationManager.NETWORK_PROVIDER, "fused", LocationManager.GPS_PROVIDER)
 }
