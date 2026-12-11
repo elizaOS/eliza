@@ -417,6 +417,11 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       privateHttp: { transport: "HttpTransport", url: "https://10.0.0.12/mcp" },
       loopbackHttp: { transport: "HttpTransport", url: "http://127.0.0.1:9999/mcp" },
       safeHttps: { transport: "HttpTransport", url: "https://mcp.example.com/v1" },
+      fcHttps: { transport: "HttpTransport", url: "https://fc-mcp.example.com/v1" },
+      fdHttps: { transport: "HttpTransport", url: "https://fdroid-mcp.example.com/v1" },
+      mappedLoopbackHttp: { transport: "HttpTransport", url: "https://[::ffff:127.0.0.1]/mcp" },
+      mappedPrivateHttp: { transport: "HttpTransport", url: "https://[::ffff:10.0.0.12]/mcp" },
+      ulaHttp: { transport: "HttpTransport", url: "https://[fd00::1]/mcp" },
     },
   })
   effect function attempt(serverId: string, transport: "StdioTransport" | "HttpTransport", enabled = true) {
@@ -440,6 +445,11 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const privateHttpResult = try attempt("privateHttp", "HttpTransport")
   const loopbackHttpResult = try attempt("loopbackHttp", "HttpTransport")
   const safeHttpsResult = try attempt("safeHttps", "HttpTransport")
+  const fcHttpsResult = try attempt("fcHttps", "HttpTransport")
+  const fdHttpsResult = try attempt("fdHttps", "HttpTransport")
+  const mappedLoopbackResult = try attempt("mappedLoopbackHttp", "HttpTransport")
+  const mappedPrivateResult = try attempt("mappedPrivateHttp", "HttpTransport")
+  const ulaResult = try attempt("ulaHttp", "HttpTransport")
   const localOptIn = validateMcpHttpUrl("http://127.0.0.1:9999/mcp", true)
 
   try Effect.try(() => {
@@ -457,6 +467,11 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(privateHttpResult.admitted, false)
     assert.strictEqual(loopbackHttpResult.admitted, false)
     assert.strictEqual(safeHttpsResult.admitted, true)
+    assert.strictEqual(fcHttpsResult.admitted, true)
+    assert.strictEqual(fdHttpsResult.admitted, true)
+    assert.strictEqual(mappedLoopbackResult.admitted, false)
+    assert.strictEqual(mappedPrivateResult.admitted, false)
+    assert.strictEqual(ulaResult.admitted, false)
     assert.ok("url" in localOptIn && localOptIn.url.hostname === "127.0.0.1")
   })
 })
