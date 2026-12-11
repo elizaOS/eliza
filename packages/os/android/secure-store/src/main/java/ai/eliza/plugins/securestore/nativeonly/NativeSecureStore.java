@@ -26,7 +26,8 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** The production Capacitor store and its native-only consumers share custody and mutation fencing.
- * Uses the existing key alias, file names, Base64 envelope and logical-key AAD unchanged.
+ * Uses the existing key alias, Base64 envelope and logical-key AAD unchanged; slot file names
+ * escape '_' and '.' injectively, with the pre-escaping name still read and removed.
  * The fence covers writers in this Android process; this store must not have cross-process writers.
  */
 public final class NativeSecureStore {
@@ -135,7 +136,10 @@ public final class NativeSecureStore {
 
     private void requireKey(String key, SecureSlotPolicy.SlotRequest request) {
         SecureSlotPolicy.SlotRule rule = policy.rule(key);
-        if (rule == null || !SecureSlotPolicy.admits(SecureSlotPolicy.Caller.NativeCaller, request, rule))
+        // A separator in the key would nest the slot file below the store directory
+        // instead of keeping one flat file per slot.
+        if (key != null && (key.indexOf('/') >= 0 || key.indexOf('\\') >= 0)
+            || rule == null || !SecureSlotPolicy.admits(SecureSlotPolicy.Caller.NativeCaller, request, rule))
             throw new IllegalArgumentException("Secure-store key is not allowed");
     }
     public long getGeneration() { synchronized (LOCK) { return generation; } }
@@ -181,11 +185,11 @@ public final class NativeSecureStore {
         requireKey(key, SecureSlotPolicy.SlotRequest.RemoveRequest);
         synchronized (LOCK) {
             generation++;
-            File file = valueFile(key);
-            File[] artifacts = {file, new File(file.getPath() + ".bak"), new File(file.getPath() + ".new")};
+            File[] artifacts = artifacts(key);
             boolean existed = false;
             for (File artifact : artifacts) existed |= artifact.exists();
-            new AtomicFile(file).delete();
+            new AtomicFile(valueFile(key)).delete();
+            if (!legacyValueFile(key).equals(valueFile(key))) new AtomicFile(legacyValueFile(key)).delete();
             for (File artifact : artifacts)
                 if (artifact.exists()) throw new IllegalStateException("Secure value deletion failed");
             return existed;
@@ -222,11 +226,25 @@ public final class NativeSecureStore {
             atomicFile.failWrite(stream);
             throw new IllegalStateException("Atomic secure value write failed", error);
         }
+        // The committed value now lives under the unambiguous name; drop any
+        // pre-encoding file so it cannot resurrect an older value.
+        File legacy = legacyValueFile(key);
+        if (!legacy.equals(valueFile(key))) {
+            new AtomicFile(legacy).delete();
+            for (String suffix : new String[] {"", ".bak", ".new"})
+                if (new File(legacy.getPath() + suffix).exists())
+                    throw new IllegalStateException("Legacy secure value deletion failed");
+        }
     }
     private String readValue(String key) throws Exception {
-        File file = valueFile(key);
-        if (!file.exists() && !new File(file.getPath() + ".bak").exists()) {
-            if (CLOCK_DEVICE_SLOT.equals(key) && new File(file.getPath() + ".new").exists())
+        File file = null;
+        for (File candidate : new File[] {valueFile(key), legacyValueFile(key)}) {
+            if (candidate.exists() || new File(candidate.getPath() + ".bak").exists()) { file = candidate; break; }
+        }
+        if (file == null) {
+            if (CLOCK_DEVICE_SLOT.equals(key)
+                && (new File(valueFile(key).getPath() + ".new").exists()
+                    || new File(legacyValueFile(key).getPath() + ".new").exists()))
                 throw new IllegalStateException("Native device identity commit is incomplete");
             return null;
         }
@@ -259,9 +277,23 @@ public final class NativeSecureStore {
             return new String(plaintext, StandardCharsets.UTF_8);
         } finally { Arrays.fill(plaintext, (byte) 0); }
     }
+    private File[] artifacts(String key) {
+        java.util.List<File> files = new java.util.ArrayList<>();
+        for (File file : new File[] {valueFile(key), legacyValueFile(key)})
+            for (String suffix : new String[] {"", ".bak", ".new"}) {
+                File artifact = new File(file.getPath() + suffix);
+                if (!files.contains(artifact)) files.add(artifact);
+            }
+        return files.toArray(new File[0]);
+    }
     private File valueFile(String key) {
         if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory())
             throw new IllegalStateException("Secure store directory unavailable");
+        // Injective escaping: the old '.' -> '_' mapping made "a.b" and "a_b"
+        // share one file under different AAD, so either write destroyed the other.
+        return new File(directory, key.replace("_", "__").replace(".", "_d") + ".enc");
+    }
+    private File legacyValueFile(String key) {
         return new File(directory, key.replace('.', '_') + ".enc");
     }
 }

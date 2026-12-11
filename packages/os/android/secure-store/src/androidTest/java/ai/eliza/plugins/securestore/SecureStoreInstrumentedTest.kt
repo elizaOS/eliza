@@ -54,10 +54,16 @@ class SecureStoreInstrumentedTest {
     private fun clearFixtures() {
         val host = SecureSlots.forHost(context)
         for (key in listOf(first, second)) host.remove(Caller.NativeCaller, key)
-        for (key in listOf(legacy, "native.clock_device")) AtomicFile(legacyFile(key)).delete()
+        for (key in listOf(legacy, "native.clock_device", "test.collision", "test_collision")) {
+            AtomicFile(legacyFile(key)).delete()
+            AtomicFile(valueFile(key)).delete()
+        }
     }
 
     private fun legacyFile(key: String) = File(context.noBackupFilesDir, "eliza-secure-store/" + key.replace('.', '_') + ".enc")
+
+    private fun valueFile(key: String) =
+        File(context.noBackupFilesDir, "eliza-secure-store/" + key.replace("_", "__").replace(".", "_d") + ".enc")
 
     private fun slotFile(directory: File, name: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray(Charsets.UTF_8))
@@ -319,6 +325,21 @@ class SecureStoreInstrumentedTest {
         assertNull(native.snapshot().get(legacy))
     }
 
+    @Test fun dottedAndUnderscoredKeysDoNotShareAFile() {
+        val native = NativeSecureStore(context)
+        native.set("test.collision", "dotted value")
+        native.set("test_collision", "underscored value")
+        assertEquals("dotted value", native.get("test.collision"))
+        assertEquals("underscored value", native.get("test_collision"))
+        assertTrue(native.remove("test.collision"))
+        assertNull(native.get("test.collision"))
+        assertEquals("underscored value", native.get("test_collision"))
+        for (key in listOf("../escape", "nested/key")) {
+            try { native.set(key, "value"); fail("Separator key accepted: " + key) }
+            catch (_: IllegalArgumentException) {}
+        }
+    }
+
     @Test fun clockIdentityIsStableNativeOnlyAndNeverRotatesMalformedExistingState() {
         val native = NativeSecureStore(context)
         val identity = native.ensureClockDevice()
@@ -327,16 +348,16 @@ class SecureStoreInstrumentedTest {
         val reopened = NativeSecureStore(context).ensureClockDevice()
         assertEquals(identity.installationId, reopened.installationId)
         assertEquals(identity.deviceKey, reopened.deviceKey)
-        assertFalse(legacyFile("native.clock_device").readText().contains(identity.deviceKey))
+        assertFalse(valueFile("native.clock_device").readText().contains(identity.deviceKey))
         for (method in listOf("get", "set", "remove"))
             assertEquals("denied", call(method, "native.clock_device", "{\"replacement\":true}").getString("error"))
-        val pending = File(legacyFile("native.clock_device").path + ".new")
-        AtomicFile(legacyFile("native.clock_device")).delete()
+        val pending = File(valueFile("native.clock_device").path + ".new")
+        AtomicFile(valueFile("native.clock_device")).delete()
         pending.writeText("test-only interrupted ciphertext")
         try { native.ensureClockDevice(); fail("Interrupted identity replaced silently") }
         catch (_: IllegalStateException) {}
         assertTrue(pending.exists())
-        assertFalse(legacyFile("native.clock_device").exists())
+        assertFalse(valueFile("native.clock_device").exists())
         pending.delete()
     }
 }
