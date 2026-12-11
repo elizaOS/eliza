@@ -239,7 +239,23 @@ public final class BrowserEffectWatch {
 
     /** As effect-watch.mjs: the last two or three host labels match. */
     private static boolean sameSite(String host, String page) {
-        return host.equals(page) || tail(host, 2).equals(tail(page, 2)) || tail(host, 3).equals(tail(page, 3));
+        String a = normalizeHost(host), b = normalizeHost(page);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        if (isIpLiteral(a) || isIpLiteral(b)) return false;
+        return tail(a, 2).equals(tail(b, 2)) || tail(a, 3).equals(tail(b, 3));
+    }
+
+    private static String normalizeHost(String host) {
+        if (host == null) return "";
+        String lower = host.toLowerCase(Locale.ROOT);
+        int end = lower.length();
+        while (end > 0 && lower.charAt(end - 1) == '.') end--;
+        return lower.substring(0, end);
+    }
+
+    private static boolean isIpLiteral(String host) {
+        return host.startsWith("[") || host.indexOf(':') >= 0 || host.matches("\\d+(\\.\\d+){3}");
     }
 
     private static String tail(String host, int count) {
