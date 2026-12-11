@@ -27,6 +27,7 @@ import {
   handleTextToSpeech,
   handleTranscription,
   isCerebrasMode,
+  isEvoLinkMode,
   isWireStrictSchema,
   isCerebrasReasoningPart,
   loadedEncodingNames,
@@ -472,6 +473,12 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k]), () => false),
     "https://proxy.example.com/v1",
   )
+
+  assert.strictEqual(isCerebrasMode(makeRuntime({ OPENAI_BASE_URL: "https://api.cerebras.ai/v1" })), true)
+  assert.strictEqual(isCerebrasMode(makeRuntime({ OPENAI_BASE_URL: "https://proxy.example.com/.cerebras.ai/v1" })), false)
+  assert.strictEqual(isCerebrasMode(makeRuntime({ OPENAI_BASE_URL: "https://proxy.example.com/v1?next=.cerebras.ai/" })), false)
+  assert.strictEqual(isEvoLinkMode(makeRuntime({ OPENAI_BASE_URL: "https://direct.evolink.ai/v1" })), true)
+  assert.strictEqual(isEvoLinkMode(makeRuntime({ OPENAI_BASE_URL: "https://proxy.example.com/.evolink.ai/v1" })), false)
 
   const cerebrasRegs: RecordedModelReg[] = []
   const cerebrasRt = makeRuntime({ ELIZA_PROVIDER: "cerebras", CEREBRAS_API_KEY: "csk" }, [], cerebrasRegs)
