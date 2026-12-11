@@ -84,10 +84,11 @@ public final class CloudRequestPolicy {
       List<String> keys = queriesFor.apply("/" + String.join("/", route.path()));
       if (route.method() != Method.GET || !mailRoute(route) || keys == null) continue;
       reads.add(new RouteGate.Route(Method.GET, RouteGate.Delivery.BUFFERED,
-        route.path().stream().map(RouteGate.Piece::new).toList(),
+        route.path().stream().map(segment -> segment.startsWith(":") ? RouteGate.Piece.PARAM : new RouteGate.Piece(segment)).toList(),
         keys.stream().map(key -> new RouteGate.QueryRule(key, RouteGate.Accept.ANY)).toList(), null));
     }
-    return new CloudRequestPolicy(List.of(new RouteGate.Group(List.of(google()), "", reads)));
+    boolean parameterized = reads.stream().anyMatch(r -> r.path().stream().anyMatch(RouteGate.Piece::isParam));
+    return new CloudRequestPolicy(List.of(new RouteGate.Group(List.of(google()), parameterized ? GoogleBrokerPolicy.EVENT_ID_PATTERN : "", reads)));
   }
 
   public boolean loaded() { return gate.table() == RouteGate.Table.LOADED; }

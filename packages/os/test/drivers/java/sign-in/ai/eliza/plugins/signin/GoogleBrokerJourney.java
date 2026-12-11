@@ -1,4 +1,4 @@
-// spec/os/signIn/cloudRequests.md, "Story: Let my agent read my mail without holding a mail credential"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/os/signIn/cloudRequests.md, "Story: Let my agent read my mail without holding a mail credential"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.AgentCredentials;
@@ -30,6 +30,9 @@ public final class GoogleBrokerJourney {
   private static final CloudRequests.MailAuthority OWNER_LEASE = new CloudRequests.MailAuthority(new Account("user-1", "org-1"), 3);
   private static final String ACCOUNTS = "/api/v1/eliza/google/accounts?side=owner";
   private static final String SEARCH = "/api/v1/eliza/google/gmail/search?side=owner&grantId=g1&query=in%3Ainbox&maxResults=25";
+  private static final String CALENDARS = "/api/v1/eliza/google/calendar/calendars?grantId=g1";
+  private static final String CALENDAR_FEED = "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC";
+  private static final String CALENDAR_EVENT = "/api/v1/eliza/google/calendar/events/ev_1-a?grantId=g1&calendarId=primary&expectedAccountId=sub1";
 
   private GoogleBrokerJourney() {}
 
@@ -128,9 +131,18 @@ public final class GoogleBrokerJourney {
       answer.set(new CloudRequests.Answered(200, null, "application/json", null, null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
       seen.add(take("accounts", read(first, ACCOUNTS)));
       seen.add(take("search", read(first, SEARCH)));
+      seen.add(take("calendars", read(first, CALENDARS)));
+      seen.add(take("calendarFeed", read(first, CALENDAR_FEED)));
+      seen.add(take("calendarEvent", read(first, CALENDAR_EVENT)));
+      seen.add(take("calendarEventTraversal", read(first, "/api/v1/eliza/google/calendar/events/..%2Ffeed?grantId=g1")));
+      seen.add(take("calendarEventNested", read(first, "/api/v1/eliza/google/calendar/events/ev1/extra?grantId=g1")));
+      seen.add(take("calendarEventsRoot", read(first, "/api/v1/eliza/google/calendar/events?grantId=g1")));
+      seen.add(take("calendarUnlistedField", read(first, "/api/v1/eliza/google/calendar/feed?grantId=g1&query=taco")));
+      seen.add(take("calendarPost", ask(first, "POST", "/api/v1/eliza/google/calendar/events", first.bearer(), "", "{}")));
+      seen.add(take("calendarPatch", ask(first, "PATCH", "/api/v1/eliza/google/calendar/events/ev_1-a", first.bearer(), "", "{}")));
+      seen.add(take("calendarDelete", ask(first, "DELETE", "/api/v1/eliza/google/calendar/events/ev_1-a", first.bearer(), "", null)));
       seen.add(take("messageRead", read(first, "/api/v1/eliza/google/gmail/read?messageId=m1")));
       seen.add(take("unlistedField", read(first, "/api/v1/eliza/google/gmail/search?side=owner&messageId=m1")));
-      seen.add(take("calendarFeed", read(first, "/api/v1/eliza/google/calendar/feed?grantId=g1")));
       seen.add(take("outsideThePrefix", ask(first, "GET", "", first.bearer(), "", null)));
       seen.add(take("post", ask(first, "POST", ACCOUNTS, first.bearer(), "", "{}")));
       seen.add(take("withBody", ask(first, "GET", ACCOUNTS, first.bearer(), "", "{}")));

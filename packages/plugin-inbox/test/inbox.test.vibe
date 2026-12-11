@@ -1,6 +1,6 @@
 // spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/drafts.md, "Story: Open a provider draft without losing my saved draft"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/backgroundNotices.md, "Story: Open the Inbox or ask about the exact notification I tapped"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/failures.md, "Story: Know what happened when Gmail fails"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
 import { assert, it } from "@effect/vitest"
-import { activityLabel, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
+import { activityLabel, defineRoutes, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
 import { AgentRuntime, Service, stringToUuid, readSecretSetting, type IAgentRuntime, type Memory, type ServiceTypeName, type State, type UUID } from "@elizaos/core"
 import { TestClock } from "effect/testing"
 import {
@@ -1130,6 +1130,23 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(sentCount, 1)
 
   const pluginRoutes = inboxPlugin.routes ?? inboxRoutes(() => runtime)
+  const gate = defineRoutes(pluginRoutes.map(({ method, path }) => ({ method, path })))
+  assert.strictEqual(gate.admit({
+    method: "GET",
+    target: "/api/lifeops/inbox/triage",
+    streamed: false,
+    body: undefined,
+  }).tag, "Admitted")
+  const body = new TextEncoder().encode("{}")
+  for (const action of ["reply", "snooze", "archive", "approve"]) {
+    assert.strictEqual(gate.admit({
+      method: "POST",
+      target: `/api/lifeops/inbox/${entryId}/${action}`,
+      streamed: false,
+      body,
+    }).tag, "Admitted", action)
+  }
+  assert.equal(sentCount, 1)
   const getTriage = pluginRoutes.find((r) => r.method === "GET" && r.path === "/api/lifeops/inbox/triage")
   const postTriage = pluginRoutes.find((r) => r.method === "POST" && r.path === "/api/lifeops/inbox/triage")
   assert.isDefined(getTriage)
@@ -1164,10 +1181,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isTrue(repo.claimReplySend(reinserted.id, "On it"))
   assert.isTrue(repo.confirmReplySent(reinserted.id))
   const second = repo.storeTriage({ source: "slack", sourceMessageId: "s-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Deploy check?" })
-  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/:id/snooze")!
+  const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/snooze")!
   const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
   assert.equal(snoozed.status, 200)
-  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/:id/archive")!
+  const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/archive")!
   const archived = try promise(() => Promise.resolve(archiveRoute.handler(routeInput({}, new Map([["id", second.id]])))))
   assert.equal(archived.status, 200)
 
@@ -1194,6 +1211,9 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(stripSubjectReplyPrefixes("Re: Fwd: Re: Launch Plan"), "Launch Plan")
   assert.equal(normalizeGeneratedGmailReplyDraftBody("<think>plan</think>```text\nSubject: X\n\nSounds good!\n```"), "Sounds good!")
   assert.equal(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
+  assert.isNull(extractAsciiEmailAddress(".ana@example.com"))
+  assert.isNull(extractAsciiEmailAddress("ana.@example.com"))
+  assert.isNull(extractAsciiEmailAddress("ana..lee@example.com"))
   assert.equal(buildDeepLink({ source: "slack", world: { teamId: "T1" }, room: { channelId: "C1" }, messageId: "p1700000000123456" }), "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456")
   assert.equal(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;-;+15551234567" } }), "imessage://+15551234567")
   assert.equal(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")

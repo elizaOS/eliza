@@ -357,6 +357,11 @@ export function workerReady(env: ProfileBindings): Promise<Response | undefined>
   })
 }
 
+export function workerLifetimeProEmailDomain(env: ProfileBindings): string | undefined {
+  const ready = prepared.get(env)
+  return ready?.profile.environments[ready.environment].billing?.lifetimeProEmailDomain
+}
+
 export function workerManagedGoogle(env: ProfileBindings): boolean {
   const ready = prepared.get(env)
   return ready !== undefined && capabilityEnabled(ready.profile.environments[ready.environment], "managedGoogle")

@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-native-contacts",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Android Contacts overlay app — wraps the @elizaos/plugin-native-contacts/bridge native plugin.",
   "license": "MIT",

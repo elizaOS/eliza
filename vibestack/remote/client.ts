@@ -15,7 +15,7 @@ import {
 } from "./machine.ts";
 import type { JobListing } from "./job.ts";
 import { appendJsonlRotated } from "./lock.ts";
-import { BOX_NODE, boxRequirements, isOutput, requirementsFor, returnsToLaptop, type Requirements } from "./project.ts";
+import { BOX_NODE, boxRequirements, isOutput, oomAdvice, requirementsFor, returnsToLaptop, type Requirements } from "./project.ts";
 import { providerFor } from "./provider.ts";
 import { destination, gitSshCommand, repoUrl, shellQuote, sshControl, sshOptions, sshRun, type Box, type BoxWant, type Provider } from "./ssh.ts";
 import { applyDelta, diffTrees, git, safePath, snapshot, type Snapshot } from "./tree.ts";
@@ -90,6 +90,8 @@ async function installAgent(box: Box, machine: MachineConfig, force: boolean, ke
       const bootstrap = fs.readFileSync(files.find((file) => path.basename(file) === "bootstrap.sh")!);
       const boot = await sshRun(box.ssh, shellQuote(["bash", "-s", "--", `v${BOX_NODE}`, os.homedir()]), { input: bootstrap });
       if (boot.code !== 0) throw new Error(`box bootstrap failed: ${boot.stderr.trim().split("\n").slice(-3).join(" ")}`);
+      const bootMessages = boot.stderr.replaceAll("\u001b[2m", "").replaceAll("\u001b[0m", "");
+      for (const message of bootMessages.matchAll(/^\[remote\] (box: .*)$/gm)) note(message[1]!);
     }
     const uploads: Promise<void>[] = [];
     if (needs.upload) {
@@ -881,19 +883,11 @@ function explain(record: RunRecord) {
   if (record.outcome === "oom") {
     const command = record.script ?? record.argv.join(" ");
     const key = `remote.${record.script ? `commands.${record.script}.` : ""}memoryGb`;
-    // A run alone may grow into nearly the whole box: past that, it must take less at once, not ask for more.
-    if (record.requestedBytes > record.limitBytes || record.limitBytes >= 0.85 * record.boxMemoryBytes) {
-      note(`out of memory: ${command} used all ${gb(record.limitBytes)} GB a run may have on this box (${gb(record.boxMemoryBytes)} GB). ` +
-        `Run fewer of its tasks or test workers at once (TURBO_CONCURRENCY, VITEST_MAX_WORKERS in remote.env).`);
-    } else {
-      note(`out of memory: ${command} hit its ${gb(record.limitBytes)} GB limit while other runs held the rest of the box (${gb(record.boxMemoryBytes)} GB). ` +
-        `Raise ${key} in vibestack.json so it waits until that much is free.`);
-    }
+    note(`${oomAdvice({ command, cause: record.oomCause, limitBytes: record.limitBytes, requestedBytes: record.requestedBytes, boxBytes: record.boxMemoryBytes, key })}.`);
   }
   if (record.waitedMs > 5000) note(`waited ${(record.waitedMs / 1000).toFixed(0)}s for memory on the box`);
 }
 
-const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 export const indexFileOf = (worktree: Worktree) => path.join(worktree.gitDir, "vibestack-remote.index");
 
 function boxContext(worktree: Worktree): { provider: Provider; want: BoxWant; machine: MachineConfig } {
@@ -923,19 +917,54 @@ const readText = (file: string) => { try { return fs.readFileSync(file, "utf8");
  */
 const QUINT_EVALUATOR = `v=$(node -p "require('@informalsystems/quint/dist/src/rust/binaryManager.js').QUINT_EVALUATOR_VERSION" 2>/dev/null) || exit 0; d="$HOME/.quint/rust-evaluator-$v"; [ -x "$d/quint_evaluator" ] || { mkdir -p "$d" && curl -fsSL --retry 3 --retry-all-errors "https://github.com/quint-co/quint/releases/download/evaluator/$v/quint_evaluator-$(uname -m)-unknown-linux-gnu.tar.gz" | tar -xz -C "$d"; }`;
 
+function remoteNeedsChromium(root: string): boolean {
+  const raw = readText(path.join(root, "vibestack.json"));
+  if (!raw) return true;
+  let config: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return true;
+    config = parsed as Record<string, unknown>;
+  } catch {
+    return true;
+  }
+  const stages = config.stages as Record<string, unknown> | undefined;
+  const defaults = config.defaults as Record<string, unknown> | undefined;
+  const defaultStages = defaults?.stages as Record<string, unknown> | undefined;
+  if (stages?.explore === "skip" || defaultStages?.explore === "skip") return false;
+  const explore = config.explore as Record<string, unknown> | undefined;
+  if (explore?.command || explore?.url) return true;
+  const lang = typeof defaults?.lang === "string" ? defaults.lang : undefined;
+  const nonWebLangs = new Set(["rust", "python", "solidity", "solana", "swift", "kotlin", "specs-only"]);
+  if (lang && nonWebLangs.has(lang)) {
+    const owners = ((config.spec as Record<string, unknown> | undefined)?.owners ?? {}) as Record<string, unknown>;
+    return Object.values(owners).some((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const owner = entry as Record<string, unknown>;
+      const ownerExplore = owner.explore as Record<string, unknown> | undefined;
+      const ownerStages = owner.stages as Record<string, unknown> | undefined;
+      if (ownerStages?.explore === "skip") return false;
+      if (ownerExplore?.command || ownerExplore?.url) return true;
+      return owner.lang === "ts" || owner.lang === "vibelang";
+    });
+  }
+  return true;
+}
+
 /**
  * Provisioning for a project that names none. A project on vibestack, and vibestack's own checkout, run
  * `doctor --install`, which installs every tool `pnpm check` runs through vibestack's own Playwright and Quint.
- * Any other project gets Playwright's Chromium when its root declares Playwright, whose bin only a root
- * dependency links, and Quint's evaluator where its lockfile has Quint.
+ * Any other project gets Playwright's Chromium when its root declares Playwright and explore is not skipped,
+ * and Quint's evaluator where its lockfile has Quint.
  */
 export function defaultProvision(root: string): string[] {
-  const manifest = JSON.parse(readText(path.join(root, "package.json")) || "{}") as Record<string, Record<string, string> | undefined>;
+  const hasPkg = exists(root, "package.json");
+  const manifest = hasPkg ? JSON.parse(readText(path.join(root, "package.json")) || "{}") as Record<string, Record<string, string> | undefined> : {};
   const declares = (name: string) => ["dependencies", "devDependencies"].some((field) => manifest[field]?.[name] !== undefined);
   if (exists(root, "vibestack/spec.ts")) return ["node vibestack/spec.ts doctor --install"];
   if (declares("vibestack")) return ["pnpm exec vibestack doctor --install"];
   return [
-    ...(declares("playwright") || declares("@playwright/test") ? ["pnpm exec playwright install --with-deps chromium"] : []),
+    ...((declares("playwright") || declares("@playwright/test")) && remoteNeedsChromium(root) ? ["pnpm exec playwright install --with-deps chromium"] : []),
     ...(readText(path.join(root, "pnpm-lock.yaml")).includes("@informalsystems/quint") ? [QUINT_EVALUATOR] : []),
   ];
 }
@@ -1033,7 +1062,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
     agent, repoKey: inv.worktree.repoKey, key: inv.worktree.key, worktree: inv.worktree.path, home: os.homedir(), cwd: cwdOf(inv),
     origin: originOf(inv.worktree), upstream, state: snap.commit, tree: snap.tree, head: snap.head,
     delivered: readState<string>("delivered", inv.worktree.key) ?? null, argv: inv.argv, script: inv.script, env, needs,
-    job: jobKey(inv, snap, env), stayOn: provider.stayOn(), packs: packRemote(machine),
+    job: jobKey(inv, snap, env), stayOn: provider.stayOn(box), packs: packRemote(machine),
   };
   try {
     // Each cure is tried once: a box that is shutting down is woken, a box without this agent gets it.
