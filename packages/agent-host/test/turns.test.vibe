@@ -621,7 +621,7 @@ it.live('A reply quotes only the selected message in its own conversation and re
   })
 })
 
-it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a failed turn keeps its kind and names its fix, live wait and Cloud's own code, a turn that failed for no named cause is a provider issue I can retry, a turn through an outage retries once at the time the outage names, a failure after the reply is stored adds no second message, and a restart replays or answers a cut turn once (spec/agent/conversation/turns.md, "A message is refused, joined, replayed or admitted by its key, its room and the backend"; spec/agent/conversation/turns.md, "A turn that failed before any reply, for no cause the binding named, is stored as a provider issue"; spec/agent/conversation/turns.md, "A room runs one turn at a time, and only an admitted or recovered message changes anything"; spec/agent/conversation/turns.md, "Every turn ends once, storing its reply with its kind, or answering that no reply exists"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/conversation/turns.md, "After a restart a repeat replays the stored reply, and a turn the restart cut is never run again"; spec/agent/conversation/conversations.md, "A history row carries its send key only on the owner's message, and a failure kind, what ended its turn and Cloud's funds code only on the agent's reply"; spec/agent/conversation/conversations.md, "Messages and model-call log rows arrive only in a published conversation"; spec/agent/conversation/turns.md, "A reply that spent credits on a refusal naming Cloud's own code carries that code, and every other reply carries none"; spec/agent/conversation/turns.md, "An aborted reply records what ended its turn, and never in its text"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/conversation/turns.md, "A rate-limited reply stores who set the limit, and every other reply stores none"; spec/agent/conversation/turns.md, "A re-send the binding refuses for the limit its turn met keeps who set that limit"; spec/agent/models/binding.md, "The retry after an outage waits for the time the outage names, at least one second and at most five")`, effect () => {
+it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a failed turn keeps its kind and names its fix, live wait and Cloud's own code, a turn that failed for no named cause is a provider issue I can retry, a turn through an outage retries once at the time the outage names, a failure after the reply is stored adds no second message, and a restart replays or answers a cut turn once (spec/agent/conversation/turns.md, "A message is refused, joined, replayed or admitted by its key, its room and the backend"; spec/agent/conversation/turns.md, "A turn that failed before any reply, for no cause the binding named, is stored as a provider issue"; spec/agent/conversation/turns.md, "A room runs one turn at a time, and only an admitted or recovered message changes anything"; spec/agent/conversation/turns.md, "Every turn ends once, storing its reply with its kind, or answering that no reply exists"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/conversation/turns.md, "After a restart a repeat replays the stored reply, and a turn the restart cut is never run again"; spec/agent/conversation/conversations.md, "A history row carries its send key only on the owner's message, and a failure kind, what ended its turn and Cloud's funds code only on the agent's reply"; spec/agent/conversation/conversations.md, "Messages and model-call log rows arrive only in a published conversation"; spec/agent/conversation/turns.md, "A reply that spent credits on a refusal naming Cloud's own code carries that code, and every other reply carries none"; spec/agent/conversation/turns.md, "An aborted reply records what ended its turn, and never in its text"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/conversation/turns.md, "A rate-limited reply stores who set the limit, and every other reply stores none"; spec/agent/conversation/turns.md, "A re-send the binding refuses for the limit its turn met keeps who set that limit"; spec/agent/models/binding.md, "The retry after an outage waits for the time the outage names, at least one second and at most five"; spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const state = try scratch("turns")
   const first = try cloudAgent(cloud, state)
@@ -750,6 +750,29 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
     assert.deepStrictEqual([longReplay.status, longReply.messageId, longReply.userMessageId, longReply.text === longText, longReply.fullText === longText],
       [200, long.replyId, long.inputId, true, true])
     assert.deepStrictEqual(unreadableReplay, { status: 503, body: { error: "ASSISTANT_RESPONSE_UNAVAILABLE" } })
+  })
+  try Effect.sync(() => cloud.script(text("Joined answer.")))
+  const superseded = try send(second, id, { text: "Cut short, joined.", clientMessageId: "m-cut-joined", supersedes: "m-cut" })
+  const afterSupersede = try host("messages after supersede", () => roomMessages(second.agent.runtime, roomId))
+  try Effect.try(() => {
+    assert.deepStrictEqual({ status: superseded.status, text: replyOf(superseded).text, failureKind: replyOf(superseded).failureKind },
+      { status: 200, text: "Joined answer.", failureKind: undefined })
+    const userTexts = afterSupersede.filter((memory: Memory) => memory.entityId !== second.agent.runtime.agentId).map((memory: Memory) => memory.content.text)
+    const cutReplyLeft = afterSupersede.filter((memory: Memory) => memory.content.inReplyTo === replyOf(cut).userMessageId)
+    assert.deepStrictEqual({ replaced: !userTexts.includes("Cut short."), joined: userTexts.includes("Cut short, joined."), cutReplyLeft: cutReplyLeft.length },
+      { replaced: true, joined: true, cutReplyLeft: 0 })
+  })
+  // spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces"
+  try Effect.sync(() => cloud.script(text("Kept answer.")))
+  const keptFailed = try send(second, id, { text: "Keep the failed one.", clientMessageId: "m-keep-failed", supersedes: "m-5" })
+  const afterKeptFailed = try host("messages after a non-aborted supersede", () => roomMessages(second.agent.runtime, roomId))
+  try Effect.try(() => {
+    assert.deepStrictEqual({ status: keptFailed.status, text: replyOf(keptFailed).text, failureKind: replyOf(keptFailed).failureKind },
+      { status: 200, text: "Kept answer.", failureKind: undefined })
+    const keptUserTexts = afterKeptFailed.filter((memory: Memory) => memory.entityId !== second.agent.runtime.agentId).map((memory: Memory) => memory.content.text)
+    const failedReplyLeft = afterKeptFailed.filter((memory: Memory) => memory.content.inReplyTo === replyOf(unnamed).userMessageId)
+    assert.deepStrictEqual({ kept: keptUserTexts.includes("Say something."), joined: keptUserTexts.includes("Keep the failed one."), failedReplyLeft: failedReplyLeft.length },
+      { kept: true, joined: true, failedReplyLeft: 1 })
   })
 }, 240_000)
 

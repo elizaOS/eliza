@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-gateway",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Connects the app to an Eliza Gateway with discovery, RPC, and realtime events.",
   "license": "MIT",
