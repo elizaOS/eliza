@@ -59,9 +59,6 @@ export effect function markJournalEntryApplying(attemptId: string, client?: Acti
   const journal = try Machine
   const current = try journal.get()
   if (current.tag === "Applying" && current.attemptId === attemptId) {
-    // Replay of the same attempt: the first call may have failed at the
-    // durable client after the machine transitioned, so re-drive the
-    // client write instead of refusing the retry (as reserve/finish do).
     if (client !== undefined) {
       try tryPromise(() => client.markApplying({
         scope: current.reserved.ownerScope,
