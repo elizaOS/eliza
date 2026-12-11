@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/os",
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "Android device image, Android host build, app updates, owned Chromium browser and inference.",
   "license": "MIT",
@@ -76,17 +76,18 @@
   "dependencies": {
     "@effect/platform-node": "4.1.1",
     "@effect/platform-node-shared": "4.1.1",
+    "@elizaos/agent": "workspace:*",
     "effect": "4.1.1",
     "esbuild": "catalog:",
     "jsonc-parser": "3.3.1",
     "punycode": "catalog:",
+    "saxes": "6.0.0",
     "tldts": "catalog:",
     "vibelang-runtime": "0.0.13",
     "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@effect/vitest": "4.1.1",
-    "@elizaos/agent": "workspace:*",
     "@elizaos/agent-host": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",
     "@types/node": "catalog:",
