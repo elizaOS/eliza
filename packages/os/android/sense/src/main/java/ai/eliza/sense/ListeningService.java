@@ -227,7 +227,13 @@ public class ListeningService extends Service {
  }
 
  private synchronized void startCapture(){
-  if(capture!=null||record!=null)return;
+  if(capture!=null)return;
+  if(record!=null){
+   // A retained record is one whose release was never confirmed; it cannot admit a
+   // replacement, so retry the stop on the mic-open cadence instead of no-oping forever.
+   if(!destroyed)main.postDelayed(reapply,30_000);
+   return;
+  }
   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return;
   boolean hotword=checkSelfPermission("android.permission.CAPTURE_AUDIO_HOTWORD")==PackageManager.PERMISSION_GRANTED;
   int bytes=Math.max(AudioRecord.getMinBufferSize(SpeechGate.SAMPLE_RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT),SpeechGate.FRAME_SAMPLES*2*10);
@@ -272,6 +278,7 @@ public class ListeningService extends Service {
    // Retain ownership for another Stop; an unconfirmed release cannot admit a replacement.
    record=current;
    Log.w(TAG,"Microphone release unconfirmed: "+failed.getClass().getSimpleName());
+   if(!destroyed)main.postDelayed(reapply,30_000);
   }
   if(released){
    if(thread!=null||current!=null)new ListenerStore(this).setSessionOpen(false);
