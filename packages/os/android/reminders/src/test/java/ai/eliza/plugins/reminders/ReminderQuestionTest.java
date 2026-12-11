@@ -135,6 +135,20 @@ public class ReminderQuestionTest {
    assertEquals(expected,notice.getSmallIcon().getResId());assertEquals(expected,notice.publicVersion.getSmallIcon().getResId());
   }
  }
+ @Test public void failedDeliveryRearmsARetryInsteadOfStrandingTheReminder()throws Exception{
+  Context context=RuntimeEnvironment.getApplication();String name="deliveryretry"+UUID.randomUUID().toString().replace("-","");Memory memory=new Memory(name);ReminderConfiguration config=configuration(name,false);ReminderEngine engine=ReminderEngine.get(context,config,c->memory);
+  engine.schedule("reminder","Synthetic reminder","Owned fixture",System.currentTimeMillis()+3_600_000,null,null);
+  org.robolectric.shadows.ShadowAlarmManager alarms=org.robolectric.Shadows.shadowOf(context.getSystemService(AlarmManager.class));
+  memory.fail=true;deliver(context,engine,config,"reminder");
+  assertFalse("Tap storage failure posts nothing",noticed(context,config,"reminder"));
+  assertEquals("scheduled",engine.read("reminder").getString("status"));
+  long now=System.currentTimeMillis();boolean retry=false;
+  for(org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm:alarms.getScheduledAlarms())if(alarm.getTriggerAtMs()>now&&alarm.getTriggerAtMs()<=now+60000L)retry=true;
+  assertTrue("Failed delivery re-arms a retry alarm",retry);
+  memory.fail=false;deliver(context,engine,config,"reminder");
+  assertTrue("Healed delivery posts without a restart",noticed(context,config,"reminder"));
+  assertEquals("posted",engine.read("reminder").getString("status"));
+ }
  @org.robolectric.annotation.Implements(AlarmManager.class)
  public static class WithdrawnExactAlarm extends org.robolectric.shadows.ShadowAlarmManager {
   static int attempted;

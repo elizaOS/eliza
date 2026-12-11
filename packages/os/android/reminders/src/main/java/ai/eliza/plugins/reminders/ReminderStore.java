@@ -331,6 +331,13 @@ final class ReminderStore {
    if(!prefs(context).edit().putString(id, value.toString()).commit())throw new IllegalStateException("Reminder state could not be saved");
   } catch (RuntimeException | JSONException ignored) {
    // The persisted record stays unresolved if the provider/system fails; no false delivered receipt.
+   // The alarm that brought us here is consumed, so re-arm a short retry instead of
+   // leaving a past-due scheduled row that nothing wakes until the next restore.
+   try {
+    JSONObject current = read(context, id);
+    if (current != null && !deletionSuspended(current) && !noAlert(current) && "scheduled".equals(current.optString("status")) && current.getLong("at") <= System.currentTimeMillis())
+     arm(context, id, System.currentTimeMillis() + 60000L);
+   } catch (RuntimeException | JSONException retryUnavailable) { /* Restore remains the fallback. */ }
   }
  }
 
