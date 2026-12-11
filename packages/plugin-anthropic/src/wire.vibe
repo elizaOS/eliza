@@ -449,7 +449,22 @@ export function resolveSystemAndMessages(options: {
       : [],
   ).filter((part) => part.length > 0 && part !== baseSystem?.trim())
 
-  const combinedSystem = [baseSystem, ...extraSystemParts]
+  const leadingAssistantParts: string[] = []
+  for (const message of dedupedMessages ?? []) {
+    if (message.role === "system" || message.role === "developer") continue
+    if (message.role !== "assistant") break
+    if (typeof message.content === "string" && message.content.trim() !== "") {
+      leadingAssistantParts.push(message.content.trim())
+    } else if (Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (isRecord(part) && part.type === "text" && typeof part.text === "string" && part.text.trim() !== "") {
+          leadingAssistantParts.push(part.text.trim())
+        }
+      }
+    }
+  }
+
+  const combinedSystem = [baseSystem, ...extraSystemParts, ...leadingAssistantParts]
     .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
     .join("\n\n")
   const systemPrompt = combinedSystem.length > 0 ? combinedSystem : undefined
@@ -471,11 +486,13 @@ export function resolveSystemAndMessages(options: {
 
   let wireMessages: AnthropicWireMessage[]
   if (dedupedMessages && dedupedMessages.length > 0) {
-    const converted = mergeConsecutiveToolResultUsers(
+    const convertedAll = mergeConsecutiveToolResultUsers(
       dedupedMessages
         .map(toWireMessage)
         .filter((msg): msg is AnthropicWireMessage => msg !== undefined),
     )
+    const firstUserIndex = convertedAll.findIndex((msg) => msg.role === "user")
+    const converted = firstUserIndex === -1 ? [] : convertedAll.slice(firstUserIndex)
     if (segments) {
       const dynamicSegments = segments.filter((segment) => !segment.stable)
       if (dynamicSegments.length > 0 || (attachments?.length ?? 0) > 0) {

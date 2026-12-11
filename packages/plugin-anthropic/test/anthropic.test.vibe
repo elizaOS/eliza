@@ -1019,6 +1019,20 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { type: "tool_use", id: "legacy", name: "weather", input: { units: "metric" } },
       ])
 
+      const greetingReply = await handleTextSmall(rt, {
+        messages: [
+          { role: "assistant", content: "Hello, I am Ada. Ask me anything." },
+          { role: "user", content: "What can you do?" },
+        ],
+      })
+      assert.strictEqual(typeof greetingReply === "string" ? greetingReply : greetingReply.text, "attachment-ok")
+      const greetingMessages = server.requests.at(-1)?.json?.messages as Array<{ role: string; content: unknown }>
+      assert.deepStrictEqual(greetingMessages, [
+        { role: "user", content: "What can you do?" },
+      ])
+      const greetingSystem = server.requests.at(-1)?.json?.system as Array<{ text: string }> | undefined
+      assert.ok(greetingSystem?.some((block) => block.text.includes("Hello, I am Ada. Ask me anything.")))
+
       const described = await handleImageDescription(rt, { imageUrl: "https://example.com/bridge.png" })
       assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 128_000)
       assert.deepStrictEqual(described, {
