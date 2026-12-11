@@ -281,7 +281,14 @@ export function reviewDiff(
   const findings: DiffGateFinding[] = []
   let secretCount = 0
   let criticalCount = 0
-  const addedLines = changeSet.diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++ ")).join("\n")
+  let inHunk = false
+  const addedLines = changeSet.diff.split("\n").filter((line) => {
+    if (line.startsWith("diff --git ")) inHunk = false
+    else if (line.startsWith("@@")) inHunk = true
+    if (!line.startsWith("+")) return false
+    const isFileHeader = !inHunk && /^\+\+\+ (?:b\/\S+|\/dev\/null)(?:\t.*)?$/u.test(line)
+    return !isFileHeader
+  }).join("\n")
   for (const pattern of DIFF_SECRET_PATTERNS) {
     if (pattern.test(addedLines)) {
       secretCount += 1
