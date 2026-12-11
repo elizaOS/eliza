@@ -853,6 +853,9 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
   provide NodeServices.layer {
     const limited = try world({ WALLET_EVM_MAX_FEE_ATOMIC: "1" })
     const fenced = try world({ WALLET_TRANSFER_RECIPIENTS: "0x000000000000000000000000000000000000dEaD" })
+    const lowerFenced = try world({ WALLET_TRANSFER_RECIPIENTS: "0x000000000000000000000000000000000000dead" })
+    const { request: lowerAsked } = try lowerFenced.wallet.ask({ family: "EvmWallet", token: "", recipient: "0x000000000000000000000000000000000000dEaD", amount: "0.001" }, "OwnerAsks")
+    const lowerReview = try outcome(lowerFenced.wallet.review(lowerAsked.id))
     const { wallet, chain } = try world()
     const transfer = (to: Chain) => ({ family: "EvmWallet" as const, token: "", recipient: to.recipient, amount: "0.001" })
     const outside = try Effect.forEach([limited, fenced], effect (other) => {
@@ -867,9 +870,10 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
     const fresh = try wallet.review(asked.id)
     const timely = try outcome(wallet.decide(asked.id, { decision: "approve", intentId: fresh.intentId, commitment: fresh.commitment }))
     try Effect.try(() => assert.deepStrictEqual({
-      outside, late: late.reason, sentLate, timely: timely.value?.status, sends: chain.sent.length, paid: String(chain.balance(chain.recipient)),
+      outside, lower: lowerReview.reason, late: late.reason, sentLate, timely: timely.value?.status, sends: chain.sent.length, paid: String(chain.balance(chain.recipient)),
     }, {
       outside: ["The recipient or the network fee is outside this wallet's limits.", "The recipient or the network fee is outside this wallet's limits."],
+      lower: undefined,
       late: "This wallet review expired.", sentLate: 0, timely: "submitted", sends: 1, paid: AMOUNT,
     }))
   }
