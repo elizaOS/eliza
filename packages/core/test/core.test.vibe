@@ -17,6 +17,8 @@ import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
 import { asError, formatError } from "../src/utils/errors.vibe"
+import { validateHeaderRecord, validateHeaderSafeString } from "../src/capabilities/decoder.vibe"
+import { CapabilityError } from "../src/capabilities/protocol.vibe"
 
 module traceBoundary {
   import { types } from "node:util"
@@ -6350,4 +6352,32 @@ it('Keep a TOON __proto__ key as own data instead of mutating the result prototy
     wrapped: ["[object Object]", "[object Object]", "42"],
     preserved: true,
   })
+})
+
+it.live('A header value carrying any control character except tab fails as a typed capability decode error (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () => effect {
+  const failures: unknown[] = []
+  for (const value of [
+    "a\rb",
+    "a\nb",
+    "a\0b",
+    "a\x01b",
+    "a\x07b",
+    "a\bb",
+    "a\x0bb",
+    "a\x0cb",
+    "a\x0eb",
+    "a\x1fb",
+    "a\x7fb",
+  ]) {
+    failures.push(try Effect.flip(validateHeaderSafeString(value, "x-test", "test.method")))
+  }
+  assert.deepStrictEqual(
+    failures.map((error) => error instanceof CapabilityError && error.code === "CAPABILITY_DECODE_FAILED" ? "decode-failed" : "other"),
+    Array.from({ length: failures.length }, () => "decode-failed"),
+  )
+  const recordFailure = try Effect.flip(validateHeaderRecord({ "x-a": "ok", "x-b": "bad\x01value" }, "headers", "test.method"))
+  assert.instanceOf(recordFailure, CapabilityError)
+  try validateHeaderSafeString("a\tb", "x-test", "test.method")
+  try validateHeaderSafeString("text/plain; charset=utf-8", "x-test", "test.method")
+  try validateHeaderRecord({ "x-a": "ok" }, "headers", "test.method")
 })
