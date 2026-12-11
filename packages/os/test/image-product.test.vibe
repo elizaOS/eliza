@@ -383,6 +383,11 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
 
     assert.deepStrictEqual(try enrollmentOf(request), ["EnrollmentPlanned"])
     assert.isFalse(try files.exists(enrollment))
+    const composed = try files.readFileString(makefile)
+    const commented = composed.replace("$(call inherit-product, vendor/acme/system-updater/product.mk)", "# $(call inherit-product, vendor/acme/system-updater/product.mk)")
+    try files.writeFileString(makefile, commented)
+    assert.deepStrictEqual(try enrollmentOf({ ...request, productMakefileSha256: sha256(commented) }), ["EnrollmentRefused"])
+    try files.writeFileString(makefile, composed)
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, manifestUrl: "http://updates.acme.test/m.json" } }), ["EnrollmentRefused", "ManifestNotHttps"])
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, hosts: ["cdn.acme.test"] } }), ["EnrollmentRefused", "ManifestHostNotListed"])
     assert.deepStrictEqual(try enrollmentOf({ ...request, execute: true, channel: { ...channel, device: "vsoc_x86_64_only" } }), ["EnrollmentRefused", "DeviceDiffers"])
