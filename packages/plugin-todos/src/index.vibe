@@ -210,13 +210,15 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
   return { content: trimmed, todoId: 0 }
 }
 
-function statusFilterOf(raw: string): TodoListFilter {
+function statusFilterOf(raw: string): TodoListFilter | "open" | undefined {
   const normalized = raw.trim().toLowerCase()
+  if (normalized === "") return { tag: "EveryTodo" }
   if (normalized === "pending") return { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }
   if (normalized === "in_progress" || normalized === "in-progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
   if (normalized === "completed" || normalized === "done") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }
   if (normalized === "cancelled" || normalized === "canceled") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" }
-  return { tag: "EveryTodo" }
+  if (normalized === "open" || normalized === "active") return "open"
+  return undefined
 }
 
 const runtimeTodoServices = new WeakMap<IAgentRuntime, TodosService>()
@@ -426,8 +428,12 @@ export const todosAction = defineAction(todoActionInstance, {
     ListTodos: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
-        const rows = await service.list(ownerId, filter)
-        const todos = rows.map((r) => r.value)
+        if (filter === undefined) {
+          return { refused: `Unknown to-do status filter "${input.status.tag === "SomeText" ? input.status.given : ""}". Use pending, in_progress, completed, cancelled, or open.` }
+        }
+        const rows = await service.list(ownerId, filter === "open" ? { tag: "EveryTodo" } : filter)
+        const listed = rows.map((r) => r.value)
+        const todos = filter === "open" ? listed.filter((todo) => todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress") : listed
         return {
           filed: [] as const,
           text: renderTodos(todos, true) || "Your to-do list is empty.",
