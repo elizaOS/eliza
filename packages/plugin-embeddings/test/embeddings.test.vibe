@@ -318,6 +318,8 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
       EMBEDDING_MODEL: "custom-model",
       EMBEDDING_FALLBACK_MODEL: "",
       FEATURE_FLAG: "yes",
+      ON_FLAG: "on",
+      BLANK_FLAG: "  ",
     })
     const probe = await handleTextEmbedding(configured, null)
     assert.strictEqual(probe.length, 384)
@@ -326,6 +328,8 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(getEmbeddingFallbackModel(configured), "custom-model")
     assert.strictEqual(getBooleanSetting(configured, "FEATURE_FLAG", false), true)
     assert.strictEqual(getBooleanSetting(configured, "MISSING_FLAG", true), true)
+    assert.strictEqual(getBooleanSetting(configured, "ON_FLAG", false), true)
+    assert.strictEqual(getBooleanSetting(configured, "BLANK_FLAG", true), true)
     assert.strictEqual(validateEmbeddingDimension(384), 384)
 
     for (const bad of ["1536abc", "384.0", "1e3", "+384", "-384", "0", "0x180"]) {
