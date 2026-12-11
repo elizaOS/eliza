@@ -224,7 +224,7 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const expected = input.query.get("expectedProviderVersion") ?? ""
         const key = input.query.get("idempotencyKey") ?? ""
         const mode = decodeCancellation(input.query.get("cancellationMode"))
-        if (expected === "" || key.trim() === "" || Option.isNone(mode)) {
+        if (expected.trim() === "" || expected.length > 256 || key.trim() === "" || key.length > 256 || Option.isNone(mode)) {
           return refused(400, "CALENDAR_REQUEST_INVALID", "A deletion needs expectedProviderVersion, an idempotency key and a cancellation mode.")
         }
         const scope = input.query.has("recurrenceScope") ? decodeScope(input.query.get("recurrenceScope")) : Option.some("instance" as const)
