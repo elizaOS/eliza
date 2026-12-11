@@ -152,6 +152,22 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
 
     const afterClearCtx = await currentTodosProvider.get(runtime, msg(24, "show"), { values: {}, data: {}, text: "" })
     assert.strictEqual(afterClearCtx.text, "")
+    const punctuationCreated = await todosAction.handler(runtime, msg(25, "add punctuation"), undefined, {
+      parameters: { action: "create", content: "???" },
+    })
+    assert.isTrue(punctuationCreated?.success)
+    const punctuationMiss = await todosAction.handler(runtime, msg(26, "delete punctuation"), undefined, {
+      parameters: { action: "delete", target: "!!!" },
+    })
+    assert.isFalse(punctuationMiss?.success)
+    const punctuationListed = await todosAction.handler(runtime, msg(27, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(punctuationListed?.text ?? "", "???")
+    const punctuationDeleted = await todosAction.handler(runtime, msg(28, "delete exact punctuation"), undefined, {
+      parameters: { action: "delete", target: "???" },
+    })
+    assert.isTrue(punctuationDeleted?.success)
     assert.strictEqual(todosPlugin.name, "@elizaos/plugin-todos")
   })
 })
