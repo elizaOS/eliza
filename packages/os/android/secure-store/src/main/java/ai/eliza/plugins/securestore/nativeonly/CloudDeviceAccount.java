@@ -451,9 +451,6 @@ public final class CloudDeviceAccount {
   synchronized (LOCK) {
    JSONObject pending = newPending(method, duration);
    if (upgrade == null) {
-    // An unacknowledged credential is still a held credential: starting another
-    // sign-in would stage over its ACK slot and lose it without a revocation duty,
-    // as sendEmailSignInCode already refuses to do.
     if (credential() != null || slots.read(ACK) != null) throw new IllegalStateException("Sign out before adding another device account");
    } else {
     JSONObject current = stored();
