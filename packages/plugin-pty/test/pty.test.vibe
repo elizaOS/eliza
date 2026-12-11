@@ -773,7 +773,7 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(astral.omittedChars).toBe(12)
     expect(bounded.truncated).toBe(true)
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
-    expect(bounded.text.length).toBeLessThan(1_100)
+    expect(bounded.text.length).toBeLessThanOrEqual(1_000)
 
     const firstRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
       parameters: { action: "read", sessionId: info.sessionId, maxChars: 500 },
@@ -794,8 +794,9 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       parameters: { action: "read", sessionId: info.sessionId, cursor: afterDelta, maxChars: 1e9 },
     })
     expect((clampedRead.promptData as { truncated: boolean }).truncated).toBe(true)
-    expect(clampedRead.text?.startsWith("[Truncated 10000 earlier chars]\n")).toBe(true)
-    expect(clampedRead.text?.endsWith("b".repeat(50_000))).toBe(true)
+    expect(clampedRead.text?.startsWith("[Truncated 10032 earlier chars]\n")).toBe(true)
+    expect(clampedRead.text?.length).toBe(50_000)
+    expect(clampedRead.text?.endsWith("b".repeat(49_968))).toBe(true)
 
     const sendPromise = ptySessionAction.handler(h.runtime, owner, undefined, {
       parameters: { action: "send_wait", sessionId: info.sessionId, input: "echo hi\r", pattern: "DONE", waitMs: 500 },

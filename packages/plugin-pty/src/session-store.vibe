@@ -43,12 +43,22 @@ export function formatBoundedTail(
   if (maxLines > 0 && lines.length > maxLines) {
     sliced = lines.slice(lines.length - maxLines).join("\n")
   }
-  const omittedChars = text.length - sliced.length
+  let omittedChars = text.length - sliced.length
   if (omittedChars <= 0) {
     return { text: sliced, truncated: false, omittedChars: 0 }
   }
+  let marker = `[Truncated ${omittedChars} earlier chars]\n`
+  if (marker.length >= maxChars) {
+    return { text: sliced, truncated: true, omittedChars }
+  }
+  while (marker.length + sliced.length > maxChars) {
+    sliced = sliced.slice(marker.length + sliced.length - maxChars)
+    if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
+    omittedChars = text.length - sliced.length
+    marker = `[Truncated ${omittedChars} earlier chars]\n`
+  }
   return {
-    text: `[Truncated ${omittedChars} earlier chars]\n${sliced}`,
+    text: `${marker}${sliced}`,
     truncated: true,
     omittedChars,
   }
@@ -545,13 +555,22 @@ module node {
       const clampedCursor = Math.max(0, Math.min(requestedCursor, session.totalOutputChars))
       const sliceIndex = Math.max(0, clampedCursor - session.bufferStartOffset)
       const delta = session.outputBuffer.slice(sliceIndex)
-      const bounded = formatBoundedTail(delta, opts.maxChars ?? 16_000, opts.maxLines ?? 250)
+      const maxChars = opts.maxChars ?? 16_000
+      const bounded = formatBoundedTail(delta, maxChars, opts.maxLines ?? 250)
       const droppedFromScrollback = charsLostFromScrollback(clampedCursor, session.bufferStartOffset)
-      const omittedChars = bounded.omittedChars + droppedFromScrollback
-      const body = bounded.truncated ? bounded.text.slice(bounded.text.indexOf("\n") + 1) : bounded.text
+      let omittedChars = bounded.omittedChars + droppedFromScrollback
+      let body = bounded.truncated && bounded.text.startsWith("[Truncated ") ? bounded.text.slice(bounded.text.indexOf("\n") + 1) : bounded.text
+      let marker = `[Truncated ${omittedChars} earlier chars]\n`
+      while (omittedChars > 0 && marker.length < maxChars && marker.length + body.length > maxChars) {
+        const before = body.length
+        body = body.slice(marker.length + body.length - maxChars)
+        if (body.length > 0 && body.charCodeAt(0) >= 0xdc00 && body.charCodeAt(0) <= 0xdfff) body = body.slice(1)
+        omittedChars += before - body.length
+        marker = `[Truncated ${omittedChars} earlier chars]\n`
+      }
       return {
         sessionId,
-        output: omittedChars > 0 ? `[Truncated ${omittedChars} earlier chars]\n${body}` : body,
+        output: omittedChars > 0 && marker.length < maxChars ? `${marker}${body}` : body,
         cursor: session.totalOutputChars,
         totalChars: session.totalOutputChars,
         truncated: omittedChars > 0,
