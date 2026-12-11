@@ -1107,7 +1107,7 @@ function loopbackChatMethods(ctx: LoopbackCtx): Pick<
       for (const [wireId, localChat] of state.chats.entries()) {
         if (!seen.has(wireId)) localOnly.push(localChat)
       }
-      return filterChatsPage([...localOnly, ...decoded], query)
+      return filterChatsPage([...localOnly].reverse(), ...decoded], query)
     },
     async chat(chat, signal) {
       const wire = normalizeWireChatId(chat)
