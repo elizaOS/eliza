@@ -569,6 +569,9 @@ export effect function signRelease(options: SignReleaseOptions) {
     }
     const work = options.dryRun === true ? output : scratch
     const authority = try stockBootAuthority(channel.device, options.source.factory, channel.stockFactoryImage.tag === "Sha256" ? channel.stockFactoryImage.hex : undefined)
+    if (retained !== undefined) {
+      try verifiedBoot(retained.signedTarget.file, channel.device, descriptor.avb.publicKeySha256, descriptor.avb.algorithm, authority)
+    }
     if (channel.device === "stallion") {
       const unsignedBoot = try verifiedBoot(unsigned, channel.device, undefined, descriptor.avb.algorithm, authority)
       const root = unsignedBoot.rollbackIndexes.find((row) => row.partition === "vbmeta")
