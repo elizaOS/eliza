@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-sqlite",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Durable per-agent SQLite storage with atomic transactions and restart recovery",
   "license": "MIT",
@@ -11,6 +10,7 @@
     "typecheck": "vibelang --noEmit -p ."
   },
   "dependencies": {
+    "@elizaos/core": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },

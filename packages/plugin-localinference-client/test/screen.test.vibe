@@ -1,11 +1,13 @@
-// spec/localInference/screen/index.md, "Story: Choose where my speech goes"; spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/index.md, "Story: Hold a spoken conversation"
+// spec/localInference/screen/index.md, "Story: Choose where my speech goes"; spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/index.md, "Story: Hold a spoken conversation"; spec/localInference/screen/index.md, "Story: Mute, interrupt and stop"; spec/localInference/screen/index.md, "Story: Pause for a phone call"; spec/localInference/screen/index.md, "Story: Keep talking when speech fails"; spec/localInference/screen/index.md, "Story: Go where the conversation takes me"; spec/localInference/screen/index.md, "Story: Dictate into a field"; spec/localInference/screen/dictation.md, "Story: Dictate instead of typing"; spec/localInference/screen/output.md, "Story: Listen to a message, a note or a page"; spec/localInference/screen/route.md, "Story: Choose where speech is processed"; spec/localInference/screen/route.md, "Story: Keep talking when the network fails"; spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"
 import { assert, it } from "@effect/vitest"
 import type { ListenerStatus, ListenerStopReceipt } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  type CloudSignIn, ListenerPlace, type ListenerPlugin, type MicrophoneGrant, VoiceDevice, VoiceListener, VoiceScreen,
-  keyNumber, listenerRunning, senseListener, speakableText, spokenForm, storedVoice, takeCompleteSentences, voiceFollowers,
-} from "../src/screen/index.vibe"
+  type CloudSignIn, ListenerPlace, type ListenerPlugin, type MicrophoneGrant, ReadAloud, TranscriptPrivacyView, VoiceDevice, VoiceListener,
+  VoiceRecorder, VoiceRoute, VoiceScreen, currentTranscriptPrivacy, keyNumber, listenerRunning, recordTranscriptConsent, redactStoredTranscript,
+  senseListener, shareRedactedWithMeeting, shareStoredTranscript, speakableText, spokenForm, storedVoice, takeCompleteSentences,
+  transcriptPrivacy, voiceFollowers,
+} from "../src/index.vibe"
 
 effect function until<S>(changes: Stream.Stream<S>, done: (state: S) => boolean): S!! {
   const found = try orDie(timeout(Stream.runHead(Stream.filter(changes, done)), "2 seconds"))
@@ -116,6 +118,16 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
   ]))
   const rest = takeCompleteSentences(`${speakableText(streamed, true).slice(said.consumed)}05.`, true)
   try Effect.try(() => assert.deepStrictEqual(rest.ready.map(spokenForm), ["Next, Dr. Lee at nine oh five."]))
+  const dotted = takeCompleteSentences("J. K. Rowling wrote it. The U.S. economy grew. Done.", false)
+  try Effect.try(() => assert.deepStrictEqual(dotted.ready, [
+    "J. K. Rowling wrote it.",
+    "The U.S. economy grew.",
+    "Done.",
+  ]))
+  for (const partial of ["J. K.", "The U.S."]) {
+    const held = takeCompleteSentences(partial, false)
+    try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
+  }
 })
 
 it.effect(`A clock range with the meridiem on its start joins with "to" (spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words")`, effect () => {
@@ -186,5 +198,112 @@ it.live(`See and control the listener (spec/localInference/screen/listener.md, "
     try listener.send({ type: "turnOff" })
     const off = try until(listener.changes, (state) => state.acting === "NoAct")
     try Effect.try(() => assert.deepStrictEqual([VoiceListener.shown(off), sense.stops], ["Off", 2]))
+  }
+})
+
+it.effect(`Mute, interrupt, stop, handle a phone call, recover from speech failures and follow spoken navigation (spec/localInference/screen/index.md, "Story: Mute, interrupt and stop"; spec/localInference/screen/index.md, "Story: Pause for a phone call"; spec/localInference/screen/index.md, "Story: Keep talking when speech fails"; spec/localInference/screen/index.md, "Story: Go where the conversation takes me"; spec/localInference/screen/route.md, "Story: Choose where speech is processed"; spec/localInference/screen/route.md, "Story: Keep talking when the network fails")`, effect () => {
+  provide Layer.provide(storedVoice("voice@journey"), KeyValueStore.layerMemory) {
+    const voice = try VoiceScreen.Machine
+    try voice.send({ type: "accountChanged", account: "CloudAccount", key: 1 })
+    try voice.send({ type: "permissionChanged", grant: "Granted" })
+
+    const started = try voice.send({ type: "startTalking", now: 1000 })
+    try Effect.try(() => assert.deepStrictEqual([started.state.phase, started.state.network], ["Starting", true]))
+    const opened = try voice.send({ type: "micOpened", session: started.state.session })
+    try Effect.try(() => assert.strictEqual(opened.state.phase, "Listening"))
+
+    const muted = try voice.send({ type: "mute" })
+    try Effect.try(() => assert.deepStrictEqual([muted.state.muted, muted.state.mic], [true, "Closing"]))
+    try voice.send({ type: "micClosed", session: started.state.session })
+    const unmuted = try voice.send({ type: "unmute" })
+    try Effect.try(() => assert.deepStrictEqual([unmuted.state.muted, unmuted.state.mic], [false, "Opening"]))
+    try voice.send({ type: "micOpened", session: started.state.session })
+
+    try voice.send({ type: "speechHeard", session: started.state.session })
+    try voice.send({ type: "turnEnded", session: started.state.session })
+    try voice.send({ type: "micClosed", session: started.state.session })
+    const navigated = try voice.send({ type: "agentNavigates", session: started.state.session, turn: started.state.turn, place: 2, sourceRoute: 0 })
+    try Effect.try(() => assert.strictEqual(navigated.state.claim, 2))
+    const arrived = try voice.send({ type: "navigated", place: 2, arrivedRoute: 1, spoken: true })
+    try Effect.try(() => assert.deepStrictEqual([arrived.state.claim, arrived.state.followed, arrived.state.phase], [0, 2, "Thinking"]))
+
+    const speaking = try voice.send({ type: "sentence", session: started.state.session, turn: started.state.turn })
+    try Effect.try(() => assert.strictEqual(speaking.state.phase, "Speaking"))
+    const interrupted = try voice.send({ type: "interrupt" })
+    try Effect.try(() => assert.deepStrictEqual([interrupted.state.phase, interrupted.out[0]?.tag], ["Listening", "Hush"]))
+    try voice.send({ type: "micOpened", session: started.state.session })
+
+    const failed = try voice.send({ type: "speechFailed", session: started.state.session, fault: "Brief", wait: 0, deviceReady: true, now: 2000 })
+    try Effect.try(() => assert.deepStrictEqual([failed.state.network, VoiceRoute.held(failed.state.route, 2000)], [false, true]))
+    try voice.send({ type: "micOpened", session: failed.state.session })
+
+    const called = try voice.send({ type: "callInterrupted", session: failed.state.session, foreground: false })
+    try Effect.try(() => assert.deepStrictEqual([called.state.phase, called.state.callNotice], ["Stopping", "CallNoticeOnReturn"]))
+    const unconfirmed = try voice.send({ type: "stopped", confirmed: false })
+    try Effect.try(() => assert.strictEqual(unconfirmed.state.latched, true))
+    const released = try voice.send({ type: "released", confirmed: true, afterMs: 2000 })
+    const returned = try voice.send({ type: "returned" })
+    try Effect.try(() => assert.deepStrictEqual([released.state.latched, returned.state.callNotice], [false, "NoCallNotice"]))
+  }
+  const ownKey = VoiceRoute.decide(VoiceRoute.changeAccount(VoiceRoute.signedOut, "OwnKey", 2), true)
+  const limited = VoiceRoute.limit(ownKey, true)
+  const held = VoiceRoute.noteFailure(limited, "RateLimited", 15000, 1000)
+  try Effect.try(() => assert.deepStrictEqual(
+    [VoiceRoute.way(limited, 1000), VoiceRoute.way(held, 1000), VoiceRoute.way(held, 16000), VoiceRoute.way(VoiceRoute.clearHold(held), 1000)],
+    ["ViaOwnKey", "OnPhone", "ViaOwnKey", "ViaOwnKey"],
+  ))
+})
+
+it.effect(`Dictate into a field and read a message or note aloud without talking over earlier audio (spec/localInference/screen/index.md, "Story: Dictate into a field"; spec/localInference/screen/dictation.md, "Story: Dictate instead of typing"; spec/localInference/screen/output.md, "Story: Listen to a message, a note or a page")`, effect () => {
+  provide Layer.provide(storedVoice("voice@dictation"), KeyValueStore.layerMemory) {
+    const voice = try VoiceScreen.Machine
+    try voice.send({ type: "permissionChanged", grant: "Granted" })
+    const opened = try voice.send({ type: "openRecorder", target: "ComposerField" })
+    try voice.send({ type: "recognitionChecked", ticket: opened.state.recorder.ticket, ready: true })
+    const started = try voice.send({ type: "startRecording" })
+    try voice.send({ type: "recordingStarted", ticket: started.state.recorder.ticket })
+    try voice.send({ type: "stopRecording", now: 1000 })
+    const kept = try voice.send({ type: "transcribed", ticket: started.state.recorder.ticket, failure: "Recognition" })
+    try Effect.try(() => assert.deepStrictEqual([kept.state.recorder.stage, kept.state.recorder.clip], ["Recorded", true]))
+    const retried = try voice.send({ type: "transcribeAgain", now: 2000 })
+    const reviewed = try voice.send({ type: "transcribed", ticket: retried.state.recorder.ticket, failure: "NoFailure" })
+    try Effect.try(() => assert.deepStrictEqual([reviewed.state.recorder.stage, reviewed.state.recorder.words], ["Review", true]))
+    const filled = try voice.send({ type: "fill" })
+    try Effect.try(() => assert.deepStrictEqual([filled.state.recorder.stage, filled.state.recorder.filled, filled.out[0]?.tag], ["Closed", 1, "Fill"]))
+  }
+  provide VoiceRecorder.machine() {
+    const recorder = try VoiceRecorder.Machine
+    const ready = try recorder.send({ type: "openRecorder", target: "NoteField" })
+    try Effect.try(() => assert.deepStrictEqual([ready.stage, ready.field], ["Ready", "NoteField"]))
+    const closed = try recorder.send({ type: "closeRecorder" })
+    try Effect.try(() => assert.strictEqual(closed.stage, "Closed"))
+  }
+  provide ReadAloud.machine() {
+    const speaker = try ReadAloud.Machine
+    const first = try speaker.send({ type: "read", text: "Message", which: 1 })
+    try speaker.send({ type: "ready", ticket: first.state.ticket, ok: true })
+    const replaced = try speaker.send({ type: "read", text: "Note", which: 2 })
+    try Effect.try(() => assert.deepStrictEqual([replaced.state.stage, replaced.state.retiring, replaced.out[0]?.tag], ["Waiting", true, "Silence"]))
+    const prepared = try speaker.send({ type: "cleaned", confirmed: true })
+    try Effect.try(() => assert.deepStrictEqual([prepared.state.stage, prepared.out[0]?.tag], ["Preparing", "Prepare"]))
+    try speaker.send({ type: "ready", ticket: prepared.state.ticket, ok: true })
+    const stopped = try speaker.send({ type: "stop" })
+    const latched = try speaker.send({ type: "cleaned", confirmed: false })
+    try Effect.try(() => assert.deepStrictEqual([stopped.state.outcome, latched.state.latched], ["Stopped", true]))
+  }
+})
+
+it.effect(`Manage transcript consent, redaction and grants on the client machine (spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows")`, effect () => {
+  provide transcriptPrivacy() {
+    try recordTranscriptConsent("ConsentGranted")
+    const redacted = try redactStoredTranscript("OwnerRequester", { detailsFound: true, audioVerified: true })
+    try shareStoredTranscript("OwnerRequester", "participant1", "RedactedShare", { detailsFound: true, audioVerified: true })
+    try shareRedactedWithMeeting("AdminRequester", { detailsFound: true, audioVerified: true })
+    const view = try currentTranscriptPrivacy()
+    const decoded = try Schema.decodeUnknownEffect(TranscriptPrivacyView)(view)
+    try Effect.try(() => assert.deepStrictEqual(
+      [redacted.variant, decoded.consent, decoded.sharingAllowed, decoded.grants.length],
+      ["AudioVariant", "ConsentGranted", true, 3],
+    ))
   }
 })

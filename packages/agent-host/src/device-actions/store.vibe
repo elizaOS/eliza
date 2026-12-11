@@ -16,10 +16,12 @@ module node {
   import { randomUUID } from "node:crypto"
   import { Schema } from "effect"
   import { validateUuid, type IDatabaseAdapter, type UUID } from "@elizaos/core"
-  import { canClaim, canClaimCompletion, canDecide, canDeliverCompletion, canEndTurn, canExpire, canReceipt, canReconcile, exactBinding, noOwner, parseState, requestSettled, step, type CompletionHint, type DeviceRequest, type Event, type ReviewOutcome } from "../../gen/agent__deviceActions.ts"
+  import { canClaim, canClaimCompletion, canDecide, canDeliverCompletion, canEndTurn, canExpire, canReceipt, canReconcile, enrolledKey, enrolledOwner, enrollmentKeyMatches, exactBinding, isEnrolled, noOwner, parseState, requestSettled, step, type CompletionHint, type DeviceRequest, type Event, type ReviewOutcome } from "../../gen/agent__deviceActions.ts"
   import type { SessionOwner } from "../../gen/core__sessions.ts"
   import { allCapabilities, canSetViewProfile, setViewProfile, type DeviceView, type Need, type RevisionRead, type ViewProfile } from "../../gen/agent__deviceActions__capabilities.ts"
   import type { ReadBinding } from "../../gen/agent__deviceActions__operations.ts"
+  import { Schemas as OperationSchemas } from "../../gen/agent__deviceActions__operations.effect.vibe"
+  import { Schemas as CapabilitySchemas } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
   import { CalendarSource, DeviceReceiptSchema, readOperation, type DeviceOperationReceipt } from "@elizaos/agent"
   import { sqlConnection, withinTransaction, type Sql } from "../storage/transaction.vibe"
 
@@ -73,6 +75,12 @@ module node {
   export interface EnrollmentRow {
     readonly revision: number
     readonly state: DeviceRequest
+    readonly incarnation: UUID | undefined
+  }
+
+  export interface EnrollmentIncarnation {
+    readonly id: UUID
+    readonly owner: SessionOwner
   }
 
   export type Written = "written" | "stale"
@@ -94,11 +102,8 @@ module node {
   const View = Schema.Literals(Object.keys(views) as DeviceView[])
   const Capabilities = Schema.Array(Schema.Literals(allCapabilities))
   const Terms = Schema.Struct({
-    binding: Schema.Literals(["NoBinding", "WorkflowBinding", "AgendaBinding"]),
-    boundProfile: Schema.Union([
-      Schema.Struct({ tag: Schema.Literal("NoRevisionRead") }),
-      Schema.Struct({ tag: Schema.Literal("ReadAt"), revision: Schema.String }),
-    ]),
+    binding: OperationSchemas.ReadBinding,
+    boundProfile: CapabilitySchemas.RevisionRead,
     need: Schema.Struct({ required: Capabilities, oneOf: Capabilities }),
   })
   const Views = Schema.Array(View)
@@ -142,23 +147,34 @@ module node {
   }
 
   async function enrollmentIn(sql: Sql, lock = false): Promise<EnrollmentRow | undefined> {
-    const found = await sql.query<{ revision: number; state: unknown }>(
-      `SELECT revision, state FROM device_enrollment WHERE singleton${lock ? " FOR UPDATE" : ""}`,
+    const found = await sql.query<{ revision: number; state: unknown; incarnation: unknown }>(
+      `SELECT revision, state, incarnation FROM device_enrollment WHERE singleton${lock ? " FOR UPDATE" : ""}`,
     )
     const row = found.rows[0]
-    return row === undefined ? undefined : { revision: row.revision, state: parsed("enrollment", row.state) }
+    return row === undefined ? undefined : {
+      revision: row.revision, state: parsed("enrollment", row.state), incarnation: validateUuid(row.incarnation) ?? undefined,
+    }
+  }
+
+  export async function enrollmentIncarnationIn(sql: Sql): Promise<EnrollmentIncarnation | undefined> {
+    const row = await enrollmentIn(sql, true)
+    return row?.incarnation !== undefined && isEnrolled(row.state.enrollment)
+      ? { id: row.incarnation, owner: enrolledOwner(row.state.enrollment) }
+      : undefined
   }
 
   export function readEnrollment(adapter: IDatabaseAdapter): Promise<EnrollmentRow | undefined> {
     return within(adapter, enrollmentIn)
   }
 
-  export function writeEnrollment(adapter: IDatabaseAdapter, read: number, next: DeviceRequest, event: EnrollmentEvent, by: SessionOwner): Promise<Written> {
+  export function writeEnrollment(adapter: IDatabaseAdapter, read: EnrollmentRow, next: DeviceRequest, event: EnrollmentEvent, by: SessionOwner): Promise<Written> {
     return within(adapter, async (sql) => {
       const state = JSON.stringify(next)
-      const kept = read === 0
-        ? await sql.query("INSERT INTO device_enrollment (singleton, revision, state) VALUES (true, 1, $1::jsonb) ON CONFLICT (singleton) DO NOTHING", [state])
-        : await sql.query("UPDATE device_enrollment SET revision = revision + 1, state = $2::jsonb WHERE singleton AND revision = $1", [read, state])
+      const held = enrollmentKeyMatches(read.state, enrolledOwner(next.enrollment), enrolledKey(next.enrollment)) ? read.incarnation : undefined
+      const incarnation = isEnrolled(next.enrollment) ? held ?? randomUUID() : null
+      const kept = read.revision === 0
+        ? await sql.query("INSERT INTO device_enrollment (singleton, revision, state, incarnation) VALUES (true, 1, $1::jsonb, $2) ON CONFLICT (singleton) DO NOTHING", [state, incarnation])
+        : await sql.query("UPDATE device_enrollment SET revision = revision + 1, state = $2::jsonb, incarnation = $3 WHERE singleton AND revision = $1", [read.revision, state, incarnation])
       if (kept.affectedRows !== 1) return "stale"
       const found = await sql.query<{ proposal_id: string; state: unknown }>("SELECT proposal_id, state FROM device_requests ORDER BY proposal_id FOR UPDATE")
       for (const row of found.rows) {
@@ -482,8 +498,8 @@ import {
   type AdmittedRequestReceipt, type ClaimBinding, type ClaimCommit, type DecisionCommit, type EnrollmentEvent, type EnrollmentRow, type OfferEvent, type ProfileChange, type ProposalReviewScope,
   type ReceiptCommit, type RequestClaim, type RequestDecision, type RequestEvent, type RequestReview, type RequestRow, type RequestTerms, type RetainedRequestTerms, type ReviewCommit, type Settled,
 } from node
-export type { AdmittedRequestReceipt, ClaimCommit, DecisionCommit, EnrollmentEvent, OfferEvent, ProfileChange, ProposalReviewScope, ReceiptCommit, RequestClaim, RequestDecision, RequestEvent, RequestReview, RequestRow, RequestTerms, RetainedRequestTerms, ReviewCommit, Settled } from node
-export { commitReadCompletion, readCompletionPublication, withReadCompletionPublication, workflowAuthority } from node
+export type { AdmittedRequestReceipt, ClaimCommit, DecisionCommit, EnrollmentEvent, EnrollmentIncarnation, OfferEvent, ProfileChange, ProposalReviewScope, ReceiptCommit, RequestClaim, RequestDecision, RequestEvent, RequestReview, RequestRow, RequestTerms, RetainedRequestTerms, ReviewCommit, Settled } from node
+export { commitReadCompletion, enrollmentIncarnationIn, readCompletionPublication, withReadCompletionPublication, workflowAuthority } from node
 
 type RequestMachine = Effect.Success<ReturnType<typeof machineOver>>
 
@@ -511,7 +527,7 @@ effect function caughtUp(state: DeviceRequest) {
 
 effect function currentEnrollment(adapter: IDatabaseAdapter): EnrollmentRow!DeviceStoreUnavailable {
   const row = try stored("read the enrollment", () => readEnrollment(adapter))
-  return { revision: row?.revision ?? 0, state: try caughtUp(row?.state ?? initial) }
+  return { revision: row?.revision ?? 0, state: try caughtUp(row?.state ?? initial), incarnation: row?.incarnation }
 }
 
 export effect function enrollment(adapter: IDatabaseAdapter): DeviceRequest!DeviceStoreUnavailable {
@@ -533,7 +549,7 @@ export effect function changeEnrollment(adapter: IDatabaseAdapter, change: Enrol
     const retiring = change.type === "replaceEnrollment" && replacesEnrollment(row.state, by, change.keyHash)
     const previous = retiring ? step(row.state, revoke, by) : row.state
     const next = try apply(previous, event, by)
-    const written = try stored("keep the enrollment", () => writeEnrollment(adapter, row.revision, next, retiring ? revoke : event, by))
+    const written = try stored("keep the enrollment", () => writeEnrollment(adapter, row, next, retiring ? revoke : event, by))
     if (written === "stale") try die(new StaleDeviceRow({ table: "device_enrollment", id: "enrollment", revision: row.revision }))
     return next
   }

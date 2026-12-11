@@ -8,6 +8,7 @@ Beside the bot installation, the owner can connect their own Slack account in ea
 - [Activity](./activity.md): which messages count as unread and as mentions, the sections a conversation is listed in, and which new messages raise a notice
 - [Reviewed sends](./reviewedSend.md): a message the agent writes is posted only after the owner approves that exact text, once, with an honest outcome
 - [Screen](./screen.md): the owner's Slack screen on the device, whose reads answer only for the newest request
+- [Security](./security.md): webhook HMAC-SHA256 signature verification with timestamp freshness and bounded replay protection, and allowlisted HTTPS inbound Slack file downloads
 
 ## Story: Answer one Slack message through its proper installation and thread
 
@@ -80,6 +81,21 @@ Slack sends a typed `&`, `<` and `>` in message text as `&amp;`, `&lt;` and `&gt
 pure def slackEntityText(name: str): str = if (name == "amp") "&" else if (name == "lt") "<" else if (name == "gt") ">" else ""
 pure val nameValues = Set("amp", "lt", "gt", "quot", "amp;lt", "")
 pure def lawSlackDecodesOnlyItsThreeEntities(name: str): bool = (slackEntityText(name) != "") iff (name == "amp" or name == "lt" or name == "gt")
+```
+
+### The bot and app tokens leave only to the Slack clients the connector opens
+
+`SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are secret settings the plugin owns.
+The runtime never reads either as text; the connector takes each in through
+`SecretSlackToken` and lets it out only to the Bolt app and the Web API client
+it opens for that installation, through `declassifyToSlackClient`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretSlackToken = str
+pure val slackBotToken: Setting = { key: "SLACK_BOT_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure val slackAppToken: Setting = { key: "SLACK_APP_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToSlackClient(t: SecretSlackToken): str = t
 ```
 
 ## Story: Know how much of a Slack send reached the provider

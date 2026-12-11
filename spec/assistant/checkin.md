@@ -4,7 +4,10 @@ A scheduled check-in (in the morning, for instance) collects what changed
 for the owner, renders a summary with the configured model, and stores the
 summary as the day's report. A summary is stored only when the model
 returned real text for the right day; any failure leaves storage as it
-was. This machine follows one check-in.
+was. A stored summary reaches the owner as one notice titled Morning
+check-in or Night check-in, with the summary as its body and the `/chat`
+link, so the phone shows it and a tap opens the owner's chat. This machine
+follows one check-in.
 
 What the collectors gather and how good the model's text is are outside
 this model; so are scheduling, delivery and cancellation at the scheduler.
@@ -181,4 +184,34 @@ pure def lawAStatedPeriodIsKept(kind: BriefKind, asked: BriefPeriod): bool = ask
 pure def lawAWeeklyBriefCoversTheWeek(kind: BriefKind): bool =
   briefPeriod(kind, PeriodUnstated) == (if (kind == WeeklyBrief) PeriodThisWeek else PeriodToday)
 pure def lawOnlyTheEveningBriefRecapsTheDay(kind: BriefKind): bool = recapsTheDay(kind) iff kind == EveningBrief
+```
+
+### BRIEF composes owner briefs, recalibrates sections and schedules check-ins for the owner
+
+The owner's agent offers `BRIEF` to the owner alone, in the general context, to compose a morning, evening or weekly brief, hide or restore brief sections, or set check-in times on the owner's clock.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type BriefActionPeriod = Today | Tomorrow | ThisWeek
+type MaybeBriefActionPeriod = NoBriefActionPeriod | SomeBriefActionPeriod({ given: BriefActionPeriod })
+type BriefActionSection = Calendar | Todos | Goals | Routines | Reminders
+type MaybeBriefActionSection = NoBriefActionSection | SomeBriefActionSection({ given: BriefActionSection })
+type OwnerBriefActionInput =
+  | ComposeDefault({ period: MaybeBriefActionPeriod })
+  | ComposeMorning({ period: MaybeBriefActionPeriod })
+  | ComposeEvening({ period: MaybeBriefActionPeriod })
+  | ComposeWeekly({ period: MaybeBriefActionPeriod })
+  | Recalibrate({ section: MaybeBriefActionSection })
+  | ResetRecalibration
+  | ScheduleCheckins({ morning: AI::MaybeText, night: AI::MaybeText })
+pure val ownerBriefAction: Action = {
+  name: "BRIEF",
+  contexts: Set(C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
 ```

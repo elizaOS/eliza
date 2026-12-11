@@ -8,6 +8,7 @@ import { changes } from "./changes.vibe"
 import { type FeedEvent, feedVersion } from "./feed.vibe"
 import type { ShownRow } from "./rows.vibe"
 import { localDateStart } from "./time.vibe"
+import { Schemas } from "../../gen/calendar__screen__agent.effect.vibe"
 
 export schema ChangeRequestFields { readonly title: string; readonly description: string; readonly location: string; readonly startAt: string; readonly endAt: string; readonly isAllDay: boolean; readonly timeZone: string; readonly attendees: readonly string[] }
 
@@ -37,8 +38,8 @@ export const ChangeRequestSchema = Schema.Struct({
   id: Schema.String,
   revision: Schema.String,
   changes: Schema.Number,
-  change: Schema.Literals(["Create", "Update", "Delete", "Respond"]),
-  reply: Schema.Literals(["NoReply", "Going", "Maybe", "NotGoing"]),
+  change: Schemas.Change,
+  reply: Schemas.Reply,
   fields: Schema.optionalKey(ChangeRequestFields),
   occurrences: Schema.Literals(["instance", "this_and_following", "series", ""]),
   eventId: Schema.String,
@@ -48,7 +49,7 @@ export const ChangeRequestSchema = Schema.Struct({
   notify: Schema.Boolean,
   known: Schema.Boolean,
   expiresAt: Schema.String,
-  state: Schema.optionalKey(Schema.Literals(["RequestPending", "RequestExpired", "RequestRetryable", "RequestRejected", "RequestDone", "RequestFailed"])),
+  state: Schema.optionalKey(Schemas.RequestState),
 })
 
 const decodeStored = Schema.decodeUnknownOption(Schema.fromJsonString(ChangeRequestSchema))

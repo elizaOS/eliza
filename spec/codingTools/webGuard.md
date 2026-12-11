@@ -1,6 +1,6 @@
 # Public web fetch and search guard
 
-Enforces HTTPS-only, public-network-only outbound reads for `WEB_FETCH` and `WEB_SEARCH`.
+Enforces HTTPS-only, public-network-only outbound reads for `WEB_FETCH`, `PUBLIC_WEB_FETCH` and `CODING_WEB_SEARCH`.
 
 ## Story: Fetch and search the public web without leaking secrets or touching private networks
 

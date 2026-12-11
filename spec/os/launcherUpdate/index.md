@@ -141,14 +141,14 @@ Times are the launcher's, in milliseconds.
 
 ```quint
 type Permission = Unsupported | Required | Starting | Supported
-type Checked = Never | Fine | Missed
+type LastCheck = Never | Fine | Missed
 type Note = Silent | Ready | NothingNew | CouldNotCheck | Installing | NoLongerOffered | NeedsPermission | CouldNotStart
 type Activity = {
   home: bool, open: bool, typing: bool, voice: bool, dialog: bool, busy: bool, recording: bool, front: bool, call: bool, audio: bool,
 }
 type Updates = {
   installed: int, signer: int, permission: Permission, visible: bool, activity: Activity,
-  check: R::Read, asked: bool, checked: Checked, checkedAt: int, misses: int,
+  check: R::Read, asked: bool, checked: LastCheck, checkedAt: int, misses: int,
   offer: Offer, installing: bool, automatic: bool, note: Note, deferrals: int, retryAt: int,
 }
 
@@ -259,7 +259,7 @@ not asked every minute for as long as the launcher is on screen.
 pure val interval = 900000
 pure val retry = 60000
 
-pure def dueAfter(checked: Checked, misses: int, checkedAt: int, now: int): bool =
+pure def dueAfter(checked: LastCheck, misses: int, checkedAt: int, now: int): bool =
   checked == Never or now < checkedAt or now - checkedAt >= (if (checked == Missed) backoff(misses) else interval)
 ```
 
@@ -333,8 +333,9 @@ pure def stepACheckStartsOnlyWhenFree(before: Updates, after: Updates, out: List
 
 The channel answers with a manifest, says it is withdrawn (the manifest is
 gone), or cannot be read. A manifest that is not complete counts as
-unreadable. Settings then says whether a compatible update is ready, none
-was offered, or the check failed.
+unreadable. After a check from Settings, Settings then says whether a
+compatible update is ready, none was offered, or the check failed; an
+answer to the launcher's own check leaves what Settings says as it was.
 
 ```quint
 type Reply = Withdrawn | Unreadable | Answered(Feed)
@@ -485,7 +486,7 @@ pure def stepAnInstallIsOfTheOfferThatApplies(before: Updates, after: Updates, o
   })
 ```
 
-### An automatic install starts only while the owner is idle, the phone quiet and Android allows it
+### An automatic install starts only on screen, while the owner is idle, the phone quiet and Android allows it, and only of an offer from a check that succeeded
 
 ```quint
 pure def stepAnAutomaticInstallWaitsForIdle(before: Updates, after: Updates, out: List[Effect]): bool =
@@ -690,7 +691,9 @@ reports starting, the launcher reads it again once the 30-second window has pass
 so automatic updates do not wait for a visibility change. A reading the launcher
 could not take, because the phone did not answer or its signing root could not
 be kept, is read again after a minute, then two, four and eight, and then every
-fifteen, for the same reason.
+fifteen, for the same reason. Settings shows the permission as allowed
+while it is supported, as starting while the phone is starting, and shows
+no status while it is unsupported or required.
 
 ```quint
 pure def automaticStatus(s: Updates): str =
@@ -742,7 +745,9 @@ pure def checking(s: Updates): bool = s.check.status == R::Loading and s.asked
 
 ### After a check from Settings, the status row says what it found
 
-After Install update, it says what came of it.
+After Install update, it says what came of it. It shows a check that
+failed, a missing Android permission, and an install that could not start
+as trouble; every other note is shown plainly.
 
 ```quint
 pure def noteIsTrouble(s: Updates): bool =

@@ -2,7 +2,8 @@
 import { appReturnFit, callbackAnswerOf, initiateAdmitted, initiateRefusal, stateLifetime, type AppReturnFit, type CallbackKind, type Connection, type ConnectRequest } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { returnsAt, type ReturnUrl } from "../../../gen/cloud__nativeClients__registry.effect.vibe"
 import { Refused, refused } from "../../http/refusal.vibe"
-import { json, jsonBody, owner, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
+import { signed, type Signed } from "../../http/request-auth.vibe"
+import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { parseReturn, readRegistry, returnText, servedEnvironment } from "../../native-clients/registry.vibe"
 import { connectedBrowserPage } from "../../native-clients/return-routes.vibe"
 import { capabilityEnabled, Deployment } from "@elizaos/cloud"
@@ -79,9 +80,9 @@ effect function mailboxDigest(email: string) {
   return try keyedDigest(JSON.stringify(["managed-google-connected-email", email.toLowerCase()]))
 }
 
-effect function bindMailbox(tx: Tx, owner: Owner, binding: typeof EmailBinding.Type | undefined) {
+effect function bindMailbox(tx: Tx, caller: Signed, binding: typeof EmailBinding.Type | undefined) {
   if (binding === undefined) return null
-  const [account] = try tx.query("SELECT email FROM accounts WHERE key = $1 AND organization_id = $2 AND status = 'active' FOR SHARE", [owner.userId, owner.organizationId])
+  const [account] = try tx.query("SELECT email FROM accounts WHERE key = $1 AND organization_id = $2 AND status = 'active' FOR SHARE", [caller.userId, caller.organizationId])
   if (account === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const signedEmail = toText(account.email)?.toLowerCase()
   const requestedEmail = binding.address?.toLowerCase()
@@ -115,7 +116,7 @@ function authorizeUrl(google: GoogleProfile, callback: string, state: string, ve
 }
 
 effect function init(context: RouteContext) {
-  const caller = owner(context.caller)
+  const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const body = try jsonBody(context, connectBody)
   const target = parseAppReturn(body.redirectUrl)
@@ -124,23 +125,23 @@ effect function init(context: RouteContext) {
   const capabilities = body.capabilities.map(capabilityKind)
   const key = newId()
   const nonce = secretText("", 32, "base64url")
-  const signed = `${key}.${nonce}.${try signature(key, nonce)}`
+  const signedState = `${key}.${nonce}.${try signature(key, nonce)}`
   const verifier = secretText("", 48, "base64url")
   const keptVerifier = try seal("provider-secret", verifier)
   const at = context.now
   try store.transaction(effect (tx: Tx) => {
     const request: ConnectRequest = { side: sideOf(body.side), capabilities, appReturn: try returnFit(tx, target) }
     if (!initiateAdmitted(google !== undefined, request)) throw new Refused({ refusal: initiateRefusal(google !== undefined, request) })
-    const expectedEmailDigest = try bindMailbox(tx, caller, context.caller.kind === "deviceKey" ? { ...body.emailBinding } : body.emailBinding)
+    const expectedEmailDigest = try bindMailbox(tx, caller, body.emailBinding)
     const opened = try stepConnection(tx, key, at, { type: "begin", supported: true, configured: true, request }, { organization_id: caller.organizationId, user_id: caller.userId })
     try tx.query(
       "INSERT INTO google_connect_states (state_digest, organization_id, user_id, capabilities, redirect_url, verifier, expires_at, expected_email_digest) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)",
-      [tokenDigest(signed), caller.organizationId, caller.userId, JSON.stringify(body.capabilities), appReturnText(target), keptVerifier, opened.stateExpiresAt, expectedEmailDigest]
+      [tokenDigest(signedState), caller.organizationId, caller.userId, JSON.stringify(body.capabilities), appReturnText(target), keptVerifier, opened.stateExpiresAt, expectedEmailDigest]
     )
     try stepConnection(tx, key, at, { type: "createResult", success: true })
   })
   if (google === undefined) throw refused("ProviderUnavailable", "GoogleNotConfigured")
-  const authUrl = authorizeUrl(google, try callbackUrl(), signed, verifier, scopesRequested(capabilities))
+  const authUrl = authorizeUrl(google, try callbackUrl(), signedState, verifier, scopesRequested(capabilities))
   try store.transaction(effect (tx: Tx) => {
     try stepConnection(tx, key, at, { type: "startProviderResult", success: true })
     try stepConnection(tx, key, at, { type: "writeStart", write: "WriteAcknowledged" })
@@ -301,7 +302,7 @@ effect function sweepAttempts() {
 }
 
 export const browserConnectRoutes: ReadonlyArray<Route> = [
-  { method: "POST", path: "/api/v1/eliza/google/connect/initiate", auth: "ServiceAccess", maxBodyBytes: 16 * 1024, handler: init },
+  { method: "POST", path: "/api/v1/eliza/google/connect/initiate", auth: "MailAccess", maxBodyBytes: 16 * 1024, handler: init },
   { method: "GET", path: callbackPath, auth: "Public", handler: callback }
 ]
 

@@ -182,7 +182,9 @@ hex digits of its SHA-256, and is empty when the request sent none. `maxTokens`
 is the cap the request sent, absent when it sent none. `usage` exists only
 when the provider reported a prompt count; a completion, cache-read or
 reasoning count the provider did not report is absent, never zero, so no
-report stays distinguishable from a cache miss.
+report stays distinguishable from a cache miss. An interim transcription,
+which hears someone who is still speaking, logs a row with no `response`
+and records no trajectory, so the words heard so far are never stored.
 
 ```quint
 type ProviderCount = CountReported({ tokens: int }) | CountMissing

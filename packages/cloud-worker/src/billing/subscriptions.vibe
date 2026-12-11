@@ -1,8 +1,9 @@
 // spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"; spec/cloud/billing/subscriptions.md, "Story: Change my plan one command at a time"
 import {
   apply, canExpireDunning, customerIdOf, holdsCommand, initial, isLive, parseState, windowFrom,
-  type CommandKind, type Event, type ProviderStatus, type Subscription, type SubscriptionEffect, type SubscriptionStatus
+  type CommandKind, type Event, type ProviderStatus, type Subscription, type SubscriptionStatus, type SubscriptionStep
 } from "../../gen/cloud__billing__subscriptions.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { isUpgrade, type PlanKey } from "../../gen/cloud__billing__plans.effect.vibe"
 import type { Sweep } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
@@ -58,7 +59,10 @@ effect function load(tx: Tx, organizationId: string): Held!(StoreFailure | RowCo
   return { found: true, revision: toInt(row.revision), state }
 }
 
-effect function keep(tx: Tx, organizationId: string, held: Held, state: Subscription, out: ReadonlyArray<SubscriptionEffect>, now: number) {
+type SubscriptionStepped = Proven<SubscriptionStep, "cloud__billing__subscriptions", Event>
+
+effect function keep(tx: Tx, organizationId: string, held: Held, state: Subscription, steps: ReadonlyArray<SubscriptionStepped>, now: number) {
+  const out = steps.flatMap((stepped) => stepped.out)
   const dunning = state.dunning.tag === "DunningSince" ? state.dunning : undefined
   const values = [
     organizationId, JSON.stringify(state), wireStatus[state.status], wirePlanKey(state.planKey), customerIdOf(state) || null, state.subscriptionId || null,
@@ -74,26 +78,30 @@ effect function keep(tx: Tx, organizationId: string, held: Held, state: Subscrip
         pending_plan_key, dunning_started_at, dunning_ends_at, live_command, policy_generation, stale_after, updated_at)
         VALUES ($1, $2::jsonb, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (key) DO NOTHING RETURNING revision`, values)
   if (written.length !== 1) throw new RowConflict({ table: "subscriptions", key: organizationId })
+  for (const stepped of steps) for (const each of stepped.out) if (each.tag === "PolicyChanged") fileReceipt("cloud__billing__subscriptions", each.tag, stepped)
 }
 
-effect function applyPeriods(tx: Tx, organizationId: string, out: ReadonlyArray<SubscriptionEffect>, now: number) {
+effect function applyPeriods(tx: Tx, organizationId: string, steps: ReadonlyArray<SubscriptionStepped>, now: number) {
   const deployment = try Effect.serviceOption(Deployment)
   if (Option.isNone(deployment)) return undefined
-  for (const each of out) {
+  for (const stepped of steps) for (const each of stepped.out) {
     switch (each.tag) {
       case "OpenRenewalPeriod":
-        try Effect.provideService(openRenewal(tx, organizationId, each, now), Deployment, deployment.value)
+        provide Deployment = deployment.value {
+          try openRenewal(tx, organizationId, each, now)
+        }
         break
       case "CloseRenewalPeriods":
         try closePeriods(tx, organizationId, { kind: "SubscriptionEnded", environment: deployment.value.environment }, now)
         break
       case "PolicyChanged":
-        break
+        continue
       default: {
         const _exhaustive: never = each
         return _exhaustive
       }
     }
+    fileReceipt("cloud__billing__subscriptions", each.tag, stepped)
   }
   return deployment.value.environment
 }
@@ -102,7 +110,7 @@ export effect function sendSubscription(tx: Tx, organizationId: string, event: E
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
   const held = try load(tx, organizationId)
   const stepped = try apply(held.state, event)
-  try keep(tx, organizationId, held, stepped.state, stepped.out, now)
+  try keep(tx, organizationId, held, stepped.state, [stepped], now)
   return stepped
 }
 
@@ -169,11 +177,11 @@ export effect function reconcileSubscription(tx: Tx, organizationId: string, obs
   const observed = try admitObservation(organizationId, held.state, observation, admission)
   if (observed === undefined) return held.state
   let state = held.state
-  const out: SubscriptionEffect[] = []
+  const steps: SubscriptionStepped[] = []
   effect function send(event: Event) {
     const stepped = try apply(state, event)
     state = stepped.state
-    out.push(...stepped.out)
+    steps.push(stepped)
   }
   if (state.customer.tag === "NoCustomer") try send({ type: "pinCustomer", customerId: observed.customerId })
   if (customerIdOf(state) !== observed.customerId) throw invalid(organizationId, "provider customer changed")
@@ -195,8 +203,9 @@ export effect function reconcileSubscription(tx: Tx, organizationId: string, obs
   } else if (state.subscriptionId !== "" || toText(row?.provider_subscription_id) !== undefined) {
     throw invalid(organizationId, "provider subscription disappeared")
   }
-  try keep(tx, organizationId, held, state, out, now)
-  const environment = try applyPeriods(tx, organizationId, out, now)
+  const out = steps.flatMap((stepped) => stepped.out)
+  try keep(tx, organizationId, held, state, steps, now)
+  const environment = try applyPeriods(tx, organizationId, steps, now)
   const ended = out.some((each) => each.tag === "CloseRenewalPeriods")
   try settleSubscriptionAllowance(tx, organizationId, state.status === "Active" ? observed : { ...observed, payment: undefined }, ended, now, environment)
   return state

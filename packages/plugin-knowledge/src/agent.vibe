@@ -1,0 +1,215 @@
+// spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import {
+  defineAction,
+  defineProvider,
+  serviceOf,
+  truncateWellFormed,
+  type Action,
+  type Provider,
+  type Refused,
+} from "@elizaos/core"
+import type { MaybeFlag, MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
+import {
+  knowledgeAction as knowledgeActionInstance,
+  knowledgeContextProvider as knowledgeContextInstance,
+  type DocumentScope,
+  type KnowledgeScopeInput,
+  type MaybeAudience,
+  type MaybeScopeInput,
+} from "../gen/knowledge.effect.vibe"
+import { knowledgeServiceKey } from "./service.vibe"
+
+function scopeFromInput(input: KnowledgeScopeInput): DocumentScope {
+  switch (input) {
+    case "OwnerScope":
+      return "OwnerDocument"
+    case "SharedScope":
+      return "SharedDocument"
+    case "PublicScope":
+      return "PublicDocument"
+  }
+}
+
+function maybeText(value: MaybeText): string | undefined {
+  if (value.tag !== "SomeText") return undefined
+  const trimmed = value.given.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function maybeInt(value: MaybeInt): number | undefined {
+  return value.tag === "SomeInt" ? value.given : undefined
+}
+
+function maybeFlag(value: MaybeFlag): boolean {
+  return value.tag === "SomeFlag" ? value.given : false
+}
+
+function maybeScope(value: MaybeScopeInput): DocumentScope {
+  return value.tag === "SomeScopeInput" ? scopeFromInput(value.given) : "OwnerDocument"
+}
+
+function maybeAudience(value: MaybeAudience): string[] {
+  return value.tag === "SomeAudience" ? [...value.given] : []
+}
+
+function refused(text: string): Refused {
+  return { refused: text }
+}
+
+export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
+  description: "Ingest, search, list, read, pin, share, or remove knowledge documents accessible to the caller.",
+  describe: {
+    action: "Knowledge operation to run.",
+    docId: "Document identifier.",
+    title: "Document title.",
+    content: "Full document text to chunk and index.",
+    scope: "owner_scope, shared_scope, or public_scope.",
+    audience: "List of viewer identifiers allowed to read a shared document.",
+    query: "Search query text.",
+    limit: "Maximum number of search results to return.",
+    indexedOnly: "When true, list only ready indexed documents.",
+    pinned: "Whether the document should be pinned.",
+  },
+  validate: async (runtime) => serviceOf(runtime, knowledgeServiceKey) !== null,
+  handle: {
+    IngestDocument: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const ownerId = String(message.entityId)
+      const result = await service.ingestDocument({
+        docId: maybeText(input.docId),
+        ownerId,
+        title: input.title,
+        content: input.content,
+        scope: maybeScope(input.scope),
+        audience: maybeAudience(input.audience),
+      }).catch(() => undefined)
+      if (result === undefined) return refused("Document could not be ingested.")
+      if (result.indexed === undefined) return refused("Document content produced no indexable chunks.")
+      return {
+        text: `Ingested and indexed "${result.doc.title}" (${result.docId}, ${result.chunks.length} chunk${result.chunks.length === 1 ? "" : "s"}).`,
+        data: { docId: result.docId, doc: result.doc, chunkCount: result.chunks.length },
+        resourceId: result.docId,
+        resourceVersion: String(result.lifecycle.revision),
+        filed: [
+          knowledgeActionInstance.receipt("knowledge.ingest", result.ingested),
+          knowledgeActionInstance.receipt("knowledge.index", result.indexed),
+        ] as const,
+      }
+    },
+    SearchKnowledge: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const viewerId = String(message.entityId)
+      const hits = await service.searchDocuments(viewerId, input.query, { limit: maybeInt(input.limit) })
+      const text = hits.length === 0
+        ? "No matching indexed knowledge documents found."
+        : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 160)}`).join("\n")
+      return { text, data: { hits }, filed: [] as const }
+    },
+    ListKnowledge: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const viewerId = String(message.entityId)
+      const docs = await service.listDocuments(viewerId, maybeFlag(input.indexedOnly))
+      const text = docs.length === 0
+        ? "No accessible knowledge documents."
+        : docs.map((doc) => `- [${doc.docId}] ${doc.title} (${doc.documentState}, ${doc.documentScope})`).join("\n")
+      return { text, data: { documents: docs }, filed: [] as const }
+    },
+    ReadKnowledge: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const viewerId = String(message.entityId)
+      const detail = await service.readDocument(viewerId, input.docId.trim())
+      if (detail === undefined) return refused(`Document "${input.docId}" was not found or is not accessible.`)
+      return {
+        text: `${detail.doc.title} (${detail.doc.documentState}):\n${detail.content}`,
+        data: { doc: detail.doc, pinned: detail.lifecycle.pinned, chunkCount: detail.chunks.length, content: detail.content },
+        filed: [] as const,
+      }
+    },
+    PinKnowledge: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const actorId = String(message.entityId)
+      const updated = await service.pinDocument(actorId, input.docId.trim(), input.pinned).catch(() => undefined)
+      if (updated === undefined) return refused(`Could not update pin state for "${input.docId}".`)
+      return {
+        text: `${input.pinned ? "Pinned" : "Unpinned"} document "${updated.doc.title}" (${updated.docId}).`,
+        data: { docId: updated.docId, pinned: updated.lifecycle.pinned, revision: updated.lifecycle.revision },
+        resourceId: updated.docId,
+        resourceVersion: String(updated.lifecycle.revision),
+        filed: [knowledgeActionInstance.receipt("knowledge.pin", updated.accepted)] as const,
+      }
+    },
+    ShareKnowledge: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const actorId = String(message.entityId)
+      const scope = scopeFromInput(input.scope)
+      const audience = maybeAudience(input.audience)
+      const updated = await service.shareDocument(actorId, input.docId.trim(), scope, audience).catch(() => undefined)
+      if (updated === undefined) return refused(`Could not update sharing for "${input.docId}".`)
+      return {
+        text: `Updated sharing for "${updated.doc.title}" (${updated.docId}) to ${updated.doc.documentScope}.`,
+        data: { docId: updated.docId, scope: updated.doc.documentScope, audience: updated.doc.audience, revision: updated.lifecycle.revision },
+        resourceId: updated.docId,
+        resourceVersion: String(updated.lifecycle.revision),
+        filed: [knowledgeActionInstance.receipt("knowledge.share", updated.accepted)] as const,
+      }
+    },
+    RemoveKnowledge: async (input, { runtime, message }) => {
+      const service = serviceOf(runtime, knowledgeServiceKey)
+      if (service === null) return refused("Knowledge service is not available.")
+      const actorId = String(message.entityId)
+      const removed = await service.removeDocument(actorId, input.docId.trim()).catch(() => undefined)
+      if (removed === undefined) return refused(`Could not remove document "${input.docId}".`)
+      return {
+        text: `Removed document "${removed.doc.title}" (${removed.docId}).`,
+        data: { docId: removed.docId, state: removed.doc.documentState, revision: removed.lifecycle.revision },
+        resourceId: removed.docId,
+        resourceVersion: String(removed.lifecycle.revision),
+        filed: [knowledgeActionInstance.receipt("knowledge.remove", removed.accepted)] as const,
+      }
+    },
+  },
+})
+
+export const knowledgeContextProvider: Provider = defineProvider(knowledgeContextInstance, {
+  description: "Supplies accessible ready knowledge documents and query-relevant snippets for the current viewer.",
+  get: async (runtime, message) => {
+    const service = serviceOf(runtime, knowledgeServiceKey)
+    if (service === null) return { text: "", values: {}, data: {} }
+    const viewerId = String(message.entityId)
+    const visible = await service.listDocuments(viewerId, false)
+    const ready = await service.listDocuments(viewerId, true)
+    const query = (message.content.text ?? "").trim()
+    const hits = query === "" ? [] : await service.searchDocuments(viewerId, query, { limit: 5 })
+    if (visible.length === 0) {
+      return {
+        text: "",
+        values: { knowledgeDocumentCount: 0, readyKnowledgeCount: 0, knowledgeHitCount: 0 },
+        data: { documents: [], hits: [] },
+      }
+    }
+    const lines: string[] = [
+      `Accessible knowledge documents: ${visible.length} total, ${ready.length} indexed and searchable.`,
+    ]
+    if (hits.length > 0) {
+      lines.push("Relevant excerpts:")
+      for (const hit of hits) {
+        lines.push(`- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 200)}`)
+      }
+    }
+    return {
+      text: lines.join("\n"),
+      values: {
+        knowledgeDocumentCount: visible.length,
+        readyKnowledgeCount: ready.length,
+        knowledgeHitCount: hits.length,
+      },
+      data: { documents: visible, hits },
+    }
+  },
+})

@@ -1,9 +1,10 @@
-// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"; spec/agent/approvals.md, "Story: See the requests waiting for me"
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"; spec/agent/approvals.md, "Story: See the requests waiting for me"; spec/agent/approvals.md, "Other packages file and follow requests through the owner_approvals service, and never decide them"; spec/kinds/service.md, "Another package may make these calls and no others"
 import { assert, it } from "@effect/vitest"
-import { Service, type IAgentRuntime } from "@elizaos/core"
+import { Service, type IAgentRuntime, type serviceOf, type ServiceClassFor, type ServiceInstance, type ServiceKey } from "@elizaos/core"
+import { ownerApprovalQueue, type OwnerApprovalQueue } from "../gen/agent__approvals.effect.vibe"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import {
-  calendarApprovalExecutorServiceType, OwnerApprovalsService, ownerApprovalsServiceType,
+  calendarApprovalExecutorServiceType, OwnerApprovalsService, type ownerApprovals,
   type ApprovalRecord, type CalendarApprovalExecutor, type LedgerOutcome, type NewApproval,
 } from "../src/approvals/queue.vibe"
 import { ask, host, startInProcess, type InProcess } from "./support/kernel.vibe"
@@ -48,11 +49,11 @@ interface WireApproval {
 }
 
 effect function queue(agent: InProcess) {
-  try host("approvals start", () => agent.agent.runtime.getServiceLoadPromise(ownerApprovalsServiceType))
-  const found = agent.agent.runtime.getService(ownerApprovalsServiceType)
+  try host("approvals start", () => agent.agent.runtime.getServiceLoadPromise(OwnerApprovalsService.serviceType))
+  const found = agent.agent.runtime.getService(OwnerApprovalsService.serviceType)
   return try Effect.try(() => {
     assert.instanceOf(found, OwnerApprovalsService)
-    return found as OwnerApprovalsService
+    return found
   })
 }
 
@@ -150,3 +151,66 @@ it.effect('Approving without the calendar executor answers 503 and changes nothi
     assert.deepStrictEqual([declined.status, (declined.body as { kind: string }).kind], [200, "rejected"])
   })
 }, 120_000)
+
+abstract class Requests extends Service {
+  override capabilityDescription = "A fixture that takes approval requests"
+
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  request(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+abstract class Followed extends Requests {
+  observeFollowups(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+class _WidenedKey extends Followed {
+  static override serviceType = "owner_approvals"
+  static override readonly allowsMultiple = false
+}
+
+class _AnotherKey extends Followed {
+  static override readonly serviceType = "calendar_approval_executor"
+  static override readonly allowsMultiple = false
+}
+
+class _NoFollowups extends Requests {
+  static override readonly serviceType = ownerApprovalQueue.instance.key
+  static override readonly allowsMultiple = ownerApprovalQueue.instance.allowsMultiple
+}
+
+class _Unshared extends Followed {
+  static override readonly serviceType = ownerApprovalQueue.instance.key
+}
+
+class _CoreKeyed extends Followed {
+  static override readonly serviceType = "task"
+  static override readonly allowsMultiple = false
+}
+
+type Fits<C, I extends ServiceInstance> = C extends ServiceClassFor<I> ? true : false
+type ViewOf<S> = S extends ServiceKey<string, infer V> ? V : never
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+type CoreKeyedQueue = { readonly key: "task"; readonly allowsMultiple: false; readonly calls: readonly ["observeFollowups", "request"] }
+type HandMadeKey = { readonly key: "owner_approvals"; readonly holds: (found: unknown) => found is { resolve(id: string, decision: "approve", revision: string): Promise<unknown> } }
+
+const _keyedBySpec: [
+  Fits<typeof OwnerApprovalsService, OwnerApprovalQueue>,
+  Fits<typeof _WidenedKey, OwnerApprovalQueue>,
+  Fits<typeof _AnotherKey, OwnerApprovalQueue>,
+  Fits<typeof _NoFollowups, OwnerApprovalQueue>,
+  Fits<typeof _Unshared, OwnerApprovalQueue>,
+  Fits<typeof _CoreKeyed, CoreKeyedQueue>,
+] = [true, false, false, false, false, false]
+
+const _listedCallsOnly: [
+  Same<keyof ViewOf<typeof ownerApprovals>, "observeFollowups" | "request">,
+  "owner_approvals" extends Parameters<typeof serviceOf>[1] ? true : false,
+  HandMadeKey extends Parameters<typeof serviceOf>[1] ? true : false,
+] = [true, false, false]

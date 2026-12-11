@@ -1,0 +1,88 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+
+const PADDING_RUN = /[\u00a0\u061c\u115f\u1160\u180e\u2000-\u200c\u200e\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\s]+/gu
+const COMBINING_PADDING = /(?:\u034f|\u17b4|\u17b5|\u200d)+/gu
+
+export function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+export function replaceAsciiControlChars(value: string): string {
+  let out = ""
+  let inRun = false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) {
+      if (!inRun) {
+        out += " "
+        inRun = true
+      }
+    } else {
+      out += value[i] ?? ""
+      inRun = false
+    }
+  }
+  return out
+}
+
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&apos;": "'",
+  "&nbsp;": "\u00a0",
+}
+
+function decodeHtmlEntity(reference: string): string {
+  const lower = reference.toLowerCase()
+  const mapped = NAMED_ENTITIES[lower]
+  if (mapped !== undefined) return mapped
+  const numeric = /^&#(x[0-9a-f]{1,6}|[0-9]{1,7});$/i.exec(reference)
+  if (numeric === null) return reference
+  const body = numeric[1] ?? ""
+  const code = body.startsWith("x") || body.startsWith("X")
+    ? Number.parseInt(body.slice(1), 16)
+    : Number.parseInt(body, 10)
+  return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+    ? String.fromCodePoint(code)
+    : "\ufffd"
+}
+
+export function decodeMailPreview(
+  text: string,
+  decodeReference: (reference: string) => string = decodeHtmlEntity,
+): string {
+  const decoded = text.includes("&")
+    ? text.replace(/&(?:#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/gi, decodeReference)
+    : text
+  return replaceAsciiControlChars(decoded.replace(COMBINING_PADDING, " ")).replace(PADDING_RUN, " ").trim()
+}
+
+export function stripHtmlToPlainText(input: string): string {
+  const withoutBlocks = input
+    .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+  return decodeMailPreview(withoutBlocks)
+}
+
+export function sanitizeHeaderValue(value: string): string | null {
+  if (value.includes("\r") || value.includes("\n") || value.includes("\0")) return null
+  return replaceAsciiControlChars(value).replace(/\s+/g, " ").trim()
+}
+
+export function compactMailSnippet(text: string, maxChars = 180): string {
+  const plain = stripHtmlToPlainText(text)
+  if (plain.length <= maxChars) return plain
+  const clamped = Math.max(16, maxChars)
+  const cut = plain.slice(0, clamped - 1).trimEnd()
+  const last = cut.charCodeAt(cut.length - 1)
+  return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}…`
+}

@@ -1,0 +1,71 @@
+// spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/paymentControl.md, "The structural classifier gives the control's own evidence precedence"; spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"; spec/browser/paymentControl.md, "A payment control gets a pointer for the person only after the money question, and never an agent press"
+import {
+  agentMayPressPaymentConsequence,
+  classifyReplacementPersonConsequence,
+  decidePaymentPointer,
+  extractPaymentEvidence,
+  findReportedOptInBoxes,
+  hasPaymentMoneyHandoff,
+  type NamedOptInBox,
+  type PaymentGuidanceEvidence,
+  type PaymentGuideConsequence,
+  type PaymentHandoffDecision,
+  type RenderedControlElement,
+} from "@elizaos/plugin-browser-client"
+
+export interface PaymentControlReviewInput {
+  readonly control?: RenderedControlElement
+  readonly pageElements: readonly RenderedControlElement[]
+  readonly pageText: string
+  readonly guidance: PaymentGuidanceEvidence
+  readonly freshPaymentControl?: boolean
+  readonly agentHandoff?: {
+    readonly fromAgent: boolean
+    readonly convertedToPerson: boolean
+    readonly pressOrFollow: boolean
+    readonly floorMoney: boolean
+    readonly handedControlRef: string
+  }
+  readonly currentObservation: boolean
+  readonly optInAnswered: boolean
+  readonly moneyAnswerCurrent: boolean
+}
+
+export interface PaymentControlDecision {
+  readonly consequence: PaymentGuideConsequence
+  readonly optInBoxes: readonly NamedOptInBox[]
+  readonly handoff: PaymentHandoffDecision
+  readonly agentMayPress: boolean
+}
+
+export function evaluatePaymentControl(input: PaymentControlReviewInput): PaymentControlDecision {
+  const paymentFacts = extractPaymentEvidence(input.control, input.pageElements, input.pageText)
+  const handedMoneyForRef = input.guidance.handedMoneyForRef || (
+    input.agentHandoff !== undefined
+    && input.control !== undefined
+    && hasPaymentMoneyHandoff(
+      input.agentHandoff.fromAgent,
+      input.agentHandoff.convertedToPerson,
+      input.agentHandoff.pressOrFollow,
+      input.agentHandoff.floorMoney,
+      input.agentHandoff.handedControlRef === input.control.ref,
+    )
+  )
+  const guidance: PaymentGuidanceEvidence = { ...input.guidance, handedMoneyForRef }
+  const consequence = classifyReplacementPersonConsequence(guidance, paymentFacts, input.freshPaymentControl === true)
+  const optInBoxes = findReportedOptInBoxes(input.control?.formIndex, input.pageElements)
+  const optInNeedsAnswer = optInBoxes.length > 0 && !input.optInAnswered
+  const handoff = consequence === "GuideMoney"
+    ? decidePaymentPointer({
+      currentObservation: input.currentObservation,
+      optInNeedsAnswer,
+      moneyAnswerCurrent: input.moneyAnswerCurrent,
+    })
+    : input.currentObservation ? "PointForPerson" : "NoPayPointer"
+  return {
+    consequence,
+    optInBoxes,
+    handoff,
+    agentMayPress: agentMayPressPaymentConsequence(consequence),
+  }
+}

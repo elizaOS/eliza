@@ -229,6 +229,19 @@
         "e3b0c44298fc",
         "48004704f5c1",
         "167e19c128f2"
+      ],
+      "## Story: Reach the server over HTTP": [
+        "aaaf97277eb9"
+      ],
+      "Story: Reach the server over HTTP / Each change to the list is posted to one address": [
+        "e3b0c44298fc",
+        "9f514ac832f0",
+        "e5a159acca1d"
+      ],
+      "Story: Reach the server over HTTP / The list is read, and followed as it changes, at addresses of their own": [
+        "e3b0c44298fc",
+        "7906ae49a635",
+        "e5a159acca1d"
       ]
     },
     "spec/system.md": {

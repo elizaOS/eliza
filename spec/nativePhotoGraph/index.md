@@ -90,3 +90,49 @@ pure val monitoredCountValues = Set(-1, 0, 18, 20, 21)
 pure val maxRegionsValues = Set(0, 18, 20, 25)
 pure val indexedAssetsValues = Set(Set(), Set("asset-1"))
 ```
+
+## Story: Ask my screenshot memory
+
+> As the owner, I want to search, list and ask about what my indexed
+> screenshots hold, so that a saved place, a receipt or a deadline is one
+> question away.
+
+### The Photo Graph actions search, list and answer for the owner
+
+`PHOTO_GRAPH_SEARCH` searches the indexed screenshots for a query, and may be
+told how many records to return. `PHOTO_GRAPH_SAVED_PLACES` lists the saved
+places, and may be told how many of them a geofence may watch.
+`PHOTO_GRAPH_UPCOMING_DEADLINES` lists the deadlines within a number of days.
+`PHOTO_GRAPH_ASK` answers a question from the graph. Each is offered to the
+owner alone, in the general and memory contexts and in the plugin's own
+`photos` context, and none of them files a receipt: each reads the graph and
+changes nothing in it.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type PhotoGraphSearchInput = SearchPhotos({ query: str, limit: O::MaybeInt })
+type PhotoGraphSavedPlacesInput = ListSavedPlaces({ geofenceCap: O::MaybeInt })
+type PhotoGraphDeadlinesInput = ListDeadlines({ withinDays: O::MaybeInt })
+type PhotoGraphAskInput = AskGraph({ question: str })
+pure val photoGraphSearch: Action = { name: "PHOTO_GRAPH_SEARCH", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphSavedPlaces: Action = { name: "PHOTO_GRAPH_SAVED_PLACES", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphDeadlines: Action = { name: "PHOTO_GRAPH_UPCOMING_DEADLINES", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphAsk: Action = { name: "PHOTO_GRAPH_ASK", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
+## Story: Ground the agent in my saved places and deadlines
+
+> As an owner, I want the agent to know the places and deadlines my
+> screenshots hold when I talk to it alone, and no one else to hear them.
+
+### Saved places and upcoming deadlines are offered to the owner alone, and only where the owner alone hears them
+
+The geo-tagged saved places and the upcoming return or travel deadlines
+extracted on the device are offered to the owner, in the general and memory
+contexts and the `photos` context the Photo Graph plugin registers, and reach
+a turn only where the owner alone will hear the reply.
+
+```quint
+pure val photoGraphMemoryProvider: Provider = { name: "PHOTO_GRAPH_MEMORY_CONTEXT", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, ownerOnly: true }
+```

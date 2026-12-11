@@ -1,38 +1,264 @@
-// spec/health/index.md, "Story: Review recorded sleep and device activity"
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"; spec/health/index.md, "HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner"; spec/health/index.md, "The owner's recent health summary is offered in the health and screen-time contexts"
 import {
-  countsAsScreenUse,
-  intervalCoverage,
-  observationsFor,
+  defineAction,
+  defineProvider,
+  resolveCanonicalOwnerId,
+  validateUuid,
+  type Action,
+  type Handled,
+  type IAgentRuntime,
+  type Memory,
+  type Plugin,
+  type Provider,
+  type ProviderResult,
+  type Refused,
+} from "@elizaos/core"
+import {
+  healthSummaryAction as healthSummaryActionInstance,
+  healthSummaryProvider as healthSummaryProviderInstance,
   validHealthWindow,
-  type HealthObservation,
   type HealthWindow,
   type ObservationKind,
-  type ScreenSignal,
 } from "../gen/health.effect.vibe"
+import {
+  HealthConnector,
+  HealthPayloadInvalid,
+  HealthProviderKind,
+  HealthReadFailed,
+  InvalidHealthWindow,
+  createMemoryHealthCache,
+  decodeAppleHealthPayload,
+  decodeGoogleFitPayload,
+  decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
+  inMemoryHealthConnectorLayer,
+  inMemoryHealthStore,
+  runtimeHealthConnectorLayer,
+  runtimeHealthStore,
+  runtimeHealthStoreFor,
+  summarizeIntervals,
+  type DecodedHealthBatch,
+  type HealthCache,
+  type HealthIngestResult,
+  type IntervalSummary,
+  type RuntimeHealthStore,
+} from "./connectors.vibe"
+import { healthRoutes, summarizeHealthKinds, type HealthRoute, type HealthRouteContext, type HealthRouteInput, type HealthRouteReply } from "./routes.vibe"
+import {
+  RecordedScreenEvent,
+  ScreenEventInput,
+  classifyScreenSignal,
+  screenBreakdown,
+  screenEventToObservation,
+  screenSignalIsActive,
+  type ScreenSignalCounts,
+  type ScreenTimeBreakdown,
+} from "./signals.vibe"
+import {
+  isValidTimeZone,
+  localDayOfInstant,
+  localDayWindow,
+  splitObservationByLocalDay,
+  type LocalDaySlice,
+} from "./timezone.vibe"
 
-export error HealthReadFailed { reason: string }
-export error InvalidHealthWindow
-
-export service HealthConnector {
-  observations(ownerId: string, window: HealthWindow, kind: ObservationKind): HealthObservation[]!HealthReadFailed
+export {
+  HealthConnector,
+  HealthPayloadInvalid,
+  HealthProviderKind,
+  HealthReadFailed,
+  InvalidHealthWindow,
+  RecordedScreenEvent,
+  ScreenEventInput,
+  classifyScreenSignal,
+  createMemoryHealthCache,
+  decodeAppleHealthPayload,
+  decodeGoogleFitPayload,
+  decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
+  healthRoutes,
+  inMemoryHealthConnectorLayer,
+  inMemoryHealthStore,
+  isValidTimeZone,
+  localDayOfInstant,
+  localDayWindow,
+  runtimeHealthConnectorLayer,
+  runtimeHealthStore,
+  runtimeHealthStoreFor,
+  screenBreakdown,
+  screenEventToObservation,
+  screenSignalIsActive,
+  splitObservationByLocalDay,
+  summarizeIntervals,
+  type DecodedHealthBatch,
+  type HealthCache,
+  type HealthIngestResult,
+  type HealthRoute,
+  type HealthRouteContext,
+  type HealthRouteInput,
+  type HealthRouteReply,
+  type IntervalSummary,
+  type LocalDaySlice,
+  type RuntimeHealthStore,
+  type ScreenSignalCounts,
+  type ScreenTimeBreakdown,
 }
 
-export interface IntervalSummary {
-  readonly observations: readonly HealthObservation[]
-  readonly coveredMs: number
+export type HealthPlugin = Plugin & { readonly routes: readonly HealthRoute[] }
+
+const allKinds: readonly ObservationKind[] = ["SleepInterval", "ScreenInterval", "ActivityInterval"]
+const kindLabels: Readonly<Record<ObservationKind, string>> = {
+  SleepInterval: "Sleep",
+  ScreenInterval: "Screen use",
+  ActivityInterval: "Activity",
+}
+const ownerRefused: Refused = { refused: "Only the configured owner may read health and activity observations." }
+
+function ownerIdOf(runtime: IAgentRuntime): string | undefined {
+  const owner = validateUuid(resolveCanonicalOwnerId(runtime))
+  return owner ?? undefined
 }
 
-export effect function summarizeIntervals(ownerId: string, window: HealthWindow, kind: ObservationKind): IntervalSummary!(HealthReadFailed | InvalidHealthWindow)!HealthConnector {
-  if (!Number.isSafeInteger(window.fromMs) || !Number.isSafeInteger(window.untilMs) || !validHealthWindow(window)) {
-    throw new InvalidHealthWindow()
+function isOwnerMessage(runtime: IAgentRuntime, message: Memory): string | undefined {
+  const owner = ownerIdOf(runtime)
+  return owner !== undefined && message.entityId === owner ? owner : undefined
+}
+
+function formatDurationMs(ms: number): string {
+  const totalMinutes = Math.floor(Math.max(0, ms) / 60_000)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours > 0) return `${hours}h ${minutes}m`
+  if (minutes > 0) return `${minutes}m`
+  return `${Math.floor(Math.max(0, ms) / 1000)}s`
+}
+
+async function summarizeKinds(
+  store: RuntimeHealthStore,
+  ownerId: string,
+  window: HealthWindow,
+  kinds: readonly ObservationKind[],
+): Promise<{ readonly summaries: Record<string, IntervalSummary>; readonly sources: readonly string[]; readonly lines: readonly string[] } | undefined> {
+  const summaries = await summarizeHealthKinds(store, ownerId, window, kinds)
+  if (summaries === undefined) return undefined
+  const sources = [...new Set(Object.values(summaries).flatMap((summary) => summary.observations.map((item) => item.sourceId)))].sort()
+  const lines = kinds.map((kind) => {
+    const summary = summaries[kind]
+    const kindSources = [...new Set(summary.observations.map((item) => item.sourceId))].sort()
+    const suffix = kindSources.length === 0 ? "" : ` (${kindSources.join(", ")})`
+    return `- ${kindLabels[kind]}: ${formatDurationMs(summary.coveredMs)} across ${summary.observations.length} interval${summary.observations.length === 1 ? "" : "s"}${suffix}`
+  })
+  return { summaries, sources, lines }
+}
+
+export const healthSummaryAction: Action = defineAction(healthSummaryActionInstance, {
+  description: "Summarize the owner's recorded sleep, screen, and activity intervals for a UTC range or local calendar day, or break down screen-use signals.",
+  similes: ["HEALTH_REPORT", "SLEEP_SUMMARY", "SCREEN_TIME_SUMMARY", "ACTIVITY_SUMMARY"],
+  describe: {
+    action: "Health summary operation: summarize_range, summarize_day, or screen_breakdown.",
+    fromMs: "Window start in UTC milliseconds.",
+    untilMs: "Window end in UTC milliseconds.",
+    day: "Local calendar day formatted as YYYY-MM-DD.",
+    timeZone: "IANA timezone identifier (defaults to UTC).",
+    kind: "Optional observation kind: sleep_interval, screen_interval, or activity_interval.",
+  },
+  validate: (runtime, message) => Promise.resolve(isOwnerMessage(runtime, message) !== undefined),
+  handle: {
+    SummarizeRange: async (input, { runtime, message }) => {
+      const ownerId = isOwnerMessage(runtime, message)
+      if (ownerId === undefined) return ownerRefused
+      const window: HealthWindow = { fromMs: input.fromMs, untilMs: input.untilMs }
+      if (!validHealthWindow(window)) return { refused: "Provide a valid health window with non-negative fromMs strictly before untilMs." }
+      const kinds = input.kind.tag === "SomeObservationKind" ? [input.kind.given] : allKinds
+      const store = await runtimeHealthStoreFor(runtime)
+      const result = await summarizeKinds(store, ownerId, window, kinds)
+      if (result === undefined) return { refused: "Could not read health observations for the requested range." }
+      return {
+        text: [`Health summary (${window.fromMs}..${window.untilMs}):`, ...result.lines].join("\n"),
+        data: { ownerId, window, summaries: result.summaries, sources: result.sources },
+        filed: [],
+      } satisfies Handled<readonly []>
+    },
+    SummarizeDay: async (input, { runtime, message }) => {
+      const ownerId = isOwnerMessage(runtime, message)
+      if (ownerId === undefined) return ownerRefused
+      const timeZone = input.timeZone.tag === "SomeText" && input.timeZone.given.trim() !== "" ? input.timeZone.given.trim() : "UTC"
+      const window = localDayWindow(input.day, timeZone)
+      if (window === undefined) return { refused: `Invalid local day "${input.day}" or timezone "${timeZone}".` }
+      const kinds = input.kind.tag === "SomeObservationKind" ? [input.kind.given] : allKinds
+      const store = await runtimeHealthStoreFor(runtime)
+      const result = await summarizeKinds(store, ownerId, window, kinds)
+      if (result === undefined) return { refused: "Could not read health observations for the requested day." }
+      return {
+        text: [`Health summary for ${input.day} (${timeZone}):`, ...result.lines].join("\n"),
+        data: { ownerId, day: input.day, timeZone, window, summaries: result.summaries, sources: result.sources },
+        filed: [],
+      } satisfies Handled<readonly []>
+    },
+    ScreenBreakdown: async (input, { runtime, message }) => {
+      const ownerId = isOwnerMessage(runtime, message)
+      if (ownerId === undefined) return ownerRefused
+      const window: HealthWindow = { fromMs: input.fromMs, untilMs: input.untilMs }
+      if (!validHealthWindow(window)) return { refused: "Provide a valid window with non-negative fromMs strictly before untilMs." }
+      const store = await runtimeHealthStoreFor(runtime)
+      const events = await runPromise(Effect.orElseSucceed(store.screenEvents(ownerId), () => undefined))
+      if (events === undefined) return { refused: "Could not read recorded screen events." }
+      const breakdown = screenBreakdown(ownerId, window, events)
+      const text = `Screen time: ${formatDurationMs(breakdown.activeMs)} active (${breakdown.signalCounts.ForegroundUse} foreground, ${breakdown.excludedCount} inactivity/unconfirmed excluded).`
+      return { text, data: { ...breakdown }, filed: [] } satisfies Handled<readonly []>
+    },
+  },
+})
+
+export const healthSummaryProvider: Provider = defineProvider(healthSummaryProviderInstance, {
+  description: "Owner-scoped summary of recent recorded sleep, activity, and screen-use intervals and their connectors.",
+  dynamic: true,
+  private: true,
+  get: async (runtime): Promise<ProviderResult> => {
+    const ownerId = ownerIdOf(runtime)
+    if (ownerId === undefined) return { text: "", data: { sources: [], totalObservations: 0 } }
+    const store = await runtimeHealthStoreFor(runtime)
+    const all = await runPromise(Effect.orElseSucceed(store.allObservations(ownerId), () => []))
+    if (all.length === 0) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
+    const latestEnd = all.reduce((max, item) => Math.max(max, item.span.untilMs), 0)
+    const earliestStart = all.reduce((min, item) => Math.min(min, item.span.fromMs), latestEnd)
+    const window: HealthWindow = { fromMs: Math.max(0, Math.max(earliestStart, latestEnd - 86_400_000)), untilMs: latestEnd }
+    if (!validHealthWindow(window)) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
+    const result = await summarizeKinds(store, ownerId, window, allKinds)
+    if (result === undefined) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
+    return {
+      text: ["# Health summary", ...result.lines].join("\n"),
+      values: {
+        sleepCoveredMs: result.summaries.SleepInterval.coveredMs,
+        screenCoveredMs: result.summaries.ScreenInterval.coveredMs,
+        activityCoveredMs: result.summaries.ActivityInterval.coveredMs,
+      },
+      data: { ownerId, window, summaries: result.summaries, sources: result.sources, totalObservations: all.length },
+    }
+  },
+})
+
+export function createHealthPlugin(): HealthPlugin {
+  let started: IAgentRuntime | undefined
+  const routes = healthRoutes(async () => {
+    if (started === undefined) return undefined
+    const ownerId = ownerIdOf(started)
+    if (ownerId === undefined) return undefined
+    const store = await runtimeHealthStoreFor(started)
+    return { ownerId, store }
+  })
+  return {
+    name: "@elizaos/plugin-health",
+    description: "Health, sleep, activity, and screen-time observation connectors, local day normalization, signal classification, actions, provider, and HTTP routes.",
+    contexts: ["health", "screen_time"],
+    actions: [healthSummaryAction],
+    providers: [healthSummaryProvider],
+    routes,
+    init: (_config, runtime) => {
+      started = runtime
+    },
   }
-  if (ownerId === "") return { observations: [], coveredMs: 0 }
-  const connector = try HealthConnector
-  const observations = observationsFor(try connector.observations(ownerId, window, kind), ownerId, window, kind)
-  const spans = observations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
-  return { observations, coveredMs: intervalCoverage(spans, window) }
 }
 
-export function screenSignalIsActive(signal: ScreenSignal) {
-  return countsAsScreenUse(signal)
-}
+export const healthPlugin: HealthPlugin = createHealthPlugin()
+export default healthPlugin

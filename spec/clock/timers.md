@@ -250,3 +250,37 @@ pure def leadsToRunningTimerEnds(s: Timers, later: Timers): bool =
 
 pure val fair_finish = "weak"
 ```
+
+### CLOCK_TIMER starts, pauses, resumes, extends, resets, cancels, dismisses and lists my timers for me
+
+The owner's agent offers `CLOCK_TIMER` to the owner alone, in the general
+context. Starting runs a new timer for a number of seconds, and may be told
+its label. Each later change uses a timer's id or a label that matches one
+active timer. Without either, it uses the only active timer, or for dismiss,
+the only ringing timer if there is one. Adding time takes a positive number
+of seconds. Omitting the amount adds one minute. Listing
+reads the timers and changes nothing. Each change files the receipt of its
+effect on the timer, as a debt until the keeper returns the proof of the
+event it sends to this machine.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type ClockTimerInput = Start({ durationSeconds: AI::MaybeInt, label: AI::MaybeText })
+  | Pause({ id: AI::MaybeInt, label: AI::MaybeText })
+  | Resume({ id: AI::MaybeInt, label: AI::MaybeText })
+  | AddTime({ id: AI::MaybeInt, label: AI::MaybeText, durationSeconds: AI::MaybeInt })
+  | Reset({ id: AI::MaybeInt, label: AI::MaybeText })
+  | Cancel({ id: AI::MaybeInt, label: AI::MaybeText })
+  | Dismiss({ id: AI::MaybeInt, label: AI::MaybeText })
+  | ListTimers
+pure val keeperKeepsNoProof = "the keeper sends this event and returns its snapshot, not the event's proof"
+pure val clockTimer: Action = { name: "CLOCK_TIMER", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "timer.start", on: "Start", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "timer.pause", on: "Pause", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "timer.resume", on: "Resume", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "timer.add_time", on: "AddTime", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "timer.reset", on: "Reset", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "timer.cancel", on: "Cancel", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "timer.dismiss", on: "Dismiss", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable } ] }
+```

@@ -5,7 +5,7 @@ lemma beginSignIn_ensures(s: SlackAccounts, nonce: int, at: int, callback: strin
   ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, beginSignIn(s, nonce, at, callback), []))
   ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackConnectsOnlyByAUserGrant(s, "beginSignIn", beginSignIn(s, nonce, at, callback)))
   ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackCredentialsOnlyGrow(s, beginSignIn(s, nonce, at, callback)))
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, beginSignIn(s, nonce, at, callback)))
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackActionsStopWithTheLastWorkspace(s, beginSignIn(s, nonce, at, callback)))
 {
   if inv(s) && canBeginSignIn(s, nonce, at, callback) {
     var after := beginSignIn(s, nonce, at, callback);
@@ -23,7 +23,7 @@ lemma codeReturned_ensures(s: SlackAccounts, nonce: int, at: int)
   ensures (inv(s) ==> canCodeReturned(s, nonce, at) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, codeReturned(s, nonce, at).state, codeReturned(s, nonce, at).out))
   ensures (inv(s) ==> canCodeReturned(s, nonce, at) ==> stepSlackConnectsOnlyByAUserGrant(s, "codeReturned", codeReturned(s, nonce, at).state))
   ensures (inv(s) ==> canCodeReturned(s, nonce, at) ==> stepSlackCredentialsOnlyGrow(s, codeReturned(s, nonce, at).state))
-  ensures (inv(s) ==> canCodeReturned(s, nonce, at) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, codeReturned(s, nonce, at).state))
+  ensures (inv(s) ==> canCodeReturned(s, nonce, at) ==> stepSlackActionsStopWithTheLastWorkspace(s, codeReturned(s, nonce, at).state))
 {
   if inv(s) && canCodeReturned(s, nonce, at) {
     var after := codeReturned(s, nonce, at).state;
@@ -49,7 +49,7 @@ lemma exchangeFailed_ensures(s: SlackAccounts, nonce: int)
   ensures (inv(s) ==> canExchangeFailed(s, nonce) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, exchangeFailed(s, nonce), []))
   ensures (inv(s) ==> canExchangeFailed(s, nonce) ==> stepSlackConnectsOnlyByAUserGrant(s, "exchangeFailed", exchangeFailed(s, nonce)))
   ensures (inv(s) ==> canExchangeFailed(s, nonce) ==> stepSlackCredentialsOnlyGrow(s, exchangeFailed(s, nonce)))
-  ensures (inv(s) ==> canExchangeFailed(s, nonce) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, exchangeFailed(s, nonce)))
+  ensures (inv(s) ==> canExchangeFailed(s, nonce) ==> stepSlackActionsStopWithTheLastWorkspace(s, exchangeFailed(s, nonce)))
 {
   if inv(s) && canExchangeFailed(s, nonce) {
     var after := exchangeFailed(s, nonce);
@@ -66,7 +66,7 @@ lemma granted_ensures(s: SlackAccounts, nonce: int, team: int, user: int, kind: 
   ensures (inv(s) ==> canGranted(s, nonce, team, user, kind) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, granted(s, nonce, team, user, kind), []))
   ensures (inv(s) ==> canGranted(s, nonce, team, user, kind) ==> stepSlackConnectsOnlyByAUserGrant(s, "granted", granted(s, nonce, team, user, kind)))
   ensures (inv(s) ==> canGranted(s, nonce, team, user, kind) ==> stepSlackCredentialsOnlyGrow(s, granted(s, nonce, team, user, kind)))
-  ensures (inv(s) ==> canGranted(s, nonce, team, user, kind) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, granted(s, nonce, team, user, kind)))
+  ensures (inv(s) ==> canGranted(s, nonce, team, user, kind) ==> stepSlackActionsStopWithTheLastWorkspace(s, granted(s, nonce, team, user, kind)))
 {
   if inv(s) && canGranted(s, nonce, team, user, kind) {
     var after := granted(s, nonce, team, user, kind);
@@ -101,7 +101,7 @@ lemma grantRefused_ensures(s: SlackAccounts, nonce: int, kind: SlackTokenKind)
   ensures (inv(s) ==> canGrantRefused(s, nonce, kind) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, grantRefused(s, nonce, kind), []))
   ensures (inv(s) ==> canGrantRefused(s, nonce, kind) ==> stepSlackConnectsOnlyByAUserGrant(s, "grantRefused", grantRefused(s, nonce, kind)))
   ensures (inv(s) ==> canGrantRefused(s, nonce, kind) ==> stepSlackCredentialsOnlyGrow(s, grantRefused(s, nonce, kind)))
-  ensures (inv(s) ==> canGrantRefused(s, nonce, kind) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, grantRefused(s, nonce, kind)))
+  ensures (inv(s) ==> canGrantRefused(s, nonce, kind) ==> stepSlackActionsStopWithTheLastWorkspace(s, grantRefused(s, nonce, kind)))
 {
   if inv(s) && canGrantRefused(s, nonce, kind) {
     var after := grantRefused(s, nonce, kind);
@@ -118,7 +118,7 @@ lemma signOut_ensures(s: SlackAccounts, team: int, credential: int)
   ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, signOut(s, team, credential).state, signOut(s, team, credential).out))
   ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackConnectsOnlyByAUserGrant(s, "signOut", signOut(s, team, credential).state))
   ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackCredentialsOnlyGrow(s, signOut(s, team, credential).state))
-  ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, signOut(s, team, credential).state))
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackActionsStopWithTheLastWorkspace(s, signOut(s, team, credential).state))
 {
   if inv(s) && canSignOut(s, team, credential) {
     var after := signOut(s, team, credential).state;
@@ -137,7 +137,7 @@ lemma credentialEnded_ensures(s: SlackAccounts, team: int, credential: int)
   ensures (inv(s) ==> canCredentialEnded(s, team, credential) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, credentialEnded(s, team, credential), []))
   ensures (inv(s) ==> canCredentialEnded(s, team, credential) ==> stepSlackConnectsOnlyByAUserGrant(s, "credentialEnded", credentialEnded(s, team, credential)))
   ensures (inv(s) ==> canCredentialEnded(s, team, credential) ==> stepSlackCredentialsOnlyGrow(s, credentialEnded(s, team, credential)))
-  ensures (inv(s) ==> canCredentialEnded(s, team, credential) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, credentialEnded(s, team, credential)))
+  ensures (inv(s) ==> canCredentialEnded(s, team, credential) ==> stepSlackActionsStopWithTheLastWorkspace(s, credentialEnded(s, team, credential)))
 {
   if inv(s) && canCredentialEnded(s, team, credential) {
     var after := credentialEnded(s, team, credential);

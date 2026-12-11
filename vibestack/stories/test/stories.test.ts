@@ -438,3 +438,63 @@ it("records optional part, children, citations, and gen uses metadata and omits 
   expect(footer.part).toBe("Card");
   expect(footer.children).toEqual(["Badge"]);
 });
+
+it("resolves per-component @model tags, single boolean literals, meta onClick in refuses, and exact fn() usage", () => {
+  const workspace = join(root, "audit-fixes");
+  writeFiles(workspace, {
+    "package.json": '{"name":"@fixture/audit"}',
+    "tsconfig.json": readFileSync(join(root, "tsconfig.json"), "utf8"),
+    "spec/alpha.md": "# Alpha\n",
+    "spec/beta.md": "# Beta\n",
+    "gen/alpha.ts": 'export interface Alpha { count: number }\nexport type Event = { type: "inc" };\nexport const initial: Alpha = { count: 1 };\n',
+    "gen/beta.ts": 'export interface Beta { ready: boolean }\nexport type Event = { type: "go" };\nexport const initial: Beta = { ready: true };\n',
+    "src/Panels.tsx": [
+      'import type { Alpha } from "../gen/alpha.ts";',
+      'import type { Beta } from "../gen/beta.ts";',
+      "/** @model spec/alpha.md */",
+      "export function AlphaPanel({ alpha }: { alpha: Alpha }) { return <div>{alpha.count}</div>; }",
+      "/** @model spec/beta.md */",
+      "export function BetaPanel({ beta }: { beta: Beta }) { return <div>{String(beta.ready)}</div>; }",
+      "export function PlainPanel({ label }: { label: string }) { return <span>{label}</span>; }",
+    ].join("\n"),
+    "src/BoolLit.tsx": 'export function BoolLit({ strict, never, flag }: { strict: true; never?: false; flag: boolean }) { return <div data-s={strict} data-n={never} data-f={flag} />; }\n',
+    "src/MetaClick.tsx": "export function MetaClick({ disabled, onClick }: { disabled?: boolean; onClick?: () => void }) { return <button disabled={disabled} onClick={onClick}>Go</button>; }\n",
+    "src/MetaClick.meta.ts": "export const meta = { args: { onClick: () => {} } };\n",
+    "src/FnText.tsx": 'export function FnText({ sample }: { sample: "x: fn()" | "y" }) { return <span>{sample}</span>; }\n',
+  });
+
+  const generate = generator({ root: workspace });
+  const result = generate();
+  expect(result.diagnostics).toEqual([]);
+
+  const alpha = component("AlphaPanel", result);
+  const beta = component("BetaPanel", result);
+  const plain = component("PlainPanel", result);
+  expect(alpha.model).toEqual({ spec: "spec/alpha.md", module: "alpha", state: "Alpha", events: ["inc"] });
+  expect(beta.model).toEqual({ spec: "spec/beta.md", module: "beta", state: "Beta", events: ["go"] });
+  expect(plain.model).toBeUndefined();
+  expect(alpha.stories.find((s) => s.kind === "model")?.args).toEqual({ alpha: { count: 1 } });
+  expect(beta.stories.find((s) => s.kind === "model")?.args).toEqual({ beta: { ready: true } });
+
+  writeFileSync(join(workspace, "gen/beta.ts"), 'export interface Beta { ready: boolean }\nexport type Event = { type: "go" };\nexport const initial: Beta = { ready: false };\n');
+  const updated = generate();
+  expect(updated.analyzed).toBe(1);
+  expect(component("BetaPanel", updated).stories.find((s) => s.kind === "model")?.args).toEqual({ beta: { ready: false } });
+
+  const boolLit = component("BoolLit", result);
+  expect(boolLit.props).toEqual([
+    { name: "strict", kind: "union", options: [true], required: true },
+    { name: "never", kind: "union", options: [false], required: false },
+    { name: "flag", kind: "boolean", required: true },
+  ]);
+  expect(readFileSync(join(workspace, "generated/stories/audit-bool-lit.stories.tsx"), "utf8")).toContain("const base = { strict: true, flag: false };");
+
+  const metaClickStory = readFileSync(join(workspace, "generated/stories/audit-meta-click.stories.tsx"), "utf8");
+  expect(metaClickStory).toContain("export const Disabled = { args: { ...base, disabled: true }, play: refuses };");
+  expect(metaClickStory).not.toContain("onClick: fn()");
+  expect(metaClickStory).toContain('import { expect, isMockFunction, userEvent } from "storybook/test";');
+
+  const fnTextStory = readFileSync(join(workspace, "generated/stories/audit-fn-text.stories.tsx"), "utf8");
+  expect(fnTextStory).toContain('const base = { sample: "x: fn()" };');
+  expect(fnTextStory).not.toContain("storybook/test");
+});

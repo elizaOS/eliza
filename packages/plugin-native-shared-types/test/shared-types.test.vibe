@@ -1,0 +1,98 @@
+// spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
+import { assert, it } from "@effect/vitest"
+import {
+  browserRecognitionConstructor,
+  changedSpeechResults,
+  type EventCallback,
+  type ListenerEntry,
+  type SpeechRecognitionCtor,
+  type SpeechRecognitionInstance,
+  type SpeechRecognitionResultEvent,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function fakeConstructor(label: string): SpeechRecognitionCtor {
+  class FakeRecognition implements SpeechRecognitionInstance {
+    continuous = false
+    interimResults = false
+    lang = label
+    onstart: ((this: SpeechRecognitionInstance) => void) | null = null
+    onend: ((this: SpeechRecognitionInstance) => void) | null = null
+    onerror: ((this: SpeechRecognitionInstance, event: { error: string; message?: string }) => void) | null = null
+    onresult: ((this: SpeechRecognitionInstance, event: SpeechRecognitionResultEvent) => void) | null = null
+    addEventListener() {}
+    removeEventListener() {}
+    dispatchEvent() { return true }
+    start() {}
+    stop() {}
+    abort() {}
+  }
+  return FakeRecognition
+}
+
+it.effect('Recognizer constructor prefers standard API, falls back to webkit, and yields unavailable when absent (spec/nativeSharedTypes/index.md, "Only changed in-range results with a valid confidence reach the listener")', effect () => {
+  const Standard = fakeConstructor("standard")
+  const Webkit = fakeConstructor("webkit")
+
+  const both = browserRecognitionConstructor({ SpeechRecognition: Standard, webkitSpeechRecognition: Webkit })
+  const standardOnly = browserRecognitionConstructor({ SpeechRecognition: Standard })
+  const webkitOnly = browserRecognitionConstructor({ webkitSpeechRecognition: Webkit })
+  const absent = browserRecognitionConstructor({})
+
+  try equal({
+    bothIsStandard: both === Standard,
+    standardOnlyIsStandard: standardOnly === Standard,
+    webkitOnlyIsWebkit: webkitOnly === Webkit,
+    absent,
+  }, {
+    bothIsStandard: true,
+    standardOnlyIsStandard: true,
+    webkitOnlyIsWebkit: true,
+    absent: undefined,
+  })
+})
+
+it.effect('Changed speech results omit previous entries, filter invalid segments, and normalize confidence to millionths (spec/nativeSharedTypes/index.md, "Only changed in-range results with a valid confidence reach the listener")', effect () => {
+  const delivered: string[] = []
+  const callback: EventCallback<string> = (text) => { delivered.push(text) }
+  const entry: ListenerEntry<"transcript", string> = { eventName: "transcript", callback }
+
+  const event: SpeechRecognitionResultEvent = {
+    resultIndex: 1,
+    results: {
+      length: 6,
+      0: { isFinal: true, 0: { transcript: "stale previous result", confidence: 0.99 } },
+      1: { isFinal: false, 0: { transcript: "  hello eliza  ", confidence: 0.875 } },
+      2: { isFinal: true, 0: { transcript: "   ", confidence: 0.9 } },
+      3: { isFinal: true, 0: { transcript: "bad confidence high", confidence: 1.5 } },
+      4: { isFinal: true, 0: { transcript: "bad confidence negative", confidence: -0.1 } },
+      5: { isFinal: true, 0: { transcript: "turn on lights", confidence: 0.9123456 } },
+    },
+  }
+
+  const segments = changedSpeechResults(event)
+  for (const segment of segments) {
+    entry.callback(`${segment.stability}:${segment.transcript}`)
+  }
+
+  const outOfRange = changedSpeechResults({ resultIndex: -1, results: { length: 1, 0: { isFinal: true, 0: { transcript: "ignored", confidence: 1 } } } })
+  const nonInteger = changedSpeechResults({ resultIndex: 0.5, results: { length: 1, 0: { isFinal: true, 0: { transcript: "ignored", confidence: 1 } } } })
+
+  try equal({
+    eventName: entry.eventName,
+    segments,
+    delivered,
+    outOfRange,
+    nonInteger,
+  }, {
+    eventName: "transcript",
+    segments: [
+      { transcript: "hello eliza", stability: "InterimSpeech", confidenceMillionths: 875000 },
+      { transcript: "turn on lights", stability: "FinalSpeech", confidenceMillionths: 912346 },
+    ],
+    delivered: ["InterimSpeech:hello eliza", "FinalSpeech:turn on lights"],
+    outOfRange: [],
+    nonInteger: [],
+  })
+})

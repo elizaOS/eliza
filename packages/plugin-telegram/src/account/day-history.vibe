@@ -1,0 +1,105 @@
+// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
+import type { ChatPage, MessagePage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+import { dayReadBudgetMs, dayReadComplete, dayReadDialogPages, dayReadHistoryPages, inDayRead, maxReadLimit } from "../../gen/telegram__agent.effect.vibe"
+import type { ChatQuery, TelegramAccountRefused } from "./service.vibe"
+
+export interface DayWindow {
+  readonly first: number
+  readonly until: number
+}
+
+export interface DayHistory {
+  readonly messages: readonly { readonly title: string; readonly message: TelegramMessage }[]
+  readonly complete: boolean
+}
+
+interface DayPages {
+  chats(query: ChatQuery): ChatPage!TelegramAccountRefused
+  history(peer: string, cursor: string, limit: number): MessagePage!TelegramAccountRefused
+}
+
+interface HistoryPage {
+  readonly chat: TelegramChat
+  readonly cursor: string
+  readonly seen: Set<string>
+}
+
+export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (DayHistory | undefined)!! {
+  const deadline = (try Clock.currentTimeMillis) + dayReadBudgetMs
+  const chats = new Map<string, TelegramChat>()
+  let sawDialogs = false
+  let covered = true
+
+  effect function withinBudget<A>(request: A!TelegramAccountRefused): Option.Option<A>!! {
+    const remaining = deadline - (try Clock.currentTimeMillis)
+    if (remaining <= 0) return Option.none()
+    const result = try Effect.timeoutOption(Effect.option(request), remaining)
+    return Option.flatten(result)
+  }
+
+  for (const filter of ["all", "archived"] as const) {
+    const cursors = new Set<string>()
+    let cursor = ""
+    let done = false
+    for (let page = 0; page < dayReadDialogPages; page += 1) {
+      const result = try withinBudget(pages.chats({ filter, folderId: 0, query: "", cursor, limit: maxReadLimit }))
+      if (Option.isNone(result)) break
+      sawDialogs = true
+      let reachedOlder = false
+      for (const chat of result.value.chats) {
+        if (chat.lastMessage !== undefined && chat.lastMessage.date * 1000 < window.first) {
+          reachedOlder ||= !chat.pinned
+        } else {
+          chats.set(chat.chat, chat)
+        }
+      }
+      cursor = result.value.cursor
+      if (cursor === "" || reachedOlder) {
+        done = true
+        break
+      }
+      if (cursors.has(cursor)) break
+      cursors.add(cursor)
+    }
+    covered &&= done
+  }
+  if (!sawDialogs) return undefined
+
+  const historyPages: HistoryPage[] = [...chats.values()]
+    .sort((left, right) => (right.lastMessage?.date ?? 0) - (left.lastMessage?.date ?? 0))
+    .map((chat) => ({ chat, cursor: "", seen: new Set() }))
+  const messages = new Map<string, DayHistory["messages"][number]>()
+  let next = 0
+  while (next < historyPages.length && next < dayReadHistoryPages) {
+    const { chat, cursor, seen } = historyPages[next]
+    next += 1
+    const result = try withinBudget(pages.history(chat.chat, cursor, maxReadLimit))
+    if (Option.isNone(result)) {
+      covered = false
+      continue
+    }
+    let reachedOlder = false
+    const page = result.value
+    for (const message of page.messages) {
+      if (message.chat !== chat.chat) {
+        covered = false
+        continue
+      }
+      const at = message.date * 1000
+      reachedOlder ||= at < window.first
+      if (inDayRead(at, window.first, window.until)) messages.set(`${message.chat}/${message.id}`, { title: chat.title, message })
+    }
+    if (page.cursor === "" || reachedOlder) continue
+    if (seen.has(page.cursor)) {
+      covered = false
+      continue
+    }
+    seen.add(page.cursor)
+    historyPages.push({ chat, cursor: page.cursor, seen })
+  }
+
+  return {
+    messages: [...messages.values()].sort((left, right) => right.message.date - left.message.date).slice(0, maxReadLimit),
+    complete: dayReadComplete(covered && next === historyPages.length, messages.size),
+  }
+}

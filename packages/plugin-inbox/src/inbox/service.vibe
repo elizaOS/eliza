@@ -1,0 +1,212 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { Service, type IAgentRuntime } from "@elizaos/core"
+import { clearInboxChannelBindings } from "./aggregate.vibe"
+import { loadInboxTriageConfig } from "./config.vibe"
+import {
+  curateEmailCandidates,
+  type CurationDecision,
+  type EmailCurationCandidate,
+  type EmailCurationIdentityHook,
+  type EmailCurationOutput,
+  type EmailCurationPolicy,
+  type EmailCurationPolicyHook,
+} from "./email-curation.vibe"
+import { clearPriorityScoreCacheForRuntime } from "./priority-scoring.vibe"
+import { clearInboxRepository, InboxRepository } from "./repository.vibe"
+import { classifyMessages, type InboxTriageClassificationError } from "./triage-classifier.vibe"
+import type { InboundMessage, InboxTriageConfig, OwnerAction, TriageClassification, TriageEntry, TriageUrgency } from "./types.vibe"
+
+export interface TriageOptions {
+  readonly config?: InboxTriageConfig
+  readonly ownerContext?: string
+  readonly exampleLimit?: number
+  readonly classifyOnly?: boolean
+}
+
+export interface TriagedMessage {
+  readonly message: InboundMessage
+  readonly classification: TriageClassification
+  readonly urgency: TriageUrgency
+  readonly confidence: number
+  readonly reasoning: string
+  readonly suggestedResponse?: string
+  readonly entry?: TriageEntry
+}
+
+export interface TriageRunResult {
+  readonly triaged: readonly TriagedMessage[]
+}
+
+export interface CurateOptions {
+  readonly identityHook?: EmailCurationIdentityHook
+  readonly policyHook?: EmailCurationPolicyHook
+  readonly policy?: EmailCurationPolicy
+  readonly now?: string
+}
+
+export interface CuratedMessage extends TriagedMessage {
+  readonly curation: CurationDecision
+}
+
+export interface TriageWithCurationResult {
+  readonly triaged: readonly CuratedMessage[]
+  readonly curation: EmailCurationOutput
+}
+
+function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
+  return {
+    id: message.id,
+    ...(message.threadId ? { threadId: message.threadId } : {}),
+    subject: message.subject ?? message.channelName,
+    snippet: message.snippet,
+    from: message.senderName,
+    ...(message.senderEmail ? { fromEmail: message.senderEmail } : {}),
+    bodyText: message.text,
+    receivedAt: new Date(message.timestamp).toISOString(),
+  }
+}
+
+export class InboxService extends Service {
+  static override serviceType = "inbox"
+  override capabilityDescription = "Cross-channel inbox triage queue, email curation, and owner feedback"
+
+  private readonly agentRuntime: IAgentRuntime | undefined
+  private readonly repository: InboxRepository
+
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.agentRuntime = runtime
+    this.repository = new InboxRepository(runtime ? String(runtime.agentId) : "default")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<InboxService> {
+    return new InboxService(runtime)
+  }
+
+  override async stop(): Promise<void> {
+    if (this.agentRuntime === undefined) return
+    clearInboxRepository(String(this.agentRuntime.agentId))
+    clearInboxChannelBindings(this.agentRuntime)
+    clearPriorityScoreCacheForRuntime(this.agentRuntime)
+  }
+
+  getRepository(): InboxRepository {
+    return this.repository
+  }
+
+  effect triage(messages: readonly InboundMessage[], opts: TriageOptions = {}): TriageRunResult!InboxTriageClassificationError {
+    if (messages.length === 0) return { triaged: [] }
+    if (this.agentRuntime === undefined) return { triaged: [] }
+    const config = opts.config ?? loadInboxTriageConfig(this.agentRuntime)
+    const examples = opts.classifyOnly ? [] : this.repository.getExamples(opts.exampleLimit ?? 10)
+    const results = try classifyMessages(this.agentRuntime, messages, {
+      config,
+      examples,
+      ...(opts.ownerContext ? { ownerContext: opts.ownerContext } : {}),
+    })
+
+    const triaged: TriagedMessage[] = []
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]
+      const result = results[i]
+      if (!message || !result) continue
+      let entry: TriageEntry | undefined
+      if (!opts.classifyOnly) {
+        const existing = message.id ? this.repository.getBySourceMessageId(message.source, message.id) : null
+        entry = existing ?? this.repository.storeTriage({
+          source: message.source,
+          ...(message.roomId ? { sourceRoomId: message.roomId } : {}),
+          ...(message.entityId ? { sourceEntityId: message.entityId } : {}),
+          ...(message.id ? { sourceMessageId: message.id } : {}),
+          channelName: message.channelName,
+          channelType: message.channelType,
+          ...(message.deepLink ? { deepLink: message.deepLink } : {}),
+          classification: result.classification,
+          urgency: result.urgency,
+          confidence: result.confidence,
+          snippet: message.snippet,
+          ...(message.senderName ? { senderName: message.senderName } : {}),
+          ...(message.threadMessages && message.threadMessages.length > 0 ? { threadContext: message.threadMessages } : {}),
+          ...(result.reasoning ? { triageReasoning: result.reasoning } : {}),
+          ...(result.suggestedResponse ? { suggestedResponse: result.suggestedResponse } : {}),
+        })
+      }
+      triaged.push({
+        message,
+        classification: result.classification,
+        urgency: result.urgency,
+        confidence: result.confidence,
+        reasoning: result.reasoning,
+        ...(result.suggestedResponse ? { suggestedResponse: result.suggestedResponse } : {}),
+        ...(entry ? { entry } : {}),
+      })
+    }
+    return { triaged }
+  }
+
+  curate(messages: readonly InboundMessage[], opts: CurateOptions = {}): EmailCurationOutput {
+    return curateEmailCandidates({
+      candidates: messages.map(toCurationCandidate),
+      ...(opts.identityHook ? { identityHook: opts.identityHook } : {}),
+      ...(opts.policyHook ? { policyHook: opts.policyHook } : {}),
+      ...(opts.policy ? { policy: opts.policy } : {}),
+      ...(opts.now ? { now: opts.now } : {}),
+    })
+  }
+
+  effect triageWithCuration(
+    messages: readonly InboundMessage[],
+    opts: TriageOptions & CurateOptions = {},
+  ): TriageWithCurationResult!InboxTriageClassificationError {
+    const { triaged } = try this.triage(messages, opts)
+    const curation = this.curate(messages, opts)
+    const byId = new Map<string, CurationDecision>()
+    for (const decision of curation.decisions) {
+      byId.set(decision.candidateId, decision)
+      for (const dupId of decision.duplicateMessageIds) byId.set(dupId, decision)
+    }
+    const curated: CuratedMessage[] = []
+    for (const item of triaged) {
+      const decision = byId.get(item.message.id)
+      if (decision) curated.push({ ...item, curation: decision })
+    }
+    return { triaged: curated, curation }
+  }
+
+  search(opts: { readonly classification?: TriageClassification; readonly limit?: number; readonly unresolvedOnly?: boolean } = {}): TriageEntry[] {
+    if (opts.classification) {
+      return this.repository.getByClassification(opts.classification, opts)
+    }
+    return this.repository.getUnresolved(opts.limit !== undefined ? { limit: opts.limit } : undefined)
+  }
+
+  list(limit?: number): TriageEntry[] {
+    return this.repository.getUnresolved(limit !== undefined ? { limit } : undefined)
+  }
+
+  snooze(id: string, snoozedUntil: string): boolean {
+    return this.repository.snoozeUntil(id, snoozedUntil)
+  }
+
+  digest(sinceIso: string, limit = 50): TriageEntry[] {
+    return this.repository.getRecentForDigest(sinceIso, limit)
+  }
+
+  resolve(id: string, opts?: { readonly draftResponse?: string; readonly autoReplied?: boolean }): boolean {
+    return this.repository.markResolved(id, opts)
+  }
+
+  recordOwnerFeedback(opts: {
+    readonly entry: TriageEntry
+    readonly ownerAction: OwnerAction
+    readonly ownerClassification?: TriageClassification | null
+  }) {
+    return this.repository.storeExample({
+      source: opts.entry.source,
+      snippet: opts.entry.snippet,
+      classification: opts.entry.classification,
+      ownerAction: opts.ownerAction,
+      ownerClassification: opts.ownerClassification ?? null,
+    })
+  }
+}

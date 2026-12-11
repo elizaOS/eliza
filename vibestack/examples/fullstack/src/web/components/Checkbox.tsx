@@ -8,7 +8,7 @@ export type CheckboxProps = Omit<ComponentProps<typeof CheckboxPrimitive.Root>, 
 export function Checkbox({ className, ...props }: CheckboxProps) {
   return (
     <CheckboxPrimitive.Root
-      className={cn(focusRing, "inline-flex size-5 shrink-0 items-center justify-center rounded-sm border border-input bg-background disabled:opacity-30 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground", className)}
+      className={cn(focusRing, "relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm border border-input bg-background before:absolute before:-inset-2 before:content-[''] disabled:opacity-30 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground", className)}
       {...props}
     >
       <CheckboxPrimitive.Indicator>

@@ -1,8 +1,9 @@
 // spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"; spec/core/trajectories.md, "The latest copied metadata record determines exclusion"
-import { errorText } from "./utils/errors.vibe"
+import { formatError } from "./utils/errors.vibe"
 import { getAmbientSingleton } from "./ambient-context.vibe"
 import { asLegacy, type Foreign, foreign, foreignSync, failingAs, promised, runDetached, thrown, thrownValue } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
+import { serviceContractKey, serviceOf, servicesOf } from "./kinds/service.vibe"
 import type { ContextEvent, ContextObject } from "./runtime/context-object.vibe"
 import { stringifyForDiagnostics } from "./runtime/json-output.vibe"
 import { sha256Hex, type TrajectoryProviderAttribution } from "./runtime/trajectory-provider-attribution.vibe"
@@ -876,21 +877,26 @@ function scoreTrajectoryLogger(candidate: TrajectoryLoggerLike): number {
   return score
 }
 
+const trajectoryServiceKey = serviceContractKey(
+  "trajectories",
+  (found): found is TrajectoryLoggerLike => typeof found === "object" && found !== null,
+)
+
 export function resolveTrajectoryLogger(
   runtime: IAgentRuntime,
 ): TrajectoryLoggerLike | null {
   let best: TrajectoryLoggerLike | null = null
   let bestScore = 0
-  const consider = (candidate: unknown): void => {
-    if (!candidate || typeof candidate !== "object") return
+  const consider = (candidate: TrajectoryLoggerLike | null): void => {
+    if (!candidate) return
     const score = scoreTrajectoryLogger(candidate)
     if (score > bestScore) {
       best = candidate
       bestScore = score
     }
   }
-  consider(runtime.getService("trajectories"))
-  for (const candidate of runtime.getServicesByType("trajectories")) {
+  consider(serviceOf(runtime, trajectoryServiceKey))
+  for (const candidate of servicesOf(runtime, trajectoryServiceKey)) {
     consider(candidate)
   }
   return best
@@ -1129,7 +1135,7 @@ export effect function recordLlmCall<T>(
   const result = runInsideRecordedLlmCall(fn) catch effect (failure) => {
     const logFailedCall = effect {
       const failedCall: TrajectoryLlmCallDetails = try foreignSync(() => {
-        const message = errorText(failure.cause)
+        const message = formatError(failure.cause)
         return {
           ...details,
           response: details.response

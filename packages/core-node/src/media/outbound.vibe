@@ -18,15 +18,27 @@ export type ResolveOutboundAttachmentOptions = {
 }
 
 const DEFAULT_OUTBOUND_TIMEOUT_MS = 30_000
+const DATA_URL_BASE64_SUFFIX_RE = /(?:^|;)\s*base64\s*$/i
 
 module node {
   import { Buffer } from "node:buffer"
   import type { FetchLike } from "./fetch.vibe"
 
+  export class DataUrlMaxBytesError extends Error {}
+
   /** @throws {never} */
-  export async function dataUrlBytes(url: string, payload: string, isBase64: boolean): Promise<Buffer> {
+  export async function dataUrlBytes(url: string, payload: string, isBase64: boolean, maxBytes: number): Promise<Buffer> {
+    const body = payload.split("#", 1)[0] ?? ""
     if (isBase64) {
-      return Buffer.from(decodeURIComponent(payload).replace(/\s+/g, ""), "base64")
+      const base64 = decodeURIComponent(body).replace(/\s+/g, "")
+      const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+      if (Math.floor(((base64.length - padding) * 3) / 4) > maxBytes) {
+        throw new DataUrlMaxBytesError()
+      }
+      return Buffer.from(base64, "base64")
+    }
+    if (Buffer.byteLength(body.replace(/%[0-9a-f]{2}/gi, "%")) > maxBytes) {
+      throw new DataUrlMaxBytesError()
     }
     return Buffer.from(await (await fetch(url)).arrayBuffer())
   }
@@ -38,13 +50,30 @@ module node {
 
   /** @throws {never} */
   export async function fetchWithTimeout(fetcher: FetchLike, href: string, timeoutMs: number): Promise<Response> {
-    return await fetcher(href, { signal: AbortSignal.timeout(timeoutMs) })
+    return await fetcher(href, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) })
   }
 }
-import { dataUrlBytes, fetchWithTimeout, platformFetch } from node
+import { DataUrlMaxBytesError, dataUrlBytes, fetchWithTimeout, platformFetch } from node
 
 function isDataUrl(url: string): boolean {
   return url.trim().slice(0, 5).toLowerCase() === "data:"
+}
+
+function findDataUrlComma(url: string): number {
+  const comma = url.indexOf(",")
+  if (comma < 0) return -1
+  const hash = url.slice(0, comma).indexOf("#")
+  return hash >= 0 ? -1 : comma
+}
+
+function parseDataUrlHeader(header: string): { isBase64: boolean; mediaType: string | undefined } {
+  const trimmed = header.trim()
+  const isBase64 = DATA_URL_BASE64_SUFFIX_RE.test(trimmed)
+  const withoutFlag = isBase64
+    ? trimmed.replace(DATA_URL_BASE64_SUFFIX_RE, "")
+    : trimmed
+  const mediaType = withoutFlag.split(";")[0]?.trim() || undefined
+  return { isBase64, mediaType }
 }
 
 export function summarizeOutboundAttachmentUrl(url: string): {
@@ -54,12 +83,9 @@ export function summarizeOutboundAttachmentUrl(url: string): {
 } {
   const trimmed = url.trim()
   if (isDataUrl(trimmed)) {
-    const comma = trimmed.indexOf(",")
-    const header = (comma >= 0 ? trimmed.slice(5, comma) : "")
-      .replace(/;base64$/i, "")
-      .split(";")[0]
-      ?.trim()
-    return { scheme: "data", path: header || "application/octet-stream" }
+    const comma = findDataUrlComma(trimmed)
+    const { mediaType } = parseDataUrlHeader(comma >= 0 ? trimmed.slice(5, comma) : "")
+    return { scheme: "data", path: mediaType || "application/octet-stream" }
   }
   try {
     const parsed = new URL(trimmed)
@@ -77,34 +103,22 @@ effect function decodeDataUrl(
   url: string,
   maxBytes: number,
 ) {
-  const comma = url.indexOf(",")
+  const comma = findDataUrlComma(url)
   if (!isDataUrl(url) || comma < 0) {
     throw new MediaFetchError("fetch_failed", "malformed data URL")
   }
   const header = url.slice(5, comma)
   const payload = url.slice(comma + 1)
-  const isBase64 = /(?:^|;)base64$/i.test(header.trim())
-  const mime = header
-    .replace(/;base64$/i, "")
-    .split(";")[0]
-    ?.trim()
-    .toLowerCase() || "application/octet-stream"
+  const { isBase64, mediaType } = parseDataUrlHeader(header)
+  const mime = mediaType?.toLowerCase() || "application/octet-stream"
 
-  const buffer = foreign(() => dataUrlBytes(url, payload, isBase64)) catch effect (failure) => {
-    throw new MediaFetchError(
-      "fetch_failed",
-      "failed to decode data URL",
-      failure.cause,
-    )
+  const buffer = foreign(() => dataUrlBytes(url, payload, isBase64, maxBytes)) catch effect (failure) => {
+    throw failure.cause instanceof DataUrlMaxBytesError
+      ? new MediaFetchError("max_bytes", `data URL exceeds maxBytes ${maxBytes}`)
+      : new MediaFetchError("fetch_failed", "failed to decode data URL", failure.cause)
   }
   if (buffer.length === 0) {
     throw new MediaFetchError("fetch_failed", "data URL contained no bytes")
-  }
-  if (buffer.length > maxBytes) {
-    throw new MediaFetchError(
-      "max_bytes",
-      `data URL exceeds maxBytes ${maxBytes}`,
-    )
   }
   const ext = extensionForMime(mime)
   return {
@@ -134,13 +148,24 @@ effect function fetchLocalMediaStoreBytes(
       failure.cause,
     )
   }
-  if (!response.ok) {
-    throw new MediaFetchError(
-      "http_error",
-      `local media-store fetch failed (HTTP ${response.status}) for ${localUrl.pathname}`,
-    )
+  const inspected = effect {
+    if (response.redirected || (response.status >= 300 && response.status < 400)) {
+      throw new MediaFetchError(
+        "invalid_response",
+        `local media-store redirect is not allowed for ${localUrl.pathname}`,
+      )
+    }
+    if (!response.ok) {
+      throw new MediaFetchError(
+        "http_error",
+        `local media-store fetch failed (HTTP ${response.status}) for ${localUrl.pathname}`,
+      )
+    }
+    return try readResponseWithLimit(response, maxBytes)
   }
-  const buffer = try readResponseWithLimit(response, maxBytes)
+  const buffer = try ensuring(inspected, effect {
+    foreign(() => response.body?.cancel()) catch () => undefined
+  })
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim()
     || "application/octet-stream"
   const fileName = localUrl.pathname.split("/").pop()

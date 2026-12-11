@@ -1,13 +1,16 @@
 // This machine's side of remote runs: which worktree a command is in, whether
 // its repository opted in, where boxes come from, and where local state lives.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { withLock } from "./lock.ts";
+import type { ImageFacts } from "./image.ts";
+import { withLock, writeAtomically } from "./lock.ts";
 import type { PackRemote } from "./packs.ts";
 import { parseRemoteProject, type RemoteProject } from "./project.ts";
+import { resolveProjectLayers } from "./presets.ts";
+import { safePath } from "./tree.ts";
 
 export interface Worktree {
   /** Absolute root; also the box path when the box allows it. */
@@ -26,9 +29,23 @@ export interface PoolBox { name: string; host: string; user?: string; port?: num
 export type BoatType = "small" | "default" | "large" | "xlarge";
 /** What boxes may do with the shared store of spec results: publish and import, import only, or neither. */
 export type SpecSharing = PackRemote["mode"] | "off";
+export const BOAT_TYPES: readonly { type: BoatType; memoryGb: number; cpus: number; rate?: number }[] = [
+  { type: "small", memoryGb: 4, cpus: 2, rate: 0.5 },
+  { type: "default", memoryGb: 8, cpus: 4, rate: 1 },
+  { type: "large", memoryGb: 16, cpus: 8, rate: 2 },
+  { type: "xlarge", memoryGb: 32, cpus: 16 },
+];
 export type ProviderConfig =
   | { kind: "ssh"; boxes: PoolBox[] }
-  | { kind: "boat"; idleMinutes?: number; maxType?: BoatType; templates?: Record<string, string> };
+  | {
+    kind: "boat";
+    idleMinutes?: number;
+    /** Hours a vibestack sandbox may stay stopped before gc deletes it; the next command makes a new one from the image. */
+    deleteStoppedAfterHours?: number;
+    maxType?: BoatType;
+    templates?: Record<string, string | ImageFacts>;
+    templateFacts?: Record<string, ImageFacts>;
+  };
 
 export interface MachineConfig {
   defaultProvider: string;
@@ -138,6 +155,13 @@ export function readProject(root: string): RemoteProject | null {
   return null;
 }
 
+export function readProjectLayers(
+  worktree: Pick<Worktree, "path" | "commonDir">,
+  defaultProvision?: (root: string) => readonly string[],
+): RemoteProject[] {
+  return resolveProjectLayers(worktree.path, readMarker(worktree)?.project, readProject(worktree.path), defaultProvision);
+}
+
 const TURBO_CACHE = ".config/vibestack/turbo-cache.json";
 const DEFAULT_MACHINE: MachineConfig = {
   defaultProvider: "",
@@ -150,14 +174,26 @@ export function loadMachine(): MachineConfig {
   const file = machineConfigFile();
   if (!fs.existsSync(file)) return structuredClone(DEFAULT_MACHINE);
   const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<MachineConfig>;
-  const spec: unknown = typeof raw.sharedCache === "object" && raw.sharedCache !== null ? raw.sharedCache.spec : undefined;
   return {
     defaultProvider: typeof raw.defaultProvider === "string" ? raw.defaultProvider : "",
     providers: raw.providers && typeof raw.providers === "object" ? raw.providers : {},
     homeFiles: Array.isArray(raw.homeFiles) ? raw.homeFiles : DEFAULT_MACHINE.homeFiles,
     onUnavailable: raw.onUnavailable === "local" ? "local" : "fail",
-    ...spec === "rw" || spec === "r" || spec === "off" ? { sharedCache: { spec } } : {},
+    ...sharedCacheOf(raw.sharedCache, file),
   };
+}
+
+/**
+ * The machine's grant for sharing spec results between boxes. Absent means the default; anything but
+ * `{ "spec": "rw" | "r" | "off" }` is an error naming the file, never a grant: a mistyped "off" must not publish.
+ */
+export function sharedCacheOf(raw: unknown, source: string): Pick<MachineConfig, "sharedCache"> {
+  if (raw === undefined) return {};
+  const isObject = typeof raw === "object" && raw !== null && !Array.isArray(raw);
+  const spec: unknown = isObject && Object.keys(raw).every((key) => key === "spec") ? (raw as { spec?: unknown }).spec : null;
+  if (spec === undefined) return {};
+  if (spec !== "rw" && spec !== "r" && spec !== "off") throw new Error(`${source}: sharedCache must be { "spec": "rw" | "r" | "off" }, not ${JSON.stringify(raw)}`);
+  return { sharedCache: { spec } };
 }
 
 /**
@@ -165,14 +201,19 @@ export function loadMachine(): MachineConfig {
  * its `apiUrl` and `boxToken` alone, so the write token never reaches a box; one that does not parse is not sent.
  */
 export function boxHomeFiles(machine: Pick<MachineConfig, "homeFiles">, homeDir = home()): [string, Buffer][] {
+  const resolvedHome = path.resolve(homeDir);
   return machine.homeFiles.flatMap((file): [string, Buffer][] => {
+    const normalized = file.replaceAll("\\", "/");
+    if (!safePath(normalized)) return [];
+    const full = path.resolve(resolvedHome, normalized);
+    if (full !== resolvedHome && !full.startsWith(resolvedHome + path.sep)) return [];
     let bytes: Buffer;
-    try { bytes = fs.readFileSync(path.join(homeDir, file)); } catch { return []; }
-    if (path.normalize(file) !== TURBO_CACHE) return [[file, bytes]];
+    try { bytes = fs.readFileSync(full); } catch { return []; }
+    if (path.posix.normalize(normalized) !== TURBO_CACHE) return [[normalized, bytes]];
     let cache: unknown;
     try { cache = JSON.parse(bytes.toString("utf8")); } catch { return []; }
     const { apiUrl, boxToken } = typeof cache === "object" && cache !== null ? cache as Record<string, unknown> : {};
-    return [[file, typeof boxToken === "string" ? Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n") : bytes]];
+    return [[normalized, typeof boxToken === "string" ? Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n") : bytes]];
   });
 }
 
@@ -187,9 +228,7 @@ export function packRemote(machine: Pick<MachineConfig, "sharedCache">, homeDir 
 
 export function saveMachine(config: MachineConfig) {
   ensureDir(configDir());
-  const file = machineConfigFile();
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(`${file}.tmp`, file);
+  writeAtomically(machineConfigFile(), JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
 }
 
 /** Per-worktree local state that is a cache only: safe to lose. */
@@ -198,15 +237,59 @@ export function stateFile(kind: string, key: string): string {
 }
 
 export function readState<T>(kind: string, key: string): T | null {
-  try { return JSON.parse(fs.readFileSync(stateFile(kind, key), "utf8")) as T; } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(path.join(cacheDir(), kind, `${key}.json`), "utf8")) as T; } catch { return null; }
 }
 
 export function writeState(kind: string, key: string, value: unknown) {
-  const file = stateFile(kind, key);
-  const scratch = `${file}.${process.pid}`;
-  fs.writeFileSync(scratch, JSON.stringify(value) + "\n", { mode: 0o600 });
-  fs.renameSync(scratch, file);
+  writeAtomically(stateFile(kind, key), JSON.stringify(value) + "\n", { mode: 0o600 });
 }
 
 /** A per-machine lock for slow provider steps (creating or resuming a sandbox). */
-export const withLocalLock = <T>(name: string, body: () => Promise<T>) => withLock(path.join(cacheDir(), "locks", name), body, 15 * 60_000);
+export const withLocalLock = <T>(name: string, body: () => T | Promise<T>) => withLock(path.join(cacheDir(), "locks", name), body, 15 * 60_000);
+
+/** The real binary for a shimmed tool: the next one on PATH after the shim's directory. */
+function realBinary(tool: string): string | null {
+  const shimDir = process.env.VIBESTACK_SHIM_DIR;
+  const resolvedShimDir = shimDir ? path.resolve(shimDir) : null;
+  let realShimDir: string | null = null;
+  if (shimDir) {
+    try { realShimDir = fs.realpathSync(shimDir); } catch { realShimDir = null; }
+  }
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!dir || (resolvedShimDir && path.resolve(dir) === resolvedShimDir)) continue;
+    const candidate = path.join(dir, tool);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      const real = fs.realpathSync(candidate);
+      if (realShimDir && (real === realShimDir || real.startsWith(realShimDir + path.sep))) continue;
+      return candidate;
+    } catch { /* not here */ }
+  }
+  return null;
+}
+
+/** A directory that does not exist, first on PATH where remote runs are off: task runners that drop other variables pass PATH on. */
+export const REMOTE_OFF_PATH = "/vibestack-remote-off";
+
+/** Whether this process runs its commands here: `VIBESTACK_REMOTE=off`, on the box, or below a command that ran here and a task runner that dropped the variable. */
+export const remoteOff = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  Boolean(env.VIBESTACK_REMOTE_SIDE) || (env.VIBESTACK_REMOTE === undefined
+    ? (env.PATH ?? "").split(path.delimiter).includes(REMOTE_OFF_PATH)
+    : /^(?:off|0|false|no)$/.test(env.VIBESTACK_REMOTE));
+
+export function runLocal(argv: readonly string[], cwd: string): Promise<number> {
+  const binary = realBinary(argv[0]!) ?? argv[0]!;
+  const PATH = (process.env.PATH ?? "").split(path.delimiter).includes(REMOTE_OFF_PATH) ? process.env.PATH : [REMOTE_OFF_PATH, process.env.PATH].filter(Boolean).join(path.delimiter);
+  return new Promise((resolve) => {
+    const child = spawn(binary, argv.slice(1), { cwd, stdio: "inherit", env: { ...process.env, VIBESTACK_REMOTE: "off", PATH } });
+    const relay = (signal: NodeJS.Signals) => () => child.kill(signal);
+    const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => [signal, relay(signal)] as const);
+    for (const [signal, handler] of handlers) process.on(signal, handler);
+    const done = (code: number) => {
+      for (const [signal, handler] of handlers) process.off(signal, handler);
+      resolve(code);
+    };
+    child.on("error", (error) => { process.stderr.write(`${error.message}\n`); done(127); });
+    child.on("close", (code, signal) => done(code ?? 128 + (signal ? os.constants.signals[signal] : 0)));
+  });
+}

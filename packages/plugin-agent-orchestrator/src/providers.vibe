@@ -1,33 +1,38 @@
-// spec/agentOrchestrator/index.md, "Only the owner directs coding agents, and a message without a session id reaches only its own room's subagents"; spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"; spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+// spec/agentOrchestrator/index.md, "Only the owner directs coding agents, and a message without a session id reaches only its own room's subagents"; spec/agentOrchestrator/index.md, "The orchestrator's catalogs, live digests and the latest change set are offered in the coding contexts"; spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"; spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
 import {
   MESSAGE_SOURCE_SUB_AGENT,
+  defineProvider,
   hasOwnerAccess,
   isLoopbackHost,
+  serviceContractKey,
+  serviceOf,
   type IAgentRuntime,
   type Memory,
-  type Provider,
   type ResponseHandlerEvaluator,
   type State,
 } from "@elizaos/core"
-import { implicitTargetReachable, taskOpAllowed } from "../gen/agentOrchestrator.effect.vibe"
 import {
-  ACP_SUBPROCESS_SERVICE_TYPE,
-  AcpService,
-  isSessionTerminal,
-} from "./acp.vibe"
+  activeSubAgentsProvider as activeSubAgentsProviderInstance,
+  activeWorkspaceContextProvider as activeWorkspaceContextProviderInstance,
+  availableAgentsProvider as availableAgentsProviderInstance,
+  codingAgentExamplesProvider as codingAgentExamplesProviderInstance,
+  codingSessionChangesProvider as codingSessionChangesProviderInstance,
+  implicitTargetReachable,
+  taskOpAllowed,
+} from "../gen/agentOrchestrator.effect.vibe"
 import {
-  ORCHESTRATOR_TASK_SERVICE_TYPE,
-  OrchestratorTaskService,
-} from "./tasks-service.vibe"
-import {
-  CODING_WORKSPACE_SERVICE_TYPE,
-  CodingWorkspaceService,
-} from "./workspace.vibe"
+  acpServiceKey,
+  codingWorkspaceServiceKey,
+  orchestratorTaskServiceKey,
+  waveSupervisorServiceKey,
+} from "./actions.vibe"
+import { isSessionTerminal, type AcpService } from "./acp.vibe"
+import type { OrchestratorTaskService } from "./tasks-service.vibe"
+import type { CodingWorkspaceService } from "./workspace.vibe"
 import {
   TASK_WATCHDOG_SERVICE_TYPE,
   TaskWatchdogService,
-  WAVE_SUPERVISOR_SERVICE_TYPE,
-  WaveSupervisor,
+  type WaveSupervisor,
 } from "./routing.vibe"
 import {
   ORDERED_ADAPTER_IDS,
@@ -52,29 +57,29 @@ const TOOL_FAILURE_MARKER_RE = /\b(?:command not found|permission denied|no such
 const POSITIVE_QUANTITATIVE_RE = /\b(?:found|located|matched|passed|created|updated|verified)\s+(?:[1-9]\d*|all)\b/iu
 const URL_IN_TEXT_RE = /https?:\/\/[^\s<>"'`)\]*]+/gu
 
+const taskWatchdogServiceKey = serviceContractKey(
+  TASK_WATCHDOG_SERVICE_TYPE,
+  (s: unknown): s is TaskWatchdogService => s instanceof TaskWatchdogService,
+)
+
 function getAcp(runtime: IAgentRuntime): AcpService | undefined {
-  const s: unknown = runtime.getService(ACP_SUBPROCESS_SERVICE_TYPE)
-  return s instanceof AcpService ? s : undefined
+  return serviceOf(runtime, acpServiceKey) ?? undefined
 }
 
 function getTasks(runtime: IAgentRuntime): OrchestratorTaskService | undefined {
-  const s: unknown = runtime.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
-  return s instanceof OrchestratorTaskService ? s : undefined
+  return serviceOf(runtime, orchestratorTaskServiceKey) ?? undefined
 }
 
 function getWorkspaces(runtime: IAgentRuntime): CodingWorkspaceService | undefined {
-  const s: unknown = runtime.getService(CODING_WORKSPACE_SERVICE_TYPE)
-  return s instanceof CodingWorkspaceService ? s : undefined
+  return serviceOf(runtime, codingWorkspaceServiceKey) ?? undefined
 }
 
 function getWatchdog(runtime: IAgentRuntime): TaskWatchdogService | undefined {
-  const s: unknown = runtime.getService(TASK_WATCHDOG_SERVICE_TYPE)
-  return s instanceof TaskWatchdogService ? s : undefined
+  return serviceOf(runtime, taskWatchdogServiceKey) ?? undefined
 }
 
 function getWaveSupervisor(runtime: IAgentRuntime): WaveSupervisor | undefined {
-  const s: unknown = runtime.getService(WAVE_SUPERVISOR_SERVICE_TYPE)
-  return s instanceof WaveSupervisor ? s : undefined
+  return serviceOf(runtime, waveSupervisorServiceKey) ?? undefined
 }
 
 function bucketSessionStatus(session: SessionInfo, stalledIds: ReadonlySet<string>): "active" | "blocked" | "stalled" {
@@ -83,16 +88,13 @@ function bucketSessionStatus(session: SessionInfo, stalledIds: ReadonlySet<strin
   return "active"
 }
 
-export const availableAgentsProvider: Provider = {
-  name: "AVAILABLE_AGENTS",
+export const availableAgentsProvider = defineProvider(availableAgentsProviderInstance, {
   description: "Static catalog of supported ACP coding adapters and Pi-agent provider routes.",
   descriptionCompressed: "ACP coding adapters + Pi routes (cache-stable).",
   position: 1,
   dynamic: false,
   cacheStable: true,
   cacheScope: "agent",
-  contexts: ["code", "automation"],
-  contextGate: { anyOf: ["code", "automation"] },
   relevanceKeywords: ["agent", "task", "coding", "session", "acp", "pi-agent", "cerebras"],
   get: async (runtime: IAgentRuntime) => {
     const preferred = resolveCodingBackend({ runtime })?.agentType ?? "elizaos"
@@ -114,20 +116,17 @@ export const availableAgentsProvider: Provider = {
       },
     }
   },
-}
+})
 
 export const acpAvailableAgentsProvider = availableAgentsProvider
 
-export const activeSubAgentsProvider: Provider = {
-  name: "ACTIVE_SUB_AGENTS",
+export const activeSubAgentsProvider = defineProvider(activeSubAgentsProviderInstance, {
   description: "Compact live digest of active subagent sessions, admission capacity, waves, and in-flight tasks.",
   descriptionCompressed: "Active subagents, capacity, waves, in-flight tasks.",
   position: 0,
   dynamic: true,
   cacheStable: false,
   cacheScope: "turn",
-  contexts: ["general", "tasks", "code", "automation"],
-  contextGate: { anyOf: ["general", "tasks", "code", "automation"] },
   get: async (runtime: IAgentRuntime, message: Memory) => {
     const acp = getAcp(runtime)
     if (!acp || !taskOpAllowed({ isOwner: await hasOwnerAccess(runtime, message), roomId: message.roomId })) return { text: "", values: {}, data: {} }
@@ -170,19 +169,15 @@ export const activeSubAgentsProvider: Provider = {
       },
     }
   },
-}
+})
 
-export const activeWorkspaceContextProvider: Provider = {
-  name: "ACTIVE_WORKSPACE_CONTEXT",
+export const activeWorkspaceContextProvider = defineProvider(activeWorkspaceContextProviderInstance, {
   description: "Active provisioned workspaces, reusable ready sessions, and preferred coding backend.",
   descriptionCompressed: "Active workspaces + reusable coding sessions.",
   position: 1,
   dynamic: true,
   cacheStable: false,
   cacheScope: "turn",
-  contexts: ["code", "tasks", "agent_internal"],
-  contextGate: { anyOf: ["code", "tasks", "agent_internal"] },
-  roleGate: { minRole: "ADMIN" },
   get: async (runtime: IAgentRuntime) => {
     const ws = getWorkspaces(runtime)
     const acp = getAcp(runtime)
@@ -212,19 +207,15 @@ export const activeWorkspaceContextProvider: Provider = {
       },
     }
   },
-}
+})
 
-export const codingAgentExamplesProvider: Provider = {
-  name: "CODING_AGENT_EXAMPLES",
+export const codingAgentExamplesProvider = defineProvider(codingAgentExamplesProviderInstance, {
   description: "Canonical compact examples for delegating coding tasks, parallel lanes, and workspace submissions.",
   descriptionCompressed: "Canonical TASKS delegation examples (cache-stable).",
   position: -1,
   dynamic: false,
   cacheStable: true,
   cacheScope: "agent",
-  contexts: ["code", "agent_internal"],
-  contextGate: { anyOf: ["code", "agent_internal"] },
-  roleGate: { minRole: "ADMIN" },
   get: async () => {
     const text = [
       "task_agent_action_examples:",
@@ -241,7 +232,7 @@ export const codingAgentExamplesProvider: Provider = {
       data: { adapters: [...ORDERED_ADAPTER_IDS] },
     }
   },
-}
+})
 
 export const taskAgentExamplesProvider = codingAgentExamplesProvider
 
@@ -253,13 +244,10 @@ function readChangeSet(session: SessionInfo): WorkspaceChangeSet | undefined {
   return candidate as WorkspaceChangeSet
 }
 
-export const codingSessionChangesProvider: Provider = {
-  name: "CODING_SESSION_CHANGES",
+export const codingSessionChangesProvider = defineProvider(codingSessionChangesProviderInstance, {
   description: "Recent git change set from the latest completed coding subagent with staleness guard and its complete diff.",
   descriptionCompressed: "Recent coding subagent file changes + full diff.",
   position: 1,
-  contexts: ["code", "tasks", "agent_internal"],
-  contextGate: { anyOf: ["code", "tasks", "agent_internal"] },
   alwaysInResponseState: true,
   cacheStable: false,
   cacheScope: "turn",
@@ -303,7 +291,7 @@ export const codingSessionChangesProvider: Provider = {
       },
     }
   },
-}
+})
 
 function readSubAgentMeta(message: Memory): Readonly<Record<string, unknown>> {
   const content = message.content as Record<string, unknown> | undefined

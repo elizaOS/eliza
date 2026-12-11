@@ -4,72 +4,90 @@ import { readTurnContext } from "@elizaos/agent"
 import { referenceAnswer, resolveWorkflow, searchKeeps, searchScore, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
-module edge {
-  import { spokenName } from "./when.ts"
+import { spokenName } from "./when.vibe"
 
-  /** @throws {never} */
-  export function normalizeWorkflowName(value: string): string {
-    return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
+export function normalizeWorkflowName(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
+}
+
+function foldLatinMarks(value: string): string {
+  return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+}
+
+function withoutFiller(value: string): string {
+  const bare = value.replace(/(?<![\p{L}\p{N}])(?:the|my|workflows?|automations?)(?![\p{L}\p{N}])/gu, " ").replace(/\s+/g, " ").trim()
+  return bare || value
+}
+
+export function namedInWords(name: string, words: string): boolean {
+  const said = new Set(spokenName(words).split(" "))
+  const named = withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  return named.length > 0 && named.every((word) => said.has(word))
+}
+
+export function confirmationAnswer(words: string, name?: string): "none" | "yes" | "declined" {
+  const said = spokenName(words).split(" ").filter((word) => word !== "")
+  const named = name === undefined ? [] : withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  const outside: string[] = []
+  let at = 0
+  for (const word of said) {
+    if (at < named.length && word === named[at]) at += 1
+    else outside.push(word)
   }
+  const first = outside[0] ?? ""
+  if (/^(?:no|not|dont|don|never)$/u.test(first) || (first === "do" && outside[1] === "not")) return "declined"
+  if (outside.some((word) => /^(?:no|not|dont|don|never)$/u.test(word))) return "declined"
+  if (!/^(?:yes|yeah|yep|yup|sure|correct|confirm|confirmed|ok|okay)$/u.test(first)) return "none"
+  if (outside.some((word) => /^(?:no|not|dont|don|cancel|stop|wait|never)$/u.test(word))) return "declined"
+  return outside.length <= 8 ? "yes" : "none"
+}
 
-  function withoutFiller(value: string): string {
-    const bare = value.replace(/(?<![\p{L}\p{N}])(?:the|my|workflows?|automations?)(?![\p{L}\p{N}])/gu, " ").replace(/\s+/g, " ").trim()
-    return bare || value
-  }
-
-  /** @throws {never} */
-  export function nameMatchTier(stored: string, reference: string): "exact" | "bare" | "partial" | undefined {
-    const name = spokenName(stored)
-    const given = spokenName(reference)
-    if (!name || !given) return undefined
-    if (name === given) return "exact"
-    const query = withoutFiller(given)
-    if (withoutFiller(name) === query) return "bare"
-    const plural = /\p{L}{4,}$/u.test(query) ? "(?:e?s)?" : ""
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    try {
-      return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}${plural}(?![\\p{L}\\p{N}])`, "u").test(name) ? "partial" : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  /** @throws {never} */
-  export function createdOn(createdAt: string, timeZone: string): string | undefined {
-    const at = Date.parse(createdAt)
-    if (!Number.isFinite(at)) return undefined
-    try {
-      return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(at)
-    } catch {
-      return undefined
-    }
-  }
-
-  function validZone(value: unknown): string | undefined {
-    const zone = typeof value === "string" ? value.trim() : ""
-    if (zone === "") return undefined
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: zone })
-      return zone
-    } catch {
-      return undefined
-    }
-  }
-
-  /** @throws {never} */
-  export function firstValidZone(observed: string | undefined, shown: string | undefined, setting: unknown): string {
-    let system: string | undefined
-    try {
-      system = Intl.DateTimeFormat().resolvedOptions().timeZone
-    } catch {
-      system = undefined
-    }
-    return validZone(observed) ?? validZone(shown) ?? validZone(setting) ?? validZone(system) ?? "UTC"
+export function nameMatchTier(stored: string, reference: string, folded = false): "exact" | "bare" | "partial" | undefined {
+  const name = spokenName(folded ? foldLatinMarks(stored) : stored)
+  const given = spokenName(folded ? foldLatinMarks(reference) : reference)
+  if (!name || !given) return undefined
+  if (name === given) return "exact"
+  const query = withoutFiller(given)
+  if (withoutFiller(name) === query) return "bare"
+  const plural = /\p{L}{4,}$/u.test(query) ? "(?:e?s)?" : ""
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  try {
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}${plural}(?![\\p{L}\\p{N}])`, "u").test(name) ? "partial" : undefined
+  } catch {
+    return undefined
   }
 }
-import { createdOn, firstValidZone, nameMatchTier, normalizeWorkflowName } from edge
 
-export { normalizeWorkflowName }
+function createdOn(createdAt: string, timeZone: string): string | undefined {
+  const at = Date.parse(createdAt)
+  if (!Number.isFinite(at)) return undefined
+  try {
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(at)
+  } catch {
+    return undefined
+  }
+}
+
+function validZone(value: unknown): string | undefined {
+  const zone = typeof value === "string" ? value.trim() : ""
+  if (zone === "") return undefined
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone })
+    return zone
+  } catch {
+    return undefined
+  }
+}
+
+function firstValidZone(observed: string | undefined, shown: string | undefined, setting: unknown): string {
+  let system: string | undefined
+  try {
+    system = Intl.DateTimeFormat().resolvedOptions().timeZone
+  } catch {
+    system = undefined
+  }
+  return validZone(observed) ?? validZone(shown) ?? validZone(setting) ?? validZone(system) ?? "UTC"
+}
 
 export type WorkflowView = {
   readonly id: string; readonly name: string; readonly description: string; readonly active: boolean; readonly versionId: string; readonly createdAt: string; readonly updatedAt: string
@@ -94,15 +112,14 @@ export effect function ownerWords(message: Memory): string!! {
   return bound === null ? "" : unwrapUserMessageText(bound ?? message)
 }
 
-export function searchWorkflows(workflows: readonly WorkflowView[], query: string): WorkflowView[] {
-  const terms = query
-    .toLowerCase()
+export function searchWorkflows<View extends WorkflowView>(workflows: readonly View[], query: string): View[] {
+  const terms = normalizeWorkflowName(foldLatinMarks(query))
     .split(/\s+/)
     .map((term) => term.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
     .filter((term) => term !== "")
   return workflows
     .map((workflow) => {
-      const haystack = `${workflow.name} ${workflow.description}`.toLowerCase()
+      const haystack = normalizeWorkflowName(foldLatinMarks(`${workflow.name} ${workflow.description}`))
       return { workflow, score: searchScore(terms.map((term) => haystack.includes(term))) }
     })
     .filter(({ score }) => searchKeeps(score))
@@ -147,15 +164,21 @@ export effect function resolveWorkflowReference(
     return undefined
   })) as WorkflowView | undefined
   const all = (try service.list(removed)) as WorkflowView[]
+  const candidates = loaded !== undefined && !all.some(({ id }) => id === loaded.id) ? [...all, loaded] : all
   const source = workflowName ?? workflowId
-  const tiered = source === undefined ? [] : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source) }))
+  const literal = source === undefined ? [] : candidates.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source) }))
+  const literalFull = literal.some(({ tier }) => tier === "exact" || tier === "bare")
+  const folded = literalFull || source === undefined ? [] : candidates.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source, true) }))
+  const foldedFull = folded.some(({ tier }) => tier === "exact" || tier === "bare")
+  const tiered = literalFull || (!foldedFull && literal.some(({ tier }) => tier === "partial")) ? literal : folded
   const inTier = (wanted: "exact" | "bare" | "partial") => tiered.filter(({ tier }) => tier === wanted).map(({ workflow }) => workflow)
   const exact = inTier("exact")
   const full = exact.length > 0 ? exact : inTier("bare")
   const partial = inTier("partial")
+  const matches = full.length > 0 ? full : partial
   const chosen = loaded ?? (full.length === 1 ? full[0] : full.length > 1 ? undefined : partial[0])
   const resolution = resolveWorkflow(loaded !== undefined, workflowName !== undefined, source !== undefined,
-    loaded !== undefined && (workflowName === undefined || nameMatchTier(loaded.name, workflowName) !== undefined),
+    loaded !== undefined && matches.some(({ id }) => id === loaded.id),
     full.length, partial.length, options.strict)
   if (resolution === "RefResolved" && chosen !== undefined) return try answeredByState(chosen, options.op)
   const kind = removed ? "removed workflow" : "workflow"
@@ -170,10 +193,9 @@ export effect function resolveWorkflowReference(
         all.length > 0 ? `workflowId or workflowName is required. Your ${kind}s: ${listed}.` : `workflowId or workflowName is required. There are no ${kind}s.`,
         all.length > 0 ? `Which ${kind} do you mean? You have: ${listed}.` : `You have no ${kind}s.`, { workflows: identities(all) })
     case "RefAmbiguous": {
-      const matched = full.length > 0 ? full : partial
       throw refusal("WORKFLOW_AMBIGUOUS",
-        `Several ${kind}s match “${source ?? ""}”: ${quoted(matched, options.timeZone)}. Nothing was changed. Ask which one, then pass its workflowId.`,
-        `More than one ${kind} matches that: ${quoted(matched, options.timeZone)}. Which one?`, { matches: identities(matched) })
+        `Several ${kind}s match “${source ?? ""}”: ${quoted(matches, options.timeZone)}. Nothing was changed. Ask which one, then pass its workflowId.`,
+        `More than one ${kind} matches that: ${quoted(matches, options.timeZone)}. Which one?`, { matches: identities(matches) })
     }
     case "RefConfirmFirst":
       throw refusal("WORKFLOW_CONFIRM_TARGET",

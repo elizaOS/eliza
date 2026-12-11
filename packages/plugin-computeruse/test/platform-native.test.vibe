@@ -1,0 +1,56 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, describe, it } from "@effect/vitest"
+import { listNativeDirectory, resolveCanonicalPath, sendCdpCommand } from "../src/index.vibe"
+import { createFileJourneyFixture, startClosingCdpWsServer } from "./support/native-fixtures.ts"
+
+describe('platform-native path canonicalization, directory listing, and CDP transport (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
+  it.effect('resolves symlinked ancestors and rejects ELOOP, ENOTDIR, and dangling symlinks (spec/computerUse/index.md, "Story: Control an authorized computer session")', () =>
+    effect {
+      const fixture = try promise(() => createFileJourneyFixture())
+      try ensuring(
+        effect {
+          const resolved = try promise(() => resolveCanonicalPath(fixture.nestedWritePath))
+          const entries = try promise(() => listNativeDirectory(fixture.root))
+          const loopErr = try promise(() => resolveCanonicalPath(fixture.loopPath).then(() => undefined, (e: { readonly code?: string }) => e.code))
+          const notDirErr = try promise(() => resolveCanonicalPath(fixture.notDirPath).then(() => undefined, (e: { readonly code?: string }) => e.code))
+          const danglingErr = try promise(() => resolveCanonicalPath(fixture.danglingPath).then(() => undefined, (e: { readonly code?: string }) => e.code))
+          const danglingChildErr = try promise(() => resolveCanonicalPath(`${fixture.danglingPath}/child.txt`).then(() => undefined, (e: { readonly code?: string }) => e.code))
+          const linked = entries.find((entry) => entry.name === "link-dir")
+          const file = entries.find((entry) => entry.name === "plain.txt")
+          try Effect.try(() => {
+            assert.strictEqual(resolved, fixture.expectedCanonicalWritePath)
+            assert.strictEqual(loopErr, "ELOOP")
+            assert.strictEqual(notDirErr, "ENOTDIR")
+            assert.strictEqual(danglingErr, "ENOENT")
+            assert.strictEqual(danglingChildErr, "ENOENT")
+            assert.strictEqual(linked?.isDirectory, true)
+            assert.strictEqual(linked?.size, 0)
+            assert.strictEqual(file?.isDirectory, false)
+            assert.strictEqual(file?.size, 5)
+          })
+        },
+        promise(() => fixture.cleanup()),
+      )
+    },
+  )
+
+  it.effect('rejects sendCdpCommand when the WebSocket closes before returning a response (spec/computerUse/index.md, "Story: Control an authorized computer session")', () =>
+    effect {
+      const wsServer = try promise(() => startClosingCdpWsServer())
+      try ensuring(
+        effect {
+          const message = try promise(() =>
+            sendCdpCommand(wsServer.url, "DOM.getDocument").then(
+              () => "",
+              (err: unknown) => (err instanceof Error ? err.message : String(err)),
+            ),
+          )
+          try Effect.try(() => {
+            assert.match(message, /closed before response/i)
+          })
+        },
+        promise(() => wsServer.close()),
+      )
+    },
+  )
+})

@@ -44,18 +44,14 @@ import { notificationsPlugin } from capacitor
 export { notificationsPlugin }
 
 module digest {
+  import { sha256Hex } from "./bridge.vibe"
   import { approvalNoticeTexts, type WorkflowNoticeRoute } from "./definitions/notices.ts"
-
-  /** @throws {never} */
-  async function sha256(text: string): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
-  }
 
   /** @throws {never} */
   export async function approvalIdentityOf(route: WorkflowNoticeRoute, proposalId: string): Promise<{ id: string; bindingHash: string }> {
     const texts = approvalNoticeTexts(route, proposalId)
-    return { id: `approval-${await sha256(texts.id)}`, bindingHash: await sha256(texts.binding) }
+    const encode = (text: string) => new TextEncoder().encode(text)
+    return { id: `approval-${await sha256Hex(encode(texts.id))}`, bindingHash: await sha256Hex(encode(texts.binding)) }
   }
 }
 import { approvalIdentityOf } from digest

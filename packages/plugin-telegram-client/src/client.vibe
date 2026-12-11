@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import {
-  AccountEventWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, MessagePageWire, MuteWire, PersonWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire,
-  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramChatPhoto,
+  AccountEventWire, BotCallbackAnswerWire, BotCommandsWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, ForwardResultWire, MeProfileWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PeerProfileWire, PersonWire, PinResultWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire, WebAppWire,
+  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramBotCallbackAnswer, type TelegramBotCommands, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime, type TelegramWebApp,
 } from "./wire.schema.vibe"
 
 export const telegramAccountRoot = "/api/telegram/account"
@@ -40,6 +40,55 @@ export interface ChatQuery {
   readonly limit?: number
 }
 
+export interface UpdateMeProfileInput {
+  readonly firstName?: string
+  readonly lastName?: string
+  readonly about?: string
+  readonly photo?: TelegramProfilePhotoUpload
+  readonly clearPhoto?: boolean
+}
+
+export interface ForwardMessagesInput {
+  readonly fromChat: string
+  readonly toChat: string
+  readonly messages: readonly number[]
+  readonly dropAuthor?: boolean
+  readonly silent?: boolean
+}
+
+export interface PinMessageInput {
+  readonly chat: string
+  readonly message: number
+  readonly unpin?: boolean
+  readonly silent?: boolean
+  readonly bothSides?: boolean
+}
+
+export interface SendMediaInput {
+  readonly chat: string
+  readonly kind: TelegramSendMediaKind
+  readonly mime: TelegramSendMediaMime
+  readonly base64: string
+  readonly fileName?: string
+  readonly caption?: string
+  readonly replyTo?: number
+  readonly duration?: number
+  readonly key?: string
+}
+
+export interface BotCallbackInput {
+  readonly chat: string
+  readonly message: number
+  readonly data: string
+}
+
+export interface RequestWebAppInput {
+  readonly chat: string
+  readonly bot?: string
+  readonly url?: string
+  readonly simple?: boolean
+}
+
 export interface TelegramAccountClient {
   status(): Status!TelegramAccountFailure
   sendPhone(phone: string): Status!TelegramAccountFailure
@@ -51,14 +100,23 @@ export interface TelegramAccountClient {
   signOut(): Status!TelegramAccountFailure
   chats(query: ChatQuery): ChatPage!TelegramAccountFailure
   chatPhoto(chat: string, revision: string): (TelegramChatPhoto | undefined)!TelegramAccountFailure
+  messageMedia(chat: string, message: number, id: string): (TelegramMediaData | undefined)!TelegramAccountFailure
   history(chat: string, cursor?: string, limit?: number): MessagePage!TelegramAccountFailure
   search(text: string, chat?: string, cursor?: string, limit?: number): SearchPage!TelegramAccountFailure
   send(chat: string, text: string, key: string, replyTo?: number): Change!TelegramAccountFailure
+  sendMedia(input: SendMediaInput): Change!TelegramAccountFailure
   edit(chat: string, message: number, text: string): Change!TelegramAccountFailure
   remove(chat: string, messages: readonly number[]): Change!TelegramAccountFailure
   react(chat: string, message: number, emoji: string): Change!TelegramAccountFailure
+  forward(input: ForwardMessagesInput): TelegramForwardResult!TelegramAccountFailure
+  pin(input: PinMessageInput): TelegramPinResult!TelegramAccountFailure
+  botCallback(input: BotCallbackInput): TelegramBotCallbackAnswer!TelegramAccountFailure
+  botCommands(chat: string): TelegramBotCommands!TelegramAccountFailure
+  requestWebApp(input: RequestWebAppInput): TelegramWebApp!TelegramAccountFailure
   markRead(chat: string, upTo: number): Marked!TelegramAccountFailure
   mute(chat: string, muted: boolean): Muted!TelegramAccountFailure
+  profile(chat: string, offset?: number, limit?: number): TelegramPeerProfile!TelegramAccountFailure
+  updateMeProfile(input: UpdateMeProfileInput): TelegramMeProfile!TelegramAccountFailure
   resolve(name: string): Person!TelegramAccountFailure
   contacts(): (readonly Person[])!TelegramAccountFailure
   front(chat: string): void!TelegramAccountFailure
@@ -88,14 +146,23 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     signOut: () => status("/sign-out"),
     chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
     chatPhoto: (chat, revision) => Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat, revision })}`), (reply) => reply.photo),
+    messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
     history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
+    sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
     edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
     react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
+    forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
+    pin: (input) => call(PinResultWire, "POST", "/pin", input),
+    botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
+    botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
+    requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
     markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
+    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
+    updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
     resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },

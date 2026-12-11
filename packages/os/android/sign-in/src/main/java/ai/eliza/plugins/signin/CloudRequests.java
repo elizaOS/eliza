@@ -74,9 +74,12 @@ public final class CloudRequests {
   });
   private static final int UNAUTHORIZED = 401;
 
-  private static final class Call {
-    volatile HttpURLConnection connection;
-    volatile boolean cancelled;
+  public static final class Call {
+    private final String name;
+    private volatile HttpURLConnection connection;
+    private volatile boolean cancelled;
+
+    private Call(String name) { this.name = name; }
   }
 
   private final CloudRequestPolicy policy;
@@ -120,20 +123,37 @@ public final class CloudRequests {
 
   public Outcome send(String name, String apiOrigin, Custody custody, String method, String target, Map<String, String> headers, byte[] body,
       String expectedCredentialId, boolean billingSession) {
-    if (billingSession && expectedCredentialId == null) return new Failed(Failure.SIGN_IN_REQUIRED);
-    Call call = new Call();
-    if (name != null && calls.putIfAbsent(name, call) != null) return new Failed(Failure.NAME_IN_USE);
+    Call call = open(name);
+    if (call == null) return new Failed(Failure.NAME_IN_USE);
+    return sendOpened(call, apiOrigin, custody, method, target, headers, body, expectedCredentialId, billingSession);
+  }
+
+  /** Registers a call under its name, so a cancel reaches it while it waits to be sent; null when that name is in flight. */
+  public Call open(String name) {
+    Call call = new Call(name);
+    return name == null || calls.putIfAbsent(name, call) == null ? call : null;
+  }
+
+  /** Forgets an opened call that will never be sent. */
+  public void release(Call call) {
+    if (call.name != null) calls.remove(call.name, call);
+  }
+
+  public Outcome sendOpened(Call call, String apiOrigin, Custody custody, String method, String target, Map<String, String> headers, byte[] body,
+      String expectedCredentialId, boolean billingSession) {
     try {
+      if (call.cancelled) return new Failed(Failure.CANCELLED);
+      if (billingSession && expectedCredentialId == null) return new Failed(Failure.SIGN_IN_REQUIRED);
       Outcome outcome = sent(call, apiOrigin, custody, method, target, headers, body, null, expectedCredentialId, billingSession);
       return call.cancelled ? new Failed(Failure.CANCELLED) : outcome;
     } finally {
-      if (name != null) calls.remove(name, call);
+      release(call);
     }
   }
 
   public Outcome readMail(String apiOrigin, Custody custody, MailAuthority expected, String target, Map<String, String> headers) {
     if (expected == null) return new Failed(Failure.SIGN_IN_REQUIRED);
-    Call call = new Call();
+    Call call = new Call(null);
     ScheduledFuture<?> deadline = DEADLINES.schedule(() -> stop(call), MAIL_READ_DEADLINE_MS, TimeUnit.MILLISECONDS);
     try {
       Outcome outcome = sent(call, apiOrigin, custody, "GET", target, headers, null, expected, null, false);

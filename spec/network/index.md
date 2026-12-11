@@ -229,3 +229,39 @@ pure def networkUpdatesFor(memberId: str, updates: List[NetworkUpdate]): List[Ne
 pure val updatesValues = Set(List(), List({ updateId: "new", forMember: "m1", summary: "Update", seen: false }, { updateId: "seen", forMember: "m1", summary: "Read", seen: true }))
 pure def lawNetworkUpdatesStayWithMember(memberId: str, updates: List[NetworkUpdate]): bool = networkUpdatesFor(memberId, updates).every(update => update.forMember == memberId and not(update.seen))
 ```
+
+## Story: Ask the Network from my own message
+
+> As a Network member, I want the agent to act on the Network only for the
+> message I just sent, so that nothing else can change my availability, relay
+> a message or read my updates.
+
+### SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone
+
+The three actions are offered in the plugin's own `network` context to every
+caller, and each serves only the member's current message. Whoever sends that
+message acts as the host's authenticated turn. `SET_STATE` checks the state,
+the date window and a quote against the member's message before requesting
+the availability write. It can attach a note of up to 280 characters. `RELAY`
+takes an active item where the member named one and requests the relay. It
+files a receipt when the service confirms delivery. `GET_UPDATES` takes
+nothing. The service returns the member's unseen updates and marks them seen
+in the same read, which this spec does not model as a step.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type StatedAvailability = Open | Busy | Traveling | Paused
+type NetworkSetStateInput = SetState({ state: StatedAvailability, evidence: O::MaybeText, starts: O::MaybeText, until: O::MaybeText, note: O::MaybeText })
+type NetworkRelayInput = RelayItem({ itemId: O::MaybeText })
+type NetworkUpdatesInput = | ShowUpdates
+pure val networkSetState: Action = { name: "SET_STATE", contexts: Set(), ownContexts: Set("network"), role: Z::Guest,
+  via: Z::gateRoles.mapBy(r => senderName(NetworkHost)), machine: reflected, effects: [
+    { name: "network.state", on: "SetState", resource: "network.availability", binding: Step("setNetworkAvailability"), commit: Durable } ] }
+pure val networkRelay: Action = { name: "RELAY", contexts: Set(), ownContexts: Set("network"), role: Z::Guest,
+  via: Z::gateRoles.mapBy(r => senderName(NetworkHost)), machine: reflected, effects: [
+    { name: "network.relay", on: "RelayItem", resource: "network.relay", binding: Step("relayNetwork"), commit: ProviderAccepted } ] }
+pure val networkUpdates: Action = { name: "GET_UPDATES", contexts: Set(), ownContexts: Set("network"), role: Z::Guest,
+  via: Z::gateRoles.mapBy(r => senderName(NetworkHost)), machine: reflected, effects: [
+    { name: "network.updates", on: "ShowUpdates", resource: "network.updates", binding: Unmodeled("the service marks the updates it returns as seen in the same read"), commit: Durable } ] }
+```

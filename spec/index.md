@@ -88,6 +88,7 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/plugin-relationships` | [Relationship graph](./relationships/) |
 | `@elizaos/plugin-reminders` | [Reminders](./reminders/) |
 | `@elizaos/plugin-scheduling` | [Scheduled task delivery](./scheduling/) |
+| `@elizaos/plugin-signal` | [Signal](./signal/) |
 | `@elizaos/plugin-slack` | [Slack](./slack/) |
 | `@elizaos/plugin-sql` | [PostgreSQL and PGlite persistence](./sql/) |
 | `@elizaos/plugin-sqlite` | [Per-agent SQLite persistence](./sqlite/) |
@@ -102,6 +103,8 @@ The optional integrations and native bridge contracts are specified below.
 
 Eliza has no shared user interface, training, benchmark, testing or script
 package. `packages/ui` and `packages/design-system` are the toolchain's
-private React components and design tokens, not a published Eliza package.
+private React components and design tokens, not a published Eliza package,
+and `apps/console` is the private [developer console](./console/) that
+`pnpm dev` runs beside Studio.
 Cloud-hosted user applications, cloud-run agents, sandboxes and remote
 pairing to a hosted agent are not part of Eliza.

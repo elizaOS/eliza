@@ -1,18 +1,17 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
 import { clockLabelAdmitted } from "../gen/agent__deviceActions__operations.effect.vibe"
 import { cityById } from "./cities.vibe"
-import { decodeState as decodeAlarms, type Alarms } from "../gen/clock__alarms.effect.vibe"
+import { decodeState as decodeAlarms, type Alarms, Schemas } from "../gen/clock__alarms.effect.vibe"
 import { decodeState as decodeTimers, type Timers } from "../gen/clock__timers.effect.vibe"
 import { decodeState as decodeWorld, type WorldClock } from "../gen/clock__world.effect.vibe"
 
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
 const hasControl = (text: string) => [...text].some((character) => { const code = character.charCodeAt(0); return code < 32 || code === 127 })
 export const ClockLabel = Schema.String.check(Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, hasControl(label))))
-export const ClockSound = Schema.Literals(["Radar", "Chime", "Pulse", "Gentle", "Classic"])
 
 const wall = {
   hour: Schema.Int, minute: Schema.Int, daysMask: Schema.Int, snoozeMinutes: Schema.Int,
-  vibrate: Schema.Boolean, label: ClockLabel, sound: ClockSound,
+  vibrate: Schema.Boolean, label: ClockLabel, sound: Schemas.Sound,
 }
 const target = { id: Id }
 

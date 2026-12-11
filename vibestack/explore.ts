@@ -7,16 +7,36 @@ import path from "node:path";
 import readline from "node:readline";
 import { installedPackages, otherToolBuild, toolScripts, toolsCode, withExploreTools } from "./cache.ts";
 import { chromiumForExplore } from "./chromium.ts";
-import { bin, exec, startGroup } from "./run.ts";
+import { loadConfig, ownerConfigFor, type ResolvedOwnerConfig } from "./config.ts";
+import { currentCheckMemo } from "./installed.ts";
+import { exec, findBin, onPath, startGroup } from "./run.ts";
+import { vibestackCommand } from "./skill-links.ts";
+import { getTarget } from "./targets/index.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
-import { appScript, COLOUR, COUNTEREXAMPLES, dependencyFiles, DRIVERS, fileDigest, filesUnder, indent, isTestFile, lockSliceDigest, manifest, NAMES_PATHS, packageFiles, packageManager, servedAt, TRACES, tsApi, type Remember, type Reported } from "./util.ts";
+import { appScript, COLOUR, COUNTEREXAMPLES, dependencyFiles, DRIVERS, fileDigest, filesUnder, indent, isTestFile, lockSliceDigest, manifest, NAMES_PATHS, packageFiles, packageManager, quoteCommandBin, readFileWithDigest, servedAt, TRACES, tsApi, workspacePackages, type Remember, type Reported } from "./util.ts";
 
 const SPECIFICATION = "test/bombadil.ts";
+const ALT_SPECIFICATION = "tests/bombadil.ts";
 const SAVED = "test/__traces__/bombadil";
 /** The platforms the Bombadil package has an executable for. */
 const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64"];
 /** How long an app script may take to print the address it serves at: some build before they serve. */
 const SAYS_WHERE_WITHIN = 300_000;
+/** How long the address an app script printed may take to answer before its page is explored. */
+const ANSWERS_WITHIN = 60_000;
+
+const NON_TS_PAGE_CANDIDATES = ["static/index.html", "templates/index.html", "web/index.html", "public/index.html"] as const;
+
+export interface ExplorePlan {
+  readonly owner: ResolvedOwnerConfig;
+  readonly isTsLike: boolean;
+  readonly page: string;
+  readonly specFile?: string;
+  readonly command?: string;
+  readonly script?: "start" | "dev";
+  readonly url?: string;
+  readonly readyPath?: string;
+}
 
 export type Explored =
   | { kind: "held"; actions: number }
@@ -28,9 +48,11 @@ const pageOf = (root: string) => fs.existsSync(path.join(root, "index.html"))
   ? "index.html"
   : filesUnder(root, "src").find((f) => /(?:^|\/)index\.html$/.test(f) && fs.existsSync(path.join(root, f)));
 
-/** A package's files that only its checks read: its tests and their configuration, drivers, traces, counterexamples, contracts, proofs and spec/. */
-const checkedOnly = (file: string) => isTestFile(file) || /^vitest\.(?:config|workspace)\.[^/]+$|\.contract\.[^/.]+$|\.proof\.dfy$/.test(file)
-  || [DRIVERS, TRACES, COUNTEREXAMPLES, "spec"].some((dir) => file.startsWith(`${dir}/`));
+/** A package's files that only its checks or tooling read: tests, docs, lint/test configs, stories, drivers, traces, counterexamples, contracts, proofs and spec/. */
+const checkedOnly = (file: string) => isTestFile(file)
+  || /^(?:vitest|eslint|knip|stylelint|playwright)\.(?:config|workspace)\.[^/]+$|^alchemy\.run\.ts$|^(?:README|AGENTS|CLAUDE|SPEC|CONTRIBUTING)\.md$|\.stories\.[^/.]+$|\.contract\.[^/.]+$|\.proof\.dfy$/.test(file)
+  || [DRIVERS, TRACES, COUNTEREXAMPLES, "spec"].some((dir) => file.startsWith(`${dir}/`))
+  || (file.startsWith("test/") && file !== SPECIFICATION);
 /** A quoted path or package name, without its query or fragment. */
 const QUOTED = /(["'`])([^"'`\s$?#]+)(?:[?#][^"'`\s]*)?\1/g;
 /** The package a bare module specifier names. */
@@ -41,9 +63,13 @@ const SUFFIXES = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".vibe", ".vibex", "
 const isFile = (file: string) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
 
 /** The workspace package `name` as seen from `from`: its directory, or nothing for a package installed from a registry or not installed. */
-function makeWorkspaceLookup() {
+function makeWorkspaceLookup(realPath: (target: string) => string) {
   const dirEntries = new Map<string, Set<string> | null>();
   const scopeEntries = new Map<string, Set<string> | null>();
+  const indexedAncestors = new Set<string>();
+  const knownTop = new Set<string>();
+  const knownScoped = new Set<string>();
+  const resolvedEntry = new Map<string, string | null>();
   const readDirSet = (dir: string, cache: Map<string, Set<string> | null>) => {
     let entries = cache.get(dir);
     if (entries !== undefined) return entries;
@@ -51,6 +77,26 @@ function makeWorkspaceLookup() {
     cache.set(dir, entries);
     return entries;
   };
+  const indexAncestors = (startDir: string) => {
+    for (let dir = startDir; ; dir = path.dirname(dir)) {
+      if (indexedAncestors.has(dir)) break;
+      indexedAncestors.add(dir);
+      const nm = path.join(dir, "node_modules");
+      const top = readDirSet(nm, dirEntries);
+      if (top) {
+        for (const entry of top) {
+          if (entry.startsWith("@")) {
+            const scoped = readDirSet(path.join(nm, entry), scopeEntries);
+            if (scoped) for (const sub of scoped) knownScoped.add(`${entry}/${sub}`);
+          } else if (!entry.startsWith(".")) {
+            knownTop.add(entry);
+          }
+        }
+      }
+      if (dir === path.dirname(dir)) break;
+    }
+  };
+  const couldExist = (name: string) => (name.startsWith("@") ? knownScoped.has(name) : knownTop.has(name));
   const hasEntry = (dir: string, name: string): boolean => {
     const nm = path.join(dir, "node_modules");
     const top = readDirSet(nm, dirEntries);
@@ -63,18 +109,30 @@ function makeWorkspaceLookup() {
     const scoped = readDirSet(path.join(nm, scope), scopeEntries);
     return scoped !== null && scoped.has(name.slice(slash + 1));
   };
-  return (from: string, name: string): string | undefined => {
-    for (let dir = path.dirname(from); ; dir = path.dirname(dir)) {
+  const lookup = (from: string, name: string): string | undefined => {
+    const startDir = path.dirname(from);
+    if (!indexedAncestors.has(startDir)) indexAncestors(startDir);
+    if (!couldExist(name)) return undefined;
+    for (let dir = startDir; ; dir = path.dirname(dir)) {
       if (hasEntry(dir, name)) {
         const at = path.join(dir, "node_modules", name);
-        if (fs.existsSync(path.join(at, "package.json"))) {
-          const real = fs.realpathSync(at);
-          return real.split(path.sep).includes("node_modules") ? undefined : real;
+        let target = resolvedEntry.get(at);
+        if (target === undefined) {
+          if (fs.existsSync(path.join(at, "package.json"))) {
+            const real = realPath(at);
+            target = real.split(path.sep).includes("node_modules") ? null : real;
+          } else {
+            target = null;
+          }
+          resolvedEntry.set(at, target);
         }
+        if (target !== null) return target;
+        if (fs.existsSync(path.join(at, "package.json"))) return undefined;
       }
       if (dir === path.dirname(dir)) return undefined;
     }
   };
+  return { lookup, indexAncestors, couldExist };
 }
 
 /** The files a workspace package offers: what it exports, its entry points and its executables, or all it ships where it declares none. */
@@ -121,10 +179,68 @@ function isVitePublicBase(from: string, literal: RegExpMatchArray): boolean {
  * A page that runs one of these tools may run any of them, as Studio's does, and reads the code of them all, as the
  * stages do (cache.ts). An unbounded enclosing directory has no reusable fingerprint.
  */
-function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: string): { fingerprint: string; runsTools: boolean } | undefined {
-  const base = fs.realpathSync(root);
-  const top = project === undefined ? undefined : fs.realpathSync(project);
-  const workspacePackage = makeWorkspaceLookup();
+function reachableScriptBodies(
+  scripts: Readonly<Record<string, string>>,
+  launch?: { readonly script?: "start" | "dev"; readonly command?: string },
+): string[] {
+  if (!launch || (!launch.script && !launch.command)) return Object.values(scripts).map(String);
+  const seen = new Set<string>();
+  const bodies: string[] = [];
+  const queue: string[] = [];
+  const enqueue = (name: string) => {
+    if (seen.has(name) || !Object.hasOwn(scripts, name)) return;
+    seen.add(name);
+    const body = String(scripts[name]);
+    bodies.push(body);
+    queue.push(body);
+    for (const hook of [`pre${name}`, `post${name}`]) {
+      if (!seen.has(hook) && Object.hasOwn(scripts, hook)) enqueue(hook);
+    }
+  };
+  if (launch.script) {
+    enqueue(launch.script);
+  } else if (launch.command) {
+    bodies.push(launch.command);
+    queue.push(launch.command);
+  }
+  const scriptNames = Object.keys(scripts);
+  while (queue.length > 0) {
+    const body = queue.pop()!;
+    for (const name of scriptNames) {
+      if (seen.has(name)) continue;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`(?:^|[\\s'"\`/(=,;])(?:run\\s+(?:-\\w+\\s+)*)?${escaped}(?:$|[\\s'"\`),;&|])`).test(body)) {
+        enqueue(name);
+      }
+    }
+  }
+  return bodies;
+}
+
+function pageInputsInfo(
+  root: string,
+  mode: TestProfile = "normal",
+  project?: string,
+  launch?: { readonly script?: "start" | "dev"; readonly command?: string },
+): { fingerprint: string; runsTools: boolean } | undefined {
+  const memo = currentCheckMemo();
+  const memoKey = memo
+    ? `${path.resolve(root)}\0${mode}\0${project === undefined ? "" : path.resolve(project)}\0${launch?.script ?? ""}\0${launch?.command ?? ""}`
+    : undefined;
+  if (memoKey && memo!.pageInputs.has(memoKey)) return memo!.pageInputs.get(memoKey);
+  const realCache = new Map<string, string>();
+  const realPath = (target: string): string => {
+    let resolved = realCache.get(target);
+    if (resolved === undefined) {
+      resolved = fs.realpathSync(target);
+      realCache.set(target, resolved);
+    }
+    return resolved;
+  };
+  const base = realPath(root);
+  const top = project === undefined ? undefined : realPath(project);
+  const { lookup: workspacePackage, indexAncestors, couldExist } = makeWorkspaceLookup(realPath);
+  indexAncestors(base);
   const fileKind = new Map<string, "file" | "dir" | "other">();
   const statKind = (target: string): "file" | "dir" | "other" => {
     let kind = fileKind.get(target);
@@ -160,11 +276,12 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
   const offer = (dir: string) => {
     if (packages.has(dir)) return;
     packages.add(dir);
+    indexAncestors(dir);
     read(path.join(dir, "package.json"), false);
     for (const file of offered(dir)) read(file, true);
   };
   let complete = true;
-  const follow = (from: string, name: string, quoted?: RegExpMatchArray) => {
+  const follow = (from: string, name: string, quoted?: RegExpMatchArray, allowBare = true) => {
     const before = quoted?.input?.slice(0, quoted.index);
     const cssSource = from.endsWith(".css") && before !== undefined && /(?:@source(?:\s+not)?\s*|\bsource\(\s*)$/.test(before);
     if (cssSource && quoted) {
@@ -177,7 +294,7 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
     if (cssSource || bareDirectory || name.startsWith("./") || name.startsWith("../")) {
       const at = path.resolve(path.dirname(from), name);
       if (checkDirectory(at)) {
-        const dir = fs.realpathSync(at);
+        const dir = realPath(at);
         const toBase = path.relative(dir, base);
         if (toBase !== ".." && !toBase.startsWith(`..${path.sep}`) && !path.isAbsolute(toBase)) {
           // Vite's public base is a URL. A directory import, Tailwind source or dynamically
@@ -187,7 +304,7 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
           if (!publicBase) complete = false;
         } else if (withinScope(dir)) {
           for (const f of packageFiles(dir, () => true)) {
-            const scanned = fs.realpathSync(path.join(dir, f));
+            const scanned = realPath(path.join(dir, f));
             if (!withinScope(scanned)) continue;
             const own = path.relative(base, scanned).split(path.sep).join("/");
             if (cssSource || own.startsWith("../") || !checkedOnly(own)) read(scanned, false);
@@ -209,28 +326,32 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
         }
       }
       if (file) {
-        const resolvedFile = fs.realpathSync(file);
+        const resolvedFile = realPath(file);
         if (withinScope(resolvedFile)) read(resolvedFile, true);
       }
       return;
     }
+    if (!allowBare) return;
     const pkg = name.match(BARE)?.[1];
     if (!pkg) return;
-    const looked = `${path.dirname(from)}\0${pkg}`;
+    const fromDir = path.dirname(from);
+    indexAncestors(fromDir);
+    if (!couldExist(pkg)) return;
+    const looked = `${fromDir}\0${pkg}`;
     if (!found.has(looked)) found.set(looked, workspacePackage(from, pkg));
     const dir = found.get(looked);
     if (dir) offer(dir);
   };
-  for (const file of packageFiles(base, (file) => !checkedOnly(file) && !file.startsWith("gen/"), { fixtures: true })) read(path.join(base, file), true);
+  for (const file of packageFiles(base, (file) => !checkedOnly(file) && !file.startsWith("gen/"))) read(path.join(base, file), true);
   const own = manifest(base);
-  const words = new Set(Object.values(own.scripts ?? {}).flatMap((script) => String(script).split(/\s+/)));
+  const words = new Set(reachableScriptBodies(own.scripts ?? {}, launch).flatMap((script) => script.split(/\s+/)));
   for (const word of words) if (word.startsWith("./") || word.startsWith("../")) follow(path.join(base, "package.json"), word);
   for (const name of Object.keys({ ...own.dependencies, ...own.devDependencies })) {
     const dir = workspacePackage(path.join(base, "package.json"), name);
     const { bin } = dir ? manifest(dir) : {};
     if (dir && (typeof bin === "string" ? [name.split("/").pop()!] : Object.keys(bin ?? {})).some((command) => words.has(command))) offer(dir);
   }
-  const tools = new Set(toolScripts().map((tool) => fs.realpathSync(tool)));
+  const tools = new Set(toolScripts().map((tool) => realPath(tool)));
   // The other build of the same tools is not followed as page code either; the page reads all of it (cache.ts).
   const other = otherToolBuild();
   const built = other?.scripts ?? new Set<string>();
@@ -240,23 +361,33 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
     for (; complete && next < queue.length; next++) {
       const target = queue[next];
       if (!isTool(target) && NAMES_PATHS.test(target) && path.basename(target) !== "package.json") {
-        const bytes = fs.readFileSync(target);
-        readDigests.set(target, createHash("sha256").update(bytes).digest("hex"));
-        for (const match of bytes.toString("utf8").matchAll(QUOTED)) follow(target, match[2], match);
+        const { sha: targetSha, text } = readFileWithDigest(target);
+        readDigests.set(target, targetSha);
+        const allowBare = !target.endsWith(".json") || path.basename(target).startsWith("tsconfig");
+        for (const match of text.matchAll(QUOTED)) follow(target, match[2], match, allowBare);
       }
     }
   };
   walk();
-  if (!complete) return undefined;
+  if (!complete) {
+    if (memoKey) memo!.pageInputs.set(memoKey, undefined);
+    return undefined;
+  }
   const gen = path.join(base, "gen");
   if (checkDirectory(gen) && ![...reads.keys()].some((file) => path.dirname(file) === gen)) {
     for (const e of fs.readdirSync(gen, { withFileTypes: true })) if (e.isFile() && !e.name.endsWith(".qnt")) read(path.join(gen, e.name), true);
     walk();
   }
-  if (!complete) return undefined;
+  if (!complete) {
+    if (memoKey) memo!.pageInputs.set(memoKey, undefined);
+    return undefined;
+  }
   const runsBuilt = [...built].some((tool) => reads.has(tool));
   const builtBytes = runsBuilt ? other!.digest() : undefined;
-  if (runsBuilt && builtBytes === undefined) return undefined;
+  if (runsBuilt && builtBytes === undefined) {
+    if (memoKey) memo!.pageInputs.set(memoKey, undefined);
+    return undefined;
+  }
   const runsTools = runsBuilt || [...tools].some((tool) => reads.has(tool));
   const hash = createHash("sha256").update(JSON.stringify(["page-v2", process.versions.node, process.platform, process.arch, profile(mode), runsTools && toolsCode(), ...builtBytes ? [builtBytes] : []]));
   for (const [name, file] of [...reads.keys()].filter((file) => !isTool(file)).map((file) => [path.relative(base, file).split(path.sep).join("/"), file]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -264,7 +395,9 @@ function pageInputsInfo(root: string, mode: TestProfile = "normal", project?: st
   }
   const { lock } = packageManager(root);
   if (lock) hash.update(lockSliceDigest(lock, [...packages]));
-  return { fingerprint: hash.digest("hex"), runsTools };
+  const result = { fingerprint: hash.digest("hex"), runsTools };
+  if (memoKey) memo!.pageInputs.set(memoKey, result);
+  return result;
 }
 
 export function pageInputs(root: string, mode: TestProfile = "normal", project?: string): string | undefined {
@@ -279,46 +412,329 @@ export function explored(status: number, stdout: string, stderr: string, replay:
   const lines = `${stdout}\n${stderr}`.replace(COLOUR, "").split("\n");
   const actions = lines.filter((l) => /^\d\d:\d\d\.\d{3} /.test(l));
   const tail = lines.filter((l) => l.trim()).slice(-40).join("\n");
+  const overlay = actions.filter((l) => /content: "[^"]*node_modules\/[^"]*:\d+:\d+"\)$/.test(l)).length;
+  if (!replay && overlay > 0 && overlay * 2 >= actions.length) {
+    return { kind: "failed", why: "the page showed a build error, not the app: Bombadil clicked through the stack in Vite's error overlay. Run the app's dev script and open it to read the error; in a fresh checkout, build the workspace packages it imports first (`pnpm build`)", output: tail };
+  }
   if (status === 0 && (replay || actions.length)) return { kind: "held", actions: actions.length };
   if (status === 0) return { kind: "failed", why: "Bombadil took no action: Chrome took the whole time to start, or the page never settled between actions", output: tail };
   const properties = lines.flatMap((l) => l.match(/^(\S+) was violated:$/)?.slice(1) ?? []);
   if (status === 2 && properties.length) {
-    const from = lines.findIndex((l) => / was violated:$/.test(l));
+    const from = lines.findIndex((l) => /^\S+ was violated:$/.test(l));
     const to = lines.findIndex((l, i) => i > from && /^(?:Test|Reproduction) finished/.test(l));
     const violations = lines.slice(from, to < 0 ? undefined : to).join("\n").trim();
     const last = actions.slice(-15);
     const before = actions.length > last.length ? [`… ${actions.length - last.length} actions before these`] : [];
     return { kind: "broke", properties, report: [...before, ...last, ...last.length ? [""] : [], violations].join("\n") };
   }
-  if (/failed to locate chromium/.test(tail)) return { kind: "failed", why: "Bombadil found no Chromium: run `pnpm exec playwright install chromium`, or set CHROME to a Chrome or Chromium executable", output: tail };
+  if (/failed to locate chromium/.test(tail)) return { kind: "failed", why: `Bombadil found no Chromium: run \`${vibestackCommand("doctor --install")}\`, or set CHROME to a Chrome or Chromium executable`, output: tail };
   if (replay && /reproduction and original test diverged!/.test(tail)) return { kind: "diverged", output: tail };
   return { kind: "failed", why: /stalled/i.test(tail) ? "the browser stalled while Bombadil explored the page" : `Bombadil could not ${replay ? "replay the trace" : "explore the page"} (exit ${status})`, output: tail };
 }
 
+export const MISSING_BOMBADIL_MESSAGE =
+  "@antithesishq/bombadil is not installed (add it to devDependencies to enable browser exploration)";
+
+export function findBombadilBin(ownerDir: string, projectDir = ownerDir): string | undefined {
+  return findBin("bombadil", ownerDir)
+    ?? (projectDir !== ownerDir ? findBin("bombadil", projectDir) : undefined)
+    ?? onPath("bombadil");
+}
+
+export function resolveExplorePlan(
+  directory: string,
+  checking = directory,
+  ownerOverride?: ResolvedOwnerConfig,
+): ExplorePlan | undefined {
+  const ownerDir = path.resolve(directory);
+  const projectDir = path.resolve(checking);
+  let owner: ResolvedOwnerConfig;
+  if (ownerOverride) {
+    owner = ownerOverride;
+  } else {
+    const rel = path.relative(projectDir, ownerDir).split(path.sep).join("/");
+    const within = rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel);
+    owner = within ? ownerConfigFor(projectDir, rel === "." ? "" : rel) : ownerConfigFor(ownerDir, "");
+  }
+  const isTsLike = owner.lang === "vibelang" || owner.lang === "ts";
+  const exploreCfg = owner.explore;
+  let studioDev: string | undefined;
+  try {
+    studioDev = loadConfig(projectDir).studio.dev;
+  } catch {
+    studioDev = undefined;
+  }
+  const page = exploreCfg?.page
+    ?? pageOf(ownerDir)
+    ?? (!isTsLike ? NON_TS_PAGE_CANDIDATES.find((candidate) => isFile(path.join(ownerDir, candidate))) : undefined)
+    ?? (exploreCfg?.command || exploreCfg?.url ? (exploreCfg.url ?? exploreCfg.readyPath ?? "/") : undefined);
+  if (!page) return undefined;
+
+  const specFile = exploreCfg?.spec
+    ?? (isFile(path.join(ownerDir, SPECIFICATION)) ? SPECIFICATION : isFile(path.join(ownerDir, ALT_SPECIFICATION)) ? ALT_SPECIFICATION : undefined);
+
+  let script: "start" | "dev" | undefined;
+  let command: string | undefined;
+  if (exploreCfg?.command) {
+    command = exploreCfg.command;
+  } else if (!isTsLike && owner.stages.explore === "auto" && !exploreCfg?.url && studioDev) {
+    command = studioDev;
+  } else if (isTsLike) {
+    script = appScript(ownerDir);
+    if (script) command = `${packageManager(ownerDir).name} run ${script}`;
+  }
+
+  return {
+    owner,
+    isTsLike,
+    page,
+    ...(specFile ? { specFile } : {}),
+    ...(command ? { command } : {}),
+    ...(script ? { script } : {}),
+    ...(exploreCfg?.url ? { url: exploreCfg.url } : {}),
+    ...(exploreCfg?.readyPath ? { readyPath: exploreCfg.readyPath } : {}),
+  };
+}
+
+function nonTsSourceDigest(ownerDir: string, backend: ReturnType<typeof getTarget>): string | undefined {
+  if (!backend) return undefined;
+  const ignoreDirs = new Set<string>([...backend.ignoreDirs, "test", "tests", ".git", "node_modules"]);
+  const found = new Set<string>();
+  for (const name of [...backend.manifestFiles, ...backend.lockFiles]) {
+    if (isFile(path.join(ownerDir, name))) found.add(name);
+  }
+  const stack = [""];
+  while (stack.length > 0) {
+    const relDir = stack.pop()!;
+    const absDir = relDir ? path.join(ownerDir, relDir) : ownerDir;
+    let dirents: fs.Dirent[];
+    try { dirents = fs.readdirSync(absDir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of dirents) {
+      const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!ignoreDirs.has(entry.name) && !entry.name.startsWith(".")) stack.push(childRel);
+      } else if (entry.isFile() && backend.extensions.some((ext) => entry.name.endsWith(ext))) {
+        found.add(childRel);
+      }
+    }
+  }
+  if (!found.size) return undefined;
+  const h = createHash("sha256").update(`non-ts-explore-src-v1:${backend.id}\0`);
+  for (const rel of [...found].sort()) {
+    h.update(`${rel}\0${fileDigest(path.join(ownerDir, rel))}\0`);
+  }
+  return h.digest("hex");
+}
+
+function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfile): string | undefined {
+  const backend = getTarget(plan.owner.lang);
+  const backendFp = nonTsSourceDigest(ownerDir, backend) ?? backend?.inputFingerprint?.(ownerDir, "tests", mode);
+  const hash = createHash("sha256").update(JSON.stringify([
+    "explore-polyglot-v2",
+    plan.owner.lang,
+    process.platform,
+    process.arch,
+    profile(mode),
+    plan.command ?? "",
+    plan.url ?? "",
+    plan.readyPath ?? "",
+    plan.page,
+    plan.specFile ?? "",
+    backendFp ?? "",
+  ]));
+  const extraFiles = new Set<string>();
+  if (plan.specFile) {
+    const absSpec = path.join(ownerDir, plan.specFile);
+    if (isFile(absSpec)) extraFiles.add(absSpec);
+  }
+  if (plan.page && !/^https?:\/\//.test(plan.page) && !plan.page.startsWith("/")) {
+    const absPage = path.join(ownerDir, plan.page);
+    if (isFile(absPage)) {
+      extraFiles.add(absPage);
+      const pageDir = path.dirname(absPage);
+      const relPageDir = path.relative(ownerDir, pageDir).split(path.sep).join("/");
+      if (relPageDir && relPageDir !== "." && !relPageDir.startsWith("..")) {
+        for (const rel of filesUnder(ownerDir, relPageDir)) {
+          const abs = path.join(ownerDir, rel);
+          if (isFile(abs)) extraFiles.add(abs);
+        }
+      }
+    }
+  }
+  for (const sub of ["static", "templates", "public", "web"]) {
+    const subDir = path.join(ownerDir, sub);
+    if (fs.statSync(subDir, { throwIfNoEntry: false })?.isDirectory()) {
+      for (const rel of filesUnder(ownerDir, sub)) {
+        const abs = path.join(ownerDir, rel);
+        if (isFile(abs)) extraFiles.add(abs);
+      }
+    }
+  }
+  for (const file of [...extraFiles].sort()) {
+    hash.update(`${path.relative(ownerDir, file).split(path.sep).join("/")}\0${fileDigest(file)}\0`);
+  }
+  if (!backendFp && !extraFiles.size) return undefined;
+  return hash.digest("hex");
+}
+
 /** One `bombadil browser test` of `origin`: a bounded exploration, or the replay of a saved trace. */
-async function bombadil(root: string, origin: string, how: { seconds: number } | { reproduce: string }, output: string, tmpDir: string): Promise<Explored> {
-  const specification = fs.existsSync(path.join(root, SPECIFICATION)) ? [SPECIFICATION] : [];
+async function bombadil(root: string, bombadilExe: string, origin: string, how: { seconds: number } | { reproduce: string }, output: string, tmpDir: string, specFile?: string, signal?: AbortSignal): Promise<Explored> {
+  if (signal?.aborted) return { kind: "failed", why: "aborted", output: "" };
+  const specification = specFile && fs.existsSync(path.join(root, specFile)) ? [specFile] : [];
   const args = ["browser", "test", origin, ...specification, "--headless", "--no-sandbox", "--instrument-javascript=", "--output-path", output, "--output-path-overwrite",
     ...("seconds" in how ? ["--time-limit", `${how.seconds}s`, "--exit-on-violation"] : ["--reproduce", how.reproduce])];
   let browser: NodeJS.ProcessEnv;
   try { browser = await chromiumForExplore(); }
   catch (error) { return { kind: "failed", why: error instanceof Error ? error.message : String(error), output: "" }; }
+  if (signal?.aborted) return { kind: "failed", why: "aborted", output: "" };
   fs.mkdirSync(tmpDir, { recursive: true });
-  const r = await exec(bin("bombadil", root), args, root, { ...process.env, NO_COLOR: "1", TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir, ...browser });
+  const r = await exec(bombadilExe, args, root, { ...process.env, NO_COLOR: "1", TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir, ...browser }, undefined, signal);
   return r.stopped ? { kind: "failed", why: r.stopped, output: `${r.stdout}${r.stderr}`.trim().split("\n").slice(-40).join("\n") } : explored(r.status, r.stdout, r.stderr, "reproduce" in how);
 }
 
-/** Run the package's app script until it prints its address, explore what it serves there, and stop it. */
-async function served<T>(root: string, script: string, checking: string, explore: (origin: string) => Promise<T>, onFailed: (failed: Extract<Explored, { kind: "failed" }>) => T): Promise<T> {
-  const command = `${packageManager(root).name} run ${script}`;
-  const app = startGroup(command, root, { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", BROWSER: "none", SPEC_TESTS: checking });
+function newestMtimeIn(dir: string, limitMs: number): boolean {
+  const dirStat = fs.statSync(dir, { throwIfNoEntry: false });
+  if (dirStat && dirStat.mtimeMs > limitMs) return false;
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return true; }
+  for (const entry of entries) {
+    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".cache" || entry.name === ".spec-cache" || entry.name === ".turbo") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!newestMtimeIn(full, limitMs)) return false;
+    } else if (entry.isFile()) {
+      const stat = fs.statSync(full, { throwIfNoEntry: false });
+      if (stat && stat.mtimeMs > limitMs) return false;
+    }
+  }
+  return true;
+}
+
+function viteConfigHasDevHooks(root: string): boolean {
+  for (const name of ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"]) {
+    const full = path.join(root, name);
+    try {
+      const text = fs.readFileSync(full, "utf8");
+      if (/\b(?:proxy|configureServer)\b/.test(text)) return true;
+    } catch { /* no config with this name */ }
+  }
+  return false;
+}
+
+export function isFreshDist(root: string): boolean {
+  if (process.env.VIBESTACK_EXPLORE_DEV === "1") return false;
+  if (viteConfigHasDevHooks(root)) return false;
+  const distIndex = path.join(root, "dist", "index.html");
+  const distStat = fs.statSync(distIndex, { throwIfNoEntry: false });
+  if (!distStat?.isFile()) return false;
+  const distMtime = distStat.mtimeMs;
+  for (const name of ["index.html", "package.json", "tsconfig.json", "vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs", ".env", ".env.local", ".env.development", ".env.production"]) {
+    const stat = fs.statSync(path.join(root, name), { throwIfNoEntry: false });
+    if (stat && stat.mtimeMs > distMtime) return false;
+  }
+  const { lock } = packageManager(root);
+  if (lock) {
+    const lockStat = fs.statSync(lock, { throwIfNoEntry: false });
+    if (lockStat && lockStat.mtimeMs > distMtime) return false;
+  }
+  for (const subdir of ["src", "gen", "public"]) {
+    const full = path.join(root, subdir);
+    if (fs.existsSync(full) && !newestMtimeIn(full, distMtime)) return false;
+  }
+  for (const { directory, name } of workspacePackages(root)) {
+    if (name === ".") continue;
+    const pkgStat = fs.statSync(path.join(directory, "package.json"), { throwIfNoEntry: false });
+    if (pkgStat && pkgStat.mtimeMs > distMtime) return false;
+    for (const subdir of ["src", "dist", "gen", "generated"]) {
+      const full = path.join(directory, subdir);
+      if (fs.existsSync(full) && !newestMtimeIn(full, distMtime)) return false;
+    }
+  }
+  return true;
+}
+
+function nodeBinPath(root: string): string {
+  const bins: string[] = [];
+  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, "node_modules", ".bin");
+    if (fs.existsSync(candidate)) bins.push(candidate);
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+  }
+  const existing = process.env.PATH ?? "";
+  return bins.length ? [...bins, ...(existing ? [existing] : [])].join(path.delimiter) : existing;
+}
+
+export function resolveViteServeCommand(root: string, script: string): string | undefined {
+  const scripts = manifest(root).scripts;
+  if (!scripts || scripts[`pre${script}`] !== undefined || scripts[`post${script}`] !== undefined) return undefined;
+  const raw = scripts[script];
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (/[;&|<>()$`\r\n"']/.test(trimmed)) return undefined;
+  const match = /^(?:(?:pnpm\s+exec|npx)\s+)?vite(?:\s+(.*))?$/.exec(trimmed);
+  if (!match) return undefined;
+  const viteBin = findBin("vite", root);
+  if (!viteBin) return undefined;
+  const quotedBin = quoteCommandBin(viteBin);
+  if (!quotedBin) return undefined;
+  const rest = match[1]?.trim() ?? "";
+  const isPlainDev = !rest || (/^--(?:host|port|strictPort|open|clearScreen)\b/.test(rest) && !/(?:^|\s)(?:--config|-c|--mode|-m)(?:=|\s|$)/.test(rest));
+  if (isPlainDev && isFreshDist(root)) {
+    return `${quotedBin} preview --host 127.0.0.1 --port 0 --strictPort=false`;
+  }
+  return rest ? `${quotedBin} ${rest}` : quotedBin;
+}
+
+/**
+ * `origin` at the loopback address that first answers it over HTTP, or nothing if none does within `ANSWERS_WITHIN` or
+ * before `ended`. `localhost` names both 127.0.0.1 and [::1], and Chrome tries [::1] first: a server listening on
+ * 127.0.0.1 alone is reached through `localhost` only while no other process holds its port on [::1].
+ */
+async function answering(origin: string, ended: Promise<unknown>, cancelled?: AbortSignal, launch?: { url?: string; readyPath?: string }): Promise<string | undefined> {
+  const at = (host: string) => Object.assign(new URL(origin), { hostname: host }).href;
+  const addresses = new URL(origin).hostname === "localhost" ? ["127.0.0.1", "[::1]"].map(at) : [origin];
+  const done = new AbortController();
+  void ended.then(() => done.abort());
+  const signal = AbortSignal.any([done.signal, AbortSignal.timeout(launch?.url ? SAYS_WHERE_WITHIN : ANSWERS_WITHIN), ...(cancelled ? [cancelled] : [])]);
+  const answers = async (address: string) => {
+    for (;;) {
+      try {
+        const probe = launch?.readyPath ? new URL(launch.readyPath, address) : address;
+        const response = await fetch(probe, { redirect: "manual", signal });
+        await response.body?.cancel();
+        if (!(launch?.url || launch?.readyPath) || response.status < 500) return address;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      } catch (error) {
+        if (signal.aborted) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  };
+  try { return await Promise.any(addresses.map(answers)); }
+  catch { return undefined; }
+  finally { done.abort(); }
+}
+
+/** Run the package's app script until it prints its address, explore what it serves there once it answers, and stop it. */
+async function served<T>(root: string, launch: { command: string; script?: "start" | "dev"; url?: string; readyPath?: string }, checking: string, explore: (origin: string) => Promise<T>, onFailed: (failed: Extract<Explored, { kind: "failed" }>) => T, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return onFailed({ kind: "failed", why: "aborted", output: "" });
+  const command = launch.command;
+  const direct = launch.script ? resolveViteServeCommand(root, launch.script) : undefined;
+  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", BROWSER: "none", SPEC_TESTS: checking, ...(direct ? { PATH: nodeBinPath(root) } : {}) };
+  const app = startGroup(direct ?? launch.command, root, env);
   app.child.stdin.end();
   const said: string[] = [];
   let error: Error | undefined;
   const readers: readline.Interface[] = [];
+  const onAbort = () => { void app.stop(); };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const origin = await new Promise<string | undefined>((resolve) => {
+      if (signal?.aborted) { resolve(undefined); return; }
       const timer = setTimeout(() => resolve(undefined), SAYS_WHERE_WITHIN);
+      const stopWait = () => { clearTimeout(timer); resolve(undefined); };
+      signal?.addEventListener("abort", stopWait, { once: true });
       app.child.on("error", (e) => { error = e; });
       for (const stream of [app.child.stdout, app.child.stderr]) {
         const reader = readline.createInterface({ input: stream });
@@ -326,14 +742,31 @@ async function served<T>(root: string, script: string, checking: string, explore
         reader.on("line", (line) => {
           if (line.trim() && said.push(line) > 40) said.shift();
           const at = servedAt(line);
-          if (at) { clearTimeout(timer); resolve(at); }
+          if (at) { clearTimeout(timer); signal?.removeEventListener("abort", stopWait); resolve(at); }
         });
       }
-      void app.closed.then(() => { clearTimeout(timer); resolve(undefined); });
+      if (launch.url) { clearTimeout(timer); signal?.removeEventListener("abort", stopWait); resolve(launch.url); }
+      void app.closed.then(() => { clearTimeout(timer); signal?.removeEventListener("abort", stopWait); resolve(undefined); });
     });
-    if (!origin) return onFailed({ kind: "failed", why: `\`${command}\` printed no http://localhost address ${error ? `(${error.message})` : app.child.exitCode === null ? `within ${SAYS_WHERE_WITHIN / 1000} s` : "before it ended"}`, output: said.join("\n") });
-    return await explore(origin);
+    if (signal?.aborted) return onFailed({ kind: "failed", why: "aborted", output: "" });
+    if (!origin) return onFailed({ kind: "failed", why: `\`${command}\` printed no http://localhost address ${error ? `(${error.message})` : app.child.exitCode === null ? `within ${SAYS_WHERE_WITHIN / 1000} s` : "before it ended"}: make it serve the page and print where`, output: said.join("\n") });
+    const answered = await answering(origin, app.closed, signal, launch);
+    if (signal?.aborted) return onFailed({ kind: "failed", why: "aborted", output: "" });
+    if (!answered) {
+      const readiness = launch.url || launch.readyPath
+        ? `did not become ready at ${new URL(launch.readyPath ?? origin, origin).href}`
+        : `printed ${origin}, and nothing answered there`;
+      const until = app.child.exitCode === null
+        ? `within ${(launch.url ? SAYS_WHERE_WITHIN : ANSWERS_WITHIN) / 1000} s`
+        : "before it ended";
+      const hint = launch.url
+        ? "serve the page at the configured address and make its readiness endpoint respond"
+        : "serve the page at the address the script prints, and print it once it listens";
+      return onFailed({ kind: "failed", why: `\`${command}\` ${readiness} ${until}: ${hint}`, output: said.join("\n") });
+    }
+    return await explore(answered);
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     for (const reader of readers) reader.close();
     await app.stop();
   }
@@ -344,18 +777,33 @@ async function served<T>(root: string, script: string, checking: string, explore
  * an earlier failure is replayed first; then the page is explored for the profile's time. A pass is remembered until
  * what the page reads (`pageInputs`), the installed Bombadil and the packages it loads, or the script change.
  */
-export async function explore(directory: string, remember: Remember, mode: TestProfile = "normal", checking = directory): Promise<Reported<"explore" | "skipped">[]> {
+export async function explore(
+  directory: string,
+  remember: Remember,
+  mode: TestProfile = "normal",
+  checking = directory,
+  options?: { findBombadil?: (root: string) => string | undefined; owner?: ResolvedOwnerConfig; signal?: AbortSignal },
+): Promise<Reported<"explore" | "skipped">[]> {
+  const signal = options?.signal;
+  if (signal?.aborted) return [];
   const root = path.resolve(directory);
-  const page = pageOf(root);
-  if (!page) return [];
+  const plan = resolveExplorePlan(root, checking, options?.owner);
+  if (!plan) return [];
+  const { page, specFile } = plan;
   const platform = `${process.platform}-${process.arch}`;
   if (!PLATFORMS.includes(platform)) return [[true, "skipped", `explore of ${page}: Bombadil runs on ${PLATFORMS.join(", ")}, not ${platform}; CI explores it`]];
-  const script = appScript(root);
-  if (!script) return [[false, "explore", `${page} is a page, and package.json has no start or dev script that serves it: add one that prints the address it serves at`, "", page]];
+  const bombadilExe = (options?.findBombadil ?? ((dir: string) => findBombadilBin(dir, path.resolve(checking))))(root);
+  if (!bombadilExe) return [[true, "skipped", `explore of ${page}: ${MISSING_BOMBADIL_MESSAGE}`]];
+  if (!plan.command && !plan.url) {
+    const why = plan.isTsLike
+      ? `${page} is a page, and package.json has no start or dev script that serves it: add one that prints the address it serves at`
+      : `${page} is a page, and no explore.command, explore.url, or studio.dev is configured to serve it`;
+    return [[false, "explore", why, "", page]];
+  }
   const saved = path.join(root, SAVED);
-  const command = `${packageManager(root).name} run ${script}`;
-  const specification = fs.existsSync(path.join(root, SPECIFICATION)) ? SPECIFICATION : "Bombadil's defaults";
-  const broke = (r: Extract<Explored, { kind: "broke" }>, how: string): Reported<"explore"> => [false, "explore", `${page}: the page ${how} ${r.properties.join(", ")} (${command})`,
+  const commandLabel = plan.command ?? plan.url!;
+  const specification = specFile && fs.existsSync(path.join(root, specFile)) ? specFile : "Bombadil's defaults";
+  const broke = (r: Extract<Explored, { kind: "broke" }>, how: string): Reported<"explore"> => [false, "explore", `${page}: the page ${how} ${r.properties.join(", ")} (${commandLabel})`,
     indent(`${r.report}\n\nSaved as ${SAVED}, which is replayed first from now on; \`pnpm exec bombadil browser inspect ${SAVED}\` shows each state.`), page];
   const failed = (r: Extract<Explored, { kind: "failed" }>): Reported<"explore"> => [false, "explore", `${page}: ${r.why}`, indent(r.output), page];
   /** The saved trace, and test/__traces__/ and test/ if that leaves them empty. */
@@ -367,13 +815,14 @@ export async function explore(directory: string, remember: Remember, mode: TestP
   let scratch: string | undefined;
   const ensureScratch = () => scratch ??= fs.mkdtempSync(path.join(os.tmpdir(), "spec-explore-"));
   const { explore: seconds } = profile(mode);
+  const launch = plan.command ? { command: plan.command, script: plan.script, url: plan.url, readyPath: plan.readyPath } : undefined;
   const handleFresh = (fresh: Explored, output: string): Reported<"explore"> => {
-    if (fresh.kind === "broke") {
+    if (fresh.kind === "broke" && !signal?.aborted) {
       fs.rmSync(saved, { recursive: true, force: true });
       fs.mkdirSync(path.dirname(saved), { recursive: true });
       if (fs.existsSync(output)) fs.cpSync(output, saved, { recursive: true });
     }
-    return fresh.kind === "held" ? [true, "explore", `${page}: ${fresh.actions} actions in ${seconds} s broke no property of ${specification} (${command})`, "", page]
+    return fresh.kind === "held" ? [true, "explore", `${page}: ${fresh.actions} actions in ${seconds} s broke no property of ${specification} (${commandLabel})`, "", page]
       : fresh.kind === "broke" ? broke(fresh, "breaks")
       : failed(fresh.kind === "failed" ? fresh : { kind: "failed", why: "Bombadil could not explore the page", output: fresh.output });
   };
@@ -381,34 +830,44 @@ export async function explore(directory: string, remember: Remember, mode: TestP
     const work = ensureScratch();
     const output = path.join(work, "run");
     const tmpDir = path.join(work, "tmp");
-    const fresh = existingOrigin !== undefined
-      ? await bombadil(root, existingOrigin, { seconds }, output, tmpDir)
-      : await served(root, script, resolved, (origin) => bombadil(root, origin, { seconds }, output, tmpDir), (f) => f);
+    const targetOrigin = existingOrigin ?? (!launch ? plan.url : undefined);
+    const fresh = targetOrigin !== undefined
+      ? await bombadil(root, bombadilExe, targetOrigin, { seconds }, output, tmpDir, specFile, signal)
+      : await served(root, launch!, resolved, (origin) => bombadil(root, bombadilExe, origin, { seconds }, output, tmpDir, specFile, signal), (f) => f, signal);
     return handleFresh(fresh, output);
   };
   const runRemembered = async (existingOrigin?: string): Promise<Reported<"explore">> => {
-    const info = pageInputsInfo(root, mode, resolved);
-    if (info === undefined) return runFresh(existingOrigin);
-    const explorer = installedPackages(bin("bombadil", root), "@antithesishq/bombadil");
-    return withExploreTools(info.runsTools, () => remember(JSON.stringify([info.fingerprint, explorer, script]), () => runFresh(existingOrigin), ([ok]) => ok));
+    const explorer = installedPackages(bombadilExe, "@antithesishq/bombadil");
+    if (plan.isTsLike) {
+      const info = pageInputsInfo(root, mode, resolved, { script: plan.script, command: plan.command });
+      if (info === undefined) return runFresh(existingOrigin);
+      return withExploreTools(info.runsTools, () => remember(JSON.stringify([info.fingerprint, explorer, commandLabel, specFile, plan.url, plan.readyPath]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted));
+    }
+    const fingerprint = nonTsExploreInputs(root, plan, mode);
+    if (fingerprint === undefined) return runFresh(existingOrigin);
+    return withExploreTools(false, () => remember(JSON.stringify([fingerprint, explorer, commandLabel]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted));
   };
   try {
     if (fs.existsSync(saved)) {
       const work = ensureScratch();
       const tmpDir = path.join(work, "tmp");
+      const replayOnOrigin = async (origin: string): Promise<Reported<"explore">[]> => {
+        const again = await bombadil(root, bombadilExe, origin, { reproduce: saved }, path.join(work, "replay"), tmpDir, specFile, signal);
+        if (signal?.aborted) return [];
+        if (again.kind === "broke") return [broke(again, `still breaks, in the replay of ${SAVED},`)];
+        if (again.kind === "failed") return [failed({ ...again, why: `${again.why}; ${SAVED} is kept, to be replayed when it can be` })];
+        drop();
+        const replayRow: Reported<"explore"> = [true, "explore", `${page}: the replay of ${SAVED} ${again.kind === "held" ? "breaks nothing now" : "no longer applies to the page"}, so it was removed`, "", page];
+        return [replayRow, await runRemembered(origin)];
+      };
+      if (!launch && plan.url) return await replayOnOrigin(plan.url);
       return await served<Reported<"explore">[]>(
         root,
-        script,
+        launch!,
         resolved,
-        async (origin) => {
-          const again = await bombadil(root, origin, { reproduce: saved }, path.join(work, "replay"), tmpDir);
-          if (again.kind === "broke") return [broke(again, `still breaks, in the replay of ${SAVED},`)];
-          if (again.kind === "failed") return [failed({ ...again, why: `${again.why}; ${SAVED} is kept, to be replayed when it can be` })];
-          drop();
-          const replayRow: Reported<"explore"> = [true, "explore", `${page}: the replay of ${SAVED} ${again.kind === "held" ? "breaks nothing now" : "no longer applies to the page"}, so it was removed`, "", page];
-          return [replayRow, await runRemembered(origin)];
-        },
+        replayOnOrigin,
         (f) => [failed({ ...f, why: `${f.why}; ${SAVED} is kept, to be replayed when it can be` })],
+        signal,
       );
     }
     return [await runRemembered()];

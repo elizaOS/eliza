@@ -130,8 +130,9 @@ function parseCronPart(part: string, range: CronRange): Set<number> | null {
       if (single === null) return null
       if (single < range.min || single > upperBound) return null
 
-      const upper = stepParts.length === 2 ? upperBound : single
-      for (let value = single; value <= upper; value += step) {
+      const start = stepParts.length === 2 ? foldValue(single) : single
+      const upper = stepParts.length === 2 ? range.max : single
+      for (let value = start; value <= upper; value += step) {
         output.add(foldValue(value))
       }
       continue
@@ -324,6 +325,7 @@ export function computeNextCronRunAtMs(
   const cutoff = Math.min(start + CRON_SCAN_WINDOW_MS, MAX_REPRESENTABLE_MS)
 
   const formatter = timezone && timezone !== "UTC" ? buildTzFormatter(timezone) : null
+  if (timezone && timezone !== "UTC" && !formatter) return null
   let checkedDay = Number.NaN
   let dayCanMatch = false
 

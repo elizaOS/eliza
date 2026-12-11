@@ -1,12 +1,15 @@
 // spec/os/image/staging.md, "Story: Stage my launcher into an image exactly once"; spec/os/image/staging.md, "A call is admitted only when every check above holds, and a refusal names the first that failed"; spec/os/image/staging.md, "The overlay grants only declared permissions, and places the launcher in priv-app with its allow-list and the agent socket policy only when it names privileged permissions"; spec/os/image/staging.md, "Only an admitted, rendered overlay is published, once, and never over an existing output"; spec/os/image/staging.md, "A deferred Soong conversion runs once, only on a published overlay, and only over its unchanged admitted bytes"
 import {
   Machine,
+  cleanStaging,
   decodeState,
   descriptorValid,
   evidenceOf,
   machine,
   noApk,
   noCall,
+  publish as publishedState,
+  render as renderedState,
   renderOverlay as overlayPlan,
   type ApkObservation,
   type ImageTarget,
@@ -22,12 +25,13 @@ import {
   type StagingRefusal,
   type SuppliedCompanion,
 } from "../../gen/os__image__staging.effect.vibe"
+import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import type { Abi } from "../../gen/os__build__runtimePayload.effect.vibe"
 import { hexOf, type ApkBuildType, type SignerObservation } from "../../gen/os__image__apk.effect.vibe"
-import type { ProvisioningRequest } from "../../gen/os__image__provisioning.effect.vibe"
+import { type ProvisioningRequest, Schemas } from "../../gen/os__image__provisioning.effect.vibe"
 import { artifactJson, hashArtifact, readArtifact } from "./artifact.vibe"
-import { aaptManifestTree, manifestFacts, parseDigest, parseXmlTree, readApkSigner, readApkSignerDigest, type Environment, type ManifestNode } from "./apk.vibe"
-import { provisioningComponents, writeProvisioningOverlay, type ProvisioningAdmitted } from "./provisioning.vibe"
+import { aaptManifestTree, manifestFacts, parseDigest, parseXmlTree, readApkSigner, readApkSignerDigest, type AaptOptions, type Environment, type ManifestNode } from "./apk.vibe"
+import { provisioningComponents, provisioningOverlayFiles, writeProvisioningOverlay, type ProvisioningAdmitted } from "./provisioning.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -193,6 +197,7 @@ interface StagedLauncher {
 }
 
 interface LauncherRecord {
+  readonly provisioning?: ProvisioningRequest
   readonly descriptor: LauncherDescriptor
   readonly development: boolean
   readonly evidence: StagingEvidence
@@ -218,6 +223,13 @@ export type {
   OverlayWriteFailed,
   OutputNotPublished,
   NativeFinalizeRefused,
+}
+
+const decodeProvisioningRequest = Schema.decodeUnknownEffect(Schemas.ProvisioningRequest, { onExcessProperty: "error" })
+const sameProvisioningRequest = Schema.toEquivalence(Schemas.ProvisioningRequest)
+
+interface LauncherInspectionOptions extends AaptOptions {
+  readonly expectedProvisioning?: ProvisioningRequest
 }
 
 const MODULE = /^[A-Z][A-Za-z0-9]*$/
@@ -597,6 +609,7 @@ function refusalMessage(reason: StagingRefusal): string {
     case "BuildNotAllowed": return "a debuggable build is staged only in development, and an unreadable build never"
     case "SignerNotTheDescriptors": return "the APK does not have exactly the descriptor's signer"
     case "PermissionUndeclared": return "the APK does not declare every permission the descriptor grants"
+    case "PrivilegedRequestUnlisted": return "a privileged launcher requests a reviewed privileged permission its allow-list does not name"
     case "CompanionRefused": return "a companion is missing, supplied twice, not pinned, a home launcher, a disallowed build or another signer's"
     case "RuntimeNativesNotStaged": return "the APK carries the Node runtime, so its natives must be staged for the image ABI"
     case "NoNativesForAbi": return "the APK has no native libraries for the image ABI"
@@ -613,10 +626,33 @@ effect function record(output: string, entry: LauncherRecord) {
   try mapError(files.writeFileString(path.join(output, RECORD), `${JSON.stringify(entry, null, 2)}\n`), (cause) => new OverlayWriteFailed({ output, message: `Could not record ${RECORD}: ${cause.message}` }))
 }
 
+effect function destinationTaken(output: string) {
+  const files = try FileSystem.FileSystem
+  return (files.lstat(output) |> map(%, () => true)) catch effect (cause) => {
+    if (cause.reason._tag === "NotFound") return false
+    throw cause
+  }
+}
+
+effect function publishOverlay(overlay: string, output: string) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const name = sha256Hex(new TextEncoder().encode(path.basename(output)))
+  const reservation = path.join(path.dirname(output), `.launcher-stage-${name}.lock`)
+  return (scoped(effect {
+    try acquireRelease(files.writeFileString(reservation, "", { flag: "wx", mode: 0o600 }),
+      () => Effect.orElseSucceed(files.remove(reservation), () => undefined))
+    if (try destinationTaken(output)) return false
+    try files.rename(overlay, output)
+    return true
+  }) catch () => false)
+}
+
 export effect function stageLauncher(options: StageOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   try checkOptions(options)
+  const provisioning = options.provisioning === undefined ? undefined : try mapError(decodeProvisioningRequest(options.provisioning), (cause) => new StagingOptionsInvalid({ message: cause.message }))
   const output = path.resolve(options.output)
   const { facts, descriptor } = factsOf(try readJson(options.descriptor))
   const parent = path.dirname(output)
@@ -648,7 +684,7 @@ export effect function stageLauncher(options: StageOptions) {
       nativeRequest: nativeRequestOf(options),
       target,
       mode: options.admissionOnly === true ? "AdmissionOnly" : "StageOverlay",
-      outputExists: try files.exists(output),
+      outputExists: try destinationTaken(output),
     }
     provide machine() {
       const staging = try Machine
@@ -660,23 +696,28 @@ export effect function stageLauncher(options: StageOptions) {
         return checked
       }
       const overlay = path.join(work, "overlay")
-      const rendering: Rendering = { overlay, call, natives: seen.natives, copies: { [LAUNCHER_APK]: launcher.file, ...companionCopies }, tree: seen.tree, receipt, provisioning: options.provisioning }
-      const rendered = (renderInto(rendering) |> map(%, (provisioning) => ({ kind: "rendered" as const, provisioning }))) catch (cause) => ({ kind: "failed" as const, message: `${cause._tag}: ${"message" in cause ? cause.message : ""}` })
+      const rendering: Rendering = { overlay, call, natives: seen.natives, copies: { [LAUNCHER_APK]: launcher.file, ...companionCopies }, tree: seen.tree, receipt, provisioning }
+      const rendered = effect {
+        const defaults = try renderInto(rendering)
+        if (!call.outputExists) {
+          const state = cleanStaging(publishedState(renderedState(admitted, true), true), true)
+          try record(overlay, { descriptor, development: options.development, evidence: evidenceOf(state), state, ...(provisioning === undefined ? {} : { provisioning }) })
+        }
+        return { kind: "rendered" as const, provisioning: defaults }
+      } catch (cause) => ({ kind: "failed" as const, message: `${cause._tag}: ${"message" in cause ? cause.message : ""}` })
       try orDie(staging.send({ type: "render", ok: rendered.kind === "rendered" }))
       if (rendered.kind === "failed") {
         const removed = (files.remove(overlay, { recursive: true, force: true }) |> map(%, () => true)) catch () => false
         try orDie(staging.send({ type: "cleanStaging", removed }))
         throw new OverlayWriteFailed({ output, message: `Could not write the overlay for ${output}: ${rendered.message}` })
       }
-      let renamed = false
-      if (!(try files.exists(output))) renamed = (files.rename(overlay, output) |> map(%, () => true)) catch () => false
+      const renamed = !call.outputExists && (try publishOverlay(overlay, output))
       const published = try orDie(staging.send({ type: "publish", ok: renamed }))
       let removed = renamed
       if (!renamed) removed = (files.remove(overlay, { recursive: true, force: true }) |> map(%, () => true)) catch () => false
       const settled = try orDie(staging.send({ type: "cleanStaging", removed }))
       if (published.phase.tag !== "Published") throw new OutputNotPublished({ output, message: `${output} exists or could not be published; choose a new staging directory` })
       const evidence = evidenceOf(settled)
-      try record(output, { descriptor, development: options.development, evidence, state: settled })
       const result: StagedLauncher = { output, provisioning: rendered.provisioning, evidence }
       return result
     }
@@ -692,7 +733,8 @@ effect function publishedRecord(directory: string) {
   if (!isRecord(recorded)) throw refused()
   const state = try mapError(decodeState(recorded.state), refused)
   if (state.phase.tag !== "Published" || state.publication.phase !== "Settled" || state.publication.receipt !== "SuccessReceipt") throw refused()
-  return { recorded, state }
+  const provisioning = recorded.provisioning === undefined ? undefined : try mapError(decodeProvisioningRequest(recorded.provisioning), refused)
+  return { recorded, state, provisioning }
 }
 
 type ObservedOverlay =
@@ -716,7 +758,31 @@ function sameNativeReport(value: unknown, expected: ReadonlyArray<NativeRecord>)
   })
 }
 
-effect function observeStagedOverlay(output: string, state: LauncherStaging): (ObservedOverlay | undefined)!!(FileSystem.FileSystem | Path.Path) {
+effect function provisioningDirectoriesMatch(output: string, assets: Readonly<Record<string, string>>) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const children = new Map<string, Set<string>>()
+  for (const asset of Object.keys(assets)) {
+    let directory = path.dirname(asset)
+    let child = path.basename(asset)
+    while (directory !== ".") {
+      const names = children.get(directory) ?? new Set<string>()
+      names.add(child)
+      children.set(directory, names)
+      child = path.basename(directory)
+      directory = path.dirname(directory)
+    }
+  }
+  for (const [directory, names] of children) {
+    const full = path.join(output, directory)
+    if ((files.lstat(full) catch () => undefined)?.type !== "Directory") return false
+    const observed = files.readDirectory(full) catch () => undefined
+    if (observed === undefined || observed.length !== names.size || !observed.every((child) => names.has(child))) return false
+  }
+  return true
+}
+
+effect function observeStagedOverlay(output: string, state: LauncherStaging, provisioning: ProvisioningRequest | undefined, tools: LauncherInspectionOptions): (ObservedOverlay | undefined)!!(FileSystem.FileSystem | Path.Path | ChildProcessSpawner) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const apkFile = path.join(output, LAUNCHER_APK)
@@ -746,11 +812,25 @@ effect function observeStagedOverlay(output: string, state: LauncherStaging): (O
   }
 
   const expected = overlayFiles(call.descriptor, overlayPlan(call), native)
-  const decoder = new TextDecoder()
+  if (provisioning !== undefined) {
+    if (tools.expectedProvisioning !== undefined) {
+      const expected = decodeProvisioningRequest(tools.expectedProvisioning) catch () => undefined
+      if (expected === undefined || !sameProvisioningRequest(provisioning, expected)) return undefined
+    }
+    const overlay = scoped(effect {
+      const directory = try files.makeTempDirectoryScoped({ prefix: "launcher-provisioning-" })
+      const snapshot = try privateCopy(apkFile, path.join(directory, LAUNCHER_APK))
+      if (snapshot.sha256 !== hexOf(call.apk.sha256)) return undefined
+      const tree = try aaptManifestTree(snapshot.file, tools)
+      const admitted = try provisioningComponents(tree, call.descriptor.packageName, provisioning)
+      return provisioningOverlayFiles(call.descriptor.packageName, admitted)
+    }) catch () => undefined
+    if (overlay === undefined || !(try provisioningDirectoriesMatch(output, overlay.files))) return undefined
+    Object.assign(expected.files, overlay.files)
+    expected.files["product.mk"] += overlay.product
+  }
   for (const [name, content] of Object.entries(expected.files)) {
-    const file = path.join(output, name)
-    const bytes = try contentOf(file)
-    if (bytes === undefined || decoder.decode(bytes) !== content) return undefined
+    if (!(try artifactMatches(path.join(output, name), sha256Hex(new TextEncoder().encode(content))))) return undefined
   }
   if (expected.files["Android.mk"] === undefined && (files.lstat(path.join(output, "Android.mk")) catch () => undefined) !== undefined) return undefined
   if (native === undefined || request.tag !== "NativeFor") return { kind: "plain" }
@@ -765,27 +845,27 @@ effect function observeStagedOverlay(output: string, state: LauncherStaging): (O
   return { kind: "native", native, report }
 }
 
-export effect function inspectPublishedLauncher(output: string) {
-  const { state } = try publishedRecord(output)
-  if (state.conversion === "ConversionRefused" || (try observeStagedOverlay(output, state)) === undefined) {
+export effect function inspectPublishedLauncher(output: string, tools: LauncherInspectionOptions = {}) {
+  const { state, provisioning } = try publishedRecord(output)
+  if (state.conversion === "ConversionRefused" || (try observeStagedOverlay(output, state, provisioning, tools)) === undefined) {
     throw new NativeFinalizeRefused({ output, message: `The admitted launcher overlay at ${output} is incomplete or has changed` })
   }
   return state
 }
 
-export effect function finalizeNative(output: string) {
+export effect function finalizeNative(output: string, tools: LauncherInspectionOptions = {}) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const directory = path.resolve(output)
-  const { recorded, state: start } = try publishedRecord(directory)
+  const { recorded, state: start, provisioning } = try publishedRecord(directory)
   const descriptor = try validateDescriptor(recorded.descriptor)
   const request = start.call.nativeRequest
   if (request.tag !== "NativeFor") throw new NativeFinalizeRefused({ output: directory, message: `${directory} staged no native libraries` })
-  const checked = try observeStagedOverlay(directory, start)
+  const checked = try observeStagedOverlay(directory, start, provisioning, tools)
   provide machine(start) {
     const staging = try Machine
     const finalized = try mapError(staging.send({ type: "finalizeNative", intact: checked?.kind === "native" }), () => new NativeFinalizeRefused({ output: directory, message: `${directory} is not a published overlay waiting for its deferred Soong conversion` }))
-    const result = { descriptor, development: recorded.development === true, evidence: evidenceOf(finalized), state: finalized }
+    const result = { descriptor, development: recorded.development === true, evidence: evidenceOf(finalized), state: finalized, ...(provisioning === undefined ? {} : { provisioning }) }
     if (finalized.conversion !== "Converted" || checked?.kind !== "native") {
       try record(directory, result)
       throw new NativeFinalizeRefused({ output: directory, message: `The admitted launcher or native bytes in ${directory} changed; this output must not be built` })
@@ -794,7 +874,7 @@ export effect function finalizeNative(output: string) {
     try files.writeFileString(path.join(directory, "Android.bp"), converted.files["Android.bp"] ?? "")
     try files.remove(path.join(directory, "Android.mk"))
     try files.writeFileString(path.join(directory, REPORT), `${JSON.stringify({ ...checked.report, installRule: "soong-app-native", deferred: false, libraries: converted.records }, null, 2)}\n`)
-    if ((try observeStagedOverlay(directory, finalized)) === undefined)
+    if ((try observeStagedOverlay(directory, finalized, provisioning, tools)) === undefined)
       throw new NativeFinalizeRefused({ output: directory, message: `The converted launcher overlay could not be read back at ${directory}` })
     try record(directory, result)
     return { output: directory, evidence: result.evidence }

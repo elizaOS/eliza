@@ -39,6 +39,7 @@ export const REVIEWED_PRIVILEGED_PERMISSIONS: readonly string[] = Object.freeze(
   [
     "android.permission.READ_PRIVILEGED_PHONE_STATE",
     "android.permission.INSTALL_SELF_UPDATES",
+    "android.permission.WRITE_SECURE_SETTINGS",
   ],
 );
 export interface LauncherDescriptor {
@@ -315,6 +316,15 @@ export function validateInspection(
   ])
     if (!declared.has(permission))
       throw new Error(`Launcher does not declare ${permission}`);
+  if (d.privilegedPermissions)
+    for (const permission of declared)
+      if (
+        REVIEWED_PRIVILEGED_PERMISSIONS.includes(permission) &&
+        !d.privilegedPermissions.includes(permission)
+      )
+        throw new Error(
+          `Privileged launcher requests ${permission}, which its allow-list does not name`,
+        );
 }
 /** A companion must be the pinned package, carry exactly the launcher's signer and
  * offer no second HOME activity. */

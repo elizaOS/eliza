@@ -1,0 +1,39 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getActiveRoutingContexts,
+  parseContextList,
+  shouldIncludeByContext,
+} from "../src/utils/context-routing.vibe"
+
+describe("context-routing normalization and blank-entry handling", () => {
+  it("ignores non-string array entries in parseContextList instead of stringifying them into contexts", () => {
+    assert.deepStrictEqual(
+      parseContextList([null, undefined, 42, { bad: true }, "  Wallet, FINANCE ", "wallet"]),
+      ["wallet", "finance"],
+    )
+    assert.deepStrictEqual(parseContextList([null, undefined, "   "]), [])
+  })
+
+  it("normalizes and drops blank entries in getActiveRoutingContexts", () => {
+    assert.deepStrictEqual(
+      getActiveRoutingContexts({ primaryContext: "   ", secondaryContexts: ["", "  "] }),
+      [],
+    )
+    assert.deepStrictEqual(
+      getActiveRoutingContexts({
+        primaryContext: " Wallet ",
+        secondaryContexts: ["wallet", "FINANCE, ops", "   "],
+      }),
+      ["wallet", "finance", "ops", "general"],
+    )
+  })
+
+  it("normalizes contexts and treats blank-only lists as unscoped in shouldIncludeByContext", () => {
+    assert.isTrue(shouldIncludeByContext(["  Wallet  "], ["wallet"]))
+    assert.isTrue(shouldIncludeByContext(["wallet"], ["   ", ""]))
+    assert.isTrue(shouldIncludeByContext(["   "], ["wallet"]))
+    assert.isTrue(shouldIncludeByContext(["wallet, finance"], ["FINANCE"]))
+    assert.isFalse(shouldIncludeByContext(["wallet"], ["finance"]))
+  })
+})

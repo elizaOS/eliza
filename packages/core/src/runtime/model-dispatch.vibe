@@ -1,5 +1,5 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "Eligible text failures advance only to registrations with remaining budget"; spec/core/models.md, "Cancellation follows turn identity and blocks fallback"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"; spec/core/modelDiagnostics.md, "Promise identity governs membership independently of the final outcome"; spec/core/registries.md, "Each extension registry preserves its own normalization and replacement policy"; spec/core/models.md, "A model-call log row records the request parts its prompt omits and only the token counts the provider reported"; spec/core/secretSession.md, "A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"; spec/core/models.md, "A model call takes no output cap from settings"; spec/core/secretSession.md, "A reserved example contact in a tool definition or response schema stays as written"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { Machine, machine } from "../../gen/core__registries.effect.vibe"
 import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { copyEmbeddingVectorSpace } from "../embedding-vector-space.vibe"
@@ -574,7 +574,7 @@ export function logModelProviderFailover(core: DispatchCore, args: {
       failedProvider: args.failedModel.provider,
       nextModel: args.nextModel.modelKey,
       nextProvider: args.nextModel.provider,
-      error: errorText(args.error),
+      error: formatError(args.error),
     },
     "Model provider failed; trying next registered provider",
   )
@@ -869,6 +869,10 @@ function modelCallRequestSizes(request: unknown): { tools?: ModelLogTool[]; maxT
   }
 }
 
+function heardWhileSpeaking(modelType: string, modelParams: unknown): boolean {
+  return modelType === ModelType.TRANSCRIPTION && isPlainObject(modelParams) && modelParams.transcriptionPurpose === "interim"
+}
+
 export function logModelCall(
   core: DispatchCore,
   modelType: string,
@@ -913,7 +917,7 @@ export function logModelCall(
         timestamp: Date.now(),
         executionTime: elapsedTime,
         provider: resolvedProvider,
-        response: responseValue,
+        response: heardWhileSpeaking(modelType, modelParams) ? undefined : responseValue,
         ...modelCallRequestSizes(modelParams),
         usage: readTokenUsageFromResponse(response),
       },
@@ -925,7 +929,7 @@ export function logModelCall(
         src: "agent",
         agentId: core.runtime.agentId,
         model: modelKey,
-        error: errorText(error),
+        error: formatError(error),
       },
       "Model call log write failed",
     )
@@ -2057,6 +2061,20 @@ effect function recordStreamOnce(record: StreamRecord) {
   })
 }
 
+effect function recordStreamFailure(record: StreamRecord, error: unknown) {
+  if (record.done) return
+  record.done = true
+  try recordFailedModelTrajectory(record.core, {
+    modelType: record.args.modelType,
+    resolvedModelKey: record.args.resolvedModelKey,
+    provider: record.args.provider,
+    modelParams: record.args.modelParams,
+    promptContent: record.args.promptContent,
+    error,
+    elapsedTime: record.args.elapsedTime,
+  })
+}
+
 interface StreamIteration {
   phase: "fresh" | "open" | "closed"
   inner: AsyncIterator<string> | undefined
@@ -2067,6 +2085,13 @@ effect function closeStreamIteration(record: StreamRecord, iteration: StreamIter
   iteration.phase = "closed"
   try foreign(() => runInModelCallRecordingScope(record.recording, () => inner?.return?.()))
   try recordStreamOnce(record)
+}
+
+effect function closeFailedStreamIteration(record: StreamRecord, iteration: StreamIteration, error: unknown) {
+  const inner = iteration.inner
+  iteration.phase = "closed"
+  try foreign(() => runInModelCallRecordingScope(record.recording, () => inner?.return?.()))
+  try recordStreamFailure(record, error)
 }
 
 effect function nextStreamChunk(
@@ -2094,7 +2119,11 @@ effect function nextStreamChunk(
     return { chunk: step.value }
   })
   if (Exit.isSuccess(pulled) && pulled.value) return { done: false, value: pulled.value.chunk }
-  try closeStreamIteration(record, iteration)
+  if (Exit.isSuccess(pulled)) {
+    try closeStreamIteration(record, iteration)
+  } else {
+    try closeFailedStreamIteration(record, iteration, thrownValue(Cause.squash(pulled.cause)))
+  }
   try pulled
   return { done: true, value: undefined }
 }
@@ -2104,7 +2133,10 @@ effect function endStreamIteration(
   iteration: StreamIteration,
   ending: { returned: unknown } | { thrown: unknown },
 ): IteratorResult<string>!(Foreign | Error) {
-  if (iteration.phase === "open") try closeStreamIteration(record, iteration)
+  if (iteration.phase === "open") {
+    if ("thrown" in ending) try closeFailedStreamIteration(record, iteration, ending.thrown)
+    else try closeStreamIteration(record, iteration)
+  }
   iteration.phase = "closed"
   if ("thrown" in ending) throw new Foreign({ cause: ending.thrown })
   return { done: true, value: ending.returned }
@@ -2144,11 +2176,14 @@ function wrapUndeliveredStream(
     const settled = map(
       all([foreign(() => source.text), foreign(() => checkedFinishReason)], { concurrency: "unbounded" }),
       ([text]) => ({ text }),
-    ) catch () => undefined
+    ) catch effect (failure) => {
+      try recordStreamFailure(record, thrownValue(failure))
+      return undefined
+    }
     if (settled && record.chunks.length === 0 && settled.text) {
       record.chunks.push(settled.text)
     }
-    try recordStreamOnce(record)
+    if (settled) try recordStreamOnce(record)
   })
   const iteration: StreamIteration = { phase: "fresh", inner: undefined }
   const serial = Semaphore.makeUnsafe(1).withPermits(1)
@@ -2290,7 +2325,7 @@ effect function trajectoryLogger(core: DispatchCore) {
 
 export effect function recordUseModelTrajectory(core: DispatchCore, args: UseModelTrajectory) {
   if (core.host.initializationPending()) return
-  if (args.providerRecorded) return
+  if (args.providerRecorded || heardWhileSpeaking(args.modelType, args.modelParams)) return
   effect {
     activateDeferredChildStep()
     const trajCtx = getTrajectoryContext()

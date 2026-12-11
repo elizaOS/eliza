@@ -1,9 +1,18 @@
-// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"; spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
 import { assert, it } from "@effect/vitest"
 import type { AppBlockerPlugin, AppBlockerStatus, BlockAppsOptions, InstalledApp } from "@elizaos/capacitor-appblocker"
 import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { FocusBackend, clearFocus, createNativeFocusBackend, enableFocus } from "../src/index.vibe"
+import defaultBlockerPlugin, {
+  blockerPlugin,
+  clearFocus,
+  createBlockerPlugin,
+  createNativeFocusBackend,
+  enableFocus,
+  FocusBackend,
+  reconcileFocus,
+} from "../src/index.vibe"
 import { owner } from "../src/senders.auth.vibe"
 
 interface Device {
@@ -75,7 +84,7 @@ it.effect('A website block lowercases its domains and never reads the installed 
     effect installedApps() { asked.push("installedApps"); return ["com.Slack"] },
   }
   provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
-    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" Social.Example ", "social.example"], deadline: 30 * 60_000 })
+    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" https://Social.Example./path?q=1 ", "social.example"], deadline: 30 * 60_000 })
     try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example"], asked: ["apply:social.example"] })
   }
 })
@@ -96,4 +105,201 @@ it.effect('A short or one-minute focus block still applies when time advances be
     const block = try enableFocus({ ownerId: owner("owner-short"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 60_000 })
     try equal({ phase: block.phase, durations }, { phase: "Blocking", durations: [1] })
   }
+})
+
+it.effect('A device refusal leaves BlockFailed visible and a later request starts a new generation (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  let allowApply = false
+  const backend: FocusBackend.Shape = {
+    effect apply() { return allowApply },
+    effect read() { return allowApply },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const refused = try enableFocus({ ownerId: owner("owner-refuse"), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 60_000 })
+    allowApply = true
+    const retried = try enableFocus({ ownerId: owner("owner-refuse"), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 120_000 })
+    try equal(
+      { refused: [refused.phase, refused.generation], retried: [retried.phase, retried.generation] },
+      { refused: ["BlockFailed", 1], retried: ["Blocking", 2] },
+    )
+  }
+})
+
+it.effect('reconcileFocus resolves persisted ApplyingBlock and ClearingBlock states against the device observation (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  let deviceActive = true
+  const backend: FocusBackend.Shape = {
+    effect apply() { return true },
+    effect read() { return deviceActive },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const store = try KeyValueStore.KeyValueStore
+    try store.set("focus:WebsiteBlock:owner-rec", JSON.stringify({
+      phase: "ApplyingBlock",
+      ownerId: "owner-rec",
+      blockKind: "WebsiteBlock",
+      targets: ["social.example"],
+      generation: 1,
+      expiry: 60_000,
+    }))
+    const applied = try reconcileFocus("owner-rec", "WebsiteBlock")
+
+    const seedClearing = () => store.set("focus:WebsiteBlock:owner-rec", JSON.stringify({
+      phase: "ClearingBlock", ownerId: "owner-rec", blockKind: "WebsiteBlock", targets: ["social.example"], generation: 1, expiry: 60_000,
+    }))
+    try seedClearing()
+    const stillActive = try reconcileFocus("owner-rec", "WebsiteBlock")
+
+    deviceActive = false
+    try seedClearing()
+    const cleared = try reconcileFocus("owner-rec", "WebsiteBlock")
+
+    try store.set("focus:ApplicationBlock:owner-rec", JSON.stringify({
+      phase: "ApplyingBlock",
+      ownerId: "owner-rec",
+      blockKind: "ApplicationBlock",
+      targets: ["com.Slack"],
+      generation: 2,
+      expiry: 60_000,
+    }))
+    const failed = try reconcileFocus("owner-rec", "ApplicationBlock")
+
+    try equal(
+      {
+        applied: [applied.phase, applied.generation],
+        stillActive: [stillActive.phase, stillActive.generation],
+        cleared: [cleared.phase, cleared.generation],
+        failed: [failed.phase, failed.generation],
+      },
+      {
+        applied: ["Blocking", 1],
+        stillActive: ["Blocking", 1],
+        cleared: ["BlockIdle", 1],
+        failed: ["BlockFailed", 2],
+      },
+    )
+  }
+})
+
+it.effect('Stale generation expiry callbacks, premature scheduler clears, and non-owner clears cannot clear an active block (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  const backend: FocusBackend.Shape = {
+    effect apply() { return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const gen1 = try enableFocus({ ownerId: owner("owner-gen"), blockKind: "WebsiteBlock", targets: ["a.example"], deadline: 30_000 })
+    try clearFocus(owner("owner-gen"), "WebsiteBlock", gen1.generation, false)
+    const gen2 = try enableFocus({ ownerId: owner("owner-gen"), blockKind: "WebsiteBlock", targets: ["b.example"], deadline: 60_000 })
+
+    const premature = (effect {
+      try clearFocus(owner("owner-gen"), "WebsiteBlock", gen2.generation, true)
+      return "accepted"
+    }) catch () => "refused"
+
+    const wrongOwner = (effect {
+      try clearFocus(owner("other-user"), "WebsiteBlock", gen2.generation, false)
+      return "accepted"
+    }) catch () => "refused"
+
+    try TestClock.adjust("60 seconds")
+
+    const staleScheduler = (effect {
+      try clearFocus(owner("owner-gen"), "WebsiteBlock", gen1.generation, true)
+      return "accepted"
+    }) catch () => "refused"
+
+    const stillBlocking = try reconcileFocus("owner-gen", "WebsiteBlock")
+    const expiredClear = try clearFocus(owner("owner-gen"), "WebsiteBlock", gen2.generation, true)
+
+    try equal(
+      {
+        gen1: gen1.generation,
+        gen2: gen2.generation,
+        premature,
+        wrongOwner,
+        staleScheduler,
+        stillBlocking: [stillBlocking.phase, stillBlocking.generation],
+        expiredClear: [expiredClear.phase, expiredClear.generation],
+      },
+      {
+        gen1: 1,
+        gen2: 2,
+        premature: "refused",
+        wrongOwner: "refused",
+        staleScheduler: "refused",
+        stillBlocking: ["Blocking", 2],
+        expiredClear: ["BlockIdle", 2],
+      },
+    )
+  }
+})
+
+it.live('blockerPlugin exposes owner-gated focus actions and status provider backed by the focus state machine (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
+  let activeWebsites: readonly string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) {
+      if (block.blockKind === "WebsiteBlock") activeWebsites = block.targets
+      return true
+    },
+    effect read(block) {
+      return block.blockKind === "WebsiteBlock" && activeWebsites.length === block.targets.length
+    },
+    effect clear(block) {
+      if (block.blockKind === "WebsiteBlock") activeWebsites = []
+      return true
+    },
+    effect installedApps() { return [] },
+  }
+  const plugin = createBlockerPlugin({ backend })
+  const ownerId = try Effect.try(() => stringToUuid("focus-owner"))
+  const guestId = try Effect.try(() => stringToUuid("focus-guest"))
+  const roomId = try Effect.try(() => stringToUuid("focus-room"))
+  const runtime = try Effect.try(() => new AgentRuntime({
+    character: { name: "Eliza", bio: [] },
+    settings: { OWNER_ENTITY_ID: ownerId },
+    plugins: [plugin],
+  }))
+  const enableAction = plugin.actions?.find((entry) => entry.name === "ENABLE_FOCUS_BLOCK")
+  const clearAction = plugin.actions?.find((entry) => entry.name === "CLEAR_FOCUS_BLOCK")
+  const statusProvider = plugin.providers?.find((entry) => entry.name === "FOCUS_STATUS")
+  if (enableAction === undefined || clearAction === undefined || statusProvider === undefined) {
+    try Effect.try(() => assert.fail("Expected blockerPlugin actions and provider"))
+    return
+  }
+  const ownerMessage = { entityId: ownerId, roomId, content: { text: "block social.example" } }
+  const guestMessage = { entityId: guestId, roomId, content: { text: "block social.example" } }
+  const emptyState = { values: {}, data: {}, text: "" }
+
+  const enabledResult = try tryPromise(() => enableAction.handler(runtime, ownerMessage, emptyState, {
+    parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
+  }))
+  const statusActive = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+  const guestRefused = try tryPromise(() => clearAction.handler(runtime, guestMessage, emptyState, {
+    parameters: { blockKind: "website_block" },
+  }))
+  const clearedResult = try tryPromise(() => clearAction.handler(runtime, ownerMessage, emptyState, {
+    parameters: { blockKind: "website_block" },
+  }))
+  const statusAfter = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+
+  try Effect.try(() => {
+    assert.strictEqual(defaultBlockerPlugin, blockerPlugin)
+    assert.strictEqual(blockerPlugin.name, "@elizaos/plugin-blocker")
+    assert.deepStrictEqual(enableAction.roleGate, { minRole: "OWNER" })
+    assert.deepStrictEqual(clearAction.roleGate, { minRole: "OWNER" })
+    assert.deepStrictEqual(statusProvider.roleGate, { minRole: "OWNER" })
+    assert.deepStrictEqual(statusProvider.disclosureGate, { require: "owner_exclusive" })
+    assert.strictEqual(enabledResult?.success, true)
+    assert.ok((enabledResult?.effectReceipts?.length ?? 0) === 1)
+    assert.strictEqual(statusActive.values?.websitePhase, "Blocking")
+    assert.ok(statusActive.text?.includes("social.example"))
+    assert.strictEqual(guestRefused?.success, false)
+    assert.strictEqual(clearedResult?.success, true)
+    assert.ok((clearedResult?.effectReceipts?.length ?? 0) === 1)
+    assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
+  })
 })

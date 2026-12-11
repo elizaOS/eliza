@@ -1,12 +1,13 @@
 // spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"; spec/agent/approvals.md, "Only the resolve route moves a request out of an open phase"; spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it"; spec/agent/approvals.md, "The list shows at most 500 requests of the asked phase, newest first, and changes nothing"
-import { Service, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { runSquashed } from "../models/run-squashed.vibe"
 import {
-  canLapse, decodeState, initial, machineOver, rowAt, verdict,
-  type ApprovalKind, type Decision, type PageQuery, type Phase, type Queue, type Refusal, type Reply, type ResolveKind,
+  canLapse, decodeState, initial, machineOver, ownerApprovalQueue, rowAt, verdict,
+  type ApprovalKind, type Decision, type Event, type PageQuery, type Phase, type Queue, type Refusal, type ResolveKind, type RouteStep,
+  Schemas,
 } from "../../gen/agent__approvals.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 
-export const ownerApprovalsServiceType = "owner_approvals"
 export const calendarApprovalExecutorServiceType = "calendar_approval_executor"
 
 export type ApprovalState = "pending" | "approved" | "retryable" | "reconciliation_required" | "done" | "rejected" | "expired"
@@ -37,10 +38,13 @@ const requestFields = {
 }
 const NewApproval = Schema.Struct(requestFields)
 const Details = Schema.Struct({ ...requestFields, createdAt: Schema.String, updatedAt: Schema.String })
-const Kept = Schema.Struct({ queue: Schema.Unknown, details: Schema.Array(Details) })
+schema Kept {
+  readonly queue: Schema.Unknown
+  readonly details: readonly Details[]
+}
 const ResolveFailure = Schema.Struct({ code: Schema.String, retryable: Schema.Boolean, acceptance: Schema.Literals(["not_accepted", "unknown"]) })
 const LedgerOutcome = Schema.Struct({
-  result: Schema.Literals(["ChangeSucceeded", "ChangeInvalidated", "ChangeRetryable", "ChangeUnconfirmed"]),
+  result: Schemas.LedgerResult,
   text: Schema.String,
   failure: Schema.optionalKey(ResolveFailure),
 })
@@ -204,10 +208,15 @@ effect function execute(host: ApprovalsHost, executor: CalendarApprovalExecutor,
   return unconfirmed
 }
 
-effect function answer(id: string, decision: ApprovalDecision, reply: Reply | undefined, outcome: LedgerOutcome | undefined): ApprovalResolution!! {
-  if (reply?.tag === "Refused") return { kind: "refused", requestId: id, refusal: reply.refusal }
+effect function answer(id: string, decision: ApprovalDecision, step: Proven<RouteStep, "agent__approvals", Event>, outcome: LedgerOutcome | undefined): ApprovalResolution!! {
+  const reply = step.out[0]
+  if (reply?.tag === "Refused") {
+    fileReceipt("agent__approvals", reply.tag, step)
+    return { kind: "refused", requestId: id, refusal: reply.refusal }
+  }
   if (reply?.tag !== "Resolved") return try die(new ApprovalsUnavailable({ reason: "the queue answered a decision with no reply" }))
   const told = reply.kind === "KindRejected" ? declined : outcome ?? lapsedChange
+  fileReceipt("agent__approvals", reply.tag, step)
   return {
     kind: "resolved",
     reply: { requestId: id, decision, kind: resolvedKinds[reply.kind], text: told.text, ...("failure" in told && told.failure !== undefined ? { failure: told.failure } : {}) },
@@ -248,7 +257,11 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
     const machine = try machineFor(host)
     const step = machine.send({ type: "list", query }) catch effect () => { throw new PageRefused({ limit: query.limit }) }
     const { queue, details } = try read(host)
-    return step.out.flatMap((reply) => reply.tag === "Listed" ? reply.ids : []).flatMap((id) => {
+    return step.out.flatMap((reply) => {
+      if (reply.tag !== "Listed") return []
+      fileReceipt("agent__approvals", reply.tag, step)
+      return reply.ids
+    }).flatMap((id) => {
       const held = details.get(id)
       return held === undefined ? [] : [recordOf(held, rowAt(queue, id).phase)]
     })
@@ -283,7 +296,7 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
     const step = try orDie(machine.send({
       type: "resolve", id, decision: decisions[decision], reviewed, executorReady: ready, result: outcome?.result ?? "ChangeSucceeded",
     }))
-    return try answer(id, decision, step.out[0], outcome)
+    return try answer(id, decision, step, outcome)
   }
 
   return {
@@ -295,21 +308,21 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
   }
 }
 
+const calendarApprovalExecutorKey = serviceContractKey(calendarApprovalExecutorServiceType, isExecutor)
+
 function runtimeApprovalsHost(runtime: IAgentRuntime): ApprovalsHost {
   return {
     getCache: (key) => runtime.getCache(key),
     setCache: (key, value) => runtime.setCache(key, value),
-    executor: () => {
-      const found: unknown = runtime.getService(calendarApprovalExecutorServiceType)
-      return isExecutor(found) ? found : undefined
-    },
+    executor: () => serviceOf(runtime, calendarApprovalExecutorKey) ?? undefined,
     logger: runtime.logger,
     now: Clock.currentTimeMillis,
   }
 }
 
 export class OwnerApprovalsService extends Service implements OwnerApprovals {
-  static override serviceType = ownerApprovalsServiceType
+  static override readonly serviceType = ownerApprovalQueue.instance.key
+  static override readonly allowsMultiple = ownerApprovalQueue.instance.allowsMultiple
   override capabilityDescription = "The owner's approval queue, decided only by the owner's resolve route"
   readonly queue: ApprovalQueue = approvalQueue(runtimeApprovalsHost(this.runtime))
 
@@ -337,3 +350,5 @@ export class OwnerApprovalsService extends Service implements OwnerApprovals {
     return Promise.resolve()
   }
 }
+
+export const ownerApprovals = serviceKey(ownerApprovalQueue.instance, OwnerApprovalsService)

@@ -1,13 +1,13 @@
 {
   "name": "@elizaos/capacitor-notification-mirror",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Host-configured, opt-in Android notification listener mirror for Eliza phone hosts.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
-    "typecheck": "vibelang --noEmit -p ."
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@elizaos/os-bridges": "workspace:*",
@@ -15,9 +15,12 @@
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
+    "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13"
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
   },
   "exports": {
     ".": {
@@ -26,5 +29,8 @@
       "import": "./dist/src/index.js",
       "default": "./dist/src/index.js"
     }
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

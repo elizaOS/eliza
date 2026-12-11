@@ -1,7 +1,7 @@
 {
   "id": "contacts",
   "name": "Contacts",
-  "description": "Android Contacts overlay app — wraps the @elizaos/plugin-native-contacts/bridge native plugin.",
+  "description": "Android Contacts overlay app — wraps the @elizaos/plugin-native-contacts native plugin.",
   "npmName": "@elizaos/plugin-native-contacts",
   "version": "2.0.3-beta.2",
   "source": "bundled",

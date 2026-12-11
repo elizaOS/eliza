@@ -150,6 +150,13 @@ module node {
     } finally { await rm(scratch, { recursive: true, force: true }) }
   }
 }
+import { Machine, machine } from "../../gen/agent__storage__database.effect.vibe"
 export {
   migrate, seedDurableStore, startStore, storeBundle, type StoreOwner,
 } from node
+
+export effect function openStorageLifecycle() {
+  provide machine() {
+    return try Machine
+  }
+}

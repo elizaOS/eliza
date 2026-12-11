@@ -1,0 +1,17 @@
+export interface MachineHandle<S, E> {
+  readonly get: () => S!!
+  readonly send: (event: E) => S!unknown
+  readonly receive: (input: unknown) => S!unknown
+}
+
+export effect function openScopedMachine<S, E, Id>(
+  layer: Layer.Layer<Id>,
+  read: MachineHandle<S, E>!never!Id,
+) {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(layer, scope)
+  const machine = try Effect.provideContext(read, built)
+  const step = effect (event: E): (S | undefined)!! => machine.send(event) catch () => undefined
+  const receive = effect (input: unknown): (S | undefined)!! => machine.receive(input) catch () => undefined
+  return { machine, step, receive }
+}

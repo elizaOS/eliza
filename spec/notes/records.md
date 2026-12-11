@@ -249,6 +249,37 @@ pure def lawATitledReadThatAsksIsAnswered(titledNotes: int, nearTitles: int): bo
   titledReadAnswered(titledRead(titledNotes, nearTitles))
 ```
 
+### A search whose words no note holds offers the newest notes for the model to judge by meaning
+
+The owner often names a note by what it is about rather than by its words:
+"that thing about a fruit" is the note titled "Pineapple". A search of the
+notes by words that no saved note holds still matches nothing, and says so.
+For a word search with no note ID, its answer also lists the titles and
+IDs of up to twenty notes by their last change, newest first, within any
+date range requested. It identifies them as notes that did not match and
+tells the model that the owner may mean one of them by
+meaning: a broader word, a narrower one, a synonym or a category its
+subject belongs to. The model reads the one plainly meant, or names the
+likely ones and asks. An offered note is never a match: the search still
+found nothing, so it is never cited as a result of the search, and a
+search of an empty collection offers none.
+
+```quint
+type TextSearch = FoundNotes | OffersUnmatched | FindsNothing
+pure val unmatchedLimit = 20
+pure def textSearch(matched: int, saved: int): TextSearch =
+  if (matched > 0) FoundNotes else if (saved > 0) OffersUnmatched else FindsNothing
+pure def unmatchedOffered(matched: int, saved: int): int =
+  if (textSearch(matched, saved) == OffersUnmatched) (if (saved < unmatchedLimit) saved else unmatchedLimit) else 0
+pure val matchedValues = Set(0, 1, 3)
+pure val savedValues = Set(0, 1, 3, 25)
+pure def lawUnmatchedNotesAreOfferedOnlyWhenNothingMatched(matched: int, saved: int): bool =
+  unmatchedOffered(matched, saved) > 0 iff (matched <= 0 and saved > 0)
+pure def lawAtMostTwentyUnmatchedNotesAreOffered(matched: int, saved: int): bool =
+  unmatchedOffered(matched, saved) <= unmatchedLimit and (saved >= 0 implies unmatchedOffered(matched, saved) <= saved)
+pure def lawASearchOfNoNotesOffersNone(matched: int): bool = textSearch(matched, 0) != OffersUnmatched
+```
+
 ### A move by name takes the identical copies of the note along
 
 Plain saved notes with the same title, body and color are one note to a
@@ -389,7 +420,10 @@ message before the model, so no fixed reading of the words refuses a write
 the owner asked for. The guards stay on what a write may touch: the owner
 alone reaches Notes, a delete or edit by name follows the owner's own
 words (above), a replacement needs the revision it was read at, and a
-delete moves the note to Trash. Each action is tagged by what it does, so
+delete moves the note to Trash. Deleting several notes, or every note, is
+one delete call per note: the delete action tells the model to name them
+back and ask the owner once, deleting nothing, and after the owner's yes
+to delete each by its identifier. Each action is tagged by what it does, so
 the planner and the turn see a read action as a read and a write action
 as a write.
 
@@ -439,4 +473,15 @@ pure def lawBrokenPriorNeverStartsEmpty(holds: CollectionHolds): bool =
   importStep(holds, PriorInvalid) != StartEmpty and importStep(holds, PriorUnreadable) != StartEmpty
 pure def lawImportedRevisionAdvances(priorRevision: int): bool = importedRevision(priorRevision) > priorRevision
 pure def lawUnknownImportIsNotSettled(receiptReadBack: bool): bool = importSettled(false, receiptReadBack) == receiptReadBack
+```
+
+### The owner's notes are offered to the owner in the general, memory and Notes contexts
+
+The current records of the Notes collection are offered to the owner, in the
+general and memory contexts and the `notes` context the Notes plugin
+registers.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val savedNotesProvider: Provider = { name: "SAVED_NOTES", contexts: Set(C::General, C::Memory), ownContexts: Set("notes"), role: Z::Owner, ownerOnly: false }
 ```

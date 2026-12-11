@@ -4,16 +4,22 @@ import os from "node:os";
 import path from "node:path";
 import { entry, executableDigest, installedProgram, inSteadyCheck, recall, recoverIsolatedProgram, stableInstallation, store, steady, dafnyLauncher, verifierIdentity, verifyIsolatedProgram, type Memory } from "./cache.ts";
 import { InstallationChanged } from "./installed.ts";
+import { programKey } from "./memory.ts";
 import { NEEDS_DAFNY, exec, relativeTo, serve, stamp, writeWhole } from "./run.ts";
 
 const SIMULATOR = path.join(import.meta.dirname, `simulator${path.extname(import.meta.filename)}`);
+const LSC_WORKER = path.join(import.meta.dirname, `lsc-worker${path.extname(import.meta.filename)}`);
 const TABLE = "table.json";
 const SHARED_THRESHOLD = 4096;
 
 /** A file a tool reads: its text, and what of the text decides the run, which is what the run is remembered under. */
-export interface Input { text: string; key: string; sharedKey?: string }
+export interface Input { text: string; key: string; sharedKey?: string; binaryFrom?: string }
 
-export interface ActOptions { maxCores?: number }
+export interface ActOptions {
+  maxCores?: number;
+  /** Run the tool even where a kept run answers, and keep the new run in its place: for a kept run its reader found unreadable. */
+  again?: boolean;
+}
 
 const isolatedEnv = (() => {
   let baseKeys: string[] = [];
@@ -36,31 +42,34 @@ const isolatedEnv = (() => {
   };
 })();
 
+/**
+ * Give a run `input` at `target` as a hard link to the blob of its text in `sharedDir`, so that runs reading the same
+ * text share one file. A blob's name vouches for nothing: anyone can leave a file of that name, and an edit to a run's
+ * copy edits the blob. So a link to a blob found there is read back and kept only if it holds the text; otherwise the
+ * blob is written anew, and where no link can be made, the run gets a file of its own.
+ */
 function writeSharedInput(sharedDir: string, target: string, input: Input) {
-  const hash = input.sharedKey ?? createHash("sha256").update(input.text).digest("hex");
-  const blob = path.join(sharedDir, `${hash}.blob`);
-  const ensureBlob = () => {
-    if (fs.existsSync(blob)) return;
-    try { writeWhole(blob, input.text); } catch (e) { if (!fs.existsSync(blob)) throw e; }
+  const rawKey = input.sharedKey;
+  const safeKey = rawKey !== undefined && /^[A-Za-z0-9._-]+$/.test(rawKey) && !rawKey.includes("..")
+    ? rawKey
+    : createHash("sha256").update(input.text).digest("hex");
+  const blob = path.join(sharedDir, `${safeKey}.blob`);
+  const bytes = Buffer.from(input.text);
+  const link = () => { try { fs.linkSync(blob, target); return true; } catch { return false; } };
+  const matches = () => {
+    const stat = fs.statSync(target, { throwIfNoEntry: false });
+    return stat?.size === bytes.length && fs.readFileSync(target).equals(bytes);
   };
-  ensureBlob();
-  try {
-    fs.linkSync(blob, target);
-    return;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      try {
-        ensureBlob();
-        fs.linkSync(blob, target);
-        return;
-      } catch { /* fall through to clone/copy */ }
-    }
+  if (link()) {
+    if (matches()) return;
+    fs.rmSync(target, { force: true });
   }
-  try {
-    fs.copyFileSync(blob, target, fs.constants.COPYFILE_FICLONE);
-  } catch {
-    fs.writeFileSync(target, input.text);
+  try { writeWhole(blob, bytes); } catch { return fs.writeFileSync(target, bytes); }
+  if (link()) {
+    if (matches()) return;
+    fs.rmSync(target, { force: true });
   }
+  fs.writeFileSync(target, bytes);
 }
 
 /** What a run of a tool said: its exit status, all it wrote to the terminal, and every file it wrote beside its inputs. */
@@ -72,11 +81,20 @@ export const violated = (r: Pick<Ran, "status" | "stderr">) => r.status === 1 &&
 /** Whether a simulation reached its answer: the invariant held or broke, and its traces are written. */
 export const completed = (r: Ran) => (r.ok || violated(r)) && Object.keys(r.files).some((f) => f.endsWith(".itf.json"));
 
+/**
+ * Whether every JSON file a run wrote parses. One that does not was damaged where it ran (a bit flipped in memory turned
+ * `true` into `trua`), and a kept run is shared by every worktree and box, so it is never kept: the tool runs again.
+ */
+const readable = (r: Ran) => Object.entries(r.files).every(([f, text]) => {
+  if (!f.endsWith(".json")) return true;
+  try { JSON.parse(text); return true; } catch { return false; }
+});
+
 /** Whether a typecheck found no error and wrote the IR. */
 const typed = (r: Ran) => r.ok && Object.keys(r.files).length > 0;
 
 /** Dafny's closing line, with the failures it counts beside its errors. */
-const DAFNY_SUMMARY = /^Dafny program verifier finished with \d+ verified, \d+ errors?((?:, \d+ [a-z ]+)*)$/m;
+const DAFNY_SUMMARY = /^Dafny program verifier finished with \d+ verified, \d+ errors?((?:, \d+ [a-z ]+)*)\r?$/m;
 
 /** Whether Dafny refused a file it could not parse or resolve, which it does again for the same file. */
 const refused = (r: Ran) => r.status === 2 && /^\d+ (?:resolution\/type|parse) errors? detected in /m.test(r.out);
@@ -108,6 +126,7 @@ const TOOLS = {
   },
   lsc: {
     launcher: "lsc",
+    script: LSC_WORKER,
     answered: (_args: string[], r: Ran) => declined(r) || (r.ok && Object.keys(r.files).some((f) => f.endsWith(".dfy.gen"))),
   },
   dafny: {
@@ -125,7 +144,7 @@ const TOOLS = {
  * the version of what it holds" records the digest of the code that decides it (cache.ts, `answeringCode`) for this
  * version, and fails on any change to that code until the digest is recorded again.
  */
-export const ANSWERS = 1;
+export const ANSWERS = 2;
 
 /**
  * Run a tool with `args` in `dir`, a directory of the project or an absolute one, made anew with only `files` in it, or
@@ -141,16 +160,20 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
   let installed = launcher && installedProgram(memory.root, launcher);
   if (launcher && !installed) throw new Error(`${launcher} is not installed; run pnpm install`);
   const exe = installed?.exe ?? dafnyLauncher();
-  const scriptOf = (program: typeof installed) => script && (program?.isolated?.script ?? script);
-  const idOf = (program: NonNullable<typeof installed>) => program.id && program.id + (script ? ` ${executableDigest(scriptOf(program)!)}` : "");
-  const since = script && stamp([scriptOf(installed)!]);
+  const scriptOf = (program: typeof installed) => script && (tool === "lsc" ? program?.isolated?.script : (program?.isolated?.script ?? script));
+  const idOf = (program: NonNullable<typeof installed>) => {
+    const selected = scriptOf(program);
+    return program.id && program.id + (selected ? ` ${executableDigest(selected)}` : "");
+  };
+  let activeScript = scriptOf(installed);
+  let since = activeScript && stamp([activeScript]);
   const id = installed ? idOf(installed) : await verifierIdentity();
   const evaluates = (tool === "quint" || tool === "simulator") && args[0] === "run";
   const inputs = Object.keys(files).sort();
   const subject = [tool, args[0], ...inputs].join(" ");
   const key = { answers: String(ANSWERS), args: JSON.stringify(args), ...Object.fromEntries(inputs.map((f) => [`input ${f}`, files[f].key])) };
   let at = await entry(memory.root, "action", subject, { program: id, ...key }, evaluates);
-  const known = recall<Ran>(memory, at);
+  const known = options?.again ? undefined : recall<Ran>(memory, at);
   if (known) return known;
   if (installed && !verifyIsolatedProgram(installed)) {
     installed = recoverIsolatedProgram(memory.root, launcher!, installed);
@@ -159,6 +182,8 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
       stableInstallation(false);
       throw new InstallationChanged();
     }
+    activeScript = scriptOf(installed);
+    since = activeScript && stamp([activeScript]);
     const recoveredId = idOf(installed);
     if (recoveredId !== id) at = await entry(memory.root, "action", subject, { program: recoveredId, ...key }, evaluates);
   }
@@ -176,7 +201,17 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
     }
     for (const [f, input] of Object.entries(files)) {
       const target = path.join(where, f);
-      if (sharedDir && (input.sharedKey !== undefined || f === TABLE || f.endsWith(".dfy") || input.text.length >= SHARED_THRESHOLD)) {
+      if (input.binaryFrom) {
+        try {
+          fs.linkSync(input.binaryFrom, target);
+        } catch {
+          try {
+            fs.copyFileSync(input.binaryFrom, target, fs.constants.COPYFILE_FICLONE);
+          } catch {
+            fs.copyFileSync(input.binaryFrom, target);
+          }
+        }
+      } else if (sharedDir && (input.sharedKey !== undefined || f === TABLE || f.endsWith(".dfy") || input.text.length >= SHARED_THRESHOLD)) {
         writeSharedInput(sharedDir, target, input);
       } else {
         fs.writeFileSync(target, input.text);
@@ -184,7 +219,7 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
     }
     const began = performance.now();
     const isolated = installed?.isolated;
-    const selected = script ? scriptOf(installed) : isolated?.entry;
+    const selected = activeScript ?? isolated?.entry;
     const env = isolated ? isolatedEnv() : undefined;
     const priority = tool === "quint" || tool === "simulator" ? 0 : 2;
     const flags = isolated ? ["--no-global-search-paths"] : [];
@@ -195,16 +230,17 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
       : coresIdx >= 0
         ? (granted: number) => granted > 1 ? args.with(coresIdx + 1, String(granted)) : args
         : args;
-    const r = await (script ? serve(isolated ?? installed!, selected!, flags, env, { cwd: where, args }, memory.actionSignal, priority, since || undefined)
-      : exec(selected ? process.execPath : exe, execArgs, where, env, undefined, memory.actionSignal, priority, { global: true, slots: maxCores }))
+    const memKey = programKey(tool, args[0] ?? "", memory.root);
+    const r = await (activeScript ? serve(isolated ?? installed!, activeScript, flags, env, { cwd: where, args }, memory.actionSignal, priority, since || undefined, memKey)
+      : exec(selected ? process.execPath : exe, execArgs, where, env, undefined, memory.actionSignal, priority, { global: true, slots: maxCores, memoryKey: memKey }))
       .catch((e: Error) => { throw new Error(`${tool} could not be run (${exe}): ${e.message}; ${tool === "dafny" ? NEEDS_DAFNY : "run pnpm install"}`); });
     const written = fs.readdirSync(where, { withFileTypes: true }).filter((f) => f.isFile() && !Object.hasOwn(files, f.name)).map((f) => f.name).sort();
     const said = (text: string) => relativeTo(memory.root, text);
     const ran: Ran = { ok: r.status === 0 && !r.stopped, status: r.status, out: said(`${r.stdout}${r.stderr}${r.stopped ? `\n${r.stopped}\n` : ""}`), stderr: said(r.stderr), stopped: r.stopped,
       files: Object.fromEntries(written.map((f) => [f, fs.readFileSync(path.join(where, f), "utf8")])) };
-    if (!ran.stopped && answered(args, ran)) {
+    if (!ran.stopped && answered(args, ran) && readable(ran)) {
       if (installed) {
-        if (stableInstallation(!script || stamp([selected!]) === since)) store(memory, at, ran, { program: installed, began });
+        if (stableInstallation(!activeScript || stamp([activeScript]) === since)) store(memory, at, ran, { program: installed, began });
       } else store(memory, at, ran, "dafny");
     }
     return ran;

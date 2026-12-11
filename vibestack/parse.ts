@@ -17,13 +17,30 @@ export interface Story { title: string; line: number; prose: string }
  */
 export interface Import { module: string; alias?: string; star: boolean; names: string[] }
 export interface SpecReference { target: string; line: number }
+/**
+ * A value of a kind's record type that a spec declares, `pure val holdRoute: Endpoint = …`: its name, the type as the
+ * spec writes it, and the line it starts on. Its lines are held back from the spec's own module (`Spec.held`).
+ */
+export interface Instance { name: string; type: string; line: number }
 interface SpecImport extends Import { target?: string; line: number; column: number; pathLine?: number; pathColumn?: number; pathLength?: number }
 const importSources = new WeakMap<Spec, SpecImport[]>();
 /**
  * `tangled` is `qnt` before the list helpers were expanded, to map Quint's columns back. `code` is `qnt` as Quint reads
  * it (`codeOf`): what decides a run of Quint on `qnt`, whatever its prose, comments and layout.
  */
-export interface Spec { name: string; file: string; preamble: string; references: SpecReference[]; links: string[]; rules: Rule[]; stories: Story[]; imports: string[]; uses: Import[]; qnt: string; tangled: string; code: string; builtins: string[] }
+export interface Spec {
+  name: string; file: string; preamble: string; references: SpecReference[]; links: string[]; rules: Rule[]; stories: Story[]; imports: string[]; uses: Import[]; qnt: string; tangled: string; code: string; builtins: string[];
+  /** The kinds it imports, the instances of them it declares, and their Quint, each line where the spec has it and every other line empty: what gen/kinds.ts checks, and the spec's own module never holds. */
+  kinds: Import[]; instances: Instance[]; held: string;
+}
+/**
+ * Whether a spec is a kind: a library of record types and the rules their instances must meet, under kinds/ in the
+ * project or in std/, or std/machine.md, which says what a machine is to them. Quint evaluates a kind's rules on each
+ * instance (gen/kinds.ts); nothing translates one, so it may use Quint a spec may not: tuples, sets of records.
+ */
+export const isKind = (spec: Pick<Spec, "name" | "file">) => spec.name.startsWith("kinds__") || (isStd(spec.file) && (spec.name === "machine" || spec.name === "everything__plugin"));
+/** Which lines of a spec are Quint, by their index. */
+const quintLines = new WeakMap<Spec, boolean[]>();
 const specIndexCache = new WeakMap<Spec[], Map<string, Spec>>();
 function specIndex(specs: Spec[]): Map<string, Spec> {
   let index = specIndexCache.get(specs);
@@ -86,7 +103,10 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   const name = specName(file, specDir);
   const rules: Rule[] = [];
   const stories: Story[] = [];
+  const storyByTitle = new Map<string, Story>();
+  const ruleKeys = new Set<string>();
   const qnt: string[] = [];
+  const written: boolean[] = [];
   const references: SpecReference[] = [];
   let preamble = "";
   let story: Story | undefined;
@@ -101,18 +121,18 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
    * at depth 0 counts as a local of the one above it when it is indented further than that one. A misread the other
    * way would hide a dependency from review; `gen` refuses one by comparing with the names Quint declares.
    */
-  const declare = (text: string, r: Rule, code: Uint8Array) => {
+  const declare = (text: string, r: Rule, mask: Uint8Array) => {
     let at = 0;
     let top: number | undefined;
     for (const line of text.split("\n")) {
       const indent = line.length - line.trimStart().length;
       const def = line.match(/^\s*(?:pure\s+)?(def|val|type|const)\s+(\w+)/);
-      if (def && code[at + indent]) {
+      if (def && (mask[at + indent] & SCAN_CODE)) {
         // A type, or the `const` of an opaque function, is never local.
         if (def[1] === "type" || def[1] === "const" || (depth === 0 && (top === undefined || indent <= top))) { r.defs.push(def[2]); if (depth === 0) top = indent; }
         else r.locals.push(def[2]);
       }
-      for (let i = 0; i < line.length; i++) if (code[at + i]) depth += "([{".includes(line[i]) ? 1 : ")]}".includes(line[i]) ? -1 : 0;
+      for (let i = 0; i < line.length; i++) if (mask[at + i] & SCAN_CODE) depth += "([{".includes(line[i]) ? 1 : ")]}".includes(line[i]) ? -1 : 0;
       depth = Math.max(depth, 0);
       at += line.length + 1;
     }
@@ -124,13 +144,14 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
       block += text + "\n";
       rule!.code += text + "\n";
       qnt.push(text);
+      written[i] = true;
       return;
     }
     if (kind === "close" && quint) {
       // Prose is tangled as `//` comments, which is only safe if no comment or string runs on into it from the code.
       const scanned = scan(block);
       if (scanned.mode) throw new Error(`${file}:${i + 1}: a ${scanned.mode === '"' ? "string" : "comment"} is still open at the end of this quint block; close it inside the block`);
-      declare(block, rule!, scanned.code);
+      declare(block, rule!, scanned.mask);
       quint = false;
       block = "";
     } else if (kind === "open quint") {
@@ -139,13 +160,15 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
     } else if (kind === "story") {
       story = { title: text.slice(3).trim(), line: i + 1, prose: "" };
       // The ledger records a story under its title, so a second one would share its entry.
-      const twin = stories.find((s) => s.title === story!.title);
+      const twin = storyByTitle.get(story.title);
       if (twin) throw new Error(`${file}:${i + 1}: duplicate story "${story.title}" (also at line ${twin.line}); give each ## heading its own title`);
+      storyByTitle.set(story.title, story);
       stories.push(story);
       rule = undefined;
     } else if (kind === "rule") {
       rule = { key: `${story?.title ?? ""} / ${text.slice(4).trim()}`, story: story?.title ?? "", line: i + 1, prose: "", code: "", defs: [], locals: [] };
-      if (rules.some((r) => r.key === rule!.key)) throw new Error(`${file}:${i + 1}: duplicate rule "${rule.key}"`);
+      if (ruleKeys.has(rule.key)) throw new Error(`${file}:${i + 1}: duplicate rule "${rule.key}"`);
+      ruleKeys.add(rule.key);
       rules.push(rule);
     } else if (kind === "prose" || kind === "fenced") {
       if (kind === "prose") {
@@ -164,13 +187,13 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   if (quint) {
     const scanned = scan(block);
     if (scanned.mode) throw new Error(`${file}: a quint block is never closed, and a comment or string in it is still open`);
-    declare(block, rule!, scanned.code);
+    declare(block, rule!, scanned.mask);
   }
   const tangled = qnt.join("\n");
   // The tangler's own names (expandListHelpers, expandBuiltins) tell the translator what a fold or a call stands for.
   const scannedTangled = scan(tangled);
   for (const m of tangled.matchAll(/\bstd_/g)) {
-    if (scannedTangled.code[m.index]) {
+    if (scannedTangled.mask[m.index] & SCAN_CODE) {
       let line = 1;
       for (let j = tangled.indexOf("\n"); j >= 0 && j < m.index; j = tangled.indexOf("\n", j + 1)) line++;
       throw new Error(`${file}:${line}: a name beginning std_ is reserved for generated collection operations`);
@@ -178,9 +201,10 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   }
   try {
     const sources = importsOf(tangled, scannedTangled);
-    const spec: Spec = { name, file, preamble, references, links: [], rules, stories, imports: sources.map((i) => i.module), uses: sources, qnt: "", tangled, code: "", builtins: [] };
+    const spec: Spec = { name, file, preamble, references, links: [], rules, stories, imports: sources.map((i) => i.module), uses: sources, qnt: "", tangled, code: "", builtins: [], kinds: [], instances: [], held: "" };
     if (!deferFinish) finish(spec, tangled);
     importSources.set(spec, sources);
+    quintLines.set(spec, written);
     return spec;
   } catch (e) {
     throw new Error(`${file}:${(e as Error).message}`, { cause: e });
@@ -195,29 +219,31 @@ function finish(spec: Spec, text: string) {
   spec.code = codeOf(spec.qnt);
 }
 
+const SCAN_CODE = 1;
+const SCAN_COMMENT = 2;
+const SCAN_QUOTED = 4;
+
 /**
  * Which characters of Quint are code, as opposed to part of a string or a comment, which are comments, which are in a
  * string, its quotes included, and what is still open at the end. A string ends at its next quote: Quint's have no escapes.
  */
-function scan(text: string): { code: Uint8Array; comment: Uint8Array; quoted: Uint8Array; strings: Set<number>; mode: "" | '"' | "//" | "/*" } {
-  const code = new Uint8Array(text.length);
-  const comment = new Uint8Array(text.length);
-  const quoted = new Uint8Array(text.length);
+function scan(text: string): { mask: Uint8Array; strings: Set<number>; mode: "" | '"' | "//" | "/*" } {
+  const mask = new Uint8Array(text.length);
   const strings = new Set<number>();
   let mode: "" | '"' | "//" | "/*" = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (mode === "" && ch === '"') { strings.add(i); quoted[i] = 1; mode = '"'; }
-    else if (mode === "" && (ch === "/" && text[i + 1] === "/")) { comment[i] = comment[i + 1] = 1; i++; mode = "//"; }
-    else if (mode === "" && (ch === "/" && text[i + 1] === "*")) { comment[i] = comment[i + 1] = 1; i++; mode = "/*"; }
-    else if (mode === "") code[i] = 1;
-    else if (mode === '"') { quoted[i] = 1; if (ch === '"') mode = ""; }
+    if (mode === "" && ch === '"') { strings.add(i); mask[i] = SCAN_QUOTED; mode = '"'; }
+    else if (mode === "" && (ch === "/" && text[i + 1] === "/")) { mask[i] = mask[i + 1] = SCAN_COMMENT; i++; mode = "//"; }
+    else if (mode === "" && (ch === "/" && text[i + 1] === "*")) { mask[i] = mask[i + 1] = SCAN_COMMENT; i++; mode = "/*"; }
+    else if (mode === "") mask[i] = SCAN_CODE;
+    else if (mode === '"') { mask[i] = SCAN_QUOTED; if (ch === '"') mode = ""; }
     else if (mode === "//" && ch === "\n") mode = "";
-    else if (mode === "//") comment[i] = 1;
-    else if (mode === "/*" && (ch === "*" && text[i + 1] === "/")) { comment[i] = comment[i + 1] = 1; i++; mode = ""; }
-    else if (mode === "/*") comment[i] = 1;
+    else if (mode === "//") mask[i] = SCAN_COMMENT;
+    else if (mode === "/*" && (ch === "*" && text[i + 1] === "/")) { mask[i] = mask[i + 1] = SCAN_COMMENT; i++; mode = ""; }
+    else if (mode === "/*") mask[i] = SCAN_COMMENT;
   }
-  return { code, comment, quoted, strings, mode: mode === "//" ? "" : mode };
+  return { mask, strings, mode: mode === "//" ? "" : mode };
 }
 
 /**
@@ -225,15 +251,12 @@ function scan(text: string): { code: Uint8Array; comment: Uint8Array; quoted: Ui
  * space, so that prose, comments and layout leave it the same; strings whole, and a `///` doc comment, which Quint reads.
  */
 export function codeOf(text: string): string {
-  const { comment, quoted } = scan(text);
   const parts: string[] = [];
   let runStart = -1;
   let gap = false;
+  let mode: "" | '"' | "//" | "/*" = "";
   let doc = false;
-  for (let i = 0; i < text.length; i++) {
-    if (comment[i] && !comment[i - 1]) doc = text.startsWith("///", i);
-    const c = text.charCodeAt(i);
-    const keep = quoted[i] || (comment[i] ? doc : !(c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(text[i]))));
+  const emit = (i: number, keep: boolean) => {
     if (keep) {
       if (runStart < 0) {
         if (gap && parts.length) parts.push(" ");
@@ -247,6 +270,47 @@ export function codeOf(text: string): string {
       }
       gap = true;
     }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (mode === "") {
+      if (c === 34) {
+        mode = '"';
+        emit(i, true);
+      } else if (c === 47 && text.charCodeAt(i + 1) === 47) {
+        doc = text.charCodeAt(i + 2) === 47;
+        mode = "//";
+        emit(i, doc);
+        emit(i + 1, doc);
+        i++;
+      } else if (c === 47 && text.charCodeAt(i + 1) === 42) {
+        doc = false;
+        mode = "/*";
+        emit(i, false);
+        emit(i + 1, false);
+        i++;
+      } else {
+        const space = c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(text[i]));
+        emit(i, !space);
+      }
+    } else if (mode === '"') {
+      emit(i, true);
+      if (c === 34) mode = "";
+    } else if (mode === "//") {
+      if (c === 10) {
+        mode = "";
+        emit(i, false);
+      } else {
+        emit(i, doc);
+      }
+    } else if (c === 42 && text.charCodeAt(i + 1) === 47) {
+      mode = "";
+      emit(i, false);
+      emit(i + 1, false);
+      i++;
+    } else {
+      emit(i, false);
+    }
   }
   if (runStart >= 0) parts.push(text.slice(runStart));
   return parts.join("");
@@ -254,16 +318,16 @@ export function codeOf(text: string): string {
 
 /** Imports keep their positions even when whitespace or comments split the declaration. */
 function importsOf(text: string, scanned = scan(text)): SpecImport[] {
-  const { code, strings } = scanned;
+  const { mask, strings } = scanned;
   const tokens: { text: string; index: number }[] = [];
   const word = /[A-Za-z_]\w*|[.*]/y;
   for (let i = 0; i < text.length; i++) {
     if (strings.has(i)) {
       let end = i + 1;
-      for (; end < text.length; end++) { if (text[end] === "\\") end++; else if (text[end] === '"') break; }
-      tokens.push({ text: text.slice(i, end + 1), index: i });
-      i = end;
-    } else if (code[i]) {
+      while (end < text.length && (mask[end] & SCAN_QUOTED)) end++;
+      tokens.push({ text: text.slice(i, end), index: i });
+      i = end - 1;
+    } else if (mask[i] & SCAN_CODE) {
       word.lastIndex = i;
       const token = word.exec(text);
       if (token) { tokens.push({ text: token[0], index: i }); i += token[0].length - 1; }
@@ -286,7 +350,7 @@ function importsOf(text: string, scanned = scan(text)): SpecImport[] {
     return { line: posLine, column: offset - lineStart };
   };
   return tokens.flatMap((token, i): SpecImport[] => {
-    if (token.text !== "import" || !code[token.index]) return [];
+    if (token.text !== "import" || !(mask[token.index] & SCAN_CODE)) return [];
     const name = tokens[i + 1];
     if (!name || !/^[A-Za-z_]\w*$/.test(name.text)) return [];
     let at = i + 2;
@@ -298,7 +362,7 @@ function importsOf(text: string, scanned = scan(text)): SpecImport[] {
     const namePos = position(name.index);
     const point = target && position(target.index);
     return [{ module: name.text, alias, star: selector === "*", names: selector && selector !== "*" ? [selector] : [], ...namePos,
-      ...(target && point ? { target: JSON.parse(target.text) as string, pathLine: point.line, pathColumn: point.column, pathLength: target.text.length } : {}) }];
+      ...(target && point ? { target: target.text.slice(1, -1), pathLine: point.line, pathColumn: point.column, pathLength: target.text.length } : {}) }];
   });
 }
 
@@ -314,7 +378,7 @@ const HAS_BUILTIN = new RegExp(`\\.(?:${Object.keys(BUILTINS).join("|")})\\s*\\(
  */
 export function expandListHelpers(text: string): string {
   if (!HAS_LIST_HELPER.test(text)) return text;
-  const { code } = scan(text);
+  const { mask } = scan(text);
   let count = 0;
   /** The line breaks of a piece of text that is dropped, so that no line moves. */
   const breaks = (s: string) => s.replace(/[^\n]/g, "");
@@ -327,20 +391,20 @@ export function expandListHelpers(text: string): string {
       const m = LIST_HELPER_RE.exec(text);
       if (!m || m.index >= to) break;
       const matchEnd = LIST_HELPER_RE.lastIndex;
-      if (!code[m.index]) { pos = matchEnd; continue; }
+      if (!(mask[m.index] & SCAN_CODE)) { pos = matchEnd; continue; }
       let end = matchEnd;
       for (let depth = 1; depth; end++) {
         if (end >= to) throw new Error(`${text.slice(0, m.index).split("\n").length}: no closing parenthesis for .${m[1]}(`);
-        if (code[end] && text[end] === "(") depth++;
-        else if (code[end] && text[end] === ")") depth--;
+        if ((mask[end] & SCAN_CODE) && text[end] === "(") depth++;
+        else if ((mask[end] & SCAN_CODE) && text[end] === ")") depth--;
       }
       const arg = expand(matchEnd, end - 1);
       const n = count++;
       const acc = `std_${m[1]}_${n}`;
-      const lambda = arg.match(/^(\s*\(?\s*(\w+)\s*\)?\s*=>)([\s\S]*)$/);
-      const item = m[1] === "includes" || !lambda ? `std_x_${n}` : lambda[2];
+      const lambda = arg.match(/^(\s*(?:(\w+)|\(\s*(\w+)\s*\))\s*=>)([\s\S]*)$/);
+      const item = m[1] === "includes" || !lambda ? `std_x_${n}` : (lambda[2] ?? lambda[3]);
       const body = m[1] === "includes" ? `${item} == (${arg})`
-        : lambda ? breaks(lambda[1]) + lambda[3]
+        : lambda ? breaks(lambda[1]) + lambda[4]
         : `${breaks(arg.match(/^\s*/)![0])}${arg.trim()}(${item})${breaks(arg.match(/\s*$/)![0])}`;
       out += `${text.slice(at, m.index)}.foldl(${LIST_HELPERS[m[1]].init}, (${acc}, ${item}) => ${LIST_HELPERS[m[1]].step(acc, body)})`;
       at = pos = end;
@@ -368,12 +432,12 @@ export function originalColumn(tangled: string, qnt: string, line: number, col: 
 
 /** Quint with every string and comment blanked out, line breaks kept. */
 export const bareQuint = (text: string) => {
-  const { code } = scan(text);
+  const { mask } = scan(text);
   const out: string[] = [];
   let start = 0;
   let inCode = false;
   for (let i = 0; i < text.length; i++) {
-    const keep = code[i] === 1 || text.charCodeAt(i) === 10;
+    const keep = (mask[i] & SCAN_CODE) !== 0 || text.charCodeAt(i) === 10;
     if (keep !== inCode) {
       if (i > start) out.push(inCode ? text.slice(start, i) : " ".repeat(i - start));
       start = i;
@@ -385,11 +449,11 @@ export const bareQuint = (text: string) => {
 };
 
 /** Expand total collection operations without moving the source lines. */
-function expandBuiltins(text: string, module: string): { text: string; names: string[] } {
+export function expandBuiltins(text: string, module: string): { text: string; names: string[] } {
   if (!HAS_BUILTIN.test(text)) return { text, names: [] };
-  const { code } = scan(text);
+  const { mask } = scan(text);
   const used = new Set<string>();
-  const renamed = text.replace(/\.(\w+)\s*\(/g, (call, name: string, at: number) => (code[at] && Object.hasOwn(BUILTINS, name) ? (used.add(name), `.std_${name}_${module}(`) : call));
+  const renamed = text.replace(/\.(\w+)\s*\(/g, (call, name: string, at: number) => ((mask[at] & SCAN_CODE) && Object.hasOwn(BUILTINS, name) ? (used.add(name), `.std_${name}_${module}(`) : call));
   return { text: renamed + [...used].map((n) => `\npure def std_${n}_${module}${BUILTINS[n]}`).join(""), names: [...used].map((n) => `std_${n}_${module}`) };
 }
 
@@ -426,6 +490,7 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
   const byFile = new Map<string, Spec>();
   const byName = new Map<string, Spec>();
   const add = (spec: Spec) => {
+    if (spec.name === "machine" && !isStd(spec.file)) throw new Error(`${spec.file}: the module name machine is the tools' std/machine.md, which every kind imports; name this spec otherwise`);
     const previous = byName.get(spec.name);
     if (previous) throw new Error(`${previous.file} and ${spec.file} have the same module name ${spec.name}; keep only one`);
     all.push(spec);
@@ -457,7 +522,9 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     });
     if (!found.length && (library || isStd(spec.file))) {
       // A bare sibling import may name a library shipped with the tools, after the local path was tried.
-      const sibling = link.match(/^(?:\.\/)?([a-z][A-Za-z0-9]*)(?:\.md)?$/);
+      // So may a kind shipped with them, from the project's own spec root or its kinds/ (`./kinds/owned`, `../machine`).
+      const below = path.posix.relative(specDir, dest).replace(/\.md$/, "");
+      const sibling = link.match(/^(?:\.\/)?([a-z][A-Za-z0-9]*)(?:\.md)?$/) ?? (isKind({ name: below.split("/").join("__"), file: `std/${below}.md` }) ? [link, below] : null);
       const bundled = isStd(spec.file) ? candidates : sibling ? [`std/${sibling[1]}.md`] : [];
       for (const file of bundled) if (fs.existsSync(located(root, file))) found.push(byFile.get(file) ?? add(parseSpecInternal(root, file, undefined, specDir, true)));
     }
@@ -465,7 +532,6 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     return found[0];
   };
   for (const spec of all) {
-    const lines = spec.tangled.split("\n");
     const replacements: { line: number; column: number; length: number; value: string }[] = [];
     const imports = importSources.get(spec) ?? [];
     spec.uses = imports.map((imported) => {
@@ -476,11 +542,36 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
         { line: imported.line, column: imported.column, length: imported.module.length, value: implicitAlias ? `${dep.name} as ${implicitAlias}` : dep.name });
       return { module: dep.name, alias: imported.alias ?? implicitAlias, star: imported.star, names: imported.names };
     });
-    spec.imports = spec.uses.map((i) => i.module);
+    const lines = spec.tangled.split("\n");
     for (const { line, column, length, value } of replacements.sort((a, b) => b.line - a.line || b.column - a.column))
       lines[line - 1] = lines[line - 1].slice(0, column) + value + lines[line - 1].slice(column + length);
+    // A spec that is not a kind keeps the kinds it imports and its instances of them out of its own module.
+    const held = lines.map(() => "");
+    const hold = (from: number, to: number) => { for (let i = from; i <= to; i++) { held[i] = lines[i]; lines[i] = ""; } };
+    if (!isKind(spec)) {
+      const kinds = spec.uses.filter((use) => isKind(byName.get(use.module)!));
+      // Only a record type of a kind makes an instance: a value of one of its plain sums, such as `Get`, is the spec's own.
+      const typed = new Map(kinds.flatMap((use) => [...bareQuint(byName.get(use.module)!.tangled).matchAll(/^\s*type\s+(\w+)\s*=\s*\{/gm)]
+        .filter((type) => use.star || use.alias !== undefined || use.names.includes(type[1])).map((type) => [use.alias ? `${use.alias}::${type[1]}` : type[1], use.module] as const)));
+      for (const [at, use] of spec.uses.entries()) if (kinds.includes(use)) hold(imports[at].line - 1, (imports[at].pathLine ?? imports[at].line) - 1);
+      const quint = quintLines.get(spec) ?? [];
+      const starts = (i: number) => (quint[i] ? lines[i].match(/^(\s*)(?:pure\s+)?(?:def|val|type|const|import)\s+(\w+)(?:\s*:\s*([\w:]+)\s*=)?/) : null);
+      for (let i = 0; i < lines.length; i++) {
+        const start = starts(i);
+        if (!start || !/^\s*pure\s+val\s/.test(lines[i]) || !typed.has(start[3])) continue;
+        let end = i;
+        while (quint[end + 1] && !((starts(end + 1)?.[1].length ?? Infinity) <= start[1].length)) end++;
+        spec.instances.push({ name: start[2], type: start[3], line: i + 1 });
+        hold(i, end);
+        i = end;
+      }
+      spec.kinds = kinds;
+      spec.uses = spec.uses.filter((use) => !kinds.includes(use));
+      spec.held = held.join("\n");
+    }
+    spec.imports = spec.uses.map((i) => i.module);
     try {
-      finish(spec, replacements.length ? lines.join("\n") : spec.tangled);
+      finish(spec, replacements.length || spec.kinds.length ? lines.join("\n") : spec.tangled);
     } catch (e) {
       throw new Error(`${spec.file}:${(e as Error).message}`, { cause: e });
     }
@@ -498,7 +589,7 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     if (inTrail.has(spec.name)) throw new Error(`specs import each other in a circle: ${[...trail, spec.name].join(" -> ")}`);
     trail.push(spec.name);
     inTrail.add(spec.name);
-    for (const name of spec.imports) visit(byName.get(name)!);
+    for (const name of [...spec.imports, ...spec.kinds.map((kind) => kind.module)]) visit(byName.get(name)!);
     inTrail.delete(spec.name);
     trail.pop();
     visited.add(spec);

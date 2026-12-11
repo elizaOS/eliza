@@ -1,22 +1,30 @@
 {
   "name": "@elizaos/plugin-meetings",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Meeting transcription plugin for elizaOS agents \u2014 browser bots that join Google Meet / Microsoft Teams / Zoom as guests, capture per-speaker audio, transcribe through the runtime model layer, and land diarized transcripts in the Transcripts view and knowledge store",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
+    "test": "vitest run",
     "typecheck": "vibelang --noEmit -p ."
   },
   "dependencies": {
+    "@elizaos/agent-host": "workspace:*",
+    "@elizaos/core": "workspace:*",
+    "@elizaos/core-node": "workspace:*",
     "effect": "4.1.1",
+    "playwright": "catalog:",
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
+    "@effect/platform-node": "4.1.1",
+    "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13"
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
   },
   "exports": {
     ".": {

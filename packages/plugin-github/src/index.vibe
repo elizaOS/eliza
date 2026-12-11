@@ -1,33 +1,122 @@
-// spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"
+// spec/github/index.md, "A personal access token leaves only to its GitHub API authorization and credential fingerprint"; spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Only the configured owner may read from their personal GitHub account"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { requireConfirmation, stableStringify, type Action, type ActionResult, type HandlerCallback, type IAgentRuntime, type Memory, type Plugin } from "@elizaos/core"
-import { initial, machineOver, effectiveGitHubAuthor, githubMissingNames, validGitHubRead, validGitHubRequest, type GitHubMutation, type GitHubRequest } from "../gen/github.effect.vibe"
+import { defineAction, defineProvider, requireConfirmation, resolveCanonicalOwnerId, stableStringify, validateUuid, type Action, type ActionTools, type Asked, type Handled, type HandlerCallback, type IAgentRuntime, type Memory, type Plugin, type Refused } from "@elizaos/core"
+import { fileReceipt, type Sender } from "../gen/_machine.ts"
+import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
+import { githubAccountStatusProvider as githubAccountStatusInstance, githubAction as githubInstance, githubAgentPat, githubUserPat, initial, instances as githubSettings, machineOver, Schemas, effectiveGitHubAuthor, githubMissingNames, githubReadAccountAdmitted, validGitHubRead, validGitHubRequest, type GitHubAccountKind, type GithubActionInput, type GitHubMutation, type GitHubObservation, type GitHubRequest, type MaybeAccountKind, type MaybeNames, type SecretGitHubToken } from "../gen/github.effect.vibe"
 import * as From from "./senders.auth.vibe"
+import { gitHubCredentialFingerprint, githubAuthorized } from "./authorization.egress.vibe"
+import { getGitHubDeviceFlowStatus } from "./device-flow.vibe"
 
-module node {
-  import { createHash } from "node:crypto"
-  export function gitHubCredentialFingerprint(value: string): string { return createHash("sha256").update(value).digest("hex") }
+export error GitHubUnavailable { stage: string; status: number; providerReceipt: string }
+
+schema User {
+  readonly login: string
 }
-import { gitHubCredentialFingerprint } from node
 
-export error GitHubUnavailable { stage: string; status: number }
+schema PullRequest {
+  readonly number: Schema.Int
+  readonly title: string
+  readonly html_url: string
+  readonly state: string
+  readonly user?: User | null
+}
 
-const Parameters = Schema.Struct({ action: Schema.Literals(["pr_list", "pr_review", "issue_create", "issue_assign", "issue_close", "issue_reopen", "issue_comment", "issue_label", "notification_triage"]), repo: Schema.optionalKey(Schema.String), number: Schema.optionalKey(Schema.Int), state: Schema.optionalKey(Schema.Literals(["open", "closed", "all"])), author: Schema.optionalKey(Schema.String), review_action: Schema.optionalKey(Schema.Literals(["approve", "comment", "request-changes"])), title: Schema.optionalKey(Schema.String), body: Schema.optionalKey(Schema.String), labels: Schema.optionalKey(Schema.Array(Schema.String)), assignees: Schema.optionalKey(Schema.Array(Schema.String)), as: Schema.optionalKey(Schema.Literals(["user", "agent"])), accountId: Schema.optionalKey(Schema.String) })
-const User = Schema.Struct({ login: Schema.String })
-const PullRequest = Schema.Struct({ number: Schema.Int, title: Schema.String, html_url: Schema.String, state: Schema.String, user: Schema.optionalKey(Schema.NullOr(User)) })
-const SearchPullRequests = Schema.Struct({ items: Schema.Array(Schema.Struct({ number: Schema.Int, title: Schema.String, html_url: Schema.String, state: Schema.String, user: Schema.optionalKey(Schema.NullOr(User)), repository_url: Schema.String })) })
-const Notification = Schema.Struct({ id: Schema.String, reason: Schema.String, subject: Schema.Struct({ title: Schema.String, type: Schema.String }), repository: Schema.Struct({ full_name: Schema.String }), updated_at: Schema.String })
-const MutationReceipt = Schema.Struct({ id: Schema.Int, number: Schema.optionalKey(Schema.Int), html_url: Schema.optionalKey(Schema.String), assignees: Schema.optionalKey(Schema.Array(User)), labels: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))) })
+schema SearchPullRequestItem {
+  readonly number: Schema.Int
+  readonly title: string
+  readonly html_url: string
+  readonly state: string
+  readonly user?: User | null
+  readonly repository_url: string
+}
 
-function readParameters(options: unknown): unknown {
-  const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options
-  if (typeof raw !== "object" || raw === null) return raw
-  const named: Record<string, unknown> = { ...raw }
-  for (const key of ["action", "state", "review_action"]) {
-    const value = named[key]
-    if (typeof value === "string") named[key] = key === "review_action" ? value.trim().toLowerCase().replaceAll("_", "-") : value.trim().toLowerCase()
+schema SearchPullRequests {
+  readonly items: readonly SearchPullRequestItem[]
+}
+
+schema NotificationSubject {
+  readonly title: string
+  readonly type: string
+}
+
+schema NotificationRepository {
+  readonly full_name: string
+}
+
+schema Notification {
+  readonly id: string
+  readonly reason: string
+  readonly subject: NotificationSubject
+  readonly repository: NotificationRepository
+  readonly updated_at: string
+}
+
+schema LabelName {
+  readonly name: string
+}
+
+schema AppliedLabel {
+  readonly id: Schema.Int
+  readonly name: string
+}
+
+schema MutationReceipt {
+  readonly id: Schema.Int
+  readonly number?: Schema.Int
+  readonly html_url?: string
+  readonly assignees?: readonly User[]
+  readonly labels?: readonly LabelName[]
+}
+
+interface CredentialEpochRecord {
+  epoch: number
+  fingerprint: string | undefined
+}
+
+const credentialEpochs = new WeakMap<IAgentRuntime, Map<"user" | "agent", CredentialEpochRecord>>()
+
+function trackCredentialEpoch(runtime: IAgentRuntime, account: "user" | "agent", fingerprint: string | undefined): number {
+  let perAccount = credentialEpochs.get(runtime)
+  if (perAccount === undefined) {
+    perAccount = new Map()
+    credentialEpochs.set(runtime, perAccount)
   }
-  return named
+  const existing = perAccount.get(account)
+  if (existing === undefined) {
+    if (fingerprint === undefined) return 0
+    perAccount.set(account, { epoch: 1, fingerprint })
+    return 1
+  }
+  if (fingerprint === undefined) {
+    existing.fingerprint = undefined
+    return 0
+  }
+  if (existing.fingerprint !== fingerprint) {
+    existing.epoch += 1
+    existing.fingerprint = fingerprint
+  }
+  return existing.epoch
+}
+
+export effect function openGitHubOperation() {
+  const stateRef = try Ref.make(initial)
+  const opMachine = try machineOver(() => Ref.get(stateRef), (updated) => Ref.set(stateRef, updated))
+  return {
+    state: () => opMachine.get(),
+    preview: (proposal: GitHubRequest, by: Sender<"GitHubAdapter">) =>
+      opMachine.send({ type: "previewGitHub", proposal }, by),
+    decide: (proposal: GitHubRequest, approve: boolean, activeEpoch: number, by: Sender<"GitHubOwner">) =>
+      opMachine.send({ type: "decideGitHub", proposal, approve, activeEpoch }, by),
+    reserve: (activeEpoch: number, by: Sender<"GitHubAdapter">) =>
+      opMachine.send({ type: "reserveGitHub", activeEpoch }, by),
+    dispatch: (activeEpoch: number, by: Sender<"GitHubAdapter">) =>
+      opMachine.send({ type: "dispatchGitHub", activeEpoch }, by),
+    retire: (activeEpoch: number, by: Sender<"GitHubAdapter">) =>
+      opMachine.send({ type: "retireGitHub", activeEpoch }, by),
+    observe: (proposal: GitHubRequest, observation: GitHubObservation, by: Sender<"GitHubAdapter">) =>
+      opMachine.send({ type: "observeGitHub", proposal, observation }, by),
+  }
 }
 
 function repoOf(raw: string | undefined): { owner: string; name: string } | undefined {
@@ -37,27 +126,30 @@ function repoOf(raw: string | undefined): { owner: string; name: string } | unde
   return owner && name && extra === undefined && /^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/.test(owner) && /^[A-Za-z\d._-]{1,100}$/.test(name) && name !== "." && name !== ".." ? { owner, name } : undefined
 }
 
-function mutationOf(options: typeof Parameters.Type): GitHubMutation | undefined {
-  const issue = options.number ?? 0
-  const body = options.body?.trim() ?? ""
-  switch (options.action) {
-    case "issue_create": return { tag: "CreateIssue", title: options.title?.trim() ?? "", body, labels: [...options.labels ?? []], assignees: [...options.assignees ?? []] }
-    case "issue_assign": return { tag: "AssignIssue", issue, assignees: [...options.assignees ?? []] }
-    case "issue_close": return { tag: "CloseIssue", issue }
-    case "issue_reopen": return { tag: "ReopenIssue", issue }
-    case "issue_comment": return { tag: "CommentIssue", issue, body }
-    case "issue_label": return { tag: "LabelIssue", issue, labels: [...options.labels ?? []] }
-    case "pr_review": return options.review_action === undefined ? undefined : { tag: "ReviewPr", pullRequest: issue, reviewKind: options.review_action === "approve" ? "ApproveReview" : options.review_action === "request-changes" ? "RequestChanges" : "ReviewComment", reviewBody: body }
-    case "notification_triage":
-    case "pr_list": return undefined
+type Mutating = Exclude<GithubActionInput, { readonly tag: "PrList" | "NotificationTriage" }>
+type Adapter = Sender<"GitHubAdapter">
+
+function given(value: MaybeText): string { return value.tag === "SomeText" ? value.given.trim() : "" }
+function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? [...value.given] : [] }
+function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" { return (value.tag === "SomeAccountKind" ? value.given : otherwise) === "UserAccount" ? "user" : "agent" }
+
+function mutationOf(input: Mutating): GitHubMutation {
+  switch (input.tag) {
+    case "IssueCreate": return { tag: "CreateIssue", title: input.title.trim(), body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
+    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: [...input.assignees] }
+    case "IssueClose": return { tag: "CloseIssue", issue: input.number }
+    case "IssueReopen": return { tag: "ReopenIssue", issue: input.number }
+    case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: input.body.trim() }
+    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: [...input.labels] }
+    case "PrReview": return { tag: "ReviewPr", pullRequest: input.number, reviewKind: input.reviewAction, reviewBody: given(input.body) }
   }
 }
 
-export effect function githubRequest(token: Redacted.Redacted<string>, method: "GET" | "POST" | "PATCH", path: string, body?: object): unknown!GitHubUnavailable!HttpClient.HttpClient {
-  const request = HttpClientRequest.make(method)(`https://api.github.com${path}`).pipe(HttpClientRequest.setHeaders({ Authorization: `Bearer ${Redacted.value(token)}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "elizaos-github" }))
-  const response = timeout(Effect.provideService(HttpClient.execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "request", status: 0 }) }
-  if (response.status < 200 || response.status >= 300) throw new GitHubUnavailable({ stage: "http", status: response.status })
-  return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status }) }
+export effect function githubRequest(token: Redacted.Redacted<SecretGitHubToken>, method: "GET" | "POST" | "PATCH", path: string, body?: object): unknown!GitHubUnavailable!HttpClient.HttpClient {
+  const request = githubAuthorized(HttpClientRequest.make(method)(`https://api.github.com${path}`), token).pipe(HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "elizaos-github" }))
+  const response = timeout(Effect.provideService(HttpClient.execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "request", status: 0, providerReceipt: "" }) }
+  if (response.status < 200 || response.status >= 300) throw new GitHubUnavailable({ stage: "http", status: response.status, providerReceipt: response.headers["x-github-request-id"] ?? "" })
+  return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status, providerReceipt: "" }) }
 }
 
 function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "PATCH"; body: Record<string, unknown> } {
@@ -74,112 +166,246 @@ function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "
   }
 }
 
-const failed = (text: string): ActionResult => ({ success: false, text })
+const failed = (text: string): Refused => ({ refused: text })
+
+type Omissions = { readonly labels: readonly string[]; readonly assignees: readonly string[] }
+
+function omissions(missing: Omissions) {
+  const named = [missing.labels.length > 0 ? `label ${missing.labels.join(", ")}` : "", missing.assignees.length > 0 ? `assign ${missing.assignees.join(", ")}` : ""].filter(part => part !== "")
+  const notApplied = { ...(missing.labels.length > 0 ? { labels: missing.labels } : {}), ...(missing.assignees.length > 0 ? { assignees: missing.assignees } : {}) }
+  return named.length === 0 ? { text: "", data: {} } : { text: ` GitHub did not ${named.join(" or ")}.`, data: { notApplied } }
+}
 
 function missingCaseInsensitive(requested: readonly string[], observed: readonly string[]): string[] {
   const missingLower = new Set(githubMissingNames(requested.map(name => name.toLowerCase()), observed.map(name => name.toLowerCase())))
   return requested.filter(name => missingLower.has(name.toLowerCase()))
 }
 
-export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, raw: unknown, callback: HandlerCallback | undefined) {
-  const options = Schema.decodeUnknownEffect(Parameters)(readParameters(raw)) catch () => undefined
-  if (options === undefined) return failed("Provide a valid GitHub operation and its arguments.")
-  const account = options.as ?? (options.action === "notification_triage" ? "user" : "agent")
-  if (options.accountId !== undefined && options.accountId !== account) return failed("The selected GitHub account is unavailable.")
-  const tokenSetting = account === "user" ? "GITHUB_USER_PAT" : "GITHUB_AGENT_PAT"
-  const rawToken = runtime.getSetting(tokenSetting)
-  if (typeof rawToken !== "string" || rawToken.trim() === "") return failed("Connect the selected GitHub account first.")
-  const token = Redacted.make(rawToken)
-  const repo = repoOf(options.repo)
-  const op = mutationOf(options)
-  if (options.action === "notification_triage") {
-    const notices = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
-    const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
-    return { success: true, text, data: { notifications: notices } } satisfies ActionResult
+function tokenOf(runtime: IAgentRuntime, account: "user" | "agent") {
+  const setting = account === "user" ? githubUserPat.instance : githubAgentPat.instance
+  return { setting, token: runtime.getSecret(setting, Schemas.SecretGitHubToken) }
+}
+
+export function currentGitHubCredentialEpoch(runtime: IAgentRuntime, account: "user" | "agent"): number {
+  const { token } = tokenOf(runtime, account)
+  return trackCredentialEpoch(runtime, account, token === undefined ? undefined : gitHubCredentialFingerprint(token))
+}
+
+effect function configuredOwner(runtime: IAgentRuntime, message: Memory) {
+  const confirmed = Effect.try(() => validateUuid(resolveCanonicalOwnerId(runtime)) === message.entityId) catch () => false
+  return confirmed
+}
+
+effect function readableAccount(runtime: IAgentRuntime, message: Memory, account: "user" | "agent") {
+  return githubReadAccountAdmitted(account === "user", try configuredOwner(runtime, message))
+}
+
+const personalReadRefused = failed("Only the configured owner may read from their personal GitHub account.")
+
+effect function notifications(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "NotificationTriage" }>) {
+  const account = accountOf(input.account, "UserAccount")
+  if (!(try readableAccount(runtime, message, account))) return personalReadRefused
+  const { token } = tokenOf(runtime, account)
+  if (token === undefined) return failed("Connect the selected GitHub account first.")
+  const notices = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
+  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
+  return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
+}
+
+effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "PrList" }>) {
+  const account = accountOf(input.account, "AgentAccount")
+  if (!(try readableAccount(runtime, message, account))) return personalReadRefused
+  const { token } = tokenOf(runtime, account)
+  if (token === undefined) return failed("Connect the selected GitHub account first.")
+  const named = input.repo.tag === "SomeText" ? input.repo.given : undefined
+  const repo = repoOf(named)
+  if (named !== undefined && repo === undefined) return failed("Name a GitHub repository as owner/name.")
+  const me = try Schema.decodeUnknownEffect(User)(try githubRequest(token, "GET", "/user"))
+  const author = effectiveGitHubAuthor(given(input.author), me.login)
+  if (author !== "" && !/^[A-Za-z0-9-]{1,39}$/.test(author)) return failed("Name a GitHub login without query modifiers.")
+  const state = input.state.tag === "SomeListedState" ? input.state.given === "Closed" ? "closed" : input.state.given === "All" ? "all" : "open" : "open"
+  if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
+  const pulls: PullRequest[] = []
+  for (let page = 1; page <= 10; page += 1) {
+    const entries = author !== "" ? (try Schema.decodeUnknownEffect(SearchPullRequests)(try githubRequest(token, "GET", `/search/issues?${new URLSearchParams({ q: ["is:pr", state === "all" ? "" : `is:${state}`, repo === undefined ? "" : `repo:${repo.owner}/${repo.name}`, `author:${author}`].filter(part => part !== "").join(" "), per_page: "100", page: String(page) })}`))).items : repo === undefined ? [] : try Schema.decodeUnknownEffect(Schema.Array(PullRequest))(try githubRequest(token, "GET", `/repos/${repo.owner}/${repo.name}/pulls?state=${state}&per_page=100&page=${page}`))
+    pulls.push(...entries)
+    if (entries.length < 100) break
   }
-  if (options.action === "pr_list") {
-    if (options.repo !== undefined && repo === undefined) return failed("Name a GitHub repository as owner/name.")
-    const me = try Schema.decodeUnknownEffect(User)(try githubRequest(token, "GET", "/user"))
-    const author = effectiveGitHubAuthor(options.author?.trim() ?? "", me.login)
-    if (author !== "" && !/^[A-Za-z0-9-]{1,39}$/.test(author)) return failed("Name a GitHub login without query modifiers.")
-    const state = options.state ?? "open"
-    if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
-    const pulls: (typeof PullRequest.Type)[] = []
-    for (let page = 1; page <= 10; page += 1) {
-      const entries = author !== "" ? (try Schema.decodeUnknownEffect(SearchPullRequests)(try githubRequest(token, "GET", `/search/issues?${new URLSearchParams({ q: ["is:pr", state === "all" ? "" : `is:${state}`, repo === undefined ? "" : `repo:${repo.owner}/${repo.name}`, `author:${author}`].filter(part => part !== "").join(" "), per_page: "100", page: String(page) })}`))).items : repo === undefined ? [] : try Schema.decodeUnknownEffect(Schema.Array(PullRequest))(try githubRequest(token, "GET", `/repos/${repo.owner}/${repo.name}/pulls?state=${state}&per_page=100&page=${page}`))
-      pulls.push(...entries)
-      if (entries.length < 100) break
-    }
-    return { success: true, text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls } } satisfies ActionResult
-  }
-  if (repo === undefined || op === undefined || message.id === undefined) return failed("The GitHub operation needs an exact repository and a bound request.")
-  const proposal: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: 1, repoOwner: repo.owner, repoName: repo.name, mutation: op }
-  if (!validGitHubRequest(proposal)) return failed("The GitHub operation is missing required fields.")
-  const credential = try Effect.try(() => gitHubCredentialFingerprint(rawToken))
+  return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
+}
+
+export effect function githubChange(runtime: IAgentRuntime, message: Memory, input: Mutating, by: Adapter, callback: HandlerCallback | undefined) {
+  if (!(try configuredOwner(runtime, message))) return { outcome: failed("Only the configured owner may change a GitHub repository.") }
+  const account = accountOf(input.account, "AgentAccount")
+  const { token } = tokenOf(runtime, account)
+  const previewEpoch = trackCredentialEpoch(runtime, account, token === undefined ? undefined : gitHubCredentialFingerprint(token))
+  if (token === undefined || previewEpoch <= 0) return { outcome: failed("Connect the selected GitHub account first.") }
+  const repo = repoOf(input.repo)
+  const op = mutationOf(input)
+  if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
+  const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
+  if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
+  const credential = gitHubCredentialFingerprint(token)
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
-  const ask = () => requireConfirmation({ runtime, message, actionName: "GITHUB", pendingKey: account, prompt, ...(callback === undefined ? {} : { callback }), metadata: { signature } })
+  const ask = () => requireConfirmation({ runtime, message, actionName: "GITHUB", pendingKey: account, prompt, ...(callback === undefined ? {} : { callback }), metadata: { signature, requestId: requested.requestId, credentialEpoch: previewEpoch } })
   let decision = try tryPromise(ask)
-  if (decision.status === "confirmed" && decision.metadata?.signature !== signature) decision = try tryPromise(ask)
-  if (decision.status !== "confirmed" || decision.metadata?.signature !== signature) return { success: decision.status !== "cancelled", text: decision.status === "cancelled" ? "GitHub operation cancelled." : prompt, data: { status: decision.status } } satisfies ActionResult
-  if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed during confirmation.")
-  const state = try Ref.make(initial)
-  const journal = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
-  try journal.send({ type: "previewGitHub", proposal }, From.adapter)
-  try journal.send({ type: "decideGitHub", proposal, approve: true, activeEpoch: 1 }, From.owner)
+  if (decision.status === "confirmed") {
+    const priorEpoch = typeof decision.metadata?.credentialEpoch === "number" ? decision.metadata.credentialEpoch : undefined
+    if (priorEpoch !== undefined && priorEpoch > 0 && priorEpoch !== previewEpoch) {
+      const priorId = typeof decision.metadata?.requestId === "string" && decision.metadata.requestId !== "" ? decision.metadata.requestId : requested.requestId
+      const stale = try openGitHubOperation()
+      try stale.preview({ ...requested, requestId: priorId, credentialEpoch: priorEpoch }, From.adapter)
+      try stale.retire(previewEpoch, From.adapter)
+      return { outcome: failed("The GitHub account changed during confirmation.") }
+    }
+    if (decision.metadata?.signature !== signature || typeof decision.metadata?.requestId !== "string" || decision.metadata.requestId === "") decision = try tryPromise(ask)
+  }
+  if (decision.status === "cancelled") return { outcome: { ...failed("GitHub operation cancelled."), data: { status: decision.status } } }
+  if (decision.status !== "confirmed") return { outcome: { asked: prompt, data: { status: decision.status } } satisfies Asked }
+  const requestId = decision.metadata?.requestId
+  if (decision.metadata?.signature !== signature || typeof requestId !== "string" || requestId === "") return { outcome: failed("The GitHub preview could not be verified.") }
+  if (!(try configuredOwner(runtime, message))) return { outcome: failed("The GitHub owner changed during confirmation.") }
+  const proposal = { ...requested, requestId }
+  const journal = try openGitHubOperation()
+  try journal.preview(proposal, From.adapter)
+  const approvedEpoch = currentGitHubCredentialEpoch(runtime, account)
+  if (approvedEpoch !== proposal.credentialEpoch) {
+    try journal.retire(approvedEpoch, From.adapter)
+    return { outcome: failed("The GitHub account changed during confirmation.") }
+  }
+  try journal.decide(proposal, true, approvedEpoch, From.owner)
   const key = `github/mutation/${account}/${proposal.requestId}`
-  if (try tryPromise(() => runtime.getCache(key))) return failed("This GitHub request has already been reserved.")
-  if (!(try tryPromise(() => runtime.setCache(key, "dispatching")))) return failed("The GitHub request could not be saved before dispatch.")
-  try journal.send({ type: "reserveGitHub", activeEpoch: 1 }, From.adapter)
-  if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed before dispatch.")
-  try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, From.adapter)
+  if (!(try tryPromise(() => runtime.compareAndSetCache(key, undefined, "dispatching")))) return { outcome: failed("This GitHub request has already been reserved.") }
+  const reservedEpoch = currentGitHubCredentialEpoch(runtime, account)
+  if (reservedEpoch !== proposal.credentialEpoch) {
+    try journal.retire(reservedEpoch, From.adapter)
+    return { outcome: failed("The GitHub account changed before dispatch.") }
+  }
+  if (!(try configuredOwner(runtime, message))) return { outcome: failed("The GitHub owner changed before dispatch.") }
+  try journal.reserve(reservedEpoch, From.adapter)
+  const dispatchEpoch = currentGitHubCredentialEpoch(runtime, account)
+  if (dispatchEpoch !== proposal.credentialEpoch) {
+    try journal.retire(dispatchEpoch, From.adapter)
+    return { outcome: failed("The GitHub account changed before dispatch.") }
+  }
+  const dispatched = try journal.dispatch(dispatchEpoch, From.adapter)
   const request = requestFor(proposal)
-  const observed = try githubRequest(token, request.method, request.path, request.body)
+  const received = (effect { return { kind: "Accepted", body: try githubRequest(token, request.method, request.path, request.body) } as const }) catch effect (error) => {
+    const { status, providerReceipt, stage } = error
+    if (stage !== "http" || status < 400 || status >= 500 || providerReceipt === "") throw error
+    return { kind: "Rejected", providerReceipt } as const
+  }
+  for (const sent of dispatched.out) fileReceipt("github", sent.tag, dispatched)
+  if (received.kind === "Rejected") {
+    try journal.observe(proposal, { tag: "GitHubRejection", providerReceipt: received.providerReceipt }, by)
+    return { outcome: { ...failed("GitHub rejected the operation."), data: { receiptId: received.providerReceipt } } }
+  }
+  const observed = received.body
+  const where = `${repo.owner}/${repo.name}`
   if (op.tag === "LabelIssue") {
-    const labels = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int, name: Schema.String })))(observed)
+    const labels = try Schema.decodeUnknownEffect(Schema.Array(AppliedLabel))(observed)
     const first = labels[0]
-    if (first === undefined) return failed("GitHub returned no expected label receipt.")
-    try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(first.id) } }, From.adapter)
+    if (first === undefined) return { outcome: failed("GitHub returned no expected label receipt.") }
+    const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(first.id) }, by)
     const appliedLabels = labels.map(label => label.name)
-    const omittedLabels = missingCaseInsensitive(op.labels, appliedLabels)
-    if (omittedLabels.length > 0) return {
-      success: false,
-      text: `GitHub did not apply ${omittedLabels.join(", ")} to #${op.issue}.`,
-      data: { receiptId: first.id, labels: appliedLabels, notApplied: { labels: omittedLabels } },
-    } satisfies ActionResult
-    return { success: true, text: `Updated labels on #${op.issue}.`, data: { labels: appliedLabels } } satisfies ActionResult
+    const omitted = omissions({ labels: missingCaseInsensitive(op.labels, appliedLabels), assignees: [] })
+    return { accepted, changed: { text: `Updated labels on #${op.issue}.${omitted.text}`, data: { receiptId: first.id, labels: appliedLabels, ...omitted.data }, resourceId: `${where}#${op.issue}` } }
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceipt)(observed)
-  if (receipt.id <= 0) return failed("GitHub did not return a mutation receipt.")
-  try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(receipt.id) } }, From.adapter)
+  if (receipt.id <= 0) return { outcome: failed("GitHub did not return a mutation receipt.") }
+  const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(receipt.id) }, by)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
   const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
-  if (op.tag === "AssignIssue") {
-    const assignees = missingCaseInsensitive(op.assignees, assigned)
-    if (assignees.length > 0) return {
-      success: false,
-      text: `GitHub did not assign ${assignees.join(", ")} to #${op.issue}.${link}`,
-      data: { receiptId: receipt.id, notApplied: { assignees } },
-    } satisfies ActionResult
+  const omitted = omissions({ labels: op.tag === "CreateIssue" ? missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []) : [], assignees: op.tag === "CreateIssue" || op.tag === "AssignIssue" ? missingCaseInsensitive(op.assignees, assigned) : [] })
+  return { accepted, changed: { text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${omitted.text}${link}`, data: { receiptId: receipt.id, ...omitted.data }, resourceId: receipt.number === undefined ? `${where}/${receipt.id}` : `${where}#${receipt.number}` } }
+}
+
+type AcceptedObservation = Extract<Effect.Success<ReturnType<typeof githubChange>>, { readonly accepted: unknown }>["accepted"]
+
+const unconfirmed = failed("The GitHub request failed or its outcome could not be confirmed.")
+
+export function githubActionOver(http: Layer.Layer<HttpClient.HttpClient>): Action {
+  function answered<A>(work: A!unknown!HttpClient.HttpClient): Promise<A | Refused> {
+    return runPromise(Effect.catch(Effect.provide(work, http), () => succeed(unconfirmed)))
   }
-  const missing = op.tag === "CreateIssue" ? { labels: missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []), assignees: missingCaseInsensitive(op.assignees, assigned) } : undefined
-  return { success: true, text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${link}`, data: { receiptId: receipt.id, ...(missing === undefined ? {} : { notApplied: missing }) } } satisfies ActionResult
+  function changed<F extends readonly unknown[] | []>(input: Mutating, tools: ActionTools<Adapter>, filed: (accepted: AcceptedObservation) => F): Promise<Handled<F> | Refused | Asked> {
+    return answered(Effect.map(githubChange(tools.runtime, tools.message, input, tools.by, tools.callback), (done) => done.outcome !== undefined ? done.outcome : { ...done.changed, filed: filed(done.accepted) }))
+  }
+  return defineAction(githubInstance, {
+    description: "List GitHub pull requests, triage notifications, and review or change an issue or pull request after exact confirmation.",
+    describe: {
+      action: "GitHub operation to run.",
+      repo: "Repository owner/name.",
+      number: "Issue or pull request number.",
+      author: "Pull request author, or @me for the selected account.",
+      state: "open, closed, or all.",
+      reviewAction: "approve_review, request_changes, or review_comment.",
+      title: "New issue title.",
+      body: "Issue, comment, or review body.",
+      labels: "GitHub label names.",
+      assignees: "GitHub assignee logins.",
+      account: "user_account or agent_account GitHub account.",
+    },
+    validate: async (runtime, message) => runtime.getSecret(githubAgentPat.instance, Schemas.SecretGitHubToken) !== undefined || (await runPromise(configuredOwner(runtime, message)) && runtime.getSecret(githubUserPat.instance, Schemas.SecretGitHubToken) !== undefined),
+    sign: () => From.adapter,
+    handle: {
+      PrList: (input, { runtime, message }) => answered(pullRequests(runtime, message, input)),
+      NotificationTriage: (input, { runtime, message }) => answered(notifications(runtime, message, input)),
+      PrReview: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.pr_review", accepted)] as const),
+      IssueCreate: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.issue_create", accepted)] as const),
+      IssueAssign: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.issue_assign", accepted)] as const),
+      IssueClose: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.issue_close", accepted)] as const),
+      IssueReopen: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.issue_reopen", accepted)] as const),
+      IssueComment: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.issue_comment", accepted)] as const),
+      IssueLabel: (input, tools) => changed(input, tools, (accepted) => [githubInstance.receipt("github.issue_label", accepted)] as const),
+    },
+  })
 }
 
-export const githubAction: Action = {
-  name: "GITHUB", description: "List GitHub pull requests, triage notifications, and review or change an issue or pull request after exact confirmation.", roleGate: { minRole: "USER" },
-  parameters: [
-    { name: "action", description: "GitHub operation to run.", required: true, schema: { type: "string", enum: ["pr_list", "pr_review", "issue_create", "issue_assign", "issue_close", "issue_reopen", "issue_comment", "issue_label", "notification_triage"] } },
-    { name: "repo", description: "Repository owner/name.", schema: { type: "string" } }, { name: "number", description: "Issue or pull request number.", schema: { type: "number" } },
-    { name: "author", description: "Pull request author, or @me for the selected account.", schema: { type: "string" } }, { name: "state", description: "open, closed, or all.", schema: { type: "string" } },
-    { name: "review_action", description: "approve, request-changes, or comment.", schema: { type: "string" } }, { name: "title", description: "New issue title.", schema: { type: "string" } }, { name: "body", description: "Issue, comment, or review body.", schema: { type: "string" } },
-    { name: "labels", description: "GitHub label names.", schema: { type: "array", items: { type: "string" } } }, { name: "assignees", description: "GitHub assignee logins.", schema: { type: "array", items: { type: "string" } } }, { name: "as", description: "user or agent GitHub account.", schema: { type: "string" } },
-  ],
-  validate: async (runtime) => Boolean(runtime.getSetting("GITHUB_USER_PAT") || runtime.getSetting("GITHUB_AGENT_PAT")),
-  handler: (runtime, message, _state, options, callback) => runPromise(Effect.catch(Effect.provide(githubActionRun(runtime, message, options, callback), FetchHttpClient.layer), () => succeed(failed("The GitHub request failed or its outcome could not be confirmed.")))),
+export const githubAccountStatusProvider = defineProvider(githubAccountStatusInstance, {
+  description: "Reports whether personal and agent GitHub accounts are connected and the public status of any active device sign-in flow.",
+  get: async (runtime) => {
+    const userConnected = runtime.getSecret(githubUserPat.instance, Schemas.SecretGitHubToken) !== undefined
+    const agentConnected = runtime.getSecret(githubAgentPat.instance, Schemas.SecretGitHubToken) !== undefined
+    const rawClientId = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
+    const deviceFlowConfigured = typeof rawClientId === "string" && rawClientId.trim() !== ""
+    const activeFlow = getGitHubDeviceFlowStatus(runtime.agentId)
+    const lines = [
+      `Personal GitHub account: ${userConnected ? "connected" : "not connected"}`,
+      `Agent GitHub account: ${agentConnected ? "connected" : "not connected"}`,
+      `GitHub device sign-in: ${deviceFlowConfigured ? "configured" : "not configured"}`,
+    ]
+    if (activeFlow !== undefined) {
+      lines.push(`Active device sign-in flow ${activeFlow.flowId}: ${activeFlow.phase} (code ${activeFlow.userCode} at ${activeFlow.verificationUri})`)
+    }
+    return {
+      text: lines.join("\n"),
+      values: {
+        githubUserConnected: userConnected,
+        githubAgentConnected: agentConnected,
+        githubDeviceFlowConfigured: deviceFlowConfigured,
+        githubActiveDeviceFlowPhase: activeFlow?.phase ?? "none",
+      },
+      data: {
+        userConnected,
+        agentConnected,
+        deviceFlowConfigured,
+        activeDeviceFlow: activeFlow ?? null,
+      },
+    }
+  },
+})
+
+export const githubAction = githubActionOver(FetchHttpClient.layer)
+
+export { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, openGitHubDeviceFlow, startGitHubDeviceConnection, type GitHubDeviceFlowPublicStatus } from "./device-flow.vibe"
+
+export const githubPlugin: Plugin = {
+  name: "@elizaos/plugin-github",
+  description: "GitHub issue, pull request and notification tools",
+  actions: [githubAction],
+  providers: [githubAccountStatusProvider],
+  settings: githubSettings.Setting,
 }
-
-export { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "./device-flow.vibe"
-
-export const githubPlugin: Plugin = { name: "@elizaos/plugin-github", description: "GitHub issue, pull request and notification tools", actions: [githubAction] }
 export default githubPlugin

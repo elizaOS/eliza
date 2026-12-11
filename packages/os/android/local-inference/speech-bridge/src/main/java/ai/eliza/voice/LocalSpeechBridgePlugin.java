@@ -65,7 +65,7 @@ import org.json.JSONObject;
  * {@code synthesizeLocal} (with {@code append}, the next sentence continues the utterance being
  * spoken and reports {@code playbackSegmentStarted}), {@code play}/{@code stopPlayback}, {@code cancel},
  * live capture status and start/stop with {@code liveCaptureFrames}/{@code liveCaptureEnded}/
- * {@code liveCaptureTranscript}/{@code liveCaptureBargeIn} events, {@code warmSpeechOutput},
+ * {@code liveCaptureTranscript} events (a final, or the words heard so far over a playing reply), {@code warmSpeechOutput},
  * {@code localSpeechStatus}/{@code releaseLocalSpeech}, {@code holdSpeechEngine}/{@code releaseSpeechEngineHold},
  * {@code nativeVoiceTiming}, {@code markVoiceTurn} and {@code clearNativeVoiceTiming}.
  */
@@ -98,7 +98,7 @@ public abstract class LocalSpeechBridgePlugin extends Plugin {
  private float playerFocusVolume=1f;
  private PluginCall preparingPlayback;
  // The streamed local utterance (main thread, like player) and assistant-speech audio focus.
- // Volatile: the capture thread asks whether it is audible before it reports a barge-in.
+ // Volatile: the capture thread asks whether a reply is still playing before it asks for the words heard so far.
  private volatile StreamingSpeechPlayback streamPlayback;
  /** Requests whose sentences were appended to the streamed utterance (main thread). */
  private final Set<String> appendedRequestIds=new HashSet<>();
@@ -654,8 +654,8 @@ public abstract class LocalSpeechBridgePlugin extends Plugin {
    if(!reopen&&capture!=null)capture.finishBeforeCapture();
   }
   public LiveCaptureController.Capture capture(String id,LiveCaptureController.Sink sink,LiveCaptureOptions options)throws Exception{return new LiveVoiceCapture(getContext(),VoiceAssets.sharedInference(getContext()),id,sink,options);}
-  // Only while the streamed reply is audible; the renderer decides whether it is the user or the reply's echo. Nothing stops here.
-  public boolean bargeIn(String id,long atMs){StreamingSpeechPlayback playing=streamPlayback;if(playing==null||!playing.audible())return false;notifyListeners("liveCaptureBargeIn",new JSObject().put("captureId",id).put("atMs",atMs));return true;}
+  public boolean replying(String id){StreamingSpeechPlayback playing=streamPlayback;return playing!=null&&playing.replying();}
+  public void heardSoFar(String id,JSONObject value){notifyListeners("liveCaptureTranscript",new JSObject().put("captureId",id).put("soFar",value));}
   public void frames(String id,JSONArray frames,JSONArray vad,float peak){notifyListeners("liveCaptureFrames",new JSObject().put("captureId",id).put("frames",frames).put("vad",vad).put("peak",peak));}
   public void ended(String id,String error){JSObject event=new JSObject().put("captureId",id);if(error!=null)event.put("error",error);notifyListeners("liveCaptureEnded",event);}
   public void transcript(String id,JSONObject value,String error){JSObject event=new JSObject().put("captureId",id);if(error!=null)event.put("error",error);else event.put("final",value);notifyListeners("liveCaptureTranscript",event);}
@@ -706,7 +706,7 @@ public abstract class LocalSpeechBridgePlugin extends Plugin {
   String owner=call.getString("ownerId","");
   ResidentRoute resident=Boolean.TRUE.equals(call.getBoolean("nativeAsr",false))?residentRoute(owner):null;
   LiveCaptureController.Route route=resident==null?null:(sink,id,room)->new LiveSegmentPipe(resident.open(),sink,id,room);
-  // startMs/endHangoverMs: the VAD start run and end hangover in whole 32 ms windows; bargeIn/bargeInMs: liveCaptureBargeIn reports.
+  // startMs/endHangoverMs: the VAD start run and end hangover in whole 32 ms windows; bargeIn/bargeInMs: ask the words heard so far over a playing reply.
   final LiveCaptureOptions options=LiveCaptureOptions.of(Boolean.TRUE.equals(call.getBoolean("echoCancel",false)),call.getInt("startMs"),call.getInt("endHangoverMs"),Boolean.TRUE.equals(call.getBoolean("bargeIn",false)),call.getInt("bargeInMs"));
   // The serial controller calls Host.beforeCapture immediately before native
   // acquisition. A user start finalizes a draft there; an automatic reopen never does.

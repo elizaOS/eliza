@@ -1,0 +1,701 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import {
+  MEETING_ARTIFACT_SCHEMA_VERSION,
+  toWellFormedUnicode,
+  truncateWellFormed,
+  validateMeetingArtifact,
+  type MeetingArtifact,
+  type MeetingArtifactMediaRef,
+  type MeetingArtifactPlatformParticipant,
+  type MeetingArtifactSourceStream,
+  type MeetingArtifactTranscriptSpan,
+} from "@elizaos/core"
+import { Schemas, type SecretZoomToken } from "../gen/meetings.effect.vibe"
+import {
+  enabled,
+  initial,
+  step,
+  type CloudImportJob,
+  type Event,
+} from "../gen/meetings__import.effect.vibe"
+import { concatBytes, sha256Hex, utf8FromBytes, ZoomCloudImportError } from "./platform-native.vibe"
+import { persistMeetingMedia } from "./transcript-writer.vibe"
+import { SpecMachineTracker } from "./types.vibe"
+import { zoomAuthorizedFetch, type ZoomFetchLike } from "./zoom.egress.vibe"
+
+const ZOOM_API_BASE = "https://api.zoom.us/v2"
+const DEFAULT_JSON_LIMIT = 8 * 1024 * 1024
+const DEFAULT_FILE_LIMIT = 256 * 1024 * 1024
+const DEFAULT_TOTAL_LIMIT = 512 * 1024 * 1024
+
+type FetchLike = ZoomFetchLike
+
+export interface ZoomCloudImportInput {
+  meetingId: string
+  accessToken: string | Redacted.Redacted<SecretZoomToken>
+  retainRecordings?: boolean
+  maxFileBytes?: number
+  maxTotalBytes?: number
+  fetchImpl?: FetchLike
+  apiBaseUrl?: string
+  stateDir?: string
+}
+
+export interface ZoomCloudImportResult {
+  artifact: MeetingArtifact
+  warnings: string[]
+  requestIds: string[]
+}
+
+interface ZoomMeetingResponse {
+  id?: string | number
+  uuid?: string
+  topic?: string
+  host_id?: string
+  host_email?: string
+  timezone?: string
+  start_time?: string
+  end_time?: string
+  duration?: number
+}
+
+interface ZoomParticipantResponse {
+  id?: string
+  user_id?: string
+  user_email?: string
+  name?: string
+  join_time?: string
+  leave_time?: string
+}
+
+interface ZoomRecordingFileResponse {
+  id?: string
+  file_type?: string
+  file_extension?: string
+  recording_type?: string
+  recording_start?: string
+  recording_end?: string
+  status?: string
+  download_url?: string
+}
+
+interface ZoomRecordingsResponse extends ZoomMeetingResponse {
+  recording_files?: ZoomRecordingFileResponse[]
+}
+
+interface DownloadedFile {
+  source: ZoomRecordingFileResponse
+  bytes: Uint8Array
+  extension: string
+  mimeType: string
+  media: MeetingArtifactMediaRef
+}
+
+interface VttCue {
+  id: string
+  startMs: number
+  endMs: number
+  speakerLabel?: string
+  text: string
+}
+
+export class CloudImportTracker extends SpecMachineTracker<CloudImportJob, Event> {
+  constructor() {
+    super(initial, enabled, step)
+  }
+}
+
+function stableLabel(value: string): string {
+  return encodeURIComponent(value.trim().toLowerCase()) || "unknown"
+}
+
+function validatePositiveLimit(value: number | undefined, fallback: number, field: string): { ok: true; value: number } | { ok: false; message: string } {
+  if (value === undefined) return { ok: true, value: fallback }
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    return { ok: false, message: `${field} must be a positive safe integer.` }
+  }
+  return { ok: true, value }
+}
+
+function encodeZoomMeetingId(meetingId: string): string {
+  const once = encodeURIComponent(meetingId)
+  return meetingId.startsWith("/") || meetingId.includes("//") ? encodeURIComponent(once) : once
+}
+
+function resolveZoomToken(raw: string | Redacted.Redacted<SecretZoomToken>): Redacted.Redacted<SecretZoomToken> | null {
+  if (Redacted.isRedacted(raw)) return raw
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const decoded = Schema.decodeUnknownExit(Schemas.SecretZoomToken)(trimmed)
+  return Exit.isSuccess(decoded) ? Redacted.make(decoded.value) : null
+}
+
+export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promise<ZoomCloudImportResult> {
+  const meetingId = input.meetingId.trim()
+  const accessToken = resolveZoomToken(input.accessToken)
+  if (!meetingId || !accessToken) {
+    throw new ZoomCloudImportError("invalid_request", "Zoom meetingId and accessToken are required.", 400)
+  }
+  const fileLimitRes = validatePositiveLimit(input.maxFileBytes, DEFAULT_FILE_LIMIT, "maxFileBytes")
+  if (!fileLimitRes.ok) throw new ZoomCloudImportError("invalid_request", fileLimitRes.message, 400)
+  const totalLimitRes = validatePositiveLimit(input.maxTotalBytes, DEFAULT_TOTAL_LIMIT, "maxTotalBytes")
+  if (!totalLimitRes.ok) throw new ZoomCloudImportError("invalid_request", totalLimitRes.message, 400)
+  const maxFileBytes = fileLimitRes.value
+  const maxTotalBytes = totalLimitRes.value
+  const effectiveMaxFile = Math.min(maxFileBytes, maxTotalBytes)
+  const tracker = new CloudImportTracker()
+  const trackKey = meetingId
+  tracker.stepMachine(trackKey, { type: "beginImport", maxFile: effectiveMaxFile, maxTotal: maxTotalBytes })
+  const apiBase = (input.apiBaseUrl ?? ZOOM_API_BASE).replace(/\/+$/, "")
+  const encodedId = encodeZoomMeetingId(meetingId)
+  const requestIds: string[] = []
+  const fetchOptions = { accessToken, fetchImpl: input.fetchImpl, requestIds }
+  const meeting = await requestJson<ZoomMeetingResponse>(`${apiBase}/past_meetings/${encodedId}`, fetchOptions)
+  const participants = await requestAllParticipants(apiBase, encodedId, fetchOptions)
+  const recordings = await requestJson<ZoomRecordingsResponse>(`${apiBase}/meetings/${encodedId}/recordings`, fetchOptions)
+  const recordingRowsRes = checkProviderRows<ZoomRecordingFileResponse>(recordings.recording_files, "recording_files")
+  if (!recordingRowsRes.ok) {
+    throw new ZoomCloudImportError("invalid_response", recordingRowsRes.message, 502)
+  }
+  const recordingFiles = recordingRowsRes.rows
+  const sourceFiles = recordingFiles.filter((file) => shouldRetainFile(file, input.retainRecordings ?? true))
+  const pending: Array<Omit<DownloadedFile, "media">> = []
+  let totalBytes = 0
+  for (const file of sourceFiles) {
+    if (!file.download_url) continue
+    const format = zoomFileFormat(file)
+    if (!format) continue
+    const remainingBudget = maxTotalBytes - totalBytes
+    if (remainingBudget <= 0) {
+      tracker.stepMachine(trackKey, { type: "failImport" })
+      throw new ZoomCloudImportError("max_bytes", `Zoom import exceeded maxTotalBytes ${maxTotalBytes}.`, 413)
+    }
+    const bytes = await guardedRequest(file.download_url, {
+      ...fetchOptions,
+      maxBytes: Math.min(maxFileBytes, remainingBudget),
+      accept: "*/*",
+    })
+    const staged = tracker.stepMachine(trackKey, { type: "stageDownload", fileBytes: bytes.byteLength })
+    totalBytes += bytes.byteLength
+    if (!staged.accepted || totalBytes > maxTotalBytes) {
+      tracker.stepMachine(trackKey, { type: "failImport" })
+      throw new ZoomCloudImportError("max_bytes", `Zoom import exceeded maxTotalBytes ${maxTotalBytes}.`, 413)
+    }
+    pending.push({ source: file, bytes, ...format })
+  }
+  const downloaded: DownloadedFile[] = pending.map((file) => {
+    const checksum = sha256Hex(file.bytes)
+    return {
+      ...file,
+      media: {
+        id: checksum,
+        url: `/api/media/${checksum}.${file.extension}`,
+        mimeType: file.mimeType,
+        checksum,
+        title: zoomFileTitle(file.source),
+      },
+    }
+  })
+  const warnings = importWarnings(recordingFiles, downloaded)
+  const artifactRes = buildZoomSharedMeetingArtifact({
+    requestedMeetingId: meetingId,
+    meeting: { ...meeting, ...recordings },
+    participants,
+    files: downloaded,
+  })
+  if (!artifactRes.ok) {
+    tracker.stepMachine(trackKey, { type: "validateArtifact", valid: false })
+    throw new ZoomCloudImportError(
+      "invalid_response",
+      `Zoom resources could not be normalized into a valid meeting artifact: ${artifactRes.errors.join("; ")}`,
+      502,
+    )
+  }
+  const artifact = artifactRes.artifact
+  tracker.stepMachine(trackKey, { type: "validateArtifact", valid: true })
+  const persisted = tracker.stepMachine(trackKey, { type: "persistStagedMedia" })
+  if (!persisted.accepted) {
+    throw new ZoomCloudImportError("invalid_response", "Zoom artifact validation did not complete before persistence.", 502)
+  }
+  for (const file of downloaded) {
+    await persistMeetingMedia(file.bytes, file.extension, input.stateDir)
+  }
+  return { artifact, warnings, requestIds: [...new Set(requestIds)] }
+}
+
+async function requestAllParticipants(
+  apiBase: string,
+  encodedId: string,
+  options: { accessToken: Redacted.Redacted<SecretZoomToken>; fetchImpl?: FetchLike; requestIds: string[] },
+): Promise<ZoomParticipantResponse[]> {
+  const participants: ZoomParticipantResponse[] = []
+  const seenTokens = new Set<string>()
+  let token: string | undefined
+  do {
+    const url = new URL(`${apiBase}/past_meetings/${encodedId}/participants`)
+    url.searchParams.set("page_size", "300")
+    if (token) url.searchParams.set("next_page_token", token)
+    const page = await requestJson<{ participants?: ZoomParticipantResponse[]; next_page_token?: string }>(
+      url.toString(),
+      options,
+    )
+    const rowsRes = checkProviderRows<ZoomParticipantResponse>(page.participants, "participants")
+    if (!rowsRes.ok) {
+      throw new ZoomCloudImportError("invalid_response", rowsRes.message, 502)
+    }
+    participants.push(...rowsRes.rows)
+    token = page.next_page_token?.trim() || undefined
+    if (token && seenTokens.has(token)) {
+      throw new ZoomCloudImportError("invalid_response", "Zoom participants pagination repeated a page token.", 502)
+    }
+    if (token) seenTokens.add(token)
+  } while (token)
+  return participants
+}
+
+function checkProviderRows<T>(value: unknown, field: string): { ok: true; rows: T[] } | { ok: false; message: string } {
+  if (value === undefined) return { ok: true, rows: [] }
+  if (!Array.isArray(value) || value.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+    return { ok: false, message: `Zoom ${field} must be an array of objects.` }
+  }
+  return { ok: true, rows: value as T[] }
+}
+
+async function requestJson<T>(
+  url: string,
+  options: { accessToken: Redacted.Redacted<SecretZoomToken>; fetchImpl?: FetchLike; requestIds: string[] },
+): Promise<T> {
+  const bytes = await guardedRequest(url, { ...options, maxBytes: DEFAULT_JSON_LIMIT, accept: "application/json" })
+  try {
+    const parsed: unknown = JSON.parse(utf8FromBytes(bytes))
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("expected an object")
+    }
+    return parsed as T
+  } catch (error) {
+    throw new ZoomCloudImportError("invalid_response", "Zoom returned malformed JSON.", 502, undefined, error)
+  }
+}
+
+async function guardedRequest(
+  url: string,
+  options: { accessToken: Redacted.Redacted<SecretZoomToken>; fetchImpl?: FetchLike; requestIds: string[]; maxBytes: number; accept: string },
+): Promise<Uint8Array> {
+  let response: Response
+  let release: (() => Promise<void>) | undefined
+  try {
+    const guarded = await zoomAuthorizedFetch(url, options.accept, options.accessToken, options.fetchImpl)
+    response = guarded.response
+    release = guarded.release
+  } catch (error) {
+    throw new ZoomCloudImportError("request_failed", "Zoom request failed before a response was received.", 502, undefined, error)
+  }
+  try {
+    const requestId = response.headers.get("x-zm-trackingid") ?? response.headers.get("x-zoom-request-id")
+    if (requestId) options.requestIds.push(requestId)
+    if (!response.ok) {
+      const snippet = await readErrorSnippet(response)
+      throw zoomHttpError(response.status, snippet, requestId ?? undefined)
+    }
+    const contentLength = Number(response.headers.get("content-length"))
+    if (Number.isFinite(contentLength) && contentLength > options.maxBytes) {
+      throw new ZoomCloudImportError(
+        "max_bytes",
+        `Zoom response content length ${contentLength} exceeds limit ${options.maxBytes}.`,
+        413,
+        requestId ?? undefined,
+      )
+    }
+    return await readBoundedBody(response, options.maxBytes)
+  } finally {
+    await release?.()
+  }
+}
+
+async function readBoundedBody(response: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array(0)
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const result = await readZoomStreamChunk(reader)
+      if (result.done) break
+      if (!result.value) {
+        throw new ZoomCloudImportError("invalid_response", "Zoom response stream returned a chunk without bytes.", 502)
+      }
+      total += result.value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel("Zoom response exceeded configured byte limit").catch(() => undefined)
+        throw new ZoomCloudImportError("max_bytes", `Zoom response exceeded limit ${maxBytes}.`, 413)
+      }
+      chunks.push(result.value)
+    }
+    return concatBytes(chunks, total)
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+async function readZoomStreamChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<{ done: boolean; value?: Uint8Array }> {
+  try {
+    return await reader.read()
+  } catch (error) {
+    throw new ZoomCloudImportError("request_failed", "Zoom response stream failed while being read.", 502, undefined, error)
+  }
+}
+
+async function readErrorSnippet(response: Response): Promise<string> {
+  if (!response.body) return ""
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (total < 4096) {
+      const result = await reader.read()
+      if (result.done || !result.value) break
+      const remaining = 4096 - total
+      const chunk = result.value.subarray(0, remaining)
+      chunks.push(chunk)
+      total += chunk.byteLength
+      if (chunk.byteLength < result.value.byteLength) {
+        await reader.cancel("Zoom error body diagnostic limit reached").catch(() => undefined)
+        break
+      }
+    }
+    return truncateWellFormed(toWellFormedUnicode(utf8FromBytes(concatBytes(chunks, total)).replace(/\s+/g, " ").trim()), 300)
+  } catch {
+    return ""
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+function zoomHttpError(status: number, detail: string, requestId?: string): ZoomCloudImportError {
+  const suffix = detail ? `: ${detail}` : ""
+  if (status === 401) return new ZoomCloudImportError("revoked_access", `Zoom access token was rejected${suffix}`, status, requestId)
+  if (status === 403) return new ZoomCloudImportError("permission_denied", `Zoom artifacts are not visible to this account${suffix}`, status, requestId)
+  if (status === 404) return new ZoomCloudImportError("meeting_not_found", `Zoom meeting was not found${suffix}`, status, requestId)
+  if (status === 410) return new ZoomCloudImportError("expired_media_url", `Zoom media URL expired${suffix}`, status, requestId)
+  return new ZoomCloudImportError("request_failed", `Zoom returned HTTP ${status}${suffix}`, status, requestId)
+}
+
+function shouldRetainFile(file: ZoomRecordingFileResponse, retainRecordings: boolean): boolean {
+  const format = zoomFileFormat(file)
+  if (!format) return false
+  return format.mimeType === "text/vtt" || retainRecordings
+}
+
+function zoomFileFormat(file: ZoomRecordingFileResponse): { extension: string; mimeType: string } | null {
+  const value = (file.file_extension ?? file.file_type ?? "").toLowerCase()
+  if (value === "vtt") return { extension: "vtt", mimeType: "text/vtt" }
+  if (value === "m4a") return { extension: "m4a", mimeType: "audio/mp4" }
+  if (value === "mp3") return { extension: "mp3", mimeType: "audio/mpeg" }
+  if (value === "wav") return { extension: "wav", mimeType: "audio/wav" }
+  if (value === "mp4") return { extension: "mp4", mimeType: "video/mp4" }
+  return null
+}
+
+function zoomFileTitle(file: ZoomRecordingFileResponse): string {
+  return `${file.recording_type ?? "recording"}.${(file.file_extension ?? file.file_type ?? "bin").toLowerCase()}`
+}
+
+function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded: readonly DownloadedFile[]): string[] {
+  const warnings: string[] = []
+  if (!listed.some((file) => zoomFileFormat(file)?.mimeType === "text/vtt")) {
+    warnings.push("transcript_unavailable")
+  }
+  for (const file of listed) {
+    if (zoomFileFormat(file) && !file.download_url) {
+      warnings.push(`expired_media_url:${file.id ?? file.recording_type ?? "unknown"}`)
+    }
+  }
+  if (!downloaded.some((file) => file.mimeType.startsWith("audio/"))) {
+    warnings.push("audio_recording_unavailable")
+  }
+  return warnings
+}
+
+function transcriptSources(files: readonly DownloadedFile[]): readonly DownloadedFile[] {
+  const vtt = files.filter((file) => file.mimeType === "text/vtt")
+  const audioTranscripts = vtt.filter(
+    (file) => file.source.recording_type === "audio_transcript" || file.source.file_type?.toUpperCase() === "TRANSCRIPT",
+  )
+  return audioTranscripts.length > 0 ? audioTranscripts : vtt
+}
+
+function buildZoomSharedMeetingArtifact(input: {
+  requestedMeetingId: string
+  meeting: ZoomMeetingResponse
+  participants: readonly ZoomParticipantResponse[]
+  files: readonly DownloadedFile[]
+}): { ok: true; artifact: MeetingArtifact } | { ok: false; errors: string[] } {
+  const nativeMeetingId = String(input.meeting.uuid ?? input.meeting.id ?? input.requestedMeetingId)
+  const platformParticipants = mergeParticipants(input.participants)
+  const participantByName = new Map(
+    platformParticipants
+      .filter((p) => p.displayName)
+      .map((p) => [p.displayName?.toLowerCase(), p]),
+  )
+  const sourceStreams: MeetingArtifactSourceStream[] = input.files.map((file, index) => ({
+    id: `zoom-stream:${file.source.id ?? `${file.media.id}-${index}`}`,
+    kind: "recording",
+    mediaRefId: file.media.id,
+    label: file.source.recording_type,
+  }))
+  const streamByFile = new Map(input.files.map((file, index) => [file, sourceStreams[index]]))
+  const transcriptSpans: MeetingArtifactTranscriptSpan[] = []
+  const seenSpanIds = new Set<string>()
+  const speakerLabels = new Map<string, string>()
+  for (const file of transcriptSources(input.files)) {
+    const stream = streamByFile.get(file)
+    if (!stream) continue
+    let cueIndex = 0
+    for (const cue of parseWebVtt(utf8FromBytes(file.bytes))) {
+      cueIndex += 1
+      const participant = cue.speakerLabel ? participantByName.get(cue.speakerLabel.toLowerCase()) : undefined
+      const speakerId = cue.speakerLabel ? `zoom-speaker:${stableLabel(cue.speakerLabel)}` : undefined
+      if (speakerId && cue.speakerLabel && !speakerLabels.has(speakerId)) {
+        speakerLabels.set(speakerId, participant?.displayName ?? cue.speakerLabel)
+      }
+      const baseSpanId = `${stream.id}:${cue.id}`
+      const spanId = seenSpanIds.has(baseSpanId) ? `${baseSpanId}#${cueIndex}` : baseSpanId
+      seenSpanIds.add(spanId)
+      transcriptSpans.push({
+        id: spanId,
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+        text: cue.text,
+        words: [],
+        speakerId,
+        platformParticipantId: participant?.id,
+        sourceStreamId: stream.id,
+      })
+    }
+  }
+  const artifact: MeetingArtifact = {
+    schemaVersion: MEETING_ARTIFACT_SCHEMA_VERSION,
+    artifactId: `zoom-import:${nativeMeetingId}`,
+    meeting: {
+      id: nativeMeetingId,
+      nativeMeetingId,
+      platform: "zoom",
+      captureMode: "cloud_agent_capture",
+      title: input.meeting.topic,
+      startedAt: input.meeting.start_time,
+      endedAt: input.meeting.end_time,
+      consent: { state: "unknown" },
+      retentionPolicy: {
+        retainAudio: input.files.some((file) => file.mimeType.startsWith("audio/")),
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [...new Map(input.files.map((file) => [file.media.id, file.media])).values()],
+    sourceStreams,
+    platformParticipants,
+    diarizedSpeakers: [...speakerLabels].map(([id, displayName]) => {
+      const spans = transcriptSpans.filter((span) => span.speakerId === id)
+      const platformParticipantIds = [
+        ...new Set(spans.map((span) => span.platformParticipantId).filter((value): value is string => Boolean(value))),
+      ]
+      return {
+        id,
+        sourceStreamIds: [...new Set(spans.map((span) => span.sourceStreamId))],
+        ...(platformParticipantIds.length > 0 ? { platformParticipantIds } : {}),
+        name: { displayName, provenance: "platform", confidence: 1 },
+        status: "active",
+      }
+    }),
+    entityBindings: [],
+    transcriptSpans,
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: input.files.map((file, index) => ({
+      id: `zoom-evidence:${file.source.id ?? `${file.media.id}-${index}`}`,
+      kind: "media",
+      mediaRefId: file.media.id,
+      description: file.source.recording_type ?? file.media.title,
+    })),
+    provenance: {
+      createdAt: new Date().toISOString(),
+      generator: "@elizaos/plugin-meetings/zoom-cloud-import",
+    },
+  }
+  const validation = validateMeetingArtifact(artifact)
+  if (!validation.valid) return { ok: false, errors: validation.errors }
+  return { ok: true, artifact }
+}
+
+function mergeParticipants(participants: readonly ZoomParticipantResponse[]): MeetingArtifactPlatformParticipant[] {
+  const byId = new Map<string, MeetingArtifactPlatformParticipant>()
+  participants.forEach((participant, index) => {
+    const id =
+      nonBlank(participant.id) ??
+      nonBlank(participant.user_id) ??
+      nonBlank(participant.user_email) ??
+      `zoom-participant-${index + 1}`
+    const row: MeetingArtifactPlatformParticipant = {
+      id,
+      displayName: participant.name,
+      joinedAtMs: epochMs(participant.join_time),
+      leftAtMs: epochMs(participant.leave_time),
+    }
+    const existing = byId.get(row.id)
+    if (!existing) {
+      byId.set(row.id, row)
+      return
+    }
+    existing.displayName ??= row.displayName
+    existing.joinedAtMs = boundMs(existing.joinedAtMs, row.joinedAtMs, Math.min)
+    existing.leftAtMs = boundMs(existing.leftAtMs, row.leftAtMs, Math.max)
+  })
+  return [...byId.values()]
+}
+
+function nonBlank(value: string | undefined): string | undefined {
+  return value?.trim() ? value : undefined
+}
+
+function boundMs(current: number | undefined, next: number | undefined, pick: (a: number, b: number) => number): number | undefined {
+  if (current === undefined) return next
+  if (next === undefined) return current
+  return pick(current, next)
+}
+
+function epochMs(value: string | undefined): number | undefined {
+  if (!value) return undefined
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+export function parseWebVtt(value: string): VttCue[] {
+  const entities: Record<string, string> = {
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&nbsp;": "\u00a0",
+    "&lrm;": "\u200e",
+    "&rlm;": "\u200f",
+  }
+  const decodeEntities = (value: string): string =>
+    value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (entity) => entities[entity] ?? entity)
+  const blocks = value
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n\r?\n+/)
+    .map((block) => block.trim())
+    .filter((block) => block && !block.startsWith("WEBVTT"))
+  const cues: VttCue[] = []
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/)
+    const timingIndex = lines.findIndex((line) => line.includes("-->"))
+    if (timingIndex === -1) continue
+    const timing = lines[timingIndex]?.split("-->")
+    if (!timing?.[0] || !timing[1]) continue
+    const startMs = vttTimestampMs(timing[0])
+    const endMs = vttTimestampMs(timing[1].trim().split(/\s+/)[0] ?? "")
+    if (startMs === null || endMs === null || endMs <= startMs) continue
+    const cueText = lines.slice(timingIndex + 1).join(" ")
+    const voice = /<v\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
+    const decodedVoice = voice ? decodeEntities(voice) : undefined
+    const voiceLabel = decodedVoice && decodedVoice.length <= 120 ? decodedVoice : undefined
+    const rawText = decodeEntities(cueText.replace(/<[^>]+>/g, "")).trim()
+    if (!rawText) continue
+    const speaker = /^([^:]{1,120}):\s+(.+)$/.exec(rawText)
+    const voiceText = voiceLabel && rawText.startsWith(`${voiceLabel}: `) ? rawText.slice(voiceLabel.length + 2).trim() : rawText
+    cues.push({
+      id: lines[timingIndex - 1]?.trim() || `cue-${cues.length + 1}`,
+      startMs,
+      endMs,
+      speakerLabel: voiceLabel ?? speaker?.[1]?.trim(),
+      text: voiceLabel ? voiceText : (speaker?.[2]?.trim() ?? rawText),
+    })
+  }
+  return cues
+}
+
+function vttTimestampMs(value: string): number | null {
+  const match = /^(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})$/.exec(value.trim())
+  if (!match) return null
+  const hours = Number(match[1] ?? 0)
+  const minutes = Number(match[2])
+  const seconds = Number(match[3])
+  const millis = Number(match[4])
+  if (minutes > 59 || seconds > 59) return null
+  return ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis
+}
+
+export type ZoomMissingArtifactReason =
+  | "transcript_unavailable"
+  | "transcript_delayed"
+  | "recording_unavailable"
+  | "recording_disabled"
+  | "revoked_access"
+  | "permission_denied"
+  | "meeting_not_found"
+  | "expired_media_url"
+  | "waiting_room_timeout"
+  | "denied_entry"
+  | "host_removed_bot"
+  | "muted_participants"
+  | "network_loss"
+  | "host_ended_meeting"
+  | "per_participant_audio_unavailable"
+
+export interface ZoomMissingArtifact {
+  artifactType: "meeting" | "transcript" | "recording" | "live_capture" | "participant_audio"
+  reason: ZoomMissingArtifactReason
+  message: string
+  sourceName?: string
+}
+
+export function classifyZoomImportError(error: unknown): ZoomMissingArtifact | null {
+  const status = errorStatus(error)
+  const message = errorMessage(error)
+  const normalized = message.toLowerCase()
+  if (status === 401 || normalized.includes("invalid_grant") || normalized.includes("revoked")) {
+    return { artifactType: "meeting", reason: "revoked_access", message: message || "Zoom OAuth access was revoked." }
+  }
+  if (status === 403) return { artifactType: "meeting", reason: "permission_denied", message: message || "Zoom artifacts are not visible to this account." }
+  if (status === 404) return { artifactType: "meeting", reason: "meeting_not_found", message: message || "Zoom meeting was not found." }
+  if (status === 410 || normalized.includes("expired")) {
+    return { artifactType: "recording", reason: "expired_media_url", message: message || "Zoom media URL has expired." }
+  }
+  if (normalized.includes("waiting room")) return { artifactType: "live_capture", reason: "waiting_room_timeout", message }
+  if (normalized.includes("denied") || normalized.includes("rejected")) return { artifactType: "live_capture", reason: "denied_entry", message }
+  if (normalized.includes("removed")) return { artifactType: "live_capture", reason: "host_removed_bot", message }
+  if (normalized.includes("muted")) return { artifactType: "participant_audio", reason: "muted_participants", message }
+  if (normalized.includes("recording disabled")) return { artifactType: "recording", reason: "recording_disabled", message }
+  if (normalized.includes("transcript unavailable")) return { artifactType: "transcript", reason: "transcript_unavailable", message }
+  if (normalized.includes("network")) return { artifactType: "live_capture", reason: "network_loss", message }
+  if (normalized.includes("host ended") || normalized.includes("ended by host")) return { artifactType: "live_capture", reason: "host_ended_meeting", message }
+  return null
+}
+
+function errorStatus(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null
+  const record = error as Record<string, unknown>
+  if (typeof record.status === "number") return record.status
+  if (typeof record.code === "number") return record.code
+  const response = record.response
+  if (response && typeof response === "object" && typeof (response as Record<string, unknown>).status === "number") {
+    return (response as Record<string, unknown>).status as number
+  }
+  return null
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (error && typeof error === "object") {
+    const record = error as Record<string, unknown>
+    if (typeof record.message === "string") return record.message
+    const response = record.response
+    if (response && typeof response === "object" && typeof (response as Record<string, unknown>).message === "string") {
+      return (response as Record<string, unknown>).message as string
+    }
+  }
+  return ""
+}

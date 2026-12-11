@@ -7,15 +7,47 @@ export interface FakeMessage {
   user?: string;
   bot_id?: string;
   username?: string;
-  bot_profile?: { name?: string | null };
+  bot_profile?: { name?: string | null; icons?: { image_72?: string | null; image_48?: string | null; image_36?: string | null } };
   text: string;
   thread_ts?: string;
   subtype?: string;
   reply_count?: number;
   reactions?: { name: string; users: string[]; count: number }[];
   edited?: { ts: string };
-  attachments?: { fallback?: string | null; pretext?: string | null; title?: string | null; text?: string | null }[];
-  files?: { name?: string | null; title?: string | null }[];
+  permalink?: string | null;
+  blocks?: unknown[];
+  attachments?: {
+    color?: string | null;
+    fallback?: string | null;
+    pretext?: string | null;
+    author_name?: string | null;
+    author_link?: string | null;
+    author_icon?: string | null;
+    title?: string | null;
+    title_link?: string | null;
+    text?: string | null;
+    service_name?: string | null;
+    service_icon?: string | null;
+    from_url?: string | null;
+    image_url?: string | null;
+    thumb_url?: string | null;
+    footer?: string | null;
+    fields?: { title?: string | null; value?: string | null; short?: boolean | null }[];
+  }[];
+  files?: {
+    id?: string | null;
+    name?: string | null;
+    title?: string | null;
+    mimetype?: string | null;
+    filetype?: string | null;
+    size?: number | null;
+    permalink?: string | null;
+    thumb_480?: string | null;
+    thumb_360?: string | null;
+    thumb_160?: string | null;
+    original_w?: number | null;
+    original_h?: number | null;
+  }[];
 }
 
 export interface FakeUser {
@@ -23,7 +55,15 @@ export interface FakeUser {
   name: string;
   real_name?: string | null;
   deleted?: boolean;
-  profile?: { real_name?: string | null; display_name?: string | null; image_72?: string | null };
+  is_bot?: boolean;
+  profile?: {
+    real_name?: string | null;
+    display_name?: string | null;
+    image_72?: string | null;
+    title?: string | null;
+    status_text?: string | null;
+    status_emoji?: string | null;
+  };
 }
 
 export interface FakeChannelInput {
@@ -32,6 +72,9 @@ export interface FakeChannelInput {
   kind: "channel" | "private" | "im" | "mpim";
   members: string[];
   peer?: string;
+  topic?: string;
+  purpose?: string;
+  numMembers?: number;
   lastRead?: Record<string, string>;
   messages?: FakeMessage[];
 }
@@ -42,14 +85,36 @@ interface FakeChannel {
   kind: "channel" | "private" | "im" | "mpim";
   members: string[];
   peer?: string;
+  topic?: string;
+  purpose?: string;
+  numMembers?: number;
   lastRead: Record<string, string>;
   messages: FakeMessage[];
 }
 
+interface FakeWorkspace {
+  readonly id: string;
+  readonly name: string;
+  readonly user: string;
+}
+
 interface Grant {
-  user: string;
+  workspace: FakeWorkspace;
   access: string;
   refresh: string;
+}
+
+export interface FakeUploadedFile {
+  readonly fileId: string;
+  readonly channelId: string;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly size: number;
+  readonly bytes: Buffer;
+  readonly comment?: string;
+  readonly threadTs?: string;
+  readonly hadAuthHeader: boolean;
+  readonly ts: string;
 }
 
 export interface FakeSlack {
@@ -58,7 +123,9 @@ export interface FakeSlack {
   readonly origin: string;
   readonly owner: string;
   readonly calls: string[];
-  consent(challenge: string, redirectUri: string): string;
+  readonly searchQueries: string[];
+  readonly uploadedFiles: readonly FakeUploadedFile[];
+  consent(challenge: string, redirectUri: string, workspace?: FakeWorkspace): string;
   addUser(user: FakeUser): void;
   addStranger(user: FakeUser): void;
   addChannel(channel: FakeChannelInput): void;
@@ -68,6 +135,8 @@ export interface FakeSlack {
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
+  overrideNextUploadUrl(url: string): void;
+  returnEmptyNextCompleteUpload(): void;
   refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
   holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
@@ -118,6 +187,9 @@ function view(channel: FakeChannel, user: string) {
   return {
     id: channel.id, name: channel.name, is_channel: channel.kind === "channel", is_group: channel.kind === "private", is_private: channel.kind === "private",
     is_im: channel.kind === "im", is_mpim: channel.kind === "mpim", ...(channel.peer === undefined ? {} : { user: channel.peer }),
+    ...(channel.topic === undefined ? {} : { topic: { value: channel.topic } }),
+    ...(channel.purpose === undefined ? {} : { purpose: { value: channel.purpose } }),
+    ...(channel.numMembers === undefined ? {} : { num_members: channel.numMembers }),
     last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead, updated: 1_699_000_000_000,
   };
 }
@@ -129,12 +201,12 @@ async function fieldsOf(request: IncomingMessage): Promise<Record<string, string
   return Object.fromEntries(new URLSearchParams(body));
 }
 
-export async function startFakeSlack(): Promise<FakeSlack> {
+export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const state = channels();
   const slackUsers = initialUsers();
   const strangers: FakeUser[] = [];
   const grants = new Map<string, Grant>();
-  const codes = new Map<string, { challenge: string; redirectUri: string }>();
+  const codes = new Map<string, { challenge: string; redirectUri: string; workspace: FakeWorkspace }>();
   const revoked = new Set<string>();
   const heldReplies = new Map<string, { readonly channel?: string; readonly started: () => void; readonly finished: Promise<void> }>();
   const expired = new Set<string>();
@@ -145,14 +217,20 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const refusedIn = new Map<string, string>();
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
+  const searchQueries: string[] = [];
+  const uploadedFiles: FakeUploadedFile[] = [];
+  const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
+  let nextUploadUrlOverride: string | undefined;
+  let emptyNextCompleteUpload = false;
   let mailboxRefusing = false;
   let minted = 0;
+  let mintedUpload = 0;
   let clock = Math.floor(Date.now() / 1000) + 60;
 
   const nextTs = () => { clock += 1; return `${clock}.000000`; };
-  const mint = (user: string): Grant => {
+  const mint = (workspace: FakeWorkspace): Grant => {
     minted += 1;
-    const grant = { user, access: `xoxe.xoxp-1-access${minted}`, refresh: `xoxe-1-refresh${minted}` };
+    const grant = { workspace, access: `xoxe.xoxp-1-access${minted}`, refresh: `xoxe-1-refresh${minted}` };
     grants.set(grant.access, grant);
     grants.set(grant.refresh, grant);
     return grant;
@@ -185,6 +263,24 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? "/", "http://fake");
+      if (url.pathname.startsWith("/external-upload/")) {
+        const fileId = url.pathname.slice("/external-upload/".length);
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of request as AsyncIterable<Uint8Array | string>) {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        }
+        calls.push("external-upload");
+        if (limit.delete("external-upload")) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": "0" });
+        if (lose.delete("external-upload")) { request.socket.destroy(); return; }
+        const pending = pendingUploads.get(fileId);
+        if (pending === undefined) { response.writeHead(404); response.end("unknown upload"); return; }
+        pending.bytes = Buffer.concat(chunks);
+        pending.mimeType = String(request.headers["content-type"] ?? "");
+        pending.hadAuthHeader = request.headers.authorization !== undefined;
+        response.writeHead(200, { "content-type": "text/plain" });
+        response.end(`OK - ${pending.bytes.length}`);
+        return;
+      }
       const method = url.pathname.replace(/^\/api\//, "");
       const fields = { ...Object.fromEntries(url.searchParams), ...await fieldsOf(request) };
       calls.push(method);
@@ -194,7 +290,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           const grant = grants.get(fields.refresh_token ?? "");
           if (grant === undefined || revoked.has(fields.refresh_token ?? "")) return reply(response, { ok: false, error: "invalid_refresh_token" });
           revoked.add(grant.refresh);
-          const next = mint(grant.user);
+          const next = mint(grant.workspace);
           return reply(response, { ok: true, token_type: "user", access_token: next.access, refresh_token: next.refresh, ...lifetime() });
         }
         const asked = codes.get(fields.code ?? "");
@@ -202,8 +298,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
         const verified = asked !== undefined && createHash("sha256").update(fields.code_verifier ?? "").digest("base64url") === asked.challenge && asked.redirectUri === fields.redirect_uri;
         if (!verified || fields.client_secret !== undefined) return reply(response, { ok: false, error: "invalid_code" });
         await waitForReply(method);
-        const grant = mint(owner);
-        return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
+        const { workspace } = asked;
+        const grant = mint(workspace);
+        return reply(response, { ok: true, app_id: "A1", team: { id: workspace.id, name: workspace.name }, authed_user: { id: workspace.user, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
       }
       const bearer = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       const grant = grants.get(bearer);
@@ -217,9 +314,10 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
       const failure = failing.get(method)?.shift();
       if (failure !== undefined) return reply(response, { ok: false, error: failure });
-      const refusal = refusedIn.get(`${method} ${fields.channel}`);
+      const refusal = refusedIn.get(`${method} ${method === "search.messages" ? grant.workspace.id : fields.channel}`);
       if (refusal !== undefined) return reply(response, { ok: false, error: refusal });
-      const user = grant.user;
+      const { workspace } = grant;
+      const user = workspace.user;
       const channel = find(fields.channel ?? "");
       const member = channel !== undefined && channel.members.includes(user);
       const kept = lose.delete(method);
@@ -228,7 +326,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
         reply(response, { ok: true, ...body as object });
       };
       switch (method) {
-        case "auth.test": return answer({ team_id: "T1", user_id: user, team: "Acme", user: "ana" });
+        case "auth.test": return answer({ team_id: workspace.id, user_id: user, team: workspace.name, user: "ana" });
         case "auth.revoke": {
           await waitForReply(method);
           revoked.add(bearer);
@@ -264,6 +362,81 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           const posted = add(channel, user, fields.text ?? "", fields.thread_ts);
           return answer({ channel: channel.id, ts: posted.ts, message: posted });
         }
+        case "chat.meMessage": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          const posted = addMessage(channel, { ts: nextTs(), user, subtype: "me_message", text: fields.text ?? "" });
+          return answer({ channel: channel.id, ts: posted.ts });
+        }
+        case "conversations.setTopic": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          channel.topic = fields.topic ?? "";
+          return answer({ topic: channel.topic });
+        }
+        case "conversations.leave": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          channel.members = channel.members.filter((entry) => entry !== user);
+          return answer({});
+        }
+        case "files.getUploadURLExternal": {
+          const fileName = fields.filename ?? "";
+          const expectedLength = Number(fields.length ?? "0");
+          if (fileName === "" || !Number.isSafeInteger(expectedLength) || expectedLength <= 0) {
+            return reply(response, { ok: false, error: "invalid_arguments" });
+          }
+          mintedUpload += 1;
+          const fileId = `F${mintedUpload}`;
+          pendingUploads.set(fileId, { fileName, expectedLength, hadAuthHeader: false });
+          const uploadUrl = nextUploadUrlOverride ?? `${origin}/external-upload/${fileId}`;
+          nextUploadUrlOverride = undefined;
+          return answer({ upload_url: uploadUrl, file_id: fileId });
+        }
+        case "files.completeUploadExternal": {
+          const targetChannel = find(fields.channel_id ?? "");
+          const targetMember = targetChannel !== undefined && targetChannel.members.includes(user);
+          if (!targetMember) return reply(response, { ok: false, error: "not_in_channel" });
+          if (emptyNextCompleteUpload) {
+            emptyNextCompleteUpload = false;
+            return answer({ files: [] });
+          }
+          const listed = JSON.parse(fields.files ?? "[]") as { id?: string; title?: string }[];
+          const first = listed[0];
+          const pending = first?.id === undefined ? undefined : pendingUploads.get(first.id);
+          if (first?.id === undefined || pending === undefined || pending.bytes === undefined || pending.bytes.length !== pending.expectedLength) {
+            return reply(response, { ok: false, error: "file_not_found" });
+          }
+          pendingUploads.delete(first.id);
+          const posted = addMessage(targetChannel, {
+            ts: nextTs(),
+            user,
+            text: fields.initial_comment ?? "",
+            ...(fields.thread_ts === undefined ? {} : { thread_ts: fields.thread_ts }),
+            files: [{ name: pending.fileName, title: first.title ?? pending.fileName }],
+          });
+          const shareKind = targetChannel.kind === "channel" ? "public" : "private";
+          const fileRecord: FakeUploadedFile = {
+            fileId: first.id,
+            channelId: targetChannel.id,
+            fileName: pending.fileName,
+            mimeType: pending.mimeType ?? "",
+            size: pending.bytes.length,
+            bytes: pending.bytes,
+            ...(fields.initial_comment === undefined ? {} : { comment: fields.initial_comment }),
+            ...(fields.thread_ts === undefined ? {} : { threadTs: fields.thread_ts }),
+            hadAuthHeader: pending.hadAuthHeader,
+            ts: posted.ts,
+          };
+          uploadedFiles.push(fileRecord);
+          return answer({
+            files: [{
+              id: first.id,
+              name: pending.fileName,
+              title: first.title ?? pending.fileName,
+              mimetype: pending.mimeType ?? "application/octet-stream",
+              permalink: `https://acme.slack.com/files/${user}/${first.id}/${encodeURIComponent(pending.fileName)}`,
+              shares: { [shareKind]: { [targetChannel.id]: [{ ts: posted.ts }] } },
+            }],
+          });
+        }
         case "chat.update": {
           const message = channel?.messages.find((candidate) => candidate.ts === fields.ts && candidate.user === user);
           if (message === undefined) return reply(response, { ok: false, error: "cant_update_message" });
@@ -289,7 +462,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           return answer({});
         }
         case "search.messages": {
-          const words = (fields.query ?? "").toLowerCase();
+          const query = fields.query ?? "";
+          searchQueries.push(query);
+          const words = query.replace(/\b(?:after|before|on|during):\d{4}-\d{2}-\d{2}(?=\s|$)/gi, "").trim().toLowerCase();
           const matches = state.filter((candidate) => candidate.members.includes(user)).flatMap((candidate) => candidate.messages
             .filter((message) => message.text.toLowerCase().includes(words))
             .map((message) => ({
@@ -297,7 +472,14 @@ export async function startFakeSlack(): Promise<FakeSlack> {
               username: message.username ?? slackUsers.find((person) => person.id === message.user)?.name ?? message.user ?? "",
               text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}`,
             })));
-          return answer({ query: fields.query, messages: { total: matches.length, pagination: { total_count: matches.length, page: 1, per_page: 20, page_count: 1 }, matches } });
+          const count = Math.min(searchPageLimit, Number(fields.count) || 20);
+          const page = Number(fields.page) || 1;
+          const start = (page - 1) * count;
+          await waitForReply(method, workspace.id);
+          return answer({ query: fields.query, messages: {
+            total: matches.length, pagination: { total_count: matches.length, page, per_page: count, page_count: Math.ceil(matches.length / count) },
+            matches: matches.slice(start, start + count),
+          } });
         }
         case "users.list": return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
         case "users.info": {
@@ -314,11 +496,11 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const port = typeof address === "object" && address !== null ? address.port : 0;
   const origin = `http://127.0.0.1:${port}`;
   return {
-    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls,
-    consent: (challenge, redirectUri) => {
+    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries, uploadedFiles,
+    consent: (challenge, redirectUri, workspace = { id: "T1", name: "Acme", user: owner }) => {
       minted += 1;
       const code = `code-${minted}`;
-      codes.set(code, { challenge, redirectUri });
+      codes.set(code, { challenge, redirectUri, workspace });
       return code;
     },
     addUser: (user) => { slackUsers.push(user); },
@@ -338,6 +520,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
+    overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
+    returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },
     refuseIn: (method, channel, error) => {
       if (error === undefined) refusedIn.delete(`${method} ${channel}`);
       else refusedIn.set(`${method} ${channel}`, error);

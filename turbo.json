@@ -1,6 +1,8 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "globalPassThroughEnv": [
+    "CHROME",
+    "PLAYWRIGHT_BROWSERS_PATH",
     "QUINT_HOME",
     "VITEST_MAX_WORKERS"
   ],
@@ -8,19 +10,7 @@
     ".nvmrc",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
-    "vibestack/*.ts",
-    "vibestack/gen/**",
-    "vibestack/proof/**",
-    "vibestack/std/**",
-    "vibestack/testing/**",
-    "vibestack/stories/**",
-    "vibestack/design/**",
-    "!vibestack/**/{node_modules,.cache}/**",
-    "!vibestack/selftest.ts",
-    "!vibestack/remote-cache.ts",
-    "!vibestack/proof/lib.dfy",
-    "!vibestack/{testing,stories,design}/test/**",
-    ".cache/toolchain.json"
+    ".cache/toolchain-runtime.json"
   ],
   "tasks": {
     "gen": {
@@ -32,6 +22,11 @@
     "@repo/ui#gen": {
       "dependsOn": [
         "//#gen"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/stories/**",
+        "!$TURBO_ROOT$/vibestack/stories/test/**"
       ],
       "outputs": [
         "generated/**"
@@ -81,6 +76,11 @@
         "//#gen",
         "^build"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/testing/**",
+        "!$TURBO_ROOT$/vibestack/testing/test/**"
+      ],
       "outputs": [
         ".cache/test-result-*.json"
       ],
@@ -94,8 +94,17 @@
         "//#gen",
         "^build"
       ],
-      "cache": false,
-      "passThroughEnv": [
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/testing/**",
+        "!$TURBO_ROOT$/vibestack/testing/test/**",
+        "!.cache/jvm/**",
+        "!android/**/build/**"
+      ],
+      "outputs": [
+        ".cache/test-result-*.json"
+      ],
+      "env": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
         "CI",
@@ -108,6 +117,11 @@
         "gen",
         "//#gen",
         "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/testing/**",
+        "!$TURBO_ROOT$/vibestack/testing/test/**"
       ],
       "outputs": [],
       "env": [
@@ -148,7 +162,10 @@
         "test",
         "test:browser"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "CHROME"
+      ]
     },
     "vibestack-studio#check": {
       "dependsOn": [
@@ -158,7 +175,10 @@
         "test:browser",
         "//#build"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "CHROME"
+      ]
     },
     "//#gen": {
       "env": [
@@ -170,7 +190,14 @@
         "apps/*/spec/**",
         "packages/*/package.json",
         "packages/*/spec/**",
-        "package.json"
+        "package.json",
+        "vibestack/gen/**",
+        "vibestack/std/**",
+        "vibestack/parse.ts",
+        "vibestack/scan.ts",
+        "vibestack/units.ts",
+        "vibestack/kinds.ts",
+        "vibestack/config.ts"
       ],
       "outputs": [
         "gen/**",
@@ -186,7 +213,7 @@
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/**",
-        "!vibestack/{testing,stories,design}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa,targets}/test/**",
         "!vibestack/fixtures/**",
         "!vibestack/examples/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
@@ -225,6 +252,7 @@
         "^build"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "*",
         "!.git",
         "!*.md",
@@ -242,6 +270,7 @@
         ".cache/test-result-*.json"
       ],
       "env": [
+        "RUSTUP_HOME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -254,6 +283,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "eslint.config.js",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -264,6 +294,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "LICENSE",
@@ -275,6 +307,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -287,6 +320,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
@@ -296,6 +330,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "LICENSE",
@@ -307,6 +343,44 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
+        "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
+    "//#selftest:tools:c": {
+      "dependsOn": [
+        "//#build",
+        "//#test",
+        "vibestack-studio#typecheck",
+        "vibestack-studio#test",
+        "vibestack-studio#test:browser"
+      ],
+      "inputs": [
+        ".cache/toolchain.json",
+        "eslint.config.js",
+        "vibestack/**",
+        "!vibestack/examples/{assistant,dashboard,fullstack}/**",
+        "!vibestack/selftests/{docs,examples}.ts",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
+        "!**/.DS_Store",
+        "!vibestack/{studio,examples}/**/gen/**",
+        ".agents/**",
+        ".codex/hooks.json",
+        ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
+        "AGENTS.md",
+        "SPEC.md",
+        "LICENSE",
+        "package.json",
+        "pnpm-lock.yaml",
+        "turbo.json",
+        "tsconfig.json",
+        "tsconfig.build.json"
+      ],
+      "outputs": [],
+      "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -319,6 +393,7 @@
         "vibestack-studio#test:browser"
       ],
       "inputs": [
+        ".cache/toolchain.json",
         ".gitignore",
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
@@ -332,6 +407,8 @@
         ".agents/**",
         ".codex/hooks.json",
         ".cursor/hooks.json",
+        ".gemini/settings.json",
+        ".factory/hooks.json",
         "AGENTS.md",
         "SPEC.md",
         "README.md",
@@ -345,6 +422,7 @@
       ],
       "outputs": [],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -352,6 +430,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "!.claude/worktrees/**",
+        "!.muse/worktrees/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**"
       ],
@@ -359,11 +438,12 @@
     },
     "//#selftest:examples": {
       "inputs": [
+        ".cache/toolchain.json",
         "vibestack/**",
         "!vibestack/selftest.ts",
         "!vibestack/selftests/{docs,tools}.ts",
         "!vibestack/{studio,fixtures}/**",
-        "!vibestack/{testing,stories,design}/test/**",
+        "!vibestack/{testing,stories,design,emulate,qa,targets}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**",
@@ -373,6 +453,7 @@
         "vibestack/examples/*/.spec-cache/tests-*.json.{gz,zst}"
       ],
       "env": [
+        "CHROME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
@@ -382,6 +463,8 @@
         "//#typecheck",
         "//#test",
         "vibestack-studio#test",
+        "@repo/console#typecheck",
+        "@repo/console#test",
         "@elizaos/core#build",
         "@elizaos/core#typecheck",
         "@elizaos/core#test",
@@ -508,35 +591,49 @@
         "@elizaos/plugin-meetings#typecheck",
         "@elizaos/capacitor-action-journal#build",
         "@elizaos/capacitor-action-journal#typecheck",
+        "@elizaos/capacitor-action-journal#test",
         "@elizaos/native-activity-tracker#build",
         "@elizaos/native-activity-tracker#typecheck",
         "@elizaos/native-activity-tracker#test",
         "@elizaos/capacitor-appblocker#build",
         "@elizaos/capacitor-appblocker#typecheck",
+        "@elizaos/capacitor-appblocker#test",
         "@elizaos/capacitor-canvas#build",
         "@elizaos/capacitor-canvas#typecheck",
+        "@elizaos/capacitor-canvas#test",
         "@elizaos/plugin-native-contacts#build",
         "@elizaos/plugin-native-contacts#typecheck",
+        "@elizaos/plugin-native-contacts#test",
         "@elizaos/capacitor-eliza-tasks#build",
         "@elizaos/capacitor-eliza-tasks#typecheck",
+        "@elizaos/capacitor-eliza-tasks#test",
         "@elizaos/plugin-native-filesystem#build",
         "@elizaos/plugin-native-filesystem#typecheck",
+        "@elizaos/plugin-native-filesystem#test",
         "@elizaos/capacitor-gateway#build",
         "@elizaos/capacitor-gateway#typecheck",
+        "@elizaos/capacitor-gateway#test",
         "@elizaos/capacitor-location#build",
         "@elizaos/capacitor-location#typecheck",
+        "@elizaos/capacitor-location#test",
         "@elizaos/capacitor-owned-media#build",
         "@elizaos/capacitor-owned-media#typecheck",
+        "@elizaos/capacitor-owned-media#test",
         "@elizaos/plugin-native-messages#build",
         "@elizaos/plugin-native-messages#typecheck",
+        "@elizaos/plugin-native-messages#test",
         "@elizaos/capacitor-mobile-signals#build",
         "@elizaos/capacitor-mobile-signals#typecheck",
+        "@elizaos/capacitor-mobile-signals#test",
         "@elizaos/capacitor-notification-mirror#build",
         "@elizaos/capacitor-notification-mirror#typecheck",
+        "@elizaos/capacitor-notification-mirror#test",
         "@elizaos/capacitor-passwords#build",
         "@elizaos/capacitor-passwords#typecheck",
+        "@elizaos/capacitor-passwords#test",
         "@elizaos/plugin-native-phone#build",
         "@elizaos/plugin-native-phone#typecheck",
+        "@elizaos/plugin-native-phone#test",
         "@elizaos/capacitor-photo-graph#build",
         "@elizaos/capacitor-photo-graph#typecheck",
         "@elizaos/capacitor-photo-graph#test",
@@ -545,18 +642,25 @@
         "@elizaos/capacitor-safari-extension#test",
         "@elizaos/plugin-native-settings#build",
         "@elizaos/plugin-native-settings#typecheck",
+        "@elizaos/plugin-native-settings#test",
         "@elizaos/native-plugin-shared-types#build",
         "@elizaos/native-plugin-shared-types#typecheck",
+        "@elizaos/native-plugin-shared-types#test",
         "@elizaos/capacitor-swabble#build",
         "@elizaos/capacitor-swabble#typecheck",
+        "@elizaos/capacitor-swabble#test",
         "@elizaos/capacitor-system#build",
         "@elizaos/capacitor-system#typecheck",
+        "@elizaos/capacitor-system#test",
         "@elizaos/capacitor-talkmode#build",
         "@elizaos/capacitor-talkmode#typecheck",
+        "@elizaos/capacitor-talkmode#test",
         "@elizaos/capacitor-websiteblocker#build",
         "@elizaos/capacitor-websiteblocker#typecheck",
+        "@elizaos/capacitor-websiteblocker#test",
         "@elizaos/plugin-native-wifi#build",
         "@elizaos/plugin-native-wifi#typecheck",
+        "@elizaos/plugin-native-wifi#test",
         "@elizaos/plugin-network#build",
         "@elizaos/plugin-network#typecheck",
         "@elizaos/plugin-network#test",
@@ -575,6 +679,12 @@
         "@elizaos/plugin-reminders-client#typecheck",
         "@elizaos/plugin-scheduling#build",
         "@elizaos/plugin-scheduling#typecheck",
+        "@elizaos/plugin-signal#build",
+        "@elizaos/plugin-signal#typecheck",
+        "@elizaos/plugin-signal#test",
+        "@elizaos/plugin-signal-client#build",
+        "@elizaos/plugin-signal-client#typecheck",
+        "@elizaos/plugin-signal-client#test",
         "@elizaos/plugin-slack#build",
         "@elizaos/plugin-slack#typecheck",
         "@elizaos/plugin-slack#test",
@@ -614,6 +724,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "CHROME",
         "CI",
         "JAVA_HOME"
       ]
@@ -700,6 +811,8 @@
         "@elizaos/plugin-reminders#typecheck",
         "@elizaos/plugin-reminders-client#typecheck",
         "@elizaos/plugin-scheduling#typecheck",
+        "@elizaos/plugin-signal#typecheck",
+        "@elizaos/plugin-signal-client#typecheck",
         "@elizaos/plugin-slack#typecheck",
         "@elizaos/plugin-slack-client#typecheck",
         "@elizaos/plugin-sql#typecheck",
@@ -713,7 +826,8 @@
         "@elizaos/plugin-wallet#typecheck",
         "@elizaos/plugin-wallet-client#typecheck",
         "@elizaos/plugin-web-search#typecheck",
-        "@elizaos/plugin-x#typecheck"
+        "@elizaos/plugin-x#typecheck",
+        "@repo/console#typecheck"
       ],
       "inputs": [
         "apps/**",
@@ -736,6 +850,7 @@
       "inputs": [
         "**/*.css",
         "!.claude/**",
+        "!.muse/worktrees/**",
         "!packages/os/android/**/build/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
@@ -773,7 +888,76 @@
       ],
       "outputs": []
     },
+    "//#analyze:knip": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/design-system#build",
+        "@repo/ui#gen",
+        "vibestack-studio#gen"
+      ],
+      "inputs": [
+        "apps/**",
+        "packages/**",
+        "vibestack/**",
+        "!vibestack/examples/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!**/.DS_Store",
+        "!{apps,packages,vibestack/studio}/**/gen/**",
+        "package.json",
+        "pnpm-workspace.yaml",
+        "tsconfig.json",
+        "alchemy.run.ts",
+        "knip.config.js",
+        "*.config.ts"
+      ],
+      "outputs": []
+    },
+    "//#analyze:madge": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/design-system#build",
+        "@repo/ui#gen",
+        "vibestack-studio#gen"
+      ],
+      "inputs": [
+        "packages/**",
+        "vibestack/**",
+        "!vibestack/examples/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!**/.DS_Store",
+        "!{packages,vibestack/studio}/**/gen/**",
+        "package.json",
+        "tsconfig.json",
+        ".madgerc"
+      ],
+      "outputs": []
+    },
+    "//#analyze:jscpd": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/design-system#build",
+        "@repo/ui#gen",
+        "vibestack-studio#gen"
+      ],
+      "inputs": [
+        "apps/**",
+        "packages/**",
+        "vibestack/**",
+        "!vibestack/examples/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!**/.DS_Store",
+        "!{apps,packages,vibestack/studio}/**/gen/**",
+        "package.json",
+        ".jscpd.json"
+      ],
+      "outputs": []
+    },
     "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "@repo/console#dev": {
+      "dependsOn": ["//#gen"],
       "cache": false,
       "persistent": true
     },
@@ -824,6 +1008,7 @@
         "build"
       ],
       "inputs": [
+        "$TURBO_ROOT$/.cache/toolchain.json",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vibestack/fixtures/**",
         "$TURBO_ROOT$/vibestack/proof/lib.dfy",
@@ -869,6 +1054,11 @@
     "@repo/design-system#build": {
       "dependsOn": [
         "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vibestack/design/**",
+        "!$TURBO_ROOT$/vibestack/design/test/**"
       ],
       "outputs": [
         "generated/**",

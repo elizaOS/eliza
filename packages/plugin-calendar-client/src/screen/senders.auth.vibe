@@ -1,0 +1,6 @@
+// spec/calendar/screen/agent.md, "Story: Let the agent read my calendar"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
+
+export const owner: Sender<"Owner"> = authenticated("Owner")
+export const agent: Sender<"Agent"> = authenticated("Agent")
+export const world: Sender<"World"> = authenticated("World")

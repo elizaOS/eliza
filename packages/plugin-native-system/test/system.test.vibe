@@ -1,0 +1,178 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
+import { assert, it } from "@effect/vitest"
+import {
+  SystemSurfaceRefused,
+  checkNativeSystemRole,
+  launchNativeApp,
+  openNativeSystemSettings,
+  readNativeDeviceFacts,
+  readNativeLocale,
+  requestNativeDataReset,
+  requestNativeSystemRole,
+  showNativeNotificationShade,
+  systemClient,
+  type DataResetPlugin,
+  type SystemAuthority,
+  type SystemHostPlugin,
+  type SystemPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeSystemBridge(options: { readonly failLocale?: boolean } = {}) {
+  const calls = { getStatus: 0, requestRole: 0, launchApp: 0, getSystemFacts: 0, openSettingsPage: 0, openNotificationShade: 0, getLocaleInfo: 0, resetReview: 0 }
+  let dialerHeld = false
+
+  const plugin: SystemPlugin & SystemHostPlugin = {
+    listLauncherApps: async () => ({ apps: [] }),
+    launchApp: async () => {
+      calls.launchApp += 1
+    },
+    addListener: async () => ({ remove: async () => undefined }),
+    resolveDefaultApp: async () => ({ role: "dial", available: true, packageName: "com.android.dialer", label: "Phone" }),
+    openDefaultApp: async () => undefined,
+    getStatus: async () => {
+      calls.getStatus += 1
+      return {
+        packageName: "ai.eliza.app",
+        roles: [
+          { role: "dialer", androidRole: "android.app.role.DIALER", held: dialerHeld, available: true, holders: dialerHeld ? ["ai.eliza.app"] : [] },
+        ],
+      }
+    },
+    requestRole: async ({ role }) => {
+      calls.requestRole += 1
+      dialerHeld = true
+      return { role, held: true, resultCode: -1 }
+    },
+    openSettings: async () => undefined,
+    openNetworkSettings: async () => undefined,
+    getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [] }),
+    setScreenBrightness: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [] }),
+    setVolume: async ({ stream, volume }) => ({ stream, current: volume, max: 15 }),
+    setFlashlight: async ({ enabled }) => ({ available: true, enabled }),
+    openWriteSettings: async () => undefined,
+    openDisplaySettings: async () => undefined,
+    openSoundSettings: async () => undefined,
+    getSystemFacts: async () => {
+      calls.getSystemFacts += 1
+      return { wifiEnabled: true, batteryPercent: 88, charging: false }
+    },
+    openSettingsPage: async ({ page }) => {
+      calls.openSettingsPage += 1
+      return { status: "opened", page, specific: true }
+    },
+    openNotificationShade: async () => {
+      calls.openNotificationShade += 1
+      return { status: "opened" }
+    },
+    getBuildInfo: async () => ({ launcher: true, version: "4.0.0" }),
+    getLaunchInfo: async () => ({ assistant: false }),
+    getLocaleInfo: async () => {
+      calls.getLocaleInfo += 1
+      if (options.failLocale === true) throw new Error("UNIMPLEMENTED")
+      return { locale: "fr-FR", hour24: true }
+    },
+    openAppInfo: async () => undefined,
+    openClock: async ({ action }) => ({ action, status: "opened", message: "Opened" }),
+    crashLog: async () => ({ entries: [], exitHistory: false }),
+    recordRendererFailure: async () => undefined,
+    clearCrashLog: async () => undefined,
+  }
+
+  const resetDevice: DataResetPlugin = {
+    review: async () => {
+      calls.resetReview += 1
+      return { status: "cancelled", message: "Nothing was reset." }
+    },
+  }
+
+  return { client: systemClient(plugin), resetDevice, calls }
+}
+
+const fullAuthority: SystemAuthority = {
+  registered: true,
+  foregroundOwner: true,
+  capabilityAllowed: true,
+  confirmedReset: true,
+}
+
+it.effect(`Authorized system surfaces distinguish reads from handoffs and report native locale or web locale fallback (spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls")`, effect () => {
+  const { client, resetDevice, calls } = createFakeSystemBridge()
+
+  const roleCheck = try checkNativeSystemRole("dialer", { ...fullAuthority, foregroundOwner: false, confirmedReset: false }, client)
+  const facts = try readNativeDeviceFacts({ ...fullAuthority, foregroundOwner: false, confirmedReset: false }, client)
+  const roleRequest = try requestNativeSystemRole("dialer", fullAuthority, client)
+  const launched = try launchNativeApp({ packageName: "com.example.app" }, fullAuthority, client)
+  const settingsOpened = try openNativeSystemSettings("display", fullAuthority, client)
+  const shadeOpened = try showNativeNotificationShade(fullAuthority, client)
+  const reset = try requestNativeDataReset(fullAuthority, resetDevice)
+  const nativeLocale = try readNativeLocale(client)
+
+  const webHost = createFakeSystemBridge({ failLocale: true })
+  const webLocale = try readNativeLocale(webHost.client, { fallbackLocale: "en-US", fallbackHour24: false })
+  const unregisteredLocale = try readNativeLocale(client, { registered: false, fallbackLocale: "en-GB", fallbackHour24: true })
+
+  try equal({
+    roleCheckHandoff: roleCheck.handoff,
+    factsHandoff: facts.handoff,
+    batteryPercent: facts.facts.batteryPercent,
+    roleRequestHandoff: roleRequest.handoff,
+    roleAnswer: roleRequest.report.answer,
+    launchHandoff: launched.handoff,
+    settingsHandoff: settingsOpened.handoff,
+    shadeHandoff: shadeOpened.handoff,
+    resetHandoff: reset.handoff,
+    resetNotice: reset.review.notice,
+    nativeLocale,
+    webLocale,
+    unregisteredLocale,
+    calls,
+  }, {
+    roleCheckHandoff: false,
+    factsHandoff: false,
+    batteryPercent: 88,
+    roleRequestHandoff: true,
+    roleAnswer: "held",
+    launchHandoff: true,
+    settingsHandoff: true,
+    shadeHandoff: true,
+    resetHandoff: false,
+    resetNotice: "NativeCancelled",
+    nativeLocale: { locale: "fr-FR", hour24: true, source: "native", nativeAvailable: true },
+    webLocale: { locale: "en-US", hour24: false, source: "web-fallback", nativeAvailable: false },
+    unregisteredLocale: { locale: "en-GB", hour24: true, source: "web-fallback", nativeAvailable: false },
+    calls: { getStatus: 3, requestRole: 1, launchApp: 1, getSystemFacts: 1, openSettingsPage: 1, openNotificationShade: 1, getLocaleInfo: 1, resetReview: 1 },
+  })
+})
+
+it.effect('Reset without owner confirmation, background handoffs, and unregistered web hosts are refused before touching native plugins (spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface")', effect () => {
+  const { client, resetDevice, calls } = createFakeSystemBridge()
+
+  const unconfirmedReset = requestNativeDataReset({ ...fullAuthority, confirmedReset: false }, resetDevice) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+  const backgroundReset = requestNativeDataReset({ ...fullAuthority, foregroundOwner: false }, resetDevice) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+  const backgroundLaunch = launchNativeApp({ packageName: "com.example.app" }, { ...fullAuthority, foregroundOwner: false }, client) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+  const backgroundRole = requestNativeSystemRole("dialer", { ...fullAuthority, foregroundOwner: false }, client) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+  const webRoleCheck = checkNativeSystemRole("dialer", { ...fullAuthority, registered: false }, client) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+
+  try equal({
+    unconfirmedReset,
+    backgroundReset,
+    backgroundLaunch,
+    backgroundRole,
+    webRoleCheck,
+    calls,
+  }, {
+    unconfirmedReset: "ResetApplicationData",
+    backgroundReset: "ResetApplicationData",
+    backgroundLaunch: "LaunchNativeApp",
+    backgroundRole: "RequestSystemRole",
+    webRoleCheck: "CheckSystemRole",
+    calls: { getStatus: 0, requestRole: 0, launchApp: 0, getSystemFacts: 0, openSettingsPage: 0, openNotificationShade: 0, getLocaleInfo: 0, resetReview: 0 },
+  })
+})

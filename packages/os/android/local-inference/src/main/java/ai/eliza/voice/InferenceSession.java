@@ -185,7 +185,10 @@ public final class InferenceSession implements AutoCloseable {
 
     private ParadeeVoice voice(Admission admitted) throws IOException {
         long ctx = acquire(admitted);
-        if (voice == null) voice = ranged(new ParadeeVoice(voiceModel, lexicon, espeakDir, ctx), "en");
+        if (voice == null) {
+            ParadeeVoice.ensureDefaultThreadCount();
+            voice = ranged(new ParadeeVoice(voiceModel, lexicon, espeakDir, ctx), "en");
+        }
         checkGeneration(admitted);
         return voice;
     }
@@ -198,6 +201,7 @@ public final class InferenceSession implements AutoCloseable {
         long ctx = acquire(admitted);
         ParadeeVoice other = loadedOther.get(language);
         if (other == null) {
+            ParadeeVoice.ensureDefaultThreadCount();
             other = ranged(new ParadeeVoice(model, null, espeakDir, language, ctx), language);
             loadedOther.put(language, other);
         }

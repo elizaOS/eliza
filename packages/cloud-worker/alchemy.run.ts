@@ -21,6 +21,7 @@ import {
   verifyDeploymentEndpoints,
   type StageTarget,
 } from "vibestack/alchemy"
+import { coreDeploymentChecks } from "./deploy/checks.ts"
 
 const packageDir = import.meta.dirname
 const pagesDir = path.join(packageDir, "dist/pages")
@@ -387,41 +388,15 @@ const VerifyCloudWorker = Alchemy.Action(
       }
       return verifyDeploymentEndpoints(
         baseUrl,
-        [
-          {
-            path: "/api/health",
-            expectedStatus: 200,
-            expectJson: (parsed) =>
-              typeof parsed === "object" && parsed !== null && (parsed as { status?: unknown }).status === "ok"
-                ? true
-                : "health response missing status=ok",
-          },
-          {
-            path: "/api/public/service",
-            expectedStatus: 200,
-            expectJson: (parsed) => {
-              const body = parsed as { success?: unknown; version?: unknown } | null
-              return typeof body === "object" && body !== null && body.success === true && body.version === 1
-                ? true
-                : "public service document did not return success=true version=1"
-            },
-          },
-          {
-            path: "/api/v1/auth/methods",
-            expectedStatus: 200,
-            expectJson: (parsed) => {
-              const body = parsed as { email?: unknown; sms?: unknown; google?: unknown } | null
-              return typeof body === "object"
-                && body !== null
-                && typeof body.email === "boolean"
-                && typeof body.sms === "boolean"
-                && typeof body.google === "boolean"
-                && (body.email || body.sms || body.google)
-                ? true
-                : "auth methods did not advertise at least one sign-in method"
-            },
-          },
-        ],
+        coreDeploymentChecks({
+          publicServiceError: "public service document did not return success=true version=1",
+          authMethodsCheck: (body) =>
+            typeof body.email === "boolean"
+            && typeof body.sms === "boolean"
+            && typeof body.google === "boolean"
+            && (body.email || body.sms || body.google),
+          authMethodsError: () => "auth methods did not advertise at least one sign-in method",
+        }),
         { assetHash: input.assetHash, maxAttempts: 8, initialDelayMs: 1000, maxDelayMs: 10_000 },
       )
     }),

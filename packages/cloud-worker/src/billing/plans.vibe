@@ -39,6 +39,7 @@ export interface PlansAnswer {
     readonly amountCents: number
     readonly currency: "usd"
     readonly interval: "month"
+    readonly includedPlanUsage?: true
     readonly allowance: { readonly amountUsd: string }
   }>
 }
@@ -53,6 +54,7 @@ export effect function plansAnswer(): PlansAnswer!Refused!Deployment {
       amountCents: plan.amountCents,
       currency: "usd",
       interval: "month",
+      ...(billing.planIncludesUsage === true ? { includedPlanUsage: true as const } : {}),
       allowance: { amountUsd: usd(plan.allowanceMicros) }
     }))
   }

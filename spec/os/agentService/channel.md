@@ -99,7 +99,8 @@ last, the call's headers decide (next rule). A refused call opens no
 connection. A streamed request matches only a streaming route and a plain one
 only a route that does not stream; that is the gate's rule.
 After checking the launch and call ID, the channel refuses native Wallet
-export, import preview, and import finish calls from the renderer as
+export, import preview, import finish, and both scheduled Messages review
+paths (prepare and commit) from the renderer as
 `RouteRefused`, which takes precedence over `TooLarge`, even when its list
 would otherwise admit them.
 
@@ -111,11 +112,16 @@ pure def nativeWallet(request: Routes::Request): bool =
   request.segments.length() == 3 and
     Set("native-export", "native-import-preview", "native-import-finish").exists(operation =>
       Routes::leads(List("api", "wallet", operation), request.segments))
+pure def nativeMessagesReview(request: Routes::Request): bool =
+  (request.segments.length() == 3 and
+    Routes::leads(List("api", "host", "scheduled-messages-review"), request.segments)) or
+  (request.segments.length() == 4 and
+    Routes::leads(List("api", "host", "scheduled-messages-review", "prepare"), request.segments))
 pure def refusalOf(s: AgentChannel, kind: CallerKind, id: str, request: Routes::Request, headers: List[RC::RequestHeader]): List[FailCode] = {
   val a = Routes::admission(Routes::served(gateOf(kind, s).table), request)
   if (s.launch == NotServing) List(NotReady)
   else if (id == "" or idPending(s, id)) List(IdInUse)
-  else if (a == Routes::RouteRefused or (kind == Renderer and nativeWallet(request))) List(RouteRefused)
+  else if (a == Routes::RouteRefused or (kind == Renderer and (nativeWallet(request) or nativeMessagesReview(request)))) List(RouteRefused)
   else if (a == Routes::TooLarge) List(TooLarge)
   else headerRefusal(headers)
 }

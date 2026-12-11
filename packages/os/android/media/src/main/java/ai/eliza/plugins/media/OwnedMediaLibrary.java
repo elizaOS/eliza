@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +19,7 @@ import android.util.Size;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -231,7 +233,7 @@ public final class OwnedMediaLibrary {
     ContentResolver resolver = context.getContentResolver();
     Bitmap bitmap =
         video(key)
-            ? resolver.loadThumbnail(uri, new Size(size, size), null)
+            ? videoFrame(uri, size)
             : ImageDecoder.decodeBitmap(
                 ImageDecoder.createSource(resolver, uri),
                 (decoder, info, source) -> {
@@ -254,10 +256,32 @@ public final class OwnedMediaLibrary {
     }
   }
 
+  /** The provider's thumbnail of an owned video, or a frame read from the video itself when the provider makes none. */
+  private Bitmap videoFrame(Uri uri, int size) throws Exception {
+    try {
+      return context.getContentResolver().loadThumbnail(uri, new Size(size, size), null);
+    } catch (IOException | RuntimeException unavailable) {
+      android.util.Log.w("OwnedMediaLibrary", "stage=video-thumbnail,class=" + failureClass(unavailable));
+      try (MediaMetadataRetriever media = new MediaMetadataRetriever()) {
+        media.setDataSource(context, uri);
+        Bitmap frame = media.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
+        if (frame == null) throw new IOException("The video has no frame to show");
+        return frame;
+      }
+    }
+  }
+
+  /** A failure's class and its cause's, for a log line that carries no item or path. */
+  static String failureClass(Exception failure) {
+    return failure.getClass().getSimpleName()
+        + ",causeClass=" + (failure.getCause() == null ? "none" : failure.getCause().getClass().getSimpleName());
+  }
+
   private void putPreview(JSObject item, String key, int size) {
     try {
       item.put("image", preview(key, size));
     } catch (Exception unavailable) {
+      android.util.Log.w("OwnedMediaLibrary", "stage=preview,kind=" + (video(key) ? "video" : "image") + ",class=" + failureClass(unavailable));
       item.put("image", "");
     }
   }

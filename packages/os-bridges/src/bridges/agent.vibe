@@ -1,6 +1,7 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
 import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
-import type { AgentEvents, AgentStatus, ElizaAgentPlugin, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
+import type { AgentEvents, AgentStatus, ElizaAgentPlugin, ScheduledMessagesReviewOutcome, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
+import { Schemas } from "../../gen/os__agentService__channel.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -16,7 +17,6 @@ export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
 
-const FailCode = Schema.Literals(["NotReady", "RouteRefused", "TooLarge", "IdInUse", "TopicInUse", "Busy", "Restarted", "Broken"])
 const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
 const Status = Schema.Union([
   Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) }),
@@ -31,7 +31,7 @@ const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
 schema CallId { id: string }
 schema Abort { aborted: boolean }
 const delivered = { id: Schema.String, index: Schema.Int }
-const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: FailCode }
+const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
 const StreamData = Schema.Union([
   Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String) }),
   Schema.Struct({ ...delivered, kind: Schema.Literal("chunk"), dataBase64: Schema.String }),
@@ -60,6 +60,9 @@ const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literals(["cancelled", "unavailable"]) }),
 ])
+const MessagesReview: Schema.Codec<ScheduledMessagesReviewOutcome> = Schema.Struct({
+  kind: Schema.Literals(["authorized", "revoked", "stale", "unavailable", "dismissed"]),
+})
 const events: { [Name in keyof AgentEvents]: Schema.Codec<AgentEvents[Name]> } = {
   status: Status,
   streamData: StreamData,
@@ -97,6 +100,13 @@ export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgen
     importWalletPrivateKey: (options) => settled(Effect.catchIf(
       nativeReply(PLUGIN, "importWalletPrivateKey", WalletImport, () => plugin.importWalletPrivateKey({ family: options.family })),
       (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyImport),
+    )),
+    reviewScheduledMessages: (options) => settled(Effect.catchIf(
+      nativeReply(PLUGIN, "reviewScheduledMessages", MessagesReview, () => plugin.reviewScheduledMessages({
+        triggerId: options.triggerId, revision: options.revision, conversationId: options.conversationId,
+        decision: options.decision, grantExpiresAt: options.grantExpiresAt,
+      })),
+      (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies ScheduledMessagesReviewOutcome),
     )),
     addListener: (eventName, listener) => plugin.addListener(eventName, heard(eventName, listener)),
   }

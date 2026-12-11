@@ -4,7 +4,7 @@ import {
   slotAdmission, storageStatus as modelStatus,
   type Event, type KeyRead, type OpenEvidence, type Seal, type StoredTask, type TaskStore,
 } from "../../gen/agent__tasks__store.effect.vibe"
-import type { Sender } from "../../gen/_machine.ts"
+import { fileReceipt, type Sender } from "../../gen/_machine.ts"
 import { noAccount } from "./launch-owner.auth.vibe"
 import { createTaskSealer, type TaskKeys, type TaskSealer } from "./sealing.vibe"
 
@@ -16,6 +16,7 @@ export error Unreadable { taskId: string; reason: string; get code() { return "T
 export error SlotTaken { taskId: string; get code() { return "TASK_CONFLICT" } }
 export error NoTask { taskId: string; get code() { return "TASK_NOT_FOUND" } }
 export error NotOwner { taskId: string; get code() { return "TASK_ACTION_DENIED" } }
+error TaskRecordDecodeFailed { cause: unknown }
 
 export type StorageFailure = StorageUnavailable | OutcomeUnknown | ReadRefused
 
@@ -30,7 +31,7 @@ export type TaskStorageStatus = "ok" | "deferred" | "unavailable"
 
 module node {
   import { randomUUID } from "node:crypto"
-  import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
+  import { closeSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
   import { DatabaseSync } from "node:sqlite"
   import { Redacted, Result } from "effect"
   import { ElizaError, validateInteractiveTask, validateTaskEvent, type InteractiveTask, type TaskEvent } from "@elizaos/core"
@@ -101,45 +102,87 @@ module node {
     readonly ino: number
   }
 
+  export const UNPARSEABLE_LOCK_GRACE_MS = 5_000
+
   const heldOwners = new Set<string>()
 
   function holderGone(path: string): boolean {
-    const holder: unknown = JSON.parse(readFileSync(path, "utf8"))
+    const status = lstatSync(path)
+    if (!status.isFile()) return false
+    let holder: unknown
+    try {
+      holder = JSON.parse(readFileSync(path, "utf8"))
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
+      }
+      throw error
+    }
     const field = (name: string): unknown => typeof holder === "object" && holder !== null && name in holder ? (holder as Record<string, unknown>)[name] : undefined
     const [pid, owner, start] = [field("pid"), field("owner"), field("start")]
-    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return false
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+      return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
+    }
     if (pid === process.pid) return typeof owner !== "string" || !heldOwners.has(owner)
     return !processAlive(pid, typeof start === "string" ? start : undefined)
   }
 
-  export function takeLock(path: string): LockIdentity | undefined {
-    const staged = `${path}.${randomUUID()}`
-    const owner = randomUUID()
-    const fd = openSync(staged, "wx", 0o600)
-    let identity: LockIdentity
+  function createLockFile(file: string, path: string, owner: string, payload: string): LockIdentity {
+    const fd = openSync(file, "wx", 0o600)
+    let identity: LockIdentity | undefined
+    let committed = false
     try {
-      writeSync(fd, JSON.stringify({ pid: process.pid, start: processStart(process.pid), owner }))
-      fsyncSync(fd)
       const status = fstatSync(fd)
       identity = { path, owner, dev: status.dev, ino: status.ino }
+      writeSync(fd, payload)
+      fsyncSync(fd)
+      committed = true
+      return identity
     } finally {
       closeSync(fd)
+      if (!committed) {
+        if (identity !== undefined) {
+          const current = lstatSync(file, { throwIfNoEntry: false })
+          if (current !== undefined && current.isFile() && current.dev === identity.dev && current.ino === identity.ino) {
+            rmSync(file, { force: true })
+          }
+        } else {
+          rmSync(file, { force: true })
+        }
+      }
     }
-    try {
+  }
+
+  export function takeLock(path: string): LockIdentity | undefined {
+    const owner = randomUUID()
+    const payload = JSON.stringify({ pid: process.pid, start: processStart(process.pid), owner })
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        linkSync(staged, path)
+        const identity = createLockFile(path, path, owner, payload)
         heldOwners.add(owner)
         return identity
       } catch (error) {
         if (!isError(error, "EEXIST")) throw error
       }
-      if (!holderGone(path)) return undefined
-      renameSync(staged, path)
-      heldOwners.add(owner)
-      return identity
-    } finally {
-      rmSync(staged, { force: true })
+      let stale: boolean
+      try {
+        stale = holderGone(path)
+      } catch (error) {
+        if (isError(error, "ENOENT")) continue
+        throw error
+      }
+      if (!stale) return undefined
+      const staged = `${path}.${randomUUID()}`
+      try {
+        const identity = createLockFile(staged, path, owner, payload)
+        renameSync(staged, path)
+        heldOwners.add(owner)
+        return identity
+      } finally {
+        rmSync(staged, { force: true })
+      }
     }
+    return undefined
   }
 
   export function lockIntact(lock: LockIdentity): boolean {
@@ -279,7 +322,7 @@ module node {
   }
 }
 export {
-  decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, storageKeySource,
+  decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, releaseLock, storageKeySource, takeLock, UNPARSEABLE_LOCK_GRACE_MS,
   type KeyReading, type TaskRecord, type TaskDatabase, type TaskDatabaseOpener, type TaskKeySource, type TaskStatement,
 } from node
 import {
@@ -337,6 +380,11 @@ function persistedHold(record: StoredTask): "readable" | "held" | "released" {
   return record.hold === "Readable" ? "readable" : record.hold === "Held" ? "held" : "released"
 }
 
+export effect function openTaskStoreCustody() {
+  const kept = try Ref.make(initial)
+  return try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+}
+
 export effect function createTaskStore(options: TaskStoreOptions) {
   const namespace = options.namespace ?? "agent"
   const directory = options.directory
@@ -345,8 +393,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
   const open = options.database ?? nodeDatabase
   const decode = options.decode ?? decodeRecord
   const now = options.now ?? Date.now
-  const kept = try Ref.make(initial)
-  const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const machine = try openTaskStoreCustody()
   const aside = new Map<string, UnreadableTaskRecord>()
   let writer: Writer | undefined
   let owner = noAccount
@@ -385,9 +432,10 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     const ownerAfter = try intact(held.lock)
     const step = try send({ type: "operate", writes, succeeded: Result.isSuccess(ran), ownerAfter })
     if (!ownerAfter) try drop()
-    const receipt = step.out[0]
-    if (receipt === "Returned" && Result.isSuccess(ran)) return ran.success
-    if (receipt === "ReadRefused") throw new ReadRefused({ taskId })
+    const answer = step.out[0]
+    if (answer !== undefined) fileReceipt("agent__tasks__store", answer, step)
+    if (answer === "Returned" && Result.isSuccess(ran)) return ran.success
+    if (answer === "ReadRefused") throw new ReadRefused({ taskId })
     throw new OutcomeUnknown({ taskId })
   }
 
@@ -444,8 +492,8 @@ export effect function createTaskStore(options: TaskStoreOptions) {
       aside.set(row.id, { taskId: row.id, reason: row.reason ?? "", heldAt: row.heldAt ?? 0, releasedAt: row.releasedAt })
       return
     }
-    const reading = try Effect.result(Effect.try({ try: () => decode(text), catch: (cause) => cause }))
-    const decoded: Result.Result<TaskRecord, unknown> = Result.isSuccess(reading) ? reading.success : Result.fail(reading.failure)
+    const reading = try Effect.result(Effect.try({ try: () => decode(text), catch: (cause) => new TaskRecordDecodeFailed({ cause }) }))
+    const decoded: Result.Result<TaskRecord, unknown> = Result.isSuccess(reading) ? reading.success : Result.fail(reading.failure.cause)
     const state = (try send({ type: "scan", taskId: row.id, decodes: Result.isSuccess(decoded) })).state
     const hold = persistedHold(state.records.find((record) => record.taskId === row.id && authentic(record, account)) ?? noRecord)
     if (hold === "held") {

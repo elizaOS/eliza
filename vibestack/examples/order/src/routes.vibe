@@ -1,0 +1,32 @@
+// spec/index.md, "Story: Reach the shop over HTTP"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  type Event, type Role, type admits, addItemRoute, cancelRoute, decodeEvent, emptyRoute, holdRoute, payRoute, releaseRoute, removeItemRoute,
+  reopenRoute, submitRoute, takeBackRoute,
+} from "../gen/index.effect.vibe"
+import { OrderBook } from "./app.vibe"
+import { idOn, route } from "./kinds/endpoint.vibe"
+
+effect function send<E extends Event>(id: string, event: E, by: Sender<(typeof admits)[E["type"]][number]>) {
+  return try (try OrderBook).send(id, event, by)
+}
+
+/** One route for each thing that can be done to an order, each sent as the spec says (spec/index.md, "Story: Reach the shop over HTTP"). */
+export const routes = [
+  route(addItemRoute, decodeEvent, send), route(removeItemRoute, decodeEvent, send), route(emptyRoute, decodeEvent, send),
+  route(submitRoute, decodeEvent, send), route(payRoute, decodeEvent, send), route(takeBackRoute, decodeEvent, send),
+  route(cancelRoute, decodeEvent, send), route(reopenRoute, decodeEvent, send), route(holdRoute, decodeEvent, send),
+  route(releaseRoute, decodeEvent, send),
+]
+
+/** No route of the shop is posted to at this path. */
+export error NoRoute { path: string }
+
+/** What a signed-in caller's POST does: the step of the route at that path, sent as the caller. */
+export effect function posted(pathname: string, body: unknown, by: Sender<Role>) {
+  for (const { endpoint, answer } of routes) {
+    const id = idOn(endpoint, pathname)
+    if (id !== undefined) return try answer(id, body, by)
+  }
+  throw new NoRoute({ path: pathname })
+}

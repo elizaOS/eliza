@@ -22,67 +22,83 @@ lemma lawADeclaredCapabilityIsNegotiated_ensures(names: seq<string>, c: Capabili
   }
 }
 
+lemma CapabilityVocabularyUnion()
+  ensures allCapabilities == recordCapabilities + ProofLib.Filter((set_x: Capability) => !((set_x in recordCapabilities)), otherCapabilities)
+{
+}
+
 lemma lawTheVocabularyListsEveryCapability_ensures(c: Capability)
   ensures (lawTheVocabularyListsEveryCapability(c) == true)
 {
-  var front := allCapabilities[..25];
-  assert front == [Capability.CalendarLocalEventV1, Capability.CalendarCreateV1, Capability.CalendarNextReadV1, Capability.CalendarAgendaReadV1, Capability.CalendarAvailabilityReadV1, Capability.CalendarNamedReadV1, Capability.NamedTargetV1, Capability.NotesLocalRecordV1, Capability.NotesQueryV1, Capability.NotesSearchV1, Capability.NotesListFilterV1, Capability.NotesOrganizeV1, Capability.RemindersLocalRecordV1, Capability.RemindersLocalRecordV2, Capability.RemindersCreateV1, Capability.PhotosLibraryV1, Capability.PhotosViewV1, Capability.CameraCapturePhotoV1, Capability.FilesBrowserV1, Capability.MapsSelectedReadV1, Capability.ClockHandoffV1, Capability.ClockHandoffV2, Capability.SmsSendV1, Capability.MmsSendV1, Capability.SmsComposeV1];
   match c {
-    case CalendarLocalEventV1 => assert front[0] == c;
-    case CalendarCreateV1 => assert front[1] == c;
-    case CalendarNextReadV1 => assert front[2] == c;
-    case CalendarAgendaReadV1 => assert front[3] == c;
-    case CalendarAvailabilityReadV1 => assert front[4] == c;
-    case CalendarNamedReadV1 => assert front[5] == c;
-    case NamedTargetV1 => assert front[6] == c;
-    case NotesLocalRecordV1 => assert front[7] == c;
-    case NotesQueryV1 => assert front[8] == c;
-    case NotesSearchV1 => assert front[9] == c;
-    case NotesListFilterV1 => assert front[10] == c;
-    case NotesOrganizeV1 => assert front[11] == c;
-    case RemindersLocalRecordV1 => assert front[12] == c;
-    case RemindersLocalRecordV2 => assert front[13] == c;
-    case RemindersCreateV1 => assert front[14] == c;
-    case PhotosLibraryV1 => assert front[15] == c;
-    case PhotosViewV1 => assert front[16] == c;
-    case CameraCapturePhotoV1 => assert front[17] == c;
-    case FilesBrowserV1 => assert allCapabilities[18] == c;
-    case MapsSelectedReadV1 => assert allCapabilities[19] == c;
-    case ClockHandoffV1 => assert allCapabilities[20] == c;
-    case ClockHandoffV2 => assert allCapabilities[21] == c;
-    case SmsSendV1 => assert allCapabilities[22] == c;
-    case MmsSendV1 => assert allCapabilities[23] == c;
-    case SmsComposeV1 => assert allCapabilities[24] == c;
-    case MessagesReadV1 => assert allCapabilities[25] == c;
-    case PhoneDialV1 => assert allCapabilities[26] == c;
-    case PhoneCallV1 => assert allCapabilities[27] == c;
-    case ContactsWriteV1 => assert allCapabilities[28] == c;
-    case VoicemailReadV1 => assert allCapabilities[29] == c;
-    case VoicemailDeleteV1 => assert allCapabilities[30] == c;
-    case SmsLatestSenderV1 => assert allCapabilities[31] == c;
-    case SmsLatestSenderV2 => assert allCapabilities[32] == c;
-    case NotesRecordV1 => assert allCapabilities[33] == c;
-    case PhotosViewSelectedV1 => assert allCapabilities[34] == c;
-    case CameraLibraryIdV1 => assert allCapabilities[35] == c;
-    case CameraCaptureLensV1 => assert allCapabilities[36] == c;
-    case SmsComposeV2 => assert allCapabilities[37] == c;
-    case ContactsWriteV2 => assert allCapabilities[38] == c;
-    case ContactsShowV1 => assert allCapabilities[39] == c;
-    case ContactsReadV1 => assert allCapabilities[40] == c;
-    case ContactsLookupV1 => assert allCapabilities[41] == c;
-    case PhoneKeypadV1 => assert allCapabilities[42] == c;
-    case BrowserSearchV1 => assert allCapabilities[43] == c;
-    case BrowserTabsV1 => assert allCapabilities[44] == c;
-    case BrowserTabsCloseAllV1 => assert allCapabilities[45] == c;
-    case BrowserTabsShowV1 => assert allCapabilities[46] == c;
-    case BrowserFindV1 => assert allCapabilities[47] == c;
-    case BrowserHistoryV1 => assert allCapabilities[48] == c;
-    case BrowserOpenNewTabV1 => assert allCapabilities[49] == c;
-    case BrowserOpenDirectV1 => assert allCapabilities[50] == c;
-    case FilesShownTargetV1 => assert allCapabilities[51] == c;
-    case TelephonyViewsV1 => assert allCapabilities[52] == c;
-    case ContactsDraftV1 => assert allCapabilities[53] == c;
-    case CalendarDraftV1 => assert allCapabilities[54] == c;
+    case CalendarLocalEventV1 => assert recordCapabilities[0] == c;
+    case CalendarCreateV1 => assert recordCapabilities[1] == c;
+    case CalendarNextReadV1 => assert recordCapabilities[2] == c;
+    case CalendarAgendaReadV1 => assert recordCapabilities[3] == c;
+    case CalendarAvailabilityReadV1 => assert recordCapabilities[4] == c;
+    case CalendarNamedReadV1 => assert recordCapabilities[5] == c;
+    case NamedTargetV1 => assert recordCapabilities[6] == c;
+    case NotesLocalRecordV1 => assert recordCapabilities[7] == c;
+    case NotesQueryV1 => assert recordCapabilities[8] == c;
+    case NotesSearchV1 => assert recordCapabilities[9] == c;
+    case NotesListFilterV1 => assert recordCapabilities[10] == c;
+    case NotesOrganizeV1 => assert recordCapabilities[11] == c;
+    case RemindersLocalRecordV1 => assert recordCapabilities[12] == c;
+    case RemindersLocalRecordV2 => assert recordCapabilities[13] == c;
+    case RemindersCreateV1 => assert recordCapabilities[14] == c;
+    case PhotosLibraryV1 => assert recordCapabilities[15] == c;
+    case PhotosViewV1 => assert recordCapabilities[16] == c;
+    case CameraCapturePhotoV1 => assert recordCapabilities[17] == c;
+    case FilesBrowserV1 => assert otherCapabilities[0] == c;
+    case MapsSelectedReadV1 => assert otherCapabilities[1] == c;
+    case ClockHandoffV1 => assert otherCapabilities[2] == c;
+    case ClockHandoffV2 => assert otherCapabilities[3] == c;
+    case SmsSendV1 => assert otherCapabilities[4] == c;
+    case MmsSendV1 => assert otherCapabilities[5] == c;
+    case SmsComposeV1 => assert otherCapabilities[6] == c;
+    case MessagesReadV1 => assert otherCapabilities[7] == c;
+    case PhoneDialV1 => assert otherCapabilities[8] == c;
+    case PhoneCallV1 => assert otherCapabilities[9] == c;
+    case ContactsWriteV1 => assert otherCapabilities[10] == c;
+    case VoicemailReadV1 => assert otherCapabilities[11] == c;
+    case VoicemailDeleteV1 => assert otherCapabilities[12] == c;
+    case SmsLatestSenderV1 => assert otherCapabilities[13] == c;
+    case SmsLatestSenderV2 => assert otherCapabilities[14] == c;
+    case NotesRecordV1 => assert otherCapabilities[15] == c;
+    case PhotosViewSelectedV1 => assert otherCapabilities[16] == c;
+    case PhotosViewNewestV1 => assert otherCapabilities[17] == c;
+    case CameraLibraryIdV1 => assert otherCapabilities[18] == c;
+    case CameraCaptureLensV1 => assert otherCapabilities[19] == c;
+    case SmsComposeV2 => assert otherCapabilities[20] == c;
+    case ContactsWriteV2 => assert otherCapabilities[21] == c;
+    case ContactsShowV1 => assert otherCapabilities[22] == c;
+    case ContactsReadV1 => assert otherCapabilities[23] == c;
+    case ContactsLookupV1 => assert otherCapabilities[24] == c;
+    case PhoneKeypadV1 => assert otherCapabilities[25] == c;
+    case BrowserSearchV1 => assert otherCapabilities[26] == c;
+    case BrowserTabsV1 => assert otherCapabilities[27] == c;
+    case BrowserTabsCloseAllV1 => assert otherCapabilities[28] == c;
+    case BrowserTabsShowV1 => assert otherCapabilities[29] == c;
+    case BrowserFindV1 => assert otherCapabilities[30] == c;
+    case BrowserHistoryV1 => assert otherCapabilities[31] == c;
+    case BrowserOpenNewTabV1 => assert otherCapabilities[32] == c;
+    case BrowserOpenDirectV1 => assert otherCapabilities[33] == c;
+    case FilesShownTargetV1 => assert otherCapabilities[34] == c;
+    case TelephonyViewsV1 => assert otherCapabilities[35] == c;
+    case ContactsDraftV1 => assert otherCapabilities[36] == c;
+    case CalendarDraftV1 => assert otherCapabilities[37] == c;
+    case CalendarDayReadV1 => assert otherCapabilities[38] == c;
+    case CalendarEditDraftV1 => assert otherCapabilities[39] == c;
+    case MessagesRecentReadV1 => assert otherCapabilities[40] == c;
+    case CallsRecentReadV1 => assert otherCapabilities[41] == c;
+    case ScreenControlV1 => assert otherCapabilities[42] == c;
+    case SystemControlsV1 => assert otherCapabilities[43] == c;
+  }
+  CapabilityVocabularyUnion();
+  if c !in recordCapabilities {
+    var p := (set_x: Capability) => !((set_x in recordCapabilities));
+    ProofLib.FilterMember(p, otherCapabilities, c);
+    assert c in ProofLib.Filter(p, otherCapabilities);
   }
 }
 

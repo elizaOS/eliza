@@ -1,0 +1,26 @@
+// spec/core/media.md, "Story: Infer media type with the established precedence"
+import { assert, it } from "@effect/vitest"
+import { detectMimePromise, extensionForMime, getFileExtension } from "../src/media/mime.vibe"
+
+it("MIME lookup guards prototype properties, strips header parameters, and handles dotfiles and query suffixes (spec/core/media.md, \"Story: Infer media type with the established precedence\")", async () => {
+  assert.strictEqual(extensionForMime("toString"), undefined)
+  assert.strictEqual(extensionForMime("constructor"), undefined)
+  assert.strictEqual(extensionForMime("valueOf"), undefined)
+  assert.strictEqual(extensionForMime("__proto__"), undefined)
+
+  assert.strictEqual(extensionForMime("image/png; charset=utf-8"), ".png")
+  assert.strictEqual(extensionForMime("  IMAGE/JPEG ; quality=90 "), ".jpg")
+  assert.strictEqual(extensionForMime("text/plain;charset=UTF-8"), ".txt")
+
+  assert.strictEqual(getFileExtension("/path/to/.env"), undefined)
+  assert.strictEqual(getFileExtension(".gitignore"), undefined)
+  assert.strictEqual(getFileExtension("/path/to/.config.json"), ".json")
+  assert.strictEqual(getFileExtension("/uploads/photo.png?token=abc#frag"), ".png")
+  assert.strictEqual(getFileExtension("archive.tar.gz#section"), ".gz")
+  assert.strictEqual(getFileExtension("/uploads/photo#1.png"), ".png")
+  assert.strictEqual(getFileExtension("/uploads/report?draft.pdf"), ".pdf")
+  assert.strictEqual(getFileExtension("/uploads/photo.png?v=1.2"), ".png")
+
+  const detected = await detectMimePromise({ filePath: "/uploads/photo.png?v=1" })
+  assert.strictEqual(detected, "image/png")
+})

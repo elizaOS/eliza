@@ -1,24 +1,25 @@
-// spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+// spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
 import {
+  defineAction,
   isBlockedHostname,
   isPrivateIpAddress,
   stripHtmlRawTextElements,
   toWellFormedUnicode,
   type Action,
   type ActionResult,
+  type IAgentRuntime,
   type ProviderDataRecord,
 } from "@elizaos/core"
+import { codingWebSearch, codingWebSearchOffered, publicWebFetch, webFetch, type WebFetchInput } from "../../gen/codingTools__fileSession.effect.vibe"
 import { mayFetchPublicWeb } from "../../gen/codingTools__webGuard.effect.vibe"
 import {
-  DEFAULT_OUTPUT_MAX_BYTES,
-  DEFAULT_OUTPUT_MAX_LINES,
   failureToActionResult,
-  readStringParam,
+  given,
+  settled,
   successActionResult,
-  truncateHead,
+  truncateHeadWithFooter,
 } from "../lib/format.vibe"
 import { envVar } from "../lib/security.vibe"
-import { CODING_TOOLS_CONTEXTS } from "../types.vibe"
 
 const WEB_MAX_BYTES = 262_144
 const WEB_TIMEOUT_MS = 15_000
@@ -255,99 +256,96 @@ export async function guardedHttpsFetch(url: string, signal?: AbortSignal): Prom
   )
 }
 
-const WEB_ACTION_BASE = {
-  contexts: [...CODING_TOOLS_CONTEXTS, "web"],
-  contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS, "web"] },
-  roleGate: { minRole: "ADMIN" as const },
+async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag">): Promise<ActionResult> {
+  if (!isCodingWebFetchEnabled()) {
+    return failureToActionResult({ reason: "disabled", message: "WEB_FETCH disabled via ELIZA_WEB_FETCH" })
+  }
+  if (!page.url) return failureToActionResult({ reason: "missing_param", message: "url is required" })
+  const checked = validatePublicUrl(page.url, false)
+  if (!checked.ok) return failureToActionResult({ reason: "path_blocked", message: checked.message })
+
+  let fetched: HttpFetchOutcome
+  try {
+    fetched = await reader(checked.url.href)
+  } catch (err) {
+    return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
+  }
+  const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (!fetched.ok) {
+    return failureToActionResult(
+      { reason: "io_error", message: `WEB_FETCH returned HTTP ${fetched.status}` },
+      { url: fetched.url, status: fetched.status, contentType: mime },
+    )
+  }
+  const sizeCheck = mayFetchPublicWeb({
+    killSwitchOff: false,
+    isHttps: true,
+    hasCredentials: false,
+    hasCustomPort: false,
+    isPrivateOrBlockedHost: false,
+    hasSensitiveQuery: false,
+    isRedirectDowngrade: false,
+    bodyBytes: new TextEncoder().encode(fetched.text).byteLength,
+    maxBytes: WEB_MAX_BYTES,
+  })
+  if (!sizeCheck) {
+    return failureToActionResult({ reason: "invalid_param", message: "response exceeds safety byte ceiling" })
+  }
+  const extractPath = given(page.extract)
+  let rendered = fetched.text
+  if (extractPath) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(fetched.text)
+    } catch {
+      return failureToActionResult({ reason: "invalid_param", message: "extract requires a JSON response" })
+    }
+    const extracted = resolveJsonPath(parsed, extractPath)
+    if (extracted === undefined) {
+      return failureToActionResult({ reason: "no_match", message: `extract path not found: ${extractPath}` })
+    }
+    rendered = typeof extracted === "string" ? extracted : JSON.stringify(extracted, null, 2)
+  } else if (mime.includes("html")) {
+    rendered = htmlToReadableText(fetched.text)
+  }
+  const bounded = truncateHeadWithFooter(rendered)
+  const data: ProviderDataRecord = {
+    url: fetched.url,
+    status: fetched.status,
+    contentType: mime,
+    truncated: bounded.truncated,
+  }
+  return successActionResult(bounded.text, data, data)
+}
+
+const WEB_TOOL = {
   cacheStable: true,
   cacheScope: "agent" as const,
   toolSchemaStrict: true,
   modelClass: "TEXT_SMALL" as const,
 }
 
-export function createWebFetchAction(reader: WebFetchReader = guardedHttpsFetch): Action {
-  return {
-    name: "WEB_FETCH",
-    ...WEB_ACTION_BASE,
-    similes: ["FETCH_URL", "READ_URL", "HTTP_GET"],
-    description: "Fetch one public HTTPS URL (HTML -> readable text, or JSON with optional dot-path extract). Blocks private networks and plaintext downgrades.",
-    descriptionCompressed: "Fetch public HTTPS URL (optional JSON extract path).",
-    parameters: [
-      { name: "extract", description: "Optional JSON dot/index path to extract.", descriptionCompressed: "JSON path", required: false, schema: { type: "string" } },
-      { name: "url", description: "Public HTTPS URL.", descriptionCompressed: "HTTPS URL", required: true, schema: { type: "string" } },
-    ],
-    validate: async () => isCodingWebFetchEnabled(),
-    summarize: (result, params) => result?.success && typeof params.url === "string" ? `WEB_FETCH ${params.url}` : undefined,
-    handler: async (_runtime, _message, _state, options): Promise<ActionResult> => {
-      if (!isCodingWebFetchEnabled()) {
-        return failureToActionResult({ reason: "disabled", message: "WEB_FETCH disabled via ELIZA_WEB_FETCH" })
-      }
-      const rawUrl = readStringParam(options, "url")
-      if (!rawUrl) return failureToActionResult({ reason: "missing_param", message: "url is required" })
-      const checked = validatePublicUrl(rawUrl, false)
-      if (!checked.ok) return failureToActionResult({ reason: "path_blocked", message: checked.message })
+const WEB_FETCH_TOOL = {
+  ...WEB_TOOL,
+  similes: ["FETCH_URL", "READ_URL", "HTTP_GET"],
+  description: "Fetch one public HTTPS URL (HTML -> readable text, or JSON with optional dot-path extract). Blocks private networks and plaintext downgrades.",
+  descriptionCompressed: "Fetch public HTTPS URL (optional JSON extract path).",
+  describe: {
+    extract: "JSON path",
+    url: "HTTPS URL",
+  },
+  validate: async () => isCodingWebFetchEnabled(),
+  summarize: (result: ActionResult | undefined, params: Record<string, unknown>) => result?.success && typeof params.url === "string" ? `WEB_FETCH ${params.url}` : undefined,
+}
 
-      let fetched: HttpFetchOutcome
-      try {
-        fetched = await reader(checked.url.href)
-      } catch (err) {
-        return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
-      }
-      const sizeCheck = mayFetchPublicWeb({
-        killSwitchOff: false,
-        isHttps: true,
-        hasCredentials: false,
-        hasCustomPort: false,
-        isPrivateOrBlockedHost: false,
-        hasSensitiveQuery: false,
-        isRedirectDowngrade: false,
-        bodyBytes: new TextEncoder().encode(fetched.text).byteLength,
-        maxBytes: WEB_MAX_BYTES,
-      })
-      if (!sizeCheck) {
-        return failureToActionResult({ reason: "invalid_param", message: "response exceeds safety byte ceiling" })
-      }
-      const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
-      const extractPath = readStringParam(options, "extract")
-      let rendered = fetched.text
-      if (mime === "application/json" || mime.endsWith("+json")) {
-        if (extractPath) {
-          try {
-            const parsed = JSON.parse(fetched.text)
-            const extracted = resolveJsonPath(parsed, extractPath)
-            if (extracted === undefined) {
-              return failureToActionResult({ reason: "no_match", message: `extract path not found: ${extractPath}` })
-            }
-            rendered = typeof extracted === "string" ? extracted : JSON.stringify(extracted, null, 2)
-          } catch {
-            return failureToActionResult({ reason: "invalid_param", message: "response body is not valid JSON" })
-          }
-        }
-      } else if (mime.includes("html")) {
-        rendered = htmlToReadableText(fetched.text)
-      }
-      const bounded = truncateHead(rendered, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-      const data: ProviderDataRecord = {
-        url: fetched.url,
-        status: fetched.status,
-        contentType: mime,
-        truncated: bounded.truncated,
-      }
-      return successActionResult(bounded.text, data, data)
-    },
-  }
+export function createWebFetchAction(reader: WebFetchReader = guardedHttpsFetch): Action {
+  return defineAction(webFetch, { ...WEB_FETCH_TOOL, handle: { FetchPage: async (page) => settled(await fetchPage(reader, page)) } })
 }
 
 export const webFetchAction: Action = createWebFetchAction()
 
-export function createWebFetchEdgeAction(reader?: WebFetchReader): Action {
-  const base = createWebFetchAction(reader)
-  return {
-    ...base,
-    roleGate: { minRole: "GUEST" },
-    contexts: ["web", "general"],
-    contextGate: { anyOf: ["web", "general"] },
-  }
+export function createWebFetchEdgeAction(reader: WebFetchReader = guardedHttpsFetch): Action {
+  return defineAction(publicWebFetch, { ...WEB_FETCH_TOOL, handle: { FetchPublicPage: async (page) => settled(await fetchPage(reader, page)) } })
 }
 
 export type KeylessSearchParseResult =
@@ -401,6 +399,7 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
   }
 
   const collected: string[] = []
+  let sawSearchOutcome = false
   for (const frame of frames) {
     if (typeof frame !== "object" || frame === null) continue
     const envelope = frame as {
@@ -426,13 +425,18 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
     if (Array.isArray(result.content)) {
       for (const item of result.content) {
         if (typeof item === "object" && item !== null && typeof (item as { text?: unknown }).text === "string") {
+          sawSearchOutcome = true
           const piece = (item as { text: string }).text.trim()
           if (piece.length > 0 && !isEmptySearchPayload(piece)) collected.push(piece)
         }
       }
     }
   }
-  if (collected.length === 0) return { kind: "empty" }
+  if (collected.length === 0) {
+    return sawSearchOutcome
+      ? { kind: "empty" }
+      : { kind: "error", message: "Public web search returned a malformed response" }
+  }
   return { kind: "ok", text: collected.join("\n\n") }
 }
 
@@ -468,43 +472,58 @@ export async function runCodingKeylessWebSearch(query: string, signal?: AbortSig
   return { text: parsed.text, provider: "parallel" }
 }
 
-export const webSearchAction: Action = {
-  name: "WEB_SEARCH",
-  ...WEB_ACTION_BASE,
-  similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
-  description: "Search the public web for external docs or current facts.",
-  descriptionCompressed: "Search public web by query.",
-  parameters: [
-    { name: "query", description: "Search query.", descriptionCompressed: "Query", required: true, schema: { type: "string" } },
-  ],
-  validate: async () => isCodingWebSearchEnabled(),
-  summarize: (result, params) => result?.success && typeof params.query === "string" ? `WEB_SEARCH ${params.query}` : undefined,
-  handler: async (_runtime, _message, _state, options): Promise<ActionResult> => {
-    const disabledBy = webSearchDisabledBy()
-    if (disabledBy !== undefined) {
-      return failureToActionResult({ reason: "disabled", message: `WEB_SEARCH disabled via ${disabledBy}` })
+const WEB_SEARCH_PLUGIN_ACTION = "WEB_SEARCH"
+
+export function codingWebSearchAvailable(runtime: IAgentRuntime): boolean {
+  return codingWebSearchOffered({
+    searchEnabled: isCodingWebSearchEnabled(),
+    webSearchRegistered: runtime.actions.some(({ name }) => name === WEB_SEARCH_PLUGIN_ACTION),
+  })
+}
+
+export function createWebSearchAction(searcher: typeof runCodingKeylessWebSearch = runCodingKeylessWebSearch): Action {
+  return defineAction(codingWebSearch, {
+    ...WEB_TOOL,
+    similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
+    description: "Search the public web for external docs or current facts.",
+    descriptionCompressed: "Search public web by query.",
+    describe: {
+      query: "Query",
+    },
+    validate: async (runtime) => codingWebSearchAvailable(runtime),
+    summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
+    handle: {
+      SearchWeb: async (search) => settled(await searchWeb(searcher, search.query)),
+    },
+  })
+}
+
+export const webSearchAction: Action = createWebSearchAction()
+
+async function searchWeb(searcher: typeof runCodingKeylessWebSearch, query: string): Promise<ActionResult> {
+  const disabledBy = webSearchDisabledBy()
+  if (disabledBy !== undefined) {
+    return failureToActionResult({ reason: "disabled", message: `CODING_WEB_SEARCH disabled via ${disabledBy}` })
+  }
+  if (query.trim().length === 0) {
+    return failureToActionResult({ reason: "missing_param", message: "query is required" })
+  }
+  try {
+    const result = await searcher(query.trim())
+    if (!result) {
+      return failureToActionResult(
+        { reason: "no_match", message: "search returned no usable results" },
+        { action: "CODING_WEB_SEARCH", provider: null },
+      )
     }
-    const query = readStringParam(options, "query") ?? readStringParam(options, "q") ?? readStringParam(options, "objective")
-    if (!query || query.trim().length === 0) {
-      return failureToActionResult({ reason: "missing_param", message: "query is required" })
+    const bounded = truncateHeadWithFooter(result.text)
+    const data: ProviderDataRecord = {
+      action: "CODING_WEB_SEARCH",
+      provider: result.provider,
+      truncated: bounded.truncated,
     }
-    try {
-      const result = await runCodingKeylessWebSearch(query.trim())
-      if (!result) {
-        return failureToActionResult(
-          { reason: "no_match", message: "search returned no usable results" },
-          { action: "WEB_SEARCH", provider: null },
-        )
-      }
-      const bounded = truncateHead(result.text, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-      const data: ProviderDataRecord = {
-        action: "WEB_SEARCH",
-        provider: result.provider,
-        truncated: bounded.truncated,
-      }
-      return successActionResult(bounded.text, data, data)
-    } catch (err) {
-      return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
-    }
-  },
+    return successActionResult(bounded.text, data, data)
+  } catch (err) {
+    return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
+  }
 }

@@ -13,6 +13,8 @@ import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainK
 
 import type { PublicInferenceCapacity, PublicInferenceOperation, PublicInferencePermit } from "./public-inference-capacity.vibe"
 import type { DurableProviderAdmission } from "./inference-runtime.vibe"
+import { type Shortfall } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { Schemas } from "../../gen/cloud__shared__types.effect.vibe"
 
 export interface CachedInference {
   readonly grant: ObservedInferenceGrant
@@ -53,11 +55,14 @@ end
 const reserveReceipts = wireMoney + `
 local sponsoredService = {SponsoredInference='MeteredInference', SponsoredSpeech='MeteredSpeech', SponsoredMaps='MeteredMaps'}
 local function allocate(pool, leaseId, receipts)
-  local lease = redis.call('HMGET', pool, 'id', 'state', 'expires', 'allowance', 'credit')
-  if lease[1] ~= leaseId or lease[2] ~= 'open' or tonumber(lease[3]) <= receipts[1].at then return 'funding-unavailable' end
-  local allowance, credit = tonumber(lease[4]), tonumber(lease[5])
-  if not validAmount(allowance) or not validAmount(credit) then return 'funding-unavailable' end
   local sponsor = sponsoredService[receipts[1].lane]
+  local allowance, credit
+  if not sponsor then
+    local lease = redis.call('HMGET', pool, 'id', 'state', 'expires', 'allowance', 'credit')
+    if lease[1] ~= leaseId or lease[2] ~= 'open' or tonumber(lease[3]) <= receipts[1].at then return 'funding-unavailable' end
+    allowance, credit = tonumber(lease[4]), tonumber(lease[5])
+    if not validAmount(allowance) or not validAmount(credit) then return 'funding-unavailable' end
+  end
   for _,receipt in ipairs(receipts) do
     local quote = tonumber(receipt.quote)
     if not validAmount(quote) or sponsoredService[receipt.lane] ~= sponsor or (sponsor and receipt.key.service ~= sponsor) then return 'funding-unavailable' end
@@ -371,9 +376,9 @@ const Receipt = Schema.Struct({
   publicUnsent: Schema.optionalKey(Schema.Literal(true)),
   owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
   key: Schema.Struct({
-    service: Schema.Literals(["MeteredInference", "MeteredSpeech", "MeteredMaps"]), caller: Schema.String, requestId: Schema.String,
+    service: Schemas.MeteredService, caller: Schema.String, requestId: Schema.String,
     part: Schema.Union([Schema.Struct({ tag: Schema.Literal("WholeRequest") }), Schema.Struct({
-      tag: Schema.Literal("SpeechWindow"), direction: Schema.Literals(["Transcribe", "Synthesize"]), window: Amount
+      tag: Schema.Literal("SpeechWindow"), direction: Schemas.SpeechDirection, window: Amount
     })])
   }),
   lane: Schema.Literals(["SponsoredInference", "SponsoredSpeech", "SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"]),
@@ -664,7 +669,7 @@ interface SpeechWindowFunding {
 
 export type CachedSpeechHolds = { readonly attemptId: string; readonly transcribe: string; readonly synthesize: string }
 type SpeechFunding = { readonly kind: "funded"; readonly holds: CachedSpeechHolds; readonly supplierStartsBefore?: number }
-  | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
+  | { readonly kind: "short"; readonly shortfall: Shortfall }
 
 function speechPermitKey(cache: InferenceCache, supplier: PublicInferencePermit): string {
   return cache.prefix + "usage:permit:" + supplier.id
@@ -712,7 +717,7 @@ export effect function fundCachedSpeechWindow(access: CachedInference, { socket,
   if (supplier !== undefined) keys.push(speechPermitKey(cache, supplier))
   const holds = { attemptId, transcribe: stt.key, synthesize: tts.key }
   const result = try runSpeechReceiptCommand(access, socket, holds,
-    ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.complimentaryCompute }),
+    ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.includedPlanUsage || grant.complimentaryCompute }),
       stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key], supplier)
   if (result === "fresh") return { kind: "funded", holds, supplierStartsBefore: supplier?.startsBefore }
   if (result === "funding-unavailable" || result === "daily-unavailable" || result === "supplier-expired" || result === "allowance-short" ||

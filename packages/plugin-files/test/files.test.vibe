@@ -1,13 +1,14 @@
 // spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed"; spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"; spec/files/requests.md, "Story: Open the file I asked for, and only from what I was shown"; spec/files/requests.md, "Story: Claim an empty or complete folder only when the listing knows"; spec/files/shownTargets.md, "Story: Name what Files shows without leaking or guessing a file"; spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"
 import { assert, it } from "@effect/vitest"
+import type { ServiceTypeName } from "@elizaos/core"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import type { ElizaFilesPlugin } from "@elizaos/os-bridges"
+import type { ElizaFilesPlugin, FileOutcomeRow } from "@elizaos/os-bridges"
 import {
   decodeFilesFilter, FilesVolume, filesReviews, filesView, nativeVolume, runBatch, undoBatch, type OpenPorts, FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY, FILES_SHOWN_TARGET_GUIDANCE, FilesOperationRefused, filesContextAllowed, filesContextNotice, filesOperationAdmitted, filesToolSurface, type FilesAgentRunner,
 } from "@elizaos/plugin-files-client"
 import { localVolume } from "../src/storage/local-volume.vibe"
 import { workspace } from "../src/workspace.vibe"
-import { plugin } from "../src/index.vibe"
+import { DeviceFilesystemService, deviceFilesystem, deviceFilesystemServiceKey, plugin } from "../src/index.vibe"
 import { registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { filesProposalFamily } from "../src/device-proposals.vibe"
 
@@ -75,21 +76,36 @@ effect function storage(files: Readonly<Record<string, string>>) {
   return { root, fs, at: (name: string) => path.join(root, name) }
 }
 
-function fakeDevice(answer: (paths: readonly string[], call: number) => readonly { path: string; status: string; to?: string }[] | undefined, listed: { truncated?: boolean; entries?: boolean }) {
+function fakeDevice(answer: (paths: readonly string[], call: number) => readonly FileOutcomeRow[] | undefined, listed: { truncated?: boolean; entries?: boolean }) {
   let calls = 0
   const ready = <A>(extra: A) => Promise.resolve({ status: "ready" as const, ...extra })
+  const unavailable = () => Promise.resolve({ status: "unavailable" as const })
   const entry = { path: "Download/a.pdf", name: "a.pdf", directory: false, mimeType: "application/pdf", size: 3, modified: 1 }
   const outcomes = (paths: readonly string[]) => {
     const rows = answer(paths, calls++)
     return rows === undefined ? Promise.reject(new Error("bridge lost")) : ready({ outcomes: rows })
   }
-  const plugin = {
+  const plugin: ElizaFilesPlugin = {
+    storageState: () => ready({ volumes: [] }),
+    storageRequestAccess: () => unavailable(),
     storageList: () => ready({ ...(listed.entries === false ? {} : { entries: [entry] }), ...(listed.truncated === undefined ? {} : { truncated: listed.truncated }) }),
+    storageCategory: () => unavailable(),
     storageQuery: () => ready({ entries: [entry], truncated: listed.truncated }),
-    storageTrash: ({ paths }: { paths: readonly string[] }) => outcomes(paths),
-    storageTransfer: ({ paths }: { paths: readonly string[] }) => outcomes(paths),
-    storageRestore: ({ ids }: { ids: readonly string[] }) => ready({ outcomes: ids.map((id) => ({ path: id, status: "restored", to: `Download/${id}` })) }),
-  } as unknown as ElizaFilesPlugin
+    storageReviewedIdentities: () => unavailable(),
+    storageTrash: ({ paths }) => outcomes(paths),
+    storageTransfer: ({ paths }) => outcomes(paths),
+    storageRename: () => unavailable(),
+    storageCreateFolder: () => unavailable(),
+    storageTrashList: () => ready({ items: [] }),
+    storageRestore: ({ ids }) => ready({ outcomes: ids.map((id) => ({ path: id, status: "restored" as const, to: `Download/${id}` })) }),
+    storageEmptyTrash: () => unavailable(),
+    storageShare: () => unavailable(),
+    storageOpen: () => unavailable(),
+    storageSelect: () => unavailable(),
+    storageWatch: () => unavailable(),
+    storageUnwatch: () => unavailable(),
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+  }
   return { plugin, calls: () => calls }
 }
 
@@ -238,11 +254,19 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
       const throughToday = { from: noon, to: "2026-11-23" }
       const dateFilter = try decodeFilesFilter(throughToday)
       const reversedRange = try Effect.flip(decodeFilesFilter({ from: tomorrow, to: throughToday.to }))
+      const rolledDay = try Effect.flip(decodeFilesFilter({ from: "2026-02-31" }))
+      const rolledLeapDay = try Effect.flip(decodeFilesFilter({ to: "2026-02-29" }))
+      const rolledHour = try Effect.flip(decodeFilesFilter({ from: "2026-11-23T24:00" }))
+      const realLeapDay = try decodeFilesFilter({ from: "2024-02-29", to: "2024-02-29" })
       const acrossEarlyYears = { from: "0099-12-31", to: "0100-01-01" }
       const earlyYearFilter = try decodeFilesFilter(acrossEarlyYears)
       assert.deepEqual(dateFilter, throughToday)
       assert.deepEqual(earlyYearFilter, acrossEarlyYears)
       assert.equal(reversedRange._tag, "FilterRefused")
+      assert.equal(rolledDay._tag, "FilterRefused")
+      assert.equal(rolledLeapDay._tag, "FilterRefused")
+      assert.equal(rolledHour._tag, "FilterRefused")
+      assert.deepEqual(realLeapDay, { from: "2024-02-29", to: "2024-02-29" })
       const local = try on(localVolume(root), effect { return ((try FilesVolume).list("Download") catch () => undefined) })
       const empty = try on(localVolume(root), effect { return try (try FilesVolume).query({ text: "nothing" }) })
       const filenameMatches = try on(localVolume(root), effect {
@@ -490,6 +514,7 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       const outside = try fs.makeTempDirectoryScoped({ prefix: "files-outside-" })
       const files = workspace(path.join(state, "workspace"))
       try files.write("notes/today.md", "# Today")
+      try files.write("notes/img.png", "iVBORw0KGgoAAAANSUhEUg==", "base64")
       try fs.writeFileString(path.join(outside, "secret.txt"), "secret")
       try fs.symlink(outside, path.join(state, "workspace", "escape"))
       const refusals = try.all [
@@ -504,13 +529,47 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
         Effect.flip(files.write("", "x")),
       ]
       const read = try files.read("./notes//today.md")
+      const binary = try files.read("notes/img.png", "base64")
       const listed = try files.list("")
       try check(() => {
         assert.equal(read, "# Today")
+        assert.equal(binary, "iVBORw0KGgoAAAANSUhEUg==")
         assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
       })
       assert.equal(try fs.exists(path.join(outside, "planted.txt")), false)
+      const runtime = try Effect.try(() => chatRuntime())
+      assert.isUndefined(deviceFilesystem(runtime))
+      assert.equal(deviceFilesystemServiceKey.key, "device_filesystem")
+      const started = try Effect.try(() => new DeviceFilesystemService(runtime))
+      runtime.services.set(DeviceFilesystemService.serviceType as ServiceTypeName, [started])
+      const found = deviceFilesystem(runtime)
+      try check(() => {
+        assert.strictEqual(found, started)
+        assert.isFunction(found?.read)
+        assert.isFunction(found?.write)
+        assert.isFunction(found?.list)
+      })
+    })
+  }
+})
+
+it.effect('Concurrent transfers of same-named files keep both copies (spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ "A/lease.pdf": "from-A", "B/lease.pdf": "from-B", "Dest/keep.txt": "keep" })
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const first = try forkChild(volume.transfer({ paths: ["A/lease.pdf"], dest: "Dest", copy: false }))
+        const second = try forkChild(volume.transfer({ paths: ["B/lease.pdf"], dest: "Dest", copy: false }))
+        const rows = [...(try Fiber.join(first)), ...(try Fiber.join(second))]
+        const bodies = [try fs.readFileString(at("Dest/lease.pdf")), try fs.readFileString(at("Dest/lease (1).pdf"))]
+        try check(() => {
+          assert.deepEqual(rows.map((row) => row.status), ["moved", "moved"])
+          assert.deepEqual(rows.map((row) => row.to).sort(), ["Dest/lease (1).pdf", "Dest/lease.pdf"])
+          assert.deepEqual([...bodies].sort(), ["from-A", "from-B"])
+        })
+      }
     })
   }
 })

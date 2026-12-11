@@ -175,6 +175,44 @@ pure val artifactSizeValues = Set(0, 100, 500)
 pure val limitValues = Set(50, 1000)
 ```
 
+### SHELL runs commands and manages background jobs and history for an admin
+
+SHELL runs a command in the conversation's working directory (`run`, the one
+assumed when none is named), pages an output artifact, starts, polls, writes
+to, kills and lists background jobs, and views or clears the command history.
+A foreground command files its effect after a successful exit. Starting a
+job and writing its input file their effects once the shell accepts them.
+A kill files its effect with the terminal state reported by the shell. For
+a running job, the shell requests termination and records the job as
+killed. For a job that already ended, it reports the existing terminal
+state. Clearing the history files an effect after the clear. A foreground
+command that fails or times out files nothing, and a refused request files
+nothing. The shell session's steps are checked as functions, so the effects
+declare that they lack machine proofs.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type ArtifactStream = Stdout | Stderr
+type ShellToolInput =
+  | Run({ command: str, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, cwd: O::MaybeText, timeout: O::MaybeInt })
+  | ReadOutputArtifact({ artifact_limit: O::MaybeInt, artifact_offset: O::MaybeInt, artifact_stream: ArtifactStream, handle: str })
+  | StartBackground({ command: str, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, cwd: O::MaybeText })
+  | PollBackground({ handle: str, stderr_offset: O::MaybeInt, stdout_offset: O::MaybeInt })
+  | WriteBackground({ confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, handle: str, stdin: str })
+  | KillBackground({ handle: str })
+  | ListBackground
+  | ClearHistory
+  | ViewHistory({ limit: O::MaybeInt })
+pure val unmodeledShellStep: str = "the shell session's steps are checked as functions, not driven as a machine that returns a proof"
+pure val shellTool: Action = { name: "SHELL", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: "shell.run", on: "Run", resource: "shell.command", binding: Unmodeled(unmodeledShellStep), commit: Durable },
+  { name: "shell.start_background", on: "StartBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
+  { name: "shell.write_background", on: "WriteBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
+  { name: "shell.kill_background", on: "KillBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: Durable },
+  { name: "shell.clear_history", on: "ClearHistory", resource: "shell.history", binding: Unmodeled(unmodeledShellStep), commit: Durable } ] }
+```
+
 ### Shell session invariants and reachability
 
 For the single tracked background session slot, `bgActiveCount` stays within `[0, 16]` and equals `1` when running and `0` otherwise; output cursors never exceed produced bytes, challenges are consumed on use and never by the message that issued them, and each workflow is reachable.
@@ -197,6 +235,9 @@ pure def lawIssuingMessageCannotConfirm(s: ShellSession, digest: str, cwd: str, 
 pure def stepBgCursorMonotone(before: ShellSession, via: str, after: ShellSession): bool =
   via == "pollBackground" implies after.bgStdoutCursor >= before.bgStdoutCursor
 pure def sometimesDestructiveConfirmed(s: ShellSession): bool = s.destructiveRuns > 0
+pure val eval_witness_sometimesDestructiveConfirmed = (("issueChallenge", "d1", "/work", "owner", "m1"), ("consumeChallenge", "d1", "/work", "owner", "m2"))
 pure def sometimesBgPolledAndKilled(s: ShellSession): bool = s.bgStatus == BgKilled and s.bgStdoutCursor > 0
+pure val eval_witness_sometimesBgPolledAndKilled = ("startBackground", ("appendBgOutput", 10), ("pollBackground", 0), "killBackground")
 pure def sometimesArtifactPaged(s: ShellSession): bool = s.artifactReads > 0
+pure val eval_witness_sometimesArtifactPaged = (("createArtifact", 100), ("readArtifactPage", 0, 50))
 ```

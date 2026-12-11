@@ -32,7 +32,7 @@ public final class AgentConfig {
   private static final Pattern VIEW_ID = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
   private static final Pattern VIEW_PATH = Pattern.compile("/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+");
   private static final Pattern VIEW_ALIAS = Pattern.compile("[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?");
-  private static final int MAX_VIEWS = 32, MAX_VIEW_BYTES = 16384;
+  private static final int MAX_VIEWS = 64, MAX_VIEW_BYTES = 16384;
   private static final int OWN_KEY_MAX_UNITS = 1024;
   private static final BigDecimal SAFE_INTEGER = BigDecimal.valueOf(9007199254740991L);
   private static final Set<String> HOST_KEYS = Set.of("schema", "service", "notification", "routes", "nativeRoutes", "cloud", "model", "embeddings",
@@ -151,7 +151,7 @@ public final class AgentConfig {
 
   private static String words(Map<String, Object> words, String key, String name) throws Refused {
     if (!(words.get(key) instanceof String value)) throw new Refused("The agent " + name + " needs a " + key);
-    String trimmed = value.trim();
+    String trimmed = trimLikeJs(value);
     if (trimmed.isEmpty() || trimmed.length() > NOTIFICATION_TEXT_LIMIT) throw new Refused("The agent " + name + " " + key + " is not 1 to 200 characters");
     return trimmed;
   }
@@ -286,15 +286,28 @@ public final class AgentConfig {
     int start = "https://".length(), end = start;
     while (end < url.length() && url.charAt(end) != '/') end++;
     String authority = url.substring(start, end);
-    int colon = authority.lastIndexOf(':');
+    if (authority.startsWith("[")) {
+      int close = authority.indexOf(']');
+      if (close < 2 || !authority.substring(1, close).matches("[0-9A-Fa-f:.]+")
+          || !authority.substring(1, close).contains(":"))
+        return false;
+      if (close == authority.length() - 1) return true;
+      return authority.charAt(close + 1) == ':' && validPort(authority.substring(close + 2));
+    }
+    int colon = authority.indexOf(':');
     if (colon < 0) return !authority.isEmpty();
-    String port = authority.substring(colon + 1);
-    return colon > 0 && !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit) && Integer.parseInt(port) <= 65535;
+    if (authority.indexOf(':', colon + 1) >= 0) return false;
+    return colon > 0 && validPort(authority.substring(colon + 1));
+  }
+
+  private static boolean validPort(String port) {
+    return !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit)
+        && Integer.parseInt(port) <= 65535;
   }
 
   private static List<Object> views(Object value) throws Refused {
     List<Object> views = list(value);
-    if (views == null || views.size() > MAX_VIEWS) throw new Refused("The agent views are a list of at most 32");
+    if (views == null || views.size() > MAX_VIEWS) throw new Refused("The agent views are a list of at most 64");
     Set<String> names = new HashSet<>(), paths = new HashSet<>();
     List<Object> out = new ArrayList<>();
     for (Object item : views) {
@@ -373,6 +386,13 @@ public final class AgentConfig {
   }
 
   private static boolean trimmedLikeJs(String text) { return !jsSpace(text.charAt(0)) && !jsSpace(text.charAt(text.length() - 1)); }
+
+  private static String trimLikeJs(String text) {
+    int start = 0, end = text.length();
+    while (start < end && jsSpace(text.charAt(start))) start++;
+    while (end > start && jsSpace(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
 
   private static boolean jsSpace(char c) {
     return c == ' ' || (c >= 0x09 && c <= 0x0d) || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)

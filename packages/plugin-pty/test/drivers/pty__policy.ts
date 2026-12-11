@@ -4,6 +4,7 @@ import type { Event, PtyPool } from "../../gen/pty__policy.ts"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { PtyConsoleBridge, PtySessionStore, type PtyHandle, type PtySpawn } from "../../src/index.vibe"
+import { chatOwner, routeOperator, type StoreDriver } from "../../src/senders.auth.vibe"
 
 interface DriverPty extends PtyHandle {
   emitExit(code: number): void
@@ -91,6 +92,10 @@ function getOrCreate(key: string): PoolInstance {
   return instance
 }
 
+function driverOf(by: unknown): StoreDriver | undefined {
+  return by === "RouteOperator" ? routeOperator : by === "ChatOwner" ? chatOwner(by) : undefined
+}
+
 function projectState(instance: PoolInstance): PtyPool {
   const raw = instance.store.getPoolState()
   return {
@@ -112,7 +117,7 @@ export const driver: Driver = {
     }
     instances.clear()
   },
-  async dispatch(key: string, event: Event) {
+  async dispatch(key: string, event: Event, by?: unknown) {
     const instance = getOrCreate(key)
     if (event.type === "startPoolSession") {
       if (event.sessionId === "" || instance.idMap.has(event.sessionId)) {
@@ -140,15 +145,28 @@ export const driver: Driver = {
       instance.handles.get(realId)?.emitExit(0)
       return "accepted"
     }
+    if (event.type === "writePoolSession" || event.type === "resizePoolSession") {
+      const realId = instance.idMap.get(event.sessionId)
+      const driver = driverOf(by)
+      if (!realId || !driver) return "refused"
+      try {
+        if (event.type === "writePoolSession") instance.store.write(realId, "x", driver)
+        else instance.store.resize(realId, 80, 24, driver)
+        return "accepted"
+      } catch {
+        return "refused"
+      }
+    }
     if (event.type === "stopPoolSession") {
       const realId = instance.idMap.get(event.sessionId)
-      if (!realId || !instance.store.has(realId)) return "refused"
+      const driver = driverOf(by)
+      if (!realId || !instance.store.has(realId) || !driver) return "refused"
       const handle = instance.handles.get(realId)
       if (handle) {
         handle.killError = event.killSucceeded ? undefined : new Error("EPERM")
       }
       try {
-        await instance.store.stop(realId)
+        await instance.store.stop(realId, driver)
         instance.idMap.delete(event.sessionId)
         instance.reverseIdMap.delete(realId)
         instance.reapCallbacks.delete(realId)

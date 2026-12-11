@@ -15,6 +15,47 @@ module fake {
     readInboxMaxId: number
   }
 
+  export type FakeMedia =
+    | {
+      readonly kind: "photo"
+      readonly id: number
+      readonly bytes: Uint8Array
+      readonly width: number
+      readonly height: number
+      readonly declaredSize?: number
+      readonly progressiveSizes?: readonly number[]
+      readonly ttlSeconds?: number
+      readonly staleRef?: boolean
+    }
+    | {
+      readonly kind: "document"
+      readonly id: number
+      readonly mime: string
+      readonly bytes: Uint8Array
+      readonly name?: string
+      readonly width?: number
+      readonly height?: number
+      readonly declaredSize?: number
+      readonly ttlSeconds?: number
+      readonly staleRef?: boolean
+    }
+    | {
+      readonly kind: "webpage"
+      readonly id: number
+      readonly url: string
+      readonly displayUrl?: string
+      readonly siteName?: string
+      readonly title?: string
+      readonly description?: string
+      readonly photo?: {
+        readonly id: number
+        readonly bytes: Uint8Array
+        readonly width: number
+        readonly height: number
+        readonly staleRef?: boolean
+      }
+    }
+
   interface Stored {
     readonly id: number
     readonly chat: string
@@ -26,16 +67,67 @@ module fake {
     readonly replyTo?: number
     editDate?: number
     reaction?: string
+    readonly media?: FakeMedia
+    readonly entities?: readonly tl.TypeMessageEntity[]
+    readonly replyMarkup?: tl.TypeReplyMarkup
   }
 
   interface Person {
     readonly id: number
-    readonly firstName: string
-    readonly lastName?: string
+    firstName: string
+    lastName?: string
     readonly username?: string
     readonly phone?: string
     readonly bot?: boolean
+    about?: string
+    commonChatsCount?: number
   }
+
+  export interface ForwardedRecord {
+    readonly fromChat: string
+    readonly toChat: string
+    readonly messages: readonly number[]
+    readonly dropAuthor: boolean
+    readonly silent: boolean
+  }
+
+  export interface PinRecord {
+    readonly chat: string
+    readonly message: number
+    readonly unpin: boolean
+    readonly silent: boolean
+    readonly pmOneside: boolean
+  }
+
+  export interface SentMediaRecord {
+    readonly chat: string
+    readonly kind: "photo" | "document" | "voice"
+    readonly mime: string
+    readonly fileName?: string
+    readonly caption: string
+    readonly replyTo?: number
+    readonly duration?: number
+    readonly byteLength: number
+    readonly randomId: string
+  }
+
+  export interface BotCallbackRecord {
+    readonly chat: string
+    readonly message: number
+    readonly data: Uint8Array
+  }
+
+  export interface WebAppRecord {
+    readonly simple: boolean
+    readonly chat?: string
+    readonly bot: string
+    readonly url?: string
+    readonly platform: string
+  }
+
+  export type FakeBotCallbackReply =
+    | { readonly message?: string; readonly alert?: boolean; readonly url?: string }
+    | { readonly errorCode: number; readonly errorMessage: string }
 
   interface Session { revoked: boolean }
 
@@ -49,12 +141,37 @@ module fake {
     readonly rpc: RpcCallMiddleware
     readonly sent: { readonly chat: string; readonly text: string }[]
     readonly sendRandomIds: readonly string[]
+    readonly forwarded: readonly ForwardedRecord[]
+    readonly pins: readonly PinRecord[]
+    readonly sentMedia: readonly SentMediaRecord[]
+    readonly botCallbacks: readonly BotCallbackRecord[]
+    readonly webAppRequests: readonly WebAppRecord[]
     readonly loggedOut: number
     readonly asked: Map<string, number>
-    deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
+    deliver(chat: string, text: string, options?: {
+      readonly mentioned?: boolean
+      readonly from?: string
+      readonly media?: FakeMedia
+      readonly entities?: readonly tl.TypeMessageEntity[]
+      readonly replyMarkup?: tl.TypeReplyMarkup
+    }): number
+    setBotCommands(chat: string, commands: readonly { readonly command: string; readonly description: string }[]): void
+    setBotCallbackReply(reply: FakeBotCallbackReply): void
+    setWebViewUrl(url: string): void
     holdNextChatList(): { readonly started: Promise<void>; finish(): void }
+    holdNextHistory(chat: string): { readonly started: Promise<void>; finish(): void }
+    refuseNextHistory(chat: string): void
     holdNextPhoto(): { readonly started: Promise<void>; finish(): void }
+    holdNextMedia(): { readonly started: Promise<void>; finish(): void }
+    holdNextProfile(): { readonly started: Promise<void>; finish(): void }
     setPhoto(chat: string, revision: number, bytes: Uint8Array): void
+    setBio(chat: string, about: string): void
+    setCanViewParticipants(chat: string, allowed: boolean): void
+    setRefuseParticipants(chat: string, code: string | undefined): void
+    setForbidForwards(chat: string, forbidden: boolean): void
+    setRefusePin(chat: string, code: string | undefined): void
+    setRefuseProfileUpdate(code: string | undefined): void
+    setUserPhotosPageCap(limit: number | undefined): void
     holdNextSendAnswer(): { readonly started: Promise<void>; finish(): void }
     revokeSessions(): void
     scanQr(): void
@@ -118,12 +235,31 @@ module fake {
     const replies = [...qrReplies]
     const expiry = Promise.withResolvers<void>()
     const people: Person[] = [
-      { id: ownerId, firstName: "Ana", lastName: "Silva", username: "anasilva", phone: ownerPhone },
-      { id: 2001, firstName: "Bo", lastName: "Chen", username: "bochen", phone: "15550002001" },
-      { id: 2002, firstName: "Cy", username: "cyp" },
+      { id: ownerId, firstName: "Ana", lastName: "Silva", username: "anasilva", phone: ownerPhone, about: "Building Alpha", commonChatsCount: 2 },
+      { id: 2001, firstName: "Bo", lastName: "Chen", username: "bochen", phone: "15550002001", about: "Coffee & maps", commonChatsCount: 3 },
+      { id: 2002, firstName: "Cy", username: "cyp", about: "Dessert chef", commonChatsCount: 1 },
       { id: 777000, firstName: "Telegram" },
       { id: 2999, firstName: "Mom", username: "mom" },
     ]
+    const chatBios = new Map<string, string>([
+      ["chat:3001", "Sunday dinners and trips"],
+      ["channel:4001", "Builders shipping daily"],
+      ["channel:4002", "Official release updates"],
+    ])
+    const channelCanView = new Map<string, boolean>([
+      ["channel:4001", true],
+      ["channel:4002", false],
+    ])
+    const refuseParticipants = new Map<string, string>()
+    const forbidForwardChats = new Set<string>()
+    const refusePinChats = new Map<string, string>()
+    let refuseProfileUpdate: string | undefined
+    const uploads = new Map<string, Map<number, Uint8Array>>()
+    const forwarded: ForwardedRecord[] = []
+    const pins: PinRecord[] = []
+    const sentMedia: SentMediaRecord[] = []
+    let nextPhotoRevision = 9000
+    let nextMediaId = 8000
     const chats: Chat[] = [
       ...(savedMessages ? [{ key: `user:${ownerId}`, title: "Ana Silva", kind: "DirectMessage" as const, username: "anasilva", archived: false, pinned: false, readInboxMaxId: 99 }] : []),
       { key: "user:2001", title: "Bo Chen", kind: "DirectMessage", username: "bochen", archived: false, pinned: true, readInboxMaxId: 101 },
@@ -158,11 +294,25 @@ module fake {
     const channelPts = new Map<number, number>()
     const sent: { chat: string; text: string }[] = []
     const sendRandomIds: string[] = []
+    const botCallbacks: BotCallbackRecord[] = []
+    const webAppRequests: WebAppRecord[] = []
+    const botCommandsByChat = new Map<string, readonly { readonly command: string; readonly description: string }[]>()
+    let botCallbackReply: FakeBotCallbackReply = { message: "OK", alert: false }
+    let webViewUrl = "https://mini.example.test/app"
+    const botInfoOf = (userId: number, commands: readonly { readonly command: string; readonly description: string }[]): tl.RawBotInfo => ({
+      _: "botInfo",
+      userId,
+      commands: commands.map((entry) => ({ _: "botCommand" as const, command: entry.command, description: entry.description })),
+    })
     const asked = new Map<string, number>()
-    const photos = new Map<string, { readonly revision: number; readonly bytes: Uint8Array }>()
+    const photoHistory = new Map<string, { readonly revision: number; readonly bytes: Uint8Array }[]>()
+    const currentPhoto = (key: string) => photoHistory.get(key)?.[0]
+    let userPhotosPageCap: number | undefined
     let pts = 10
     let loggedOut = 0
     let floodSeconds = 0
+    let refusedHistory: string | undefined
+    let heldHistory: { readonly chat: string; started(): void; readonly finished: Promise<void> } | undefined
     let loseAnswer: LostSend | undefined
     let offline = false
     let pending: { phone: string; hash: string; qr?: NetworkManager; scanned: boolean } | undefined
@@ -170,6 +320,10 @@ module fake {
     let heldList: { readonly started: () => void; readonly finished: Promise<void> } | undefined
     let heldSend: typeof heldList
     let heldPhoto: typeof heldList
+    const heldMedia: Array<NonNullable<typeof heldList>> = []
+    let heldProfile: typeof heldList
+    const freshRef = new TextEncoder().encode("fresh-ref")
+    const staleRef = new TextEncoder().encode("stale-ref")
 
     const now = () => Math.floor(Date.now() / 1000)
     const chatOf = (key: string) => chats.find((chat) => chat.key === key)
@@ -178,7 +332,7 @@ module fake {
     const unread = (chat: Chat) => history(chat.key).filter((m) => !m.out && m.id > chat.readInboxMaxId)
 
     function userOf(person: Person): tl.RawUser {
-      const photo = photos.get(`user:${person.id}`)
+      const photo = currentPhoto(`user:${person.id}`)
       return {
         _: "user", id: person.id, accessHash: accessHash(person.id), firstName: person.firstName, ...(person.id === ownerId ? { self: true } : { contact: person.id !== 777000 }),
         ...(person.lastName === undefined ? {} : { lastName: person.lastName }), ...(person.username === undefined ? {} : { username: person.username }),
@@ -189,7 +343,7 @@ module fake {
 
     function chatObject(chat: Chat): tl.TypeChat {
       const id = Number(chat.key.split(":")[1])
-      const image = photos.get(chat.key)
+      const image = currentPhoto(chat.key)
       const photo: tl.TypeChatPhoto = image === undefined ? { _: "chatPhotoEmpty" } : { _: "chatPhoto", photoId: Long.fromNumber(image.revision), dcId: 2 }
       if (chat.kind === "GroupChat") return { _: "chat", id, title: chat.title, photo, participantsCount: 3, date: base, version: 1 }
       return {
@@ -198,7 +352,67 @@ module fake {
       }
     }
 
-    function raw(m: Stored): tl.RawMessage {
+    function rawMedia(media: FakeMedia, fresh: boolean): tl.TypeMessageMedia {
+      if (media.kind === "webpage") {
+        const photoRef = media.photo === undefined ? undefined : !fresh && media.photo.staleRef === true ? staleRef : freshRef
+        const photo: tl.RawPhoto | undefined = media.photo === undefined
+          ? undefined
+          : {
+            _: "photo",
+            id: Long.fromNumber(media.photo.id),
+            accessHash: accessHash(media.photo.id),
+            fileReference: photoRef ?? freshRef,
+            date: base,
+            sizes: [{ _: "photoSize", type: "x", w: media.photo.width, h: media.photo.height, size: media.photo.bytes.length }],
+            dcId: 2,
+          }
+        return {
+          _: "messageMediaWebPage",
+          webpage: {
+            _: "webPage",
+            id: Long.fromNumber(media.id),
+            url: media.url,
+            displayUrl: media.displayUrl ?? media.url,
+            hash: 1,
+            ...(media.siteName === undefined ? {} : { siteName: media.siteName }),
+            ...(media.title === undefined ? {} : { title: media.title }),
+            ...(media.description === undefined ? {} : { description: media.description }),
+            ...(photo === undefined ? {} : { photo }),
+          },
+        }
+      }
+      const fileReference = !fresh && media.staleRef === true ? staleRef : freshRef
+      if (media.kind === "photo") {
+        const size = media.declaredSize ?? media.bytes.length
+        const sizes: tl.TypePhotoSize[] = media.progressiveSizes !== undefined
+          ? [{ _: "photoSizeProgressive", type: "y", w: media.width, h: media.height, sizes: [...media.progressiveSizes] }]
+          : media.declaredSize === undefined
+            ? [
+              { _: "photoSize", type: "m", w: Math.max(1, Math.floor(media.width / 2)), h: Math.max(1, Math.floor(media.height / 2)), size: Math.max(1, Math.floor(size / 2)) },
+              { _: "photoSize", type: "x", w: media.width, h: media.height, size },
+            ]
+            : [{ _: "photoSize", type: "x", w: media.width, h: media.height, size }]
+        return {
+          _: "messageMediaPhoto",
+          ...(media.ttlSeconds === undefined ? {} : { ttlSeconds: media.ttlSeconds }),
+          photo: { _: "photo", id: Long.fromNumber(media.id), accessHash: accessHash(media.id), fileReference, date: base, sizes, dcId: 2 },
+        }
+      }
+      const attributes: tl.TypeDocumentAttribute[] = [
+        ...(media.name === undefined ? [] : [{ _: "documentAttributeFilename" as const, fileName: media.name }]),
+        ...(media.width === undefined || media.height === undefined ? [] : [{ _: "documentAttributeImageSize" as const, w: media.width, h: media.height }]),
+      ]
+      return {
+        _: "messageMediaDocument",
+        ...(media.ttlSeconds === undefined ? {} : { ttlSeconds: media.ttlSeconds }),
+        document: {
+          _: "document", id: Long.fromNumber(media.id), accessHash: accessHash(media.id), fileReference, date: base,
+          mimeType: media.mime, size: media.declaredSize ?? media.bytes.length, dcId: 2, attributes,
+        },
+      }
+    }
+
+    function raw(m: Stored, fresh = false): tl.RawMessage {
       const chat = chatOf(m.chat)
       return {
         _: "message", id: m.id, peerId: peerOfKey(m.chat), date: m.date, message: m.text,
@@ -207,10 +421,34 @@ module fake {
         ...(m.replyTo === undefined ? {} : { replyTo: { _: "messageReplyHeader", replyToMsgId: m.replyTo } }),
         ...(m.editDate === undefined ? {} : { editDate: m.editDate }),
         ...(m.reaction === undefined ? {} : { reactions: { _: "messageReactions", results: [{ _: "reactionCount", reaction: { _: "reactionEmoji", emoticon: m.reaction }, count: 1, chosenOrder: 1 }] } }),
+        ...(m.media === undefined ? {} : { media: rawMedia(m.media, fresh) }),
+        ...(m.entities === undefined ? {} : { entities: [...m.entities] }),
+        ...(m.replyMarkup === undefined ? {} : { replyMarkup: m.replyMarkup }),
       }
     }
 
     const everyone = () => ({ users: people.map(userOf), chats: chats.filter((chat) => !chat.key.startsWith("user:")).map(chatObject) })
+    const usersById = (ids: readonly number[]) => ids.flatMap((id) => {
+      const person = people.find((p) => p.id === id)
+      return person === undefined ? [] : [userOf(person)]
+    })
+    const profilePhotoTl = (revision: number, size: number, date: number): tl.RawPhoto => ({
+      _: "photo",
+      id: Long.fromNumber(revision),
+      accessHash: accessHash(revision),
+      fileReference: freshRef,
+      date,
+      sizes: [{ _: "photoSize", type: "x", w: 160, h: 160, size }],
+      dcId: 2,
+    })
+    const assembleUpload = (file: tl.TypeInputFile | undefined): Uint8Array | undefined => {
+      if (file === undefined || file._ !== "inputFile") return undefined
+      const parts = uploads.get(file.id.toString())
+      if (parts === undefined || parts.size !== file.parts) return undefined
+      const assembled = Buffer.concat(Array.from({ length: file.parts }, (_, index) => parts.get(index) ?? new Uint8Array()))
+      uploads.delete(file.id.toString())
+      return new Uint8Array(assembled)
+    }
 
     function dialogOf(chat: Chat): tl.RawDialog {
       const waiting = unread(chat)
@@ -340,17 +578,38 @@ module fake {
         case "users.getUsers":
           return request.id.flatMap((input) => { const key = keyOfInput(input); const person = people.find((p) => `user:${p.id}` === key); return person === undefined ? [] : [userOf(person)] })
         case "upload.getFile": {
-          if (request.location._ !== "inputPeerPhotoFileLocation" || request.location.big === true) return rpcError(400, "LOCATION_INVALID")
-          const image = photos.get(keyOfInput(request.location.peer))
-          if (image === undefined || request.location.photoId.toNumber() !== image.revision) return rpcError(400, "LOCATION_INVALID")
-          if (heldPhoto !== undefined) {
-            const held = heldPhoto
-            heldPhoto = undefined
-            held.started()
-            await held.finished
-          }
           const offset = request.offset
-          return { _: "upload.file", type: { _: "storage.fileJpeg" }, mtime: base, bytes: image.bytes.slice(offset, offset + request.limit) }
+          if (request.location._ === "inputPeerPhotoFileLocation") {
+            if (request.location.big === true) return rpcError(400, "LOCATION_INVALID")
+            const image = currentPhoto(keyOfInput(request.location.peer))
+            if (image === undefined || request.location.photoId.toNumber() !== image.revision) return rpcError(400, "LOCATION_INVALID")
+            if (heldPhoto !== undefined) {
+              const held = heldPhoto
+              heldPhoto = undefined
+              held.started()
+              await held.finished
+            }
+            return { _: "upload.file", type: { _: "storage.fileJpeg" }, mtime: base, bytes: image.bytes.slice(offset, offset + request.limit) }
+          }
+          if (request.location._ === "inputPhotoFileLocation" || request.location._ === "inputDocumentFileLocation") {
+            const wantKind = request.location._ === "inputPhotoFileLocation" ? "photo" : "document"
+            const targetId = request.location.id.toNumber()
+            const foundBytes = messages.find((m) => {
+              if (m.media === undefined) return false
+              if (m.media.kind === wantKind && m.media.id === targetId) return true
+              return wantKind === "photo" && m.media.kind === "webpage" && m.media.photo?.id === targetId
+            })
+            const bytes = foundBytes?.media?.kind === "webpage" ? foundBytes.media.photo?.bytes : foundBytes?.media?.bytes
+            if (bytes === undefined) return rpcError(400, "LOCATION_INVALID")
+            if (Buffer.compare(Buffer.from(request.location.fileReference), Buffer.from(freshRef)) !== 0) return rpcError(400, "FILE_REFERENCE_EXPIRED")
+            const held = heldMedia.shift()
+            if (held !== undefined) {
+              held.started()
+              await held.finished
+            }
+            return { _: "upload.file", type: { _: "storage.fileUnknown" }, mtime: base, bytes: bytes.slice(offset, offset + request.limit) }
+          }
+          return rpcError(400, "LOCATION_INVALID")
         }
         case "updates.getState":
           return state()
@@ -417,18 +676,45 @@ module fake {
         }
         case "messages.getHistory": {
           const key = keyOfInput(request.peer)
+          if (heldHistory?.chat === key) {
+            const held = heldHistory
+            heldHistory = undefined
+            held.started()
+            await held.finished
+          }
+          if (refusedHistory === key) {
+            refusedHistory = undefined
+            return rpcError(400, "PEER_ID_INVALID")
+          }
           if (chatOf(key) === undefined) return rpcError(400, "PEER_ID_INVALID")
           const page = history(key).filter((m) => request.offsetId === 0 || m.id < request.offsetId).slice(0, request.limit)
-          return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
+          return { _: "messages.messages", messages: page.map((m) => raw(m)), topics: [], ...everyone() }
+        }
+        case "messages.getMessages": {
+          const ids = request.id.flatMap((item) => item._ === "inputMessageID" ? [item.id] : [])
+          const found = ids.map((id) => {
+            const match = messages.find((m) => m.id === id && !m.chat.startsWith("channel:"))
+            return match === undefined ? ({ _: "messageEmpty", id } as const) : raw(match, true)
+          })
+          return { _: "messages.messages", messages: found, topics: [], ...everyone() }
+        }
+        case "channels.getMessages": {
+          const key = keyOfInput(request.channel)
+          const ids = request.id.flatMap((item) => item._ === "inputMessageID" ? [item.id] : [])
+          const found = ids.map((id) => {
+            const match = messages.find((m) => m.chat === key && m.id === id)
+            return match === undefined ? ({ _: "messageEmpty", id } as const) : raw(match, true)
+          })
+          return { _: "messages.channelMessages", pts: channelPts.get(Number(key.split(":")[1])) ?? 1, count: found.length, messages: found, topics: [], ...everyone() }
         }
         case "messages.search": {
           const key = keyOfInput(request.peer)
           const page = history(key).filter((m) => m.text.toLowerCase().includes(request.q.toLowerCase())).slice(0, request.limit)
-          return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
+          return { _: "messages.messages", messages: page.map((m) => raw(m)), topics: [], ...everyone() }
         }
         case "messages.searchGlobal": {
           const page = [...messages].sort((a, b) => b.id - a.id).filter((m) => m.text.toLowerCase().includes(request.q.toLowerCase())).slice(0, request.limit)
-          return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
+          return { _: "messages.messages", messages: page.map((m) => raw(m)), topics: [], ...everyone() }
         }
         case "messages.sendMessage": {
           const key = keyOfInput(request.peer)
@@ -503,9 +789,339 @@ module fake {
           chat.readInboxMaxId = Math.max(chat.readInboxMaxId, request.maxId)
           return true
         }
+        case "users.getFullUser": {
+          if (heldProfile !== undefined) {
+            const held = heldProfile
+            heldProfile = undefined
+            held.started()
+            await held.finished
+          }
+          const key = keyOfInput(request.id)
+          const person = people.find((p) => `user:${p.id}` === key)
+          if (person === undefined) return rpcError(400, "USER_ID_INVALID")
+          const image = currentPhoto(key)
+          const commands = botCommandsByChat.get(key)
+          return {
+            _: "users.userFull",
+            fullUser: {
+              _: "userFull",
+              id: person.id,
+              ...(person.about === undefined || person.about === "" ? {} : { about: person.about }),
+              settings: { _: "peerSettings" },
+              notifySettings: { _: "peerNotifySettings" },
+              commonChatsCount: person.commonChatsCount ?? 0,
+              ...(image === undefined ? {} : { profilePhoto: profilePhotoTl(image.revision, image.bytes.length, base) }),
+              ...(commands === undefined ? {} : { botInfo: botInfoOf(person.id, commands) }),
+            },
+            chats: [],
+            users: [userOf(person)],
+          }
+        }
+        case "messages.getFullChat": {
+          const key = `chat:${request.chatId}`
+          const chat = chatOf(key)
+          if (chat === undefined || chat.kind !== "GroupChat") return rpcError(400, "CHAT_ID_INVALID")
+          const participants: tl.TypeChatParticipant[] = [
+            { _: "chatParticipantCreator", userId: ownerId },
+            { _: "chatParticipantAdmin", userId: 2001, inviterId: ownerId, date: base },
+            { _: "chatParticipant", userId: 2002, inviterId: ownerId, date: base + 10 },
+          ]
+          const commands = botCommandsByChat.get(key)
+          return {
+            _: "messages.chatFull",
+            fullChat: {
+              _: "chatFull",
+              id: request.chatId,
+              about: chatBios.get(key) ?? "",
+              participants: { _: "chatParticipants", chatId: request.chatId, participants, version: 1 },
+              notifySettings: { _: "peerNotifySettings" },
+              ...(commands === undefined ? {} : { botInfo: [botInfoOf(2001, commands)] }),
+            },
+            chats: [chatObject(chat)],
+            users: usersById([ownerId, 2001, 2002]),
+          }
+        }
+        case "channels.getFullChannel": {
+          const key = keyOfInput(request.channel)
+          const chat = chatOf(key)
+          if (chat === undefined || !key.startsWith("channel:")) return rpcError(400, "CHANNEL_INVALID")
+          const id = Number(key.split(":")[1])
+          const canViewParticipants = channelCanView.get(key) ?? false
+          const commands = botCommandsByChat.get(key)
+          return {
+            _: "messages.chatFull",
+            fullChat: {
+              _: "channelFull",
+              id,
+              about: chatBios.get(key) ?? "",
+              participantsCount: chat.kind === "BroadcastChannel" ? 42 : 4,
+              canViewParticipants,
+              readInboxMaxId: chat.readInboxMaxId,
+              readOutboxMaxId: 0,
+              unreadCount: unread(chat).length,
+              chatPhoto: { _: "photoEmpty", id: Long.ZERO },
+              notifySettings: { _: "peerNotifySettings" },
+              pts: channelPts.get(id) ?? 1,
+              botInfo: commands === undefined ? [] : [botInfoOf(2001, commands)],
+            },
+            chats: [chatObject(chat)],
+            users: [],
+          }
+        }
+        case "channels.getParticipants": {
+          const key = keyOfInput(request.channel)
+          const chat = chatOf(key)
+          if (chat === undefined || !key.startsWith("channel:")) return rpcError(400, "CHANNEL_INVALID")
+          const refused = refuseParticipants.get(key)
+          if (refused !== undefined) return rpcError(400, refused)
+          const all: tl.TypeChannelParticipant[] = [
+            { _: "channelParticipantCreator", userId: ownerId, adminRights: { _: "chatAdminRights" } },
+            { _: "channelParticipantAdmin", userId: 2001, promotedBy: ownerId, date: base, adminRights: { _: "chatAdminRights" } },
+            { _: "channelParticipant", userId: 2002, date: base + 10 },
+            { _: "channelParticipant", userId: 2999, date: base + 20 },
+          ]
+          const page = all.slice(request.offset, request.offset + request.limit)
+          return {
+            _: "channels.channelParticipants",
+            count: all.length,
+            participants: page,
+            chats: [],
+            users: usersById([ownerId, 2001, 2002, 2999]),
+          }
+        }
+        case "account.updateProfile": {
+          if (refuseProfileUpdate !== undefined) return rpcError(400, refuseProfileUpdate)
+          const owner = people[0]
+          if (request.firstName !== undefined) owner.firstName = request.firstName
+          if (request.lastName !== undefined) owner.lastName = request.lastName === "" ? undefined : request.lastName
+          if (request.about !== undefined) owner.about = request.about === "" ? undefined : request.about
+          return userOf(owner)
+        }
+        case "upload.saveFilePart": {
+          const id = request.fileId.toString()
+          const parts = uploads.get(id) ?? new Map<number, Uint8Array>()
+          parts.set(request.filePart, new Uint8Array(request.bytes))
+          uploads.set(id, parts)
+          return true
+        }
+        case "photos.uploadProfilePhoto": {
+          if (refuseProfileUpdate !== undefined) return rpcError(400, refuseProfileUpdate)
+          const assembled = assembleUpload(request.file)
+          if (assembled === undefined) return rpcError(400, "PHOTO_INVALID")
+          const revision = ++nextPhotoRevision
+          const ownerKey = `user:${ownerId}`
+          const stack = photoHistory.get(ownerKey) ?? []
+          photoHistory.set(ownerKey, [{ revision, bytes: assembled }, ...stack])
+          return {
+            _: "photos.photo",
+            photo: profilePhotoTl(revision, assembled.length, now()),
+            users: [userOf(people[0])],
+          }
+        }
+        case "photos.getUserPhotos": {
+          const key = keyOfInput(request.userId)
+          const stack = photoHistory.get(key) ?? []
+          const pageLimit = userPhotosPageCap === undefined ? request.limit : Math.min(request.limit, userPhotosPageCap)
+          const start = Math.max(0, request.offset)
+          const slice = stack.slice(start, start + pageLimit).map((image) => profilePhotoTl(image.revision, image.bytes.length, base))
+          if (stack.length > slice.length) {
+            return { _: "photos.photosSlice", count: stack.length, photos: slice, users: [userOf(people[0])] }
+          }
+          return { _: "photos.photos", photos: slice, users: slice.length === 0 ? [] : [userOf(people[0])] }
+        }
+        case "photos.deletePhotos": {
+          const ownerKey = `user:${ownerId}`
+          const stack = photoHistory.get(ownerKey) ?? []
+          const removeIds = new Set(request.id.flatMap((item) => item._ === "inputPhoto" ? [item.id.toNumber()] : []))
+          const deleted: Long[] = []
+          const remaining = stack.filter((image) => {
+            if (removeIds.has(image.revision)) {
+              deleted.push(Long.fromNumber(image.revision))
+              return false
+            }
+            return true
+          })
+          if (remaining.length === 0) photoHistory.delete(ownerKey)
+          else photoHistory.set(ownerKey, remaining)
+          return deleted
+        }
+        case "messages.forwardMessages": {
+          const fromKey = keyOfInput(request.fromPeer)
+          const toKey = keyOfInput(request.toPeer)
+          const toChat = chatOf(toKey)
+          if ((chatOf(fromKey) === undefined && !people.some((p) => `user:${p.id}` === fromKey))
+            || (toChat === undefined && !people.some((p) => `user:${p.id}` === toKey))) return rpcError(400, "PEER_ID_INVALID")
+          if (toChat?.kind === "BroadcastChannel") return rpcError(403, "CHAT_WRITE_FORBIDDEN")
+          if (forbidForwardChats.has(fromKey)) return rpcError(400, "CHAT_FORWARDS_RESTRICTED")
+          const loss = loseAnswer
+          loseAnswer = undefined
+          if (loss === "without-message") return rpcError(400, "TIMEOUT")
+          const sources: Stored[] = []
+          for (const id of request.id) {
+            const match = messages.find((m) => m.chat === fromKey && m.id === id)
+            if (match === undefined) return rpcError(400, "MESSAGE_ID_INVALID")
+            sources.push(match)
+          }
+          forwarded.push({
+            fromChat: fromKey,
+            toChat: toKey,
+            messages: [...request.id],
+            dropAuthor: request.dropAuthor === true,
+            silent: request.silent === true,
+          })
+          const created = sources.map((source) => {
+            const item: Stored = {
+              id: nextId++,
+              chat: toKey,
+              ...(toKey.startsWith("user:") ? {} : { from: `user:${ownerId}` }),
+              date: now(),
+              text: source.text,
+              out: true,
+              mentioned: false,
+              ...(source.media === undefined ? {} : { media: source.media }),
+            }
+            messages.push(item)
+            return item
+          })
+          const updates = wrap(created.map((item) => updateOf(item)))
+          push(updates, manager)
+          return updates
+        }
+        case "messages.updatePinnedMessage": {
+          const key = keyOfInput(request.peer)
+          const chat = chatOf(key)
+          if (chat === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
+          const refused = refusePinChats.get(key)
+          if (refused !== undefined) return rpcError(400, refused)
+          const match = messages.find((m) => m.chat === key && m.id === request.id)
+          if (match === undefined) return rpcError(400, "MESSAGE_ID_INVALID")
+          pins.push({
+            chat: key,
+            message: request.id,
+            unpin: request.unpin === true,
+            silent: request.silent === true,
+            pmOneside: request.pmOneside === true,
+          })
+          return wrap([])
+        }
+        case "messages.getBotCallbackAnswer": {
+          const key = keyOfInput(request.peer)
+          if (chatOf(key) === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
+          const match = messages.find((m) => m.chat === key && m.id === request.msgId)
+          if (match === undefined) return rpcError(400, "MESSAGE_ID_INVALID")
+          botCallbacks.push({ chat: key, message: request.msgId, data: new Uint8Array(request.data ?? new Uint8Array()) })
+          if ("errorCode" in botCallbackReply) return rpcError(botCallbackReply.errorCode, botCallbackReply.errorMessage)
+          return {
+            _: "messages.botCallbackAnswer",
+            ...(botCallbackReply.alert === true ? { alert: true } : {}),
+            ...(botCallbackReply.url === undefined ? {} : { hasUrl: true, url: botCallbackReply.url }),
+            ...(botCallbackReply.message === undefined ? {} : { message: botCallbackReply.message }),
+            cacheTime: 0,
+          }
+        }
+        case "messages.requestWebView":
+        case "messages.requestSimpleWebView": {
+          const simple = request._ === "messages.requestSimpleWebView"
+          const chatKey = simple ? undefined : keyOfInput(request.peer)
+          const botKey = keyOfInput(request.bot)
+          if (chatKey !== undefined && chatOf(chatKey) === undefined && !people.some((p) => `user:${p.id}` === chatKey)) return rpcError(400, "PEER_ID_INVALID")
+          if (!people.some((p) => `user:${p.id}` === botKey)) return rpcError(400, "USER_ID_INVALID")
+          webAppRequests.push({
+            simple,
+            ...(chatKey === undefined ? {} : { chat: chatKey }),
+            bot: botKey,
+            ...(request.url === undefined ? {} : { url: request.url }),
+            platform: request.platform,
+          })
+          return { _: "webViewResultUrl", url: webViewUrl }
+        }
+        case "messages.sendMedia": {
+          const key = keyOfInput(request.peer)
+          const chat = chatOf(key)
+          if (chat === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
+          if (chat?.kind === "BroadcastChannel") return rpcError(403, "CHAT_WRITE_FORBIDDEN")
+          if (floodSeconds > 0) {
+            const seconds = floodSeconds
+            floodSeconds = 0
+            return rpcError(420, `FLOOD_WAIT_${seconds}`)
+          }
+          const loss = loseAnswer
+          loseAnswer = undefined
+          if (loss === "without-message") return rpcError(400, "TIMEOUT")
+          let media: FakeMedia
+          let recordKind: "photo" | "document" | "voice"
+          let recordMime: string
+          let recordFileName: string | undefined
+          let recordDuration: number | undefined
+          let byteLength: number
+          if (request.media._ === "inputMediaUploadedPhoto") {
+            const assembled = assembleUpload(request.media.file)
+            if (assembled === undefined) return rpcError(400, "MEDIA_EMPTY")
+            byteLength = assembled.length
+            recordKind = "photo"
+            recordMime = "image/jpeg"
+            recordFileName = request.media.file._ === "inputFile" ? request.media.file.name : undefined
+            media = { kind: "photo", id: ++nextMediaId, bytes: assembled, width: 320, height: 240 }
+          } else if (request.media._ === "inputMediaUploadedDocument") {
+            const assembled = assembleUpload(request.media.file)
+            if (assembled === undefined) return rpcError(400, "MEDIA_EMPTY")
+            byteLength = assembled.length
+            const audioAttr = request.media.attributes.find((attr): attr is tl.RawDocumentAttributeAudio => attr._ === "documentAttributeAudio")
+            const fileAttr = request.media.attributes.find((attr): attr is tl.RawDocumentAttributeFilename => attr._ === "documentAttributeFilename")
+            recordKind = audioAttr?.voice === true ? "voice" : "document"
+            recordMime = request.media.mimeType
+            recordFileName = fileAttr?.fileName
+            recordDuration = audioAttr?.duration
+            media = {
+              kind: "document",
+              id: ++nextMediaId,
+              mime: request.media.mimeType,
+              bytes: assembled,
+              ...(fileAttr?.fileName === undefined ? {} : { name: fileAttr.fileName }),
+            }
+          } else {
+            return rpcError(400, "MEDIA_INVALID")
+          }
+          const reply = request.replyTo?._ === "inputReplyToMessage" ? request.replyTo.replyToMsgId : undefined
+          const created: Stored = {
+            id: nextId++,
+            chat: key,
+            ...(key.startsWith("user:") ? {} : { from: `user:${ownerId}` }),
+            date: now(),
+            text: request.message,
+            out: true,
+            mentioned: false,
+            ...(reply === undefined ? {} : { replyTo: reply }),
+            media,
+          }
+          messages.push(created)
+          sentMedia.push({
+            chat: key,
+            kind: recordKind,
+            mime: recordMime,
+            ...(recordFileName === undefined ? {} : { fileName: recordFileName }),
+            caption: request.message,
+            ...(reply === undefined ? {} : { replyTo: reply }),
+            ...(recordDuration === undefined ? {} : { duration: recordDuration }),
+            byteLength,
+            randomId: request.randomId.toString(),
+          })
+          const updates = wrap([{ _: "updateMessageID", id: created.id, randomId: request.randomId }, updateOf(created)])
+          push(updates, manager)
+          if (loss === "internal-error") throw new tl.RpcError(500, "INTERNAL")
+          if (loss !== undefined) return rpcError(400, "TIMEOUT")
+          return updates
+        }
         default:
           throw new Error(`The fake Telegram does not answer ${request._}`)
       }
+    }
+
+    const createHold = (assign: (gate: typeof heldList) => void) => {
+      const started = Promise.withResolvers<void>()
+      const finished = Promise.withResolvers<void>()
+      assign({ started: started.resolve, finished: finished.promise })
+      return { started: started.promise, finish: () => finished.resolve() }
     }
 
     return {
@@ -514,7 +1130,7 @@ module fake {
         packetCodec: () => new IntermediatePacketCodec(),
       },
       rpc: (ctx) => answer(ctx.request, ctx.manager),
-      sent, sendRandomIds, asked,
+      sent, sendRandomIds, forwarded, pins, sentMedia, botCallbacks, webAppRequests, asked,
       get loggedOut() { return loggedOut },
       deliver(key, text, options = {}) {
         const chat = chatOf(key)
@@ -522,29 +1138,48 @@ module fake {
         const created: Stored = {
           id: nextId++, chat: key, ...(chat.kind === "DirectMessage" || chat.kind === "BroadcastChannel" ? {} : { from: options.from ?? "user:2001" }),
           date: now(), text, out: false, mentioned: options.mentioned === true,
+          ...(options.media === undefined ? {} : { media: options.media }),
+          ...(options.entities === undefined ? {} : { entities: options.entities }),
+          ...(options.replyMarkup === undefined ? {} : { replyMarkup: options.replyMarkup }),
         }
         messages.push(created)
         push(wrap([updateOf(created)]))
+        return created.id
       },
-      holdNextChatList() {
-        const started = Promise.withResolvers<void>()
-        const finished = Promise.withResolvers<void>()
-        heldList = { started: started.resolve, finished: finished.promise }
-        return { started: started.promise, finish: () => finished.resolve() }
+      setBotCommands(chat, commands) { botCommandsByChat.set(chat, commands) },
+      setBotCallbackReply(reply) { botCallbackReply = reply },
+      setWebViewUrl(url) { webViewUrl = url },
+      holdNextChatList() { return createHold((gate) => { heldList = gate }) },
+      holdNextSendAnswer() { return createHold((gate) => { heldSend = gate }) },
+      holdNextPhoto() { return createHold((gate) => { heldPhoto = gate }) },
+      holdNextMedia() { return createHold((gate) => { if (gate !== undefined) heldMedia.push(gate) }) },
+      holdNextProfile() { return createHold((gate) => { heldProfile = gate }) },
+      refuseNextHistory(chat) { refusedHistory = chat },
+      holdNextHistory(chat) { return createHold((gate) => { heldHistory = gate === undefined ? undefined : { chat, ...gate } }) },
+      setPhoto(chat, revision, bytes) { photoHistory.set(chat, [{ revision, bytes }]) },
+      setBio(chat, about) {
+        if (chat.startsWith("user:")) {
+          const person = people.find((p) => `user:${p.id}` === chat)
+          if (person !== undefined) person.about = about === "" ? undefined : about
+        } else {
+          chatBios.set(chat, about)
+        }
       },
-      holdNextSendAnswer() {
-        const started = Promise.withResolvers<void>()
-        const finished = Promise.withResolvers<void>()
-        heldSend = { started: started.resolve, finished: finished.promise }
-        return { started: started.promise, finish: () => finished.resolve() }
+      setCanViewParticipants(chat, allowed) { channelCanView.set(chat, allowed) },
+      setRefuseParticipants(chat, code) {
+        if (code === undefined) refuseParticipants.delete(chat)
+        else refuseParticipants.set(chat, code)
       },
-      holdNextPhoto() {
-        const started = Promise.withResolvers<void>()
-        const finished = Promise.withResolvers<void>()
-        heldPhoto = { started: started.resolve, finished: finished.promise }
-        return { started: started.promise, finish: () => finished.resolve() }
+      setForbidForwards(chat, forbidden) {
+        if (forbidden) forbidForwardChats.add(chat)
+        else forbidForwardChats.delete(chat)
       },
-      setPhoto(chat, revision, bytes) { photos.set(chat, { revision, bytes }) },
+      setRefusePin(chat, code) {
+        if (code === undefined) refusePinChats.delete(chat)
+        else refusePinChats.set(chat, code)
+      },
+      setRefuseProfileUpdate(code) { refuseProfileUpdate = code },
+      setUserPhotosPageCap(limit) { userPhotosPageCap = limit },
       revokeSessions() {
         for (const session of sessions.values()) session.revoked = true
         live.clear()
@@ -562,4 +1197,4 @@ module fake {
   }
 }
 
-export { fakeTelegram, type FakeTelegram } from fake
+export { fakeTelegram, type FakeMedia, type FakeTelegram } from fake

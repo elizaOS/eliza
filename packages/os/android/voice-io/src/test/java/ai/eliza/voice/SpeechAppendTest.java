@@ -97,12 +97,15 @@ public class SpeechAppendTest {
     assertTrue(speech.offer(fill(480, .1f), true));
     speech.start();
     until(() -> out.written == 480, "the first sentence reaches the output");
-    assertFalse(speech.audible());
+    assertTrue(speech.replying());
     out.limit = 100;
-    assertTrue(speech.audible());
+    assertTrue(speech.replying());
     assertEquals(380, speech.pendingFrames());
     assertFalse(speech.finished());
     assertTrue(speech.extend());
+    out.limit = 480;
+    assertTrue(speech.replying());
+    out.limit = 100;
     long[] reached = {-1, -1};
     AtomicInteger marks = new AtomicInteger();
     speech.mark((nanos, buffered) -> {
@@ -127,7 +130,7 @@ public class SpeechAppendTest {
     assertEquals(.2f, out.at(480), 0f);
     assertTrue(speech.finished());
     assertFalse(speech.extend());
-    assertFalse(speech.audible());
+    assertFalse(speech.replying());
   }
 
   @Test public void aMutedSpeakerKeepsTheReplyPlayingAtNoVolumeAndUnmutingRestoresTheFocusVolume() throws Exception {
@@ -213,7 +216,7 @@ public class SpeechAppendTest {
     assertFalse(stopped.offer(refused, true));
     assertEquals(0f, refused[0], 0f);
     assertFalse(stopped.extend());
-    assertFalse(stopped.audible());
+    assertFalse(stopped.replying());
     assertEquals(0, stopped.queuedSamples());
     assertTrue(stopped.join(3000));
     assertEquals(List.of(0, 0), List.of(cutEvents.ended.get(), cutEvents.failed.get()));

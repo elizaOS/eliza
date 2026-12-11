@@ -1,4 +1,5 @@
 // spec/os/agentService/lifecycle.md, "Story: Start the agent after checking its payload"; spec/os/agentService/lifecycle.md, "Story: Start the agent when I sign in and stop it when I sign out"; spec/os/agentService/lifecycle.md, "Story: Restart a crashed or unhealthy agent until it stays up"; spec/os/agentService/lifecycle.md, "Story: Recover my agent's records after a storage failure"; spec/os/agentService/lifecycle.md, "Story: Hold the agent for an app update"; spec/os/agentService/lifecycle.md, "Story: Hand a new device key of the same account to the running agent"; spec/os/agentService/health.md, "Story: Tell a busy agent from an absent one"; spec/os/agentService/lifecycle.md, "Story: See a failed agent even when I silence its status"; spec/os/agentService/lifecycle.md, "A failed agent's notice is on the alerts channel with the failure words, and a starting, running or stopping agent's on the status channel"; spec/os/agentService/config.md, "Story: Start my agent with my character, policy and model"; spec/os/agentService/config.md, "Only a cloud launch is framed with the device key, and an own-key launch with the owner's provider key or none"; spec/os/agentService/channel.md, "Only the device headers and client id the runtime client carries cross the channel"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/android/taskKeys.md, "The current account's key is released only as the storage key of a launch newer than every earlier one"
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
 package ai.eliza.os.agent;
 
 import ai.eliza.os.agent.AgentPolicy.Effect;
@@ -7,6 +8,7 @@ import ai.eliza.os.agent.AgentPolicy.Phase;
 import ai.eliza.os.agent.ChannelPolicy.CallerKind;
 import ai.eliza.os.agent.ChannelPolicy.Topic;
 import ai.eliza.plugins.agent.runtime.AndroidRuntimeDirectories;
+import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ForegroundServiceStartNotAllowedException;
 import android.app.Notification;
@@ -62,7 +64,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -92,6 +96,14 @@ public class AgentService extends Service {
   private static final BrokerLaunches BROKERS = new BrokerLaunches(failed -> Log.w(TAG, "A replaced mail broker could not be closed", failed));
 
   public record Review(String token, int retainedCount) {}
+  public enum ScheduledMessagesReviewDecision {
+    AUTHORIZE(NativeMessagesReview.Decision.AUTHORIZE), REVOKE(NativeMessagesReview.Decision.REVOKE);
+    private final NativeMessagesReview.Decision protocolDecision;
+    ScheduledMessagesReviewDecision(NativeMessagesReview.Decision protocolDecision) { this.protocolDecision = protocolDecision; }
+  }
+  public enum ScheduledMessagesReviewResult { AUTHORIZED, REVOKED, STALE, UNAVAILABLE, DISMISSED }
+  public record ScheduledMessagesReviewSelection(String triggerId, long revision, String conversationId,
+      ScheduledMessagesReviewDecision decision, long grantExpiresAt) {}
 
   public static final class LaunchRefused extends Exception {
     public LaunchRefused(String reason) { super(reason); }
@@ -107,6 +119,7 @@ public class AgentService extends Service {
   private volatile AgentPolicy policy = new AgentPolicy(null, null);
   private int appliedStartId;
   private boolean foreground;
+  private final InstanceLifecycle<AgentService> lifecycle = new InstanceLifecycle<>(LOCK, EPOCH_LOCK, () -> live, next -> live = next, this);
   private Notice shown = Notice.NONE;
   private String initFailure;
   private AgentDirectories directories;
@@ -117,6 +130,8 @@ public class AgentService extends Service {
   private AgentPolicy.Check checkAfterReap;
   private String token;
   private volatile WalletLaunch walletLaunch;
+  private volatile MessagesLaunch messagesLaunch;
+  private volatile MessagesCredential messagesCredential;
   private Path socket;
   private HealthPolicy.HealthWatch watch = HealthPolicy.HealthWatch.FRESH;
   private CompletableFuture<Review> review;
@@ -125,6 +140,12 @@ public class AgentService extends Service {
 
   private record WalletLaunch(WalletExportRequest.Owner owner, String accountScope, String key) {
     @Override public String toString() { return "WalletLaunch(" + owner.epoch() + ")"; }
+  }
+
+  private record MessagesLaunch(LaunchFrame.MessagesSigner signer, Path state, ScheduledMessagesTransport transport) {}
+  private record MessagesCredential(AgentCredentials.Account account, long generation, long expiresAt) {}
+  private static final class MessagesReviewPresenter {
+    static final NativeMessagesReviewDialog DIALOG = new NativeMessagesReviewDialog();
   }
 
   public static void useCredentials(AgentCredentials source) { registered = Objects.requireNonNull(source); }
@@ -140,6 +161,8 @@ public class AgentService extends Service {
    * host file's {@code google}. A changed choice reaches the agent only through a new launch, so the subclass restarts it.
    */
   protected AgentConfig.GoogleConsent googleConsent() throws LaunchRefused { return null; }
+
+  protected ScheduledMessagesTransport.Reader scheduledMessagesReader() { return null; }
 
   protected NotificationChannel runtimeNotificationChannel() {
     return new NotificationChannel(NOTIFICATION_CHANNEL, words().status().channel(), NotificationManager.IMPORTANCE_LOW);
@@ -180,6 +203,44 @@ public class AgentService extends Service {
 
   public static CompletableFuture<AgentChannel.Response> request(String method, String path, byte[] body) {
     return CHANNEL.request(CallerKind.NATIVE, method, path, body);
+  }
+
+  public static void presentScheduledMessagesReview(Activity activity, ScheduledMessagesReviewSelection selection,
+      Consumer<ScheduledMessagesReviewResult> completion) {
+    AgentService service = live;
+    MessagesLaunch launch = service == null ? null : service.messagesLaunch;
+    try {
+      if (launch == null || !service.messagesReviewCurrent(launch) ||
+          (selection.decision() == ScheduledMessagesReviewDecision.AUTHORIZE && launch.transport() == null)) {
+        messagesReviewUnavailable(completion);
+        return;
+      }
+      service.work.execute(() -> {
+        try {
+          String device = NativeMessagesReviewConnection.installedDevice(launch.state());
+          var preparation = new NativeMessagesReview.Preparation(device, selection.triggerId(), selection.revision(),
+            selection.conversationId(), selection.decision().protocolDecision, selection.grantExpiresAt(), UUID.randomUUID(),
+            System.currentTimeMillis() + NativeMessagesReview.FRESH_MILLIS);
+          MessagesReviewPresenter.DIALOG.present(activity, preparation, new NativeMessagesReviewConnection(launch.signer(),
+            () -> service.messagesReviewCurrent(launch), () -> service.credentials().current(), CHANNEL, service.work), completion);
+        } catch (IOException | RuntimeException unavailable) {
+          messagesReviewUnavailable(completion);
+        }
+      });
+    } catch (RuntimeException unavailable) {
+      messagesReviewUnavailable(completion);
+    }
+  }
+
+  private static void messagesReviewUnavailable(Consumer<ScheduledMessagesReviewResult> completion) {
+    new Handler(Looper.getMainLooper()).post(() -> completion.accept(ScheduledMessagesReviewResult.UNAVAILABLE));
+  }
+
+  private boolean messagesReviewCurrent(MessagesLaunch launch) {
+    var signer = launch.signer();
+    MessagesCredential held = messagesCredential;
+    return messagesLaunch == launch && scheduledMessagesServing(signer.epoch) && held != null
+      && held.expiresAt() > System.currentTimeMillis() && signer.matches(held.account(), held.generation());
   }
 
   static WalletExportRequest.Owner walletOwner() {
@@ -338,19 +399,103 @@ public class AgentService extends Service {
 
   public static void credentialChanged(Context context) {
     AgentService service = live;
-    if (service != null) {
-      service.later(() -> service.settled(service::syncCredential));
+    if (service != null && service.lifecycle.acceptsCredentialSync() && service.later(() -> service.settled(service::syncCredential))) {
       return;
     }
     if (signedIn()) start(context);
   }
 
+  static final class InstanceLifecycle<T> {
+    private final Object lock;
+    private final Object epochLock;
+    private final Supplier<T> getLive;
+    private final Consumer<T> setLive;
+    private final T owner;
+    private volatile boolean stoppingSelf;
+    private volatile boolean destroyed;
+    private volatile int latestStartId;
+
+    InstanceLifecycle(Object lock, Object epochLock, Supplier<T> getLive, Consumer<T> setLive, T owner) {
+      this.lock = lock;
+      this.epochLock = epochLock;
+      this.getLive = getLive;
+      this.setLive = setLive;
+      this.owner = owner;
+    }
+
+    void attach() {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          destroyed = false;
+          stoppingSelf = false;
+          latestStartId = 0;
+          setLive.accept(owner);
+        }
+      }
+    }
+
+    void recordStart(int startId) {
+      synchronized (lock) {
+        if (!destroyed && startId > latestStartId) latestStartId = startId;
+      }
+    }
+
+    boolean isStaleStart(int startId) {
+      return startId < latestStartId;
+    }
+
+    boolean reviveForStart() {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          if (destroyed) return false;
+          boolean wasInactive = stoppingSelf || getLive.get() != owner;
+          stoppingSelf = false;
+          if (getLive.get() == null) setLive.accept(owner);
+          return wasInactive && getLive.get() == owner;
+        }
+      }
+    }
+
+    boolean markStoppingSelf(int startId) {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          if (destroyed || startId < latestStartId) return false;
+          stoppingSelf = true;
+          if (getLive.get() == owner) setLive.accept(null);
+          return true;
+        }
+      }
+    }
+
+    void markDestroyed() {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          destroyed = true;
+          stoppingSelf = true;
+          if (getLive.get() == owner) setLive.accept(null);
+        }
+      }
+    }
+
+    boolean isStoppingSelf() { return stoppingSelf; }
+
+    boolean acceptsCredentialSync() { return !destroyed && !stoppingSelf && getLive.get() == owner; }
+  }
+
   static boolean signedIn() {
-    try { return registered == AgentCredentials.NONE || registered.current() != null; }
-    catch (Exception unreadable) {
+    try {
+      if (registered == AgentCredentials.NONE) return true;
+      AgentCredentials.Active active = registered.current();
+      return active != null && !expired(active);
+    } catch (Exception unreadable) {
       Log.w(TAG, "The device credential could not be read", unreadable);
       return false;
     }
+  }
+
+  static boolean shouldDropForeground(AgentPolicy.State state) {
+    return state.phase() == Phase.STOPPED
+      || (state.phase() == Phase.FAILED && state.failure() == AgentPolicy.Cause.CREDENTIAL);
   }
 
   public static Review reviewRecovery(Context context) {
@@ -458,7 +603,7 @@ public class AgentService extends Service {
         }
         policy = new AgentPolicy(null, held, launch.epoch(), launch.staleEpoch(), saved, this::reserveLaunch, this::saveCounters);
         synchronized (policy) {
-          live = this;
+          lifecycle.attach();
           if (initFailure == null) syncCredential();
         }
       }
@@ -468,27 +613,29 @@ public class AgentService extends Service {
   }
 
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
+    lifecycle.recordStart(startId);
     if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-      post(startId, new AgentPolicy.Stop());
+      post(startId, false, new AgentPolicy.Stop());
       return START_NOT_STICKY;
     }
     if (!foreground && !showForeground()) {
       stopSelfResult(startId);
       return START_NOT_STICKY;
     }
-    if (intent != null && ACTION_RESTART.equals(intent.getAction())) post(startId, new AgentPolicy.Stop(), new AgentPolicy.Start());
-    else post(startId, new AgentPolicy.Start());
+    boolean revived = lifecycle.reviveForStart();
+    if (intent != null && ACTION_RESTART.equals(intent.getAction())) post(startId, revived, new AgentPolicy.Stop(), new AgentPolicy.Start());
+    else post(startId, revived, new AgentPolicy.Start());
+    if (revived) changed();
     return START_STICKY;
   }
 
   @Override public void onDestroy() {
-    synchronized (LOCK) {
-      synchronized (EPOCH_LOCK) { if (live == this) live = null; }
-    }
+    lifecycle.markDestroyed();
     walletLaunch = null;
     later(() -> {
       cancelTimers();
       if (child != null) {
+        retireScheduledMessages(child.epoch);
         CHANNEL.retire(child.epoch);
         child.kill();
         child = null;
@@ -556,16 +703,22 @@ public class AgentService extends Service {
     }
   }
 
-  private void post(int startId, AgentPolicy.Event... events) {
+  private void post(int startId, boolean syncFirst, AgentPolicy.Event... events) {
     later(() -> settled(() -> {
       appliedStartId = startId;
+      if (syncFirst && initFailure == null) syncCredential();
       for (AgentPolicy.Event event : events) step(event);
     }));
   }
 
-  private void later(Runnable task) {
-    try { effects.execute(task); }
-    catch (RejectedExecutionException closed) { Log.d(TAG, "The agent service has ended and takes no more work"); }
+  private boolean later(Runnable task) {
+    try {
+      effects.execute(task);
+      return true;
+    } catch (RejectedExecutionException closed) {
+      Log.d(TAG, "The agent service has ended and takes no more work");
+      return false;
+    }
   }
 
   private <T> T call(Callable<T> task) throws IOException {
@@ -588,18 +741,22 @@ public class AgentService extends Service {
     }
     int startId = appliedStartId;
     main.post(() -> {
+      if (lifecycle.isStaleStart(startId)) return;
       AgentPolicy.State state = policy.state();
-      boolean stopped = state.phase() == Phase.STOPPED;
-      if (stopped && foreground) {
+      boolean dropForeground = shouldDropForeground(state);
+      if (dropForeground && foreground) {
         stopForeground(STOP_FOREGROUND_REMOVE);
         foreground = false;
-      } else if (!stopped && !foreground) {
+        shown = Notice.NONE;
+      } else if (!dropForeground && !foreground) {
         showForeground();
-      } else if (!stopped && state.notice() != shown) {
+      } else if (!dropForeground && state.notice() != shown) {
         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, runtimeNotification(state.notice()));
         shown = state.notice();
       }
-      if (stopped && !state.child()) stopSelfResult(startId);
+      if (dropForeground && !state.child() && startId > 0 && stopSelfResult(startId)) {
+        lifecycle.markStoppingSelf(startId);
+      }
     });
   }
 
@@ -637,6 +794,7 @@ public class AgentService extends Service {
     if (effect instanceof AgentPolicy.Check check) effects.schedule(() -> settled(() -> check(check)), check.delayMs(), TimeUnit.MILLISECONDS);
     else if (effect instanceof AgentPolicy.Kill kill) {
       cancelTimers();
+      retireScheduledMessages(kill.epoch());
       AgentSupervisor.Child target = child;
       if (target != null && target.epoch == kill.epoch()) work.execute(target::stop);
     } else if (effect instanceof AgentPolicy.PushCredential push) push(push);
@@ -766,6 +924,7 @@ public class AgentService extends Service {
     LaunchFrame readyFrame;
     try {
       LaunchFrame initial = config.initialFrame(launchToken, epoch, framed, storageKey);
+      if (active != null) initial = initial.withNativeMessagesReviews(active);
       readyFrame = nativeWallet == null ? initial : initial.withNativeWalletKey(nativeWallet.key());
     } catch (AgentConfig.Refused refused) {
       step(new AgentPolicy.Refuse(AgentPolicy.Cause.CONFIG, refused.getMessage()));
@@ -779,38 +938,95 @@ public class AgentService extends Service {
       recoveryArchive.requireSettled(active.account());
       stateDir = directories.state(active.account().userId(), active.account().organizationId());
     } catch (IOException failed) {
+      if (readyFrame.holdsNativeMessagesReviewKey()) readyFrame.messagesSigner().retire();
       step(new AgentPolicy.Refuse(AgentPolicy.Cause.STORAGE, "The agent's state directory is not usable: " + failed.getMessage()));
       return;
     }
     AgentSupervisor.Child spawned;
+    ScheduledMessagesTransport messages = null;
     try {
       Path launch = writeLaunch(document);
       Path agentSocket = directories.prepareSocket();
-      byte[] frame = readyFrame.encode();
       synchronized (EPOCH_LOCK) {
-        if (live != this) return;
+        if (live != this) {
+          if (readyFrame.holdsNativeMessagesReviewKey()) readyFrame.messagesSigner().retire();
+          return;
+        }
+        messages = openScheduledMessages(epoch, active, readyFrame);
+        LaunchFrame childFrame = messages == null ? readyFrame : readyFrame.withNativeMessagesTransport(messages.endpoint());
         spawned = brokerLaunch.spawn(config.needsAccount(), active.account(), unavailable ->
           Log.w(TAG, "The mail broker could not open, so the agent starts without it", unavailable), handed -> {
           AgentSupervisor.Command command = new AgentSupervisor.Command(prepared.node(), prepared.bundleDir(), launch, stateDir, agentSocket,
             directories.runtime().resolve("agent.log"), handed == null ? Map.of() : handed.environment());
-          return AgentSupervisor.spawn(epoch, command, frame, (spawnedEpoch, pid) -> journal.record(Math.toIntExact(pid), spawnedEpoch),
-            readyEpoch -> HealthPolicy.classify(probe(agentSocket, launchToken, () -> true), readyEpoch) == HealthPolicy.Probe.OK,
-            new AgentSupervisor.Listener() {
-              @Override public void ready(long readyEpoch) { later(() -> settled(() -> AgentService.this.ready(readyEpoch))); }
-              @Override public void readinessTimedOut(long timedOut) { later(() -> settled(() -> { if (owns(timedOut)) step(new AgentPolicy.ReadyTimeout()); })); }
-              @Override public void exited(long exitedEpoch, int code) { later(() -> settled(() -> AgentService.this.exited(exitedEpoch, code))); }
-            });
+          byte[] frame = childFrame.encode();
+          try {
+            return AgentSupervisor.spawn(epoch, command, frame, (spawnedEpoch, pid) -> journal.record(Math.toIntExact(pid), spawnedEpoch),
+              readyEpoch -> HealthPolicy.classify(probe(agentSocket, launchToken, () -> true), readyEpoch) == HealthPolicy.Probe.OK,
+              new AgentSupervisor.Listener() {
+                @Override public void ready(long readyEpoch) { later(() -> settled(() -> AgentService.this.ready(readyEpoch))); }
+                @Override public void readinessTimedOut(long timedOut) { later(() -> settled(() -> { if (owns(timedOut)) step(new AgentPolicy.ReadyTimeout()); })); }
+                @Override public void exited(long exitedEpoch, int code) { later(() -> settled(() -> AgentService.this.exited(exitedEpoch, code))); }
+              });
+          } finally {
+            Arrays.fill(frame, (byte) 0);
+          }
         });
       }
       socket = agentSocket;
     } catch (IOException | RuntimeException failed) {
+      if (readyFrame.holdsNativeMessagesReviewKey()) readyFrame.messagesSigner().retire();
+      if (messages != null) messages.close();
       step(new AgentPolicy.SpawnFailed("The agent could not be started: " + failed.getMessage()));
       return;
     }
     child = spawned;
     token = launchToken;
     walletLaunch = nativeWallet;
-    if (!step(new AgentPolicy.Spawned()).accepted()) spawned.kill();
+    messagesLaunch = readyFrame.holdsNativeMessagesReviewKey() ? new MessagesLaunch(readyFrame.messagesSigner(), stateDir, messages) : null;
+    if (!step(new AgentPolicy.Spawned()).accepted()) {
+      retireScheduledMessages(epoch);
+      spawned.kill();
+    }
+  }
+
+  private ScheduledMessagesTransport openScheduledMessages(long epoch, AgentCredentials.Active active, LaunchFrame frame) {
+    if (active == null || !frame.holdsNativeMessagesReviewKey()) return null;
+    try {
+      var reader = scheduledMessagesReader();
+      var account = active.account();
+      long generation = active.ownerGeneration();
+      return reader == null ? null : ScheduledMessagesTransport.open(
+        () -> scheduledMessagesLaunchCurrent(epoch, account, generation), reader);
+    } catch (IOException | RuntimeException unavailable) {
+      Log.w(TAG, "Scheduled Messages could not open for this launch");
+      return null;
+    }
+  }
+
+  private boolean scheduledMessagesLaunchCurrent(long epoch, AgentCredentials.Account account, long ownerGeneration) {
+    if (!scheduledMessagesServing(epoch)) return false;
+    try {
+      AgentCredentials.Active active = credentials().current();
+      return scheduledMessagesServing(epoch)
+        && active != null && active.expiresAt() > System.currentTimeMillis() && account.equals(active.account())
+        && ownerGeneration == active.ownerGeneration();
+    } catch (Exception unavailable) {
+      return false;
+    }
+  }
+
+  private boolean scheduledMessagesServing(long epoch) {
+    AgentPolicy.State state = policy.state();
+    return live == this && CHANNEL.policy().servingEpoch() == epoch &&
+      state.epoch() == epoch && state.phase() == Phase.RUNNING && state.credentialHeld();
+  }
+
+  private void retireScheduledMessages(long epoch) {
+    MessagesLaunch launch = messagesLaunch;
+    if (launch == null || launch.signer().epoch != epoch) return;
+    messagesLaunch = null;
+    launch.signer().retire();
+    if (launch.transport() != null) launch.transport().close();
   }
 
   private boolean owns(long launchEpoch) { return child != null && child.epoch == launchEpoch; }
@@ -842,6 +1058,7 @@ public class AgentService extends Service {
 
   private void exited(long launchEpoch, int code) {
     if (!owns(launchEpoch)) return;
+    retireScheduledMessages(launchEpoch);
     child = null;
     token = null;
     walletLaunch = null;
@@ -932,11 +1149,22 @@ public class AgentService extends Service {
   }
 
   private void syncCredential() {
+    if (!lifecycle.acceptsCredentialSync()) {
+      if (live == null && signedIn()) {
+        Context app = getApplicationContext();
+        start(app != null ? app : this);
+      }
+      return;
+    }
     try { sync(credentials().current()); }
-    catch (Exception unreadable) { Log.w(TAG, "The device credential could not be read", unreadable); }
+    catch (Exception unreadable) {
+      messagesCredential = null;
+      Log.w(TAG, "The device credential could not be read", unreadable);
+    }
   }
 
   private void sync(AgentCredentials.Active active) {
+    messagesCredential = active == null ? null : new MessagesCredential(active.account(), active.ownerGeneration(), active.expiresAt());
     AgentPolicy.State state = policy.state();
     if (active == null) {
       step(new AgentPolicy.SignedOut());

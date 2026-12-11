@@ -230,9 +230,10 @@ describe("WP5 Inference: chat admission", () => {
     })
     const reservedForFirst = () => cloud.store.transaction((tx) => tx.query("SELECT reserved::integer FROM public_inference_capacity WHERE scope='org/owner-0'"))
 
+    error MissingCapacity { message: string }
     const first = publicInferenceCapacity(env, "stage-bound-0", run)
     const active = publicInferenceCapacity(env, "stage-bound-active", run)
-    if (!first || !active) throw new Error("Expected public inference capacity")
+    if (!first || !active) throw new MissingCapacity({ message: "Expected public inference capacity" })
     const warmFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
     const warmActive = active.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
     try drain()
@@ -261,13 +262,13 @@ describe("WP5 Inference: chat admission", () => {
     const afterEviction = try reservedForFirst()
     const activeAfterRotation = publicInferenceCapacity(env, "stage-bound-active", run)
     const firstAfterRotation = publicInferenceCapacity(env, "stage-bound-0", run)
-    if (!activeAfterRotation || !firstAfterRotation) throw new Error("Expected public inference capacity after rotation")
+    if (!activeAfterRotation || !firstAfterRotation) throw new MissingCapacity({ message: "Expected public inference capacity after rotation" })
     const activeThird = activeAfterRotation.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
     const evictedFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
     try drain()
     const sharedFirst = firstAfterRotation.take(grantFor("owner-0"), op, now, () => {})
     const lruStage = publicInferenceCapacity(env, "stage-slots-lru", run)
-    if (!lruStage) throw new Error("Expected LRU stage")
+    if (!lruStage) throw new MissingCapacity({ message: "Expected LRU stage" })
     lruStage.take(grantFor("hot-user"), op, now, (start) => pending.push(start))
     try drain()
     for (let index = 0; index < 512; index++) {

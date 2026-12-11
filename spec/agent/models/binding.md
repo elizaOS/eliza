@@ -212,8 +212,9 @@ pure def lawAnOutageRetryWaitsAtLeastOneSecondAndAtMostFive(outage: C::CloudErro
   outageRetryWait(outage, refusedAt, waited) == 0 or
     (outageRetryWait(outage, refusedAt, waited) >= outageWaitMinMs and outageRetryWait(outage, refusedAt, waited) <= outageWaitMaxMs)
 pure def lawAnOutageRetryWaitsUntilTheNamedTimeWithinTheBounds(outage: C::CloudError, refusedAt: int): bool =
-  (outageRetryAt(outage) >= refusedAt + outageWaitMinMs and outageRetryAt(outage) <= refusedAt + outageWaitMaxMs)
-    implies refusedAt + outageRetryWait(outage, refusedAt, false) == outageRetryAt(outage)
+  val named = outageRetryAt(outage)
+  (named >= 0 and named >= refusedAt + outageWaitMinMs and named <= refusedAt + outageWaitMaxMs)
+    implies refusedAt + outageRetryWait(outage, refusedAt, false) == named
 pure def lawACallWaitsForAnOutageOnce(outage: C::CloudError, refusedAt: int): bool = outageRetryWait(outage, refusedAt, true) == 0
 ```
 
@@ -361,23 +362,23 @@ pure def lawTheOwnersDeclarationDecides(control: SamplingControl, byId: Sampling
 pure def lawAnUndeclaredModelIsReadByItsId(byId: SamplingControl): bool = samplingControl(SamplingUndeclared, byId) == byId
 ```
 
-### A Qwen call on a Cerebras route sends the prompt cache key its caller names, and no call invents one
+### A call on a Cerebras route sends the prompt cache key its caller names, and no call invents one
 
-A caller names its prompt cache key (the planner's is its agent's) in
-`providerOptions.cerebras.promptCacheKey`. It is sent as
-`prompt_cache_key` only on the routes that take reasoning hints (the cloud,
-and an own-key endpoint whose host is `cerebras.ai` or under it) and only
-for `qwen-3.8-27b`, read as the hint rule reads the id, so the cloud's
-`cerebras/qwen-3.8-27b` sends it too. Any other model or endpoint sends no
-key, and a call whose caller names none sends none: the provider then
-chooses its own cache affinity.
+A caller names its prompt cache key (the planner's is its agent's, or its
+agent and room in multi-party rooms) in `providerOptions.cerebras.promptCacheKey`.
+It is sent as `prompt_cache_key` on the routes that take reasoning hints (the
+cloud, and an own-key endpoint whose host is `cerebras.ai` or under it) for
+every model family so both planner (`TEXT_LARGE`) and evaluator (`TEXT_SMALL`)
+calls share stable KV-cache routing. An endpoint off those routes sends no key,
+and a call whose caller names none sends none: the provider then chooses its
+own cache affinity.
 
 ```quint
 pure def cacheKeySent(family: ReasoningFamily, cerebrasRoute: bool, named: bool): bool =
-  named and cerebrasRoute and family == QwenReasoning
+  named and cerebrasRoute
 pure def lawNoKeyIsInvented(family: ReasoningFamily, cerebrasRoute: bool): bool = not(cacheKeySent(family, cerebrasRoute, false))
-pure def lawOnlyQwenOnACerebrasRouteSendsTheKey(family: ReasoningFamily, cerebrasRoute: bool): bool =
-  cacheKeySent(family, cerebrasRoute, true) iff (cerebrasRoute and family == QwenReasoning)
+pure def lawAnyModelOnACerebrasRouteSendsTheKey(family: ReasoningFamily, cerebrasRoute: bool): bool =
+  cacheKeySent(family, cerebrasRoute, true) iff cerebrasRoute
 ```
 
 ### A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool

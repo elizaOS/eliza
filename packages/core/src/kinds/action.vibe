@@ -1,0 +1,386 @@
+// spec/kinds/agent.md, "An action is offered in contexts to callers of a least role, and does what its effects name"; spec/kinds/agent.md, "A caller the gate lets through acts as one of the senders the action derives"; spec/core/actionInput.md, "An optional field of an action's input is absent or holds a value"
+import { gateRoleKey, gateRoleRank, type Role } from "../../gen/core__roles.effect.vibe"
+import type { Context } from "../../gen/core__contexts.effect.vibe"
+import { DEFAULT_SUBACTION_KEYS, normalizeSubaction, readSubaction } from "../actions/subaction-dispatch.vibe"
+import type { RoleGateRole } from "../access-control/role-primitives.vibe"
+import { resolveActionCallerRolesPromise } from "../runtime/action-gate.vibe"
+import type { Action, ActionParameter, ActionResult, HandlerCallback, HandlerOptions, Validator } from "../types/components.vibe"
+import type { AgentContext } from "../types/contexts.vibe"
+import { normalizeEffectReceiptOrThrow, type AppliedEffectReceipt } from "../types/effects.vibe"
+import type { Memory } from "../types/memory.vibe"
+import type { IAgentRuntime } from "../types/runtime.vibe"
+import type { ActionParameterSchema } from "../types/schema.vibe"
+import type { State } from "../types/state.vibe"
+import { randomUuid } from "../utils/uuid.vibe"
+
+export interface ActionEffect {
+  readonly name: string
+  readonly on: string
+  readonly resource: string
+  readonly binding: { readonly tag: "Step" | "Unmodeled"; readonly value: string }
+  readonly commit: "Durable" | "ProviderAccepted"
+}
+
+export interface ActionInstance {
+  readonly name: string
+  readonly contexts: readonly Context[]
+  readonly ownContexts: readonly string[]
+  readonly role: Role
+  readonly via: { readonly [R in Role]?: string }
+  readonly machine: { readonly spec: string }
+  readonly effects: readonly ActionEffect[]
+  readonly actsAs: readonly string[]
+}
+
+export interface ActionBound {
+  readonly instance: ActionInstance
+  readonly input: Schema.Decoder<unknown>
+  receipt(...args: never[]): unknown
+  debt(...args: never[]): unknown
+}
+
+export type InputOf<B extends { readonly input: Schema.Decoder<unknown> }> = B["input"]["Type"]
+export type TagOf<In> = In extends string ? In : In extends { readonly tag: infer T extends string } ? T : never
+type FieldOf<In> = In extends string ? never : Exclude<keyof In, "tag">
+type OptionalTextFieldOf<In> = In extends object
+  ? { [F in keyof In]: Extract<In[F], { readonly tag: string; readonly given: string }> extends never ? never : F }[keyof In] & string
+  : never
+export type ValueOf<In, V> = In extends string ? Extract<In, V> : Extract<In, { readonly tag: V }>
+type ActsAs<B extends ActionBound> = B["instance"]["actsAs"][number]
+
+type Advertised<T> = T extends string | number | boolean ? true
+  : T extends readonly (infer U)[] ? Advertised<U>
+  : T extends (...args: never[]) => unknown ? false
+  : T extends { readonly tag: string } ? Tagged<Omit<T, "tag">>
+  : T extends object ? Fields<T>
+  : false
+type Fields<T> = [keyof T] extends [never] ? false : false extends { [K in keyof T]-?: Advertised<T[K]> }[keyof T] ? false : true
+type Tagged<T> = [keyof T] extends [never] ? true : Fields<T>
+export type Plain<In> = In extends unknown ? { [K in FieldOf<In>]: Advertised<In[K & keyof In]> }[FieldOf<In>] : never
+
+type Stepped<B> = B extends { receipt(...args: never[]): infer R } ? R : never
+type Owed<B> = B extends { debt(...args: never[]): infer D } ? D : never
+type FiledFor<B, E extends ActionEffect> = E["binding"]["tag"] extends "Step"
+  ? Stepped<B> & { readonly effect: E["name"]; readonly step: E["binding"]["value"] }
+  : Owed<B> & { readonly effect: E["name"]; readonly step: null }
+type On<Es, V> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? (H["on"] extends V ? readonly [H, ...On<T, V>] : On<T, V>) : readonly []
+type FiledAll<B, Es> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? readonly [FiledFor<B, H>, ...FiledAll<B, T>] : readonly []
+export type FiledOn<B extends { readonly instance: { readonly effects: readonly ActionEffect[] } }, V> = FiledAll<B, On<B["instance"]["effects"], V>>
+export type Unbound<B extends { readonly instance: { readonly effects: readonly ActionEffect[] }; readonly input: Schema.Decoder<unknown> }> = Exclude<B["instance"]["effects"][number]["on"], TagOf<InputOf<B>>>
+
+export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "userFacingEffectReceiptIds" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string; readonly reported?: boolean; readonly committed?: readonly AppliedEffectReceipt[] })
+
+export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain" | "transcriptVisibility" | "promptData" | "promptDataMode" | "verification">
+
+export type Asked = { readonly asked: string } & Pick<ActionResult, "data" | "userFacingText" | "values">
+
+export interface ActionTools<By> {
+  readonly by: By
+  readonly runtime: IAgentRuntime
+  readonly message: Memory
+  readonly state: State | undefined
+  readonly callback: HandlerCallback | undefined
+  readonly purpose: HandlerOptions["executionPurpose"]
+  readonly signal: AbortSignal | undefined
+  readonly earlier: readonly ActionResult[]
+}
+
+export type Bounds = Pick<ActionParameterSchema, "minimum" | "maximum" | "minLength" | "maxLength" | "pattern">
+
+export type ActionShell<B extends ActionBound, By> = Omit<Action, "name" | "contexts" | "contextGate" | "roleGate" | "parameters" | "handler" | "validate"> & {
+  readonly validate?: Validator
+  readonly describe: { readonly [F in FieldOf<InputOf<B>>]: string } & { readonly action?: string }
+  readonly bounds?: { readonly [F in FieldOf<InputOf<B>>]?: Bounds }
+  readonly preserveTextPresence?: readonly OptionalTextFieldOf<InputOf<B>>[]
+  readonly assumed?: TagOf<InputOf<B>>
+  readonly aliases?: Readonly<Record<string, TagOf<InputOf<B>>>>
+  readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused | Asked> }
+} & ([ActsAs<B>] extends [never] ? { readonly sign?: undefined } : { readonly sign: (sender: ActsAs<B>) => By })
+
+export interface Field {
+  readonly name: string
+  readonly schema: ActionParameterSchema
+  readonly optional: boolean
+  readonly ast: SchemaAST.AST
+}
+
+export interface Variant {
+  readonly tag: string
+  readonly wire: string
+  readonly fields: readonly Field[]
+  readonly bare: boolean
+}
+
+const roleOfGate: { readonly [K in "OWNER" | "ADMIN" | "MEMBER" | "GUEST"]: Role } = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "User", GUEST: "Guest" }
+
+export function snake(name: string): string {
+  return name.replace(/[A-Z]/g, (head, at: number) => `${at === 0 ? "" : "_"}${head.toLowerCase()}`)
+}
+
+function tagOf(ast: SchemaAST.AST): string | undefined {
+  if (ast._tag !== "Objects") return undefined
+  const tag = ast.propertySignatures.find((p) => p.name === "tag")?.type
+  return tag?._tag === "Literal" && typeof tag.literal === "string" ? tag.literal : undefined
+}
+
+function optionalOf(ast: SchemaAST.AST): { readonly none: string; readonly some: string; readonly given: SchemaAST.AST } | undefined {
+  if (ast._tag !== "Union" || ast.types.length !== 2) return undefined
+  const [none, some] = [...ast.types].sort((a, b) => (a._tag === "Objects" ? a.propertySignatures.length : 0) - (b._tag === "Objects" ? b.propertySignatures.length : 0))
+  const given = some._tag === "Objects" ? some.propertySignatures.find((p) => p.name === "given")?.type : undefined
+  const noneTag = tagOf(none)
+  const someTag = tagOf(some)
+  return noneTag && someTag && given && none._tag === "Objects" && none.propertySignatures.length === 1 && some._tag === "Objects" && some.propertySignatures.length === 2 ? { none: noneTag, some: someTag, given } : undefined
+}
+
+function literalsOf(ast: SchemaAST.AST): readonly string[] {
+  if (ast._tag !== "Union") return []
+  const literals = ast.types.flatMap((t) => (t._tag === "Literal" && typeof t.literal === "string" ? [t.literal] : []))
+  return literals.length === ast.types.length ? literals : []
+}
+
+function membersOf(ast: SchemaAST.Objects): readonly { readonly name: string; readonly ast: SchemaAST.AST; readonly optional: boolean }[] {
+  return ast.propertySignatures.filter((p) => p.name !== "tag").map((p) => ({ name: String(p.name), ast: p.type, optional: optionalOf(p.type) !== undefined }))
+}
+
+function advertise(ast: SchemaAST.AST): ActionParameterSchema {
+  switch (ast._tag) {
+    case "String":
+      return { type: "string" }
+    case "Number":
+      return { type: "integer" }
+    case "Boolean":
+      return { type: "boolean" }
+    case "Arrays":
+      return { type: "array", ...(ast.rest[0] ? { items: advertise(ast.rest[0]) } : {}) }
+    case "Objects": {
+      const members = membersOf(ast)
+      return { type: "object", properties: Object.fromEntries(members.map((m) => [m.name, advertise(m.ast)])), required: members.filter((m) => !m.optional).map((m) => m.name) }
+    }
+    case "Union": {
+      const literals = ast.types.flatMap((t) => (t._tag === "Literal" && typeof t.literal === "string" ? [t.literal] : []))
+      if (literals.length === ast.types.length) return { type: "string", enum: literals.map(snake) }
+      const optional = optionalOf(ast)
+      if (optional) return advertise(optional.given)
+      const tagged = variantsIn(ast)
+      return tagged.length === ast.types.length ? sumOf(tagged) : {}
+    }
+    default:
+      return {}
+  }
+}
+
+export function variantsIn(ast: SchemaAST.AST): readonly Variant[] {
+  return (ast._tag === "Union" ? ast.types : [ast]).flatMap((member): Variant[] => {
+    if (member._tag === "Literal" && typeof member.literal === "string") return [{ tag: member.literal, wire: snake(member.literal), fields: [], bare: true }]
+    const tag = tagOf(member)
+    if (!tag || member._tag !== "Objects") return []
+    const fields = membersOf(member).map((m): Field => ({ name: m.name, schema: advertise(m.ast), optional: m.optional, ast: m.ast }))
+    return [{ tag, wire: snake(tag), fields, bare: false }]
+  })
+}
+
+function sumOf(variants: readonly Variant[]): ActionParameterSchema {
+  const fields = new Map(variants.flatMap((v) => v.fields.map((f) => [f.name, f.schema] as const)).reverse())
+  return {
+    type: "object",
+    properties: { action: { type: "string", enum: variants.map((v) => v.wire) }, ...Object.fromEntries([...fields].sort(([a], [b]) => a.localeCompare(b))) },
+    required: ["action"],
+  }
+}
+
+function parametersOf(variants: readonly Variant[], describe: Readonly<Record<string, string>>, bounds: Readonly<Record<string, Bounds | undefined>>, assumed: boolean): ActionParameter[] {
+  const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
+  if (variants.length === 1) {
+    return variants[0].fields.map((f): ActionParameter => ({ name: f.name, description: describe[f.name] ?? "", required: !f.optional, schema: { ...f.schema, ...bounds[f.name] } }))
+  }
+  return [
+    { name: "action", description: describe.action ?? "", required: !assumed, schema: { type: "string", enum: variants.map((v) => v.wire) } },
+    ...names.map((name): ActionParameter => {
+      const using = variants.filter((v) => v.fields.some((f) => f.name === name))
+      const needing = using.filter((v) => v.fields.some((f) => f.name === name && !f.optional))
+      const field = using[0].fields.find((f) => f.name === name)!
+      return {
+        name,
+        description: describe[name] ?? "",
+        required: false,
+        subactions: using.map((v) => v.wire),
+        ...(needing.length ? { requiredForSubactions: needing.map((v) => v.wire) } : {}),
+        schema: { ...field.schema, ...bounds[name] },
+      }
+    }),
+  ]
+}
+
+function earlierIn(options: unknown): readonly ActionResult[] {
+  if (typeof options !== "object" || options === null || !("actionContext" in options)) return []
+  const context: unknown = options.actionContext
+  return typeof context === "object" && context !== null && "previousResults" in context && Array.isArray(context.previousResults) ? context.previousResults as ActionResult[] : []
+}
+
+function parametersIn(options: unknown): Record<string, unknown> {
+  if (typeof options !== "object" || options === null) return {}
+  const record = options as Record<string, unknown>
+  return typeof record.parameters === "object" && record.parameters !== null && !Array.isArray(record.parameters) ? record.parameters as Record<string, unknown> : record
+}
+
+function fromWire(ast: SchemaAST.AST, value: unknown, exact = false): unknown {
+  const optional = optionalOf(ast)
+  if (optional) return value === undefined || (!exact && (value === null || value === ""))
+    ? { tag: optional.none }
+    : { tag: optional.some, given: fromWire(optional.given, value, exact) }
+  const literals = literalsOf(ast)
+  if (literals.length > 0) return exact
+    ? literals.find((literal) => snake(literal) === value)
+    : literals.find((literal) => snake(literal) === normalizeSubaction(value)) ?? value
+  const tagged = ast._tag === "Union" ? variantsIn(ast) : []
+  if (tagged.length > 0) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return exact ? undefined : value
+    const record = value as Record<string, unknown>
+    const selected = exact ? record.action : normalizeSubaction(record.action)
+    const variant = tagged.find((v) => v.wire === selected)
+    return variant ? raw(variant, record, exact ? { discriminator: "action" } : {}) : exact ? undefined : value
+  }
+  if (ast._tag === "Arrays" && ast.rest[0] && Array.isArray(value)) return value.map((item) => fromWire(ast.rest[0], item, exact))
+  if (ast._tag === "Objects" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>
+    const fields = membersOf(ast)
+    if (exact && Object.keys(record).some((key) => !fields.some((field) => field.name === key))) return undefined
+    return Object.fromEntries(fields.map((field) => [field.name, fromWire(field.ast, record[field.name], exact)]))
+  }
+  if (exact && ast._tag === "Number" && !Number.isInteger(value)) return undefined
+  return value
+}
+
+interface WireOptions {
+  readonly preserveTextPresence?: readonly string[]
+  readonly discriminator?: "action" | "kind" | null
+}
+
+export function raw(variant: Variant, params: Record<string, unknown>, { preserveTextPresence = [], discriminator }: WireOptions = {}): unknown {
+  const exact = discriminator !== undefined
+  if (exact && Object.keys(params).some((key) => key !== discriminator && !variant.fields.some((field) => field.name === key))) return undefined
+  if (variant.bare) return variant.tag
+  return {
+    tag: variant.tag,
+    ...Object.fromEntries(variant.fields.map((field) => {
+      const value = params[field.name]
+      const present = preserveTextPresence.includes(field.name) && Object.hasOwn(params, field.name) ? optionalOf(field.ast) : undefined
+      return [field.name, present?.given._tag === "String"
+        ? { tag: present.some, given: typeof value === "string" ? value : "" }
+        : fromWire(field.ast, value, exact)]
+    })),
+  }
+}
+
+function refusal(text: string, told: Omit<Refused, "refused"> = {}): ActionResult {
+  return { ...told, success: false, text, error: text }
+}
+
+export interface Filed {
+  readonly spec: string
+  readonly effect: string
+  readonly step: string | null
+}
+
+type Effecting = Pick<ActionInstance, "name" | "machine" | "effects">
+
+function applied(instance: Effecting, effect: string, resourceId: string, version: string | undefined): AppliedEffectReceipt {
+  const observedAt = new Date().toISOString()
+  const receiptId = `${instance.machine.spec}:${randomUuid()}`
+  const declared = instance.effects.find((e) => e.name === effect)
+  return {
+    receiptId,
+    operation: effect,
+    resource: { kind: declared?.resource ?? instance.name, id: resourceId, ...(version === undefined ? {} : { version }) },
+    artifacts: [],
+    idempotency: { key: null, replayed: false },
+    observedAt,
+    outcome: "applied",
+    commit: { kind: declared?.commit === "Durable" ? "durable" : "provider_accepted", id: version === undefined ? receiptId : `${resourceId}#${version}`, committedAt: observedAt },
+  }
+}
+
+export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined, recorded?: readonly AppliedEffectReceipt[]): AppliedEffectReceipt[] | TypeError {
+  const due = instance.effects.filter((effect) => effect.on === variant.tag)
+  const declared = filed.length === due.length && filed.every((receipt, at) => receipt.spec === instance.machine.spec && receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
+  if (!declared) return new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step of ${instance.machine.spec}`)
+  if (recorded !== undefined && recorded.length !== due.length) return new TypeError(`${instance.name} ${variant.wire} must report one commit per filed effect`)
+  const receipts: AppliedEffectReceipt[] = []
+  for (const [at, receipt] of filed.entries()) {
+    const committed = recorded === undefined ? undefined : normalizeEffectReceiptOrThrow(recorded[at])
+    const effect = due[at]
+    if (committed !== undefined && (committed.outcome !== "applied" || committed.operation !== effect.name || committed.resource.kind !== effect.resource || committed.resource.id !== resourceId
+      || committed.resource.version !== resourceVersion || committed.commit.kind !== (effect.commit === "Durable" ? "durable" : "provider_accepted"))) {
+      return new TypeError(`${instance.name} ${variant.wire} filed a different commit than ${effect.name} for ${resourceId}`)
+    }
+    receipts.push(committed ?? applied(instance, receipt.effect, resourceId, resourceVersion))
+  }
+  return receipts
+}
+
+async function senderOf(instance: ActionInstance, runtime: IAgentRuntime, message: Memory): Promise<string | undefined> {
+  const roles: readonly RoleGateRole[] = await resolveActionCallerRolesPromise(runtime, message)
+  const top = [...roles].map((role) => gateRoleKey(role)).sort((a, b) => gateRoleRank(b) - gateRoleRank(a))[0]
+  const role = top !== undefined && Object.hasOwn(roleOfGate, top) ? roleOfGate[top as keyof typeof roleOfGate] : undefined
+  const sender = role === undefined ? undefined : instance.via[role]
+  return sender !== undefined && instance.actsAs.includes(sender) ? sender : undefined
+}
+
+export function defineAction<B extends ActionBound, By = undefined>(
+  bound: B,
+  shell: false extends Plain<InputOf<B>> ? "an action's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret"
+    : [Unbound<B>] extends [never] ? ActionShell<B, By>
+    : `an effect is on ${Unbound<B>}, which is no variant of the action's input`,
+): Action {
+  const { describe, bounds, preserveTextPresence, assumed, aliases, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
+  const instance = bound.instance
+  const variants = variantsIn(bound.input.ast)
+  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
+  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly Filed[]> | Refused | Asked>>>
+  const signed = sign as ((sender: string) => By) | undefined
+  return {
+    ...rest,
+    name: instance.name,
+    contexts,
+    contextGate: { anyOf: contexts },
+    roleGate: { minRole: instance.role.toUpperCase() as RoleGateRole },
+    parameters: parametersOf(variants, describe, bounds ?? {}, assumed !== undefined),
+    validate: validate ?? (() => Promise.resolve(true)),
+    handler: async (runtime, message, state, options, callback) => {
+      const params = parametersIn(options)
+      const wire = readSubaction(params, {
+        allowed: variants.map((v) => v.wire),
+        aliases: Object.fromEntries(Object.entries(aliases ?? {}).map(([said, tag]) => [said, snake(tag)])),
+        defaultValue: variants.length === 1 ? variants[0].wire : assumed === undefined ? undefined : snake(assumed),
+      })
+      const variant = variants.find((v) => v.wire === wire)
+      if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => params[key]).find((named) => named !== undefined) ?? "")}".`)
+      const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params, { preserveTextPresence }))
+      if (Exit.isFailure(decoded)) return refusal(`Invalid ${instance.name} ${variant.wire} parameters: ${String(Cause.squash(decoded.cause))}`)
+      const sender = instance.actsAs.length === 0 ? undefined : instance.role === "Guest" && instance.actsAs.length === 1 ? instance.actsAs[0] : await senderOf(instance, runtime, message)
+      if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)
+      const by = (sender === undefined || signed === undefined ? undefined : signed(sender)) as By
+      const purpose = options?.executionPurpose === "scheduled-communications-recap" ? "scheduled-communications-recap" : undefined
+      const signal = options?.abortSignal instanceof AbortSignal ? options.abortSignal : undefined
+      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback, purpose, signal, earlier: earlierIn(options) })
+      if ("refused" in done) {
+        const { refused, ...told } = done
+        return refusal(refused, told)
+      }
+      if ("asked" in done) {
+        const { asked, ...told } = done
+        return { ...told, success: true, text: asked }
+      }
+      const { filed, committed, ...handled } = done
+      const { resourceId = instance.name, resourceVersion, reported, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean } = handled
+      const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
+      if (effectReceipts instanceof TypeError) throw effectReceipts
+      return {
+        ...result,
+        success: true,
+        ...(instance.effects.length === 0 ? {} : { effectReceipts }),
+        ...(reported === true ? { userFacingEffectReceiptIds: effectReceipts.map((receipt) => receipt.receiptId) } : {}),
+      }
+    },
+  }
+}

@@ -1,16 +1,17 @@
 // Where the project stands, and what can be done about it now: top pipeline bar, activity drawer, command palette,
 // and publish/review dialogs. Every control is offered exactly when the session allows its event (spec/index.md).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Dialog, DialogClose, DialogContent, DialogTitle, Input, Skeleton, Spinner, cn, focusRing } from "@repo/ui";
 import { headingsAreSound } from "../../gen/outline.ts";
 import { SIGN, edits, nodesOfOutline } from "../markdown.ts";
+import type { DeviceCommand, DeviceView, QrCode as QrModules } from "../device.ts";
 import type { JobView } from "../project.ts";
 import {
-  S, can, dirtySpecs, discard, failing, graphOf, isDarkTheme, locate, openComponent, openPrototype, openStateFocus,
-  publish, publishedText, reveal, select, setCmdOpen, setDensity, setDrawer, setView, specLabel, stagesOf, start,
-  studioVersion, toast, toggleRail, toggleTheme, type StageMark, type StudioView,
+  S, can, dirtySpecs, discard, failing, findDevice, graphOf, locate, openComponent, openPrototype, openStateFocus, pipelineSteps, publish,
+  publishedText, redraw, reveal, select, setCmdOpen, setDrawer, setReviewOpen, specLabel, stagesOf, start, studioVersion, toast,
+  type StageMark, type StageState,
 } from "./studio.ts";
-import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip, type IconName } from "./text.tsx";
+import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip } from "./text.tsx";
 
 const elapsed = (job: JobView, now: number) => { const s = Math.round(((job.finished ?? now) - job.started) / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 /** A running job's time, ticking. */
@@ -20,17 +21,9 @@ function Elapsed({ job }: { job: JobView }) {
   return <span className="text-xs text-muted-foreground tabular-nums">{elapsed(job, now)}</span>;
 }
 
-type StageState = "idle" | "todo" | "active" | "running" | "ok" | "bad";
 const NODE: Record<Exclude<StageState, "running">, string> = {
   idle: "border-border", todo: "border-warn text-warn", active: "border-primary bg-primary text-primary-foreground",
   ok: "border-ok bg-ok text-card", bad: "border-destructive bg-destructive text-card",
-};
-const PIPELINE_DOT: Record<Exclude<StageState, "running">, string> = {
-  idle: "bg-border", todo: "bg-warn", active: "bg-primary", ok: "bg-ok", bad: "bg-destructive",
-};
-const PIPELINE_TEXT: Record<StageState, string> = {
-  idle: "text-muted-foreground", todo: "text-warn", active: "text-primary font-medium",
-  running: "text-primary font-medium", ok: "text-ok", bad: "text-destructive font-medium",
 };
 
 const Stage = ({ name, state, mark, label }: { name: string; state: StageState; mark: string | number; label: string }) => (
@@ -56,6 +49,45 @@ const Stages = ({ running }: { running: boolean }) => (
     })}
   </ol>
 );
+
+/** `text` drawn as the QR code `qr` the server made of it, its dark modules dark in either theme. */
+function QrCode({ text, qr }: { text: string; qr: QrModules }) {
+  return (
+    <svg role="img" aria-label={`QR code for ${text}`} viewBox={`0 0 ${qr.size} ${qr.size}`} shapeRendering="crispEdges" className="size-28 flex-none rounded-md bg-background text-foreground dark:invert">
+      <path d={qr.modules} fill="currentColor" />
+    </svg>
+  );
+}
+
+const DEVICE_NAMES: Record<DeviceCommand["device"], string> = { phone: "Phone on this Wi-Fi", ios: "iOS Simulator", android: "Android emulator" };
+
+/** Where a phone, simulator or emulator opens the app: its address on the network, or the commands that serve it there. */
+function Devices({ device }: { device: DeviceView }) {
+  const copy = (command: string) => { navigator.clipboard.writeText(command).then(() => toast("Command copied"), () => toast("Could not copy")); };
+  if (!device.network && device.commands.length === 0) return null;
+  return (
+    <div role="group" aria-label="On a device" className="flex flex-col gap-2">
+      {device.network && (
+        <div className="flex items-center gap-3">
+          <QrCode text={device.network.urls[0]} qr={device.network.qr} />
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {device.network.urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer" className="font-mono text-xs break-all text-foreground hover:underline">{url}</a>)}
+            <span className="text-xs text-warn">{device.network.warning}</span>
+          </div>
+        </div>
+      )}
+      {device.commands.map(({ device: on, command }) => (
+        <div key={on} className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{DEVICE_NAMES[on]}</span>
+          <div className="flex items-center gap-1">
+            <code className="flex-1 rounded-md bg-muted px-2 py-1 font-mono text-xs break-words">{command}</code>
+            <IconButton name="copy" label={`Copy ${command}`} align="right" onClick={() => copy(command)} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Line diff (../markdown.ts, `edits`), with three lines of context around each change. */
 function diff(a: string, b: string) {
@@ -84,16 +116,22 @@ export function Ask({ open, onOpenChange, title, action, disabled = false, wide 
 
 /** What publishing writes: each changed spec's diff. Refused while a spec has a heading that is empty or not unique. */
 export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return null;
   const dirty = dirtySpecs();
+  const diffs = dirty.map((spec) => ({
+    file: spec.file,
+    header: spec.deleted ? `${spec.file} (deleted)` : spec.orig === null ? `${spec.file} (new)` : spec.file,
+    rows: spec.deleted ? null : diff(spec.orig ?? "", publishedText(spec)!),
+  }));
   const unsound = dirty.filter((s) => !s.deleted && !headingsAreSound(s.outline)).map((s) => s.file);
   return (
     <Ask wide open={open} onOpenChange={onOpenChange} title={`Publish ${dirty.length === 1 ? dirty[0].file : `${dirty.length} specs`}`}
       action={<><Icon name="check" />Publish</>} disabled={unsound.length > 0} onConfirm={() => void publish()}>
       {unsound.length > 0 && <Alert variant="destructive">{unsound.join(", ")}</Alert>}
-      {dirty.map((spec) => (
-        <div key={spec.file} className="overflow-auto rounded-md border border-border font-mono text-xs leading-normal">
-          <div className="border-b border-border bg-muted px-2.5 py-1.5 font-semibold">{spec.deleted ? `${spec.file} (deleted)` : spec.orig === null ? `${spec.file} (new)` : spec.file}</div>
-          {!spec.deleted && diff(spec.orig ?? "", publishedText(spec)!)}
+      {diffs.map((entry) => (
+        <div key={entry.file} className="overflow-auto rounded-md border border-border font-mono text-xs leading-normal">
+          <div className="border-b border-border bg-muted px-2.5 py-1.5 font-semibold">{entry.header}</div>
+          {entry.rows}
         </div>
       ))}
     </Ask>
@@ -101,7 +139,8 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 /** Everything a sign-off records, to read before it does, or that the next check records where the project needs no sign-off (spec/index.md, "Story: Sign off"). */
-function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return null;
   const review = S.snap?.review ?? [];
   const signOff = S.snap?.signOff;
   return (
@@ -118,183 +157,10 @@ function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
   );
 }
 
-interface PipelineStep { name: string; state: StageState; count: number; label: string }
-
-function pipelineSteps(): PipelineStep[] {
-  const snap = S.snap;
-  const dirty = dirtySpecs().length;
-  if (!snap) return [];
-  const { job: running, verdict, waiting } = snap.session;
-  const blocking = failing(snap.check?.results).length;
-  const review = snap.review.length;
-  return [
-    { name: "Edit", state: dirty ? "active" : "idle", count: dirty, label: dirty ? `${dirty} specs changed` : "nothing unpublished" },
-    { name: "Publish", state: dirty ? "todo" : waiting ? "ok" : "idle", count: 0, label: dirty ? "waiting to publish" : waiting ? "published" : "nothing to publish" },
-    { name: "Sync", state: running === "Syncing" ? "running" : waiting ? "todo" : "ok", count: waiting, label: waiting ? `${waiting} changes for the agent` : "in step" },
-    {
-      name: "Check",
-      state: running === "Checking" ? "running" : verdict === "Unknown" ? "idle" : verdict === "Failing" ? "bad" : "ok",
-      count: blocking,
-      label: { Unknown: "not checked since the specs changed", Failing: `${blocking} failing`, Reviewable: "only review left", Green: "all green" }[verdict],
-    },
-    ...(snap.signOff ? [{ name: "Sign off", state: running === "SigningOff" ? "running" : review ? "todo" : verdict === "Green" ? "ok" : "idle", count: review, label: review ? `${review} to review` : "nothing to review" } satisfies PipelineStep] : []),
-  ];
-}
-
-const MODES: { id: StudioView; label: string; icon: IconName; needsComponents?: boolean }[] = [
-  { id: "specs", label: "Stories", icon: "stories" },
-  { id: "states", label: "States", icon: "graph" },
-  { id: "components", label: "Layout", icon: "layout", needsComponents: true },
-  { id: "split", label: "Split", icon: "split", needsComponents: true },
-  { id: "prototypes", label: "Prototypes", icon: "prototype" },
-];
-
-function pipelineHeadline(steps: PipelineStep[]): { text: string; state: StageState } {
-  const running = steps.find((s) => s.state === "running");
-  if (running) return { text: `${running.name}…`, state: "running" };
-  const bad = steps.find((s) => s.state === "bad");
-  if (bad) return { text: bad.label, state: "bad" };
-  const active = steps.find((s) => s.state === "active");
-  if (active) return { text: active.label, state: "active" };
-  const todo = steps.find((s) => s.state === "todo" && s.count > 0);
-  if (todo) return { text: todo.label, state: "todo" };
-  const check = steps.find((s) => s.name === "Check");
-  if (check?.state === "ok") return { text: "All green", state: "ok" };
-  return { text: "In step", state: "idle" };
-}
-
-/** The 48px Top Bar: sidebar toggle, project switcher, active lens switcher, compact status stepper, and icon actions. */
-export function TopBar({ onPublish }: { onPublish: () => void }) {
-  const snap = S.snap;
-  const [asking, setAsking] = useState<"discard" | "review">();
-  const dirty = dirtySpecs();
-  const steps = pipelineSteps();
-  const review = snap?.review.length ?? 0;
-  const running = snap?.session.job && snap.session.job !== "Idle";
-  const hasComponents = !!S.components;
-  const dark = isDarkTheme();
-  const activeProject = S.projects.find((p) => p.id === S.project)?.name ?? snap?.project.name ?? "Vibestack Studio";
-  const blocking = failing(snap?.check?.results).length;
-  const visibleModes = MODES.filter((m) => !m.needsComponents || hasComponents);
-  const openProtoNotes = S.prototypes?.notes.length ?? 0;
-  const headline = steps.length ? pipelineHeadline(steps) : undefined;
-  const statusMark = blocking ? "bad" : snap?.session.waiting ? "review" : snap?.session.previewing ? "ok" : "";
-
-  return (
-    <header className="flex h-12 flex-none items-center justify-between gap-2 border-b border-border bg-card px-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <IconButton
-          name="sidebar"
-          label={S.railCollapsed ? "Show sidebar" : "Hide sidebar"}
-          shortcut="⌘\"
-          align="left"
-          active={!S.railCollapsed}
-          onClick={toggleRail}
-        />
-        <div className="flex items-center gap-2">
-          <span aria-hidden className="grid size-6 flex-none place-items-center rounded-sm bg-primary text-xs font-bold text-primary-foreground">S</span>
-          {S.projects.length > 1 ? (
-            <select aria-label="Project" value={S.project}
-              onChange={(e) => { location.search = `?project=${encodeURIComponent(e.target.value)}`; }}
-              className={cn(focusRing, "max-w-36 truncate rounded-md border border-transparent bg-transparent py-1 pr-2 text-sm font-semibold text-foreground hover:bg-accent")}>
-              {S.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          ) : (
-            <span className="max-w-36 truncate text-sm font-semibold">{activeProject}</span>
-          )}
-        </div>
-        <span aria-hidden className="h-4 w-px bg-border" />
-        <div role="tablist" aria-label="Workspace mode" className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
-          {visibleModes.map((m) => {
-            const active = S.view === m.id;
-            return (
-              <button key={m.id} type="button" role="tab" aria-selected={active}
-                onClick={() => setView(m.id)}
-                className={cn(focusRing, "flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-colors duration-fast",
-                  active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                <Icon name={m.icon} className="size-3.5" />
-                <span>{m.label}</span>
-                {m.id === "prototypes" && openProtoNotes > 0 && (
-                  <span className="text-muted-foreground tabular-nums">{openProtoNotes}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {steps.length > 0 && headline && (
-        <Tooltip label={steps.map((st) => `${st.name}: ${st.label}`).join(" · ")}>
-          <button type="button" aria-label="Session pipeline" aria-expanded={S.drawer} onClick={() => setDrawer(!S.drawer)}
-            className={cn(focusRing, "hidden items-center gap-2 rounded-full border border-border/70 bg-background/60 px-2.5 py-1 text-xs transition-colors duration-fast hover:bg-accent lg:flex")}>
-            <span aria-hidden className="flex items-center gap-1">
-              {steps.map((st) => (
-                st.state === "running"
-                  ? <Spinner key={st.name} size="sm" label={`${st.name}: running`} className="size-2.5 text-primary" />
-                  : <span key={st.name} className={cn("size-1.5 rounded-full transition-colors duration-fast", PIPELINE_DOT[st.state])} />
-              ))}
-            </span>
-            <span className={cn("text-xs", PIPELINE_TEXT[headline.state])}>{headline.text}</span>
-          </button>
-        </Tooltip>
-      )}
-
-      <div className="flex flex-none items-center gap-1">
-        {S.view === "specs" && (
-          <IconButton
-            name="code"
-            label={S.density === "quint" ? "Hide Quint blocks (Prose only)" : "Show Quint blocks"}
-            active={S.density === "quint"}
-            onClick={() => setDensity(S.density === "quint" ? "prose" : "quint")}
-          />
-        )}
-        <IconButton name={dark ? "sun" : "moon"} label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme} />
-        <Tooltip label={snap?.session.job === "Checking" ? "Checking…" : "Run check"}>
-          <Button variant="ghost" size="icon" aria-label="Run check" disabled={!can({ type: "check" })}
-            className="size-7 text-muted-foreground hover:text-foreground" onClick={() => start("check")}>
-            {snap?.session.job === "Checking" ? <Spinner size="sm" label="Checking" className="size-3.5 text-primary" /> : <Icon name="play" className="size-3.5" />}
-          </Button>
-        </Tooltip>
-        <Tooltip label={snap?.app.script ? "App & activity" : "Build & activity"} align={dirty.length === 0 && review === 0 ? "right" : "center"}>
-          <Button variant={S.drawer ? "secondary" : "ghost"} size="icon" aria-label={snap?.app.script ? "App" : "Build"} aria-expanded={S.drawer}
-            className={cn("relative size-7 text-muted-foreground hover:text-foreground", S.drawer && "text-primary")}
-            onClick={() => setDrawer(!S.drawer)}>
-            {running ? <Spinner size="sm" label="Job running" className="size-3.5 text-primary" /> : <Icon name="activity" className="size-3.5" />}
-            {!running && statusMark && (
-              <span aria-hidden className={cn("absolute top-1 right-1 size-1.5 rounded-full", statusMark === "bad" ? "bg-destructive" : statusMark === "review" ? "bg-warn" : "bg-ok")} />
-            )}
-          </Button>
-        </Tooltip>
-        {can({ type: "discard" }) && (
-          <IconButton name="undo" label="Discard changes" danger onClick={() => setAsking("discard")} />
-        )}
-        {review > 0 && (
-          <Button variant="outline" size="sm" className="h-7 border-warn px-2 text-xs text-warn hover:bg-warn/10 hover:text-warn" onClick={() => setAsking("review")}>
-            <Icon name="check" className="size-3.5" />Review {review}
-          </Button>
-        )}
-        {dirty.length > 0 ? (
-          <Tooltip label="Publish changes" shortcut="⌘S" align="right">
-            <Button variant="primary" size="sm" className="h-7 px-2.5 text-xs" disabled={!can({ type: "publish", changes: 0 })} onClick={onPublish}>
-              <Icon name="check" className="size-3.5" />Publish {dirty.length}
-            </Button>
-          </Tooltip>
-        ) : (
-          <IconButton name="check" label="Publish" shortcut="⌘S" align="right" disabled onClick={onPublish} />
-        )}
-      </div>
-
-      <Ask open={asking === "discard"} onOpenChange={() => setAsking(undefined)} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
-      <ReviewDialog open={asking === "review"} onOpenChange={() => setAsking(undefined)} />
-    </header>
-  );
-}
-
 /** On-demand right Activity Drawer holding Build, Sync, Check stages, App controls, and live Job logs. */
 export function BuildDrawer() {
   const logRef = useRef<HTMLPreElement>(null);
   const snap = S.snap;
-  const [reviewOpen, setReviewOpen] = useState(false);
   const job = snap
     ? [snap.jobs.agent, snap.jobs.accept, snap.jobs.build].filter((j): j is JobView => !!j).sort((a, b) => b.started - a.started)[0]
     : undefined;
@@ -317,6 +183,8 @@ export function BuildDrawer() {
   const review = snap.review.length;
   const steps = pipelineSteps();
   const copyPrompt = () => { navigator.clipboard.writeText(snap.prompt).then(() => toast("Sync prompt copied"), () => toast("Could not copy")); };
+  const appUrl = (snap.session.previewing ? snap.app.url : undefined) ?? S.device?.local ?? S.device?.network?.urls[0];
+  const elsewhere = !snap.session.previewing && appUrl !== undefined;
 
   return (
     <aside aria-label="Build" className="fixed top-12 right-0 bottom-0 z-30 flex w-90 max-w-[92vw] flex-col gap-5 overflow-auto border-l border-border bg-card p-4 shadow-lg">
@@ -337,7 +205,7 @@ export function BuildDrawer() {
           </div>
           <ul className="m-0 flex max-h-52 list-none flex-col gap-1 overflow-auto rounded-md border border-border bg-background p-2 text-sm">
             {manifest.changes.map((c) => (
-              <li key={`${c.action} ${c.kind} ${c.key}`} className="grid grid-cols-[14px_1fr] gap-1.5">
+              <li key={`${c.spec} ${c.action} ${c.kind} ${c.key}`} className="grid grid-cols-[14px_1fr] gap-1.5">
                 <span aria-label={c.action} className={cn("font-mono font-semibold", c.action === "added" ? "text-ok" : c.action === "deleted" ? "text-destructive" : "text-warn")}>{SIGN[c.action]}</span>
                 <span>{c.kind === "spec" ? c.key : c.key.replace(/^## /, "").replace(/^Story: /, "")}
                   {c.what.length > 0 && <div className="text-xs text-muted-foreground">{c.what.join(" · ")}</div>}</span>
@@ -371,19 +239,21 @@ export function BuildDrawer() {
       {(snap.app.script || snap.app.buildable) && (
         <div className="flex flex-col gap-2 border-t border-border pt-4">
           <div className="flex items-center gap-1.5">
-            <Dot mark={snap.session.previewing ? "ok" : ""} label={snap.session.previewing ? "running" : "stopped"} />
+            <Dot mark={snap.session.previewing || elsewhere ? "ok" : ""} label={snap.session.previewing ? "running" : elsewhere ? "running outside Studio" : "stopped"} />
             <span className="flex-1 truncate text-sm font-semibold">App {snap.app.script && <span className="font-mono text-xs font-normal text-muted-foreground">pnpm {snap.app.script}</span>}</span>
-            {snap.session.previewing && snap.app.url && (
+            {appUrl && (
               <Tooltip label="Open app in browser" align="right">
                 <Button variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-foreground" asChild>
-                  <a href={snap.app.url} target="_blank" rel="noreferrer" aria-label="Open app"><Icon name="open" className="size-3.5" /></a>
+                  <a href={appUrl} target="_blank" rel="noreferrer" aria-label="Open app"><Icon name="open" className="size-3.5" /></a>
                 </Button>
               </Tooltip>
             )}
+            <IconButton name="refresh" label="Look for the app on this computer again" align="right" onClick={findDevice} />
             {snap.app.buildable && <IconButton name="check" label="Build app" disabled={!can({ type: "build" })} align="right" onClick={() => start("build")} />}
             {snap.app.script && can({ type: "preview" }) && <IconButton name="play" label="Start app" align="right" onClick={() => start("app", { start: true })} />}
             {can({ type: "endPreview" }) && <IconButton name="stop" label="Stop app" align="right" onClick={() => start("app", { start: false })} />}
           </div>
+          {S.device && <Devices device={S.device} />}
           {snap.app.log.length > 0 && <Code className="max-h-40">{snap.app.log.slice(-40).join("\n")}</Code>}
         </div>
       )}
@@ -413,10 +283,11 @@ export function BuildDrawer() {
           <details open className="text-xs"><summary className="cursor-pointer text-destructive">The check did not finish</summary><Code className="mt-1 max-h-65">{jobs.check.log.join("\n")}</Code></details>
         )}
         {check?.next && <div className="text-sm">{check.next}</div>}
-        {blocking.map((r) => {
+        {blocking.map((r, idx) => {
           const at = locate(r);
-          return at ? <Button key={`${r.stage} ${r.summary}`} variant="ghost" size="sm" className="h-auto justify-start py-1 text-left text-xs whitespace-normal text-destructive" onClick={() => { setDrawer(false); reveal(at.file, at.key); }}>{r.stage}: {r.summary}</Button>
-            : <details key={`${r.stage} ${r.summary}`} className="text-xs"><summary className="cursor-pointer text-destructive">{r.stage}: {r.summary}</summary>{r.detail && <Code className="mt-1 max-h-65">{r.detail}</Code>}</details>;
+          const key = `${r.stage} ${r.where ?? ""} ${r.summary} ${idx}`;
+          return at ? <Button key={key} variant="ghost" size="sm" className="h-auto justify-start py-1 text-left text-xs whitespace-normal text-destructive" onClick={() => { setDrawer(false); reveal(at.file, at.key); }}>{r.stage}: {r.summary}</Button>
+            : <details key={key} className="text-xs"><summary className="cursor-pointer text-destructive">{r.stage}: {r.summary}</summary>{r.detail && <Code className="mt-1 max-h-65">{r.detail}</Code>}</details>;
         })}
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button variant="outline" size="sm" disabled={!can({ type: "check" })} onClick={() => start("check")}><Icon name="play" />Run check</Button>
@@ -424,15 +295,13 @@ export function BuildDrawer() {
           {check?.finished !== undefined && <span className="text-xs text-muted-foreground">{new Date(check.finished).toLocaleTimeString()}</span>}
         </div>
       </div>
-
-      <ReviewDialog open={reviewOpen} onOpenChange={setReviewOpen} />
     </aside>
   );
 }
 
 interface PaletteItem { id: string; kind: string; title: string; detail: string; run: () => void }
 
-function paletteItems(): PaletteItem[] {
+function paletteItems(_ver: number): PaletteItem[] {
   const out: PaletteItem[] = [];
   for (const spec of S.specs) {
     if (spec.deleted) continue;
@@ -486,34 +355,29 @@ function paletteItems(): PaletteItem[] {
   return out;
 }
 
-let paletteCache: { ver: number; items: PaletteItem[] } | undefined;
-
-function memoPaletteItems(ver: number): PaletteItem[] {
-  if (paletteCache?.ver === ver) return paletteCache.items;
-  const items = paletteItems();
-  paletteCache = { ver, items };
-  return items;
-}
-
 /** ⌘K Jump Palette across specs, stories, rules, states, transitions, and components. */
 export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  if (!S.cmdOpen) return null;
+  const listboxId = useId();
+  const ver = studioVersion();
+  const open = S.cmdOpen;
+  const allItems = useMemo(() => (open ? paletteItems(ver) : []), [open, ver]);
+  if (!open) return null;
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const allItems = memoPaletteItems(studioVersion());
   const items = allItems.filter((item) => words.every((w) => `${item.kind} ${item.title} ${item.detail}`.toLowerCase().includes(w))).slice(0, 30);
   const active = Math.min(cursor, Math.max(0, items.length - 1));
+  const activeOptionId = items[active] ? `${listboxId}-${active}` : undefined;
   const close = () => { setQuery(""); setCursor(0); setCmdOpen(false); };
   const pick = (item: PaletteItem | undefined) => { if (!item) return; close(); item.run(); };
 
   return (
-    <Dialog open={S.cmdOpen} onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) close(); }}>
       <DialogContent className="max-w-140 gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">Jump to</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Icon name="search" className="text-muted-foreground" />
-          <Input autoFocus value={query} aria-label="Jump to spec, story, rule, state, component, or prototype" placeholder="Jump to spec, story, rule, state, component, or prototype…"
+          <Input autoFocus value={query} role="combobox" aria-expanded={true} aria-controls={listboxId} aria-activedescendant={activeOptionId} aria-label="Jump to spec, story, rule, state, component, or prototype" placeholder="Jump to spec, story, rule, state, component, or prototype…"
             className="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
             onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
             onKeyDown={(e) => {
@@ -522,10 +386,10 @@ export function CommandPalette() {
               else if (e.key === "Enter") { e.preventDefault(); pick(items[active]); }
             }} />
         </div>
-        <ul className="m-0 max-h-80 list-none overflow-auto p-1.5">
+        <ul id={listboxId} role="listbox" aria-label="Matches" className="m-0 max-h-80 list-none overflow-auto p-1.5">
           {items.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">No matches</li>
             : items.map((item, idx) => (
-              <li key={item.id}>
+              <li key={item.id} id={`${listboxId}-${idx}`} role="option" aria-selected={idx === active}>
                 <button type="button" onClick={() => pick(item)} onMouseEnter={() => setCursor(idx)}
                   className={cn(focusRing, "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm", idx === active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50")}>
                   <span className="w-18 flex-none font-mono text-xs text-muted-foreground">{item.kind}</span>
@@ -537,5 +401,34 @@ export function CommandPalette() {
         </ul>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Lazy-loaded overlay bundle: Activity Drawer, Command Palette, and Publish/Review/Confirm Dialogs. */
+export function BuildOverlays({
+  publishing,
+  setPublishing,
+  discarding,
+  setDiscarding,
+}: {
+  publishing: boolean;
+  setPublishing: (open: boolean) => void;
+  discarding: boolean;
+  setDiscarding: (open: boolean) => void;
+}) {
+  const dirty = discarding ? dirtySpecs() : [];
+  return (
+    <>
+      <BuildDrawer />
+      <CommandPalette />
+      <PublishDialog open={publishing} onOpenChange={setPublishing} />
+      <ReviewDialog open={S.reviewOpen} onOpenChange={setReviewOpen} />
+      {discarding && (
+        <Ask open onOpenChange={setDiscarding} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
+      )}
+      {S.overwrite.length > 0 && (
+        <Ask open onOpenChange={(nextOpen) => { if (!nextOpen) { S.overwrite = []; redraw(); } }} title={`${S.overwrite.join(", ")} changed on disk`} action="Overwrite" onConfirm={() => void publish(true)} />
+      )}
+    </>
   );
 }

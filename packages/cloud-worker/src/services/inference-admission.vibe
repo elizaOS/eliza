@@ -1,9 +1,9 @@
 // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
-import { inferenceFundingEnd, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { inferenceFundingEnd, includesUsage, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
-import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+import { utcDayStart, Schemas } from "../../gen/cloud__billing__plans.effect.vibe"
 import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
@@ -25,11 +25,16 @@ const caller = Schema.Union([
   Schema.Struct({ ...owner, kind: Schema.Literal("deviceKey"), credentialScope: Schema.NonEmptyString, grantKey: Schema.NonEmptyString, expiresAt: nonnegative }),
   Schema.Struct({ ...owner, kind: Schema.Literal("session"), sessionKey: Schema.NonEmptyString, accessExpiresAt: nonnegative, authAt: nonnegative, stepUpAt: nonnegative, mfaAt: nonnegative }),
 ])
-const price = Schema.Struct({ modelId: Schema.NonEmptyString, inputPer1K: nonnegative, cachedInputPer1K: nonnegative, outputPer1K: nonnegative })
+schema price {
+  readonly modelId: Schema.NonEmptyString
+  readonly inputPer1K: nonnegative
+  readonly cachedInputPer1K: nonnegative
+  readonly outputPer1K: nonnegative
+}
 const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFunding", "FundedDecisionFunding"]) }), Schema.Struct({ tag: Schema.Literal("SubscribedDecisionFunding"), rpm: nonnegative })])
 const grantSchema = Schema.Struct({
-  caller, prices: Schema.Array(price), planKey: Schema.Literals(["Free", "PlusMonthly", "ProMonthly"]),
-  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean),
+  caller, prices: Schema.Array(price), planKey: Schemas.PlanKey,
+  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean), includedPlanUsage: Schema.optionalKey(Schema.Boolean),
   maps: Schema.optionalKey(Schema.Literals(["SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"])),
   expiresAt: nonnegative,
   allowanceAvailable: Schema.optionalKey(nonnegative), creditAvailable: Schema.optionalKey(nonnegative), speechUsedToday: Schema.optionalKey(nonnegative),
@@ -88,22 +93,25 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
   const grant = try store.transaction(effect (tx) => {
     try activateSponsoredAssignments(tx, signed, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
     const policy = try readPolicy(tx, signed.organizationId, now)
+    const included = includesUsage(deployment.settings.billing?.planIncludesUsage === true, policy, now)
     const complimentary = try hasAccountCompute(tx, signed, now)
     const day = utcDayStart(now)
     const credentialEnd = signed.kind === "deviceKey" ? signed.expiresAt : signed.accessExpiresAt
-    const balances = readOnly ? try readObservedFunds(tx, signed, policy, credentialEnd, now) : { expiresAt: credentialEnd }
+    const usableUntil = included && policy.ends.tag === "PlanEndsAt" ? Math.min(credentialEnd, policy.ends.endsAtMs) : credentialEnd
+    const balances = readOnly ? try readObservedFunds(tx, signed, policy, usableUntil, now) : { expiresAt: usableUntil }
     const counters = (try tx.query(
       `SELECT
          (SELECT COALESCE(SUM(amount), 0) FROM credit_entries WHERE organization_id = $1 AND kind = 'add') AS added,
          (SELECT client_id FROM device_grants WHERE key = $3 AND user_id = $2) AS client`,
       [signed.organizationId, signed.userId, signed.kind === "deviceKey" ? signed.grantKey : null]
     ))[0]
-    const subscribedRpm = policy.source === "FromSubscription" && isPaid(policy.planKey) ? planRpm(policy.planKey, "StandardRequests") : 0
+    const subscribedRpm = (included || policy.source === "FromSubscription") && isPaid(policy.planKey) ? planRpm(policy.planKey, "StandardRequests") : 0
     return {
       caller: signed, prices: try readPriceRows(tx), planKey: policy.planKey,
-      inference: accountServiceLane(policy, "MeteredInference", complimentary), speech: accountServiceLane(policy, "MeteredSpeech", complimentary),
-      maps: mapsFundingLane({ tag: "PolicyOf", policy }, mapsFundingOf(deployment.settings.maps)),
+      inference: accountServiceLane(policy, "MeteredInference", included || complimentary), speech: accountServiceLane(policy, "MeteredSpeech", included || complimentary),
+      maps: mapsFundingLane({ tag: "PolicyOf", policy }, included ? "MapsIncluded" : mapsFundingOf(deployment.settings.maps)),
       ...(complimentary ? { complimentaryCompute: true } : {}),
+      ...(included ? { includedPlanUsage: true } : {}),
       ...balances,
       deviceClientId: toText(counters?.client) || null, clefFunding: decisionFundingOf(subscribedRpm, toInt(counters?.added)), speechUsageDay: day,
     }
@@ -116,13 +124,14 @@ export effect function loadInferenceGrant(authorization: string | undefined, rea
   return credential === undefined ? unknownCredential() : try loadInferenceGrantFor(credential, readOnly)
 }
 
-const cachedDenial = Schema.Struct({
-  kind: Schema.Literal("denied"),
-  refusal: Schema.Union([
-    Schema.Struct({ code: Schema.Literal("AuthenticationRequired"), reason: Schema.Literals(["CredentialExpired", "CredentialUnknown", "CredentialRevoked"]), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
-    Schema.Struct({ code: Schema.Literal("AccessDenied"), reason: Schema.Literal("NoReason"), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
-  ]),
-})
+const cachedDenialRefusal = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("AuthenticationRequired"), reason: Schema.Literals(["CredentialExpired", "CredentialUnknown", "CredentialRevoked"]), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
+  Schema.Struct({ code: Schema.Literal("AccessDenied"), reason: Schema.Literal("NoReason"), wait: Schema.Struct({ tag: Schema.Literal("NoWait") }) }),
+])
+schema cachedDenial {
+  readonly kind: "denied"
+  readonly refusal: cachedDenialRefusal
+}
 const cached = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   checkedAt: nonnegative, digest: Schema.NonEmptyString,
   decision: Schema.Union([Schema.Struct({ kind: Schema.Literal("allowed"), grant: grantSchema }), cachedDenial]),
@@ -240,11 +249,12 @@ if ARGV[4] and ARGV[4] ~= "" then
   redis.call("PEXPIRE", KEYS[3], ARGV[5], "LT")
 end
 if ARGV[6] == "0" then return 0 end
+if redis.call("EXISTS", KEYS[1]) == 1 then return 2 end
 local clock = redis.call("TIME")
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", now)
 if redis.call("ZCARD", KEYS[2]) >= tonumber(ARGV[3]) then return 0 end
-if not redis.call("SET", KEYS[1], ARGV[1], "NX", "PX", ARGV[2]) then return 0 end
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
 redis.call("ZADD", KEYS[2], now + tonumber(ARGV[2]), ARGV[1])
 redis.call("PEXPIRE", KEYS[2], ARGV[2])
 return 1
@@ -331,26 +341,27 @@ type ReadGrant = GrantSource & {
   readonly rate?: InferenceRate | undefined
 }
 
-async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">, key: string, digest: string, observed?: string, hasCapacity = true): Promise<void> {
+async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">, key: string, digest: string, observed?: string, hasCapacity = true): Promise<boolean> {
   const lease = key + ":refresh"
   const fence = newId()
   const pool = input.cache.prefix + ":refreshes"
   const granted = observed === undefined
     ? await input.cache.command(["EVAL", claimRefresh, 2, lease, pool, fence, refreshLeaseMs, maxConcurrentRefreshes])
     : await input.cache.command(["EVAL", claimRefresh, 3, lease, pool, key, fence, refreshLeaseMs, maxConcurrentRefreshes, observed, cacheMaxAgeMs, hasCapacity ? 1 : 0])
-  if (granted !== 1) return
+  if (granted !== 1) return granted === 2
   try {
     const decision = await input.refresh()
     if (decision.kind === "allowed" || decision.refusal.code === "AuthenticationRequired" || decision.refusal.code === "AccessDenied") {
       const until = decision.kind === "allowed" ? decision.grant.expiresAt : input.now + cacheMaxAgeMs
       await input.cache.command(["EVAL", publishGrant, 3, key, lease, pool, fence, JSON.stringify({ digest, checkedAt: input.now, decision }), observed === undefined ? cacheMaxAgeMs : until, observed === undefined ? "PX" : "PXAT"])
-      return
+      return false
     }
   } catch (failure) {
     await input.cache.command(["EVAL", releaseLease, 2, lease, pool, fence])
     throw failure
   }
   await input.cache.command(["EVAL", releaseLease, 2, lease, pool, fence])
+  return false
 }
 
 const planLimits = (rate: RateClass) => ({ Free: planRpm("Free", rate), PlusMonthly: planRpm("PlusMonthly", rate), ProMonthly: planRpm("ProMonthly", rate) })
@@ -390,7 +401,7 @@ export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInfe
   const course = cacheCourse(ownsDecision, entry?.checkedAt ?? 0, input.now)
   if ((input.forceRefresh || course !== "UseCurrent") && refreshing.size < maxConcurrentRefreshes && !refreshing.has(key)) {
     refreshing.add(key)
-    const work = refreshGrant(input, key, digest).finally(() => { refreshing.delete(key) })
+    const work = refreshGrant(input, key, digest).then(() => {}).finally(() => { refreshing.delete(key) })
     input.waitUntil(work)
   }
   if (entry === undefined || course === "WaitForRefresh") return warming(input.now)
@@ -406,13 +417,19 @@ const clefScopes = { account: decisionAccountLimit.name, organization: decisionO
 type ReadOnlyGrant = Omit<ReadGrant, "waitUntil"> & { readonly waitUntil: (start: () => Promise<void>) => void }
 
 const revalidations = new Map<string, Promise<boolean>>()
+const fencedCheckPollMs = 100
+
+effect function awaitFencedCheck(input: ReadOnlyGrant, key: string, digest: string, observed: string) {
+  const until = (try Clock.currentTimeMillis) + refreshLeaseMs
+  while ((try tryPromise(() => refreshGrant(input, key, digest, observed))) && (try Clock.currentTimeMillis) < until) try sleep(fencedCheckPollMs)
+}
 
 function revalidate(input: ReadOnlyGrant, key: string, digest: string, observed: string): Promise<boolean> {
   const running = revalidations.get(key)
   if (running !== undefined) return running
   if (refreshing.has(key) || refreshing.size >= maxConcurrentRefreshes) return Promise.resolve(false)
   refreshing.add(key)
-  const work = refreshGrant(input, key, digest, observed).then(() => true, () => false).finally(() => {
+  const work = runPromise(awaitFencedCheck(input, key, digest, observed)).then(() => true, () => false).finally(() => {
     refreshing.delete(key)
     revalidations.delete(key)
   })

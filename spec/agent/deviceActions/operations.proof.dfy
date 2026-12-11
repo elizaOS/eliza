@@ -77,6 +77,18 @@ lemma lawTheOpenPhotoFormNeedsItsCapability_ensures(t: OperationType, neg: agent
   }
 }
 
+lemma lawTheNewestPhotoFormNeedsItsCapability_ensures(neg: agent__deviceActions__capabilities_Negotiation)
+  ensures (lawTheNewestPhotoFormNeedsItsCapability(neg) == true)
+{
+  var need := operationNeed(OperationType.PhotosOpen, true);
+  if agent__deviceActions__capabilities_meets(neg, need) {
+    reveal Std.Collections.Seq.Filter();
+    assert family(OperationType.PhotosOpen) == Family.PhotosViewFamily;
+    assert need.required == [agent__deviceActions__capabilities_Capability.PhotosLibraryV1, agent__deviceActions__capabilities_Capability.PhotosViewV1, agent__deviceActions__capabilities_Capability.PhotosViewNewestV1];
+    assert neg.Negotiated? && forall c :: c in need.required ==> c in neg.capabilities;
+  }
+}
+
 lemma lawNewerReminderTimingIsNeverDowngraded_ensures(t: OperationType, neg: agent__deviceActions__capabilities_Negotiation)
   ensures (lawNewerReminderTimingIsNeverDowngraded(t, neg) == true)
 {
@@ -165,7 +177,7 @@ lemma lawTheDraftFollowUpNeedsTheNewerRead_ensures(n: agent__deviceActions__capa
 }
 
 lemma OpsAnyButClockFilter()
-  ensures anyButClock.oneOf == ProofLib.Filter((set_x: agent__deviceActions__capabilities_Capability) => !((set_x in [typed1_agent__deviceActions__operations(agent__deviceActions__capabilities_Capability.ClockHandoffV1), typed1_agent__deviceActions__operations(agent__deviceActions__capabilities_Capability.ClockHandoffV2)])), typed0_agent__deviceActions__operations(agent__deviceActions__capabilities_allCapabilities))
+  ensures anyButClock.oneOf == ProofLib.Filter((set_x: agent__deviceActions__capabilities_Capability) => !((set_x in [agent__deviceActions__capabilities_Capability.ClockHandoffV1, agent__deviceActions__capabilities_Capability.ClockHandoffV2])), agent__deviceActions__capabilities_allCapabilities)
 {
 }
 
@@ -174,8 +186,8 @@ lemma OpsAnyButClock()
   ensures agent__deviceActions__capabilities_Capability.CalendarLocalEventV1 in anyButClock.oneOf
   ensures forall c :: c in anyButClock.oneOf ==> !c.ClockHandoffV1? && !c.ClockHandoffV2?
 {
-  var p := (set_x: agent__deviceActions__capabilities_Capability) => !((set_x in [typed1_agent__deviceActions__operations(agent__deviceActions__capabilities_Capability.ClockHandoffV1), typed1_agent__deviceActions__operations(agent__deviceActions__capabilities_Capability.ClockHandoffV2)]));
-  var xs := typed0_agent__deviceActions__operations(agent__deviceActions__capabilities_allCapabilities);
+  var p := (set_x: agent__deviceActions__capabilities_Capability) => !((set_x in [agent__deviceActions__capabilities_Capability.ClockHandoffV1, agent__deviceActions__capabilities_Capability.ClockHandoffV2]));
+  var xs := agent__deviceActions__capabilities_allCapabilities;
   OpsAnyButClockFilter();
   agent__deviceActions__capabilities_lawTheVocabularyListsEveryCapability_ensures(agent__deviceActions__capabilities_Capability.CalendarLocalEventV1);
   assert agent__deviceActions__capabilities_Capability.CalendarLocalEventV1 in xs;

@@ -167,7 +167,7 @@ public final class FirstRunPolicy {
         if (begun.phase() != Phase.ASSIGNING) return new Result(Attempt.ATTEMPTED, begun);
         for (Role role : begun.assigning()) port.assign(role, descriptor.packages().get(role));
         State after = readBack(begun, read(begun.required(), descriptor, port));
-        return new Result(port.save(after) ? Attempt.ATTEMPTED : Attempt.UNSAVED, after);
+        return port.save(after) ? new Result(Attempt.ATTEMPTED, after) : new Result(Attempt.UNSAVED, begun);
     }
 
     public static String encode(State state) {

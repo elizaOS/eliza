@@ -1,0 +1,79 @@
+// spec/core/semaphore.md, "A permit is always available or owned by one caller"; spec/core/semaphore.md, "A release skips cancelled waiters before granting the oldest live ticket"; spec/core/taskDrain.md, "Interval writes and disposal use captured IDs while retaining their source-visible races"
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "../src/types/primitives.vibe"
+import { acquirePermit, disposeTaskDrain, Semaphore, TaskDrain } from "../src/utils/task-scheduling.vibe"
+
+module node {
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+
+  export function syncThrowingDeleteRuntime(taskId: UUID, reported: Array<{ scope: string; error: unknown; taskId: unknown }>): IAgentRuntime {
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      registerTaskWorker: () => undefined,
+      getTasksByName: async () => [],
+      createTask: async () => taskId,
+      deleteTask: () => {
+        throw new Error("sync deleteTask failure")
+      },
+      reportError: (scope: string, error: unknown, context?: Record<string, unknown>) => {
+        reported.push({ scope, error, taskId: context?.taskId })
+      },
+    }
+    return runtime as unknown as IAgentRuntime
+  }
+}
+import { syncThrowingDeleteRuntime } from node
+
+describe("Semaphore fiber interruption and TaskDrain disposal (spec/core/semaphore.md, \"Story: Acquire cancellable capacity\"; spec/core/taskDrain.md, \"Story: Reconcile a reusable drain and retire its persisted task\")", () => {
+  it.effect("removes interrupted waiters from Semaphore so release restores capacity and wakes live waiters", () => effect {
+    const sem = new Semaphore(1)
+    try acquirePermit(sem)
+    try Effect.try(() => assert.strictEqual(sem.availablePermits, 0))
+
+    const interruptedFiber = try Effect.forkChild(acquirePermit(sem))
+    try Effect.yieldNow
+    try Effect.try(() => assert.strictEqual(sem.queueLength, 1))
+
+    const secondAcquired = try Deferred.make<void>()
+    const liveFiber = try Effect.forkChild(effect {
+      try acquirePermit(sem)
+      try Deferred.succeed(secondAcquired, undefined)
+    })
+    try Effect.yieldNow
+    try Effect.try(() => assert.strictEqual(sem.queueLength, 2))
+
+    try Fiber.interrupt(interruptedFiber)
+    try Effect.try(() => assert.strictEqual(sem.queueLength, 1))
+
+    sem.release()
+    try Deferred.await(secondAcquired)
+    try Fiber.join(liveFiber)
+    sem.release()
+    try Effect.try(() => {
+      assert.strictEqual(sem.availablePermits, 1)
+      assert.strictEqual(sem.queueLength, 0)
+    })
+  })
+
+  it.effect("reports synchronous deleteTask throws and clears taskId during disposeTaskDrain", () => effect {
+    const taskId = "00000000-0000-4000-8000-000000000099" as UUID
+    const reported: Array<{ scope: string; error: unknown; taskId: unknown }> = []
+    const runtime = try Effect.try(() => syncThrowingDeleteRuntime(taskId, reported))
+    const drain = new TaskDrain({
+      taskName: "SYNC_DELETE_DRAIN",
+      intervalMs: 5_000,
+      onDrain: async () => undefined,
+    })
+    drain.state.taskId = taskId
+
+    try disposeTaskDrain(drain, runtime)
+    try Effect.try(() => {
+      assert.isTrue(drain.state.disposed)
+      assert.isNull(drain.id)
+      assert.strictEqual(reported.length, 1)
+      assert.strictEqual(reported[0].scope, "TaskDrain.dispose")
+      assert.strictEqual(reported[0].taskId, taskId)
+    })
+  })
+})

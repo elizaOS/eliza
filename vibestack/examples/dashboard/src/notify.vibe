@@ -17,35 +17,54 @@ function line(n: Note): string {
 /** One message per person with a chat handle, in the order people first appear. */
 export function messages(notes: Note[], handles: Record<string, string>): Message[] {
   const byPerson = new Map<string, string[]>()
-  for (const n of notes) if (Object.hasOwn(handles, n.to)) byPerson.set(n.to, [...(byPerson.get(n.to) ?? []), line(n)])
+  for (const n of notes) {
+    if (!Object.hasOwn(handles, n.to)) continue
+    let list = byPerson.get(n.to)
+    if (!list) {
+      list = []
+      byPerson.set(n.to, list)
+    }
+    list.push(line(n))
+  }
   return [...byPerson].map(([to, lines]) => ({ to, handle: handles[to]!, text: lines.join("\n") }))
 }
 
-/** The chat app did not take a message. */
-export error Undelivered { handle: string; cause: unknown }
+export error Undelivered { handle: string; cause: unknown; retryAfterSeconds?: number }
 
-/** The chat app, as far as the shell needs it; test/notify.test.vibe provides one that records. */
 export service Chat {
   post(handle: string, text: string): void!Undelivered
 }
 
-/** How often a post is tried again, and how long apart, before its message is given up. */
-const retries = { times: 2, schedule: Schedule.spaced("1 second") }
+const MAX_RETRIES = 2
+const DEFAULT_RETRY_SECONDS = 1
+const MAX_RETRY_AFTER_SECONDS = 60
 
-/**
- * One pass of the notifier: records it in the Machine, then posts what that pass emitted, each message retried on its
- * own while the chat app answers `Undelivered`; any other failure ends the pass. Returns the messages the chat app never
- * took; the others still go out, each once. Delivery is at most once: the notes are recorded in `sent` before they are
- * posted, so a message that fails every retry, or one lost to a crash between the two, is never sent again.
- */
+effect function deliverOne(chat: Chat.Shape, m: Message): boolean!! {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    const failed = (chat.post(m.handle, m.text) |> as(%, undefined)) catch (e) => match (e) {
+      when Undelivered: e;
+    }
+    if (failed === undefined) return true
+    if (attempt < MAX_RETRIES) {
+      const rawSeconds = failed.retryAfterSeconds
+      const seconds = typeof rawSeconds === "number" && Number.isFinite(rawSeconds) && rawSeconds > 0
+        ? Math.min(rawSeconds, MAX_RETRY_AFTER_SECONDS)
+        : DEFAULT_RETRY_SECONDS
+      try sleep(`${seconds} seconds`)
+    }
+  }
+  return false
+}
+
 export effect function pass(handles: Record<string, string>): Message[]!Rejected!(Machine | Chat) {
   const tracker = try Machine
   const chat = try Chat
   const { out } = try tracker.send({ type: "notify" }, signedIn("notifier"))
+  const outgoing = messages(out, handles)
+  const results = try Effect.forEach(outgoing, (m) => deliverOne(chat, m), { concurrency: 4 })
   const undelivered: Message[] = []
-  for (const m of messages(out, handles)) {
-    const took = (retry(chat.post(m.handle, m.text), retries) |> as(%, true)) catch (e) => match (e) { when Undelivered: false; }
-    if (!took) undelivered.push(m)
+  for (let i = 0; i < outgoing.length; i += 1) {
+    if (!results[i]) undelivered.push(outgoing[i]!)
   }
   return undelivered
 }

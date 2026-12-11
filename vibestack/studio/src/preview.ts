@@ -3,10 +3,12 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { detectOwnerLang, loadConfig } from "../../config.ts";
 import { themeCss, tokensCss } from "../../design/generate.ts";
-import { parseTokens } from "../../design/tokens.ts";
+import { parseTokens, type Tokens } from "../../design/tokens.ts";
 import type { ComponentIndex } from "../../stories/emit.ts";
 import { short } from "../../util.ts";
+import { vibelangHmrGuard } from "../../vite.ts";
 
 export interface PreviewInfo {
   url: string | null;
@@ -14,9 +16,14 @@ export interface PreviewInfo {
   error?: string;
 }
 
+interface PreviewModuleNode {
+  url?: string;
+  type?: string;
+}
+
 interface PreviewModuleGraph {
-  getModuleById(id: string): unknown;
-  invalidateModule(mod: unknown): void;
+  getModuleById(id: string): PreviewModuleNode | undefined;
+  invalidateModule(mod: unknown, invalidatedModules?: Set<unknown>, timestamp?: number, isHmr?: boolean): void;
 }
 
 interface PreviewHotChannel {
@@ -24,10 +31,14 @@ interface PreviewHotChannel {
 }
 
 interface PreviewServer {
-  httpServer?: { address(): { port: number } | string | null } | null;
+  httpServer?: {
+    address(): { port: number } | string | null;
+    once?(event: string, listener: () => void): void;
+  } | null;
   watcher?: {
     add(paths: string | readonly string[]): void;
     on(event: string, listener: (file: string) => void): void;
+    off?(event: string, listener: (file: string) => void): void;
   };
   moduleGraph?: PreviewModuleGraph;
   ws?: PreviewHotChannel;
@@ -55,8 +66,9 @@ interface PreviewPlugin {
   name: string;
   enforce?: "pre" | "post";
   configureServer?(server: PreviewServer): void;
+  closeWatcher?(): void;
   resolveId?(id: string): string | undefined;
-  load?(id: string): string | undefined;
+  load?(this: { addWatchFile?: (file: string) => void }, id: string): string | undefined;
 }
 
 type CreateViteServer = (config: Record<string, unknown>) => Promise<PreviewServer>;
@@ -157,28 +169,132 @@ function findProjectTokensFile(root: string): string | undefined {
   return candidates.find((file) => fs.existsSync(file));
 }
 
-function readProjectTokens(root: string) {
-  const tokenFile = findProjectTokensFile(root);
-  if (!tokenFile) return undefined;
+interface CachedTokens {
+  file: string;
+  mtimeMs: number;
+  size: number;
+  tokens: Tokens;
+  tokensCssText: string;
+  themeCssText: string;
+}
+
+const tokensCache = new Map<string, CachedTokens>();
+
+function readProjectTokensCached(root: string): CachedTokens | undefined {
+  const cached = tokensCache.get(root);
+  const tokenFile = cached && fs.existsSync(cached.file) ? cached.file : findProjectTokensFile(root);
+  if (!tokenFile) {
+    tokensCache.delete(root);
+    return undefined;
+  }
+  const stat = fs.statSync(tokenFile, { throwIfNoEntry: false });
+  if (!stat?.isFile()) {
+    tokensCache.delete(root);
+    return undefined;
+  }
+  if (cached && cached.file === tokenFile && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached;
+  }
   try {
-    return parseTokens(JSON.parse(fs.readFileSync(tokenFile, "utf8")));
+    const tokens = parseTokens(JSON.parse(fs.readFileSync(tokenFile, "utf8")));
+    const entry: CachedTokens = {
+      file: tokenFile,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      tokens,
+      tokensCssText: tokensCss(tokens),
+      themeCssText: themeCss(tokens),
+    };
+    tokensCache.set(root, entry);
+    return entry;
   } catch {
     return undefined;
   }
 }
 
-function searchDirs(root: string, studioRoot: string): string[] {
-  const workspaceChildren = ["apps", "packages"].flatMap((group) => {
+function ownerDirsFor(root: string): string[] {
+  const dirs = new Set<string>();
+  for (const group of ["apps", "packages"]) {
     const dir = path.join(root, group);
-    if (!fs.existsSync(dir)) return [];
+    if (!fs.existsSync(dir)) continue;
     try {
-      return fs.readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => path.join(dir, entry.name));
-    } catch {
-      return [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) dirs.add(path.join(dir, entry.name));
+      }
+    } catch { /* ignore */ }
+  }
+  try {
+    for (const rel of Object.values(loadConfig(root).spec.owners)) {
+      const full = path.join(root, rel);
+      if (fs.existsSync(full)) dirs.add(full);
     }
-  });
+  } catch { /* ignore */ }
+  return [...dirs];
+}
+
+export interface StudioOverrides {
+  readonly dev?: string;
+  readonly build?: string;
+  readonly check?: string;
+  readonly components?: boolean;
+}
+
+/** Read `vibestack.json#studio` (or `package.json#vibestack.studio`) overrides. @throws {never} */
+export function readStudioConfig(root: string): StudioOverrides {
+  const readFileJson = (file: string): unknown => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
+  const pick = (raw: unknown): StudioOverrides | undefined => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const studio = (raw as Record<string, unknown>).studio;
+    if (!studio || typeof studio !== "object" || Array.isArray(studio)) return undefined;
+    const rec = studio as Record<string, unknown>;
+    const out: { dev?: string; build?: string; check?: string; components?: boolean } = {};
+    for (const key of ["dev", "build", "check"] as const) {
+      if (typeof rec[key] === "string" && rec[key].trim()) out[key] = rec[key].trim();
+    }
+    if (typeof rec.components === "boolean") out.components = rec.components;
+    return out;
+  };
+  try {
+    const fromVs = pick(readFileJson(path.join(root, "vibestack.json")));
+    if (fromVs) return fromVs;
+  } catch { /* fall through */ }
+  try {
+    const pkg = readFileJson(path.join(root, "package.json")) as Record<string, unknown> | undefined;
+    const fromPkg = pick(pkg?.vibestack);
+    if (fromPkg) return fromPkg;
+  } catch { /* fall through */ }
+  return {};
+}
+
+/** Whether `root` should expose React/UI Components and embedded preview in Studio. @throws {never} */
+export function hasReactOwner(root: string): boolean {
+  const studio = readStudioConfig(root);
+  if (studio.components === false) return false;
+  if (studio.components === true) return true;
+  try {
+    const config = loadConfig(root);
+    const owners = Object.values(config.spec.ownerConfigs);
+    if (owners.length > 0) {
+      return owners.some((owner) =>
+        (owner.lang === "vibelang" || owner.lang === "ts" || owner.targets.includes("vibelang") || owner.targets.includes("ts"))
+        && owner.faces.react !== false,
+      );
+    }
+    if (config.rootOwner.faces.react === false) return false;
+    const isTsLike = config.rootOwner.lang === "vibelang"
+      || config.rootOwner.lang === "ts"
+      || config.rootOwner.targets.includes("vibelang")
+      || config.rootOwner.targets.includes("ts");
+    if (!isTsLike) return false;
+    if (!fs.existsSync(path.join(root, "package.json")) && detectOwnerLang(root) !== undefined) return false;
+    return true;
+  } catch {
+    return fs.existsSync(path.join(root, "package.json")) || detectOwnerLang(root) === undefined;
+  }
+}
+
+function searchDirs(root: string, studioRoot: string): string[] {
+  const workspaceChildren = ownerDirsFor(root);
   const repoRoot = path.resolve(studioRoot, "..", "..");
   return [...new Set([root, ...workspaceChildren, studioRoot, repoRoot])];
 }
@@ -261,9 +377,9 @@ function resolveDepBase(dirs: string[], dep: string): string | undefined {
 }
 
 function loadThemeCss(root: string, dirs: string[], useTailwind: boolean): string {
-  const tokens = readProjectTokens(root);
+  const cached = readProjectTokensCached(root);
   if (!useTailwind) {
-    return tokens ? `${tokensCss(tokens)}\n` : "";
+    return cached ? `${cached.tokensCssText}\n` : "";
   }
   const sources = ["src", "packages", "apps"]
     .filter((dir) => fs.existsSync(path.join(root, dir)))
@@ -271,20 +387,24 @@ function loadThemeCss(root: string, dirs: string[], useTailwind: boolean): strin
     .join("\n");
   const twBase = resolveDepBase(dirs, "tailwindcss");
   const twImport = twBase
-    ? `@import "${path.join(twBase, "node_modules", "tailwindcss", "index.css").replaceAll("\\", "/")}";`
-    : '@import "tailwindcss";';
-  if (!tokens) return `${twImport}\n${sources}\n`;
-  const body = themeCss(tokens)
-    .replace('@import "tailwindcss";', twImport)
+    ? `@import "${path.join(twBase, "node_modules", "tailwindcss", "index.css").replaceAll("\\", "/")}" source(none);`
+    : '@import "tailwindcss" source(none);';
+  if (!cached) return `${twImport}\n${sources}\n`;
+  const body = cached.themeCssText
+    .replace(/@import "tailwindcss"(?:\s+source\([^)]*\))?;/, twImport)
     .replace('@import "./tokens.css";', sources);
-  return `${body}\n${tokensCss(tokens)}\n`;
+  return `${body}\n${cached.tokensCssText}\n`;
+}
+
+function inlinePreviewTokensCss(tokensCssText: string): string {
+  return `${tokensCssText}html,body{background:var(--background);color:var(--foreground);}`.replace(/<\/style/gi, "<\\/style");
 }
 
 function previewHtml(root: string, reqUrl: string): string {
   const theme = new URL(reqUrl, "http://127.0.0.1").searchParams.get("theme");
   const htmlClass = theme === "dark" || theme === "light" ? ` class="${theme}"` : "";
-  const tokens = readProjectTokens(root);
-  const inlineCss = tokens ? `${tokensCss(tokens)}html,body{background:var(--background);color:var(--foreground);}` : "";
+  const cached = readProjectTokensCached(root);
+  const inlineCss = cached ? inlinePreviewTokensCss(cached.tokensCssText) : "";
   return [
     "<!doctype html>",
     `<html lang="en"${htmlClass}>`,
@@ -292,7 +412,7 @@ function previewHtml(root: string, reqUrl: string): string {
     '  <meta charset="utf-8" />',
     '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
     "  <title>Studio Preview</title>",
-    ...(inlineCss ? [`  <style>${inlineCss}</style>`] : []),
+    ...(inlineCss ? [`  <style id="vibestack-preview-tokens">${inlineCss}</style>`] : []),
     "</head>",
     '<body class="min-h-screen bg-background text-foreground antialiased">',
     '  <div id="root"></div>',
@@ -305,9 +425,22 @@ function previewHtml(root: string, reqUrl: string): string {
 function previewEntryCode(allowedOrigins: Set<string>): string {
   const originsLiteral = JSON.stringify([...allowedOrigins]);
   return `
-import React, { Component, useEffect, useRef, useState } from "react";
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as ReactDomClient from "react-dom/client";
 import "${VIRTUAL_THEME}";
+
+if (import.meta.hot) {
+  import.meta.hot.on("vibestack:preview-tokens", (data) => {
+    if (!data || typeof data.css !== "string") return;
+    let el = document.getElementById("vibestack-preview-tokens");
+    if (!el) {
+      el = document.createElement("style");
+      el.id = "vibestack-preview-tokens";
+    }
+    el.textContent = data.css;
+    document.head.appendChild(el);
+  });
+}
 
 const mountRoot = ReactDomClient.createRoot || ReactDomClient.default?.createRoot;
 const ALLOWED_ORIGINS = new Set(${originsLiteral});
@@ -382,17 +515,17 @@ function PreviewApp() {
   const params = new URLSearchParams(window.location.search);
   const initialOrigin = params.get("origin");
   const parentOriginRef = useRef(isAllowedOrigin(initialOrigin) ? initialOrigin : null);
-  const postToParent = (msg) => {
+  const postToParent = useCallback((msg) => {
     const target = parentOriginRef.current;
     if (target) {
       window.parent.postMessage(msg, target);
       return;
     }
     for (const origin of ALLOWED_ORIGINS) window.parent.postMessage(msg, origin);
-  };
+  }, []);
   const [spec, setSpec] = useState(() => ({
-    file: params.get("file") || "",
-    name: params.get("name") || "",
+    file: "",
+    name: "",
     args: {},
     props: [],
     children: [],
@@ -434,6 +567,13 @@ function PreviewApp() {
     let cancelled = false;
     const key = spec.file + "#" + spec.name;
     const clean = spec.file.replace(/^\\/+/, "");
+    const segs = clean.split("/");
+    const unsafe = !clean || clean.includes("\\0") || clean.includes("\\\\") || clean.includes("://") || clean.startsWith("@")
+      || segs.some((s) => !s || s === "." || s === ".." || s.startsWith("@"));
+    if (unsafe) {
+      setLoaded({ key, Comp: null, metaArgs: {}, error: "Refused unsafe component path: " + spec.file });
+      return;
+    }
     Promise.all([
       import(/* @vite-ignore */ "/" + clean),
       fetch("/@studio-preview/meta?file=" + encodeURIComponent(clean))
@@ -494,14 +634,21 @@ function PreviewApp() {
   }, [spec.inspect, spec.children, spec.name]);
 
   const Comp = loaded.Comp;
-  const bound = { ...loaded.metaArgs, ...bindArgs(spec.args, spec.props, postToParent) };
+  const bound = useMemo(
+    () => ({ ...loaded.metaArgs, ...bindArgs(spec.args, spec.props, postToParent) }),
+    [loaded.metaArgs, spec.args, spec.props, postToParent],
+  );
+  const resetKey = useMemo(
+    () => loaded.key + JSON.stringify(spec.args),
+    [loaded.key, spec.args],
+  );
   return React.createElement(
     "div",
     { className: "relative min-h-screen p-6" },
     loaded.error
       ? React.createElement("div", { className: "rounded-md border border-destructive bg-card p-4 text-sm text-destructive" }, loaded.error)
       : Comp
-        ? React.createElement(PreviewBoundary, { resetKey: loaded.key + JSON.stringify(spec.args) }, React.createElement(Comp, bound))
+        ? React.createElement(PreviewBoundary, { resetKey }, React.createElement(Comp, bound))
         : React.createElement("div", { className: "text-sm text-muted-foreground" }, "Waiting for component…"),
     hoverBox
       ? React.createElement(
@@ -523,10 +670,15 @@ mountRoot(document.getElementById("root")).render(React.createElement(PreviewApp
 function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allowedOrigins: Set<string>): PreviewPlugin {
   const themeFile = path.join(root, "__studio_preview_theme.css");
   const entryId = `\0${VIRTUAL_ENTRY}`;
+  let lastThemeCss = readProjectTokensCached(root)?.themeCssText;
+  let detachWatcher: (() => void) | undefined;
+
   return {
     name: "studio-embedded-preview",
     enforce: "pre",
     configureServer(server) {
+      detachWatcher?.();
+      detachWatcher = undefined;
       const canonical = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
       const tokensFile = findProjectTokensFile(root);
       if (tokensFile && server.watcher) {
@@ -534,14 +686,43 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
         server.watcher.add(resolvedTokens);
         const onTokenChange = (file: string) => {
           if (canonical(file) !== resolvedTokens) return;
-          const graph = server.environments?.client?.moduleGraph ?? server.moduleGraph;
-          const mod = graph?.getModuleById(themeFile);
-          if (mod) graph?.invalidateModule(mod);
+          const next = readProjectTokensCached(root);
+          if (!next) return;
           const hot = server.environments?.client?.hot ?? server.ws;
+          const graph = server.environments?.client?.moduleGraph ?? server.moduleGraph;
+          const inlineCss = inlinePreviewTokensCss(next.tokensCssText);
+          if (lastThemeCss !== undefined && next.themeCssText === lastThemeCss) {
+            const mod = graph?.getModuleById(themeFile);
+            if (mod) graph?.invalidateModule(mod, undefined, Date.now(), true);
+            hot?.send({ type: "custom", event: "vibestack:preview-tokens", data: { css: inlineCss } });
+            return;
+          }
+          lastThemeCss = next.themeCssText;
+          hot?.send({ type: "custom", event: "vibestack:preview-tokens", data: { css: inlineCss } });
+          const mod = graph?.getModuleById(themeFile);
+          if (mod) {
+            const now = Date.now();
+            graph?.invalidateModule(mod, undefined, now, true);
+            if (mod.url) {
+              hot?.send({
+                type: "update",
+                updates: [{ type: mod.type === "css" ? "css-update" : "js-update", path: mod.url, acceptedPath: mod.url, timestamp: now }],
+              });
+              return;
+            }
+          }
           hot?.send({ type: "full-reload", path: "*" });
         };
         server.watcher.on("change", onTokenChange);
         server.watcher.on("add", onTokenChange);
+        detachWatcher = () => {
+          server.watcher?.off?.("change", onTokenChange);
+          server.watcher?.off?.("add", onTokenChange);
+        };
+        server.httpServer?.once?.("close", () => {
+          detachWatcher?.();
+          detachWatcher = undefined;
+        });
       }
       server.middlewares.use((req, res, next) => {
         const addr = server.httpServer?.address();
@@ -563,12 +744,13 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
           res.end("cross-origin requests are not allowed");
           return;
         }
+        res.setHeader("x-content-type-options", "nosniff");
         const fetchSite = firstHeader(req.headers, "sec-fetch-site");
-        if (fetchSite === "cross-site") {
+        if (fetchSite === "cross-site" || fetchSite === "same-site") {
           const referer = firstHeader(req.headers, "referer");
           let refererOrigin: string | undefined;
           try { refererOrigin = referer ? new URL(referer).origin : undefined; } catch { refererOrigin = undefined; }
-          if (!isAllowedOrigin(refererOrigin, allowedOrigins)) {
+          if (!isAllowedOrigin(refererOrigin, allowedOrigins) && !isAllowedOrigin(origin, allowedOrigins)) {
             res.statusCode = 403;
             res.setHeader("content-type", "text/plain; charset=utf-8");
             res.end("cross-site requests are not allowed");
@@ -594,6 +776,10 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
         next();
       });
     },
+    closeWatcher() {
+      detachWatcher?.();
+      detachWatcher = undefined;
+    },
     resolveId(id) {
       if (id === VIRTUAL_ENTRY || id === entryId) return entryId;
       if (id === VIRTUAL_THEME || id === themeFile) return themeFile;
@@ -602,7 +788,11 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
     },
     load(id) {
       if (id === entryId) return previewEntryCode(allowedOrigins);
-      if (id === themeFile) return loadThemeCss(root, dirs, useTailwind);
+      if (id === themeFile) {
+        const tokensFile = findProjectTokensFile(root);
+        if (tokensFile) this?.addWatchFile?.(tokensFile);
+        return loadThemeCss(root, dirs, useTailwind);
+      }
       if (id === VIRTUAL_SB_TEST) return STORYBOOK_TEST_SHIM;
       return undefined;
     },
@@ -640,9 +830,22 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
   const tailwindPlugin = extractPluginFactory(tailwindMod);
   const vibelangPlugin = extractPluginFactory(vibelangMod);
   const plugins: unknown[] = [previewPlugin(root, dirs, Boolean(tailwindPlugin), entry.allowedOrigins)];
-  if (vibelangPlugin) plugins.push(vibelangPlugin());
+  if (vibelangPlugin) plugins.push(vibelangPlugin(), vibelangHmrGuard());
   plugins.push(reactPlugin());
   if (tailwindPlugin) plugins.push(tailwindPlugin());
+
+  const optimizeDepsInclude = [
+    "react",
+    "react-dom",
+    "react-dom/client",
+    "react/jsx-runtime",
+    "react/jsx-dev-runtime",
+  ];
+  for (const dep of ["effect", "effect/Effect", "effect/Layer", "effect/ManagedRuntime", "vibelang-runtime", "vibelang-runtime/internal"]) {
+    if (dirs.some((dir) => resolvePackageFromDir(dir, dep) !== undefined)) {
+      optimizeDepsInclude.push(dep);
+    }
+  }
 
   const alias = reactAliases(root, dirs);
   const allow = [...new Set(dirs.filter((dir) => fs.existsSync(dir)))];
@@ -663,7 +866,7 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
         fs: { allow },
       },
       optimizeDeps: {
-        include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
+        include: optimizeDepsInclude,
       },
     });
     entry.server = server;
@@ -684,10 +887,21 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
 
 /** Lazily start an embedded Vite/React preview server for `root`, or return `{ url: null, mode: "none" }`. */
 export function ensurePreview(root: string, components?: ComponentIndex, allowedOrigins: readonly string[] = []): Promise<PreviewInfo> {
-  if (!hasRunnableComponents(root, components)) return Promise.resolve({ url: null, mode: "none" });
+  if (!hasReactOwner(root) || !hasRunnableComponents(root, components)) return Promise.resolve({ url: null, mode: "none" });
   const existing = servers.get(root);
   if (existing) {
-    for (const origin of allowedOrigins) existing.allowedOrigins.add(origin);
+    let added = false;
+    for (const origin of allowedOrigins) {
+      if (!existing.allowedOrigins.has(origin)) {
+        existing.allowedOrigins.add(origin);
+        added = true;
+      }
+    }
+    if (added && existing.server) {
+      const graph = existing.server.environments?.client?.moduleGraph ?? existing.server.moduleGraph;
+      const mod = graph?.getModuleById(`\0${VIRTUAL_ENTRY}`);
+      if (mod) graph?.invalidateModule(mod, undefined, Date.now(), true);
+    }
     return existing.ready;
   }
   const entry: PreviewEntry = {
@@ -701,6 +915,7 @@ export function ensurePreview(root: string, components?: ComponentIndex, allowed
 
 /** Shut down the embedded preview Vite server for `root`, if one was started. */
 export async function closePreview(root: string): Promise<void> {
+  tokensCache.delete(root);
   const entry = servers.get(root);
   if (!entry) return;
   servers.delete(root);

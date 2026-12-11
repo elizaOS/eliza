@@ -52,30 +52,53 @@
  */
 export const ANDROID_ARM64_CPU_ARCH = "armv8.2-a+dotprod+fp16";
 export const ANDROID_ARM64_CPU_ARCH_I8MM = "armv8.2-a+dotprod+fp16+i8mm";
+export const ANDROID_ARM64_KLEIDIAI_SYMBOLS = [
+  "ggml_backend_cpu_kleidiai_buffer_type",
+  "kai_run_matmul_clamp_f32_qsi8d32p4x8_qsi4c32p4x8_16x4_neon_i8mm",
+  "kai_run_matmul_clamp_f32_qsi8d32p1x8_qsi4c32p4x8_1x4x32_neon_dotprod",
+] as const;
 
 /**
  * CMake `-D` flags that raise an Android arm64-v8a fork build from the bare
- * armv8-a baseline to the armv8.2-a+dotprod+fp16+i8mm floor AND turn on the
- * QJL NEON-dotprod dispatch define.
+ * armv8-a baseline to the safe armv8.2-a+dotprod+fp16 floor, enable the QJL
+ * NEON-dotprod dispatch define, and link Arm KleidiAI runtime-dispatched
+ * dotprod/i8mm/sve microkernels (safe on Tensor G1, i8mm-accelerated on Tensor G4).
  *
  * Returns an empty array for any non-arm64 ABI so callers can splat it
- * unconditionally (mirrors the x86_64BuildFlags pattern in
- * compile-libllama.ts).
+ * unconditionally.
  *
- * @param {string} abi - Android ABI directory name ("arm64-v8a", "x86_64").
- * @returns {string[]}
+ * @throws {never}
  */
-export function androidArm64SimdCmakeFlags(abi) {
+export function androidArm64SimdCmakeFlags(
+  abi: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
   if (abi !== "arm64-v8a") return [];
   const arch =
-    process.env.ELIZA_ANDROID_ARM64_I8MM?.trim() === "1"
+    env.ELIZA_ANDROID_ARM64_I8MM?.trim() === "1"
       ? ANDROID_ARM64_CPU_ARCH_I8MM
       : ANDROID_ARM64_CPU_ARCH;
-  return [
+  const kleidiEnabled = env.ELIZA_ANDROID_ARM64_KLEIDIAI?.trim() !== "0";
+  const flags = [
     `-DGGML_CPU_ARM_ARCH=${arch}`,
-    // Flip the QJL_HAVE_NEON_DOTPROD dispatch define (ggml-cpu/CMakeLists.txt
-    // ~L161). Without this the live dotprod kernel body compiles but the QJL
-    // dispatcher never routes to it.
     "-DGGML_USE_DOTPROD=ON",
+    `-DGGML_CPU_KLEIDIAI=${kleidiEnabled ? "ON" : "OFF"}`,
   ];
+  const kleidiDir = env.ELIZA_ANDROID_KLEIDIAI_DIR?.trim();
+  if (kleidiEnabled && kleidiDir) {
+    flags.push(`-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=${kleidiDir}`);
+  }
+  return flags;
+}
+
+/**
+ * Returns any required KleidiAI runtime-dispatch or Q4_0 microkernel symbols
+ * missing from an unstripped `llvm-nm` symbol table of `libelizainference.so`.
+ *
+ * @throws {never}
+ */
+export function missingKleidiAiSymbols(symbolTable: string): string[] {
+  return ANDROID_ARM64_KLEIDIAI_SYMBOLS.filter(
+    (symbol) => !new RegExp(`\\b${symbol}\\b`).test(symbolTable),
+  );
 }

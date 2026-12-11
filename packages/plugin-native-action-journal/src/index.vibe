@@ -1,3 +1,115 @@
-// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"
+// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"; spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity"
+import type { ActionJournalClient, ActionJournalStatus } from "@elizaos/os-bridges"
+import {
+  Machine,
+  NotAnEvent,
+  Rejected,
+  machine,
+  mayRead,
+  type Entry,
+  type Receipt,
+  type Reservation,
+  type TerminalStatus,
+} from "../gen/nativeActionJournal.effect.vibe"
+
 export { actionJournalPlugin as registerActionJournal, createActionJournalClient, createDeferredDeletions } from "@elizaos/os-bridges"
 export type { ActionJournalClient, ActionJournalEntry, ActionJournalPlugin, ActionJournalTarget, JournalScope } from "@elizaos/os-bridges"
+export type { Dispatch, Entry, Receipt, Reservation, TerminalStatus } from "../gen/nativeActionJournal.effect.vibe"
+
+export error ActionJournalRefused { reason: string }
+
+export const nativeActionJournalMachine = machine
+
+const terminalToBridgeStatus = {
+  JournalSucceeded: "succeeded",
+  JournalFailed: "failed",
+  JournalUnknown: "unknown",
+  JournalCancelled: "cancelled",
+} as const satisfies Record<TerminalStatus, ActionJournalStatus>
+
+export effect function currentJournalEntry() {
+  const journal = try Machine
+  return try journal.get()
+}
+
+export effect function reserveJournalEntry(
+  held: Reservation,
+  client?: ActionJournalClient,
+  record: Readonly<Record<string, unknown>> = {},
+) {
+  const journal = try Machine
+  const next = journal.send({ type: "reserve", held }) catch effect (error) => {
+    throw new ActionJournalRefused({
+      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
+    })
+  }
+  if (client !== undefined) {
+    try tryPromise(() => client.reserve({
+      scope: held.ownerScope,
+      proposalId: held.proposalId,
+      operationId: held.operationId,
+      operationHash: held.operationHash,
+      record,
+    }))
+  }
+  return next
+}
+
+export effect function markJournalEntryApplying(attemptId: string, client?: ActionJournalClient) {
+  const journal = try Machine
+  const next = journal.send({ type: "markApplying", attemptId }) catch effect (error) => {
+    throw new ActionJournalRefused({
+      reason: `Cannot mark applying with attempt "${attemptId}" from phase ${error.state.tag}.`,
+    })
+  }
+  if (client !== undefined && next.tag === "Applying") {
+    try tryPromise(() => client.markApplying({
+      scope: next.reserved.ownerScope,
+      proposalId: next.reserved.proposalId,
+      attemptId: next.attemptId,
+    }))
+  }
+  return next
+}
+
+export effect function finishJournalEntry(
+  receipt: Receipt,
+  client?: ActionJournalClient,
+  result?: Readonly<Record<string, unknown>>,
+) {
+  const journal = try Machine
+  const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
+    throw new ActionJournalRefused({
+      reason: `Cannot finish proposal "${receipt.reserved.proposalId}" as ${receipt.terminal} from phase ${error.state.tag}.`,
+    })
+  }
+  if (client !== undefined) {
+    try tryPromise(() => client.finish({
+      scope: receipt.reserved.ownerScope,
+      proposalId: receipt.reserved.proposalId,
+      status: terminalToBridgeStatus[receipt.terminal],
+      summary: receipt.summaryDigest,
+      ...(result === undefined ? {} : { result }),
+    }))
+  }
+  return next
+}
+
+export effect function readJournalEntry(ownerScope: string, proposalId: string) {
+  const journal = try Machine
+  const entry = try journal.get()
+  return mayRead(entry, ownerScope, proposalId) ? Option.some(entry) : Option.none<Entry>()
+}
+
+export effect function receiveJournalEvent(input: unknown) {
+  const journal = try Machine
+  return journal.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new ActionJournalRefused({ reason: "Malformed action journal event." })
+    }
+    if (error instanceof Rejected) {
+      throw new ActionJournalRefused({ reason: `Journal rejected ${error.event.type} in phase ${error.state.tag}.` })
+    }
+    throw new ActionJournalRefused({ reason: "Action journal event refused." })
+  }
+}

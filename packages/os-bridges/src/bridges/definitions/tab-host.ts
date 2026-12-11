@@ -1,4 +1,4 @@
-// spec/os/browser/tabHost/document.md, "Story: Keep my tab's page and privacy stable"; spec/os/browser/tabHost/document.md, "Story: Open new tabs and other apps only when I tap"; spec/os/browser/tabHost/storage.md, "Story: Keep my bookmarks whole"
+// spec/os/browser/tabHost/document.md, "Story: Keep my tab's page and privacy stable"; spec/os/browser/tabHost/document.md, "Story: Open new tabs and other apps only when I tap"; spec/os/browser/tabHost/storage.md, "Story: Keep my bookmarks whole"; spec/browser/screen/address.md, "Next and previous move between the matches there are"
 export interface BrowserTabHostListener {
   remove(): Promise<void> | void;
 }
@@ -46,6 +46,14 @@ export interface BrowserFindResult extends BrowserTabEvent {
   readonly index?: number;
   readonly count?: number;
   readonly done?: boolean;
+}
+
+export interface BrowserFindStep extends BrowserTabEvent {
+  readonly navigation: string;
+  readonly ticket: number;
+  readonly index: number;
+  readonly count: number;
+  readonly forward: boolean;
 }
 
 export interface BrowserFullscreen extends BrowserTabEvent {
@@ -108,6 +116,7 @@ export interface BrowserTabHostPlugin {
   close(options: { session: string; id: string }): Promise<void>;
   find(options: { session: string; id: string; query: string; ticket?: number; navigation?: string }): Promise<BrowserTabState>;
   findNext(options: { session: string; id: string; forward?: boolean }): Promise<BrowserTabState>;
+  stepFind?(options: BrowserFindStep): Promise<{ readonly applied: boolean }>;
   clearFind(options: { session: string; id: string }): Promise<BrowserTabState>;
   bookmarks(options: { session: string }): Promise<BrowserBookmarkList>;
   setBookmark(options: { session: string; url: string; saved: boolean; title?: string }): Promise<BrowserBookmarkList>;

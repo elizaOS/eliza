@@ -323,15 +323,15 @@ lemma lawUuidDerivationIsIdempotent_ensures(uuidText: seq<int>, digest: seq<int>
 
 lemma ShuffleSwapScan(items: seq<string>, slot: int, pick: int, k: int)
   requires 0 <= k <= |items|
-  ensures Std.Collections.Seq.FoldLeft((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then (if ((0 <= pick) && (pick < |items|)) then items[pick] else member) else (if (scan.slotIndex == pick) then (if ((0 <= slot) && (slot < |items|)) then items[slot] else member) else member))])), ShuffleScan(0, []), items[..k]).slotIndex == k
-  ensures |Std.Collections.Seq.FoldLeft((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then (if ((0 <= pick) && (pick < |items|)) then items[pick] else member) else (if (scan.slotIndex == pick) then (if ((0 <= slot) && (slot < |items|)) then items[slot] else member) else member))])), ShuffleScan(0, []), items[..k]).swapped| == k
-  ensures forall i :: 0 <= i < k ==> Std.Collections.Seq.FoldLeft((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then (if ((0 <= pick) && (pick < |items|)) then items[pick] else member) else (if (scan.slotIndex == pick) then (if ((0 <= slot) && (slot < |items|)) then items[slot] else member) else member))])), ShuffleScan(0, []), items[..k]).swapped[i] == (if i == slot then (if 0 <= pick < |items| then items[pick] else items[i]) else (if i == pick then (if 0 <= slot < |items| then items[slot] else items[i]) else items[i]))
+  ensures Std.Collections.Seq.FoldLeft((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then nthOr1_core__protocols(items, pick, member) else (if (scan.slotIndex == pick) then nthOr1_core__protocols(items, slot, member) else member))])), ShuffleScan(0, []), items[..k]).slotIndex == k
+  ensures |Std.Collections.Seq.FoldLeft((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then nthOr1_core__protocols(items, pick, member) else (if (scan.slotIndex == pick) then nthOr1_core__protocols(items, slot, member) else member))])), ShuffleScan(0, []), items[..k]).swapped| == k
+  ensures forall i :: 0 <= i < k ==> Std.Collections.Seq.FoldLeft((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then nthOr1_core__protocols(items, pick, member) else (if (scan.slotIndex == pick) then nthOr1_core__protocols(items, slot, member) else member))])), ShuffleScan(0, []), items[..k]).swapped[i] == (if i == slot then nthOr1_core__protocols(items, pick, items[i]) else (if i == pick then nthOr1_core__protocols(items, slot, items[i]) else items[i]))
   decreases k
 {
   if k > 0 {
     ShuffleSwapScan(items, slot, pick, k - 1);
     assert items[..k] == items[..k - 1] + [items[k - 1]];
-    ProofLib.FoldLeftAppend((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then (if ((0 <= pick) && (pick < |items|)) then items[pick] else member) else (if (scan.slotIndex == pick) then (if ((0 <= slot) && (slot < |items|)) then items[slot] else member) else member))])), ShuffleScan(0, []), items[..k - 1], items[k - 1]);
+    ProofLib.FoldLeftAppend((scan: ShuffleScan, member: string) => ShuffleScan((scan.slotIndex + 1), (scan.swapped + [(if (scan.slotIndex == slot) then nthOr1_core__protocols(items, pick, member) else (if (scan.slotIndex == pick) then nthOr1_core__protocols(items, slot, member) else member))])), ShuffleScan(0, []), items[..k - 1], items[k - 1]);
   }
 }
 

@@ -1,10 +1,10 @@
 // spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/registry.md, "Native Google sign-in is refused as google_not_configured when Google is off, and as invalid_client when the registration does not enable it"; spec/cloud/identity/federatedSignIn.md, "An ID token spends a live challenge once, only with the client, verifier, signature, issuer, audience and nonce all right, and a refused one spends nothing"
-import { tokenPerIp, type GrantEffect } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
+import { tokenPerIp } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
 import { nativeGoogleCheck, nativeGoogleRefusal } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { landAccount, type Landed } from "../identity/accounts.vibe"
-import { spendNativeGoogle, verifyNativeGoogle, type VerifiedGoogle } from "../identity/federated.vibe"
+import { fileSpent, spendNativeGoogle, verifyNativeGoogle, type VerifiedGoogle } from "../identity/federated.vibe"
 import { factorChallenge } from "../identity/second-factor.vibe"
 import { Deployment, rowOf } from "@elizaos/cloud"
 import { linkNativeSignInGoogle, ServerAuthCode, unlinked, type GoogleLink } from "../services/google/managed-grants.vibe"
@@ -12,6 +12,7 @@ import { s256 } from "../shared/credential-crypto.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { Store, type Tx } from "../store/connection.vibe"
 import { connectAndMint, deviceName, perIp, signInClient, type Credential } from "./device-keys.vibe"
+import { fileCarried, type GrantStepped } from "./grants.vibe"
 
 const pkceText = /^[A-Za-z0-9._~-]{43,128}$/
 const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
@@ -33,7 +34,7 @@ const SignInBody = Schema.Struct({
 
 type SignedIn =
   | { readonly kind: "mfa"; readonly answer: { readonly status: "mfa_required"; readonly challengeId: string; readonly methods: ReadonlyArray<string>; readonly expiresAt: number } }
-  | { readonly kind: "minted"; readonly landed: Landed; readonly verified: VerifiedGoogle; readonly code: string; readonly credential: Credential; readonly out: ReadonlyArray<GrantEffect> }
+  | { readonly kind: "minted"; readonly landed: Landed; readonly verified: VerifiedGoogle; readonly code: string; readonly credential: Credential; readonly step: GrantStepped }
 
 export interface MobileOpening {
   readonly grantKey: string
@@ -56,10 +57,12 @@ effect function signIn(opening: MobileOpening) {
       idToken: body.identity.idToken,
       presenter: { kind: "signIn", clientId: registration.clientId, redirectUri: body.redirectUri, codeVerifier: body.identity.codeVerifier }
     })
-    const landed = try landAccount(tx, verified.identity, verified.verifiedEmail, now, verified.givenName)
+    const domain = deployment.settings.billing?.lifetimeProEmailDomain
+    const landed = try landAccount(tx, verified.identity, verified.verifiedEmail, now, verified.givenName,
+      domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: verified.hostedDomain })
     const factor = try factorChallenge(tx, landed, registration.clientId, now)
     if (factor !== undefined) {
-      try spendNativeGoogle(tx, verified, "SecondFactorRequired")
+      fileSpent((try spendNativeGoogle(tx, verified, "SecondFactorRequired")).step)
       return { kind: "mfa", answer: factor } satisfies SignedIn
     }
     const spent = try spendNativeGoogle(tx, verified, "SessionStarts")
@@ -74,7 +77,8 @@ effect function signIn(opening: MobileOpening) {
       yielded: spent.yielded,
       serverCode: body.serverAuthCode === undefined ? "NoServerCode" : "WithServerCode"
     })
-    return { kind: "minted", landed, verified, code: minted.code, credential: minted.credential, out: minted.out } satisfies SignedIn
+    fileSpent(spent.step)
+    return { kind: "minted", landed, verified, code: minted.code, credential: minted.credential, step: minted.step } satisfies SignedIn
   })
 }
 
@@ -93,8 +97,9 @@ export effect function signInDevice(opening: MobileOpening) {
   const signed = try signIn(opening)
   if (signed.kind === "mfa") return { kind: "mfa", answer: signed.answer, out: [] } as const
   const { landed, verified, credential } = signed
-  const google = signed.out.includes("LinkGoogle") && body.serverAuthCode !== undefined ? try linkGoogle(landed, verified.identity.subject, body.serverAuthCode) : undefined
-  return { kind: "minted", out: signed.out, answer: {
+  const google = signed.step.out.includes("LinkGoogle") && body.serverAuthCode !== undefined ? try linkGoogle(landed, verified.identity.subject, body.serverAuthCode) : undefined
+  if (google?.connected === true) fileCarried(signed.step, ["LinkGoogle"])
+  return { kind: "minted", out: signed.step.out, answer: {
     status: "signed_in",
     ...credential,
     code: signed.code,

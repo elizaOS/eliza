@@ -1,23 +1,27 @@
 {
   "name": "@elizaos/capacitor-talkmode",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Runs voice conversations with live transcription, chat orchestration, and spoken replies.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
-    "typecheck": "vibelang --noEmit -p ."
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@capacitor/core": "8.4.0",
+    "@capacitor/core": "8.5.2",
+    "@elizaos/native-plugin-shared-types": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
+    "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13"
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
   },
   "exports": {
     ".": {

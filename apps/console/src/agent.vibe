@@ -1,0 +1,14 @@
+// spec/console/index.md, "Story: See each saved change reach my running agent"
+import { Machine, stored } from "../gen/console.effect.vibe"
+
+export const consoleLayer = stored("console")
+
+export effect function received(input: unknown) {
+  const link = try Machine
+  return try link.receive(input)
+}
+
+export effect function currentConsole() {
+  const link = try Machine
+  return try link.get()
+}

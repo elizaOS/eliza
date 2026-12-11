@@ -1,5 +1,5 @@
 // spec/core/serviceInstances.md, "Story: Share starts and stop each returned object once"; spec/core/serviceInstances.md, "Instance stop promises retain identity across every caller"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { warnOnDuplicateServiceTypeRegistration } from "../plugin-lifecycle.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -91,7 +91,7 @@ effect function startServiceEagerly(serviceType: ServiceTypeName, pluginName: st
         serviceType,
         attempt: attempt + 1,
         willRetry,
-        error: errorText(err),
+        error: formatError(err),
       },
       willRetry ? "Service start failed; retrying" : "Service start failed",
     )
@@ -143,7 +143,7 @@ effect function stopServiceInstance(
         agentId: runtime.agentId,
         serviceType,
         reason,
-        error: errorText(err),
+        error: formatError(err),
       },
       "Service stop() threw; continuing",
     )

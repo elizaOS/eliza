@@ -57,10 +57,15 @@ provider draft is made and no chat confirmation is armed. The draft holds
 only what the owner gave, any or none of it: recipients by the addresses
 the owner wrote, people the owner named in place of an address, a subject
 and a body. A named person travels as the name: the phone looks it up in
-its own contacts, which the agent never reads. Only the phone's card under
-the reply knows whether the draft opened, whom it is addressed to, or what
-Inbox needs first, such as a draft already open there, so the reply is the
-action's own sentence and never the model's: that a new email is opening in
+its own contacts, which the agent never reads. The draft is asked for at
+once with what the owner said, a first name alone or a loose time
+included: the agent never asks first for an address, a time or another
+detail, which the owner fills in Inbox. A draft already open in the
+composer is set aside, kept with the owner's drafts, and the new one opens
+in its place. Only the phone's card under the reply knows whether the draft
+opened, whom it is addressed to, or what Inbox needs first, such as an open
+draft it cannot set aside yet, so the reply is the action's own sentence and
+never the model's, and the model is told the same: that a new email is opening in
 Inbox, never that it is open or that an address was found, or, where the
 agent could check Gmail and found no account connected for reading, that no
 draft opened and that Gmail must be connected in Inbox first. When the current
@@ -102,4 +107,18 @@ pure val targetValues = Set({ ready: true, room: 64000 }, { ready: true, room: 1
 pure val textUnitsValues = Set(0, 10, 11, 64001)
 pure def lawInsertNeverCutsText(target: InsertTarget, textUnits: int): bool =
   insertAnswer(target, textUnits) == InsertWhole implies textUnits <= target.room and textUnits <= insertMaximum
+```
+
+### INBOX_COMPOSE_EMAIL opens a new email draft on the phone without sending it
+
+`INBOX_COMPOSE_EMAIL` is offered to the owner alone in the general context.
+It takes optional recipient addresses, optional contact names, an optional
+subject, and an optional body, and hands the local draft to the phone's
+composer without sending or creating a provider draft.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type InboxComposeInput = ComposeEmail({ to: AI::MaybeTexts, toContacts: AI::MaybeTexts, subject: AI::MaybeText, body: AI::MaybeText })
+pure val inboxCompose: Action = { name: "INBOX_COMPOSE_EMAIL", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```

@@ -92,3 +92,42 @@ pure def lawAReturnNamedForTodayIsNotTravel(r: StatedReturn, today: int, now: in
 pure def lawAPassedDayWithItsYearIsNotKept(r: StatedReturn, today: int, now: int): bool =
   (r.yearGiven and r.day < today) implies tripEndAt(r, today, now) == now + travelHorizonMs
 ```
+
+## Story: Tell the assistant my zone and my trips in conversation
+
+> As an owner, I want to tell the assistant my time zone and my trips as I
+> would tell a person, and have each turn know which clock I am on.
+
+### After each owner message, the model reads whether it states the owner's zone or trip, and an answer of any other shape is refused
+
+The assistant checks that the message comes from its owner before asking
+the model and again before keeping a fact. The model answers the trip as a
+word, `away`, `back` or `none`, and the
+return day as written, empty when none was named; and the zone as written,
+empty when the message states none. An answer with another field, a word
+that is none of these or a value that is not text is refused, and nothing is
+kept. The assistant keeps a trip the owner states and files its receipt.
+It files a zone receipt only when the time zone’s own step changes the
+saved zone. Neither write is a step of this machine, so both receipts name
+the effect outside it.
+
+```quint
+import agent.* from "../kinds/agent"
+type TravelWord = Away | Back | None
+type OwnerTravelEvaluatorInput = ReadsTravel({ signal: TravelWord, until: str })
+type OwnerTimezoneEvaluatorInput = ReadsZone({ zone: str })
+pure val ownerTravelEvaluator: Evaluator = { name: "PERSONAL_ASSISTANT_OWNER_TRAVEL", machine: reflected, effects: [
+  { name: "assistant.trip", on: "ReadsTravel", resource: "assistant.owner", binding: Unmodeled("the trip is an owner fact the shell keeps; this spec states its window, not a machine"), commit: Durable } ] }
+pure val ownerTimezoneEvaluator: Evaluator = { name: "PERSONAL_ASSISTANT_OWNER_TIMEZONE", machine: reflected, effects: [
+  { name: "assistant.zone", on: "ReadsZone", resource: "assistant.owner", binding: Unmodeled("stateTimezone keeps the zone in timezone.md, whose opaque zone check keeps it from holding an instance"), commit: Durable } ] }
+```
+
+### The owner's clock now is offered to every turn that asks for it
+
+The zone the owner's reminders and check-ins follow now is offered in the
+general context. It names no role, so it is offered to guests, and a turn
+reads it only when it asks for it by name.
+
+```quint
+pure val ownerClockProvider: Provider = { name: "PERSONAL_ASSISTANT_CLOCK", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```

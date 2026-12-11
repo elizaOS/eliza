@@ -1,7 +1,27 @@
 // spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { nativeReply } from "@elizaos/os-bridges"
+import {
+  appBlockInForce,
+  hasAppBlockGrant,
+  mayStartAppBlock,
+  validAppSelection,
+  type AppBlockEngine,
+  type AppBlockInterval,
+  type BlockGrant,
+} from "../gen/nativeAppblocker.effect.vibe"
 import type { AppBlockerPlugin } from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export {
+  appBlockInForce,
+  hasAppBlockGrant,
+  mayStartAppBlock,
+  validAppSelection,
+  type AppBlockEngine,
+  type AppBlockInterval,
+  type AppSelection,
+  type BlockGrant,
+} from "../gen/nativeAppblocker.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -13,30 +33,91 @@ import { native } from capacitor
 
 export const AppBlocker = native
 
-import { nativeReply } from "@elizaos/os-bridges"
-import { mayStartAppBlock, type AppBlockEngine, type AppBlockInterval } from "../gen/nativeAppblocker.effect.vibe"
+schema BlockCapabilities {
+  readonly canSelectApps: boolean
+  readonly canBlockApps: boolean
+  readonly canScheduleTimedBlocks: boolean
+  readonly canUnblockEarly: boolean
+  readonly requiresFamilyControls: boolean
+  readonly requiresUsageAccess: boolean
+  readonly requiresOverlay: boolean
+}
 
-const BlockStatus = Schema.Struct({
-  engine: Schema.Literals(["family-controls", "usage-stats-overlay", "none"]),
-  permissionStatus: Schema.Literals(["granted", "denied", "not-determined", "not-applicable"]),
-  capabilities: Schema.Struct({ canBlockApps: Schema.Boolean }),
-})
-const BlockResult = Schema.Struct({
-  success: Schema.Boolean,
-  expiresAt: Schema.optionalKey(Schema.String),
-  endsAt: Schema.NullOr(Schema.String),
-  error: Schema.optionalKey(Schema.String),
-  blockedCount: Schema.Int,
-})
+schema BlockStatus {
+  readonly status: "active" | "inactive" | "unavailable"
+  readonly available: boolean
+  readonly active: boolean
+  readonly platform: string
+  readonly engine: "family-controls" | "usage-stats-overlay" | "none"
+  readonly capabilities: BlockCapabilities
+  readonly blockedCount: Schema.Int
+  readonly blockedPackageNames: readonly string[]
+  readonly endsAt: string | null
+  readonly permissionStatus: "granted" | "denied" | "not-determined" | "not-applicable"
+  readonly canRequest: boolean
+  readonly canOpenSettings: boolean
+  readonly settingsTarget: "screenTime" | "usageAccess" | "overlay" | "deviceSettings" | null
+  readonly reason?: string
+}
+
+schema BlockResult {
+  readonly success: boolean
+  readonly expiresAt?: string
+  readonly endsAt: string | null
+  readonly error?: string
+  readonly blockedCount: Schema.Int
+}
+
+schema UnblockResult {
+  readonly success: boolean
+  readonly error?: string
+}
+
+schema InstalledAppSchema {
+  readonly packageName: string
+  readonly displayName: string
+  readonly tokenData?: string
+}
+
+schema InstalledAppsReply {
+  readonly apps: readonly InstalledAppSchema[]
+}
+
+schema SelectAppsReply {
+  readonly apps: readonly InstalledAppSchema[]
+  readonly cancelled: boolean
+}
 
 export error AppBlockSelectionRefused
 
-export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["blockApps"]>[0], port: AppBlockerPlugin = AppBlocker) {
-  const status = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
-  const engine: AppBlockEngine = status.engine === "family-controls" ? "FamilyControls" :
-    status.engine === "usage-stats-overlay" ? "UsageOverlay" : "NoAppBlock"
+function toAppBlockEngine(engine: BlockStatus["engine"]): AppBlockEngine {
+  return engine === "family-controls" ? "FamilyControls" :
+    engine === "usage-stats-overlay" ? "UsageOverlay" : "NoAppBlock"
+}
+
+function toBlockGrant(status: BlockStatus): BlockGrant {
   const granted = status.permissionStatus === "granted" && status.capabilities.canBlockApps
-  const grant = { usageAllowed: granted, overlayAllowed: granted, familyAllowed: granted }
+  return { usageAllowed: granted, overlayAllowed: granted, familyAllowed: granted }
+}
+
+function deadlineInterval(endsAt: string | null): AppBlockInterval {
+  if (endsAt === null) return { tag: "IndefiniteAppBlock" }
+  const parsed = Date.parse(endsAt)
+  const deadline = Number.isSafeInteger(parsed) ? parsed : 0
+  return { tag: "TimedAppBlock", deadline }
+}
+
+export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
+  const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
+  const nowMs = try Clock.currentTimeMillis
+  if (raw.active && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return raw
+  return { ...raw, active: false, status: raw.status === "active" ? "inactive" : raw.status }
+}
+
+export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["blockApps"]>[0], port: AppBlockerPlugin = AppBlocker) {
+  const status = try getStatus(port)
+  const engine = toAppBlockEngine(status.engine)
+  const grant = toBlockGrant(status)
   const installedIds = [...new Set(options.packageNames ?? [])].filter((value) => value.trim() !== "")
   const pickedTokens = [...new Set(options.appTokens ?? [])].filter((value) => value.trim() !== "")
   const nowMs = try Clock.currentTimeMillis
@@ -49,4 +130,44 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   return try nativeReply("ElizaAppBlocker", "blockApps", BlockResult, () => port.blockApps({
     packageNames: installedIds, appTokens: pickedTokens, durationMinutes: options.durationMinutes ?? null,
   }))
+}
+
+export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
+  const status = try getStatus(port)
+  const engine = toAppBlockEngine(status.engine)
+  const grant = toBlockGrant(status)
+  if (!hasAppBlockGrant(engine, grant) || (status.active && !status.capabilities.canUnblockEarly)) {
+    throw new AppBlockSelectionRefused()
+  }
+  return try nativeReply("ElizaAppBlocker", "unblockApps", UnblockResult, () => port.unblockApps())
+}
+
+export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
+  const status = try getStatus(port)
+  const engine = toAppBlockEngine(status.engine)
+  const grant = toBlockGrant(status)
+  if (!hasAppBlockGrant(engine, grant) || !status.capabilities.canSelectApps) {
+    throw new AppBlockSelectionRefused()
+  }
+  const result = try nativeReply("ElizaAppBlocker", "selectApps", SelectAppsReply, () => port.selectApps())
+  if (result.cancelled) return result
+  const installedIds = engine === "UsageOverlay"
+    ? [...new Set(result.apps.map((app) => app.packageName.trim()).filter((id) => id !== ""))]
+    : []
+  const pickedTokens = engine === "FamilyControls"
+    ? [...new Set(result.apps.map((app) => (app.tokenData ?? "").trim()).filter((token) => token !== ""))]
+    : []
+  if (!validAppSelection(engine, { installedIds, pickedTokens })) throw new AppBlockSelectionRefused()
+  return result
+}
+
+export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
+  const status = try getStatus(port)
+  const engine = toAppBlockEngine(status.engine)
+  const grant = toBlockGrant(status)
+  if (engine !== "UsageOverlay" || !hasAppBlockGrant(engine, grant)) {
+    throw new AppBlockSelectionRefused()
+  }
+  const reply = try nativeReply("ElizaAppBlocker", "getInstalledApps", InstalledAppsReply, () => port.getInstalledApps())
+  return { apps: reply.apps.filter((app) => app.packageName.trim() !== "") }
 }
