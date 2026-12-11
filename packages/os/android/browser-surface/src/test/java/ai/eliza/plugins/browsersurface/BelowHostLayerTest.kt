@@ -24,6 +24,14 @@ class BelowHostLayerTest {
     }
 
     @Test
+    fun onlyThePresentedBelowHostTabRegainsInputAuthorityOnResume() {
+        assertTrue(hostRectsReceivedOnResume(SurfaceLayer.BELOW_HOST, presented = true))
+        assertFalse(hostRectsReceivedOnResume(SurfaceLayer.BELOW_HOST, presented = false))
+        assertFalse(hostRectsReceivedOnResume(SurfaceLayer.ABOVE_HOST, presented = true))
+        assertFalse(hostRectsReceivedOnResume(SurfaceLayer.ABOVE_HOST, presented = false))
+    }
+
+    @Test
     fun thePageOwnsItsRectOutsideHostRects() {
         assertTrue(owns(100f, 50f))
         assertTrue(owns(0f, 50f))
