@@ -589,6 +589,14 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   assert.deepStrictEqual([moved.status, at(moved.body, "event", "startAt"), at(moved.body, "event", "title")], [200, "2030-03-07T18:00:00.000Z", "Haircut"])
   const next = String(at(moved.body, "event", "metadata", "etag"))
   assert.strictEqual((try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"]]) })).status, 400)
+  for (const query of [
+    new Map([["expectedProviderVersion", "  "], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]),
+    new Map([["expectedProviderVersion", next], ["idempotencyKey", "k".repeat(257)], ["cancellationMode", "remove_private_copy"]]),
+    new Map([["expectedProviderVersion", "v".repeat(257)], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]),
+  ]) {
+    const refusedDelete = try call("DELETE", path, { parameters, query })
+    assert.deepStrictEqual([refusedDelete.status, at(refusedDelete.body, "code")], [400, "CALENDAR_REQUEST_INVALID"])
+  }
   const declined = try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "decline_invitation"]]) })
   assert.deepStrictEqual([declined.status, at(declined.body, "code"), at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length")], [403, "CALENDAR_NOT_INVITEE", 1])
   const gone = try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]) })
