@@ -481,6 +481,16 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         async () => await postRoute!.handler(makeRouteInput({ body: { meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "zoom" } })),
       )
       try Effect.try(() => assert.strictEqual((mismatchPost as { status: number }).status, 400))
+      for (const malformed of [
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", botName: 123 },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", language: {} },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", calendarEventId: [] },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", retainAudio: "false" },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", maxDurationMs: "60000" },
+      ]) {
+        const malformedPost = try Effect.tryPromise(async () => await postRoute!.handler(makeRouteInput({ body: malformed })))
+        try Effect.try(() => assert.strictEqual((malformedPost as { status: number }).status, 400))
+      }
       const getMissing = routes.find((r) => r.method === "GET" && r.path === "/api/meetings/{id}")
       const notFound = try Effect.tryPromise(async () => await getMissing!.handler(makeRouteInput({ params: { id: transcriptId } })))
       try Effect.try(() => assert.strictEqual((notFound as { status: number }).status, 404))
