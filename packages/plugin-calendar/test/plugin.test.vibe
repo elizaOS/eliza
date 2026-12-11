@@ -315,6 +315,8 @@ it.effect(`Find my events by their words, and what is on while I am away (spec/c
     row("resume-ascii", "Resume review", "2030-03-09T20:30:00.000Z", "2030-03-09T21:00:00.000Z"),
     row("cyrillic", "Мой отчёт", "2030-03-09T21:00:00.000Z", "2030-03-09T21:30:00.000Z"),
     row("kana", "ガス点検", "2030-03-09T21:30:00.000Z", "2030-03-09T22:00:00.000Z"),
+    row("analyses", "Quarterly analyses", "2030-03-09T10:00:00.000Z", "2030-03-09T11:00:00.000Z"),
+    row("diagnosis", "Diagnosis review", "2030-03-09T12:00:00.000Z", "2030-03-09T13:00:00.000Z"),
   ]) google.events.set(event.id, event)
   const ask = { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "" }
   const titles = effect (subaction: string, query: string) => (at((try runCalendarAction(host, ask, { subaction, query, ...march })).data, "events") as CalendarEvent[]).map((event) => event.title)
@@ -322,9 +324,11 @@ it.effect(`Find my events by their words, and what is on while I am away (spec/c
     try titles("search_events", "the Ferry Building"), try titles("search_events", "sam@example.com"), try titles("search_events", "plumber"),
     try titles("search_events", "Cafe Rene"), try titles("search_events", "Muller"),
     try titles("search_events", "Résumé review"), try titles("search_events", "Resume review"),
-    try titles("search_events", "Мои отчет"), try titles("search_events", "カス点検")], [
+    try titles("search_events", "Мои отчет"), try titles("search_events", "カス点検"),
+    try titles("search_events", "analysis"), try titles("search_events", "diagnoses")], [
     ["Dentist appointment"], ["Dentist appointment"], ["Planning meeting"], ["Lunch"], ["Planning meeting"], [],
     ["Café René"], ["Café René"], ["Résumé review"], ["Resume review"], [], [],
+    ["Quarterly analyses"], ["Diagnosis review"],
   ])
   assert.deepStrictEqual(try titles("trip_window", "Denver"), ["Flight to Denver", "Hotel", "Dinner with Ana"])
   assert.deepStrictEqual(try titles("trip_window", "Zurich"), ["Café René"])

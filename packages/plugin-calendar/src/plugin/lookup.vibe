@@ -12,6 +12,7 @@ const words = (text: string, norm: (s: string) => string) => norm(text).split(/[
 function forms(word: string): readonly string[] {
   const found = new Set([word])
   if (word.length > 3 && word.endsWith("ies")) found.add(`${word.slice(0, -3)}y`)
+  if (word.length > 4 && word.endsWith("ses")) found.add(`${word.slice(0, -3)}sis`)
   if (word.length > 4 && word.endsWith("es")) found.add(word.slice(0, -2))
   if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) found.add(word.slice(0, -1))
   return [...found]
