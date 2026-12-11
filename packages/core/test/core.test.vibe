@@ -3023,6 +3023,20 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     lateEntered.resolve()
     await lateGate.promise
   })
+
+  // spec/core/plugins.md, "Story: Load and roll back a plugin"
+  const keptSetting = { key: "J04_KEPT_KEY", aliases: [], secret: true, fromProcess: false } as const
+  try host(() => runtime.registerPlugin({ name: "j04-kept", description: "j04", settings: [keptSetting] }))
+  const sealedFailure = new Error("j04 sealed init failed")
+  const leakedSetting = { key: "J04_LEAKED_KEY", aliases: ["J04_LEAKED_ALIAS"], secret: true, fromProcess: false } as const
+  const concurrentSetting = { key: "J04_CONCURRENT_KEY", aliases: [], secret: true, fromProcess: false } as const
+  const sealedRollbackFailure = try Effect.flip(host(() => runtime.registerPlugin({ name: "j04-sealed-failing", description: "j04", settings: [leakedSetting], init: async () => {
+    await runtime.registerPlugin({ name: "j04-concurrent", description: "j04", settings: [concurrentSetting] })
+    throw sealedFailure
+  } })))
+  const readSealed = (key: string) => Effect.runSync(Effect.match(Effect.try(() => runtime.getSetting(key)), { onFailure: () => "refused", onSuccess: () => "read" }))
+  const sealedRollback = [sealedRollbackFailure === sealedFailure, readSealed("J04_KEPT_KEY"), readSealed("J04_LEAKED_KEY"), readSealed("J04_LEAKED_ALIAS"), readSealed("J04_CONCURRENT_KEY")]
+
   try host(() => runtime.registerPlugin({ name: "j04-late", description: "j04", services: [late.Probe] }))
   try host(() => lateEntered.promise)
   const unloading = try forkChild(host(() => runtime.unloadPlugin("j04-late")))
@@ -3037,7 +3051,7 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     reported("AgentRuntime.serviceStart").filter(([, type]) => type === "j04-late"),
   ]
 
-  try Effect.try(() => assert.deepStrictEqual([joined, rolledBack, reloaded, acquired, delivered, dispatched, adapterKept, builderRun, eagerRun, retired], [
+  try Effect.try(() => assert.deepStrictEqual([joined, rolledBack, reloaded, acquired, delivered, dispatched, adapterKept, builderRun, eagerRun, sealedRollback, retired], [
     [[true, true], ["init", "caller 0", "caller 1", "init"], 2, 1],
     [true, ["incumbent"], 1, 1, null, false],
     ["j04-epoch", ["TWO"], ["j04-epoch"]],
@@ -3054,6 +3068,7 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     [true, true, [["runPluginMigrations", ["j04-adapter"]]], []],
     [[["first", "first closure"], ["second", "second closure"]], false, "j04-built", ["Start function not defined for service j04-unstarted"], undefined],
     [3, [true, true], true],
+    [true, "refused", "read", "read", "refused"],
     [[[1, 1], [1, 1], [1, 1], [1, 1]], [null, null, null, null], [["Runtime stop requested while service j04-late was starting", "j04-late"]]],
   ]))
 }, 120_000)

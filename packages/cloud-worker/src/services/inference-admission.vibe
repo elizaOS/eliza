@@ -1,7 +1,7 @@
 // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
-import { inferenceFundingEnd, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { inferenceFundingEnd, includesUsage, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart, Schemas } from "../../gen/cloud__billing__plans.effect.vibe"
 import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
@@ -34,7 +34,7 @@ schema price {
 const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFunding", "FundedDecisionFunding"]) }), Schema.Struct({ tag: Schema.Literal("SubscribedDecisionFunding"), rpm: nonnegative })])
 const grantSchema = Schema.Struct({
   caller, prices: Schema.Array(price), planKey: Schemas.PlanKey,
-  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean),
+  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean), includedPlanUsage: Schema.optionalKey(Schema.Boolean),
   maps: Schema.optionalKey(Schema.Literals(["SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"])),
   expiresAt: nonnegative,
   allowanceAvailable: Schema.optionalKey(nonnegative), creditAvailable: Schema.optionalKey(nonnegative), speechUsedToday: Schema.optionalKey(nonnegative),
@@ -93,22 +93,25 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
   const grant = try store.transaction(effect (tx) => {
     try activateSponsoredAssignments(tx, signed, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
     const policy = try readPolicy(tx, signed.organizationId, now)
+    const included = includesUsage(deployment.settings.billing?.planIncludesUsage === true, policy, now)
     const complimentary = try hasAccountCompute(tx, signed, now)
     const day = utcDayStart(now)
     const credentialEnd = signed.kind === "deviceKey" ? signed.expiresAt : signed.accessExpiresAt
-    const balances = readOnly ? try readObservedFunds(tx, signed, policy, credentialEnd, now) : { expiresAt: credentialEnd }
+    const usableUntil = included && policy.ends.tag === "PlanEndsAt" ? Math.min(credentialEnd, policy.ends.endsAtMs) : credentialEnd
+    const balances = readOnly ? try readObservedFunds(tx, signed, policy, usableUntil, now) : { expiresAt: usableUntil }
     const counters = (try tx.query(
       `SELECT
          (SELECT COALESCE(SUM(amount), 0) FROM credit_entries WHERE organization_id = $1 AND kind = 'add') AS added,
          (SELECT client_id FROM device_grants WHERE key = $3 AND user_id = $2) AS client`,
       [signed.organizationId, signed.userId, signed.kind === "deviceKey" ? signed.grantKey : null]
     ))[0]
-    const subscribedRpm = policy.source === "FromSubscription" && isPaid(policy.planKey) ? planRpm(policy.planKey, "StandardRequests") : 0
+    const subscribedRpm = (included || policy.source === "FromSubscription") && isPaid(policy.planKey) ? planRpm(policy.planKey, "StandardRequests") : 0
     return {
       caller: signed, prices: try readPriceRows(tx), planKey: policy.planKey,
-      inference: accountServiceLane(policy, "MeteredInference", complimentary), speech: accountServiceLane(policy, "MeteredSpeech", complimentary),
-      maps: mapsFundingLane({ tag: "PolicyOf", policy }, mapsFundingOf(deployment.settings.maps)),
+      inference: accountServiceLane(policy, "MeteredInference", included || complimentary), speech: accountServiceLane(policy, "MeteredSpeech", included || complimentary),
+      maps: mapsFundingLane({ tag: "PolicyOf", policy }, included ? "MapsIncluded" : mapsFundingOf(deployment.settings.maps)),
       ...(complimentary ? { complimentaryCompute: true } : {}),
+      ...(included ? { includedPlanUsage: true } : {}),
       ...balances,
       deviceClientId: toText(counters?.client) || null, clefFunding: decisionFundingOf(subscribedRpm, toInt(counters?.added)), speechUsageDay: day,
     }

@@ -387,9 +387,14 @@ public class FilesPlugin extends Plugin {
     }
 
     private File regularFile(StorageBrowser browser, String path) throws Exception {
+        refuseHidden(path);
         File file = browser.resolve(path, false);
         if (!file.isFile()) throw new FileNotFoundException();
         return file;
+    }
+
+    private static void refuseHidden(String path) {
+        if (path != null) for (String segment : path.split("/")) if (segment.startsWith(".")) throw new IllegalArgumentException("Invalid path");
     }
 
     private boolean postChooser(Intent intent) throws InterruptedException {
@@ -419,6 +424,7 @@ public class FilesPlugin extends Plugin {
             ArrayList<Uri> uris = new ArrayList<>();
             Set<String> types = new HashSet<>();
             for (String path : request.selection()) {
+                refuseHidden(path);
                 File file = request.browser().resolve(path, false);
                 if (file.isDirectory()) return result("unsupported", "Select files without folders to share.");
                 if (!file.isFile()) throw new FileNotFoundException();
