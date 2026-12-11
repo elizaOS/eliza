@@ -218,14 +218,19 @@ export const healthSummaryProvider: Provider = defineProvider(healthSummaryProvi
     const ownerId = ownerIdOf(runtime)
     if (ownerId === undefined) return { text: "", data: { sources: [], totalObservations: 0 } }
     const store = await runtimeHealthStoreFor(runtime)
-    const all = await runPromise(Effect.orElseSucceed(store.allObservations(ownerId), () => []))
+    const unavailable: ProviderResult = {
+      text: "The owner's health summary is unavailable because recorded health observations could not be read; do not infer that there are none.",
+      data: { ownerId, sources: [], totalObservations: 0, unavailable: true },
+    }
+    const all = await runPromise(Effect.orElseSucceed(store.allObservations(ownerId), () => undefined))
+    if (all === undefined) return unavailable
     if (all.length === 0) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
     const latestEnd = all.reduce((max, item) => Math.max(max, item.span.untilMs), 0)
     const earliestStart = all.reduce((min, item) => Math.min(min, item.span.fromMs), latestEnd)
     const window: HealthWindow = { fromMs: Math.max(0, Math.max(earliestStart, latestEnd - 86_400_000)), untilMs: latestEnd }
     if (!validHealthWindow(window)) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
     const result = await summarizeKinds(store, ownerId, window, allKinds)
-    if (result === undefined) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
+    if (result === undefined) return unavailable
     return {
       text: ["# Health summary", ...result.lines].join("\n"),
       values: {

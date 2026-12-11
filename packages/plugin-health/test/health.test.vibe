@@ -451,4 +451,23 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
     })
   })
+
+  it.effect("Reports the health summary as unavailable when stored observations are corrupt (spec/health/index.md, \"The owner's recent health summary is offered in the health and screen-time contexts\")", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const ownerMsg = messageFrom(ownerId, "show my health summary")
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const emptySummary = try tryPromise(() => healthSummaryProvider.get(runtime, ownerMsg, emptyState))
+    try tryPromise(() => runtime.setCache("health:observations:" + ownerId, [{ id: "not-an-observation" }]))
+    const summary = try tryPromise(() => healthSummaryProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(emptySummary.text, "")
+      assert.strictEqual(emptySummary.data?.unavailable, undefined)
+      assert.strictEqual(
+        summary.text,
+        "The owner's health summary is unavailable because recorded health observations could not be read; do not infer that there are none.",
+      )
+      assert.strictEqual(summary.data?.unavailable, true)
+      assert.strictEqual(summary.data?.totalObservations, 0)
+    })
+  })
 })
