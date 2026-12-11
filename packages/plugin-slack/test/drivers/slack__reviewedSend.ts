@@ -51,6 +51,7 @@ async function createInstance(): Promise<DraftInstance> {
     conversation: () => Effect.die("unused"),
     info: () => Effect.die("unused"),
     recent: () => Effect.die("unused"),
+    allConversations: () => Effect.die("unused"),
     selectConversation: () => Effect.die("unused"),
     countSome: () => Effect.die("unused"),
     noteActivity: () => Effect.void,

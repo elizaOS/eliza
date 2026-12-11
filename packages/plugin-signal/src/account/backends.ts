@@ -347,7 +347,12 @@ function accountApiMethods(ctx: HttpServiceCtx): Pick<
     },
     cancelOnboarding() { state.sessionId = undefined; state.transferId = undefined; state.provisioningUuid = undefined; return Promise.resolve() },
     restore(session) {
-      const parsed = asRecord(JSON.parse(session))
+      let parsed: Record<string, unknown>
+      try {
+        parsed = asRecord(JSON.parse(session))
+      } catch {
+        return Promise.reject(new SignalWireError(401, "SESSION_REVOKED", "Stored Signal session is not valid JSON."))
+      }
       const rawProfile = asRecord(parsed.profile)
       const aci = readStr(rawProfile, "aci")
       const mode = readStr(rawProfile, "mode")
