@@ -212,7 +212,7 @@ module node {
       const cmd = resolveCaptureCommand(platform, source, camera, file)
       await run(cmd.bin, [...cmd.args], limits)
       const bytes = await readFile(file)
-    const metadata = await sharp(bytes, { limitInputPixels: 33554432 }).metadata()
+      const metadata = await sharp(bytes, { limitInputPixels: 33554432 }).metadata()
       const image = await sharp(bytes, { limitInputPixels: 33554432 }).resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
         .png().toBuffer({ resolveWithObject: true })
       const words = ocr ? await run("tesseract", [file, "stdout", "tsv"], limits) : undefined
