@@ -14,7 +14,6 @@ import { elizaCloudApiKey, elizaCloudEmbeddingApiKey, Schemas, type SecretElizaC
 import { createElizaCloudClient, elizaCloudAuthorized } from "./authorization.egress.vibe"
 import {
   DEFAULT_CLOUD_BASE_URL,
-  DEFAULT_CLOUD_TTS_VOICE,
   readCloudTextSetting,
   resolveEffectiveCloudModels,
 } from "./catalog.vibe"
@@ -24,11 +23,13 @@ export error CloudModelFailed { stage: string; status: number; detail: string }
 
 module node {
   /** @throws {never} */
-  export function bytesToBase64(bytes: Uint8Array): string {
-    return Buffer.from(bytes).toString("base64")
+  export function audioUploadForm(bytes: Uint8Array, mimeType: string, filename: string): FormData {
+    const form = new FormData()
+    form.append("audio", new Blob([Uint8Array.from(bytes)], { type: mimeType }), filename)
+    return form
   }
 }
-import { bytesToBase64 } from node
+import { audioUploadForm } from node
 
 schema EmbeddingDatum {
   readonly embedding: readonly number[]
@@ -48,7 +49,7 @@ schema ImageResponse {
 }
 
 schema TranscriptionResponse {
-  readonly text: string
+  readonly transcript: string
 }
 
 export function resolveCloudBaseUrl(runtime: IAgentRuntime): string {
@@ -147,7 +148,8 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
 effect function executeAuthorizedPost<A>(
   url: string,
   key: Redacted.Redacted<SecretElizaCloudKey>,
-  body: object,
+  body: object | FormData,
+  multipart: boolean,
   stage: string,
   fetchFn: typeof globalThis.fetch | undefined,
   acceptJson: boolean,
@@ -162,9 +164,10 @@ effect function executeAuthorizedPost<A>(
       )
   provide layer {
     const base = elizaCloudAuthorized(HttpClientRequest.post(url), key)
-    const request = (acceptJson ? base.pipe(HttpClientRequest.acceptJson) : base).pipe(
-      HttpClientRequest.bodyText(JSON.stringify(body), "application/json"),
-    )
+    const accepted = acceptJson ? base.pipe(HttpClientRequest.acceptJson) : base
+    const request = multipart
+      ? HttpClientRequest.bodyFormData(accepted, body as FormData)
+      : accepted.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))
     const response = timeout(HttpClient.execute(request), "60 seconds") catch effect () => {
       throw new CloudModelFailed({ stage, status: 0, detail: `Cloud ${stage} request failed.` })
     }
@@ -178,11 +181,12 @@ effect function executeAuthorizedPost<A>(
 effect function executeAuthorizedJson(
   url: string,
   key: Redacted.Redacted<SecretElizaCloudKey>,
-  body: object,
+  body: object | FormData,
+  multipart: boolean,
   stage: string,
   fetchFn: typeof globalThis.fetch | undefined,
 ): unknown!CloudModelFailed {
-  return try executeAuthorizedPost(url, key, body, stage, fetchFn, true, (response) => effect {
+  return try executeAuthorizedPost(url, key, body, multipart, stage, fetchFn, true, (response) => effect {
     return response.json catch effect () => {
       throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned invalid JSON.` })
     }
@@ -196,7 +200,7 @@ effect function executeAuthorizedBinary(
   stage: string,
   fetchFn: typeof globalThis.fetch | undefined,
 ): Uint8Array!CloudModelFailed {
-  return try executeAuthorizedPost(url, key, body, stage, fetchFn, false, (response) => effect {
+  return try executeAuthorizedPost(url, key, body, false, stage, fetchFn, false, (response) => effect {
     const buffer = response.arrayBuffer catch effect () => {
       throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned unreadable audio.` })
     }
@@ -232,7 +236,7 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
       input: text,
       ...(dims !== undefined && Number.isSafeInteger(dims) && dims > 0 ? { dimensions: dims } : {}),
     }
-    const raw = try executeAuthorizedJson(`${embedOrigin}/api/v1/embeddings`, access.key, payload, "embedding", access.fetchFn)
+    const raw = try executeAuthorizedJson(`${embedOrigin}/api/v1/embeddings`, access.key, payload, false, "embedding", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(EmbeddingResponse)(raw) catch effect () => {
       throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response did not match schema." })
     }
@@ -254,7 +258,7 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
       ...(params.size === undefined ? {} : { size: params.size }),
       ...(params.count === undefined ? {} : { n: params.count }),
     }
-    const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, "image", access.fetchFn)
+    const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(ImageResponse)(raw) catch effect () => {
       throw new CloudModelFailed({ stage: "image", status: 502, detail: "Cloud image generation response did not match schema." })
     }
@@ -276,16 +280,15 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
 export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSpeechParams | string): Promise<Uint8Array> {
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
-    const models = resolveEffectiveCloudModels(runtime)
     const text = typeof params === "string" ? params : params.text
-    const defaultVoice = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE") || DEFAULT_CLOUD_TTS_VOICE
-    const voice = typeof params === "string" ? defaultVoice : params.voice ?? defaultVoice
+    const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
+    const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
     const speed = typeof params === "string" ? undefined : params.speed
     const payload = {
-      model: models.tts.modelId,
       text,
-      voice,
-      ...(speed === undefined ? {} : { speed }),
+      ...(voice === "" ? {} : { voiceId: voice }),
+      ...(model === "" ? {} : { modelId: model }),
+      ...(speed === undefined || !Number.isFinite(speed) ? {} : { speed: Math.min(1.2, Math.max(0.7, speed)) }),
     }
     return try executeAuthorizedBinary(`${access.origin}/api/v1/voice/tts`, access.key, payload, "tts", access.fetchFn)
   })
@@ -294,7 +297,6 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
 export function handleCloudTranscription(runtime: IAgentRuntime, params: TranscriptionParams | Uint8Array | ArrayBuffer | string): Promise<string> {
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
-    const models = resolveEffectiveCloudModels(runtime)
     const audioBytes = params instanceof Uint8Array
       ? params
       : params instanceof ArrayBuffer
@@ -306,26 +308,24 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
             : params.audio instanceof ArrayBuffer
               ? new Uint8Array(params.audio)
               : undefined
-    const audioUrl = typeof params === "string"
-      ? params
-      : params instanceof Uint8Array || params instanceof ArrayBuffer
-        ? ""
-        : params.audioUrl
-    const mimeType = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
-      ? "audio/wav"
-      : params.mimeType ?? "audio/wav"
-    const prompt = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
-      ? undefined
-      : params.prompt
-    const payload = {
-      model: models.transcription.modelId,
-      ...(audioBytes === undefined ? { audioUrl } : { audioBase64: bytesToBase64(audioBytes), mimeType }),
-      ...(prompt === undefined ? {} : { prompt }),
+    if (audioBytes === undefined || audioBytes.length === 0) {
+      throw new CloudModelFailed({ stage: "transcription", status: 400, detail: "Cloud transcription requires audio bytes; an audio URL alone is not accepted." })
     }
-    const raw = try executeAuthorizedJson(`${access.origin}/api/v1/voice/stt`, access.key, payload, "transcription", access.fetchFn)
+    const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
+      ? ""
+      : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    const mimeType = declared === "" ? "audio/wav" : declared
+    const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
+      : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
+        : mimeType === "audio/webm" ? "webm"
+          : mimeType === "audio/ogg" ? "ogg"
+            : mimeType === "audio/mp4" || mimeType === "audio/m4a" || mimeType === "audio/x-m4a" ? "m4a"
+              : "bin"
+    const form = audioUploadForm(audioBytes, mimeType, `audio.${extension}`)
+    const raw = try executeAuthorizedJson(`${access.origin}/api/v1/voice/stt`, access.key, form, true, "transcription", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(TranscriptionResponse)(raw) catch effect () => {
       throw new CloudModelFailed({ stage: "transcription", status: 502, detail: "Cloud transcription response did not match schema." })
     }
-    return decoded.text
+    return decoded.transcript
   })
 }
