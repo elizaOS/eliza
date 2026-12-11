@@ -129,11 +129,14 @@ public final class PasswordVaultEntriesInstrumentedTest {
       vault.saveEntry(null, "Lost", "fixture-user", Arrays.asList("https://example.test"), secret);
       keys.deleteEntry(alias);
       try { vault.entries(); fail("Read without a key"); } catch (PasswordVaultStore.KeyLost expected) {}
+      try { vault.keyProtection(); fail("Created a replacement key over lost-key records"); } catch (PasswordVaultStore.KeyLost expected) {}
+      assertFalse(keys.containsAlias(alias));
       assertTrue(vault.unrecoverable());
       vault.resetUnrecoverable();
       assertFalse(new File(root, "vault.enc").exists());
       assertFalse(vault.unrecoverable());
       assertEquals(0, vault.entries().length());
+      try { vault.keyProtection(); fail("Reported a key that does not exist"); } catch (PasswordVaultStore.KeyLost expected) {}
       vault.saveEntry(null, "Fresh", "fixture-user", Arrays.asList("https://example.test"), secret);
       assertEquals(1, vault.entries().length());
       // Every write moves the revision. A stale or missing record writes nothing.

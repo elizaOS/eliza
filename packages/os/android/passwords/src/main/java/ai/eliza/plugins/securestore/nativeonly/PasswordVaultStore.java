@@ -84,7 +84,7 @@ public class PasswordVaultStore {
       if (devicePolicyFile != null) verifyDeviceKeyProvenance(key);
       return key;
     }
-    if (existing || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
+    if (existing || exists() || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
     KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
     KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
       .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true);
@@ -197,7 +197,7 @@ public class PasswordVaultStore {
   }
 
   public android.security.keystore.KeyInfo keyProtection() throws Exception {
-    SecretKey key=key(false);
+    SecretKey key=key(true);
     return (android.security.keystore.KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore").getKeySpec(key,android.security.keystore.KeyInfo.class);
   }
   private JSONArray load() throws Exception {
