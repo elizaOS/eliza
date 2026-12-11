@@ -32,14 +32,19 @@ function safePath(path: string): boolean {
   return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
 }
 
+function archivePathKey(path: string): string {
+  return path.normalize("NFC").toLowerCase().split("/").map((part) => part.replace(/[. ]+$/, "")).join("/")
+}
+
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
   if (files.length >= 0xffff) throw refused("too-many")
   const parts: Uint8Array<ArrayBuffer>[] = [], central: Uint8Array<ArrayBuffer>[] = [], paths = new Set<string>()
   let offset = 0, centralSize = 0
   for (const file of files) {
     const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
-    if (!safePath(path) || paths.has(path)) throw refused("unsafe-path")
-    paths.add(path)
+    const key = archivePathKey(path)
+    if (!safePath(path) || paths.has(key)) throw refused("unsafe-path")
+    paths.add(key)
     const name = new TextEncoder().encode(file.path)
     if (name.length > 65535 || file.bytes.length > 0xffffffff) throw refused("too-large")
     const crc = crc32(file.bytes)
