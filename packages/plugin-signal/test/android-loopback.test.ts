@@ -510,6 +510,49 @@ describe("Android loopback Signal bridge adapter", () => {
     }
   })
 
+  it('delete for me survives the next history refresh and search (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-delete-for-me-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+      const { callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "delete-for-me-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+      const chat = "aci:" + PEER_UUID
+      const firstHistoryReply = await callRoute("GET", "/api/signal/account/history", {
+        query: [["chat", chat], ["limit", "25"]],
+      })
+      assert.strictEqual(firstHistoryReply.status, 200)
+      const firstHistory = firstHistoryReply.body as { messages: Array<{ id: number; text: string }> }
+      assert.strictEqual(firstHistory.messages.length, 2)
+      const deletedId = firstHistory.messages.find((message) => message.text === "First hello")?.id
+      assert.ok(deletedId !== undefined)
+      const deleteReply = await callRoute("POST", "/api/signal/account/delete", {
+        body: { chat, message: deletedId, forEveryone: false },
+      })
+      assert.strictEqual(deleteReply.status, 200)
+      const secondHistoryReply = await callRoute("GET", "/api/signal/account/history", {
+        query: [["chat", chat], ["limit", "25"]],
+      })
+      assert.strictEqual(secondHistoryReply.status, 200)
+      const secondHistory = secondHistoryReply.body as { messages: Array<{ id: number; text: string }> }
+      assert.strictEqual(secondHistory.messages.length, 1)
+      assert.strictEqual(secondHistory.messages.some((message) => message.id === deletedId), false)
+      const searchReply = await callRoute("GET", "/api/signal/account/search", {
+        query: [["query", "hello"], ["chat", chat], ["limit", "25"]],
+      })
+      assert.strictEqual(searchReply.status, 200)
+      const searchBody = searchReply.body as { messages: Array<{ chat: string; text: string }> }
+      assert.strictEqual(searchBody.messages.length, 0)
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps account SignedOut after forget or failed disconnect until explicit link restarts (spec/signal/account.md, "Restoring on restart, revocation and sign-out maintain session durability and wipe secrets cleanly")', async () => {
     const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
     const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-forget-"))
