@@ -30,6 +30,7 @@ public final class StorageCatalogCountTest {
   private static final List<Object> SIZES = new ArrayList<>();
   private static final List<String> SELECTIONS = new ArrayList<>();
   private static boolean unavailable;
+  private static int queryRows;
 
   public static final class Media extends ContentProvider {
     @Override public boolean onCreate() { return true; }
@@ -38,7 +39,11 @@ public final class StorageCatalogCountTest {
       SELECTIONS.add(selection);
       if (unavailable) return null;
       MatrixCursor cursor = new MatrixCursor(projection);
-      for (Object size : SIZES) cursor.addRow(new Object[] {size});
+      if (projection.length > 1) {
+        for (int i = 0; i < queryRows; i++) cursor.addRow(new Object[] {"Download/", "file" + i + ".txt", "text/plain", 1L, (long) i});
+      } else {
+        for (Object size : SIZES) cursor.addRow(new Object[] {size});
+      }
       return cursor;
     }
     @Override public Uri insert(Uri uri, ContentValues values) { return null; }
@@ -52,6 +57,7 @@ public final class StorageCatalogCountTest {
     SIZES.clear();
     SELECTIONS.clear();
     unavailable = false;
+    queryRows = 0;
     Robolectric.setupContentProvider(Media.class, MediaStore.AUTHORITY);
   }
 
@@ -105,5 +111,16 @@ public final class StorageCatalogCountTest {
     JSObject counted = StorageCatalog.count(RuntimeEnvironment.getApplication().getContentResolver(), browser(), "downloads");
     assertEquals(0, counted.getInt("count"));
     assertEquals(0L, counted.getLong("bytes"));
+  }
+
+  @Test public void aQueryPastTheCapReportsTruncation() {
+    queryRows = StorageCatalog.QUERY_MAX + 1;
+    JSObject found = StorageCatalog.query(RuntimeEnvironment.getApplication().getContentResolver(), null, null, false, null, 0, 0);
+    assertEquals(StorageCatalog.QUERY_MAX, found.optJSONArray("entries").length());
+    assertEquals(true, found.optBoolean("truncated"));
+    queryRows = StorageCatalog.QUERY_MAX;
+    JSObject exact = StorageCatalog.query(RuntimeEnvironment.getApplication().getContentResolver(), null, null, false, null, 0, 0);
+    assertEquals(StorageCatalog.QUERY_MAX, exact.optJSONArray("entries").length());
+    assertEquals(false, exact.optBoolean("truncated"));
   }
 }
