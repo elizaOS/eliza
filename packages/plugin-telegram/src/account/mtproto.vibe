@@ -154,10 +154,10 @@ module mtproto {
     save(): Promise<void> { return this.hooks.save() }
   }
 
-  interface Keeping { on: boolean }
+  interface Keeping { on: boolean; readonly settled: () => Promise<void> }
 
   function keptStorage(file: string, restoring: boolean): { readonly provider: ITelegramStorageProvider; readonly keeping: Keeping } {
-    const keeping: Keeping = { on: restoring }
+    const keeping: Keeping = { on: restoring, settled: () => writing ?? Promise.resolve() }
     const driver = new KeptDriver({ load: () => restoring ? restore() : Promise.resolve(), save: () => keeping.on ? persist() : Promise.resolve() })
     const kv = new MemoryKeyValueRepository(driver)
     const peers = new MemoryPeersRepository(driver)
@@ -1150,6 +1150,9 @@ module mtproto {
       const kept = keeping.get(client)
       if (kept !== undefined) kept.on = keep
       await client.destroy()
+      if (kept === undefined) return
+      kept.on = false
+      await kept.settled()
     }
 
     async function adopt(held: Pending, user: User): Promise<SignInAnswer> {
