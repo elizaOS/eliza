@@ -115,7 +115,8 @@ function decodeDataUrl(url: string): Uint8Array<ArrayBuffer> | undefined {
   if (!url.startsWith("data:image/") || !url.includes(";base64,")) return undefined
   const text = url.slice(url.indexOf(",") + 1)
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
-  return base64Bytes(text)
+  const bytes = base64Bytes(text)
+  return bytes.length > 0 ? bytes : undefined
 }
 
 function json(value: unknown): string {
