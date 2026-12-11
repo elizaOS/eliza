@@ -48,14 +48,17 @@ class WiFiStateReader(private val context: Context) {
     fun readConnectivity(): Connectivity {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: throw IllegalStateException("Connectivity service is unavailable on this device")
-        val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        val network = manager.activeNetwork
+        val caps = network?.let { manager.getNetworkCapabilities(it) }
         val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         return Connectivity(
             online = online,
             validated = online && caps!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
             captivePortal = online && caps!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
-            ssid = if (wifi) connectedSsid() else null,
+            // The name must belong to the active network itself: the station name
+            // from WifiManager can describe a different concurrent Wi-Fi network.
+            ssid = if (wifi && network != null && caps != null) networkSsid(manager, network, caps) else null,
         )
     }
 
@@ -84,12 +87,17 @@ class WiFiStateReader(private val context: Context) {
      * the name is read.
      */
     fun networkSsid(manager: ConnectivityManager, network: Network, caps: NetworkCapabilities): String? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return disclosedSsid((caps.transportInfo as? WifiInfo)?.ssid)
+        // Caps read without a location-info callback can carry a redacted
+        // name; then only the sole-Wi-Fi station read below can name it.
+        val own = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (caps.transportInfo as? WifiInfo)?.ssid
+        } else {
+            null
         }
+        if (disclosedSsid(own) != null) return tiedSsid(own, false, null)
         if (!isSoleWifiNetwork(manager, network)) return null
-        val ssid = connectedSsid() ?: return null
-        return ssid.takeIf { isSoleWifiNetwork(manager, network) }
+        val station = connectedSsid() ?: return null
+        return tiedSsid(own, isSoleWifiNetwork(manager, network), station)
     }
 
     private fun isSoleWifiNetwork(manager: ConnectivityManager, network: Network): Boolean {
@@ -130,6 +138,14 @@ class WiFiStateReader(private val context: Context) {
          * [raw] without quotes, or null when it is empty, only NUL bytes (a hidden network in a
          * scan) or Android's placeholder for a hidden name.
          */
+        /**
+         * The name tied to one network: its own disclosed [networkSsid] wins; the
+         * station [stationSsid] counts only when that network is the sole Wi-Fi
+         * network, so it cannot name a different concurrent connection.
+         */
+        fun tiedSsid(networkSsid: String?, soleWifiNetwork: Boolean, stationSsid: String?): String? =
+            disclosedSsid(networkSsid) ?: stationSsid?.takeIf { soleWifiNetwork }
+
         fun disclosedSsid(raw: String?): String? =
             trimQuotes(raw).takeUnless { it.isEmpty() || it == UNKNOWN_SSID || it.all { c -> c == '\u0000' } }
 
