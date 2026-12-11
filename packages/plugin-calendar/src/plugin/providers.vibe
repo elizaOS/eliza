@@ -64,11 +64,11 @@ export function eventInWindow(event: CalendarEvent, timeMin: number, timeMax: nu
 }
 
 export function guestAddresses(event: CalendarEvent): readonly string[] {
-  return [...new Set(event.attendees.flatMap((attendee) => attendee.self || attendee.email === null ? [] : [attendee.email.trim().toLowerCase()]))].sort()
+  return [...new Set(event.attendees.flatMap((attendee) => attendee.self || attendee.email === null || attendee.email.trim() === "" ? [] : [attendee.email.trim().toLowerCase()]))].sort()
 }
 
 export function holdsFields(event: CalendarEvent, fields: CalendarEventFields): boolean {
-  const guests = fields.attendees === undefined ? undefined : [...new Set(fields.attendees.map((address) => address.trim().toLowerCase()))].sort()
+  const guests = fields.attendees === undefined ? undefined : [...new Set(fields.attendees.map((address) => address.trim().toLowerCase()).filter((address) => address !== ""))].sort()
   return event.title === fields.title && event.description === fields.description && event.location === fields.location
     && event.isAllDay === fields.isAllDay && Date.parse(event.startAt) === Date.parse(fields.startAt) && Date.parse(event.endAt) === Date.parse(fields.endAt)
     && (guests === undefined || JSON.stringify(guests) === JSON.stringify(guestAddresses(event)))
