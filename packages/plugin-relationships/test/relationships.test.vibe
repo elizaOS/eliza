@@ -134,9 +134,10 @@ it.effect(`Persist, reload, merge with CAS, and reject corrupt data via makeData
 it.effect(`Serialize concurrent database graph mutations so neither update is lost (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
   const backing = new Map<string, unknown>()
   const adapter: GraphCacheAdapter = {
-    getCaches: <T,>(keys: string[]) =>
-      new Promise((resolve) => setTimeout(() =>
-        resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))), 5)),
+    getCaches: async <T,>(keys: string[]) => {
+      await Promise.resolve()
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
     setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
       entries.forEach(({ key, value }) => backing.set(key, value))
       return Promise.resolve(true)
