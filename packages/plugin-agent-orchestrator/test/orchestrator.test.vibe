@@ -1060,6 +1060,9 @@ it.effect('ensureTaskWorkdir isolates dot slugs and git remote/ref validators re
   const refTrailingDot = assertSafeGitRef("main.") catch (err) => err._tag
   const refControl = assertSafeGitRef("main\u001f") catch (err) => err._tag
   const refValid = try assertSafeGitRef("release/v1.2.3")
+  const wsService = new CodingWorkspaceService(undefined, { rootDir: root })
+  const gitlabIssues = wsService.listIssuesEffect("https://gitlab.com/acme/widgets") catch (err) => err.code
+  const bitbucketIssues = wsService.listIssuesEffect("https://bitbucket.org/acme/widgets") catch (err) => err.code
   removeTempDir(root)
 
   assert.deepStrictEqual(
@@ -1078,6 +1081,8 @@ it.effect('ensureTaskWorkdir isolates dot slugs and git remote/ref validators re
       refTrailingDot,
       refControl,
       refValid,
+      gitlabIssues,
+      bitbucketIssues,
     },
     {
       dotIsolated: true,
@@ -1094,6 +1099,8 @@ it.effect('ensureTaskWorkdir isolates dot slugs and git remote/ref validators re
       refTrailingDot: "UnsafeGitRefError",
       refControl: "UnsafeGitRefError",
       refValid: "release/v1.2.3",
+      gitlabIssues: "INVALID_REPO",
+      bitbucketIssues: "INVALID_REPO",
     },
   )
 })

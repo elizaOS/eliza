@@ -479,7 +479,7 @@ export class CodingWorkspaceService extends Service {
     payload?: Readonly<Record<string, unknown>>,
   ): unknown!WorkspaceOperationError {
     const parsed = normalizeRepositoryInput(repoInput)
-    if (!parsed) {
+    if (!parsed || !parsed.url.startsWith("https://github.com/") || parsed.owner === "." || parsed.owner === ".." || parsed.repo === "." || parsed.repo === "..") {
       throw new WorkspaceOperationError({ workspaceId: repoInput, code: "INVALID_REPO", reason: "Repository must be owner/repo or https://github.com/owner/repo." })
     }
     const headers: Record<string, string> = {
