@@ -1,0 +1,63 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveRequestMetadata } from "../src/sensitive-request-policy.vibe"
+
+it('camelCase secret-looking keys are masked, not only snake_case or exact keys (spec/core/authorization.md, "Story: Read only the authorized records")', () => {
+  for (const key of [
+    "accessToken",
+    "refreshToken",
+    "privateKey",
+    "clientSecret",
+    "secretKey",
+    "apiToken",
+    "authToken",
+    "bearerToken",
+    "sessionToken",
+    "passwordHash",
+    "tokenValue",
+    "jwtToken",
+    "mySecret",
+    "JWTToken",
+    "APIToken",
+  ]) {
+    assert.deepStrictEqual(
+      redactSensitiveRequestMetadata({ [key]: "sk-live-value" }),
+      { [key]: "[redacted]" },
+      key,
+    )
+  }
+  for (const key of [
+    "access_token",
+    "apiKey",
+    "authorization",
+    "token",
+    "secret",
+    "client_secret",
+  ]) {
+    assert.deepStrictEqual(
+      redactSensitiveRequestMetadata({ [key]: "sk-live-value" }),
+      { [key]: "[redacted]" },
+      key,
+    )
+  }
+  assert.deepStrictEqual(
+    redactSensitiveRequestMetadata({
+      nested: { accessToken: "sk-live-value", label: "plain" },
+      list: [{ privateKey: "sk-live-value" }],
+    }),
+    {
+      nested: { accessToken: "[redacted]", label: "plain" },
+      list: [{ privateKey: "[redacted]" }],
+    },
+  )
+})
+
+it('non-secret keys stay visible (spec/core/authorization.md, "Story: Read only the authorized records")', () => {
+  for (const key of ["username", "userId", "tokenizer", "secretary", "label"]) {
+    assert.deepStrictEqual(
+      redactSensitiveRequestMetadata({ [key]: "plain-value" }),
+      { [key]: "plain-value" },
+      key,
+    )
+  }
+})

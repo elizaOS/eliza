@@ -209,40 +209,46 @@ function at(receipt: Receipt, now: number): Event | undefined {
   return elapsed > 0 && canElapse(receipt, elapsed) ? { type: "elapse", elapsed } : undefined
 }
 
+function nonBlank(value: string | undefined | null): string | null {
+  return value !== undefined && value !== null && /\S/.test(value) ? value : null
+}
+
 function eventCard(calendarId: string, event: GoogleEvent, timeZone: string | null) {
+  if (nonBlank(event.id) === null) return null
   const allDay = event.start?.date !== undefined && event.end?.date !== undefined
   const start = allDay ? event.start?.date : event.start?.dateTime
   const end = allDay ? event.end?.date : event.end?.dateTime
-  const originalStartTime = event.originalStartTime?.date ?? event.originalStartTime?.dateTime
+  const originalStartTime = nonBlank(event.originalStartTime?.date) ?? nonBlank(event.originalStartTime?.dateTime)
   const pattern = allDay ? isoDate : isoDateTime
   if (start === undefined || end === undefined || !pattern.test(start) || !pattern.test(end) || !(Date.parse(start) <= Date.parse(end))) return null
+  const recurrence = event.recurrence === undefined ? undefined : event.recurrence.filter((line) => /\S/.test(line))
   return {
     externalId: event.id,
     calendarId,
     title: event.summary ?? "",
     description: event.description ?? "",
     location: event.location ?? "",
-    status: event.status ?? "confirmed",
+    status: nonBlank(event.status) ?? "confirmed",
     startAt: start,
     endAt: end,
     isAllDay: allDay,
-    timezone: event.start?.timeZone ?? timeZone,
-    htmlLink: event.htmlLink ?? null,
-    conferenceLink: event.hangoutLink ?? event.conferenceData?.entryPoints?.find((entry) => entry.uri !== undefined)?.uri ?? null,
-    etag: event.etag ?? null,
-    seriesId: event.recurringEventId ?? null,
-    ...(event.recurrence === undefined ? {} : { recurrence: event.recurrence }),
-    organizer: event.organizer === undefined ? null : { email: event.organizer.email ?? null, displayName: event.organizer.displayName ?? null, self: event.organizer.self ?? false },
+    timezone: nonBlank(event.start?.timeZone) ?? nonBlank(timeZone),
+    htmlLink: nonBlank(event.htmlLink),
+    conferenceLink: nonBlank(event.hangoutLink) ?? nonBlank(event.conferenceData?.entryPoints?.find((entry) => nonBlank(entry.uri) !== null)?.uri),
+    etag: nonBlank(event.etag),
+    seriesId: nonBlank(event.recurringEventId),
+    ...(recurrence === undefined || recurrence.length === 0 ? {} : { recurrence }),
+    organizer: event.organizer === undefined ? null : { email: nonBlank(event.organizer.email), displayName: nonBlank(event.organizer.displayName), self: event.organizer.self ?? false },
     attendees: (event.attendees ?? []).map((who) => ({
-      email: who.email ?? null,
-      displayName: who.displayName ?? null,
-      responseStatus: who.responseStatus ?? null,
+      email: nonBlank(who.email),
+      displayName: nonBlank(who.displayName),
+      responseStatus: nonBlank(who.responseStatus),
       self: who.self ?? false,
       organizer: who.organizer ?? false,
       optional: who.optional ?? false
     })),
-    metadata: { iCalUID: event.iCalUID ?? null, createdAt: event.created ?? null, updatedAt: event.updated ?? null,
-      ...(originalStartTime === undefined ? {} : { originalStartTime }) }
+    metadata: { iCalUID: nonBlank(event.iCalUID), createdAt: nonBlank(event.created), updatedAt: nonBlank(event.updated),
+      ...(originalStartTime === null ? {} : { originalStartTime }) }
   }
 }
 
