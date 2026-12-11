@@ -30,6 +30,7 @@ module node {
     modelsList: string[]
     seenAuthHeaders: string[]
     seenPaths: string[]
+    embeddingDimensions: Array<number | undefined>
   }
 
   export interface LoopbackCloudServer {
@@ -60,6 +61,7 @@ module node {
       modelsList: ["openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-5", "elizaos/gpt-4.1"],
       seenAuthHeaders: [],
       seenPaths: [],
+      embeddingDimensions: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -135,7 +137,8 @@ module node {
         }
         if (req.method === "POST" && path === "/api/v1/embeddings") {
           const raw = await readBody(req)
-          const parsed = JSON.parse(raw) as { input?: string }
+          const parsed = JSON.parse(raw) as { input?: string; dimensions?: number }
+          state.embeddingDimensions.push(parsed.dimensions)
           const len = (parsed.input ?? "").length
           sendJson(res, 200, { data: [{ embedding: [0.25, 0.5, len / 100] }] })
           return
@@ -326,6 +329,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       ELIZAOS_CLOUD_API_KEY: "eliza_secret_models_key",
       ELIZAOS_CLOUD_SMALL_MODEL: "gpt-4.1-mini",
       ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+      ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS: "512",
     }), (server, runtime) => effect {
       const resolved = resolveEffectiveCloudModels(runtime)
       const streamed: string[] = []
@@ -351,11 +355,30 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isAbove(streamed.length, 0)
         assert.strictEqual(largeText, "[gpt-4.1] be concise | hello large")
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
+        assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
         assert.strictEqual(new TextDecoder().decode(speech), "AUDIO:nova:good morning")
         assert.strictEqual(transcript, "transcript:spoken-words")
         assert.isTrue(plugin.models !== undefined && ModelType.TEXT_SMALL in plugin.models && ModelType.TRANSCRIPTION in plugin.models)
         assert.isTrue(server.state.seenAuthHeaders.every((h) => h === "Bearer eliza_secret_models_key"))
+      })
+    }),
+  )
+
+  it.live('refuses a malformed ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS instead of reinterpreting it (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+      ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS: "1e3",
+    }), (server, runtime) => effect {
+      const refused = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed me" }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
+        assert.deepStrictEqual(server.state.embeddingDimensions, [])
       })
     }),
   )

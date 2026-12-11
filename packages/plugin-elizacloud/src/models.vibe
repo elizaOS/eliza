@@ -230,11 +230,14 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
     }
     const models = resolveEffectiveCloudModels(runtime)
     const rawDims = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS")
-    const dims = rawDims === "" ? undefined : Number.parseInt(rawDims, 10)
+    const dims = rawDims === "" ? undefined : /^\d+$/u.test(rawDims) ? Number.parseInt(rawDims, 10) : Number.NaN
+    if (dims !== undefined && (!Number.isSafeInteger(dims) || dims <= 0)) {
+      throw new CloudModelFailed({ stage: "embedding", status: 0, detail: "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS must be a plain positive decimal integer." })
+    }
     const payload = {
       model: models.embedding.modelId,
       input: text,
-      ...(dims !== undefined && Number.isSafeInteger(dims) && dims > 0 ? { dimensions: dims } : {}),
+      ...(dims === undefined ? {} : { dimensions: dims }),
     }
     const raw = try executeAuthorizedJson(`${embedOrigin}/api/v1/embeddings`, access.key, payload, false, "embedding", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(EmbeddingResponse)(raw) catch effect () => {

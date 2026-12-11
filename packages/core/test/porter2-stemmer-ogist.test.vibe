@@ -1,0 +1,41 @@
+// spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once"
+import { assert, it } from "@effect/vitest"
+import { Tokenizer } from "../src/retrieval.vibe"
+
+const stemmer = new Tokenizer()
+
+it('Step 2 strips -ogist to -og in R1 (spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once")', () => {
+  const cases: Array<[string, string]> = [
+    ["apologists", "apolog"],
+    ["archaeologists", "archaeolog"],
+    ["entomologist", "entomolog"],
+    ["genealogist", "genealog"],
+    ["geologist", "geolog"],
+    ["geologists", "geolog"],
+    ["oncologist", "oncolog"],
+    ["oncologists", "oncolog"],
+    ["ornithologist", "ornitholog"],
+    ["ornithologists", "ornitholog"],
+    ["psychologist", "psycholog"],
+  ]
+  for (const [input, expected] of cases) {
+    assert.strictEqual(stemmer.stemWord(input), expected)
+  }
+})
+
+it('Step 2 keeps the -logi rule and leaves -ogist outside R1 alone (spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once")', () => {
+  const cases: Array<[string, string]> = [
+    ["geology", "geolog"],
+    ["apology", "apolog"],
+    ["biology", "biolog"],
+    ["oncology", "oncolog"],
+    ["psychology", "psycholog"],
+    ["antiphlogistic", "antiphlogist"],
+    ["eulogistic", "eulogist"],
+    ["logist", "logist"],
+    ["ogist", "ogist"],
+  ]
+  for (const [input, expected] of cases) {
+    assert.strictEqual(stemmer.stemWord(input), expected)
+  }
+})
