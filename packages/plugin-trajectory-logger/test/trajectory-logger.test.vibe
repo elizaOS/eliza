@@ -150,3 +150,21 @@ it.effect(`Attach inspector routes onto trajectoryLoggerPlugin and drive RUN_STA
     await runtime.stop()
   })
 })
+
+it.effect(`Read the latest completed run when a trajectory id is reused (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 4 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-reused", source: "chat" })
+  try tryPromise(() => service.endTrajectory("turn-reused", "completed"))
+  service.startTrajectory("agent-1", { trajectoryId: "turn-reused", source: "task" })
+  try tryPromise(() => service.endTrajectory("turn-reused", "error"))
+  service.applyReward("turn-reused", 5)
+  try Effect.try(() => {
+    assert.strictEqual(service.getTrajectory("turn-reused")?.status, "error")
+    assert.strictEqual(service.getTrajectory("turn-reused")?.source, "task")
+    assert.strictEqual(service.inspectCurrent()?.runId, "turn-reused")
+    assert.deepStrictEqual(
+      service.listTrajectories().filter((item) => item.trajectoryId === "turn-reused").map((item) => item.reward),
+      [0, 5],
+    )
+  })
+})
