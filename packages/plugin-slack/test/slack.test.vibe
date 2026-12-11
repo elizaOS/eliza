@@ -21,6 +21,8 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { slackDrafts } from "../src/user/drafts.vibe"
+import type { SlackWorkspaces } from "../src/user/workspace.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -1418,6 +1420,28 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         slack.close()
       }
     })
+  })
+})
+
+describe('Reviewed Slack sends (spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened")', () => {
+  it.effect('reads back an unconfirmed post from the approval window when checked later (spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again")', () => effect {
+    try TestClock.adjust("1 hour")
+    let lookups = 0
+    const workspaces = {
+      send: effect () => ({ kind: "unconfirmed" as const }),
+      findPosted: effect (_accountId: string, _channel: string, _text: string, since: number) => {
+        lookups += 1
+        return lookups > 1 && since <= 3_600_000_000 ? "3600.000000" : undefined
+      },
+    } as unknown as SlackWorkspaces
+    const drafts = slackDrafts(workspaces, () => effect {})
+    const draft = try drafts.create({ accountId: "T1", teamName: "Acme", channel: "CGENERAL", destination: "#general", text: "posted though unanswered" })
+    const approved = try drafts.approve(draft.id, 1)
+    assert.strictEqual(approved.phase, "unconfirmed")
+    try TestClock.adjust("10 minutes")
+    const checked = try drafts.check(draft.id)
+    assert.strictEqual(checked.phase, "sent")
+    assert.strictEqual(checked.ts, "3600.000000")
   })
 })
 
