@@ -163,6 +163,23 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.strictEqual(afterRemove.pinned, false)
       assert.strictEqual(hitsAfterRemove.length, 0)
     })
+
+    const firstAuto = try knowledgeService.ingestDocumentEffect({
+      ownerId: "owner-1",
+      title: "Auto One",
+      content: "First automatically identified document.",
+    })
+    const restartedService = new KnowledgeService(runtime)
+    const secondAuto = try restartedService.ingestDocumentEffect({
+      ownerId: "owner-1",
+      title: "Auto Two",
+      content: "Second automatically identified document after a restart.",
+    })
+    try Effect.try(() => {
+      assert.strictEqual(firstAuto.docId, "doc-1")
+      assert.strictEqual(secondAuto.docId, "doc-2")
+      assert.strictEqual(secondAuto.doc.documentState, "ReadyDocument")
+    })
   })
 })
 

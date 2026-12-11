@@ -259,7 +259,14 @@ export class KnowledgeService extends Service {
 
   effect ingestDocumentEffect(params: IngestDocumentParams) {
     return try this.serial(effect {
-      const assignedId = (params.docId?.trim() || `doc-${this.nextSequence++}`)
+      let assignedId = params.docId?.trim() ?? ""
+      if (assignedId === "") {
+        const known = new Set(try this.readIndex())
+        while (true) {
+          assignedId = `doc-${this.nextSequence++}`
+          if (!known.has(assignedId) && !(try this.readLifecycleRaw(assignedId)).created) break
+        }
+      }
       const scope: DocumentScope = params.scope ?? "OwnerDocument"
       const audience = normalizeAudience(scope, params.audience)
       const machine = try this.machineFor(assignedId)
