@@ -39,6 +39,12 @@ const proposed = "Summarize this excerpt."
 // spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, limit).join("")
 
+export const readingLabelOf = (title: string | undefined, fallback: string): string => {
+  if (title === undefined || title === "") return fallback
+  const label = Array.from(title).filter((char) => char >= " " && char !== "\u007f").slice(0, 120).join("")
+  return label === "" ? fallback : label
+}
+
 export const pageReading: Layer.Layer<PageReading, never, BrowserTabHost> = Layer.effect(PageReading, effect {
   const plugin = Option.getOrUndefined((try BrowserTabHost).plugin)
   return try sync(() => {
@@ -110,7 +116,7 @@ export effect function reviewPage(tab: number, purpose: Reader.Purpose): void!!R
   const host = try BrowserTabHost
   const info = try sync(() => "load" in page ? host.web?.info(page.id) : host.session.info(page.id))
   const title = info?.title?.trim()
-  const label = title ? Array.from(title).filter((char) => char >= " " && char !== "\u007f").join("").slice(0, 120) || page.url : page.url
+  const label = readingLabelOf(title, page.url)
   const source = purpose === "Ask" && sensitiveReadingText(label) ? "Current page" : label
   const target = { page, tab, source, excerpt: "" }
   const review: Review = draft !== undefined ? { ...target, purpose: "Ask", draft, question: proposed, truncated: false }

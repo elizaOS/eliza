@@ -168,10 +168,13 @@ pure def lawDeletedTrackedSourceNeverMatches(lock: SourceLock, facts: SourceFact
 A physical product keeps the factory vendor partition. The factory archive's
 digest and exact byte length must equal the lock's, and the lunch release's single
 `RELEASE_BOARD_API_LEVEL` and the generated vendor VINTF sepolicy version
-must both equal the lock's six-digit `vendorApiLevel`. The shell reads the
-release flag from
-`build/release/flag_values/<release>/RELEASE_BOARD_API_LEVEL.textproto` and
-the sepolicy version from
+must both equal the lock's six-digit `vendorApiLevel`. The shell reads the release’s own board flag from
+`build/release/flag_values/<release>/RELEASE_BOARD_API_LEVEL.textproto`.
+When the file is absent, it reads the pinned AOSP release configuration and
+its declared parents in order. A later parent with an explicit board value
+takes precedence, and the release’s own assignment takes precedence over its
+parents. The shell refuses unreadable or unsupported inheritance. It reads the
+sepolicy version from
 `vendor/google_devices/<codename>/vintf/vendor/manifest.xml`, each named
 by a lowercase token. A mismatch is corrected in the release configuration
 by the operator, never by rewriting the vendor manifest. A virtual device keeps no vendor partition and has none

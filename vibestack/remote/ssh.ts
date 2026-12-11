@@ -40,8 +40,8 @@ export interface Provider {
   recover(want: BoxWant, failed: Box): Promise<Box>;
   /** Called at run start and while a run lasts; providers that auto-stop extend their timer. */
   keepAlive(box: Box, want: BoxWant): Promise<void>;
-  /** How a box keeps itself on while it has work; null when this provider's boxes never stop. */
-  stayOn(): StayOn | null;
+  /** How `box` keeps itself on while it has work; null when this provider's boxes never stop. */
+  stayOn(box: Box): StayOn | null;
   list(): Promise<BoxStatus[]>;
   stop(name: string): Promise<void>;
   destroy(name: string): Promise<void>;
