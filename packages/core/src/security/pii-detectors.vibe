@@ -373,7 +373,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
 
-  { kind: "slack-token", pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },
+  { kind: "slack-token", pattern: /\bxox[baprsoe]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },
 
   {
     kind: "private-key",
