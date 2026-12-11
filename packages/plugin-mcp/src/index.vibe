@@ -79,9 +79,11 @@ function actionName(serverId: string, toolName: string, taken: Set<string>): str
 }
 
 function toolText(result: SchemaNode): string {
-  return (Array.isArray(result.content) ? result.content : [])
+  const text = (Array.isArray(result.content) ? result.content : [])
     .flatMap((part) => isSchemaNode(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : [])
     .join("\n")
+  if (text !== "" || result.structuredContent === undefined) return text
+  return JSON.stringify(result.structuredContent) ?? ""
 }
 
 effect function toolResult(server: McpServer, toolName: string, parameters: Readonly<Record<string, unknown>>) {
