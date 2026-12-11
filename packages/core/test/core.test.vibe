@@ -4878,6 +4878,31 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
   })
 }, 60_000)
 
+// spec/core/notifications/index.md, "Story: Preserve notification group and expiry policy"; spec/core/notifications/index.md, "Exact grouped projections reuse the durable row"
+it.live("An expired grouped notification is not reused by ensureGroupedNotification (spec/core/notifications/index.md, \"Story: Preserve notification group and expiry policy\")", () => Effect.scoped(effect {
+  const agentId = "0f9c2a64-7d1e-4b3a-9c55-09a0b1c2d3e5" as UUID
+  const key = `notifications:${agentId}`
+  const store = try storeAt("eliza-core-j09-expired-group")
+  const runtime = try kernel({ store, agentId, plugins: [{ name: "notify-the-owner", description: "Notification inbox", services: [AgentEventService, NotificationService] }] })
+  const inbox = (try host(() => runtime.getServiceLoadPromise(ServiceType.NOTIFICATION))) as NotificationService
+  const stale = try host(() => inbox.notify({ title: "Stale", groupKey: "stale-group", expiresAt: Date.now() - 1000 }))
+  const fresh = try host(() => inbox.ensureGroupedNotification({ title: "Stale", groupKey: "stale-group" }, () => true))
+  const visible = inbox.list().map((row) => row.title)
+  const durable = (try host(() => runtime.getCache<NotificationInboxSnapshot>(key)))!
+  try host(() => inbox.stop())
+  try Effect.try(() => assert.deepStrictEqual({
+    reused: fresh.id === stale.id,
+    freshVisible: fresh.expiresAt == null || fresh.expiresAt >= Date.now(),
+    visible,
+    durableTitles: durable.notifications.map((row) => row.title),
+  }, {
+    reused: false,
+    freshVisible: true,
+    visible: ["Stale"],
+    durableTitles: ["Stale"],
+  }))
+}), 60_000)
+
 // spec/core/oauth/index.md, "Story: Start authorization only after preserving its original state"; spec/core/oauth/index.md, "Story: Complete one authorization without reusing a consumed state"; spec/core/oauth/index.md, "A callback consumes a pending unexpired flow before provider work"; spec/core/oauth/verifiers.md, "Story: Use a one-time verifier only with its originating flow"; spec/core/connectorHandoff.md, "Story: Transfer complete fallback state before invoking the next backend"; spec/core/connectorStorage.md, "Story: Retain full account and flow values under exact identities"; spec/core/accountValues.md, "Story: Patch account policy without changing its durable identity"; spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/connectorManagers.md, "Story: Resolve account providers through the correct manager"; spec/core/oauth/bridge.md, "Story: Preserve one-time flow ownership across durable and process state"
 it.live("Connect a connector account through OAuth and send through it (spec/core/oauth/index.md, \"Story: Complete one authorization without reusing a consumed state\"; spec/core/connectorHandoff.md, \"Story: Transfer complete fallback state before invoking the next backend\"; spec/core/messaging.md, \"Story: Dispatch through a selected connector account\")", () => scoped(effect {
   const store = try storeAt("eliza-core-connect-an-account")
