@@ -1,0 +1,36 @@
+// spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once"
+import { assert, it } from "@effect/vitest"
+import { Tokenizer } from "../src/retrieval.vibe"
+
+const stemmer = new Tokenizer()
+
+it('Step 1b keeps a double preceded by exactly a, e or o (spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once")', () => {
+  const cases: Array<[string, string]> = [
+    ["added", "add"],
+    ["adding", "add"],
+    ["ebbed", "ebb"],
+    ["ebbing", "ebb"],
+    ["erred", "err"],
+    ["erring", "err"],
+    ["offing", "off"],
+    ["egged", "egg"],
+  ]
+  for (const [input, expected] of cases) {
+    assert.strictEqual(stemmer.stemWord(input), expected)
+  }
+})
+
+it('Step 1b still undoubles after a longer stem (spec/core/retrieval.md, "Appending records adds one document and registers each distinct term once")', () => {
+  const cases: Array<[string, string]> = [
+    ["hopping", "hop"],
+    ["hopped", "hop"],
+    ["tanned", "tan"],
+    ["matting", "mat"],
+    ["batted", "bat"],
+    ["fizzed", "fizz"],
+    ["falling", "fall"],
+  ]
+  for (const [input, expected] of cases) {
+    assert.strictEqual(stemmer.stemWord(input), expected)
+  }
+})

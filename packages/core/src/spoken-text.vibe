@@ -105,8 +105,8 @@ function peelStarSpan(
   offset: number,
   source: string,
 ): string {
+  if (match.startsWith("**") && match.endsWith("**")) return inner
   if (looksLikeStageDirection(inner)) return " "
-  if (match.startsWith("**")) return inner
 
   const before = source.slice(0, offset).trimEnd()
   const opensSentence = before === "" || /[.!?。！？\n]$/u.test(before)
