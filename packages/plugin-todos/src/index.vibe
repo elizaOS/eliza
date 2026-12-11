@@ -205,7 +205,7 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
     if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
   }
   const normalized = normalizeTodoText(trimmed)
-  const looseMatches = [...new Set(state.todos.filter((t) => normalizeTodoText(t.content) === normalized).map((t) => t.content))]
+  const looseMatches = normalized === "" ? [] : [...new Set(state.todos.filter((t) => normalizeTodoText(t.content) === normalized).map((t) => t.content))]
   if (looseMatches.length === 1) return { content: looseMatches[0], todoId: 0 }
   return { content: trimmed, todoId: 0 }
 }
