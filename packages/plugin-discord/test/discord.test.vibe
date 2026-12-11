@@ -54,6 +54,7 @@ import {
   isDiscordUserAddressed,
   isSafeRemoteAttachmentUrl,
   listDiscordAccountIds,
+  mapDiscordMemoryToRef,
   normalizeDiscordAllowList,
   normalizeDiscordMessageText,
   normalizePermissionList,
@@ -829,6 +830,24 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(userSetupReply?.content, "Not authorized to run commands here.")
       assert.include(pairedDmReply?.content ?? "", "ElizaDiscordTest")
       assert.include(unpairedDmReply?.content ?? "", "PAIR-9999")
+    })
+  })
+
+  it.effect("Clips triage preview at 240 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const memory = (text: string) => ({
+      id: "00000000-0000-0000-0000-000000000001",
+      agentId: "00000000-0000-0000-0000-000000000002",
+      roomId: "800000000000000001",
+      content: { text },
+      createdAt: 1,
+    }) as Memory
+    try Effect.try(() => {
+      const astralRef = mapDiscordMemoryToRef(memory("x".repeat(239) + "\u{1F600}" + "y".repeat(50)))
+      assert.strictEqual(astralRef.preview, "x".repeat(239))
+      assert.strictEqual(astralRef.preview, astralRef.preview.toWellFormed())
+      const asciiRef = mapDiscordMemoryToRef(memory("y".repeat(300)))
+      assert.strictEqual(asciiRef.preview, "y".repeat(240))
+      assert.strictEqual(asciiRef.preview, asciiRef.preview.toWellFormed())
     })
   })
 
