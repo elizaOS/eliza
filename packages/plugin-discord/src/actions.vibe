@@ -1,8 +1,9 @@
-// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Discord messaging and server actions and providers declare their contexts, roles, and inputs"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/guildManagement.md, "Discord setup action declares its owner role, contexts, and inputs"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/voice.md, "Discord voice action declares its contexts, role, and inputs"
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Discord messaging and server actions and providers declare their contexts, roles, and inputs"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/guildManagement.md, "Discord setup action declares its owner role, contexts, and inputs"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/voice.md, "Discord voice action declares its contexts, role, and inputs"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   authorizeManageServerDestination,
   defineAction,
   promoteSubactionsToActions,
+  truncateWellFormed,
   type Action,
   type Handled,
   type IAgentRuntime,
@@ -26,7 +27,7 @@ import {
 } from "./guild-management.vibe"
 import * as From from "./senders.auth.vibe"
 import { lookupDiscordService, type DiscordService } from "./service.vibe"
-import { isValidSnowflake } from "./types.vibe"
+import { isValidSnowflake, normalizeSnowflake } from "./types.vibe"
 import { normalizeDiscordAudioLane } from "./voice.vibe"
 
 const maybeText = (value: MaybeText): string | undefined => value.tag === "SomeText" ? (value.given.trim() || undefined) : undefined
@@ -36,6 +37,14 @@ const maybeTexts = (value: MaybeTexts): string[] | undefined => value.tag === "S
 function nonEmpty(value: string): string | undefined {
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+function resolveVoiceIds(guildId: string, channelId: string): { guildId: string; channelId: string } | Refused {
+  const trimmedGuildId = normalizeSnowflake(guildId)
+  const trimmedChannelId = normalizeSnowflake(channelId)
+  return trimmedGuildId && trimmedChannelId
+    ? { guildId: trimmedGuildId, channelId: trimmedChannelId }
+    : { refused: "Voice operations require valid snowflake guildId and channelId." }
 }
 
 async function withService(
@@ -61,7 +70,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
   summarize: (result, params) => {
     const op = String(params.action ?? params.op ?? "send")
     const ch = String(params.channelId ?? "?")
-    return `DISCORD_MESSAGE(${op} ch=${ch}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160)
+    return truncateWellFormed(`DISCORD_MESSAGE(${op} ch=${ch}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160)
   },
   sign: () => From.external,
   validate: hasDiscordService,
@@ -121,7 +130,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 15, 50))
       const msgs = await service.fetchConnectorMessages({ channelId: input.channelId, limit, accountId })
-      const lines = msgs.map((m) => `[${m.id}] ${m.authorName}: ${m.content.slice(0, 240)}`)
+      const lines = msgs.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No recent messages.", data: { count: msgs.length }, filed: [] }
     }),
     Search: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
@@ -130,7 +139,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!query) return { refused: "search requires query." }
       const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 10, 25))
       const matches = await service.searchConnectorMessages({ channelId: input.channelId, query, limit, accountId })
-      const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${m.content.slice(0, 240)}`)
+      const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No matching messages.", data: { count: matches.length }, filed: [] }
     }),
     CreateThread: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
@@ -155,7 +164,7 @@ export const discordServerAction: Action = defineAction(discordServer, {
   subActions: ["list_servers", "list_channels", "get_user", "get_channel_info", "manage_server"],
   summarize: (result, params) => {
     const op = String(params.action ?? params.op ?? "list_servers")
-    return `DISCORD_SERVER(${op}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160)
+    return truncateWellFormed(`DISCORD_SERVER(${op}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160)
   },
   sign: () => From.external,
   validate: hasDiscordService,
@@ -267,7 +276,7 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
   modelClass: "TEXT_SMALL",
   subActions: ["status", "join", "leave", "play_audio", "transcribe_start", "transcribe_stop"],
   summarize: (result, params) =>
-    `DISCORD_VOICE(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160),
+    truncateWellFormed(`DISCORD_VOICE(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160),
   validate: hasDiscordService,
   describe: {
     action: "Voice op: status, join, leave, play_audio, transcribe_start, transcribe_stop.",
@@ -286,26 +295,36 @@ export const discordVoiceAction: Action = defineAction(discordVoice, {
       return { text, data: { activeCount: targets.length }, filed: [] }
     }),
     Join: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const res = await service.voice.joinChannel({ accountId, guildId: input.guildId, channelId: input.channelId })
-      return res.ok ? { text: `Joined voice channel ${input.channelId} (${res.targetId}).`, filed: [] } : { refused: res.error ?? "Failed to join voice." }
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const res = await service.voice.joinChannel({ accountId, guildId: ids.guildId, channelId: ids.channelId })
+      return res.ok ? { text: `Joined voice channel ${ids.channelId} (${res.targetId}).`, filed: [] } : { refused: res.error ?? "Failed to join voice." }
     }),
     Leave: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const ok = await service.voice.leaveChannel(accountId, input.guildId, input.channelId)
-      return ok ? { text: `Left voice channel ${input.channelId}.`, filed: [] } : { refused: "Not connected to that voice channel." }
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const ok = await service.voice.leaveChannel(accountId, ids.guildId, ids.channelId)
+      return ok ? { text: `Left voice channel ${ids.channelId}.`, filed: [] } : { refused: "Not connected to that voice channel." }
     }),
     PlayAudio: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const sink = service.voice.getAudioSink(`${accountId}:${input.guildId}:${input.channelId}`)
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const sink = service.voice.getAudioSink(`${accountId}:${ids.guildId}:${ids.channelId}`)
       if (!sink) return { refused: "Not joined to that voice channel." }
       const lane = normalizeDiscordAudioLane(maybeText(input.lane))
       const handle = await sink.play(input.source, { lane })
       return { text: `Playing audio on lane ${handle.lane} (${handle.id}).`, filed: [] }
     }),
     TranscribeStart: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const ok = service.voice.startTranscription(accountId, input.guildId, input.channelId)
-      return ok ? { text: `Started transcription on ${input.channelId}.`, filed: [] } : { refused: "Cannot start transcription." }
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const ok = service.voice.startTranscription(accountId, ids.guildId, ids.channelId)
+      return ok ? { text: `Started transcription on ${ids.channelId}.`, filed: [] } : { refused: "Cannot start transcription." }
     }),
     TranscribeStop: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      const entries = service.voice.stopTranscription(accountId, input.guildId, input.channelId)
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const entries = service.voice.stopTranscription(accountId, ids.guildId, ids.channelId)
       return { text: `Stopped transcription (${entries.length} entries captured).`, data: { entryCount: entries.length }, filed: [] }
     }),
   },
@@ -319,7 +338,7 @@ export const discordSetupAction: Action = defineAction(discordSetup, {
   modelClass: "TEXT_SMALL",
   subActions: ["status", "pair", "list_presets", "invite_urls"],
   summarize: (result, params) =>
-    `DISCORD_SETUP(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`.slice(0, 160),
+    truncateWellFormed(`DISCORD_SETUP(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160),
   validate: async (): Promise<boolean> => true,
   describe: {
     action: "Setup op: status, pair, list_presets, invite_urls.",

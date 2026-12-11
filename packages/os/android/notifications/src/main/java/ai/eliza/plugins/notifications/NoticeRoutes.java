@@ -158,11 +158,14 @@ public class NoticeRoutes {
   return receipt==null||Set.of("withdrawn","failed").contains(receipt.optString("status"));
  }
  /** The newest pending tap of the current owner, or an empty object. A pending tap whose notice ended is
-  * settled here, so it never hides older taps. */
+  * settled here whoever owned it, so it never hides older taps or leaks its route slot. */
  public JSONObject pending()throws Exception{synchronized(LOCK){
   JSONObject rows=ledger(),selected=null;String selectedId=null;long order=-1;boolean settled=false;
-  for(String id:keys(rows)){JSONObject row=rows.getJSONObject(id);if(!ownerMatches(row.getJSONObject("route"))||!"pending".equals(row.getString("state")))continue;
+  for(String id:keys(rows)){JSONObject row=rows.getJSONObject(id);if(!"pending".equals(row.getString("state")))continue;
+   // An ended tap settles whoever owned it: withdrawOtherOwners ends other owners' results, and
+   // retire() never frees a pending route, so skipping it here would leak the slot for good.
    if(ended(id)){row.put("state","consumed");row.remove("question");settled=true;continue;}
+   if(!ownerMatches(row.getJSONObject("route")))continue;
    if(row.getLong("order")>order){selected=row;selectedId=id;order=row.getLong("order");}}
   if(settled)storage.write(config.routeSlot,rows.toString());
   if(selected==null)return new JSONObject();
