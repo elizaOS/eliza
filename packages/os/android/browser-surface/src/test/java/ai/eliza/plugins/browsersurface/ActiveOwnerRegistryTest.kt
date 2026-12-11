@@ -42,6 +42,14 @@ class ActiveOwnerRegistryTest {
     }
 
     @Test
+    fun isolatedRendererFeatureIsJudgedBeforeAnyPageLoads() {
+        assertTrue(isolatedRendererFeatureUnavailable(25, true))
+        assertTrue(isolatedRendererFeatureUnavailable(26, false))
+        assertFalse(isolatedRendererFeatureUnavailable(26, true))
+        assertFalse(isolatedRendererFeatureUnavailable(35, true))
+    }
+
+    @Test
     fun isolatedStorageRequiresAndroidxMultiProfileSupport() {
         assertFalse(supportsIsolatedStorage(false))
         assertTrue(supportsIsolatedStorage(true))

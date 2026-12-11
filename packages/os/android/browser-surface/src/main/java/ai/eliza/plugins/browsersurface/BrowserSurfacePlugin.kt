@@ -147,6 +147,19 @@ internal fun supportsIsolatedRenderer(
 internal fun supportsIsolatedStorage(multiProfileFeatureSupported: Boolean): Boolean =
     multiProfileFeatureSupported
 
+/**
+ * True when an isolated renderer is already known to be unavailable before any
+ * page loads: the API level or the WebView feature is missing. The live
+ * renderer handle can only be judged once the WebView has started (see
+ * [supportsIsolatedRenderer]), but this part never needs a navigation, so a
+ * surface that will be rejected must not load its first page first.
+ */
+internal fun isolatedRendererFeatureUnavailable(
+    apiLevel: Int,
+    rendererFeatureSupported: Boolean,
+): Boolean =
+    apiLevel < Build.VERSION_CODES.O || !rendererFeatureSupported
+
 @CapacitorPlugin(name = "ElizaSurfaceManager")
 class ElizaSurfaceManagerPlugin : Plugin() {
     private var helperEntry: BrowserHelperEntry? = null
@@ -1592,6 +1605,22 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 if (profileKey != null) profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
             }
             // shared storage ⇒ the default profile (host-scoped store).
+
+            // Fail fast on a renderer boundary that is already known to be
+            // unavailable, before the first page loads into this profile.
+            // Only the live handle check below needs a started WebView.
+            if (
+                process == "isolated" &&
+                isolatedRendererFeatureUnavailable(
+                    Build.VERSION.SDK_INT,
+                    WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER),
+                )
+            ) {
+                webView.destroy()
+                if (profileKey == null) profileName?.let(::retireProfile)
+                call.reject("isolated process policy requires an out-of-app WebView renderer, which is unavailable on this device")
+                return@runOnUiThread
+            }
 
             val lp = FrameLayout.LayoutParams(0, 0)
             host.addView(container, surfaceInsertIndex(layer, host.indexOfChild(branch)), lp)
