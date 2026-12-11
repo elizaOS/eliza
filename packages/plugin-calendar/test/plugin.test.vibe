@@ -582,6 +582,11 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const unrealWindow = new Map([["timeMin", "2030-02-30T00:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
   assert.strictEqual((try call("GET", "/api/lifeops/calendar/feed", { query: unrealWindow })).status, 400)
   assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 1)
+  const blankCalendar = try call("POST", "/api/lifeops/calendar/events", { body: { title: "Trim", startAt: "2030-03-06T20:00:00Z", endAt: "2030-03-06T21:00:00Z", timeZone: "UTC", calendarId: "  ", grantId: "", idempotencyKey: "key-blank-calendar" } })
+  assert.deepStrictEqual([blankCalendar.status, at(blankCalendar.body, "event", "title")], [200, "Trim"])
+  const trimGone = try call("DELETE", "/api/lifeops/calendar/events/{eventId}", { parameters: new Map([["eventId", String(at(blankCalendar.body, "event", "id"))]]),
+    query: new Map([["expectedProviderVersion", String(at(blankCalendar.body, "event", "metadata", "etag"))], ["idempotencyKey", "key-blank-calendar-delete"], ["cancellationMode", "remove_private_copy"]]) })
+  assert.strictEqual(trimGone.status, 200)
   const path = "/api/lifeops/calendar/events/{eventId}"
   const parameters = new Map([["eventId", id]])
   assert.strictEqual((try call("PATCH", path, { parameters, body: { title: "Haircut", expectedProviderVersion: "stale", idempotencyKey: "key-2" } })).status, 409)
