@@ -213,10 +213,24 @@ Set `version` in the root `package.json`, merge to the default branch, and push 
 `.github/workflows/release.yml` builds, packs with `pnpm pack`, materializes the shard prerequisites and runs `pnpm selftest --only --concurrency=1` using the same keys as CI, and attaches the tarball to a GitHub release of that tag.
 A project installs it as [the Vibestack guide, "Using it from another package"](vibestack/README.md#using-it-from-another-package) says.
 
-### Eliza Cloud database migration 0135
+The public `@elizaos/*` packages are published to npm as one cohort: every one
+of them carries the same `version`. A package that only deploys, such as
+`@elizaos/cloud-worker`, stays `private`. Set the version in each
+`package.json`, merge to `main`, and run
+[`publish-npm.yml`](.github/workflows/publish-npm.yml) on `main`
+(`gh workflow run publish-npm.yml --repo elizaOS/eliza --ref main`). It builds
+and packs every public package, and refuses a manifest at another version, one
+with a `workspace:` or `catalog:` range, or code that imports a package its
+manifest does not declare. It installs all tarballs together and imports each,
+publishes those tarballs under an `eliza-candidate-<commit>` tag with the
+repository's `NPM_TOKEN`, and moves the `dist_tag` input (`latest` by default)
+only once every one is on npm. A rerun completes an interrupted publication.
+
+### Eliza Cloud database migration 0136
 
 The [reviewed migration job](.github/workflows/cloud-reviewed-migration.yml)
-applies the sponsored Maps constraint to an identified Eliza Cloud database.
+adds the verified Google sign-in hosted domain column to an identified Eliza Cloud
+database.
 The Worker deployment checks the migration ledger before it serves traffic.
 
 A repository administrator configures the `eliza-cloud-v4-staging-migrations`
@@ -226,7 +240,7 @@ and `eliza-cloud-v4-production-migrations` environments for the `staging` and
 `ELIZA_CLOUD_V4_DATABASE_CA`, and the deployment's expected SHA-256 identity
 in the `ELIZA_CLOUD_V4_DATABASE_IDENTITY` environment variable. Use a
 hostname covered by the server certificate. The database role needs to read
-the identity and ledger, alter the usage table constraint, create a temporary
+the identity and ledger, alter the OAuth attempts table, create a temporary
 table, and record the migration in the ledger.
 
 After the workflow has reached the default branch and both deployment

@@ -112,7 +112,7 @@ export interface ElizaFilesPlugin {
     folder?: string;
     from?: number;
     to?: number;
-  }): Promise<FilesResult & { entries?: readonly StorageEntry[] }>;
+  }): Promise<FilesResult & { entries?: readonly StorageEntry[]; truncated?: boolean }>;
   storageReviewedIdentities(input: OnVolume & { paths: readonly string[] }): Promise<FilesResult & { reviewed?: readonly string[] }>;
   storageTransfer(input: OnVolume & { paths: readonly string[]; dest: string; copy: boolean; reviewed?: readonly string[] }): Promise<
     FilesResult & { outcomes?: readonly FileOutcomeRow[] }

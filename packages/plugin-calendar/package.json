@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-calendar",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Calendar reads, linked and managed sync, availability and reviewed series writes.",
   "license": "MIT",
