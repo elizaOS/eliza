@@ -736,6 +736,18 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           "https://app.zoom.us/wc/84512339087/join?pwd=[redacted]&foo=bar",
         ),
       )
+      for (const [raw, expected] of [
+        ["https://zoom.us/j/84512339087#pwd=TopSecret123", "https://zoom.us/j/84512339087#pwd=[redacted]"],
+        ["https://zoom.us/j/84512339087?foo=bar#pwd=TopSecret123", "https://zoom.us/j/84512339087?foo=bar#pwd=[redacted]"],
+        ["https://zoom.us/wc/join#/join?pwd=TopSecret123", "https://zoom.us/wc/join#/join?pwd=[redacted]"],
+        ["https://zoom.us/j/84512339087?p%77d=TopSecret123", "https://zoom.us/j/84512339087?p%77d=[redacted]"],
+        ["https://zoom.us/j/84512339087?foo=bar;pwd=TopSecret123", "https://zoom.us/j/84512339087?foo=bar;pwd=[redacted]"],
+        ["https://zoom.us/j/84512339087?zak=HostToken123", "https://zoom.us/j/84512339087?zak=[redacted]"],
+        ["https://user:TopSecret123@zoom.us/j/84512339087", "https://user:[redacted]@zoom.us/j/84512339087"],
+        ["https://zoom.us/j/84512339087?foo=bar#section", "https://zoom.us/j/84512339087?foo=bar#section"],
+      ] as const) {
+        try Effect.try(() => assert.strictEqual(redactMeetingUrl(raw), expected))
+      }
       const { runtime, registerService } = try makeRuntime()
       const service = new MeetingService(runtime, {
         adapters: new Map(),

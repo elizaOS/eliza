@@ -413,4 +413,42 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       assert.deepStrictEqual(removed.effectReceipts?.map((r) => r.operation), ["knowledge.remove"])
     })
   })
+  it.effect("Clips knowledge search excerpts without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => effect {
+    const { runtime } = knowledgeRuntime()
+    const plugin = createKnowledgePlugin()
+    try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
+
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const ownerMsg = viewerMessage(ownerId, "quantum")
+    const content = "quantum " + "x".repeat(151) + "\u{1F600}" + "y".repeat(38) + "\u{1F600}" + "z".repeat(200)
+
+    const ingested = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: {
+        action: "ingest_document",
+        docId: "emoji-doc",
+        title: "Astral Handbook",
+        content,
+        scope: "owner_scope",
+      },
+    }, undefined))
+    try Effect.try(() => assert.strictEqual(ingested.success, true))
+
+    const searched = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: { action: "search_knowledge", query: "quantum" },
+    }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(searched.success, true)
+      assert.strictEqual(searched.text, "- [emoji-doc] Astral Handbook: " + "quantum " + "x".repeat(151))
+      assert.strictEqual(searched.text?.isWellFormed(), true)
+    })
+
+    const context = try promise(() => knowledgeContextProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(context.text?.isWellFormed(), true)
+      assert.strictEqual(
+        context.text,
+        "Accessible knowledge documents: 1 total, 1 indexed and searchable.\nRelevant excerpts:\n- [emoji-doc] Astral Handbook: " + "quantum " + "x".repeat(151) + "\u{1F600}" + "y".repeat(38),
+      )
+    })
+  })
 })
