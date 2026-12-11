@@ -14,6 +14,7 @@ import defaultBlockerPlugin, {
   reconcileFocus,
 } from "../src/index.vibe"
 import { owner } from "../src/senders.auth.vibe"
+import type { BlockKind } from "../gen/blocker.effect.vibe"
 
 interface Device {
   installed: readonly InstalledApp[] | undefined
@@ -205,6 +206,8 @@ it.effect('Stale generation expiry callbacks, premature scheduler clears, and no
       return "accepted"
     }) catch () => "refused"
 
+    const stillBlocking = try reconcileFocus("owner-gen", "WebsiteBlock")
+
     try TestClock.adjust("60 seconds")
 
     const staleScheduler = (effect {
@@ -212,7 +215,6 @@ it.effect('Stale generation expiry callbacks, premature scheduler clears, and no
       return "accepted"
     }) catch () => "refused"
 
-    const stillBlocking = try reconcileFocus("owner-gen", "WebsiteBlock")
     const expiredClear = try clearFocus(owner("owner-gen"), "WebsiteBlock", gen2.generation, true)
 
     try equal(
@@ -302,4 +304,49 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.ok((clearedResult?.effectReceipts?.length ?? 0) === 1)
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
+})
+
+it.live('A block whose deadline has passed is reported idle and does not stop the owner from starting a new one (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  const active = new Map<string, string>()
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { active.set(block.blockKind, block.targets.join(",")); return true },
+    effect read(block) { return active.get(block.blockKind) === block.targets.join(",") },
+    effect clear(block) { active.delete(block.blockKind); return true },
+    effect installedApps() { return [] },
+  }
+  const ownerId = try Effect.try(() => stringToUuid("focus-expired-owner"))
+  const roomId = try Effect.try(() => stringToUuid("focus-expired-room"))
+  provide KeyValueStore.layerMemory {
+    const store = try KeyValueStore.KeyValueStore
+    const now = try Clock.currentTimeMillis
+    const ended = (blockKind: BlockKind, target: string) => store.set(`focus:${blockKind}:${ownerId}`, JSON.stringify({
+      phase: "Blocking", ownerId, blockKind, targets: [target], generation: 1, expiry: now - 1_000,
+    }))
+    try ended("WebsiteBlock", "social.example")
+    try ended("ApplicationBlock", "com.example.chat")
+    const plugin = createBlockerPlugin({ backend, store })
+    const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] }, settings: { OWNER_ENTITY_ID: ownerId }, plugins: [plugin] }))
+    const enableAction = plugin.actions?.find((entry) => entry.name === "ENABLE_FOCUS_BLOCK")
+    const statusProvider = plugin.providers?.find((entry) => entry.name === "FOCUS_STATUS")
+    if (enableAction === undefined || statusProvider === undefined) {
+      try Effect.try(() => assert.fail("Expected blockerPlugin actions and provider"))
+      return
+    }
+    const message = { entityId: ownerId, roomId, content: { text: "block the chat app and news.example for 15 minutes" } }
+    const emptyState = { values: {}, data: {}, text: "" }
+    const enable = (blockKind: string, target: string) => tryPromise(() => enableAction.handler(runtime, message, emptyState, {
+      parameters: { blockKind, targets: [target], durationMinutes: 15 },
+    }))
+    const app = try enable("application_block", "com.example.chat")
+    const status = try tryPromise(() => statusProvider.get(runtime, message, emptyState))
+    const website = try enable("website_block", "news.example")
+    try equal(
+      { app: [app?.success, app?.text], status: [status.values?.websitePhase, status.values?.applicationPhase], website: [website?.success, website?.text] },
+      {
+        app: [true, "Enabled application focus block for com.example.chat (generation 2)."],
+        status: ["BlockIdle", "Blocking"],
+        website: [true, "Enabled website focus block for news.example (generation 2)."],
+      },
+    )
+  }
 })

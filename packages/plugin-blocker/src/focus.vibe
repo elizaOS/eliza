@@ -110,6 +110,7 @@ export effect function enableFocus(request: FocusRequest) {
   const targets = try installedTargets(backend, request.blockKind, requested)
   provide stored(key) {
     const gate = try Machine
+    try expireDue(gate, backend, try gate.get(), now)
     const block = try gate.receive({
       type: "requestBlock",
       ownerId: request.ownerId,
@@ -126,9 +127,11 @@ export effect function enableFocus(request: FocusRequest) {
 export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
   const key = try blockKey(ownerId, blockKind)
   const backend = try FocusBackend
+  const now = try Clock.currentTimeMillis
   provide stored(key) {
     const gate = try Machine
     const block = try gate.get()
+    if (block.phase === "Blocking") return try expireDue(gate, backend, block, now)
     if (block.phase === "ApplyingBlock") {
       const applied = try backend.read(block)
       return try gate.send({ type: "observeApplied", generation: block.generation, applied }, From.device)
@@ -139,6 +142,14 @@ export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
     }
     return block
   }
+}
+
+// The device lifts a block itself at its deadline, so a block past its deadline is cleared as the scheduler's expiry.
+effect function expireDue(gate: Machine.Shape, backend: FocusBackend.Shape, block: FocusBlock, now: number) {
+  if (block.phase !== "Blocking" || now < block.expiry) return block
+  const clearing = try gate.send({ type: "requestClear", generation: block.generation, now }, From.scheduler)
+  const cleared = try backend.clear(clearing)
+  return try gate.send({ type: "observeCleared", generation: block.generation, cleared }, From.device)
 }
 
 export effect function clearFocus(ownerId: Sender<string>, blockKind: BlockKind, generation: number, expired: boolean) {
