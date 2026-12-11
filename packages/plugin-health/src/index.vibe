@@ -222,7 +222,7 @@ export const healthSummaryProvider: Provider = defineProvider(healthSummaryProvi
     if (all.length === 0) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
     const latestEnd = all.reduce((max, item) => Math.max(max, item.span.untilMs), 0)
     const earliestStart = all.reduce((min, item) => Math.min(min, item.span.fromMs), latestEnd)
-    const window: HealthWindow = { fromMs: Math.max(0, Math.min(earliestStart, latestEnd - 86_400_000)), untilMs: latestEnd }
+    const window: HealthWindow = { fromMs: Math.max(0, Math.max(earliestStart, latestEnd - 86_400_000)), untilMs: latestEnd }
     if (!validHealthWindow(window)) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
     const result = await summarizeKinds(store, ownerId, window, allKinds)
     if (result === undefined) return { text: "", data: { ownerId, sources: [], totalObservations: 0 } }
