@@ -1,9 +1,10 @@
-// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   ChannelType,
   createUniqueUuid,
   ModelType,
   Service,
+  truncateWellFormed,
   type Content,
   type IAgentRuntime,
   type Memory,
@@ -289,8 +290,8 @@ export function renderDiscordInteractions(rawText: string): DiscordInteractionRe
       if (!trimmed) continue
       const eq = trimmed.indexOf("=")
       if (eq <= 0) continue
-      const value = trimmed.slice(0, eq).trim().slice(0, 100)
-      const label = trimmed.slice(eq + 1).trim().slice(0, 80)
+      const value = truncateWellFormed(trimmed.slice(0, eq).trim(), 100)
+      const label = truncateWellFormed(trimmed.slice(eq + 1).trim(), 80)
       if (value && label && choices.length < 5) {
         choices.push({ value, label })
       }
@@ -330,7 +331,7 @@ export function buildDiscordReplyPayload(rawText: string): {
 export const COMMAND_ARG_CUSTOM_ID_KEY = "cmdarg"
 
 export function encodeCommandArgValue(command: string, argName: string, value: string): string {
-  return `${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`.slice(0, 100)
+  return truncateWellFormed(`${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`, 100)
 }
 
 export interface OwnerBindVerifyService {
@@ -484,7 +485,7 @@ function registerBuiltInSlashCommands(): void {
         const limit = typeof ctx.options.limit === "number" ? Math.max(1, Math.min(ctx.options.limit, 25)) : 5
         const hits = await svc.searchConnectorMessages({ channelId: ctx.channelId, query, limit, accountId: ctx.accountId })
         if (hits.length === 0) return `No messages matching "${query}" found in this channel.`
-        return hits.map((m) => `- **${m.authorName}** (${m.id}): ${m.content.slice(0, 180)}`).join("\n")
+        return hits.map((m) => `- **${m.authorName}** (${m.id}): ${truncateWellFormed(m.content, 180)}`).join("\n")
       },
     },
     {
