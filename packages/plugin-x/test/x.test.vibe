@@ -341,13 +341,13 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(cjkChunks.length, 3)
               assert.strictEqual(cjkChunks.join(""), "東京".repeat(150))
               assert.ok(cjkChunks.every((c) => countTwitterWeightedLength(c) <= 280))
-      const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
-      assert.deepStrictEqual(splitTweetContent(family.repeat(4), 20), [
-        family,
-        family,
-        family,
-        family,
-      ])
+              const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
+              assert.deepStrictEqual(splitTweetContent(family.repeat(4), 20), [
+                family,
+                family,
+                family,
+                family,
+              ])
               assert.strictEqual(isDuplicateTweetText("gm frens", ["GM ☀️"]), true)
               assert.strictEqual(
                 isDuplicateTweetText("Ahead: shift, paradigm!", ["Paradigm shift ahead."]),

@@ -76,11 +76,9 @@ function splitTokenToBudget(token: string, limit: number): string[] {
   const parts: string[] = []
   let current = ""
   let weight = 0
-  // Iterate grapheme clusters, not code points, so a ZWJ sequence or
-  // combining mark is never cut across chunks (as in the DM splitter).
   for (const ch of segmentGraphemes(token)) {
     const chWeight = Array.from(ch).reduce(
-      (sum, cp) => sum + codePointWeight(cp.codePointAt(0)!),
+      (sum, cp) => sum + codePointWeight(cp.codePointAt(0) ?? 0),
       0,
     )
     if (weight + chWeight > limit && current.length > 0) {
