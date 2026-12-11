@@ -194,45 +194,48 @@ export function handleImageGeneration(
     const model = getImageModel(runtime)
     const size = params.size ?? "1024x1024"
     const baseURL = getBaseURL(runtime)
-    const raw = try openAiJsonPost({
-      baseURL,
-      path: "/images/generations",
-      apiKey: getApiKey(runtime),
-      body: {
-        model,
-        prompt: params.prompt,
-        n: count,
-        size,
-        ...(params.quality ? { quality: params.quality } : {}),
-        ...(params.style ? { style: params.style } : {}),
-      },
-      timeoutMs: IMAGE_GENERATION_TIMEOUT_MS,
-      allowKeyless: resolveAllowKeyless(runtime, baseURL),
-    })
-    const parsed = decodeImageReply(raw) catch effect (cause) => {
-      throw new OpenAiFailure({ reason: "OpenAI image generation reply had an invalid shape.", retryable: false, cause })
-    }
-    if (parsed.data.length === 0) {
-      throw new OpenAiFailure({ reason: "OpenAI API returned no images.", retryable: false })
-    }
-    const mimeType = `image/${parsed.output_format ?? "png"}`
+    const batches = model.startsWith("dall-e-3") ? Array.from({ length: count }, () => 1) : [count]
     const results: ExtendedImageGenerationResult[] = []
-    for (const item of parsed.data) {
-      if (item.url !== undefined && item.url.length > 0) {
-        results.push({
-          url: item.url,
-          ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
-        })
-      } else if (item.b64_json !== undefined && item.b64_json.length > 0) {
-        results.push({
-          url: `data:${mimeType};base64,${item.b64_json}`,
-          ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
-        })
-      } else {
-        throw new OpenAiFailure({
-          reason: "OpenAI API returned an image without a URL or b64_json data.",
-          retryable: false,
-        })
+    for (const batch of batches) {
+      const raw = try openAiJsonPost({
+        baseURL,
+        path: "/images/generations",
+        apiKey: getApiKey(runtime),
+        body: {
+          model,
+          prompt: params.prompt,
+          n: batch,
+          size,
+          ...(params.quality ? { quality: params.quality } : {}),
+          ...(params.style ? { style: params.style } : {}),
+        },
+        timeoutMs: IMAGE_GENERATION_TIMEOUT_MS,
+        allowKeyless: resolveAllowKeyless(runtime, baseURL),
+      })
+      const parsed = decodeImageReply(raw) catch effect (cause) => {
+        throw new OpenAiFailure({ reason: "OpenAI image generation reply had an invalid shape.", retryable: false, cause })
+      }
+      if (parsed.data.length === 0) {
+        throw new OpenAiFailure({ reason: "OpenAI API returned no images.", retryable: false })
+      }
+      const mimeType = `image/${parsed.output_format ?? "png"}`
+      for (const item of parsed.data) {
+        if (item.url !== undefined && item.url.length > 0) {
+          results.push({
+            url: item.url,
+            ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
+          })
+        } else if (item.b64_json !== undefined && item.b64_json.length > 0) {
+          results.push({
+            url: `data:${mimeType};base64,${item.b64_json}`,
+            ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
+          })
+        } else {
+          throw new OpenAiFailure({
+            reason: "OpenAI API returned an image without a URL or b64_json data.",
+            retryable: false,
+          })
+        }
       }
     }
     return results

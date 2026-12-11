@@ -1039,6 +1039,16 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     const imgs = await handleImageGeneration(rt, { prompt: "a cat", count: 1 })
     assert.deepStrictEqual(imgs, [{ url: "data:image/webp;base64,AQID", revisedPrompt: "sharp cat" }])
 
+    const imageRequestsBefore = srv.requests.filter((request) => request.url.endsWith("/images/generations")).length
+    const threeImgs = await handleImageGeneration(rt, { prompt: "a cat", count: 3 })
+    assert.strictEqual(threeImgs.length, 3)
+    const imageRequests = srv.requests.filter((request) => request.url.endsWith("/images/generations")).slice(imageRequestsBefore)
+    assert.deepStrictEqual(imageRequests.map((request) => [request.json?.model, request.json?.n]), [
+      ["dall-e-3", 1],
+      ["dall-e-3", 1],
+      ["dall-e-3", 1],
+    ])
+
     const desc = await handleImageDescription(rt, "https://example.com/harbor.jpg")
     assert.deepStrictEqual(desc, { title: "Harbor Dawn", description: "Boats moored at sunrise." })
     assert.strictEqual(srv.requests.at(-1)?.json?.model, "gpt-6.1-terra")
