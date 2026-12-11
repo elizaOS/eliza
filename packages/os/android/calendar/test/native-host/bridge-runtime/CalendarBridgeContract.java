@@ -84,6 +84,9 @@ public final class CalendarBridgeContract {
   Plugin.activity.focused=false;PluginCall hidden=call(new JSObject().put("event",event));dispatch(plugin,"insertHandoff",hidden);status(hidden,"unavailable");require(Plugin.activity.launches==0,"Background opened editor");
   Plugin.activity.focused=true;android.content.pm.PackageManager.editor=host.getPackageName();PluginCall self=call(new JSObject().put("event",event));dispatch(plugin,"insertHandoff",self);status(self,"unavailable");require(Plugin.activity.launches==0,"Self editor loop");
   android.content.pm.PackageManager.editor="external.calendar";event.put("alerts",new org.json.JSONArray().put(10));PluginCall handoff=call(new JSObject().put("event",event));dispatch(plugin,"insertHandoff",handoff);status(handoff,"opened");require(!handoff.result.getBoolean("alertsPrefilled")&&Plugin.activity.launches==1&&host.provider.inserts==beforeHandoff,"Handoff claimed save or inserted");
+  event.remove("alerts");event.put("attendees","guest@example.com");PluginCall badGuests=call(new JSObject().put("event",event));dispatch(plugin,"insertHandoff",badGuests);status(badGuests,"invalid");require(Plugin.activity.launches==1,"Malformed guest list opened editor without guests");
+  event.remove("attendees");event.put("alerts",10);PluginCall badAlerts=call(new JSObject().put("event",event));dispatch(plugin,"insertHandoff",badAlerts);status(badAlerts,"invalid");require(Plugin.activity.launches==1,"Malformed alert list claimed alerts prefilled");
+  event.remove("alerts");
   require(plugin.getClass().getMethod("saveOptions",PluginCall.class).getDeclaringClass()==CalendarPlugin.class,"Host still owns duplicate option behavior");
   event.remove("alerts");
   Host racing=new Host(className+"-race");Plugin.context=racing;racing.provider.readback=false;

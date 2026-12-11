@@ -28,12 +28,18 @@ public final class CalendarInsertHandoff {
    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, options.begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, options.end).putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, options.allDay)
    .putExtra(CalendarContract.Events.EVENT_TIMEZONE, options.timeZone);
   if (!rule.isEmpty()) intent.putExtra(CalendarContract.Events.RRULE, rule);
-  JSONArray attendees = input.optJSONArray("attendees");
-  if (attendees != null && attendees.length() > 0) {
+  if (input.has("attendees")) {
+   JSONArray attendees = input.optJSONArray("attendees");
+   if (attendees == null) throw new IllegalArgumentException("Invalid guest list");
    if (attendees.length() > 50) throw new IllegalArgumentException("Too many guests");
    StringBuilder emails = new StringBuilder();
-   for (int i = 0; i < attendees.length(); i++) { String email = attendees.getString(i).trim(); if (!EMAIL.matcher(email).matches()) throw new IllegalArgumentException("Invalid guest email"); if (emails.length() > 0) emails.append(','); emails.append(email); }
-   intent.putExtra(Intent.EXTRA_EMAIL, emails.toString());
+   for (int i = 0; i < attendees.length(); i++) { Object guest = attendees.get(i); if (!(guest instanceof String)) throw new IllegalArgumentException("Invalid guest email"); String email = ((String) guest).trim(); if (!EMAIL.matcher(email).matches()) throw new IllegalArgumentException("Invalid guest email"); if (emails.length() > 0) emails.append(','); emails.append(email); }
+   if (attendees.length() > 0) intent.putExtra(Intent.EXTRA_EMAIL, emails.toString());
+  }
+  if (input.has("alerts")) {
+   JSONArray alerts = input.optJSONArray("alerts");
+   if (alerts == null) throw new IllegalArgumentException("Invalid alert list");
+   for (int i = 0; i < alerts.length(); i++) { Object alert = alerts.get(i); if (!(alert instanceof Number) || ((Number) alert).doubleValue() != Math.floor(((Number) alert).doubleValue()) || ((Number) alert).doubleValue() < 0 || ((Number) alert).doubleValue() > Integer.MAX_VALUE) throw new IllegalArgumentException("Invalid alert minutes"); }
   }
   return intent;
  }
