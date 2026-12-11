@@ -179,6 +179,10 @@ it.live('A spoken reply over 64 KiB is heard against its whole stored text, the 
   const next = try ask(agent, { method: "POST", path: `/api/conversations/${chat.id}/messages`, body: { text: "What did I miss?" } })
   const prompt = cloud.calls.filter((made) => made.path.endsWith("/chat/completions")).at(-1)?.body as { readonly messages?: ReadonlyArray<{ readonly role: string; readonly content: unknown }> } | undefined
   const replayed = prompt?.messages?.find((said) => said.role === "assistant")?.content
+  const latestUser = prompt?.messages?.filter((said) => said.role === "user").at(-1)?.content
+  const bargeInCarriesUnheard = typeof latestUser === "string"
+    && latestUser.includes("[barge_in:")
+    && latestUser.includes(`[Unheard remainder: ${whole.slice(heardPart.length)}]`)
   try host("break the long reply's digest", () => breakStoredDigest(runtime, seeded.id as UUID))
   try Effect.sync(() => cloud.script(text("Still here.")))
   const broken = try ask(agent, { method: "POST", path: `/api/conversations/${chat.id}/messages`, body: { text: "And now?" } })
@@ -186,11 +190,12 @@ it.live('A spoken reply over 64 KiB is heard against its whole stored text, the 
   const unreadable = brokenPrompt?.messages?.find((said) => said.role === "assistant")?.content
   const changed = (value: boolean) => ({ status: 200, body: { ok: true, messageId: seeded.id, changed: value } })
   try Effect.try(() => assert.deepStrictEqual({
-    inline: seeded.inline, wholeHeard, notPrefix: notPrefix.status, part, stored: stored.view, next: next.status, replayed, broken: broken.status, unreadable,
+    inline: seeded.inline, wholeHeard, notPrefix: notPrefix.status, part, stored: stored.view, next: next.status, replayed, bargeInCarriesUnheard, broken: broken.status, unreadable,
   }, {
     inline: false, wholeHeard: changed(false), notPrefix: 409, part: changed(true),
     stored: { heard: heardPart, unheard: whole.slice(heardPart.length) }, next: 200,
-    replayed: `${heardPart}\n[Unheard remainder: ${whole.slice(heardPart.length)}]`,
+    replayed: whole,
+    bargeInCarriesUnheard: true,
     broken: 200, unreadable: "[This message's stored text could not be read back.]",
   }))
 }, 120_000)

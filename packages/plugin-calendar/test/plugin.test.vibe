@@ -575,6 +575,13 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const etag = String(at(made.body, "event", "metadata", "etag"))
   assert.deepStrictEqual([made.status, at(made.body, "event", "title")], [200, "Haircut"])
   assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 1)
+  for (const startAt of ["2030-02-30T18:00:00Z", "2026-02-29T18:00:00+07:00", "2030-04-31T18:00:00Z"]) {
+    const unreal = try call("POST", "/api/lifeops/calendar/events", { body: { title: "Ghost", startAt, endAt: "2030-05-02T19:00:00Z", timeZone: "UTC", idempotencyKey: `ghost-${startAt}` } })
+    assert.deepStrictEqual([startAt, unreal.status, at(unreal.body, "code")], [startAt, 400, "CALENDAR_REQUEST_INVALID"])
+  }
+  const unrealWindow = new Map([["timeMin", "2030-02-30T00:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
+  assert.strictEqual((try call("GET", "/api/lifeops/calendar/feed", { query: unrealWindow })).status, 400)
+  assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 1)
   const path = "/api/lifeops/calendar/events/{eventId}"
   const parameters = new Map([["eventId", id]])
   assert.strictEqual((try call("PATCH", path, { parameters, body: { title: "Haircut", expectedProviderVersion: "stale", idempotencyKey: "key-2" } })).status, 409)
