@@ -285,7 +285,8 @@ function accountApiMethods(ctx: HttpServiceCtx): Pick<
     },
     async finishLink(deviceName, signal) {
       const res = await request("PUT", `/v1/devices/${encodeURIComponent(state.provisioningCode ?? "link-code")}`, { name: deviceName }, signal)
-      return buildAuthResult({ aci: readStr(res.data, "aci") ?? `aci:${randomUUID()}`, displayName: deviceName, deviceId: Math.max(2, readNum(res.data, "deviceId") ?? 2), deviceName, mode: "LinkedDevice", regLock: false })
+      if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "LINK_FAILED", "Could not finish linking this device.")
+        return buildAuthResult({ aci: readStr(res.data, "aci") ?? `aci:${randomUUID()}`, displayName: deviceName, deviceId: Math.max(2, readNum(res.data, "deviceId") ?? 2), deviceName, mode: "LinkedDevice", regLock: false })
     },
     async listDevices(signal) {
       const res = await request("GET", "/v1/devices", undefined, signal).catch(() => undefined)
