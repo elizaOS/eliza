@@ -362,15 +362,19 @@ async function runCommand(
 
 async function readOutputArtifact(conversationId: string, read: ShellRequest<"ReadOutputArtifact">): Promise<ActionResult> {
   const stream = read.artifact_stream === "Stderr" ? "stderr" : "stdout"
+  const requested = given(read.artifact_offset)
+  if (requested !== undefined && requested < 0) return failureToActionResult({ reason: "invalid_param", message: "The output artifact offset cannot be negative." })
   const pageRes = await readShellOutputArtifactPage({
     conversationId,
     handle: read.handle,
     stream,
-    offset: given(read.artifact_offset),
+    offset: requested,
     limit: given(read.artifact_limit),
   })
   if (!pageRes.ok) return failureToActionResult({ reason: "invalid_param", message: pageRes.message })
   const p = pageRes.page
+  if (p.offset > p.totalChars) return failureToActionResult({ reason: "invalid_param", message: "The offset is past the end of the output artifact." })
+  if (!p.content.isWellFormed()) return failureToActionResult({ reason: "invalid_param", message: "Use the next offset provided by the previous page." })
   const suffix = p.hasMore ? `\n[More ${stream}: offset=${p.nextOffset}/${p.totalChars} handle=${p.handle}]` : ""
   const summary: ProviderDataRecord = {
     handle: p.handle,

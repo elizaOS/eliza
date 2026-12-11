@@ -817,6 +817,27 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         artifact_offset: 9,
         artifact_limit: 1,
       }))
+      const astralMidPair = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact",
+        handle: astralHandle,
+        artifact_stream: "stdout",
+        artifact_offset: 10,
+        artifact_limit: 10,
+      }))
+      const astralPastEnd = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact",
+        handle: astralHandle,
+        artifact_stream: "stdout",
+        artifact_offset: 999999,
+        artifact_limit: 10,
+      }))
+      const astralNegative = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact",
+        handle: astralHandle,
+        artifact_stream: "stdout",
+        artifact_offset: -1,
+        artifact_limit: 10,
+      }))
       const failed = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: "printf 'fail-out\\n'; printf 'fail-err\\n' >&2; exit 3",
       }))
@@ -904,6 +925,12 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.equal(astralPage3.success, true)
         assert.ok((astralPage3.text ?? "").startsWith("\u{1F600}"))
         assert.equal(Number((astralPage3.data as Record<string, unknown>).next_offset), 11)
+        assert.equal(astralMidPair.success, false)
+        assert.match(astralMidPair.text ?? "", /next offset/)
+        assert.equal(astralPastEnd.success, false)
+        assert.match(astralPastEnd.text ?? "", /past the end/)
+        assert.equal(astralNegative.success, false)
+        assert.match(astralNegative.text ?? "", /cannot be negative/)
         assert.equal(failed.success, false)
         assert.match(failed.text ?? "", /exit 3/)
         assert.match(failed.text ?? "", /fail-out/)
