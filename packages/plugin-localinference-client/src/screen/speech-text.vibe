@@ -63,6 +63,7 @@ module pure {
   const unfinishedClock = new RegExp(String.raw`${clockStart}${clock}[ \t]*[ap](?:\.|\.?[ \t]*m\.(?:[ \t]+t(?:o)?)?)[ \t]*$`, "iu")
   const abbreviation = /\b(?:Dr|Mr|Mrs|Ms|Prof|Jr|Sr|St|vs|e\.g|i\.e)\./gi
   const dottedName = /(?:\b[A-Z]\.[ \t]+){1,}[A-Z]\.(?=[ \t]+[A-Z])|\b(?:[A-Z]\.){2,}(?=[ \t]+\p{Ll})/gu
+  const unfinishedDotted = /(?:\b[A-Z]\.[ \t]+)+[A-Z]\.[ \t]*$|\b(?:[A-Z]\.){2,}[ \t]*$/u
 
   function hidePeriods(text: string): string {
     return text.replaceAll(".", "·")
@@ -84,7 +85,8 @@ module pure {
       .replace(unfinishedWeekday, (tail, month?: string) =>
         month === undefined || months.some((name) => name.startsWith(month) || name.toUpperCase().startsWith(month)) ? hidePeriods(tail) : tail)
       .replace(unfinishedMonth, hidePeriods)
-      .replace(unfinishedClock, hidePeriods))
+      .replace(unfinishedClock, hidePeriods)
+      .replace(unfinishedDotted, hidePeriods))
       .replace(abbreviation, hidePeriods)
       .replace(dottedName, hidePeriods)
       .replace(namedDate, hidePeriods)
