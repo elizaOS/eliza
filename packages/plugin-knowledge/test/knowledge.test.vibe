@@ -5,6 +5,7 @@ import {
   chunkText,
   cosineSimilarity,
   createKnowledgePlugin,
+  DocumentStoreUnavailable,
   knowledgeAction,
   knowledgeContextProvider,
   KnowledgeService,
@@ -18,13 +19,14 @@ import {
   tokenizeText,
 } from "../src/index.vibe"
 
-function knowledgeRuntime() {
+function knowledgeRuntime(refuse?: (key: string) => boolean) {
   const cache = new Map<string, unknown>()
   const services = new Map<string, unknown>()
   const runtimeStub = {
     agentId: "00000000-0000-4000-8000-000000000001" as UUID,
     getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
     setCache: async <T,>(key: string, value: T) => {
+      if (refuse?.(key)) return false
       cache.set(key, value)
       return true
     },
@@ -171,6 +173,104 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.strictEqual(afterRemove.doc.documentState, "RemovedDocument")
       assert.strictEqual(afterRemove.pinned, false)
       assert.strictEqual(hitsAfterRemove.length, 0)
+    })
+  })
+
+  it.effect("Fails an ingest honestly when the cache refuses to store the payload or the document index (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const refusingPayload = knowledgeRuntime((key) => key.startsWith("knowledge:payload:"))
+    const payloadFailed = try Effect.flip(refusingPayload.knowledgeService.ingestDocumentEffect({
+      docId: "doc-refused-payload",
+      ownerId: "owner-1",
+      title: "Refused payload",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    }))
+    try Effect.try(() => {
+      assert.ok(payloadFailed instanceof DocumentStoreUnavailable)
+      assert.strictEqual(payloadFailed.reason, "Cache refused to store payload for doc-refused-payload.")
+    })
+    const searchableAfterPayloadRefusal = try refusingPayload.knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => assert.strictEqual(searchableAfterPayloadRefusal.length, 0))
+
+    const refusingIndex = knowledgeRuntime((key) => key === "knowledge:documents:index")
+    const indexExit = try exit(refusingIndex.knowledgeService.ingestDocumentEffect({
+      docId: "doc-refused-index",
+      ownerId: "owner-1",
+      title: "Refused index",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(indexExit), true))
+    const visibleAfterIndexRefusal = try refusingIndex.knowledgeService.listDocumentsEffect("owner-1", false)
+    try Effect.try(() => assert.strictEqual(visibleAfterIndexRefusal.length, 0))
+  })
+
+  it.effect("A refused completion leaves the document indexing and recoverable (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    let payloadWrites = 0
+    const refusingCompletion = knowledgeRuntime((key) => {
+      if (!key.startsWith("knowledge:payload:")) return false
+      payloadWrites += 1
+      return payloadWrites === 2
+    })
+    const pending = try refusingCompletion.knowledgeService.ingestDocumentEffect({
+      docId: "doc-refused-completion",
+      ownerId: "owner-1",
+      title: "Refused completion",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    try Effect.try(() => assert.strictEqual(pending.doc.documentState, "IndexingDocument"))
+
+    const completionFailed = try Effect.flip(refusingCompletion.knowledgeService.completeDocumentIndexEffect(
+      "doc-refused-completion",
+      chunkText("doc-refused-completion", "Architecture notes about distributed consensus."),
+    ))
+    try Effect.try(() => {
+      assert.ok(completionFailed instanceof DocumentStoreUnavailable)
+      assert.strictEqual(completionFailed.reason, "Cache refused to store payload for doc-refused-completion.")
+    })
+    const lifecycleAfterRefusal = try refusingCompletion.knowledgeService.getLifecycleEffect("doc-refused-completion")
+    try Effect.try(() => {
+      assert.strictEqual(lifecycleAfterRefusal.doc.documentState, "IndexingDocument")
+      assert.strictEqual(lifecycleAfterRefusal.chunkCount, 0)
+    })
+
+    const indexed = try refusingCompletion.knowledgeService.completeDocumentIndexEffect(
+      "doc-refused-completion",
+      chunkText("doc-refused-completion", "Architecture notes about distributed consensus."),
+    )
+    try Effect.try(() => {
+      assert.strictEqual(indexed.doc.documentState, "ReadyDocument")
+      assert.strictEqual(indexed.lifecycle.chunkCount > 0, true)
+    })
+    const searchableAfterRetry = try refusingCompletion.knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => assert.strictEqual(searchableAfterRetry.length, 1))
+  })
+
+  it.effect("A second completion of a ready document fails without replacing its stored chunks (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-double-complete",
+      ownerId: "owner-1",
+      title: "Double completion",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    const firstChunks = chunkText("doc-double-complete", "Architecture notes about distributed consensus.")
+    const indexed = try knowledgeService.completeDocumentIndexEffect("doc-double-complete", firstChunks)
+    try Effect.try(() => assert.strictEqual(indexed.doc.documentState, "ReadyDocument"))
+
+    const secondExit = try exit(knowledgeService.completeDocumentIndexEffect(
+      "doc-double-complete",
+      chunkText("doc-double-complete", "Unrelated replacement text about gardening and soil."),
+    ))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(secondExit), true))
+    const detail = try knowledgeService.readDocumentEffect("owner-1", "doc-double-complete")
+    try Effect.try(() => {
+      assert.strictEqual(detail?.lifecycle.chunkCount, firstChunks.length)
+      assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
     })
   })
 })

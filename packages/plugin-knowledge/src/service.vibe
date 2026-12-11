@@ -219,10 +219,11 @@ export class KnowledgeService extends Service {
   private effect trackDocId(docId: string): void!DocumentStoreUnavailable {
     const ids = try this.readIndex()
     if (ids.includes(docId)) return
-    try tryPromise({
+    const saved = try tryPromise({
       try: () => this.host.setCache(indexCacheKey, { ids: [...ids, docId] }),
       catch: (cause) => new DocumentStoreUnavailable({ reason: "Could not update knowledge document index.", cause }),
     })
+    if (!saved) throw new DocumentStoreUnavailable({ reason: "Cache refused to update knowledge document index." })
   }
 
   private effect readPayload(docId: string): { readonly content: string; readonly chunks: readonly KnowledgeChunk[] }!DocumentStoreUnavailable {
@@ -236,10 +237,11 @@ export class KnowledgeService extends Service {
   }
 
   private effect writePayload(docId: string, content: string, chunks: readonly KnowledgeChunk[]): void!DocumentStoreUnavailable {
-    try tryPromise({
+    const saved = try tryPromise({
       try: () => this.host.setCache(payloadKey(docId), { content, chunks }),
       catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not write payload for ${docId}.`, cause }),
     })
+    if (!saved) throw new DocumentStoreUnavailable({ reason: `Cache refused to store payload for ${docId}.` })
   }
 
   private effect machineFor(docId: string) {
@@ -323,8 +325,11 @@ export class KnowledgeService extends Service {
     return try this.serial(effect {
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
+      const current = try machine.get()
+      if (current.doc.documentState === "IndexingDocument") {
+        try this.writePayload(docId, payload.content, chunks)
+      }
       const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
-      try this.writePayload(docId, payload.content, chunks)
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
     })
   }
