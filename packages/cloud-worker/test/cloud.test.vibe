@@ -9,6 +9,7 @@ import { stripeClient } from "../src/billing/stripe-observation.vibe"
 import { assert, describe, it } from "@effect/vitest"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
+import { offerComplimentaryCompute, revokeComplimentaryOffer } from "../src/billing/grant-codes.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
 import { Refused, refusalBody, refused } from "../src/http/refusal.vibe"
 import { claimSpeechDay, dispatchWhileStanding, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
@@ -6548,3 +6549,16 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
     },
   ))
 }, 120_000)
+
+it.effect(`A complimentary offer names a real recipient address (spec/cloud/operator.md, "A complimentary offer can revoke only the grant it issued")`, effect () => {
+  let queries = 0
+  const tx = { query: effect () => { queries += 1; return [] } }
+  const deployment = deploymentLayer(try parseProfile(try sync(() => testProfile("https://providers.example.com"))), "staging")
+    .pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(secrets))))
+  for (const raw of [".ana@example.com", "ana.@example.com", "an..a@example.com", "ana@.example.com", "ana@example..com", `${"a".repeat(65)}@example.com`]) {
+    const offered = try Effect.result(Effect.provide(offerComplimentaryCompute(tx as never, raw, 0), deployment))
+    const revoked = try Effect.result(Effect.provide(revokeComplimentaryOffer(tx as never, raw, "mistake"), deployment))
+    assert.deepStrictEqual([raw, offered._tag, revoked._tag], [raw, "Failure", "Failure"])
+  }
+  assert.strictEqual(queries, 0)
+})

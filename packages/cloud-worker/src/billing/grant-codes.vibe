@@ -444,7 +444,8 @@ effect function revokePersonalCompute(tx: Tx, id: string, organizationId: string
 
 effect function personalRecipient(raw: string) {
   const email = raw.trim().toLowerCase()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new InvalidGrantCodeRequest({ problem: "invalid recipient email" })
+  if (!/^[a-z0-9!#$%&'*+\-/=?^_`{|}~]+(?:\.[a-z0-9!#$%&'*+\-/=?^_`{|}~]+)*@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(email)
+    || email.length > 254 || email.indexOf("@") > 64) throw new InvalidGrantCodeRequest({ problem: "invalid recipient email" })
   return email
 }
 
