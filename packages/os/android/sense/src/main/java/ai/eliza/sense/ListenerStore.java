@@ -88,8 +88,10 @@ final class ListenerStore {
 
  /** Withdraws consent: listening stops and must be opted into again. */
  void revokeConsent(){
+  synchronized(CONSENT_LOCK){
   processConsent = false;
   commit(prefs.edit().remove(CONSENT).remove(CONSENT_AT).putBoolean(ENABLED,false).remove(PAUSED_UNTIL).remove(EXITS).remove(TRIPPED).putBoolean(SESSION_OPEN,false));
+  }
  }
 
  /** Delete only listener settings; the caller must observe a durable acknowledgement. */
@@ -109,24 +111,30 @@ final class ListenerStore {
 
  /** Turning listening back on is an explicit user action and clears a tripped crash loop. */
  void setEnabled(boolean enabled){
+  synchronized(CONSENT_LOCK){
   SharedPreferences.Editor edit=prefs.edit().putBoolean(ENABLED,enabled).putLong(PAUSED_UNTIL,0);
   // An explicit turn-on is the user action that clears a lost-indicator stop as well.
   if(enabled){edit.remove(EXITS).remove(TRIPPED);Listener.speechUnavailable=false;Listener.indicatorLost=false;}
   commit(edit);
+  }
  }
 
  /** {@code until} is {@link ListenerPolicy#PAUSE_UNTIL_RESUMED} or an {@code SystemClock.elapsedRealtime} deadline. */
- void pause(long until){commit(prefs.edit().putLong(PAUSED_UNTIL,until).putLong(PAUSE_BOOT,bootCount(context)));}
+ void pause(long until){synchronized(CONSENT_LOCK){commit(prefs.edit().putLong(PAUSED_UNTIL,until).putLong(PAUSE_BOOT,bootCount(context)));}}
  void resume(){
+  synchronized(CONSENT_LOCK){
   SharedPreferences.Editor edit=prefs.edit().putLong(PAUSED_UNTIL,0);
   if(enabled())edit.remove(EXITS).remove(TRIPPED);
   commit(edit);
   Listener.speechUnavailable=false;Listener.indicatorLost=false;
+  }
  }
 
  /** Marks a capture session open (true) or cleanly closed (false); a process start that finds it open counts an unclean exit. */
  boolean setSessionOpen(boolean open){
+  synchronized(CONSENT_LOCK){
   return commit(prefs.edit().putBoolean(SESSION_OPEN,open).putLong(SESSION_BOOT,bootCount(context)).putLong(SESSION_INSTALL,installStamp(context)));
+  }
  }
 
  /**
@@ -134,11 +142,13 @@ final class ListenerStore {
   * start without the permission is not counted as a crash. Returns whether the breaker is tripped.
   */
  boolean recordProcessStart(long now,boolean countOpenSession){
+  synchronized(CONSENT_LOCK){
   long[] exits=CrashLoopBreaker.onProcessStart(CrashLoopBreaker.decode(prefs.getString(EXITS,null)),countOpenSession&&CrashLoopBreaker.uncleanExit(prefs.getBoolean(SESSION_OPEN,false),
    prefs.getLong(SESSION_BOOT,-1),bootCount(context),prefs.getLong(SESSION_INSTALL,-1),installStamp(context)),now);
   boolean tripped=prefs.getBoolean(TRIPPED,false)||CrashLoopBreaker.tripped(exits,now);
   commit(prefs.edit().putString(EXITS,CrashLoopBreaker.encode(exits)).putBoolean(SESSION_OPEN,false).putBoolean(TRIPPED,tripped));
   return tripped;
+  }
  }
 
  /** Sticky once tripped: the window ageing out never restarts capture; only an explicit user action does. */
