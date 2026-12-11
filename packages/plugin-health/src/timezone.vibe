@@ -100,11 +100,18 @@ function localMidnightUtcMs(year: number, month: number, day: number, timeZone: 
   const firstOffset = zoneOffsetMs(wallUtc, timeZone)
   if (firstOffset === undefined) return undefined
   let candidate = wallUtc - firstOffset
+  let previous: number | undefined
   for (let step = 0; step < 3; step += 1) {
     const offset = zoneOffsetMs(candidate, timeZone)
     if (offset === undefined) return undefined
     const refined = wallUtc - offset
     if (refined === candidate) break
+    // Midnight itself is skipped when clocks spring forward at 00:00
+    // (for example America/Santiago): the refinement oscillates between
+    // the last hour of the previous day and the first instant of this
+    // day, which is the later of the pair.
+    if (refined === previous) return Math.max(candidate, refined)
+    previous = candidate
     candidate = refined
   }
   return candidate
