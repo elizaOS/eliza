@@ -1,9 +1,10 @@
-// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   ChannelType,
   createUniqueUuid,
   ModelType,
   Service,
+  truncateWellFormed,
   type Content,
   type IAgentRuntime,
   type Memory,
@@ -289,8 +290,8 @@ export function renderDiscordInteractions(rawText: string): DiscordInteractionRe
       if (!trimmed) continue
       const eq = trimmed.indexOf("=")
       if (eq <= 0) continue
-      const value = trimmed.slice(0, eq).trim().slice(0, 100)
-      const label = trimmed.slice(eq + 1).trim().slice(0, 80)
+      const value = truncateWellFormed(trimmed.slice(0, eq).trim(), 100)
+      const label = truncateWellFormed(trimmed.slice(eq + 1).trim(), 80)
       if (value && label && choices.length < 5) {
         choices.push({ value, label })
       }

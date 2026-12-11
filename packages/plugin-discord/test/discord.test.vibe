@@ -289,6 +289,18 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
+  it.effect("Clips CHOICE values and labels without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const rendered = try Effect.try(() => renderDiscordInteractions(`Pick one\n[CHOICE:pick]\n${"x".repeat(99)}😀=${"x".repeat(79)}😀${"y".repeat(10)}\n[/CHOICE]`))
+    try Effect.try(() => {
+      assert.strictEqual(rendered.blocks.length, 1)
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.value, "x".repeat(99))
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.label, "x".repeat(79))
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.value, rendered.blocks[0]?.choices[0]?.value?.toWellFormed())
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.label, rendered.blocks[0]?.choices[0]?.label?.toWellFormed())
+      assert.strictEqual(rendered.components.length, 1)
+    })
+  })
+
   it.effect("Clips read-history and search message content at 240 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const astralContent = "x".repeat(239) + "\u{1F600}"
     const asciiContent = "y".repeat(300)
