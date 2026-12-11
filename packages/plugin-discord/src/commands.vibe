@@ -331,7 +331,7 @@ export function buildDiscordReplyPayload(rawText: string): {
 export const COMMAND_ARG_CUSTOM_ID_KEY = "cmdarg"
 
 export function encodeCommandArgValue(command: string, argName: string, value: string): string {
-  return `${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`.slice(0, 100)
+  return truncateWellFormed(`${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`, 100)
 }
 
 export interface OwnerBindVerifyService {

@@ -40,6 +40,7 @@ import {
   discordVoiceAction,
   dispatchDiscordInteraction,
   DmChannelRegistry,
+  encodeCommandArgValue,
   executeGuildManagement,
   formatCoalescedDiscordMessages,
   formatInboundEnvelope,
@@ -1085,6 +1086,14 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       ["DiscordDmPairing", "DiscordGroupAllowlist", true],
       ["DiscordDmDisabled", "DiscordGroupOpen", false],
     ])
+  })
+
+  it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const encoded = try Effect.try(() => encodeCommandArgValue("search", "q", `${"x".repeat(83)}😀${"y".repeat(10)}`))
+    try Effect.try(() => {
+      assert.strictEqual(encoded, `cmdarg:search:q:${"x".repeat(83)}`)
+      assert.strictEqual(encoded, encoded.toWellFormed())
+    })
   })
 
   it.effect("Clips Discord action summaries at 160 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
