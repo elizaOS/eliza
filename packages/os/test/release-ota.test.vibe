@@ -76,6 +76,16 @@ it.layer(NodeServices.layer)("release OTA manifests, channel doctor, and device 
       const unallowedHost = validateApkReleaseManifest({ ...valid, apkUrl: "https://evil.example/grace-11.apk" }, policy)
       assert.isFalse(unallowedHost.ok)
 
+      const embeddedCredentials = validateApkReleaseManifest({ ...valid, apkUrl: "https://user:pass@updates.grace.example/grace-11.apk" }, policy)
+      assert.isFalse(embeddedCredentials.ok)
+      if (!embeddedCredentials.ok) assert.isTrue(embeddedCredentials.problems.some((p) => p.includes("credentials")))
+
+      const embeddedUsername = validateApkReleaseManifest({ ...valid, apkUrl: "https://user@updates.grace.example/grace-11.apk" }, policy)
+      assert.isFalse(embeddedUsername.ok)
+
+      const embeddedPassword = validateApkReleaseManifest({ ...valid, apkUrl: "https://:pass@updates.grace.example/grace-11.apk" }, policy)
+      assert.isFalse(embeddedPassword.ok)
+
       const index = validateApkIndexManifest(
         {
           schema: "grace-update/index-v1",
