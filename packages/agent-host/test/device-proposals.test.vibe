@@ -440,7 +440,7 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
     deviceTool: warm?.tools?.some(({ function: { name } }) => name === proposeTool),
     sameKey: warm?.prompt_cache_key !== undefined && warm.prompt_cache_key === turn?.prompt_cache_key,
     caps: [warm?.max_tokens, warm?.max_completion_tokens, turn?.max_tokens, turn?.max_completion_tokens],
-  }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [undefined, undefined, undefined, undefined] }))
+  }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [1, undefined, undefined, undefined] }))
 }, 120_000)
 
 it(`A Browser open or control grounded as asked carries the owner's message only on a phone that negotiated opening it at once, a tab close never, and that capability binds no other family, while a Photos filter or opened item carries it whatever the mode (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
