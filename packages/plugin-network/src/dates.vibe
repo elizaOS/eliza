@@ -6,7 +6,7 @@ const dayMs = 86_400_000
 const weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 const month = String.raw`(next\s+month|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
-const weekday = String.raw`(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|sday|urday|rsday)?`
+const weekday = String.raw`(sun|mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat)(?:day|nesday|sday|urday|rsday)?`
 const expression = new RegExp(String.raw`^(?:(\d{4}-\d{2}-\d{2})\b|(next\s+week(?:'s)?,?\s+(?:on\s+)?)?(next\s+)?${weekday}\b(,?\s+(?:of\s+)?next\s+week\b)?|(the\s+)?(\d{1,2})(st|nd|rd|th)?(?:\s+(?:of\s+)?${month})?\b)`, "u")
 
 type Reading =

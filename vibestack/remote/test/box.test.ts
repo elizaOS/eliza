@@ -66,7 +66,12 @@ describe("box memory", () => {
   it("reads a scope's peak and the processes the kernel killed in it from its cgroup files, and nothing from files that are gone", () => {
     const events = "low 0\nhigh 3\nmax 7\noom 2\noom_kill 2\noom_group_kill 0\n";
     expect([scopeMemory("12884901888\n", events), scopeMemory("max\n", "oom_kill 0\n"), scopeMemory("", "")])
-      .toEqual([{ peak: 12884901888, oomKills: 2 }, { peak: 0, oomKills: 0 }, { peak: 0, oomKills: 0 }]);
+      .toEqual([{ peak: 12884901888, swapped: 0, oomKills: 2, limitHits: 2, maxHits: 7 }, { peak: 0, swapped: 0, oomKills: 0, limitHits: 0, maxHits: 0 }, { peak: 0, swapped: 0, oomKills: 0, limitHits: 0, maxHits: 0 }]);
+    expect(scopeMemory("1\n", "oom 0\noom_kill 3\n")).toEqual({ peak: 1, swapped: 0, oomKills: 3, limitHits: 0, maxHits: 0 });
+    // What it compressed past its limit is part of what it wanted; its own limit pressing it back is what `max` counts.
+    expect(scopeMemory("1073741824\n", "max 5\noom 0\n", "536870912\n")).toEqual({ peak: 1610612736, swapped: 536870912, oomKills: 0, limitHits: 0, maxHits: 5 });
+    // Swapped with no hit of its own limit: the box's pressure took it.
+    expect(scopeMemory("1073741824\n", "max 0\noom 0\n", "4096\n").maxHits).toBe(0);
   });
 
   it("runs a command that asks for more than the box has under a limit below it, records both, and brings gen/ back", async () => {
