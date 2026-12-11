@@ -133,6 +133,18 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     assert.isTrue(listedCancelled?.success)
     assert.include(listedCancelled?.text ?? "", "Buy organic oat milk")
 
+    const listedUnknown = await todosAction.handler(runtime, msg(25, "list pendng"), undefined, {
+      parameters: { action: "list_todos", status: "pendng" },
+    })
+    assert.isFalse(listedUnknown?.success)
+    assert.include(listedUnknown?.text ?? "", "Unknown to-do status")
+
+    const listedPending = await todosAction.handler(runtime, msg(26, "list pending"), undefined, {
+      parameters: { action: "list_todos", status: "pending" },
+    })
+    assert.isTrue(listedPending?.success)
+    assert.notInclude(listedPending?.text ?? "", "Buy organic oat milk")
+
     const deleted = await todosAction.handler(runtime, msg(21, "delete"), undefined, {
       parameters: { action: "delete", target: "t-1" },
     })
