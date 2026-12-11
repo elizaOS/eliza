@@ -188,18 +188,19 @@ pure def includesUsage(usageIncluded: bool, p: Policy, now: Millis): bool = {
   val termLive = match ends { | NoPlanEnd => true | PlanEndsAt(x) => now < x.endsAtMs }
   usageIncluded and fundsAllowance(p) and termLive
 }
+pure def deploymentPolicyFrom(subscription: Sub::Subscription, grants: List[HeldGrant], usageIncluded: bool, now: Millis): Policy = {
+  val ordinary = policyFrom(subscription, grants, now)
+  val lifetimePro = grants.some(g => g.planKey == ProMonthly and g.grant.ends == G::NeverEnds and grantServes(g, now))
+  val granted = policyFrom(Sub::initial, grants, now)
+  val strongerGrant = includesUsage(usageIncluded, granted, now) and
+    (not(includesUsage(usageIncluded, ordinary, now)) or rankOf(granted.planKey) > rankOf(ordinary.planKey))
+  if (usageIncluded and lifetimePro) { ...ordinary, source: FromGrant, planKey: ProMonthly, ends: NoPlanEnd }
+  else if (strongerGrant) { ...granted, subscription: subscription.status }
+  else ordinary
+}
 pure def deploymentPolicy(read: PolicyRead, usageIncluded: bool, now: Millis): PolicyAnswer = match read {
   | PolicyUnreadable => PolicyUnavailable
-  | PolicyReadable(r) => {
-    val ordinary = policyFrom(r.subscription, r.grants, now)
-    val lifetimePro = r.grants.some(g => g.planKey == ProMonthly and g.grant.ends == G::NeverEnds and grantServes(g, now))
-    val granted = policyFrom(Sub::initial, r.grants, now)
-    val strongerGrant = includesUsage(usageIncluded, granted, now) and
-      (not(includesUsage(usageIncluded, ordinary, now)) or rankOf(granted.planKey) > rankOf(ordinary.planKey))
-    if (usageIncluded and lifetimePro) PolicyOf({ policy: { ...ordinary, source: FromGrant, planKey: ProMonthly, ends: NoPlanEnd } })
-    else if (strongerGrant) PolicyOf({ policy: { ...granted, subscription: r.subscription.status } })
-    else PolicyOf({ policy: ordinary })
-  }
+  | PolicyReadable(r) => PolicyOf({ policy: deploymentPolicyFrom(r.subscription, r.grants, usageIncluded, now) })
 }
 ```
 
