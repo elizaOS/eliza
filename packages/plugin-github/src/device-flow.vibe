@@ -2,7 +2,7 @@
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { IAgentRuntime } from "@elizaos/core"
 import { fileReceipt, type Sender } from "../gen/_machine.ts"
-import { initial, machineOver, enabled, type GithubDeviceBinding, type GithubDeviceFlow, type GithubDeviceObservation, type GithubDeviceState } from "../gen/github__deviceFlow.effect.vibe"
+import { initial, machineOver, enabled, Rejected, type GithubDeviceBinding, type GithubDeviceFlow, type GithubDeviceObservation, type GithubDeviceState } from "../gen/github__deviceFlow.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
 module node {
@@ -114,8 +114,11 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       const before = try model.state()
       const nowMs = try Clock.currentTimeMillis
       if (enabled(before, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")) {
-        const expired = try model.expire(nowMs, From.deviceHost)
-        recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, expired.state)
+        const expired = model.expire(nowMs, From.deviceHost) catch effect (error) => {
+          if (error instanceof Rejected) return undefined
+          throw error
+        }
+        if (expired !== undefined) recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, expired.state)
       }
       const current = try model.state()
       if (current.phase === "GitHubDeviceExpired") return { status: "expired" as const }
@@ -123,7 +126,17 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       if (current.phase === "GitHubDeviceComplete" || current.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
       const poll = { type: "pollGitHubDevice" as const, binding, nowMs }
       if (!enabled(current, poll, "GitHubDeviceHost")) return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.ceil((current.nextPollAt - nowMs) / 1000)) }
-      const polled = try model.poll(binding, nowMs, From.deviceHost)
+      const polled = model.poll(binding, nowMs, From.deviceHost) catch effect (error) => {
+        if (error instanceof Rejected) return undefined
+        throw error
+      }
+      if (polled === undefined) {
+        const raced = try model.state()
+        if (raced.phase === "GitHubDeviceExpired") return { status: "expired" as const }
+        if (raced.phase === "GitHubDeviceDenied") return { status: "denied" as const }
+        if (raced.phase === "GitHubDeviceComplete" || raced.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
+        return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.ceil((raced.nextPollAt - nowMs) / 1000)) }
+      }
       recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, polled.state)
       const response = (effect {
         const message = try githubDeviceForm("/login/oauth/access_token", new URLSearchParams({ client_id: clientId, device_code: Redacted.value(deviceCode), grant_type: "urn:ietf:params:oauth:grant-type:device_code" }))

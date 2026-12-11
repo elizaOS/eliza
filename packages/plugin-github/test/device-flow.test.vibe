@@ -169,4 +169,35 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       })
     }
   })
+  it.effect("answers an overlapping poll as pending with one provider request instead of leaking the machine rejection (spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry")", () => effect {
+    const runtime = recordingRuntime([])
+    const gate = try Deferred.make<void>()
+    const startedPoll = try Deferred.make<void>()
+    let tokenRequests = 0
+    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        return { json: challengeJson("dev-code-5", "QRST-7890") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        tokenRequests += 1
+        return gatedPending(startedPoll, gate)
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+    provide layer {
+      const flow = try startGitHubDeviceConnection(runtime, "agent-1")
+      const first = try Effect.forkChild(flow.poll(flow.flowId, "agent-1"))
+      const second = try Effect.forkChild(flow.poll(flow.flowId, "agent-1"))
+      try Deferred.await(startedPoll)
+      const overlapping = try Fiber.join(second)
+      try Effect.try(() => {
+        assert.deepStrictEqual(overlapping, { status: "pending", retryAfterSeconds: 5 })
+        assert.strictEqual(tokenRequests, 1)
+      })
+      try Deferred.succeed(gate, undefined)
+      const settled = try Fiber.join(first)
+      try Effect.try(() => assert.deepStrictEqual(settled, { status: "pending", retryAfterSeconds: 5 }))
+    }
+  })
+
 })
