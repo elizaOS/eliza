@@ -450,7 +450,7 @@ function messagingApiMethods(ctx: HttpServiceCtx): Omit<
     },
     async react(chat, message, emoji, signal) {
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
-      if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "REACTION_FAILED", "Failed to react to Signal message.");
+      if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "REACTION_FAILED", "Failed to react to Signal message.")
       const rows = state.messages.get(chat) ?? []
       const target = rows.find((m) => m.id === message)
       if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
@@ -465,7 +465,7 @@ function messagingApiMethods(ctx: HttpServiceCtx): Omit<
       if (target === undefined || !target.out) throw new SignalWireError(403, "EDIT_FORBIDDEN", "Only your own messages can be edited.")
       if ((target.editCount ?? 0) >= 10) throw new SignalWireError(409, "EDIT_LIMIT_REACHED", "Signal allows fewer than 10 edits per message.")
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", edit: { targetSentTimestamp: message, body: text } }, signal)
-      if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "EDIT_FAILED", "Failed to edit Signal message.");
+      if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "EDIT_FAILED", "Failed to edit Signal message.")
       const updated: SignalMessage = { ...target, text, editCount: (target.editCount ?? 0) + 1, editedAt: Date.now() }
       state.messages.set(chat, rows.map((m) => m.id === message ? updated : m))
       emit({ kind: "changed", chat })
@@ -475,7 +475,7 @@ function messagingApiMethods(ctx: HttpServiceCtx): Omit<
       const rows = state.messages.get(chat) ?? []
       if (forEveryone) {
         const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", deleteForEveryone: message }, signal)
-        if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "DELETE_FAILED", "Failed to delete Signal message for everyone.");
+        if (res.status >= 400) throw new SignalWireError(res.status, readStr(res.data, "code") ?? "DELETE_FAILED", "Failed to delete Signal message for everyone.")
         state.messages.set(chat, rows.map((m) => m.id === message ? { ...m, text: "", deletedForEveryone: true } : m))
       } else {
         state.messages.set(chat, rows.map((m) => m.id === message ? { ...m, deletedForMe: true } : m))
