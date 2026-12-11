@@ -1,0 +1,34 @@
+// spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"; spec/core/identityGroups.md, "Every registered identity belongs to one registered canonical root"
+import { assert, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+it.effect("UnionFind treats NaN as its own root instead of looping forever (spec/core/identityGroups.md, \"Every registered identity belongs to one registered canonical root\")", () =>
+  effect {
+    const actual = try Effect.try(() => {
+      const numbers = new UnionFind<number>()
+      numbers.add(Number.NaN)
+      numbers.add(1)
+      const rootIsNaN = Number.isNaN(numbers.find(Number.NaN))
+      numbers.union(Number.NaN, 1)
+      const strings = new UnionFind<string>(["a", "b", "c"])
+      strings.union("a", "b")
+      return {
+        rootIsNaN,
+        nanConnectedToOne: numbers.connected(Number.NaN, 1),
+        nanConnectedToItself: numbers.connected(Number.NaN, Number.NaN),
+        nanComponentSize: numbers.componentOf(Number.NaN).length,
+        groupSizes: [...numbers.groups().values()].map((group) => group.length),
+        stringsConnected: strings.connected("a", "b"),
+        stringsSeparate: strings.connected("a", "c"),
+      }
+    })
+    assert.deepStrictEqual(actual, {
+      rootIsNaN: true,
+      nanConnectedToOne: true,
+      nanConnectedToItself: true,
+      nanComponentSize: 2,
+      groupSizes: [2],
+      stringsConnected: true,
+      stringsSeparate: false,
+    })
+  })
