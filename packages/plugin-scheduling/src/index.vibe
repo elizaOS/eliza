@@ -180,18 +180,20 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: next ?? null }
   }
   if (spec.kind === "interval") {
-    const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
-    return { due, nextFireAtMs: next > 0 ? next : null }
+    if (spec.intervalMs <= 0) return { due, nextFireAtMs: null }
+    let next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
+    if (next <= nowMs) next += Math.ceil((nowMs - next + 1) / spec.intervalMs) * spec.intervalMs
+    return { due, nextFireAtMs: next }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    return { due, nextFireAtMs: spec.atMs > 0 && (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
     return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
   }
   if (spec.kind === "during_window") {
-    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+    return { due, nextFireAtMs: spec.windowStartMs <= spec.windowEndMs && nowMs < spec.windowStartMs ? spec.windowStartMs : null }
   }
   return { due, nextFireAtMs: null }
 }

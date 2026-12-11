@@ -41,6 +41,23 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
   })
 })
 
+it.effect(`Report a next fire time only for a future instant the trigger can fire at (spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically")`, effect () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  const overdue = evaluateTrigger({ kind: "interval", intervalMs: 60_000, lastFiredAt: now - 150_000 }, now)
+  const exactlyDue = evaluateTrigger({ kind: "interval", intervalMs: 60_000, lastFiredAt: now - 60_000 }, now)
+  const epochOnce = evaluateTrigger({ kind: "once", atMs: 0 }, -1000)
+  const invertedWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 10_000, windowEndMs: now + 5_000 }, now)
+  const futureWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 10_000, windowEndMs: now + 20_000 }, now)
+
+  try Effect.try(() => {
+    assert.deepStrictEqual([overdue.due, overdue.nextFireAtMs], [true, now + 30_000])
+    assert.deepStrictEqual([exactlyDue.due, exactlyDue.nextFireAtMs], [true, now + 60_000])
+    assert.deepStrictEqual([epochOnce.due, epochOnce.nextFireAtMs], [false, null])
+    assert.deepStrictEqual([invertedWindow.due, invertedWindow.nextFireAtMs], [false, null])
+    assert.deepStrictEqual([futureWindow.due, futureWindow.nextFireAtMs], [false, now + 10_000])
+  })
+})
+
 it.effect(`Enforce CAS anchor admission while manual runs never consume anchors (spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run")`, effect () => {
   try TestClock.adjust("1 second")
   provide makeMemoryScheduleAnchorsLayer({
