@@ -1,5 +1,5 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/telegram/account.md, "The app's API hash leaves only to its shape check, the MTProto client and the QR login request"
-import { notificationServiceKey, Service, serviceOf, type IAgentRuntime, type NotificationService, type ServiceClass } from "@elizaos/core"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/telegram/account.md, "The app's API hash leaves only to its shape check, the MTProto client and the QR login request"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { notificationServiceKey, Service, serviceOf, truncateWellFormed, type IAgentRuntime, type NotificationService, type ServiceClass } from "@elizaos/core"
 import { showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
 import { telegramAccountEvent, telegramChatDeepLink, telegramProposalDeepLink, type AccountEvent } from "@elizaos/plugin-telegram-client"
 import { openTelegramAgent, telegramAccountProvider, telegramActions, telegramContext, type ProposalNotices } from "./agent.vibe"
@@ -48,7 +48,7 @@ function proposalNoticePort(runtime: IAgentRuntime): ProposalNotices {
   return {
     async show(proposal) {
       await notificationsOf(runtime)?.notify({
-        title: `Telegram message to ${proposal.title} waits for your review`, body: proposal.text.slice(0, noticeLength), category: "message", source: "telegram",
+        title: `Telegram message to ${proposal.title} waits for your review`, body: truncateWellFormed(proposal.text, noticeLength), category: "message", source: "telegram",
         groupKey: proposalNotices, deepLink: telegramProposalDeepLink(proposal.id),
       })
     },

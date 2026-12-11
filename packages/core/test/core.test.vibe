@@ -2611,6 +2611,8 @@ it.effect('Keep explicit degree-and-direction coordinates while swapping nearby 
     message: phonesIn(message),
     truncatedCard: phonesIn(truncatedCard),
     ordinaryContact: phonesIn("Call +415.5550199 for details."),
+    internationalFormatted: phonesIn("Desk +44 20 7946 0958, UK trunk +44 (0) 7700 900123, full +44 207 946 0958, Tokyo +81-3-3580-3311, Berlin +49 30 901820, Paris +33 1 42 68 53 00, Mumbai +91 98765 43210."),
+    tooManyDigits: phonesIn("vec +1 100 200 300 400 500 600"),
     exactLimit: phonesIn("The boundary is at 180.0000000° W."),
     beyondLimit: phonesIn("Recorded as 180.0000001° E."),
     wrongDirection: phonesIn("Recorded as 139.6917064° N."),
@@ -2623,6 +2625,16 @@ it.effect('Keep explicit degree-and-direction coordinates while swapping nearby 
     message: [contact],
     truncatedCard: [contact],
     ordinaryContact: ["415.5550199"],
+    internationalFormatted: [
+      "+44 20 7946 0958",
+      "+44 (0) 7700 900123",
+      "+44 207 946 0958",
+      "+81-3-3580-3311",
+      "+49 30 901820",
+      "+33 1 42 68 53 00",
+      "+91 98765 43210",
+    ],
+    tooManyDigits: [],
     exactLimit: [],
     beyondLimit: ["180.0000001"],
     wrongDirection: ["139.6917064"],
@@ -3023,6 +3035,20 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     lateEntered.resolve()
     await lateGate.promise
   })
+
+  // spec/core/plugins.md, "Story: Load and roll back a plugin"
+  const keptSetting = { key: "J04_KEPT_KEY", aliases: [], secret: true, fromProcess: false } as const
+  try host(() => runtime.registerPlugin({ name: "j04-kept", description: "j04", settings: [keptSetting] }))
+  const sealedFailure = new Error("j04 sealed init failed")
+  const leakedSetting = { key: "J04_LEAKED_KEY", aliases: ["J04_LEAKED_ALIAS"], secret: true, fromProcess: false } as const
+  const concurrentSetting = { key: "J04_CONCURRENT_KEY", aliases: [], secret: true, fromProcess: false } as const
+  const sealedRollbackFailure = try Effect.flip(host(() => runtime.registerPlugin({ name: "j04-sealed-failing", description: "j04", settings: [leakedSetting], init: async () => {
+    await runtime.registerPlugin({ name: "j04-concurrent", description: "j04", settings: [concurrentSetting] })
+    throw sealedFailure
+  } })))
+  const readSealed = (key: string) => Effect.runSync(Effect.match(Effect.try(() => runtime.getSetting(key)), { onFailure: () => "refused", onSuccess: () => "read" }))
+  const sealedRollback = [sealedRollbackFailure === sealedFailure, readSealed("J04_KEPT_KEY"), readSealed("J04_LEAKED_KEY"), readSealed("J04_LEAKED_ALIAS"), readSealed("J04_CONCURRENT_KEY")]
+
   try host(() => runtime.registerPlugin({ name: "j04-late", description: "j04", services: [late.Probe] }))
   try host(() => lateEntered.promise)
   const unloading = try forkChild(host(() => runtime.unloadPlugin("j04-late")))
@@ -3037,7 +3063,7 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     reported("AgentRuntime.serviceStart").filter(([, type]) => type === "j04-late"),
   ]
 
-  try Effect.try(() => assert.deepStrictEqual([joined, rolledBack, reloaded, acquired, delivered, dispatched, adapterKept, builderRun, eagerRun, retired], [
+  try Effect.try(() => assert.deepStrictEqual([joined, rolledBack, reloaded, acquired, delivered, dispatched, adapterKept, builderRun, eagerRun, sealedRollback, retired], [
     [[true, true], ["init", "caller 0", "caller 1", "init"], 2, 1],
     [true, ["incumbent"], 1, 1, null, false],
     ["j04-epoch", ["TWO"], ["j04-epoch"]],
@@ -3054,6 +3080,7 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     [true, true, [["runPluginMigrations", ["j04-adapter"]]], []],
     [[["first", "first closure"], ["second", "second closure"]], false, "j04-built", ["Start function not defined for service j04-unstarted"], undefined],
     [3, [true, true], true],
+    [true, "refused", "read", "read", "refused"],
     [[[1, 1], [1, 1], [1, 1], [1, 1]], [null, null, null, null], [["Runtime stop requested while service j04-late was starting", "j04-late"]]],
   ]))
 }, 120_000)
@@ -6561,4 +6588,35 @@ it.live('A header value carrying any control character except tab fails as a typ
   try validateHeaderSafeString("a\tb", "x-test", "test.method")
   try validateHeaderSafeString("text/plain; charset=utf-8", "x-test", "test.method")
   try validateHeaderRecord({ "x-a": "ok" }, "headers", "test.method")
+})
+
+it.effect('A later send handler keeps the message connector it shares a source with (spec/core/concurrentConnectors.md, "Shared descriptors expose distinct capabilities to independent calls")', effect () => {
+  const runtime = try kernel({})
+  const sent: string[] = []
+  const edited: string[] = []
+  const typed: string[] = []
+  try Effect.try(() => runtime.registerMessageConnector({
+    source: "x",
+    capabilities: ["send_message", "edit_message"],
+    sendHandler: async (_runtime, target, content) => {
+      sent.push(`connector:${content.text ?? ""}`)
+    },
+    editHandler: async () => {
+      edited.push("edited")
+    },
+    typingHandler: async () => {
+      typed.push("typing")
+    },
+  }))
+  try Effect.try(() => runtime.registerSendHandler("x", async (_runtime, target, content) => {
+    sent.push(`late:${content.text ?? ""}`)
+  }))
+  const found = try Effect.try(() => runtime.getMessageConnectors().find((connector) => connector.source === "x"))
+  try host(() => runtime.sendMessageToTarget({ source: "x", channelId: "c1" }, { text: "hello", agentVoiced: true }))
+  try host(() => runtime.editMessageOnTarget({ source: "x", channelId: "c1" }, "m1", { text: "fixed", agentVoiced: true }))
+  try host(() => runtime.sendTypingOnTarget({ source: "x", channelId: "c1" }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, "sendHandler" in (found ?? {}), sent, edited, typed],
+    [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
+  ))
 })
