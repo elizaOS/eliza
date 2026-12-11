@@ -56,6 +56,16 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.strictEqual(chunkText("empty", "   \n\t  ").length, 0)
     })
 
+    const longWordParagraph = "word ".repeat(400).trim()
+    const nanOverlapChunks = chunkText("doc-nan-overlap", longWordParagraph, { maxChars: 240, overlapChars: Number.NaN })
+    const nanMaxChunks = chunkText("doc-nan-max", longWordParagraph, { maxChars: Number.NaN })
+    try Effect.try(() => {
+      assert.strictEqual(nanOverlapChunks.length > 1, true)
+      assert.strictEqual(nanOverlapChunks[nanOverlapChunks.length - 1].text.endsWith("word"), true)
+      assert.strictEqual(nanMaxChunks.length > 1, true)
+      assert.strictEqual(nanMaxChunks.every((chunk) => chunk.text.length <= 600), true)
+    })
+
     const hybridChunks = [
       { chunkId: "a#0", docId: "a", index: 0, text: "Rust memory safety and ownership borrow checker", tokens: ["rust", "memory", "safety", "ownership", "borrow", "checker"], embedding: [1, 0, 0] },
       { chunkId: "b#0", docId: "b", index: 0, text: "Garden vegetables tomatoes carrots and basil", tokens: ["garden", "vegetables", "tomatoes", "carrots", "basil"], embedding: [0, 1, 0] },
