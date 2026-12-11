@@ -1,4 +1,4 @@
-// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"
 import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import {
@@ -11,6 +11,7 @@ import {
   makeDatabaseTodoStore,
   makeDatabaseTodoStoreLayer,
   makeMemoryTodoStoreLayer,
+  normalizeTodoText,
   previewClearTodos,
   renameTodoItem,
   setTodoItemStatus,
@@ -225,4 +226,15 @@ it.effect(`Concurrent creates on the database store both persist with distinct i
       assert.deepStrictEqual(rows.map((row) => row.value.todoId).sort(), [1, 2])
     })
   }
+})
+
+it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos.md, "A change by text applies only when exactly one item matches")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeTodoText("Learn C"), "learn c")
+    assert.strictEqual(normalizeTodoText("Learn C++"), "learn c++")
+    assert.strictEqual(normalizeTodoText("Learn C#"), "learn c#")
+    assert.strictEqual(normalizeTodoText("buy milk."), normalizeTodoText("Buy milk"))
+    assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
+    assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
+  })
 })

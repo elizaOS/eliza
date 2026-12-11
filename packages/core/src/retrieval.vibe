@@ -68,6 +68,15 @@ const isDouble = (char: number): boolean => {
 }
 
 const isShortV = (w: number[], len: number): boolean => {
+  if (
+    len >= 4
+    && w[len - 4] === 112
+    && w[len - 3] === 97
+    && w[len - 2] === 115
+    && w[len - 1] === 116
+  ) {
+    return true
+  }
   return (
     len >= 2
     && isV(w[len - 2])
@@ -88,6 +97,8 @@ const stemException = (word: string): string | undefined => {
   if (word.length > 6) return undefined
   switch (word) {
     case "ski":
+      return "ski"
+    case "skis":
       return "ski"
     case "skies":
       return "sky"
@@ -156,7 +167,27 @@ const prepareStem = (word: string): StemWord & { yFound: boolean } => {
         && w[1] === 114
         && w[2] === 115
         && w[3] === 101
-        && w[4] === 110))
+        && w[4] === 110)
+      || (w[0] === 108
+        && w[1] === 97
+        && w[2] === 116
+        && w[3] === 101
+        && w[4] === 114)
+      || (w[0] === 101
+        && w[1] === 109
+        && w[2] === 101
+        && w[3] === 114
+        && w[4] === 103)
+      || (w[0] === 111
+        && w[1] === 114
+        && w[2] === 103
+        && w[3] === 97
+        && w[4] === 110)
+      || (w[0] === 105
+        && w[1] === 110
+        && w[2] === 116
+        && w[3] === 101
+        && w[4] === 114))
   ) {
     r1 = 5
   } else if (
@@ -169,6 +200,25 @@ const prepareStem = (word: string): StemWord & { yFound: boolean } => {
     && w[5] === 110
   ) {
     r1 = 6
+  } else if (
+    l >= 7
+    && w[0] === 117
+    && w[1] === 110
+    && w[2] === 105
+    && w[3] === 118
+    && w[4] === 101
+    && w[5] === 114
+    && w[6] === 115
+  ) {
+    r1 = 7
+  } else if (
+    l >= 4
+    && w[0] === 112
+    && w[1] === 97
+    && w[2] === 115
+    && w[3] === 116
+  ) {
+    r1 = 4
   } else {
     while (r1 < l && isV(w[r1])) ++r1
     if (r1 < l) ++r1
@@ -181,7 +231,7 @@ const prepareStem = (word: string): StemWord & { yFound: boolean } => {
   return { w, l, rv, r1, r2, yFound }
 }
 
-const UNCHANGED_AFTER_STEP1A = new Set(["inning", "outing", "exceed", "canning", "herring", "earring", "proceed", "succeed"])
+const UNCHANGED_AFTER_STEP1A = new Set(["inning", "outing", "exceed", "canning", "herring", "earring", "evening", "proceed", "succeed"])
 
 const isUnchangedAfterStep1a = ({ w, l }: StemWord): boolean =>
   (l === 6 || l === 7) && UNCHANGED_AFTER_STEP1A.has(String.fromCharCode(...w.slice(0, l)))
@@ -208,7 +258,9 @@ const step1a = (s: StemWord): void => {
 const step1bc = (s: StemWord): void => {
   const { w, r1, rv } = s
   let l = s.l
-  let ll = l >= 2 && w[l - 1] === 121 && w[l - 2] === 108 ? l - 2 : l
+  const endsLy = l >= 2 && w[l - 1] === 121 && w[l - 2] === 108
+  let ll = endsLy ? l - 2 : l
+  let ingOnly = false
   if (ll >= 3) {
     if (w[ll - 3] === 101 && w[ll - 2] === 101 && w[ll - 1] === 100) {
       if (ll >= r1 + 3) l = ll - 1
@@ -217,10 +269,15 @@ const step1bc = (s: StemWord): void => {
         ll -= 2
       } else if (w[ll - 3] === 105 && w[ll - 2] === 110 && w[ll - 1] === 103) {
         ll -= 3
+        ingOnly = !endsLy
       } else ll = -1
       if (ll >= 0 && rv <= ll) {
         l = ll
-        if (l >= 2) {
+        if (ingOnly && l === 2 && w[1] === 121 && !isV(w[0])) {
+          w[1] = 105
+          w[2] = 101
+          l = 3
+        } else if (l >= 2) {
           if (
             (w[l - 1] === 116 && w[l - 2] === 97)
             || (w[l - 1] === 108 && w[l - 2] === 98)
@@ -228,7 +285,11 @@ const step1bc = (s: StemWord): void => {
           ) {
             w[l] = 101
             ++l
-          } else if (w[l - 2] === w[l - 1] && isDouble(w[l - 1])) {
+          } else if (
+            w[l - 2] === w[l - 1]
+            && isDouble(w[l - 1])
+            && !(l === 3 && (w[0] === 97 || w[0] === 101 || w[0] === 111))
+          ) {
             --l
           } else if (r1 >= l && isShortV(w, l)) {
             w[l] = 101
