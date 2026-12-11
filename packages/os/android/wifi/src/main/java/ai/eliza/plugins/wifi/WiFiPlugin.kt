@@ -183,8 +183,19 @@ open class WiFiPlugin : Plugin() {
             }
         } else if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             // An explicit platform check, so a consuming app's lint sees the guard.
-            manager.scanResults.firstOrNull { it.BSSID == info.bssid }?.let {
-                WiFiStateReader.isSecured(it.capabilities)
+            val bssid = info.bssid
+            if (bssid == null) {
+                null
+            } else {
+                try {
+                    manager.scanResults.firstOrNull { it.BSSID == bssid }?.let {
+                        WiFiStateReader.isSecured(it.capabilities)
+                    }
+                } catch (error: SecurityException) {
+                    // error-policy:J1 Location access was withdrawn after the permission check.
+                    call.reject("Android denied the Wi-Fi scan results", "LOCATION_PERMISSION_REQUIRED", error)
+                    return
+                }
             }
         } else null
         if (secured == null) {
