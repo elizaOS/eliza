@@ -65,6 +65,11 @@ public final class ContactsEditor {
     public final String reason;
     Incomplete(String reason) { super(reason, null, false, false); this.reason = reason; }
   }
+  /** Grown past {@link #MAX_RAW_CONTACTS} merged raw contacts: incomplete to read, stale to write. */
+  public static final class TooManyRawContacts extends Incomplete {
+    private static final long serialVersionUID = 1L;
+    TooManyRawContacts() { super(ContactsCatalog.TOO_MANY_FIELDS); }
+  }
 
   private final ContentResolver resolver;
   public ContactsEditor(Context context) { resolver = context.getContentResolver(); }
@@ -205,13 +210,13 @@ public final class ContactsEditor {
   private static final String LIVE_CONTACT = ContactsContract.RawContacts.CONTACT_ID + "=? AND " + ContactsContract.RawContacts.DELETED + "=0";
 
   /** {rawContactId, version} of every live raw contact of the contact, lowest ID first; empty when the contact is gone. */
-  private List<long[]> rawContacts(long contact, CancellationSignal cancel) {
+  private List<long[]> rawContacts(long contact, CancellationSignal cancel) throws TooManyRawContacts {
     List<long[]> out = new ArrayList<>();
     try (Cursor rows = resolver.query(ContactsContract.RawContacts.CONTENT_URI, new String[] { ContactsContract.RawContacts._ID, ContactsContract.RawContacts.VERSION },
         LIVE_CONTACT, new String[] { String.valueOf(contact) }, ContactsContract.RawContacts._ID + " ASC", cancel)) {
       if (rows == null) throw new IllegalStateException("Contacts provider unavailable");
       while (rows.moveToNext()) {
-        if (out.size() >= MAX_RAW_CONTACTS) throw new IllegalStateException("Too many merged contacts");
+        if (out.size() >= MAX_RAW_CONTACTS) throw new TooManyRawContacts();
         out.add(new long[] { rows.getLong(0), rows.getLong(1) });
       }
     }
@@ -420,6 +425,8 @@ public final class ContactsEditor {
   private boolean changedSince(long contact, String version) {
     try {
       return !version(rawContacts(contact, null)).equals(version);
+    } catch (TooManyRawContacts grown) {
+      return true;
     } catch (RuntimeException unreadable) {
       return false;
     }
@@ -441,7 +448,7 @@ public final class ContactsEditor {
             return out;
           }
         }
-      } catch (RuntimeException unreadable) {
+      } catch (TooManyRawContacts | RuntimeException unreadable) {
         // The provider can disappear or revoke read access after it committed the write.
       }
     }
@@ -552,6 +559,8 @@ public final class ContactsEditor {
     final List<long[]> raws;
     try {
       raws = rawContacts(contact, cancel);
+    } catch (TooManyRawContacts grown) {
+      return "stale";
     } catch (RuntimeException unreadable) {
       return "failed";
     }
@@ -591,6 +600,8 @@ public final class ContactsEditor {
     final List<long[]> raws;
     try {
       raws = rawContacts(contact, null);
+    } catch (TooManyRawContacts grown) {
+      return status("stale");
     } catch (RuntimeException unreadable) {
       return status("failed");
     }
