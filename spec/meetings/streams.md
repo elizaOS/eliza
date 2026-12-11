@@ -175,8 +175,8 @@ pure def stepMonotonicGenerationAndSegments(before: SpeakerStream, after: Speake
 pure def sometimesCapRetainsPostCapAudio(s: SpeakerStream): bool =
   not(s.inFlight) and s.confirmedSegments >= 1 and s.totalSamples > 0
 
-pure def sometimesFlushPendingDrainsOnResult(s: SpeakerStream): bool =
-  not(s.inFlight) and s.confirmedSegments >= 1 and s.totalSamples > 0
+pure def sometimesFlushDeferredDuringSubmit(s: SpeakerStream): bool =
+  s.flushPending and s.inFlight and s.capSubmittedSamples == 0 and unconfirmedCount(s) > 0
 
 pure def sometimesStaleResultIgnoredAfterReset(s: SpeakerStream): bool =
   s.generation >= 1 and not(s.inFlight) and s.confirmedSegments >= 1
@@ -185,6 +185,6 @@ pure val chunkSamplesValues = Set(0, 2, 4, 5)
 pure val responseGenValues = Set(-1, 0, 1, 2)
 pure val advanceSamplesValues = Set(-1, 0, 2, 4)
 pure val eval_witness_sometimesCapRetainsPostCapAudio = (("feedAudio", 4), ("feedAudio", 4), "submitHardCap", ("feedAudio", 2), "requestFlushDuringCap", ("handleResult", 0, 0, true))
-pure val eval_witness_sometimesFlushPendingDrainsOnResult = (("feedAudio", 2), ("feedAudio", 2), "submitInterim", "requestFlushDuringSubmit", ("handleResult", 0, 0, true))
+pure val eval_witness_sometimesFlushDeferredDuringSubmit = (("feedAudio", 2), ("feedAudio", 2), "submitInterim", "requestFlushDuringSubmit")
 pure val eval_witness_sometimesStaleResultIgnoredAfterReset = (("feedAudio", 2), "submitIdleFlush", ("handleResult", 0, 0, true), ("handleResult", 0, 2, true))
 ```
