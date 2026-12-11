@@ -169,4 +169,30 @@ public final class PasswordVaultEntriesInstrumentedTest {
       if (keys.containsAlias(alias)) keys.deleteEntry(alias);
     }
   }
+
+  @Test public void unpairedSurrogatesAreRefusedInsteadOfStoredMangled() throws Exception {
+    File root = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getNoBackupFilesDir(), "password-surrogates-" + UUID.randomUUID());
+    String alias = "eliza.password-surrogates-test." + UUID.randomUUID();
+    byte[] aad = "fixture-host/passwords/surrogates".getBytes(StandardCharsets.UTF_8);
+    PasswordVaultStore vault = new PasswordVaultStore(root, alias, aad, (PasswordVaultStore.KeyPolicy) null);
+    try {
+      try { vault.saveEntry(null, "Example", "fixture-user", Arrays.asList("https://example.test"), "a\uD800b"); fail("Accepted unpaired surrogate password"); }
+      catch (java.io.IOException expected) { assertEquals("Enter a password", expected.getMessage()); }
+      try { vault.saveEntry(null, "a\uDC00b", "fixture-user", Arrays.asList("https://example.test"), "synthetic"); fail("Accepted unpaired surrogate label"); }
+      catch (java.io.IOException expected) { assertEquals("Enter a name", expected.getMessage()); }
+      try { vault.saveEntry(null, "Example", "a\uD800b", Arrays.asList("https://example.test"), "synthetic"); fail("Accepted unpaired surrogate username"); }
+      catch (java.io.IOException expected) { assertEquals("Enter a shorter username", expected.getMessage()); }
+      try { vault.save(null, "https://legacy.example.test", "legacy-user", "a\uD800b"); fail("Legacy save accepted unpaired surrogate password"); }
+      catch (java.io.IOException expected) {}
+      try { vault.save(null, "https://legacy.example.test", "a\uDC00b", "synthetic"); fail("Legacy save accepted unpaired surrogate username"); }
+      catch (java.io.IOException expected) {}
+      assertEquals(0, vault.entries().length());
+      String paired = "a\uD83D\uDD10b";
+      String id = vault.saveEntry(null, paired, paired, Arrays.asList("https://example.test"), paired);
+      PasswordVaultStore reopened = new PasswordVaultStore(root, alias, aad, (PasswordVaultStore.KeyPolicy) null);
+      assertEquals(paired, reopened.get(id).getString("password"));
+      assertEquals(paired, reopened.entries().getJSONObject(0).getString("label"));
+      assertEquals(paired, reopened.entries().getJSONObject(0).getString("username"));
+    } finally { vault.destroy(); }
+  }
 }

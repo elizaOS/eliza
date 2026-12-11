@@ -384,11 +384,21 @@ public class PasswordVaultStore {
     return added;
   }
 
+  private static boolean wellFormed(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (Character.isHighSurrogate(c)) {
+        if (++i >= value.length() || !Character.isLowSurrogate(value.charAt(i))) return false;
+      } else if (Character.isLowSurrogate(c)) return false;
+    }
+    return true;
+  }
+
   private static String putEntry(JSONArray records, String id, String label, String username, List<String> facets, String password) throws Exception {
     String name = label == null ? "" : label.trim();
-    if (name.isEmpty() || name.length() > MAX_LABEL) throw new IOException("Enter a name");
-    if (username == null || username.length() > MAX_USERNAME) throw new IOException("Enter a shorter username");
-    if (password != null && (password.isEmpty() || password.length() > MAX_PASSWORD)) throw new IOException("Enter a password");
+    if (name.isEmpty() || name.length() > MAX_LABEL || !wellFormed(name)) throw new IOException("Enter a name");
+    if (username == null || username.length() > MAX_USERNAME || !wellFormed(username)) throw new IOException("Enter a shorter username");
+    if (password != null && (password.isEmpty() || password.length() > MAX_PASSWORD || !wellFormed(password))) throw new IOException("Enter a password");
     if (facets == null || facets.isEmpty() || facets.size() > MAX_BINDINGS) throw new IOException("Add at least one website or app");
     LinkedHashSet<String> normalized = new LinkedHashSet<>();
     for (String facet : facets) normalized.add(PasswordFacets.normalize(facet));
@@ -442,7 +452,7 @@ public class PasswordVaultStore {
   }
   public synchronized String save(String id, String website, String username, String password) throws Exception {
     String normalized=origin(website);
-    if(username == null || username.isEmpty() || username.length()>1024 || password == null || password.isEmpty() || password.length()>16384) throw new IOException("Enter a username and password");
+    if(username == null || username.isEmpty() || username.length()>1024 || !wellFormed(username) || password == null || password.isEmpty() || password.length()>16384 || !wellFormed(password)) throw new IOException("Enter a username and password");
     JSONArray records=load(); int found=-1;
     if(id != null) for(int i=0;i<records.length();i++) if(records.getJSONObject(i).getString("id").equals(id)) found=i;
     if(id != null && found<0) throw new IOException("Password no longer exists");
