@@ -304,6 +304,7 @@ export class InboxUnsubscribeService {
       unsubscribeMethod: EmailUnsubscribeMethod; unsubscribeHttpUrl: string | null; unsubscribeMailto: string | null; listUnsubscribePost: string | null
       sampleSubjects: string[]; latestMessageId: string; latestThreadId: string; allMessageIds: string[]; allThreadIds: string[]
     }>()
+    const mechanismSeenAt = new Map<string, string>()
 
     for (const msg of messages) {
       const email = extractAsciiEmailAddress(msg.fromEmail ?? msg.from)
@@ -323,7 +324,16 @@ export class InboxUnsubscribeService {
           sampleSubjects: msg.subject ? [msg.subject] : [], latestMessageId: msg.id, latestThreadId: msg.threadId,
           allMessageIds: [msg.id], allThreadIds: [msg.threadId],
         })
+        if (method !== "manual_only") mechanismSeenAt.set(email, msg.receivedAt)
       } else {
+        if (method !== "manual_only" && msg.receivedAt >= (mechanismSeenAt.get(email) ?? "")) {
+          mechanismSeenAt.set(email, msg.receivedAt)
+          existing.unsubscribeMethod = method
+          existing.unsubscribeHttpUrl = targets.httpUrl
+          existing.unsubscribeMailto = targets.mailto
+          existing.listUnsubscribePost = listUnsubPost
+          if (listId !== null) existing.listId = listId
+        }
         existing.messageCount += 1
         if (msg.receivedAt < existing.firstSeenAt) existing.firstSeenAt = msg.receivedAt
         if (msg.receivedAt >= existing.latestSeenAt) {
