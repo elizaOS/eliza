@@ -261,9 +261,12 @@ public abstract class TelecomCallActivity extends Activity {
             showHoldControl() && details != null && details.can(Call.Details.CAPABILITY_HOLD));
         StringBuilder shown = new StringBuilder().append(id).append('\n').append(state).append('\n').append(keypadOpen)
             .append('\n').append(caller.name).append('\n').append(caller.number).append('\n').append(System.identityHashCode(caller.photo))
-            .append('\n').append(controls.mute && audio.isMuted())
+            // Presence bits as well as state: audio arriving while unmuted (or leaving) changes
+            // which controls build() draws without changing any value above.
+            .append('\n').append(controls.mute).append('/').append(controls.mute && audio.isMuted())
             .append('\n').append(controls.speaker ? audio.getRoute() + "/" + phoneRoutes : "")
-            .append('\n').append(controls.hold);
+            .append('\n').append(controls.answer).append('/').append(controls.decline).append('/')
+            .append(controls.end).append('/').append(controls.keypad).append('/').append(controls.hold);
         String[] chips = new String[ids.size()];
         for (int i = 0; i < chips.length; i++) {
             String other = ids.get(i);

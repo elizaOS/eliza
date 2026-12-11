@@ -150,7 +150,7 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String.raw`/\b((?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16})\b/g`,
   String.raw`\b(ghp_[A-Za-z0-9]{20,})\b`,
   String.raw`\b(github_pat_[A-Za-z0-9_]{20,})\b`,
-  String.raw`\b(xox[baprs]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
+  String.raw`\b(xox[baprsoe]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
   String.raw`\b(xapp-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
   String.raw`\b(gsk_[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])`,
   String.raw`\b(AIza[0-9A-Za-z\-_]{20,})(?![0-9A-Za-z\-_])`,

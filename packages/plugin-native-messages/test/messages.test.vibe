@@ -155,6 +155,23 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
   })
   const partialStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-2")! }, partialBridge.client)
 
+  const cancelledBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "cancelled",
+    smsParts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "unknown", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "unknown", delivery: "unknown" },
+    ],
+  })
+  const cancelledStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-cancelled")! }, cancelledBridge.client)
+
+  const deniedBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "denied",
+    smsParts: [],
+  })
+  const deniedStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-denied")! }, deniedBridge.client)
+
   const sending = classifyNativeSendParts({ expectedParts: 2, appliedParts: 1, rejectedParts: 0, providerAccepted: true })
   const unknown = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
   const notSent = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 2, providerAccepted: false })
@@ -164,6 +181,8 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     smsStatus: smsSent.sendStatus,
     mmsStatus: mmsSent.sendStatus,
     partialStatus: partialStatus.sendStatus,
+    cancelledStatus: cancelledStatus.sendStatus,
+    deniedStatus: deniedStatus.sendStatus,
     sending,
     unknown,
     notSent,
@@ -173,6 +192,8 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     smsStatus: "MessageSent",
     mmsStatus: "MessageSent",
     partialStatus: "MessagePartiallySent",
+    cancelledStatus: "MessageNotSent",
+    deniedStatus: "MessageNotSent",
     sending: "MessageSending",
     unknown: "MessageUnknown",
     notSent: "MessageNotSent",
