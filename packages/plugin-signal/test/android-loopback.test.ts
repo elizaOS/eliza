@@ -154,6 +154,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
         return
       }
       if (req.method === "GET" && path === "/chats") {
+        const chatsLimit = Number(new URLSearchParams(query).get("limit") ?? "0")
         sendJson(200, {
           ok: true,
           chats: [...bridgeFillerChats(chatCount - 1), {
@@ -165,7 +166,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
             lastMessage: "See attached",
             lastMessageAt: 1700000005000,
             unreadCount: state.chatUnread,
-          }],
+          }].slice(0, chatsLimit > 0 ? chatsLimit : undefined),
         })
         return
       }
@@ -391,6 +392,45 @@ it('keeps a locally created loopback chat visible when the bridge list is full (
     assert.strictEqual(fullChatsBody.chats.length, 25)
     assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
     assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+it("only locally created chats are prepended to the loopback chat list", async () => {
+  const bridge = await startMockAlphaSignalBridge(
+    Buffer.from("small").toString("base64"),
+    60,
+  )
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-cached-chats-"))
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    const { api, callRoute } = await openLoopbackHarness(
+      bridge.baseUrl,
+      join(tempDir, "cached-chats-session.json"),
+    )
+    const ready = await callRoute("GET", "/api/signal/account/status")
+    assert.strictEqual(
+      (ready.body as { auth: { stage: string } }).auth.stage,
+      "Authenticated",
+    )
+    await api.chat("aci:" + PEER_UUID, new AbortController().signal)
+    const chatsReply = await callRoute("GET", "/api/signal/account/chats", {
+      query: [["limit", "25"]],
+    })
+    assert.strictEqual(chatsReply.status, 200)
+    const chatsBody = chatsReply.body as {
+      chats: Array<{ chat: string; title: string }>
+    }
+    assert.strictEqual(chatsBody.chats.length, 25)
+    assert.deepStrictEqual(
+      chatsBody.chats.map((chat) => chat.title),
+      Array.from({ length: 25 }, (_, index) => "Bridge " + String(index + 1)),
+    )
   } finally {
     await bridge.close()
     rmSync(tempDir, { recursive: true, force: true })
