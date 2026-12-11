@@ -146,8 +146,13 @@ export function buildInboxSummary(items: readonly InboxItem[], platforms: readon
   return platforms.map((platform) => {
     const matched = items.filter((item) => item.platform === platform)
     let latestAt: string | null = null
+    let latestMs = Number.NEGATIVE_INFINITY
     for (const item of matched) {
-      if (!latestAt || Date.parse(item.receivedAt) > Date.parse(latestAt)) latestAt = item.receivedAt
+      const receivedMs = Date.parse(item.receivedAt)
+      if (Number.isFinite(receivedMs) && receivedMs > latestMs) {
+        latestMs = receivedMs
+        latestAt = item.receivedAt
+      }
     }
     return { platform, count: matched.length, latestAt }
   })
