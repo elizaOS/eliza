@@ -334,6 +334,19 @@ class SecureStoreInstrumentedTest {
         assertTrue(native.remove("test.collision"))
         assertNull(native.get("test.collision"))
         assertEquals("underscored value", native.get("test_collision"))
+        assertTrue(native.remove("test_collision"))
+        native.set("test.collision", "legacy dotted value")
+        assertTrue(valueFile("test.collision").renameTo(legacyFile("test.collision")))
+        assertNull(native.get("test_collision"))
+        assertFalse(native.remove("test_collision"))
+        assertEquals("legacy dotted value", native.get("test.collision"))
+        native.set("test_collision", "underscored value")
+        assertEquals("legacy dotted value", native.get("test.collision"))
+        assertEquals("underscored value", native.get("test_collision"))
+        assertTrue(native.remove("test_collision"))
+        assertEquals("legacy dotted value", native.get("test.collision"))
+        assertTrue(native.remove("test.collision"))
+        assertNull(native.get("test.collision"))
         for (key in listOf("../escape", "nested/key")) {
             try { native.set(key, "value"); fail("Separator key accepted: " + key) }
             catch (_: IllegalArgumentException) {}

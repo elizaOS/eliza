@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -27,7 +28,8 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** The production Capacitor store and its native-only consumers share custody and mutation fencing.
  * Uses the existing key alias, Base64 envelope and logical-key AAD unchanged; slot file names
- * escape '_' and '.' injectively, with the pre-escaping name still read and removed.
+ * escape '_' and '.' injectively; a pre-escaping file is read or removed only after
+ * it authenticates under this key's AAD, since a dotted/underscored sibling shares that name.
  * The fence covers writers in this Android process; this store must not have cross-process writers.
  */
 public final class NativeSecureStore {
@@ -184,12 +186,13 @@ public final class NativeSecureStore {
     public boolean remove(String key) throws Exception {
         requireKey(key, SecureSlotPolicy.SlotRequest.RemoveRequest);
         synchronized (LOCK) {
+            boolean legacyOwned = legacyOwnedBy(key);
             generation++;
-            File[] artifacts = artifacts(key);
+            File[] artifacts = artifacts(key, legacyOwned);
             boolean existed = false;
             for (File artifact : artifacts) existed |= artifact.exists();
             new AtomicFile(valueFile(key)).delete();
-            if (!legacyValueFile(key).equals(valueFile(key))) new AtomicFile(legacyValueFile(key)).delete();
+            if (legacyOwned) new AtomicFile(legacyValueFile(key)).delete();
             for (File artifact : artifacts)
                 if (artifact.exists()) throw new IllegalStateException("Secure value deletion failed");
             return existed;
@@ -211,6 +214,7 @@ public final class NativeSecureStore {
         return generator.generateKey();
     }
     private void writeValue(String key, byte[] plaintext) throws Exception {
+        boolean legacyOwned = legacyOwnedBy(key);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
         cipher.updateAAD(key.getBytes(StandardCharsets.UTF_8));
@@ -229,7 +233,7 @@ public final class NativeSecureStore {
         // The committed value now lives under the unambiguous name; drop any
         // pre-encoding file so it cannot resurrect an older value.
         File legacy = legacyValueFile(key);
-        if (!legacy.equals(valueFile(key))) {
+        if (legacyOwned) {
             new AtomicFile(legacy).delete();
             for (String suffix : new String[] {"", ".bak", ".new"})
                 if (new File(legacy.getPath() + suffix).exists())
@@ -237,17 +241,35 @@ public final class NativeSecureStore {
         }
     }
     private String readValue(String key) throws Exception {
-        File file = null;
-        for (File candidate : new File[] {valueFile(key), legacyValueFile(key)}) {
-            if (candidate.exists() || new File(candidate.getPath() + ".bak").exists()) { file = candidate; break; }
+        File file = valueFile(key);
+        if (file.exists() || new File(file.getPath() + ".bak").exists()) return decryptValue(file, key);
+        File legacy = legacyValueFile(key);
+        if (!legacy.equals(file) && (legacy.exists() || new File(legacy.getPath() + ".bak").exists())) {
+            try {
+                return decryptValue(legacy, key);
+            } catch (AEADBadTagException sibling) {
+                if (CLOCK_DEVICE_SLOT.equals(key)) throw sibling;
+                return null;
+            }
         }
-        if (file == null) {
-            if (CLOCK_DEVICE_SLOT.equals(key)
-                && (new File(valueFile(key).getPath() + ".new").exists()
-                    || new File(legacyValueFile(key).getPath() + ".new").exists()))
-                throw new IllegalStateException("Native device identity commit is incomplete");
-            return null;
+        if (CLOCK_DEVICE_SLOT.equals(key)
+            && (new File(file.getPath() + ".new").exists()
+                || new File(legacy.getPath() + ".new").exists()))
+            throw new IllegalStateException("Native device identity commit is incomplete");
+        return null;
+    }
+    private boolean legacyOwnedBy(String key) throws Exception {
+        File legacy = legacyValueFile(key);
+        if (legacy.equals(valueFile(key))
+            || (!legacy.exists() && !new File(legacy.getPath() + ".bak").exists())) return false;
+        try {
+            decryptValue(legacy, key);
+            return true;
+        } catch (AEADBadTagException sibling) {
+            return false;
         }
+    }
+    private String decryptValue(File file, String key) throws Exception {
         long retained = budget(key).retained();
         byte[] encoded;
         try (InputStream stream = new AtomicFile(file).openRead()) {
@@ -277,9 +299,9 @@ public final class NativeSecureStore {
             return new String(plaintext, StandardCharsets.UTF_8);
         } finally { Arrays.fill(plaintext, (byte) 0); }
     }
-    private File[] artifacts(String key) {
+    private File[] artifacts(String key, boolean legacyOwned) {
         java.util.List<File> files = new java.util.ArrayList<>();
-        for (File file : new File[] {valueFile(key), legacyValueFile(key)})
+        for (File file : legacyOwned ? new File[] {valueFile(key), legacyValueFile(key)} : new File[] {valueFile(key)})
             for (String suffix : new String[] {"", ".bak", ".new"}) {
                 File artifact = new File(file.getPath() + suffix);
                 if (!files.contains(artifact)) files.add(artifact);
