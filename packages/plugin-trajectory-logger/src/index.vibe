@@ -575,7 +575,7 @@ export const trajectoryInspectorRoutes: readonly TrajectoryInspectorRoute[] = [
   },
   {
     method: "GET",
-    path: "/api/trajectories/:id",
+    path: "/api/trajectories/{id}",
     name: "trajectory-detail",
     handler: (service, req) => {
       const id = req.params?.id
