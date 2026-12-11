@@ -220,8 +220,8 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000025", "approve PR 42"), approve, api.layer)
     const applied = try run(runtime, turn("00000000-0000-4000-8000-000000000026", "yes"), approve, api.layer)
     try Effect.try(() => assert.deepStrictEqual({ comment: outcome(comment), changes: outcome(changes), preview: preview.data, applied: outcome(applied), sent: api.sent.map(entry => ({ method: entry.method, body: JSON.parse(entry.body) })) }, {
-      comment: { success: false, text: "A comment or change-request review needs a body." },
-      changes: { success: false, text: "A comment or change-request review needs a body." },
+      comment: { success: false, text: "The GitHub operation is missing required fields." },
+      changes: { success: false, text: "The GitHub operation is missing required fields." },
       preview: { status: "pending" },
       applied: { success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9003" },
       sent: [{ method: "POST", body: { event: "APPROVE", body: "" } }],

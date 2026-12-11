@@ -60,12 +60,13 @@ pure def declassifyToGitHubCredentialFingerprint(t: SecretGitHubToken): str = t
 A new issue needs a title, and any labels or assignees it names must be
 non-empty. Existing issue operations need a positive issue number, and a
 pull request review needs a positive pull request number. Assign and label
-need at least one name, each non-empty, and commenting needs a body. A
-pull request review binds its approval, change request or comment event;
-the boundary parser reads the operation and review action without
-surrounding space or letter case, and `request_changes` names the change
-request as `request-changes` does. The selected account, credential epoch,
-repository and request identifier travel with the complete operation.
+need at least one name, each non-empty, and commenting needs a body, as
+does a comment or change-request review. A pull request review binds its
+approval, change request or comment event; the boundary parser reads the
+operation and review action without surrounding space or letter case,
+and `request_changes` names the change request as `request-changes` does.
+The selected account, credential epoch, repository and request identifier
+travel with the complete operation.
 
 ```quint
 type GitHubReviewKind = ApproveReview | RequestChanges | ReviewComment
@@ -79,7 +80,7 @@ pure def validGitHubMutation(mutation: GitHubMutation): bool = match mutation {
   | ReopenIssue(p) => p.issue > 0
   | CommentIssue(p) => p.issue > 0 and p.body != ""
   | LabelIssue(p) => p.issue > 0 and p.labels.length() > 0 and githubNamesPresent(p.labels)
-  | ReviewPr(p) => p.pullRequest > 0
+  | ReviewPr(p) => p.pullRequest > 0 and (p.reviewKind == ApproveReview or p.reviewBody != "")
 }
 pure def validGitHubRequest(proposal: GitHubRequest): bool = proposal.requestId != "" and proposal.accountId != "" and proposal.credentialEpoch > 0 and proposal.repoOwner != "" and proposal.repoName != "" and validGitHubMutation(proposal.mutation)
 ```
