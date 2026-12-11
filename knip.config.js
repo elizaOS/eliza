@@ -50,6 +50,7 @@ export default {
     "packages/plugin-openai/src/index.vibe": ["duplicates"],
     "packages/plugin-pdf/src/index.vibe": ["duplicates"],
     "packages/plugin-pty/src/index.vibe": ["duplicates"],
+    "packages/plugin-signal/src/index.vibe": ["duplicates"],
     "packages/plugin-slack/src/index.vibe": ["duplicates"],
     "packages/plugin-telegram/src/index.vibe": ["duplicates"],
     "packages/plugin-video/src/index.vibe": ["duplicates"],
@@ -259,6 +260,9 @@ export default {
       "entry": ["gen/workflow__screen{,__list,__runs,__approvals,__sheet,__builder,__generate,__automations,__clock}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-telegram-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-signal-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-maps-client": {

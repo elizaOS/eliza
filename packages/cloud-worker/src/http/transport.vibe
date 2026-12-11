@@ -13,9 +13,9 @@ import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
 import { prepareSynthesis, type PreparedSynthesis } from "../services/speech.vibe"
 import { countInferenceRate, countRateLimits, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
-import { Store } from "../store/connection.vibe"
+import { Store, type Tx } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
-import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
+import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } from "./request-auth.vibe"
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
@@ -64,19 +64,25 @@ function complimentaryComputeRoute(route: Route): boolean {
   return route.area === "ChatCompletionRoutes" || route.area === "BatchSpeechRoutes" || route.area === "SpeechRelayRoutes"
 }
 
-effect function admitPlanRate(route: Route, caller: Caller, now: number, billing: boolean, cache?: InferenceCache): void!Refused!(Deployment | Store) {
+type PlanLimit = number | null | "unavailable"
+
+effect function readPlanLimitIn(tx: Tx, route: Route, caller: Caller, now: number, billing: boolean): PlanLimit!!Deployment {
   const rateClass = route.rateClass
-  if (caller.kind === "anonymous" || rateClass === undefined) return
+  if (caller.kind === "anonymous" || rateClass === undefined) return null
   const compute = complimentaryComputeRoute(route)
   const checkAssignments = compute || (billing && (route.area === "BillingSnapshotRoutes" || route.area === "EntitlementRoutes"))
-  const store = try Store
-  const limit = store.transaction(effect (tx) => {
+  return effect {
     if (checkAssignments) try activateSponsoredAssignments(tx, caller, now, { processGrantCodes: billing })
     const policy = try readPolicy(tx, caller.organizationId, now)
     const approved = compute && (try hasAccountCompute(tx, caller, now))
     return organizationRateApplies(approved, compute) ? planRpm(policy.planKey, rateClass) : null
-  }) catch () => undefined
-  if (limit === undefined) throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  } catch () => "unavailable" as const
+}
+
+effect function enforcePlanRate(route: Route, caller: Caller, limit: PlanLimit, now: number, cache?: InferenceCache): void!Refused!Store {
+  const rateClass = route.rateClass
+  if (caller.kind === "anonymous" || rateClass === undefined) return
+  if (limit === "unavailable") throw refused("ServiceUnavailable", "NoReason", now + 5000)
   if (limit === null) return
   if (cache === undefined) try admit({ subject: caller.organizationId, scope: `plan-${rateClass}`, limit, widthMs: minute })
   else {
@@ -108,6 +114,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   let caller: Caller
+  let planLimit: PlanLimit = null
   let grant: ObservedInferenceGrant | undefined
   let synthesis: PreparedSynthesis | undefined
   let replay: string | undefined
@@ -136,19 +143,35 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
       const denied = try tryPromise({ try: () => countRateLimits(rateCache, now, [{ kind: "maps", name: own.scope, subject: credential.digest, limit: own.limit, windowMs: minute }]), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
       if (denied) throw new Refused({ refusal: denied })
     }
-    if (own === undefined && rateCache !== undefined && route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily") {
-      if (credential?.kind === "deviceKey" || credential?.kind === "lease") {
+    const needsAuth = route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily"
+    if (own === undefined && needsAuth && (credential?.kind === "deviceKey" || credential?.kind === "lease")) {
+      if (rateCache === undefined) try admit({ subject: credential.digest, scope: "device-key", limit: deviceKeyPerMinute, widthMs: minute })
+      else {
         const denied = try tryPromise({ try: () => countInferenceRate(rateCache, now, { kind: "credential", digest: credential.digest }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
         if (denied) throw new Refused({ refusal: denied })
       }
     }
-    caller = authenticate(authorization, route.auth, rateCache === undefined && own === undefined) catch effect (failure) => match (failure) {
-      when Refused: throw failure;
-      default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
+    if (!needsAuth) {
+      caller = { kind: "anonymous" }
+    } else if (credential === undefined) {
+      throw refused("AuthenticationRequired", "CredentialUnknown")
+    } else {
+      const store = try Store
+      const billing = deployment.settings.capabilities.includes("billing")
+      const resolved = store.transaction(effect (tx) => {
+        const verified = try authenticateIn(tx, authorization, route.auth)
+        const resolvedLimit = compute === undefined && offered ? try readPlanLimitIn(tx, route, verified, now, billing) : null
+        return { caller: verified, planLimit: resolvedLimit }
+      }) catch effect (failure) => match (failure) {
+        when Refused: throw failure;
+        default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
+      }
+      caller = resolved.caller
+      planLimit = resolved.planLimit
     }
   }
   if (!offered) throw refused("CapabilityUnavailable")
-  if (compute === undefined) try admitPlanRate(route, caller, now, deployment.settings.capabilities.includes("billing"), rateCache)
+  if (compute === undefined) try enforcePlanRate(route, caller, planLimit, now, rateCache)
   if (authorization !== undefined) {
     const compatible = try compatibleResponse
     if (compatible !== undefined) return compatible

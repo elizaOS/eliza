@@ -1093,6 +1093,17 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
 
   const inference = try makeInferenceModel()
   const redacted = prepareInferenceContent("user", "Token sk-client1234567890", {})
+  const slackLegacy = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+  const slackRefresh = ["xoxe-", "1-", "abcdefghij1234567890"].join("")
+  const slackBot = ["xoxb-", "123456789012-", "1234567890123-", "AbCdEfGhIjKlMnOpQrStUv"].join("")
+  const slackRedacted = [slackLegacy, slackRefresh, slackBot].every((token) => {
+    const prepared = prepareInferenceContent("user", `Token ${token} end`, {})
+    return prepared.ok && typeof prepared.value === "string" && !prepared.value.includes(token)
+  })
+  const slackShort = prepareInferenceContent("user", "Token xoxe-1-abc end", {})
+  const slackWord = prepareInferenceContent("user", "say xoxo to your friends", {})
+  const slackKept = (slackShort.ok && slackShort.value === "Token xoxe-1-abc end")
+    && (slackWord.ok && slackWord.value === "say xoxo to your friends")
   const prepared = try inference.prepareInference(1, 1, redacted.contentKind)
   const sent = try inference.sendInference()
   const settled = try inference.reportInference("ReplyObject", true, true)
@@ -1119,7 +1130,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
     [
       begun?.phase, chosen?.phase, bound?.boundPeer,
       admitted?.phase, switched?.current, finished?.lastCleanup,
-      redacted.ok, prepared?.phase, sent?.attempts, settled?.result,
+      redacted.ok, slackRedacted, slackKept, prepared?.phase, sent?.attempts, settled?.result,
       remoteDone?.phase, (try goal.state()).rowKind,
       contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
       normalPage.kind, privatePage.kind, readingQuestion, readingAloud.state.phase,
@@ -1127,7 +1138,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
     [
       "NeedPage", "PeerCall", "EmbeddedPeer",
       "LeaseActive", 1, 0,
-      true, "Ready", 1, "AcceptedObject",
+      true, true, true, "Ready", 1, "AcceptedObject",
       "RemoteSucceeded", "absent",
       1, true, true,
       "Normal", "Private", "WithText", "Reading",

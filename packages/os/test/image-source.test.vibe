@@ -44,6 +44,19 @@ effect function checkout(work: string) {
   const trackedPath = path.sep === "/" ? "tests/P_str_escape/str\\\\escape.rscript" : "tests/P_str_escape/str-escape.rscript"
   const revision = try repoAt(path.join(aosp, project), {
     [boardConfiguration.slice(project.length + 1)]: board, "etc/rules": "stable\n",
+    "release_configs/cp4a.textproto": 'name: "cp4a"\ninherits: "mainline_2026_09"\ninherits: "cp3a"\naconfig_value_sets: "aconfig_value_set-platform_build_release-cp4a"\n',
+    "release_configs/cp3a.textproto": 'name: "cp3a"\ninherits: "mainline_2026_07"\ninherits: "cp2a"\naconfig_value_sets: "aconfig_value_set-platform_build_release-cp3a"',
+    "release_configs/mainline_2026_09.textproto": 'name: "mainline_2026_09"\ninherits: "cp3a"\naconfig_value_sets: "aconfig_value_set-platform_build_release-mainline_2026_09"\n',
+    "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto": 'name: "RELEASE_BOARD_API_LEVEL"\nnamespace: "android_UNKNOWN"\nvalue: { string_value: "" }\nworkflow: MANUAL\n',
+    "release_configs/cp2a.textproto": 'name: "cp2a"\n',
+    "release_configs/mainline_2026_07.textproto": 'name: "mainline_2026_07"\n',
+    "release_configs/root.textproto": 'name: "root"\n',
+    "flag_values/root/RELEASE_BOARD_API_LEVEL.textproto": board.replace("202604", "202504"),
+    "release_configs/shared_root.textproto": 'name: "shared_root"\ninherits: "cp2a"\ninherits: "root"\n',
+    "release_configs/repeated_field.textproto": 'name: "repeated_field"\ninherits: "cp2a"\ndisallow_lunch_use: false\ndisallow_lunch_use: true\n',
+    "release_configs/cycle.textproto": 'name: "cycle"\ninherits: "cycle"\n',
+    "flag_values/cp2a/RELEASE_BOARD_API_LEVEL.textproto": board,
+    "flag_values/mainline_2026_07/RELEASE_BOARD_API_LEVEL.textproto": board.replace("202604", "202504"),
     [trackedPath]: "reviewed\n", "tests/P_str_escape/str/escape.rscript": "distinct nested entry\n",
     [path.sep === "/" ? "..\\inside/child" : "inside/child"]: "contained parent\n",
   })
@@ -80,6 +93,20 @@ it.live('Verify actual release flags against pinned physical and virtual sources
     const { aosp, project, revision, board, lockFile, trackedPath, options } = try checkout(work)
     const observed = try verifySource(options)
     assert.deepStrictEqual([observed.state.verdict, observed.problems, observed.state.read.boardApi, observed.releaseQualified], ["Match", [], 202604, false])
+    const inherited = { ...options, boardConfiguration: "build/release/flag_values/cp4a/RELEASE_BOARD_API_LEVEL.textproto" }
+    const december = try verifySource(inherited)
+    assert.deepStrictEqual([december.state.verdict, december.state.read.boardApi, december.state.read.vintfApi, december.problems], ["Match", 202604, 202604, []])
+    const sharedRoot = try verifySource({ ...options, boardConfiguration: "build/release/flag_values/shared_root/RELEASE_BOARD_API_LEVEL.textproto" })
+    assert.deepStrictEqual([sharedRoot.state.verdict, sharedRoot.state.read.boardApi], ["Match", 202604])
+    const cyclic = { ...options, boardConfiguration: "build/release/flag_values/cycle/RELEASE_BOARD_API_LEVEL.textproto" }
+    assert.strictEqual((try exit(verifySource(cyclic)))._tag, "Failure")
+    const repeated = { ...options, boardConfiguration: "build/release/flag_values/repeated_field/RELEASE_BOARD_API_LEVEL.textproto" }
+    assert.strictEqual((try exit(verifySource(repeated)))._tag, "Failure")
+    const declaration = path.join(aosp, project, "flag_declarations/RELEASE_BOARD_API_LEVEL.textproto")
+    const reviewed = try files.readFileString(declaration)
+    try files.writeFileString(declaration, reviewed + 'name: "RELEASE_BOARD_API_LEVEL"\n')
+    assert.strictEqual((try exit(verifySource(inherited)))._tag, "Failure")
+    try files.writeFileString(declaration, reviewed)
     const directory = path.join(aosp, project)
     const changed = { tag: "ChangedFile", file: { project, path: trackedPath, digest: sha256("changed\n") } }
     try writeTree(directory, { [trackedPath]: "changed\n" })

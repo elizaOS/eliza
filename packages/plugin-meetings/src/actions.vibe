@@ -357,7 +357,13 @@ async function handleStatusOp(
     transcriptId: s.transcriptId ?? null,
   }))
   const lines = summary.map((s) => `- ${s.platform} ${s.meetingId} [${s.status}] session=${s.id}`)
-  return reply(callback, true, `Meetings (${sessions.length}):\n${lines.join("\n")}`, { sessions: summary })
+  const truncatedNote = sessions.length > projected.length ? `, showing first ${projected.length}` : ""
+  return reply(
+    callback,
+    true,
+    `Meetings (${sessions.length}${truncatedNote}):\n${lines.join("\n")}`,
+    { sessions: summary, totalSessions: sessions.length },
+  )
 }
 
 async function handleImportZoomOp(
