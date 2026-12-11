@@ -129,7 +129,12 @@ export function normalizeDiscordAllowList(
       const candidate = text.slice(prefix.length).trim()
       if (candidate) {
         const mentionId = candidate.replace(/^<@!?/, "").replace(/>$/, "")
-        ids.add(/^\d+$/.test(mentionId) ? mentionId : candidate)
+        if (/^\d+$/.test(mentionId)) {
+          ids.add(mentionId)
+        } else {
+          const slug = normalizeDiscordSlug(candidate)
+          if (slug) names.add(slug)
+        }
       }
       continue
     }
@@ -137,6 +142,7 @@ export function normalizeDiscordAllowList(
     if (slug) names.add(slug)
   }
 
+  if (!allowAll && ids.size === 0 && names.size === 0) return null
   return { allowAll, ids, names }
 }
 

@@ -75,6 +75,7 @@ import {
   resolveDiscordGuildEntry,
   resolveDiscordManageServerDestination,
   resolveDiscordShouldRequireMention,
+  resolveDiscordUserAllowed,
   resolveGuildManagementGates,
   shouldEnable,
   transformCommandToDiscordApi,
@@ -379,6 +380,9 @@ describe("Route Discord messages and commands through the account that received 
     const matchPrefixedMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "444444444444444444" }) : { allowed: false }
     const matchPrefixedBangMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "555555555555555555" }) : { allowed: false }
     const matchPrefixedPkMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "666666666666666666" }) : { allowed: false }
+    const prefixedNameAllowed = resolveDiscordUserAllowed({ allowList: ["user:Alice"], userId: "123", userName: "Alice" })
+    const blankOnlyList = normalizeDiscordAllowList([" "])
+    const blankOnlyAllowed = resolveDiscordUserAllowed({ allowList: [" "], userId: "123", userName: "Alice" })
     const channelCfg = resolveDiscordChannelConfig(
       { channels: { "general": { allow: true, requireMention: false } } },
       { id: "555555555555555555", name: "general" },
@@ -447,6 +451,9 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(matchPrefixedMention.allowed && matchPrefixedMention.matchSource === "id")
       assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
       assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
+      assert.isTrue(prefixedNameAllowed)
+      assert.isNull(blankOnlyList)
+      assert.isTrue(blankOnlyAllowed)
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
       for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
