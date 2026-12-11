@@ -146,12 +146,12 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
       ["I'm away from the 14th of Sept until the 20th of Sept", "2027-09-14", "2027-09-20"], ["I'm in Lisbon until the 14th of Sept.", null, "2027-09-14"],
       ["I'm in Lisbon until the 31st of Sept", null, null],
     ])
-    const named = ["I'm in Lisbon until the 20th November", "I'm in Lisbon until the 13th of October", "I'm in Lisbon until the 14th of October", "I'm in Lisbon until the 31st of November", "I'm in Lisbon until the 31st of next month", "I'm in Lisbon until the 29th of February", "I'm in Lisbon until the 30th of February"]
+    const named = ["I'm in Lisbon until the 20th November", "I'm in Lisbon until the 13th of October", "I'm in Lisbon until the 14th of October", "I'm in Lisbon until the 31st of November", "I'm in Lisbon until the 31st of next month", "I'm in Lisbon until the 29th of February", "I'm in Lisbon until the 30th of February", "I'm in Lisbon until 20 November", "I'm away from 14 November until 20 November", "I'm in Lisbon until 31 November", "I'm in Lisbon until 14 next month"]
     try equal(named.map((text) => stated(text, wednesday)), [
       ["I'm in Lisbon until the 20th November", null, "2026-11-20"], ["I'm in Lisbon until the 13th of October", null, "2027-10-13"],
       ["I'm in Lisbon until the 14th of October", null, "2026-10-14"], ["I'm in Lisbon until the 31st of November", null, null],
       ["I'm in Lisbon until the 31st of next month", null, null], ["I'm in Lisbon until the 29th of February", null, "2028-02-29"],
-      ["I'm in Lisbon until the 30th of February", null, null],
+      ["I'm in Lisbon until the 30th of February", null, null], ["I'm in Lisbon until 20 November", null, "2026-11-20"], ["I'm away from 14 November until 20 November", "2026-11-14", "2026-11-20"], ["I'm in Lisbon until 31 November", null, null], ["I'm in Lisbon until 14 next month", null, "2026-11-14"],
     ])
     try equal([stated("I'm in Lisbon until the 31st", "2026-11-05"), stated("I'm in Lisbon until the 29th", "2027-01-30"), stated("I'm in Lisbon until the 29th of February", "2097-03-01")], [
       ["I'm in Lisbon until the 31st", null, "2026-12-31"], ["I'm in Lisbon until the 29th", null, "2027-03-29"], ["I'm in Lisbon until the 29th of February", null, "2104-02-29"],
