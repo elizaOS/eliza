@@ -9,6 +9,7 @@ import { stripeClient } from "../src/billing/stripe-observation.vibe"
 import { assert, describe, it } from "@effect/vitest"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
+import { gmailAddress } from "../src/billing/grant-codes.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
 import { Refused, refusalBody, refused } from "../src/http/refusal.vibe"
 import { claimSpeechDay, dispatchWhileStanding, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
@@ -6548,3 +6549,10 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
     },
   ))
 }, 120_000)
+
+it.effect(`A sponsored offer names a real Gmail address (spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan")`, effect () => {
+  assert.deepStrictEqual(
+    [".ana@gmail.com", "ana.@gmail.com", "an..a@gmail.com", "ana+@gmail.com", `${"a".repeat(65)}@gmail.com`, "ana@googlemail.com", " Ana.Silva+tag@Gmail.com "].map((raw) => gmailAddress(raw)),
+    [undefined, undefined, undefined, undefined, undefined, undefined, "ana.silva+tag@gmail.com"],
+  )
+})

@@ -64,7 +64,7 @@ type Assignment =
 
 export function gmailAddress(raw: string | undefined): string | undefined {
   const email = raw?.trim().toLowerCase()
-  return email !== undefined && email.length <= 254 && /^[^\s@]+@gmail\.com$/.test(email) ? email : undefined
+  return email !== undefined && email.length <= 254 && /^[a-z0-9]+(?:\.[a-z0-9]+)*(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?@gmail\.com$/.test(email) && email.indexOf("@") <= 64 ? email : undefined
 }
 
 effect function recipientDigest(email: string) {
