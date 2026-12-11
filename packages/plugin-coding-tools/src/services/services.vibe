@@ -1176,7 +1176,12 @@ export class BackgroundShellService extends Service {
   }
 
   private pageStream(buf: string, requestedOffset: number | undefined, maxLines: number, maxBytes: number): BackgroundShellStreamPage {
-    const offset = Math.max(0, Math.min(Math.floor(requestedOffset ?? 0), buf.length))
+    const clamped = Math.max(0, Math.min(Math.floor(requestedOffset ?? 0), buf.length))
+    const offset = clamped > 0 && clamped < buf.length
+      && buf.charCodeAt(clamped - 1) >= 0xd800 && buf.charCodeAt(clamped - 1) <= 0xdbff
+      && buf.charCodeAt(clamped) >= 0xdc00 && buf.charCodeAt(clamped) <= 0xdfff
+      ? clamped - 1
+      : clamped
     const raw = buf.slice(offset)
     const window = truncateHead(raw, maxLines, maxBytes)
     const consumed = window.text.length + (window.truncated && raw[window.text.length] === "\n" ? 1 : 0)
