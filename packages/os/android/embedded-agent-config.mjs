@@ -48,9 +48,8 @@ const flag = (object, key) => {
     fail(`Embedded agent ${key} must be true or false`);
   return value;
 };
-const trim = (value) => value.replace(/^[\0- ]+|[\0- ]+$/g, "");
 const text = (words, key) => {
-  const value = trim(string(words, key));
+  const value = string(words, key).trim();
   if (!value || value.length > 200)
     fail(`Invalid embedded agent notification ${key}`);
   return value;

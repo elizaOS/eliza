@@ -118,7 +118,7 @@ public final class EmbeddedAgentConfig {
   }
 
   private static String text(JSONObject words, String key) throws IOException {
-    String value = string(words, key).trim();
+    String value = trimLikeJs(string(words, key));
     if (value.isEmpty() || value.length() > 200) throw new IOException("Invalid embedded agent notification " + key);
     return value;
   }

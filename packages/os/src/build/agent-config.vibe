@@ -103,11 +103,8 @@ interface AdmittedAgentData {
 }
 
 function words(text: string) {
-  let start = 0
-  let end = text.length
-  while (start < end && text.charCodeAt(start) <= 0x20) start += 1
-  while (end > start && text.charCodeAt(end - 1) <= 0x20) end -= 1
-  return { words: text.slice(start, end), units: end - start }
+  const trimmed = text.trim()
+  return { words: trimmed, units: trimmed.length }
 }
 
 function noticeWords(notice: typeof NoticeWords.Type) {

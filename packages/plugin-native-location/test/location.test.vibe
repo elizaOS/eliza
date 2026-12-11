@@ -150,3 +150,35 @@ it.effect('Location watch acquires and clears its watch identifier on scope exit
     })
   }
 })
+
+it.effect('A watch the machine refuses is cleared natively instead of leaking (spec/nativeLocation/index.md, "An active watch keeps its identity until cleared")', effect () => {
+  const first = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-first",
+  })
+  const second = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-second",
+  })
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(first.client, () => undefined)
+      const refused = Effect.scoped(watchDeviceLocation(second.client, () => undefined)) catch (error) => error instanceof LocationWatchRefused ? "refused" : "other"
+      const current = try currentLocationWatch()
+      try equal({
+        activeWatchId: handle.watchId,
+        refused,
+        currentWatchId: current.watchId,
+        secondClearedIds: second.getClearedIds(),
+      }, {
+        activeWatchId: "watch-first",
+        refused: "refused",
+        currentWatchId: "watch-first",
+        secondClearedIds: ["watch-second"],
+      })
+    })
+  }
+})
