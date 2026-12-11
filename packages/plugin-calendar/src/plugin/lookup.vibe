@@ -32,9 +32,18 @@ function askedWords(query: string, norm: (s: string) => string): readonly string
   return meaningful.length > 0 ? meaningful : all
 }
 
+function wholePattern(whole: string): RegExp | undefined {
+  if (whole === "" || denseScript.test(whole)) return undefined
+  const escaped = whole.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  const before = /^[\p{L}\p{N}]/u.test(whole) ? "(?<![\\p{L}\\p{N}])" : ""
+  const after = /[\p{L}\p{N}]$/u.test(whole) ? "(?![\\p{L}\\p{N}])" : ""
+  return new RegExp(`${before}${escaped}${after}`, "u")
+}
+
 function coverage(event: CalendarEvent, asked: readonly string[], whole: string, norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
   const every = Math.max(asked.length, 1)
-  const wholeIn = (field: string) => whole !== "" && norm(field).includes(whole)
+  const pattern = wholePattern(whole)
+  const wholeIn = (field: string) => whole !== "" && (pattern === undefined ? norm(field).includes(whole) : pattern.test(norm(field)))
   if (wholeIn(event.title)) return { found: every, titleFound: every }
   const fields = fieldsOf(event)
   return {
