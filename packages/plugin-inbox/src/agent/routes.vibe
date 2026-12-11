@@ -145,9 +145,9 @@ export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
       }
       return { status: 200, body: { ok: true, ...outcome.success } }
     }),
-    route("POST", "/api/lifeops/inbox/:id/reply", (input, runtime) => runQueueOp(runtime, "reply", input)),
-    route("POST", "/api/lifeops/inbox/:id/snooze", (input, runtime) => runQueueOp(runtime, "snooze", input)),
-    route("POST", "/api/lifeops/inbox/:id/archive", (input, runtime) => runQueueOp(runtime, "archive", input)),
-    route("POST", "/api/lifeops/inbox/:id/approve", (input, runtime) => runQueueOp(runtime, "approve", input)),
+    route("POST", "/api/lifeops/inbox/{id}/reply", (input, runtime) => runQueueOp(runtime, "reply", input)),
+    route("POST", "/api/lifeops/inbox/{id}/snooze", (input, runtime) => runQueueOp(runtime, "snooze", input)),
+    route("POST", "/api/lifeops/inbox/{id}/archive", (input, runtime) => runQueueOp(runtime, "archive", input)),
+    route("POST", "/api/lifeops/inbox/{id}/approve", (input, runtime) => runQueueOp(runtime, "approve", input)),
   ]
 }

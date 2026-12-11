@@ -170,26 +170,27 @@ effect function actionGateRejection(
   if (requestFailure) return { kind: "context", reason: requestFailure }
 
   const policyRole = try resolveActionRolePolicyRole(action)
-  if (policyRole) {
-    return satisfiesRoleGate(ctx.userRoles, { minRole: policyRole })
-      ? undefined
-      : roleRejection(action)
-  }
-
   const contextGateRole = action.contextGate?.roleGate
-  if (!satisfiesRoleGate(ctx.userRoles, contextGateRole ?? action.roleGate)) {
+  if (policyRole) {
+    if (!satisfiesRoleGate(ctx.userRoles, { minRole: policyRole })) {
+      return roleRejection(action)
+    }
+  } else if (!satisfiesRoleGate(ctx.userRoles, contextGateRole ?? action.roleGate)) {
     return roleRejection(action)
   }
 
   const contextGate = action.contextGate ?? { contexts: action.contexts }
-  if (!satisfiesContextGate(ctx.activeContexts, contextGate, ctx.userRoles)) {
+  const effectiveGate = policyRole
+    ? { ...contextGate, roleGate: undefined }
+    : contextGate
+  if (!satisfiesContextGate(ctx.activeContexts, effectiveGate, ctx.userRoles)) {
     return {
       kind: "context",
       reason: `Action ${action.name} is not allowed in the current context`,
     }
   }
 
-  if (contextGateRole && !satisfiesRoleGate(ctx.userRoles, action.roleGate)) {
+  if (!policyRole && contextGateRole && !satisfiesRoleGate(ctx.userRoles, action.roleGate)) {
     return roleRejection(action)
   }
 

@@ -3,29 +3,61 @@ module node {
   import { readFileSync } from "node:fs"
   import { userInfo } from "node:os"
 
+  type ProcStart =
+    | { readonly kind: "start"; readonly value: string }
+    | { readonly kind: "gone" }
+    | { readonly kind: "denied" }
+
+  const defaultReadStat = (pid: number): string => readFileSync(`/proc/${pid}/stat`, "utf8")
+  const defaultSignal = (pid: number): void => { process.kill(pid, 0) }
+
   export function isError(error: unknown, code: string): boolean {
     return typeof error === "object" && error !== null && "code" in error && error.code === code
   }
 
-  export function processStart(pid: number): string | undefined {
+  function readProcessStart(pid: number, readStat: (pid: number) => string = defaultReadStat): ProcStart {
     try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      const stat = readStat(pid)
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
-      return fields[0] === "Z" ? undefined : fields[19]
+      return fields[0] === "Z" || fields[19] === undefined ? { kind: "gone" } : { kind: "start", value: fields[19] }
     } catch (error) {
-      if (isError(error, "ENOENT") || isError(error, "ESRCH")) return undefined
+      if (isError(error, "ENOENT") || isError(error, "ESRCH")) return { kind: "gone" }
+      if (isError(error, "EACCES") || isError(error, "EPERM")) return { kind: "denied" }
       throw error
     }
   }
 
-  export function processAlive(pid: number, start: string | undefined): boolean {
+  export function processStart(pid: number, readStat?: (pid: number) => string): string | undefined {
+    const read = readProcessStart(pid, readStat)
+    return read.kind === "start" ? read.value : undefined
+  }
+
+  export function processAlive(
+    pid: number,
+    start: string | undefined,
+    probes?: {
+      readonly selfPid?: number
+      readonly signal?: (pid: number) => void
+      readonly readStat?: (pid: number) => string
+    },
+  ): boolean {
+    const signal = probes?.signal ?? defaultSignal
+    const readStat = probes?.readStat ?? defaultReadStat
+    const selfPid = probes?.selfPid ?? process.pid
+    let otherOwner = false
     try {
-      process.kill(pid, 0)
+      signal(pid)
     } catch (error) {
       if (isError(error, "ESRCH")) return false
       if (!isError(error, "EPERM")) throw error
+      otherOwner = true
     }
-    return start === undefined || processStart(process.pid) === undefined || processStart(pid) === start
+    if (start === undefined) return true
+    if (readProcessStart(selfPid, readStat).kind !== "start") return true
+    const seen = readProcessStart(pid, readStat)
+    if (seen.kind === "gone") return false
+    if (seen.kind === "denied") return !otherOwner
+    return seen.value === start
   }
 
   export function processOwnerUid(): number {

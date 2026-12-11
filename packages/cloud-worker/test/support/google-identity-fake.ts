@@ -9,6 +9,7 @@ export interface GooglePerson {
   readonly email: string;
   readonly emailVerified: boolean;
   readonly givenName?: string;
+  readonly hostedDomain?: string;
 }
 
 export interface IdTokenClaims {
@@ -64,7 +65,7 @@ export function googleIdentityFake(clientSecret: string, clock?: Pick<Clock.Cloc
 
   const idToken = (who: GooglePerson, claims: IdTokenClaims) => {
     const issuedAt = Math.floor((clock?.currentTimeMillisUnsafe() ?? Date.now()) / 1000);
-    return new SignJWT({ email: who.email, email_verified: who.emailVerified, ...(who.givenName === undefined ? {} : { given_name: who.givenName }), ...(claims.nonce === undefined ? {} : { nonce: claims.nonce }) })
+    return new SignJWT({ email: who.email, email_verified: who.emailVerified, ...(who.hostedDomain === undefined ? {} : { hd: who.hostedDomain }), ...(who.givenName === undefined ? {} : { given_name: who.givenName }), ...(claims.nonce === undefined ? {} : { nonce: claims.nonce }) })
       .setProtectedHeader({ alg: "RS256", kid: keyId })
       .setIssuer(claims.issuer ?? "https://accounts.google.com")
       .setAudience(claims.audience)

@@ -8,6 +8,7 @@ import {
   logger,
   requireConfirmedSendHandlerDelivery,
   Service,
+  toWellFormedUnicode,
   truncateWellFormed,
   type Content,
   type IAgentRuntime,
@@ -991,7 +992,10 @@ export class DiscordService extends Service {
   async editConnectorMessage(channelId: string, messageId: string, text: string, accountId?: string): Promise<boolean> {
     const msg = await this.fetchChannelMessage(channelId, messageId, accountId)
     if (!msg) return false
-    const clean = chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH })[0]
+    if (toWellFormedUnicode(text).length > MAX_MESSAGE_LENGTH) return false
+    const chunks = chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH, maxLines: Number.MAX_SAFE_INTEGER })
+    if (chunks.length !== 1) return false
+    const clean = chunks[0]
     if (!clean) return false
     await msg.edit({ content: clean, allowedMentions: { parse: [] } })
     return true
