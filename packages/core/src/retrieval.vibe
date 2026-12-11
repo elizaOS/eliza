@@ -386,6 +386,17 @@ const step2 = (s: StemWord): void => {
           l -= 3
         }
         break
+      case 116:
+        if (
+          l >= r1 + 5
+          && w[l - 2] === 115
+          && w[l - 3] === 105
+          && w[l - 4] === 103
+          && w[l - 5] === 111
+        ) {
+          l -= 3
+        }
+        break
       case 105:
         if (w[l - 2] === 99) {
           if (
