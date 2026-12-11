@@ -337,6 +337,7 @@ function accountApiMethods(ctx: HttpServiceCtx): Pick<
       const confirmed = await request("POST", `/v1/transfer/${encodeURIComponent(state.transferId)}/confirm`, { matched: true }, signal)
       if (confirmed.status >= 400) throw new SignalWireError(confirmed.status, "TRANSFER_SAS_MISMATCH", "SAS verification failed.")
       const payload = await request("GET", `/v1/transfer/${encodeURIComponent(state.transferId)}/payload`, undefined, signal)
+      if (payload.status >= 400) throw new SignalWireError(payload.status, readStr(payload.data, "code") ?? "TRANSFER_FAILED", "Could not complete device transfer.")
       return buildAuthResult({ aci: readStr(payload.data, "aci") ?? `aci:${randomUUID()}`, displayName: "Transferred Owner", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: false })
     },
     abortTransfer() { state.transferId = undefined; return Promise.resolve() },

@@ -642,6 +642,42 @@ public final class CloudDeviceAccountJourney {
     return retained;
   }
 
+  private static boolean acknowledgmentOutcomeMatchesStorage(CloudDeviceAccount account, Cloud cloud, File slots) throws Exception {
+    cloud.keySeconds = 60;
+    if (!signIn(account)) throw new AssertionError("Initial enrollment failed");
+    JsonCredentialSlots secure = new JsonCredentialSlots(slots, "eliza-cloud-device-account.v1", (slot) -> 2048);
+    String first = secure.read("credential");
+    String firstKey = account.session().token();
+    account.clear();
+    account.retryRevocation();
+    cloud.dropNextAcknowledgment = true;
+    try {
+      signIn(account);
+      throw new AssertionError("The acknowledgment should have been lost");
+    } catch (IOException expected) { }
+    JSONObject discarded = new JSONObject(secure.read("awaiting-ack"));
+    String discardedKey = discarded.getString("token");
+    secure.write("credential", first);
+    secure.write("awaiting-ack", discarded.put("replaces", secret("", 43)).toString());
+    boolean reportedDiscarded = !account.finishAcknowledgment()
+        && firstKey.equals(account.session().token()) && duties(slots) == 1;
+    account.retryRevocation();
+    boolean discardedRetired = cloud.grant(discardedKey).ended && duties(slots) == 0;
+    account.clear();
+    account.retryRevocation();
+    if (!signIn(account)) throw new AssertionError("Re-enrollment failed");
+    JSONObject stored = new JSONObject(secure.read("credential"));
+    String storedKey = account.session().token();
+    secure.write("awaiting-ack", stored.put("replaces", secret("", 43)).toString());
+    boolean reportedStored = account.finishAcknowledgment()
+        && storedKey.equals(account.session().token()) && duties(slots) == 0;
+    account.retryRevocation();
+    boolean storedKept = !cloud.grant(storedKey).ended && status(account) == 200;
+    account.clear();
+    account.retryRevocation();
+    return reportedDiscarded && discardedRetired && reportedStored && storedKept;
+  }
+
   public static void main(String[] arguments) throws Exception {
     System.setProperty("sun.net.http.retryPost", "false");
     Security.addProvider(new Provider("AndroidKeyStore", "1.0", "Journey keystore") {
@@ -791,6 +827,7 @@ public final class CloudDeviceAccountJourney {
     signInWithEmail(account, cloud);
     seen.put("newEnrollmentSurvivedLateRefreshRefusal", reEnrollDuringRefusal(account, cloud, slots, false));
     seen.put("newEnrollmentSurvivedLateRenewalRefusal", reEnrollDuringRefusal(account, cloud, slots, true));
+    seen.put("acknowledgmentOutcomeMatchesStorage", acknowledgmentOutcomeMatchesStorage(account, cloud, slots));
 
     server.stop(0);
     System.out.println(new JSONObject(seen));
