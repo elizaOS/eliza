@@ -140,6 +140,13 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
 
   const cappedAtDefault = selectGeofenceCandidates(manyPlaces)
   const cappedAbovePlatformLimit = selectGeofenceCandidates(manyPlaces, 50)
+  const impossibleCoordinates = selectGeofenceCandidates([
+    { ...samplePlace(101), latitude: 999, longitude: 0 },
+    { ...samplePlace(102), latitude: 0, longitude: -181 },
+    { ...samplePlace(103), latitude: Number.NaN, longitude: 0 },
+    { ...samplePlace(104), latitude: 90, longitude: 180 },
+    samplePlace(105),
+  ], 2)
   provide photoGraphMachine() {
     const armed = try armManagedPhotoGraphGeofences(port, 50)
 
@@ -147,6 +154,7 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
       maxGeofenceRegions,
       defaultCount: cappedAtDefault.length,
       platformCappedCount: cappedAbovePlatformLimit.length,
+      impossibleCoordinateIds: impossibleCoordinates.map((place) => place.id),
       armedOk: armed.ok,
       armedCount: armed.monitoredCount,
       armCalls: getArmCalls(),
@@ -154,6 +162,7 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
       maxGeofenceRegions: 20,
       defaultCount: 18,
       platformCappedCount: 20,
+      impossibleCoordinateIds: ["spot-104", "spot-105"],
       armedOk: true,
       armedCount: 20,
       armCalls: 1,
