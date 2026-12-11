@@ -106,8 +106,6 @@ function localMidnightUtcMs(year: number, month: number, day: number, timeZone: 
     if (offset === undefined) return undefined
     const refined = wallUtc - offset
     if (refined === candidate) break
-    // A DST transition can skip midnight itself; refinement then oscillates
-    // between the previous day's last hour and this day's first instant.
     if (seen.has(refined)) return Math.max(candidate, refined)
     seen.add(refined)
     candidate = refined
