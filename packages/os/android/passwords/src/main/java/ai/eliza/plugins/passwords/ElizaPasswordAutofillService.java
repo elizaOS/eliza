@@ -48,7 +48,16 @@ public class ElizaPasswordAutofillService extends AutofillService {
       String facet = captured.web() ? captured.webOrigin : PasswordFacets.android(captured.appPackage, PasswordVaultAccess.currentSigner(this, captured.appPackage));
       PasswordVaultAccess access = PasswordVaultAccess.get(this);
       String token = access.requests.offerSave(captured, facet);
-      callback.onSuccess(sender(this, PasswordSaveActivity.class, access.config.tokenScheme, token));
+      IntentSender prompt;
+      try { prompt = sender(this, PasswordSaveActivity.class, access.config.tokenScheme, token); }
+      catch (Exception undeliverable) {
+        // The prompt can never be shown, so the capture (password included) must not
+        // stay parked until expiry; cancel only this token, not a newer capture.
+        access.requests.cancelSave(token);
+        callback.onSuccess();
+        return;
+      }
+      callback.onSuccess(prompt);
     } catch (Exception rejected) {
       // Nothing is retained and no reason is reported to the requesting app.
       callback.onSuccess();
@@ -69,19 +78,26 @@ public class ElizaPasswordAutofillService extends AutofillService {
   static FillResponse offer(Context context, PasswordFormPolicy.Target target, CancellationSignal cancellation) throws Exception {
     PasswordVaultAccess access = PasswordVaultAccess.get(context);
     String token = access.requests.offerFill(target);
-    cancellation.setOnCancelListener(() -> access.requests.cancelFill(token));
-    if (cancellation.isCanceled()) { access.requests.cancelFill(token); return null; }
-    AutofillId password = (AutofillId) target.passwordId, username = (AutofillId) target.usernameId;
-    RemoteViews presentation = presentation(context, context.getString(R.string.eliza_passwords_fill_offer));
-    // Values are null: the dataset is authentication-gated and carries no secret.
-    Dataset.Builder dataset = new Dataset.Builder(presentation).setValue(password, null);
-    if (username != null) dataset.setValue(username, null);
-    dataset.setAuthentication(sender(context, PasswordFillActivity.class, access.config.tokenScheme, token));
-    SaveInfo.Builder save = new SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD | (username == null ? 0 : SaveInfo.SAVE_DATA_TYPE_USERNAME), new AutofillId[]{password});
-    if (username != null) save.setOptionalIds(new AutofillId[]{username});
-    // Web sign-in usually navigates away instead of submitting a native form.
-    save.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE);
-    return new FillResponse.Builder().addDataset(dataset.build()).setSaveInfo(save.build()).build();
+    try {
+      cancellation.setOnCancelListener(() -> access.requests.cancelFill(token));
+      if (cancellation.isCanceled()) { access.requests.cancelFill(token); return null; }
+      AutofillId password = (AutofillId) target.passwordId, username = (AutofillId) target.usernameId;
+      RemoteViews presentation = presentation(context, context.getString(R.string.eliza_passwords_fill_offer));
+      // Values are null: the dataset is authentication-gated and carries no secret.
+      Dataset.Builder dataset = new Dataset.Builder(presentation).setValue(password, null);
+      if (username != null) dataset.setValue(username, null);
+      dataset.setAuthentication(sender(context, PasswordFillActivity.class, access.config.tokenScheme, token));
+      SaveInfo.Builder save = new SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD | (username == null ? 0 : SaveInfo.SAVE_DATA_TYPE_USERNAME), new AutofillId[]{password});
+      if (username != null) save.setOptionalIds(new AutofillId[]{username});
+      // Web sign-in usually navigates away instead of submitting a native form.
+      save.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE);
+      return new FillResponse.Builder().addDataset(dataset.build()).setSaveInfo(save.build()).build();
+    } catch (Exception undeliverable) {
+      // Construction failed after offering, so no picker can ever present this token;
+      // cancel only it, never a newer offer that replaced it meanwhile.
+      access.requests.cancelFill(token);
+      throw undeliverable;
+    }
   }
 
   static RemoteViews presentation(Context context, CharSequence text) {

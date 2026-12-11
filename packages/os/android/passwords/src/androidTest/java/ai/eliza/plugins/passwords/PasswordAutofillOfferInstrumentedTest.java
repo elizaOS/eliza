@@ -60,6 +60,38 @@ public final class PasswordAutofillOfferInstrumentedTest {
     assertNull(ElizaPasswordAutofillService.offer(context, target, cancellation));
   }
 
+  @Test public void failedOfferConstructionCancelsOnlyTheJustOfferedToken() throws Exception {
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    PasswordVaultAccess access = PasswordVaultAccess.get(context);
+    access.requests.clear();
+    try {
+      // A password id that is not an AutofillId fails construction after offerFill has
+      // already replaced any previous offer; the undeliverable token must not stay current.
+      PasswordFormPolicy.Target broken = new PasswordFormPolicy.Target(
+          "https://example.test", context.getPackageName(), null, "not-an-autofill-id", null, null);
+      try { ElizaPasswordAutofillService.offer(context, broken, new CancellationSignal()); fail("Broken offer constructed"); }
+      catch (ClassCastException expected) { }
+      java.lang.reflect.Field fill = PasswordRequests.class.getDeclaredField("fill");
+      fill.setAccessible(true);
+      assertNull(fill.get(access.requests));
+      // Cancelling a superseded token never drops the newer offer/capture that replaced it.
+      PasswordFormPolicy.Target target = target(context);
+      String staleFill = access.requests.offerFill(target);
+      String currentFill = access.requests.offerFill(target);
+      access.requests.cancelFill(staleFill);
+      assertNotNull(access.requests.takeFill(currentFill));
+      PasswordFormPolicy.Target captured = new PasswordFormPolicy.Target(
+          "https://example.test", context.getPackageName(), null, null, "user", "secret");
+      String staleSave = access.requests.offerSave(captured, "https://example.test");
+      String currentSave = access.requests.offerSave(captured, "https://example.test");
+      access.requests.cancelSave(staleSave);
+      assertEquals("secret", access.requests.takeSave(currentSave).target.password);
+      String undeliveredSave = access.requests.offerSave(captured, "https://example.test");
+      access.requests.cancelSave(undeliveredSave);
+      assertNull(access.requests.takeSave(undeliveredSave));
+    } finally { access.requests.clear(); }
+  }
+
   @Test public void hostNativeViewsAndUntrustedWebContentAreRefused() throws Exception {
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();

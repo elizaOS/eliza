@@ -78,5 +78,8 @@ public final class PasswordRequests {
 
   public synchronized void cancelFill(String token) { if (fill != null && fill.token.equals(token)) fill = null; }
 
+  /** Token identity: cancelling a superseded capture never drops the newer one that replaced it. */
+  public synchronized void cancelSave(String token) { if (save != null && save.token.equals(token)) save = null; }
+
   public synchronized void clear() { fill = null; save = null; }
 }
