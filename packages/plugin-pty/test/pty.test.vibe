@@ -768,6 +768,9 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     const huge = "a".repeat(20_000) + "TAIL_MARKER"
     h.fake.ptys[0].emitData(huge)
     const bounded = formatBoundedTail(huge, 1_000, 50)
+    const astral = formatBoundedTail("a".repeat(10) + "\u{1F600}" + "b".repeat(10), 11, 50)
+    expect(astral.text.isWellFormed()).toBe(true)
+    expect(astral.omittedChars).toBe(12)
     expect(bounded.truncated).toBe(true)
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
     expect(bounded.text.length).toBeLessThan(1_100)
