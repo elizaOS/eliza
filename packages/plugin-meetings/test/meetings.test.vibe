@@ -623,6 +623,15 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.ok(bounded.text.length <= 400))
         try Effect.try(() => assert.strictEqual(bounded.window.hasMore, true))
         try Effect.try(() => assert.ok(bounded.nextOffset !== null && bounded.nextOffset > 10))
+        const monologue = [{ id: "seg-long", speakerLabel: "Alice", startMs: 0, endMs: 1000, text: `${"a".repeat(48)}😀${"b".repeat(2000)}`, words: [] }]
+        const clipped = formatBoundedTranscriptWindow(monologue, { offset: 0, limit: 10, maxChars: 64 })
+        try Effect.try(() => assert.strictEqual(clipped.truncatedByChars, true))
+        try Effect.try(() => assert.ok(clipped.text.isWellFormed()))
+        try Effect.try(() => assert.strictEqual(clipped.window.hasMore, true))
+        try Effect.try(() => assert.strictEqual(clipped.nextOffset, 0))
+        const whole = formatBoundedTranscriptWindow(monologue, { offset: clipped.nextOffset ?? 0, limit: 10, maxChars: 16000 })
+        try Effect.try(() => assert.ok(whole.text.includes("😀")))
+        try Effect.try(() => assert.strictEqual(whole.nextOffset, null))
       }
       const cleanup = Effect.ignore(
         Effect.andThen(
