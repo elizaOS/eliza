@@ -114,7 +114,7 @@ export error WebsiteBlockSelectionRefused
 
 function normalizeDomain(raw: string): string {
   const trimmed = raw.trim().toLowerCase().replace(/^\.+|\.+$/g, "")
-  if (trimmed === "" || /[\s\/:?#@[\]\\]/u.test(trimmed)) return ""
+  if (trimmed === "" || /[\s/:?#@[\]\\]/u.test(trimmed)) return ""
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
   const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
