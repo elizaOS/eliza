@@ -784,6 +784,8 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const unreachable = createMapsPlugin({ cloud: () => ({ async request() { throw new Error("Cloud is unreachable") } }), navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const down = try promise(async () => await unreachable.actions?.find((found) => found.name === "MAPS_COVERAGE")?.handler(runtime, recent, undefined, { parameters: {} }))
   const provider = try promise(() => phonePositionProvider.get(runtime, recent, {} as never))
+  const providerFresh = try promise(() => phonePositionProvider.get(runtime, messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 3, capturedAt: Date.now() - 10_000 }), {} as never))
+  const providerWide = try promise(() => phonePositionProvider.get(runtime, messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 997, capturedAt: Date.now() - 10_000 }), {} as never))
   const rough = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 25_000, capturedAt: now - 60_000 }), { query: "pharmacy", useCurrentLocation: true })
   const tail = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 25, capturedAt: now - 60_000 }, "coffee near me right now"), { query: "coffee", useCurrentLocation: true })
   const ownWords = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 31 * 60_000 }, "pharmacy near the Ferry Building"), { query: "pharmacy", useCurrentLocation: true })
@@ -841,6 +843,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
       chain.verifiedUserFacing, recognizedMapsCards(chain.userFacingText ?? "").map(({ card }) => card.kind), withoutMapsCards(chain.userFacingText ?? "").trim()],
     down: [down?.success, down?.data],
     provider: provider.values,
+    providerFresh: [providerFresh.text?.includes("accurate to about 3 m"), providerFresh.text?.includes("just now"), providerWide.text?.includes("accurate to about 1.0 km")],
     fenced: recognizedMapsCards(fenced).length,
     rough: [rough.success, searchedNear("pharmacy")[2]],
     tail: [tail.success, searchedNear("coffee")],
@@ -883,6 +886,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     onlyCardsShown: [true, 1, "", true, ["places"], ""],
     down: [false, { code: "offline", retryable: true }],
     provider: { phonePositionAvailable: true },
+    providerFresh: [true, true, true],
     fenced: 0,
     rough: [true, { latitude: here.latitude, longitude: here.longitude }],
     tail: [true, [{ latitude: here.latitude, longitude: here.longitude }]],
