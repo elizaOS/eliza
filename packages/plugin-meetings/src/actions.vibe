@@ -95,7 +95,7 @@ export function findMeetingUrlInText(text: string): ParsedMeetingUrl | null {
   for (const match of text.matchAll(URL_RE)) {
     const raw = match[0]
     if (!raw) continue
-    const parsed = parseMeetingUrl(raw.replace(/[.,;!?]+$/, ""))
+    const parsed = parseMeetingUrl(raw.replace(/[.,;!?*~`]+$/, ""))
     if (parsed) return parsed
   }
   return null

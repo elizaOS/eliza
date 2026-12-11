@@ -27,6 +27,7 @@ import {
   createMsTeamsStrategies,
   delayMs,
   DisclosureAuditTracker,
+  findMeetingUrlInText,
   finishMeeting,
   float32ToWav,
   formatBoundedTranscriptWindow,
@@ -1087,6 +1088,33 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
       })
       try Effect.tryPromise(() => service.stop())
+    },
+  )
+
+  it.effect('A markdown-wrapped meeting link in chat is still found (spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts")', () =>
+    effect {
+      try Effect.try(() => {
+        assert.strictEqual(
+          findMeetingUrlInText("join **https://meet.google.com/abc-defg-hij** please")?.nativeMeetingId,
+          "abc-defg-hij",
+        )
+        assert.strictEqual(
+          findMeetingUrlInText("join `https://meet.google.com/abc-defg-hij` please")?.nativeMeetingId,
+          "abc-defg-hij",
+        )
+        assert.strictEqual(
+          findMeetingUrlInText("join ~~https://meet.google.com/abc-defg-hij~~ please")?.nativeMeetingId,
+          "abc-defg-hij",
+        )
+        assert.strictEqual(
+          findMeetingUrlInText("join **https://zoom.us/j/123456789?pwd=AbC123** please")?.meetingUrl,
+          "https://app.zoom.us/wc/123456789/join?pwd=AbC123",
+        )
+        assert.strictEqual(
+          findMeetingUrlInText("join https://meet.google.com/abc-defg-hij.")?.nativeMeetingId,
+          "abc-defg-hij",
+        )
+      })
     },
   )
 })
