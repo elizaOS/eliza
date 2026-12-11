@@ -591,3 +591,28 @@ it.effect('A tool schema with string formats still accepts and invokes valid arg
     assert.deepStrictEqual(result, { content: [{ type: "text", text: "done" }] })
   })
 })
+
+it.effect('A tool schema with string formats rejects arguments that break a format before invocation (spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt")', effect () => {
+  const invoked: Array<Readonly<Record<string, unknown>>> = []
+  const session = try createMcpInvocationSession("peer", {
+    type: "object",
+    properties: {
+      url: { type: "string", format: "uri" },
+      contact: { type: "string", format: "email" },
+    },
+    required: ["url"],
+    additionalProperties: false,
+  }, effect (args) => {
+    invoked.push(args)
+    return { content: [{ type: "text", text: "done" }] }
+  })
+  const badUri = try session.submitArguments({ url: "not a uri" })
+  const badEmail = try session.submitArguments({ url: "https://example.com/mcp", contact: "nope" })
+  const invokedExit = try Effect.exit(session.authorizeAndInvoke())
+  try Effect.try(() => {
+    assert.strictEqual(badUri.phase, "NeedsArguments")
+    assert.strictEqual(badEmail.phase, "NeedsArguments")
+    assert.strictEqual(invokedExit._tag, "Failure")
+    assert.deepStrictEqual(invoked, [])
+  })
+})

@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { Ajv } from "ajv"
+import { fullFormats } from "ajv-formats/dist/formats.js"
 import { connectionAllowed, initial, machineOver, type McpInvocation, type McpServer, type Rejected } from "../gen/mcp.effect.vibe"
 import { McpConnectionPolicy, McpRefused, McpUnavailable } from "./policy.vibe"
 
@@ -18,7 +19,7 @@ export effect function createMcpInvocationSession<A, E, R>(
   invokeRemote: (args: Readonly<Record<string, unknown>>) => A!E!R,
 ): McpInvocationSession<A, E, R>!McpRefused {
   const validate = try Effect.try({
-    try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false, validateFormats: false }).compile(inputSchema),
+    try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false, formats: fullFormats }).compile(inputSchema),
     catch: () => new McpRefused({ serverId, reason: "unsupported tool input schema" }),
   })
   const kept = try Ref.make(initial)
