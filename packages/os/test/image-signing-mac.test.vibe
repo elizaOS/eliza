@@ -1,0 +1,55 @@
+// spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+import { assert, it } from "@effect/vitest"
+import { canonicalDirectives, macDirectives } from "../src/image/signing-mac.vibe"
+
+module node {
+  /** @throws {never} */
+  export function noReplacements(): ReadonlyMap<string, string | undefined> {
+    return new Map()
+  }
+}
+import { noReplacements } from node
+
+const CERT_HEX = "308201793082011fa003020102021422bfdc440dcf818339434f82d76adf2d2e53a8a3300a06082a8648ce3d04030230123110300e06035504030c07416e64726f6964301e170d3236313230393039343232335a170d3336313230363039343232335a30123110300e06035504030c07416e64726f69643059301306072a8648ce3d020106082a8648ce3d0301070342000484da7aa468cf2c3c4b7d63dcf6c68de46dcb18336baef8be60e0b670b0fd62f9834a42cad028a7f353749a257a439298e80277ff8444b2239f2b7fbd2ef4abbea3533051301d0603551d0e041604148f14577b010f2f8df302d5958ef554f689949911301f0603551d230418301680148f14577b010f2f8df302d5958ef554f689949911300f0603551d130101ff040530030101ff300a06082a8648ce3d0403020348003045022100e691fac9194328162dd1463e9cdedd9d1cb0ef2e898f580df975f263ddc87a3902206c6db55f1017648ab70f004bd74894de0e1942acb2d41018b46e0e005bdec1c7"
+const CERT_SHA256 = "d3060c6c5916e2e0339c318899941b1da22c69e4bc714d98f9a0478e5e84fd98"
+const POLICY_OPEN = `<?xml version="1.0" encoding="utf-8"?>\n<policy>\n  <signer signature="${CERT_HEX}">`
+const POLICY_CLOSE = "</signer>\n</policy>\n"
+const MIXED_GLOBAL_FIRST = `${POLICY_OPEN}<seinfo value="platform" /><package name="com.example.app"><seinfo value="app" /></package>${POLICY_CLOSE}`
+const MIXED_PACKAGE_FIRST = `${POLICY_OPEN}<package name="com.example.app"><seinfo value="app" /></package><seinfo value="platform" />${POLICY_CLOSE}`
+const DUPLICATE_GLOBAL = `${POLICY_OPEN}<seinfo value="platform" /><seinfo value="other" />${POLICY_CLOSE}`
+const DUPLICATE_PACKAGE_SEINFO = `${POLICY_OPEN}<package name="com.example.app"><seinfo value="app" /><seinfo value="other" /></package>${POLICY_CLOSE}`
+const DUPLICATE_PACKAGE_SCOPE = `${POLICY_OPEN}<package name="com.example.app"><seinfo value="app" /></package><package name="com.example.app"><seinfo value="other" /></package>${POLICY_CLOSE}`
+
+effect function refusalOf(xml: string) {
+  return (Effect.try({ try: () => macDirectives(xml), catch: (cause) => (cause instanceof Error ? cause.message : String(cause)) }) |> map(%, () => "")) catch (message) => message
+}
+
+it.effect("Admit a signer with both a global seinfo and a package seinfo, in either order (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", () => effect {
+  assert.deepStrictEqual(try Effect.try(() => macDirectives(MIXED_GLOBAL_FIRST)), [{
+    selectors: [CERT_SHA256],
+    assignments: [
+      { scope: "", seinfo: "platform" },
+      { scope: "com.example.app", seinfo: "app" },
+    ],
+  }])
+  assert.deepStrictEqual(try Effect.try(() => macDirectives(MIXED_PACKAGE_FIRST)), [{
+    selectors: [CERT_SHA256],
+    assignments: [
+      { scope: "com.example.app", seinfo: "app" },
+      { scope: "", seinfo: "platform" },
+    ],
+  }])
+  assert.deepStrictEqual(try Effect.try(() => canonicalDirectives(macDirectives(MIXED_PACKAGE_FIRST), noReplacements())), [{
+    selectors: [CERT_SHA256],
+    assignments: [
+      { scope: "", seinfo: "platform" },
+      { scope: "com.example.app", seinfo: "app" },
+    ],
+  }])
+})
+
+it.effect("Refuse duplicate global seinfo, duplicate package seinfo, and duplicate package scope (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", () => effect {
+  for (const policy of [DUPLICATE_GLOBAL, DUPLICATE_PACKAGE_SEINFO, DUPLICATE_PACKAGE_SCOPE]) {
+    assert.strictEqual(try refusalOf(policy), "Unsupported or ambiguous SELinux mac_permissions policy")
+  }
+})
