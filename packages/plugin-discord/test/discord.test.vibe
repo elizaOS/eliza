@@ -519,6 +519,45 @@ describe("Route Discord messages and commands through the account that received 
       try Effect.try(() => assert.strictEqual(content, multiline))
     },
   )
+
+  it.effect('Clips a thread name at 100 chars without splitting an astral character (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => effect {
+    const service = new DiscordService()
+    let createdName = ""
+    const fakeChannel = {
+      threads: {
+        create: async (opts: { name: string }) => {
+          createdName = opts.name
+          return { id: "900000000000000001", name: opts.name }
+        },
+      },
+    }
+    const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+    service.pool.set(service.getDefaultAccountId(), {
+      accountId: service.getDefaultAccountId(),
+      account: {} as never,
+      client: fakeClient as never,
+      settings: {} as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+    const astral = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "x".repeat(99) + "\u{1F600}" + "y".repeat(50) }),
+    )
+    const astralName = astral?.name ?? ""
+    try Effect.try(() => assert.isTrue(astral !== null))
+    try Effect.try(() => assert.strictEqual(astralName, "x".repeat(99)))
+    try Effect.try(() => assert.strictEqual(astralName, astralName.toWellFormed()))
+    try Effect.try(() => assert.strictEqual(createdName, "x".repeat(99)))
+    const ascii = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "y".repeat(150) }),
+    )
+    const asciiName = ascii?.name ?? ""
+    try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
+    try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
+  })
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
