@@ -164,15 +164,23 @@ async function verifyArtifactDownload(
       }
     }
     if (checkRange && expectedSizeBytes > 1) {
-      const probe = await fetchConstrained(artifactUrl, checkUrl, {
-        maxBytes: 1,
-        collectBody: false,
-        range: "bytes=0-0",
-        timeoutMs,
-      })
-      const rangeSupported = probe.status === 206 && probe.sizeBytes === 1
-      if (!rangeSupported) problems.push(`artifact endpoint did not honor Range bytes=0-0 (HTTP ${probe.status})`)
-      return { problems, rangeSupported }
+      try {
+        const probe = await fetchConstrained(artifactUrl, checkUrl, {
+          maxBytes: 1,
+          collectBody: false,
+          range: "bytes=0-0",
+          timeoutMs,
+        })
+        const rangeSupported =
+          probe.status === 206 &&
+          probe.sizeBytes === 1 &&
+          (probe.contentRange === `bytes 0-0/${expectedSizeBytes}` || probe.contentRange === "bytes 0-0/*")
+        if (!rangeSupported) problems.push(`artifact endpoint did not honor Range bytes=0-0 (HTTP ${probe.status})`)
+        return { problems, rangeSupported }
+      } catch {
+        problems.push("artifact endpoint did not honor Range bytes=0-0")
+        return { problems, rangeSupported: false }
+      }
     }
     return { problems }
   } catch (cause) {
