@@ -1,5 +1,5 @@
 // boat.dev: one sandbox per worktree, created from the repository's image (a
-// saved snapshot) when there is one, kept on by its own jobs (`boat extend self`),
+// saved snapshot) when there is one, kept on by its own jobs (`boat extend <id>`),
 // stopped by boat's TTL once idle and resumed on the next command. Wraps the
 // `boat` CLI, which owns login and keys.
 import { spawn } from "node:child_process";
@@ -344,7 +344,7 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
       if (typeof id !== "string") throw new Error(`boat new did not report a sandbox id: ${result.stdout.slice(0, 200)}`);
       adopt(want, id, type);
       if (spec.memoryGb * 1024 ** 3 * BOX_SHARE < want.memoryBytes) {
-        note(`this project wants ${Math.round(want.memoryBytes / 1024 ** 3 * 10) / 10} GB; your boat plan allows ${type} (${spec.memoryGb} GB)`);
+        note(`this project's largest command reserves ${Math.round(want.memoryBytes / 1024 ** 3 * 10) / 10} GB; on ${type} (${spec.memoryGb} GB), the largest your boat plan allows, it runs alone with ${Math.floor(spec.memoryGb * BOX_SHARE * 10) / 10} GB, and its tasks wait for room`);
       }
       return wake(want, id, true);
     }
@@ -390,7 +390,8 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
       await sshControl(failed.ssh, "exit");
       return whileUnreachable(() => withLocalLock(`boat-${want.worktree.key}`, async () => boxOf(await wake(want, failed.name))));
     },
-    stayOn: () => ({ argv: ["boat", "extend", "self", "--ttl", String(ttlSeconds)], everyMs: Math.min(ttlMs / 3, RENEW_MS), idleMs: ttlMs }),
+    // By its name: boat's `self` needs BOAT_ID, which a box's own shell does not always set.
+    stayOn: (box) => ({ argv: ["boat", "extend", box.name, "--ttl", String(ttlSeconds)], everyMs: Math.min(ttlMs / 3, RENEW_MS), idleMs: ttlMs }),
     /** boat's TTL counts from the last start or extend, not from idleness: renew it while runs last. */
     async keepAlive(box, want) {
       const known = readState<Sandbox>("boat", want.worktree.key);

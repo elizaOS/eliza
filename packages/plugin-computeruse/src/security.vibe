@@ -152,11 +152,30 @@ export effect function assertHttpBrowserUrl(rawUrl: unknown): string!BlockedBrow
   return parsed.toString()
 }
 
+function lexicalPath(path: string): string {
+  const drive = /^[A-Za-z]:/.exec(path)?.[0] ?? ""
+  const rest = path.slice(drive.length)
+  const absolute = rest.startsWith("/")
+  const segments: string[] = []
+  for (const rawSegment of rest.split("/")) {
+    const stripped = rawSegment.replace(/[. ]+$/, "")
+    const segment = stripped === "" && rawSegment.includes("..") ? ".." : stripped
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") {
+      if (segments.length > 0 && segments[segments.length - 1] !== "..") segments.pop()
+      else if (!absolute && drive === "") segments.push(segment)
+      continue
+    }
+    segments.push(segment)
+  }
+  return `${drive}${absolute || drive !== "" ? "/" : ""}${segments.join("/")}`
+}
+
 export function validateFilePath(targetPath: string): PathValidationResult {
   if (!targetPath || targetPath.includes("\0")) {
     return { allowed: false, reason: "File path is empty or contains null bytes." }
   }
-  const normalized = targetPath.replaceAll("\\", "/")
+  const normalized = lexicalPath(targetPath.replaceAll("\\", "/"))
   const baseName = normalized.split("/").pop() ?? ""
   if (WINDOWS_DEVICE_NAME.test(baseName)) {
     return { allowed: false, reason: `Reserved Windows device name "${baseName}" is blocked.` }

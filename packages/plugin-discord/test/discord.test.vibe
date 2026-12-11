@@ -289,11 +289,31 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
-  it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
-    const encoded = try Effect.try(() => encodeCommandArgValue("search", "q", `${"x".repeat(83)}😀${"y".repeat(10)}`))
+  it.effect("Clips read-history and search message content at 240 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const astralContent = "x".repeat(239) + "\u{1F600}"
+    const asciiContent = "y".repeat(300)
+    const stubMessages = [
+      { id: "msg-1", channelId: "800000000000000001", authorId: "111111111111111111", authorName: "Alice", content: astralContent, createdTimestamp: 1, attachments: [] },
+      { id: "msg-2", channelId: "800000000000000001", authorId: "222222222222222222", authorName: "Bob", content: asciiContent, createdTimestamp: 2, attachments: [] },
+    ]
+    const actionRuntimeBase = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const stubService = new DiscordService(actionRuntimeBase)
+    stubService.fetchConnectorMessages = async () => stubMessages
+    stubService.searchConnectorMessages = async () => stubMessages
+    const actionRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: stubService },
+    )
+    const historyRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: "800000000000000001" } }))
+    const searchRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "x" } }))
     try Effect.try(() => {
-      assert.strictEqual(encoded, `cmdarg:search:q:${"x".repeat(83)}`)
-      assert.strictEqual(encoded, encoded.toWellFormed())
+      assert.isTrue(historyRes.success)
+      assert.isTrue(searchRes.success)
+      const expected = `[msg-1] Alice: ${"x".repeat(239)}\n[msg-2] Bob: ${"y".repeat(240)}`
+      assert.strictEqual(historyRes.text, expected)
+      assert.strictEqual(searchRes.text, expected)
+      assert.strictEqual(historyRes.text, historyRes.text?.toWellFormed())
+      assert.strictEqual(searchRes.text, searchRes.text?.toWellFormed())
     })
   })
 })
@@ -307,6 +327,10 @@ describe("Route Discord messages and commands through the account that received 
     })
     const allowList = normalizeDiscordAllowList(["<@!123456789012345678>", "discord:999999999999999999", "alice-smith"])
     const matchById = allowList ? resolveDiscordAllowListMatch(allowList, { id: "123456789012345678" }) : { allowed: false }
+    const prefixedMentionList = normalizeDiscordAllowList(["user:<@444444444444444444>", "discord:<@!555555555555555555>", "pk:<@666666666666666666>"])
+    const matchPrefixedMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "444444444444444444" }) : { allowed: false }
+    const matchPrefixedBangMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "555555555555555555" }) : { allowed: false }
+    const matchPrefixedPkMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "666666666666666666" }) : { allowed: false }
     const channelCfg = resolveDiscordChannelConfig(
       { channels: { "general": { allow: true, requireMention: false } } },
       { id: "555555555555555555", name: "general" },
@@ -372,6 +396,9 @@ describe("Route Discord messages and commands through the account that received 
 
     try Effect.try(() => {
       assert.isTrue(matchById.allowed && matchById.matchSource === "id")
+      assert.isTrue(matchPrefixedMention.allowed && matchPrefixedMention.matchSource === "id")
+      assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
+      assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
       assert.isFalse(autoThreadMention)
       assert.isFalse(cmdBlocked)
@@ -393,6 +420,55 @@ describe("Route Discord messages and commands through the account that received 
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
     })
   })
+
+  it.effect('Refuses a Discord edit longer than 2000 characters instead of silently truncating it (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
+    effect {
+      const service = new DiscordService()
+      let content = "original"
+      let editCalls = 0
+      const fakeMessage = {
+        content,
+        edit: async (opts: { content: string }) => {
+          editCalls += 1
+          content = opts.content
+          return fakeMessage
+        },
+      }
+      const fakeChannel = { messages: { fetch: async (_id: string) => fakeMessage } }
+      const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+      service.pool.set(service.getDefaultAccountId(), {
+        accountId: service.getDefaultAccountId(),
+        account: {} as never,
+        client: fakeClient as never,
+        settings: {} as never,
+        dynamicChannelIds: new Set(),
+        clientReadyPromise: null,
+        loginFailed: false,
+        connected: true,
+        epoch: 0,
+      } as never)
+      const longText = "x".repeat(2001)
+      const refused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", longText))
+      try Effect.try(() => assert.isFalse(refused))
+      try Effect.try(() => assert.strictEqual(editCalls, 0))
+      try Effect.try(() => assert.strictEqual(content, "original"))
+      const exactText = "y".repeat(2000)
+      const ok = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", exactText))
+      try Effect.try(() => assert.isTrue(ok))
+      try Effect.try(() => assert.strictEqual(editCalls, 1))
+      try Effect.try(() => assert.strictEqual(content, exactText))
+      const multiline = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n")
+      const multilineOk = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", multiline))
+      try Effect.try(() => assert.isTrue(multilineOk))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
+      const trailingNewline = "x".repeat(2000) + "\n"
+      const trailingRefused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", trailingNewline))
+      try Effect.try(() => assert.isFalse(trailingRefused))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
+    },
+  )
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
@@ -711,6 +787,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
   it.effect("Enforces voice exclusivity, lane priority, PCM resampling, speaker leases, and token-bound disable policy (spec/discord/voice.md, \"Story: Manage Discord voice claims, lane playback, and live transcription without leaks\")", () => effect {
     const runtime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
     const service = new DiscordService(runtime)
+    try Effect.try(() => runtime.services.set("discord" as never, [service as never]))
     const join1 = try promise(() => service.voice.joinChannel({ accountId: "default", guildId: "g1", channelId: "v1" }))
     const joinConflict = try promise(() => service.voice.joinChannel({ accountId: "alt", guildId: "g1", channelId: "v1" }))
     const sink = service.voice.getAudioSink(join1.targetId)
@@ -720,6 +797,30 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     service.voice.recordTranscriptUtterance("g1", "v1", { speakerId: "u1", speakerName: "Ada", text: "Ship it", timestamp: 1000 })
     const stoppedEntries = service.voice.stopTranscription("default", "g1", "v1")
     const left = try promise(() => service.voice.leaveChannel("default", "g1", "v1"))
+    const badJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "general", channelId: "not-a-snowflake" },
+    }))
+    const badPlay = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "play_audio", guildId: "general", channelId: "not-a-snowflake", source: "hello" },
+    }))
+    const badTx = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "transcribe_start", guildId: "general", channelId: "not-a-snowflake" },
+    }))
+    const goodJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const goodLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const paddedJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: " 900000000000000001 ", channelId: " 333333333333333333 " },
+    }))
+    const paddedConflict = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const paddedLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
 
     const monitor = new AudioMonitor(64)
     monitor.push(new Uint8Array(40))
@@ -751,6 +852,19 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(stoppedEntries.length, 1)
       assert.isTrue(left)
       assert.isFalse(service.voice.registry.isClaimed("g1", "v1"))
+      assert.isFalse(badJoin.success)
+      assert.include(badJoin.error ?? "", "snowflake")
+      assert.isFalse(service.voice.registry.isClaimed("general", "not-a-snowflake"))
+      assert.isFalse(badPlay.success)
+      assert.isFalse(badTx.success)
+      assert.isTrue(goodJoin.success)
+      assert.include(goodJoin.text ?? "", "Joined voice channel 333333333333333333")
+      assert.isTrue(goodLeave.success)
+      assert.isTrue(paddedJoin.success)
+      assert.include(paddedJoin.text ?? "", "Joined voice channel 333333333333333333")
+      assert.isFalse(paddedConflict.success)
+      assert.isTrue(paddedLeave.success)
+      assert.isFalse(service.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
       assert.strictEqual(bufLen, 40)
       assert.isTrue(frame16k.length > 0)
       assert.strictEqual(claim1.outcome, "won")
@@ -890,5 +1004,35 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       ["DiscordDmPairing", "DiscordGroupAllowlist", true],
       ["DiscordDmDisabled", "DiscordGroupOpen", false],
     ])
+  })
+
+  it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const encoded = try Effect.try(() => encodeCommandArgValue("search", "q", `${"x".repeat(83)}😀${"y".repeat(10)}`))
+    try Effect.try(() => {
+      assert.strictEqual(encoded, `cmdarg:search:q:${"x".repeat(83)}`)
+      assert.strictEqual(encoded, encoded.toWellFormed())
+    })
+  })
+
+  it.effect("Clips Discord action summaries at 160 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const astralText = (pad: number) => "x".repeat(pad) + "\u{1F600}" + "y".repeat(50)
+    try Effect.try(() => {
+      const messageSummary = discordMessageAction.summarize?.({ success: true, text: astralText(121) } as never, { action: "read_history", channelId: "123" } as never)
+      const serverSummary = discordServerAction.summarize?.({ success: true, text: astralText(129) } as never, { action: "list_servers" } as never)
+      const voiceSummary = discordVoiceAction.summarize?.({ success: true, text: astralText(136) } as never, { action: "status" } as never)
+      const setupSummary = discordSetupAction.summarize?.({ success: true, text: astralText(136) } as never, { action: "status" } as never)
+      assert.strictEqual(messageSummary, `DISCORD_MESSAGE(read_history ch=123): ${"x".repeat(121)}`)
+      assert.strictEqual(serverSummary, `DISCORD_SERVER(list_servers): ${"x".repeat(129)}`)
+      assert.strictEqual(voiceSummary, `DISCORD_VOICE(status): ${"x".repeat(136)}`)
+      assert.strictEqual(setupSummary, `DISCORD_SETUP(status): ${"x".repeat(136)}`)
+      for (const summary of [messageSummary, serverSummary, voiceSummary, setupSummary]) {
+        assert.isDefined(summary)
+        assert.strictEqual(summary?.length, 159)
+        assert.strictEqual(summary, summary?.toWellFormed())
+      }
+      const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
+      assert.strictEqual(asciiSummary?.length, 160)
+      assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
+    })
   })
 })

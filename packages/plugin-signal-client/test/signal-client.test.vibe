@@ -1,0 +1,128 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import {
+  readSignalAccountEvent,
+  signalAccountClient,
+  signalAccountEvent,
+  signalChatDeepLink,
+  signalChatListScreen,
+  signalConversationScreen,
+  signalProposalDeepLink,
+  type SignalAccountReply,
+  type SignalAccountTransport,
+} from "../src/index.vibe"
+
+it.effect("Signal client decodes routes and drives chat list and conversation screens", effect () => {
+  const calls: string[] = []
+  const transport: SignalAccountTransport = {
+    request: (method, path) => {
+      calls.push(`${method} ${path}`)
+      if (path.startsWith("/api/signal/account/chats?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: {
+            chats: [{
+              chat: "aci:alice",
+              title: "Alice",
+              kind: "DirectChat",
+              unread: 1,
+              pinned: false,
+              muted: false,
+              archived: false,
+              blocked: false,
+              requestState: "Accepted",
+              safetyState: "Verified",
+              disappearingSeconds: 0,
+              isMember: true,
+              isAdmin: false,
+              adminOnly: false,
+            }],
+            cursor: "",
+            found: 1,
+            unread: 1,
+            requests: 0,
+            now: 1000,
+          },
+        })
+      }
+      if (path.startsWith("/api/signal/account/history?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: {
+            messages: [{
+              id: 1,
+              chat: "aci:alice",
+              senderId: "aci:alice",
+              senderName: "Alice",
+              timestamp: 1000,
+              text: "Hello from Signal",
+              out: false,
+              reactions: [],
+            }],
+            cursor: "",
+            unread: 1,
+            readUpTo: 1,
+          },
+        })
+      }
+      if (path === "/api/signal/account/read") {
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice", unread: 0, readUpTo: 1 } })
+      }
+      if (path === "/api/signal/account/front") {
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice" } })
+      }
+      if (path === "/api/signal/account/send") {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: {
+            outcome: "delivered",
+            message: {
+              id: 2,
+              chat: "aci:alice",
+              senderId: "aci:self",
+              timestamp: 1001,
+              text: "Hi Alice",
+              out: true,
+              reactions: [],
+            },
+          },
+        })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { ok: true } })
+    },
+  }
+  const client = signalAccountClient(transport)
+  const list = try signalChatListScreen(client)
+  const opened = try list.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  const listView = try list.view()
+  const thread = try signalConversationScreen(client)
+  try thread.send({ type: "sessionChanged", signedIn: true })
+  try thread.send({
+    type: "openChat",
+    opening: {
+      chat: "aci:alice",
+      kind: "DirectChat",
+      isMember: true,
+      isAdmin: false,
+      adminOnly: false,
+      requestState: "Accepted",
+      safetyState: "Verified",
+      seconds: 0,
+      front: true,
+    },
+  })
+  const sent = try thread.send({ type: "send", text: "Hi Alice" })
+  const threadView = try thread.view()
+  const parsedEvent = readSignalAccountEvent({ stream: signalAccountEvent, payload: { kind: "chats" } })
+  try Effect.try(() => {
+    assert.strictEqual(opened, true)
+    assert.strictEqual(listView.chats.length, 1)
+    assert.strictEqual(listView.attention.unread, 1)
+    assert.strictEqual(sent, true)
+    assert.strictEqual(threadView.messages.length, 2)
+    assert.deepStrictEqual(parsedEvent, { kind: "chats" })
+    assert.strictEqual(signalChatDeepLink("aci:alice"), "/signal/chats/aci%3Aalice")
+    assert.strictEqual(signalProposalDeepLink(7), "/signal/proposals/7")
+    assert.ok(calls.some((entry) => entry === "POST /api/signal/account/read"))
+  })
+})

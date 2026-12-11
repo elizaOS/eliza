@@ -230,6 +230,60 @@ pure def lawResignedApexCarriesThePayloadKey(p: PackageCheck): bool =
   (packageAdmitted(p) and not(p.presigned)) implies p.kind != ApexPackage({ payloadKeyMatches: false })
 ```
 
+### A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages
+
+The platform release tools rewrite each `*_mac_permissions.xml` by reading
+every mapped source certificate relative to where they run, and skip one
+they cannot find without a word. So signing runs from the verified source
+root, and refuses before either release tool runs when a mapped APK source
+has no certificate there. The shell checks the certificate against its
+pinned source project and any reviewed signer fingerprint of the unsigned
+APK before deriving the expected assignments. After signing, each source
+certificate the unsigned file trusted maps to its enrolled release certificate
+on the same signer, with the same complete certificate selector set, global
+label or named-package labels. Every unmapped vendor certificate and assignment
+stays intact. Android tries package-specific signers first. Within each of
+the two groups the signed file must keep the source order, since a package's
+signing history can match more than one signer and Android uses the first
+matching label. XML formatting, the order of certificates within a signer and
+the order of its named packages do not affect these assignments. An unsupported
+or ambiguous policy refuses signing. No mapped source certificate remains.
+Every signer with the `platform` seinfo is the release platform certificate.
+At least one such signer grants the platform label globally, so a grant
+restricted to an individual package cannot stand in for the system default. Otherwise system apps get the
+default seinfo and the device cannot boot, or a key anyone holds keeps a
+system domain; no update package is built. A successful signing record names
+every checked target-files policy entry and its signed SHA-256 so the product
+can bind those entries to the images it distributes.
+
+```quint
+type MacSigner = { sourceCertificate: bool, platform: bool, releasePlatform: bool }
+type MacAssignment = { scope: str, seinfo: str }
+type MacDirective = { selectors: List[str], assignments: List[MacAssignment] }
+type MacPermissions = { signers: List[MacSigner], expected: List[MacDirective], observed: List[MacDirective] }
+pure val platformDirective: MacDirective = { selectors: List("release"), assignments: List({ scope: "", seinfo: "platform" }) }
+pure def macSignerAdmitted(s: MacSigner): bool = not(s.sourceCertificate) and (s.platform implies s.releasePlatform)
+pure val releasePlatformSigner: MacSigner = { sourceCertificate: false, platform: true, releasePlatform: true }
+pure val macPolicyValues = Set({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) },
+  { signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List() })
+pure def macPermissionsMatch(macPolicy: MacPermissions): bool = macPolicy.expected == macPolicy.observed
+pure def macPermissionsAdmitted(macFiles: List[MacPermissions]): bool =
+  macFiles.every(f => macPermissionsMatch(f) and f.signers.every(s => macSignerAdmitted(s))) and
+    macFiles.some(f => f.signers.some(s => s.platform and s.releasePlatform) and
+      f.observed.some(d => d.assignments.some(a => a.scope == "" and a.seinfo == "platform")))
+pure val macSignerValues = Set(releasePlatformSigner, { ...releasePlatformSigner, releasePlatform: false },
+  { sourceCertificate: true, platform: true, releasePlatform: false }, { sourceCertificate: true, platform: false, releasePlatform: false },
+  { sourceCertificate: false, platform: false, releasePlatform: false })
+pure val macFilesValues = Set(List(), List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }),
+  List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List({ ...platformDirective, assignments: List({ scope: "", seinfo: "other" }) }) }),
+  List({ signers: List(releasePlatformSigner), expected: List(platformDirective), observed: List(platformDirective) }, { signers: List(), expected: List(platformDirective), observed: List(platformDirective) }))
+pure def lawAChangedPolicyAssignmentStopsTheUpdatePackage(macFiles: List[MacPermissions], macPolicy: MacPermissions): bool =
+  not(macPermissionsMatch(macPolicy)) implies not(macPermissionsAdmitted(macFiles.append(macPolicy)))
+pure def lawATestCertificateInMacPermissionsStopsTheUpdatePackage(macFiles: List[MacPermissions], macSigner: MacSigner): bool =
+  (macSigner.sourceCertificate or (macSigner.platform and not(macSigner.releasePlatform))) implies
+    not(macPermissionsAdmitted(macFiles.append({ signers: List(macSigner), expected: List(platformDirective), observed: List(platformDirective) })))
+```
+
 ### A release descriptor is refused while a field is unset, a signer or AVB key is unpinned, the lock hash differs or the lock is development-only
 
 The shell counts the descriptor's unset values (empty, null, `UNSET`,
