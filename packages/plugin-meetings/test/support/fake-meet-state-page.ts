@@ -35,7 +35,7 @@ export function fakeMeetStatePage(participants: readonly FakeMeetStateParticipan
     },
   }
   return {
-    evaluate: async <T>(
+    evaluate: <T>(
       fn: (arg: { namesSel: string[]; speakSel: string[]; self: string }) => T,
       arg: { namesSel: string[]; speakSel: string[]; self: string },
     ): Promise<T> => {
@@ -43,7 +43,7 @@ export function fakeMeetStatePage(participants: readonly FakeMeetStateParticipan
       const prev = globals.document
       globals.document = doc
       try {
-        return fn(arg)
+        return Promise.resolve(fn(arg))
       } finally {
         if (prev === undefined) delete globals.document
         else globals.document = prev
