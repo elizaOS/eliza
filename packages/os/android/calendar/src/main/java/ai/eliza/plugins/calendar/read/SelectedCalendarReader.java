@@ -136,7 +136,7 @@ public final class SelectedCalendarReader {
   return events;
  }
  /** Strict overlap: an instant (zero-length) event occupies no time. */
- private static String busyOverlap(long begin,long end){return CalendarContract.Instances.BEGIN+"<"+end+" AND "+CalendarContract.Instances.END+">"+begin;}
+ private static String busyOverlap(long begin,long end){return CalendarContract.Instances.BEGIN+"<"+end+" AND "+CalendarContract.Instances.END+">"+begin+" AND "+CalendarContract.Instances.END+">"+CalendarContract.Instances.BEGIN;}
  private static LocalDate workflowDayAt(Instant instant, ZoneId zone) {
   LocalDate day=instant.atZone(zone).toLocalDate();
   // After a midnight rollback, the next date can already have had its first instant.
