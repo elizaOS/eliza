@@ -194,7 +194,6 @@ it.effect(`Persist, reload, isolate owners, and reject corrupt data via makeData
   })
 })
 
-
 it.effect(`Concurrent creates on the database store both persist with distinct ids (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once")`, effect () => {
   const storeMap = new Map<string, unknown>()
   const adapter: TodoCacheAdapter = {
