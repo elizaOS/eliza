@@ -8,7 +8,7 @@ module node {
   import { tmpdir } from "node:os"
   import { delimiter, join } from "node:path"
 
-  export async function withGrimShadowedByDirectory(run: (expectedBin: string) => void): Promise<void> {
+  export async function withGrimShadowedByDirectory(run: (expectedBin: string) => Promise<void>): Promise<void> {
     const root = await mkdtemp(join(tmpdir(), "eliza-vision-path-"))
     const shadow = join(root, "shadow")
     const tools = join(root, "tools")
@@ -20,7 +20,7 @@ module node {
       await writeFile(expectedBin, "#!/bin/sh\n")
       await chmod(expectedBin, 0o755)
       process.env.PATH = [shadow, tools].join(delimiter)
-      run(expectedBin)
+      await run(expectedBin)
     } finally {
       if (previousPath === undefined) delete process.env.PATH
       else process.env.PATH = previousPath
@@ -286,7 +286,7 @@ describe('Name and track an observed subject with current evidence (spec/vision/
   })
 
   it('skips a directory named like a capture tool when searching PATH (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
-    await withGrimShadowedByDirectory((expectedBin) => {
+    await withGrimShadowedByDirectory(async (expectedBin) => {
       const linuxScreen = resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png")
       assert.strictEqual(linuxScreen.bin, expectedBin)
       assert.deepStrictEqual(linuxScreen.args, ["/tmp/a.png"])
