@@ -36,5 +36,5 @@ public final class ReminderConfiguration {
  /** Derived high-importance channel for due reminders; the configured channel remains for compatibility. */
  public String dueChannelId(){return channelId+"-due";}
  String bootMarkerName(){return envelopeName+"_restored_boot";}
- String fingerprint(){return new org.json.JSONArray(java.util.Arrays.asList(notificationTagPrefix,envelopeName,legacyName,tapSlot,channelId,channelName,channelDescription,publicTitle,remindAction,decisionAction,openAction,alarmUriPrefix,decisionUriPrefix,tapUriPrefix,idExtra,occurrenceExtra,decisionExtra,receiverClass.getName(),activityClass.getName(),questionActionLabel)).toString();}
+ String fingerprint(){return new org.json.JSONArray(java.util.Arrays.asList(notificationTagPrefix,envelopeName,legacyName,tapSlot,channelId,remindAction,decisionAction,openAction,alarmUriPrefix,decisionUriPrefix,tapUriPrefix,idExtra,occurrenceExtra,decisionExtra,receiverClass.getName(),activityClass.getName())).toString();}
 }
