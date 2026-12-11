@@ -173,7 +173,7 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
   const updated = try patchItem(book, id, {
     listId: text(body, "listId"), title: text(body, "title"), notes: rawText(body, "notes"), dueDate, dueMinute, alertMinutes, recurrence,
     priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks),
-    completed: reschedule ? false : flag(body, "completed"), completedAtMs: reschedule ? null : undefined,
+    completed: reschedule ? false : flag(body, "completed"), completedAtMs: reschedule ? null : body.completedAtMs === null ? null : count(body, "completedAtMs"),
     snoozedUntilMs: reschedule || body.snoozedUntilMs === null ? null : count(body, "snoozedUntilMs"),
     notifiedAtMs: reschedule || body.notifiedAtMs === null ? null : count(body, "notifiedAtMs"),
   })
