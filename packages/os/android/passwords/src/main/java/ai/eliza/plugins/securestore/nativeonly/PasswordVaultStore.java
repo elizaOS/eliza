@@ -160,8 +160,11 @@ public class PasswordVaultStore {
     if (!unrecoverable()) throw new IOException("Saved passwords are not damaged");
     KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
     if (keys.containsAlias(alias)) keys.deleteEntry(alias);
-    file.delete();
-    if (devicePolicyFile != null) devicePolicyFile.delete();
+    // Marker first: if deleting the records then fails, the vault is still
+    // unrecoverable() and reset can be retried. The reverse order could leave
+    // a marker with no records, which reset refuses and key creation rejects.
+    if (devicePolicyFile != null) deleteAtomic(devicePolicyFile);
+    deleteAtomic(file);
   }
 
   /**
