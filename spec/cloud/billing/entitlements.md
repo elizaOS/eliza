@@ -185,8 +185,8 @@ dunning window. The billing snapshot identifies this with `includedPlanUsage`.
 ```quint
 pure def includesUsage(usageIncluded: bool, p: Policy, now: Millis): bool = {
   val ends = p.ends
-  val current = match ends { | NoPlanEnd => true | PlanEndsAt(x) => now < x.endsAtMs }
-  usageIncluded and fundsAllowance(p) and current
+  val termLive = match ends { | NoPlanEnd => true | PlanEndsAt(x) => now < x.endsAtMs }
+  usageIncluded and fundsAllowance(p) and termLive
 }
 pure def deploymentPolicy(read: PolicyRead, usageIncluded: bool, now: Millis): PolicyAnswer = match read {
   | PolicyUnreadable => PolicyUnavailable
