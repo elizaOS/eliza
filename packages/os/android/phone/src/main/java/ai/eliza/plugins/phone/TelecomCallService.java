@@ -47,6 +47,7 @@ public abstract class TelecomCallService extends InCallService {
     private final Map<Call, Call.Callback> callbacks = new HashMap<>();
     /** Contact names by call ID and number. An empty name is a lookup that found none or is running. Main thread only. */
     private final Map<String, String> names = new HashMap<>();
+    private int contactEpoch;
     private java.util.concurrent.ExecutorService lookups;
     private static TelecomCallService activeService;
     private TelecomCallConfiguration config;
@@ -169,8 +170,10 @@ public abstract class TelecomCallService extends InCallService {
         }
         // A network that sends the number as the caller's name has named nobody.
         if (name != null && name.equals(number)) name = null;
+        boolean mayReadContacts = checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (!mayReadContacts && !names.isEmpty()) { names.clear(); contactEpoch++; }
         if (name == null && number != null && callId != null && PhoneAccount.SCHEME_TEL.equals(handle.getScheme())
-                && checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                && mayReadContacts) {
             String key = callId + '\n' + number;
             if (names.containsKey(key)) name = TelecomCallActivity.clean(names.get(key));
             else lookUp(key, callId, number);
@@ -179,6 +182,7 @@ public abstract class TelecomCallService extends InCallService {
     }
 
     private void lookUp(String key, String callId, String number) {
+        int epoch = contactEpoch;
         names.put(key, "");
         if (lookups == null) lookups = java.util.concurrent.Executors.newSingleThreadExecutor();
         android.content.ContentResolver resolver = getApplicationContext().getContentResolver();
@@ -189,7 +193,7 @@ public abstract class TelecomCallService extends InCallService {
             main.post(() -> {
                 // A removed call or a destroyed service has dropped the key; it posts nothing.
                 Call call = ACTIVE_CALLS.get(callId);
-                if (activeService != this || call == null || !names.containsKey(key)
+                if (activeService != this || call == null || epoch != contactEpoch || !names.containsKey(key)
                         || checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
                 names.put(key, found);
                 openCallSurface("named", callId, call);

@@ -288,11 +288,26 @@ public class TelecomCallPresentationTest {
                 assertEquals("Private contact name", owner.getSystemService(NotificationManager.class).getActiveNotifications()[0].getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
                 Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.READ_CONTACTS);
                 queueState(call); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals("+15555550100", owner.getSystemService(NotificationManager.class).getActiveNotifications()[0].getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
+                java.util.Map<String, String> cached = ReflectionHelpers.getField(owner, "names");
+                org.junit.Assert.assertTrue(cached.isEmpty());
+                Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.READ_CONTACTS);
+                HeldContacts.entered = new java.util.concurrent.CountDownLatch(1);
+                HeldContacts.release = new java.util.concurrent.CountDownLatch(1);
+                queueState(call); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                org.junit.Assert.assertTrue(HeldContacts.entered.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("+15555550100", owner.getSystemService(NotificationManager.class).getActiveNotifications()[0].getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
+                HeldContacts.release.countDown();
+                worker.submit(() -> {}).get(10, java.util.concurrent.TimeUnit.SECONDS);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
             }
             android.service.notification.StatusBarNotification[] notices = owner.getSystemService(NotificationManager.class).getActiveNotifications();
-            if (retirement.equals("revoked") || retirement.equals("cached")) {
+            if (retirement.equals("revoked")) {
                 assertEquals(1, notices.length);
                 assertEquals("+15555550100", notices[0].getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
+            } else if (retirement.equals("cached")) {
+                assertEquals(1, notices.length);
+                assertEquals("Private contact name", notices[0].getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
             } else assertEquals(0, notices.length);
         } finally {
             HeldContacts.release.countDown();
