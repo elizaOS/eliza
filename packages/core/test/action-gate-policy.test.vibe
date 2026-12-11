@@ -1,0 +1,55 @@
+// spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { assert, it } from "@effect/vitest"
+import { processEnv } from "../src/utils/environment.vibe"
+import { _resetActionRolePolicyCacheForTests } from "../src/runtime/action-role-policy.vibe"
+import { actionGateFailureOrThrow as actionGateFailure } from "../src/runtime/action-gate.vibe"
+
+function withPolicyRole<T>(run: () => T): T {
+  const env = processEnv()
+  const previous = env.ACTION_ROLE_POLICY
+  env.ACTION_ROLE_POLICY = JSON.stringify({ "gated-action": "MEMBER" })
+  _resetActionRolePolicyCacheForTests()
+  try {
+    return run()
+  } finally {
+    if (previous === undefined) {
+      delete env.ACTION_ROLE_POLICY
+    } else {
+      env.ACTION_ROLE_POLICY = previous
+    }
+    _resetActionRolePolicyCacheForTests()
+  }
+}
+
+it('A policy role does not waive the action context gate (spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships")', () => {
+  withPolicyRole(() => {
+    const failure = actionGateFailure(
+      { name: "gated-action", contextGate: { noneOf: ["payments"] } },
+      { userRoles: ["MEMBER"], activeContexts: ["payments"] },
+    )
+    assert.isDefined(failure)
+  })
+})
+
+it('A policy role still allows the action outside the excluded context (spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships")', () => {
+  withPolicyRole(() => {
+    const failure = actionGateFailure(
+      { name: "gated-action", contextGate: { noneOf: ["payments"] } },
+      { userRoles: ["MEMBER"], activeContexts: ["calendar"] },
+    )
+    assert.isUndefined(failure)
+  })
+})
+
+it('A policy role still replaces a declared context-gate role (spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships")', () => {
+  withPolicyRole(() => {
+    const failure = actionGateFailure(
+      {
+        name: "gated-action",
+        contextGate: { roleGate: { minRole: "ADMIN" }, noneOf: ["payments"] },
+      },
+      { userRoles: ["MEMBER"], activeContexts: ["calendar"] },
+    )
+    assert.isUndefined(failure)
+  })
+})

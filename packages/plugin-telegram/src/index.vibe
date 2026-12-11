@@ -120,7 +120,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     if (disposition === "TelegramIgnore") return
     const type = scope === "TelegramDirect" ? ChannelType.DM : ChannelType.GROUP
     try tryPromise(() => runtime.ensureConnection({ entityId, roomId, worldId, source: "telegram", channelId: chat, serverId: chat, type, metadata: { accountId: config.accountId, ...(topic ? { threadId: topic } : {}) } }))
-    const incoming: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: row.date * 1000, content: { text, source: "telegram", channelType: type } }
+    const senderName = [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ").trim() || ctx.from.username || sender
+    const incoming: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: row.date * 1000, content: { text, source: "telegram", channelType: type }, metadata: { type: "message", senderName, ...(ctx.from.username ? { username: ctx.from.username } : {}) } }
     const messageService = runtime.messageService
     if (disposition !== "TelegramReply" || !messageService) { try tryPromise(() => runtime.createMemory(incoming, "messages")); return }
     const destination = telegramReplyAddress(frame)

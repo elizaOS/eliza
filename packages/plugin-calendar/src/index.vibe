@@ -1,6 +1,7 @@
-// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"
 import { loadService, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { registerDeviceProposalFamily } from "@elizaos/agent-host"
+import { instances as managedFeedSettings } from "../gen/calendar__managedFeed.effect.vibe"
 import { calendarProposalFamily } from "./plugin/device-proposals.vibe"
 import { calendarAction, calendarActionName, calendarAsk, calendarContext, calendarEffectReceipt, calendarProvider, runCalendarAction, type CalendarAsk } from "./plugin/actions.vibe"
 import type { CalendarHost } from "./plugin/host.vibe"
@@ -22,6 +23,7 @@ export { cacheKeyValueStore, cacheStoreLayer, type CalendarCache } from "./plugi
 export { calendarRoutes, type CalendarRoute, type CalendarRouteInput, type CalendarRouteReply } from "./plugin/routes.vibe"
 export { calendarAction, calendarActionName, calendarAsk, calendarEffectReceipt, calendarProvider, runCalendarAction, type CalendarAsk }
 export { CalendarApprovalExecutorService, CalendarService, calendarApprovalExecutorServiceType, calendarServiceKey, calendarServiceType }
+export { calendarBrokerLink, calendarLinkOf } from "./plugin/broker.vibe"
 export type { CalendarEventFacts } from "./plugin/service.vibe"
 export { linkedCalendarRoutes, type LinkedRouteContext } from "./plugin/linked-routes.vibe"
 export { ResidentNeedsReview, importPriorResident } from "./plugin/providers.vibe"
@@ -46,6 +48,7 @@ export function calendarPlugin(): CalendarPlugin {
     name: calendarPluginName,
     description: "The owner's calendars: reads from the active account, and reviewed changes run once through the calendar mutation ledger",
     services: [CalendarService, CalendarApprovalExecutorService],
+    settings: managedFeedSettings.Setting,
     actions: [calendarAction],
     providers: [calendarProvider],
     routes: [...calendarRoutes(host), ...linkedCalendarRoutes(async () => {
