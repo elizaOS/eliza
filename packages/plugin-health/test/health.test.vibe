@@ -204,6 +204,39 @@ describe("Health connectors, interval summaries, and screen-time classification 
     }
   })
 
+  it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const ownerId = "owner-1"
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const segment = (stage: number, startHour: number) => ({
+      startTimeNanos: `${t0 + startHour * hour}000000`,
+      endTimeNanos: `${t0 + (startHour + 1) * hour}000000`,
+      dataTypeName: "com.google.sleep.segment",
+      value: [{ intVal: stage }],
+    })
+    const decoded = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+        point: [
+          segment(1, 0),
+          segment(3, 1),
+          segment(2, 2),
+          segment(4, 3),
+          segment(5, 4),
+          segment(6, 5),
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 4)
+      assert.ok(decoded.observations.every((item) => item.kind === "SleepInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 2 * hour, t0 + 3 * hour, t0 + 4 * hour, t0 + 5 * hour],
+      )
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
@@ -285,6 +318,34 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(slices.length, 2)
       assert.deepStrictEqual(slices.map((slice) => slice.day), ["2026-03-09", "2026-03-10"])
       assert.strictEqual(totalSliceMs, 8 * 3_600_000)
+    })
+  })
+
+  it.effect("Starts a local day at its first instant when DST skips midnight (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const dayBefore = localDayWindow("2024-09-07", "America/Santiago")
+    const skippedMidnight = localDayWindow("2024-09-08", "America/Santiago")
+    const overnight: HealthObservation = {
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: {
+        fromMs: Date.UTC(2024, 8, 8, 2, 0, 0),
+        untilMs: Date.UTC(2024, 8, 8, 6, 0, 0),
+      },
+    }
+    const slices = splitObservationByLocalDay(overnight, "America/Santiago")
+
+    try Effect.try(() => {
+      assert.ok(dayBefore !== undefined)
+      assert.ok(skippedMidnight !== undefined)
+      assert.strictEqual(dayBefore.untilMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.fromMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.untilMs - skippedMidnight.fromMs, 23 * 3_600_000)
+      assert.deepStrictEqual(slices.map((slice) => slice.day), ["2024-09-07", "2024-09-08"])
+      assert.strictEqual(
+        slices.reduce((sum, slice) => sum + (slice.observation.span.untilMs - slice.observation.span.fromMs), 0),
+        4 * 3_600_000,
+      )
     })
   })
 
