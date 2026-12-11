@@ -126,3 +126,64 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
     assert.ok(calls.some((entry) => entry === "POST /api/signal/account/read"))
   })
 })
+
+it.effect("mark-read from the chat list sends the last message id (spec/signal/chats.md, \"Story: Browse, filter, search and manage my Signal chats and message requests\")", effect () => {
+  const readBodies: unknown[] = []
+  const transport: SignalAccountTransport = {
+    request: (method, path, body) => {
+      if (path.startsWith("/api/signal/account/chats?")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: {
+            chats: [
+              {
+                chat: "aci:alice",
+                title: "Alice",
+                kind: "DirectChat",
+                unread: 1,
+                pinned: false,
+                muted: false,
+                archived: false,
+                blocked: false,
+                requestState: "Accepted",
+                safetyState: "Verified",
+                disappearingSeconds: 0,
+                isMember: true,
+                isAdmin: false,
+                adminOnly: false,
+                lastMessage: {
+                  id: 42,
+                  chat: "aci:alice",
+                  senderId: "aci:alice",
+                  senderName: "Alice",
+                  timestamp: 42000,
+                  text: "Latest",
+                  out: false,
+                  reactions: [],
+                },
+              },
+            ],
+            cursor: "",
+            found: 1,
+            unread: 1,
+            requests: 0,
+            now: 1000,
+          },
+        })
+      }
+      if (path === "/api/signal/account/read") {
+        readBodies.push(body)
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice", unread: 0, readUpTo: 42 } })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { ok: true } })
+    },
+  }
+  const client = signalAccountClient(transport)
+  const list = try signalChatListScreen(client)
+  try list.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  const marked = try list.send({ type: "mutateChat", kind: "MarkChatRead", chat: "aci:alice", flag: true })
+  try Effect.try(() => {
+    assert.strictEqual(marked, true)
+    assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
+})
+})
