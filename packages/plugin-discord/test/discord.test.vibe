@@ -298,6 +298,10 @@ describe("Route Discord messages and commands through the account that received 
     })
     const allowList = normalizeDiscordAllowList(["<@!123456789012345678>", "discord:999999999999999999", "alice-smith"])
     const matchById = allowList ? resolveDiscordAllowListMatch(allowList, { id: "123456789012345678" }) : { allowed: false }
+    const prefixedMentionList = normalizeDiscordAllowList(["user:<@444444444444444444>", "discord:<@!555555555555555555>", "pk:<@666666666666666666>"])
+    const matchPrefixedMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "444444444444444444" }) : { allowed: false }
+    const matchPrefixedBangMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "555555555555555555" }) : { allowed: false }
+    const matchPrefixedPkMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "666666666666666666" }) : { allowed: false }
     const channelCfg = resolveDiscordChannelConfig(
       { channels: { "general": { allow: true, requireMention: false } } },
       { id: "555555555555555555", name: "general" },
@@ -363,6 +367,9 @@ describe("Route Discord messages and commands through the account that received 
 
     try Effect.try(() => {
       assert.isTrue(matchById.allowed && matchById.matchSource === "id")
+      assert.isTrue(matchPrefixedMention.allowed && matchPrefixedMention.matchSource === "id")
+      assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
+      assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
       assert.isFalse(autoThreadMention)
       assert.isFalse(cmdBlocked)
