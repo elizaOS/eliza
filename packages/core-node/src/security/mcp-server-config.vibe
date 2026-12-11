@@ -217,7 +217,52 @@ function hasBlockedFlag(
   return null
 }
 
-const BLOCKED_DENO_SUBCOMMANDS = new Set(["eval"])
+const BLOCKED_DENO_SUBCOMMANDS = new Set(["eval", "task"])
+
+const BLOCKED_CONTAINER_SUBCOMMANDS = new Set(["compose"])
+
+const CONTAINER_GLOBAL_VALUE_FLAGS = new Set([
+  "--config",
+  "--context",
+  "--host",
+  "--log-level",
+  "--tlscacert",
+  "--tlscert",
+  "--tlskey",
+  "--connection",
+  "--identity",
+  "--root",
+  "--runroot",
+  "--storage-driver",
+  "--storage-opt",
+  "--tmpdir",
+  "--cgroup-manager",
+  "--events-backend",
+  "--hooks-dir",
+  "--network-cmd-path",
+  "--runtime",
+])
+
+function hasBlockedContainerSubcommand(args: string[]): string | null {
+  for (let index = 0; index < args.length; index += 1) {
+    const trimmed = args[index].trim()
+    if (!trimmed || trimmed === "--") continue
+    if (trimmed.startsWith("-")) {
+      const normalized = normalizeLongOption(trimmed)
+      const takesNextArg =
+        !trimmed.includes("=")
+        && (
+          (normalized !== null && CONTAINER_GLOBAL_VALUE_FLAGS.has(normalized))
+          || /^-[A-Za-z]*[cHl]$/.test(trimmed)
+        )
+      if (takesNextArg) index += 1
+      continue
+    }
+    const sub = trimmed.toLowerCase()
+    return BLOCKED_CONTAINER_SUBCOMMANDS.has(sub) ? sub : null
+  }
+  return null
+}
 
 function hasBlockedDenoSubcommand(args: string[]): string | null {
   for (let index = 0; index < args.length; index += 1) {
@@ -384,6 +429,10 @@ effect function validateMcpServerConfig(
         const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS, "")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
+        }
+        const blockedSubcommand = hasBlockedContainerSubcommand(args)
+        if (blockedSubcommand) {
+          return `Subcommand "${blockedSubcommand}" is not allowed for ${normalizedCommand} MCP servers`
         }
       }
       if (normalizedCommand === "deno") {

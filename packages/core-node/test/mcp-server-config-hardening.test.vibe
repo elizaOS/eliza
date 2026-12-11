@@ -105,6 +105,28 @@ describe('validateMcpServerConfig flag, deno data-URI, and env/arg hardening (sp
     assert.isNull(allowedRunWithPositionalEvalArg)
   })
 
+  it("rejects compose and deno task subcommands that escape the flag policy through a local orchestration or task file", async () => {
+    for (const blockedServer of [
+      { type: "stdio", command: "docker", args: ["compose", "up"] },
+      { type: "stdio", command: "docker", args: ["--context", "prod", "compose", "-f", "/srv/app/compose.yaml", "up"] },
+      { type: "stdio", command: "docker", args: ["-H", "tcp://127.0.0.1:2375", "compose", "up"] },
+      { type: "stdio", command: "podman", args: ["compose", "up"] },
+      { type: "stdio", command: "deno", args: ["task", "serve"] },
+      { type: "stdio", command: "deno", args: ["--config", "deno.json", "task", "serve"] },
+    ]) {
+      assert.isNotNull(await validateMcpServerConfigPromise(blockedServer), JSON.stringify(blockedServer))
+    }
+
+    for (const allowedServer of [
+      { type: "stdio", command: "docker", args: ["run", "-i", "--rm", "alpine"] },
+      { type: "stdio", command: "docker", args: ["--context", "compose", "run", "-i", "alpine"] },
+      { type: "stdio", command: "docker", args: ["run", "alpine", "compose"] },
+      { type: "stdio", command: "deno", args: ["run", "server.ts", "task"] },
+    ]) {
+      assert.isNull(await validateMcpServerConfigPromise(allowedServer), JSON.stringify(allowedServer))
+    }
+  })
+
   it("rejects package index and registry override flags across uv, uvx, and bun", async () => {
     const uvIndexErr = await validateMcpServerConfigPromise({
       type: "stdio",
