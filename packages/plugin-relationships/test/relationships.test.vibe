@@ -130,3 +130,27 @@ it.effect(`Persist, reload, merge with CAS, and reject corrupt data via makeData
     assert.include(corrupt.reason, "schema validation")
   })
 })
+
+it.effect(`Keep both of two concurrent database entity adds (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const snapshot = new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+      await Promise.resolve()
+      return snapshot
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) backing.set(item.key, item.value)
+      return true
+    },
+  }
+  const service = new RelationshipsService(undefined, makeDatabaseGraphStore(adapter, "test:race"))
+  try tryPromise(() => Promise.all([
+    service.addEntity("owner", "ada", "Ada Lovelace"),
+    service.addEntity("owner", "grace", "Grace Hopper"),
+  ]))
+  const graph = try service.getGraph("owner")
+  try Effect.try(() => {
+    assert.deepStrictEqual(graph.entities.map((entity) => entity.entityId).sort(), ["ada", "grace"])
+  })
+})

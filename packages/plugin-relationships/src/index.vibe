@@ -88,6 +88,7 @@ export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
 export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
+  const serialize = Semaphore.makeUnsafe(1).withPermits(1)
   const load = effect {
     const map = try tryPromise({
       try: () => adapter.getCaches<unknown>([cacheKey]),
@@ -113,15 +114,15 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
     effect snapshot(_tenant: string) {
       return snapshotFromGraph(try load)
     },
-    effect mutate(event: Event) {
+    mutate: (event: Event) => serialize(effect {
       const current = try load
       const next = apply(current, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
       try persist(next)
       return next
-    },
-    effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
+    }),
+    merge: (tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) => serialize(effect {
       const current = try load
       if (current.revision !== seenRevision) return false
       const next = apply(current, {
@@ -133,7 +134,7 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
       if (next === undefined) return false
       try persist(next)
       return true
-    },
+    }),
   }
 }
 
