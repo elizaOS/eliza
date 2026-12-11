@@ -288,6 +288,22 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Screen breakdown counts a blank-source foreground event as excluded and trims subject ids (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
+    const breakdown = screenBreakdown(" owner-1 ", { fromMs: 1000, untilMs: 10_000 }, [
+      { subjectId: "owner-1", sourceId: " ", fromMs: 1000, untilMs: 3000, appId: "com.example.notes", foreground: true },
+      { subjectId: " owner-1 ", sourceId: " ios ", fromMs: 3000, untilMs: 6000, appId: "com.example.notes", foreground: true },
+      { subjectId: "other", sourceId: "ios", fromMs: 6000, untilMs: 9000, appId: "com.example.notes", foreground: true },
+    ])
+    try Effect.try(() => {
+      assert.strictEqual(breakdown.signalCounts.ForegroundUse, 2)
+      assert.strictEqual(breakdown.excludedCount, 1)
+      assert.strictEqual(breakdown.activeObservations.length, 1)
+      assert.strictEqual(breakdown.activeObservations[0]?.subjectId, "owner-1")
+      assert.strictEqual(breakdown.activeMs, 3000)
+      assert.deepStrictEqual(breakdown.sources, ["ios"])
+    })
+  })
+
   it.effect("Normalizes local calendar day boundaries across DST transitions and splits midnight-crossing spans (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const springForward = localDayWindow("2026-03-08", "America/New_York")
     const fallBack = localDayWindow("2026-11-01", "America/New_York")

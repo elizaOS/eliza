@@ -159,13 +159,14 @@ export function screenBreakdown(
     InactivityPlaceholder: 0,
     UnconfirmedUse: 0,
   }
-  if (ownerId === "" || !validHealthWindow(window)) {
+  const subjectId = ownerId.trim()
+  if (subjectId === "" || !validHealthWindow(window)) {
     return { ownerId, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
   }
   const activeCandidates: HealthObservation[] = []
   let excludedCount = 0
   for (const event of events) {
-    if (event.subjectId !== ownerId) continue
+    if (event.subjectId.trim() !== subjectId) continue
     if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) continue
     const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
     if (!validHealthWindow(span) || span.fromMs >= window.untilMs || span.untilMs <= window.fromMs) continue
@@ -173,13 +174,15 @@ export function screenBreakdown(
     counts[signal] += 1
     if (countsAsScreenUse(signal)) {
       if (event.sourceId.trim() !== "") {
-        activeCandidates.push({ subjectId: event.subjectId, sourceId: event.sourceId.trim(), kind: "ScreenInterval", span })
+        activeCandidates.push({ subjectId, sourceId: event.sourceId.trim(), kind: "ScreenInterval", span })
+      } else {
+        excludedCount += 1
       }
     } else {
       excludedCount += 1
     }
   }
-  const activeObservations = observationsFor(activeCandidates, ownerId, window, "ScreenInterval")
+  const activeObservations = observationsFor(activeCandidates, subjectId, window, "ScreenInterval")
   const orderedSpans = activeObservations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
   const activeMs = intervalCoverage(orderedSpans, window)
   const sources = [...new Set(activeObservations.map((item) => item.sourceId))].sort()
