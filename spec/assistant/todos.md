@@ -39,9 +39,12 @@ pure def alwaysKeysAreUnique(s: Todos): bool = s.mutations.every(m => s.mutation
 ### An item is added unless an open item already says the same, unless the owner confirms the duplicate
 
 Each new item takes the next id, counting up from one, so no two items
-share an id. An open item says the same when its text matches apart from
-case, punctuation and spacing: the shell then asks about the new item
-with that open item's text, so "buy milk." is a duplicate of "Buy milk".
+share an id. The shell ignores case, collapses spacing between words and
+treats punctuation as word separators. It keeps symbols such as `+` and
+keeps `#` immediately after a letter or number when the next character,
+if any, is neither. So "Learn C", "Learn C++" and "Learn C#" are distinct.
+When an open item matches, the shell asks about the new item using that
+open item's text, so "buy milk." is a duplicate of "Buy milk".
 The owner confirms the duplicate with a reply that the confirmation reader
 of [Confirmation replies](../core/confirmation.md) takes for a yes: a
 refusal anywhere in the reply wins over an opening yes, a question or a
@@ -63,9 +66,9 @@ pure def alwaysNextIdIsPositive(s: Todos): bool = s.nextId > 0
 
 ### A change by text applies only when exactly one item matches
 
-The owner's words may name an item by its text apart from case,
-punctuation and spacing, so "complete buy milk" names
-"Buy milk."; the change then carries that item's exact text, and words
+The owner's words name an item using the same text comparison as for
+duplicates, so "complete buy milk" names "Buy milk." The change then
+carries that item's exact text, and words
 that match several different texts change nothing and ask which one was
 meant. An item matches only when its text is the text of the change, so a
 change never lands on a near miss: "Read the new" never names "Read the
@@ -131,8 +134,8 @@ pure def lawADisplayedReferenceSelectsOnlyItsTodo(todo: Todo, content: str, todo
 When the words of a change name no item, the reply still helps the owner
 find the one they meant: it offers every item that shares most of its
 words with the request, each with its t-N reference, as "Pay water bill"
-offers "Pay electricity bill". Words are compared without case or
-punctuation, and an item is offered when the words the two share are at
+offers "Pay electricity bill". Words use the same text comparison as
+duplicates, and an item is offered when the words the two share are at
 least three fifths of the words they hold on average. The offer changes
 nothing; the owner answers with the reference or the exact text.
 
@@ -159,7 +162,12 @@ pure def alwaysCompletionTimeMatchesStatus(s: Todos): bool = s.todos.every(t => 
 A clear asked for by the agent first records a preview of the items it
 would remove. Only a reply to that preview that the same reader takes
 for a yes removes them; any other reply, a refusal after an opening yes
-included, cancels the clear. Items added after the preview stay.
+included, cancels the clear. Items added after the preview stay. A
+clear of an empty list previews nothing and awaits no reply, so a
+later clear previews the items then on the list. A stored preview of
+an empty list from an earlier version also awaits no reply. A preview
+that captured items still awaits confirmation if those items later leave
+the list.
 
 ```quint
 pure val previewRequest: TodoRequest = { op: PreviewClearOp, requestContent: "", requestStatus: TodoPending, affirmed: false, requestRenamed: "" }
@@ -167,15 +175,16 @@ pure def confirmRequest(affirmed: bool): TodoRequest = { op: ConfirmClearOp, req
 pure def canPreviewClear(s: Todos, key: str): bool = keyAdmits(s, key, previewRequest)
 pure def previewClear(s: Todos, key: str): Todos =
   if (replayed(s, key)) s
-  else recordMutation(key, previewRequest, { ...s, clearPreviewed: true, previewIds: s.todos.foldl(Set(), (ids, t) => ids.union(Set(t.todoId))) }, Applied)
-pure def canConfirmClear(s: Todos, key: str, affirmed: bool): bool = s.clearPreviewed and keyAdmits(s, key, confirmRequest(affirmed))
+  else recordMutation(key, previewRequest, { ...s, clearPreviewed: s.todos.length() > 0, previewIds: s.todos.foldl(Set(), (ids, t) => ids.union(Set(t.todoId))) }, Applied)
+pure def awaitsClearConfirmation(s: Todos): bool = s.clearPreviewed and s.previewIds.size() > 0
+pure def canConfirmClear(s: Todos, key: str, affirmed: bool): bool = awaitsClearConfirmation(s) and keyAdmits(s, key, confirmRequest(affirmed))
 pure def confirmClear(s: Todos, key: str, affirmed: bool): Todos =
   if (replayed(s, key)) s
   else recordMutation(key, confirmRequest(affirmed),
     { ...s, clearPreviewed: false, previewIds: Set(), todos: if (affirmed) s.todos.select(t => not(s.previewIds.contains(t.todoId))) else s.todos }, Applied)
 pure def stepItemsLeaveOnlyByDeleteOrConfirmedClear(before: Todos, via: str, after: Todos): bool =
   after.todos.length() < before.todos.length() implies
-    ((via == "deleteTodo" and after.todos.length() == before.todos.length() - 1) or (via == "confirmClear" and before.clearPreviewed))
+    ((via == "deleteTodo" and after.todos.length() == before.todos.length() - 1) or (via == "confirmClear" and awaitsClearConfirmation(before)))
 pure def stepClearKeepsUnpreviewedItems(before: Todos, via: str, after: Todos): bool =
   via == "confirmClear" implies before.todos.every(t => before.previewIds.contains(t.todoId) or after.todos.includes(t))
 ```
@@ -197,5 +206,32 @@ offered to guests, and a turn reads it only when it asks for it by name.
 
 ```quint
 import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
 pure val currentTodosProvider: Provider = { name: "CURRENT_TODOS", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
+### OWNER_TODOS manages the owner's to-do list for the owner alone
+
+The owner's agent offers `OWNER_TODOS` to the owner alone, in the tasks and general contexts, to create, start, complete, cancel, reopen, rename, delete, list or clear to-dos.
+
+```quint
+type OwnerTodosActionInput =
+  | Create({ content: AI::MaybeText })
+  | Start({ target: AI::MaybeText })
+  | Complete({ target: AI::MaybeText })
+  | Cancel({ target: AI::MaybeText })
+  | Reopen({ target: AI::MaybeText })
+  | Rename({ target: AI::MaybeText, content: AI::MaybeText })
+  | Delete({ target: AI::MaybeText })
+  | ListTodos
+  | Clear
+pure val ownerTodosAction: Action = {
+  name: "OWNER_TODOS",
+  contexts: Set(C::Tasks, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
 ```

@@ -4,15 +4,17 @@ import { parseLaunch } from "../src/host/launch.vibe"
 import { startAgent } from "../src/host/process.vibe"
 import type { ScheduledMessagesReader } from "../src/schedule/reviewed-messages.vibe"
 import { triggersModuleName } from "../src/schedule/trigger-routes.vibe"
+import { notificationsModuleName } from "../src/notifications/module.vibe"
 import { cloudFake, deviceKey, host, scratch } from "./support/kernel.vibe"
 import { launchDocument, launchFrame, messagesReviewTestKey, type Scratch } from "./support/scratch.ts"
 import type { CloudFake } from "./support/cloud-fake.ts"
 
 module node {
-  import { setTimeout as delay } from "node:timers/promises"
   import { Effect, Redacted } from "effect"
+
+  const delay = (ms: number) => Effect.runPromise(Effect.sleep(ms))
   import { vi } from "vitest"
-  import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, stringToUuid, validateUuid, type UUID } from "@elizaos/core"
+  import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, ServiceType, stringToUuid, validateUuid, type NotificationService, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
   import { nativeMessagesReviewAuthorizations, type NativeMessagesPreparationTerms, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
   import { enrollmentIncarnationIn } from "../src/device-actions/store.vibe"
@@ -461,6 +463,9 @@ module node {
     const first = await ask<Replies["execute"]>(bench, "POST", `/api/triggers/${id}/execute`, {})
     const roomId = await roomOf(bench.running, chosen)
     const { runtime } = bench.running
+    const noticed = (runtime.getService<NotificationService>(ServiceType.NOTIFICATION)?.list() ?? [])
+      .filter((notice) => notice.groupKey === `trigger:${id}`)
+      .map(({ title, body, category, deepLink, data }) => ({ title, body, category, deepLink, conversation: data?.conversationId === chosen, message: typeof data?.messageId }))
     const messages = await runtime.getMemories({ tableName: "messages", roomId, count: 10 })
     const firedText = 'Scheduled trigger "Plants" fired. Do this now: Water the plants'
     const fired = messages.find((message) => message.content.text === firedText)
@@ -477,7 +482,7 @@ module node {
     const runs = (await runsOf(bench, id)).body.runs
     const conversations = await bench.running.runtime.getRooms(ownerOf(bench.running.runtime.agentId).world)
     return {
-      chosen: created.body.deliveryConversationId === chosen, authoredByCaller: fired?.entityId === ownerOf(runtime.agentId).user,
+      chosen: created.body.deliveryConversationId === chosen, authoredByCaller: fired?.entityId === ownerOf(runtime.agentId).user, noticed,
       firedSource: fired?.content.source, modelToldFired: toldFired,
       shown: history.body.messages.map(({ role, text }) => ({ role, text })), searchedPrompt: found.body.count,
       first: first.body.result, gone: gone.body.result,
@@ -594,7 +599,7 @@ effect function agent(
   const frame = launchFrame({ credential: { version: 1, value: deviceKey },
     ...(nativeMessages === undefined ? {} : { storageKey: "workflow-device-key", nativeMessagesReviewKey: messagesReviewTestKey, nativeMessagesReviewOwnerGeneration: 5 }) })
   const config = try Effect.try(() => launchDocument({
-    callerRole, persistMemory: true, load: [triggersModuleName], backend: { kind: "cloud", origin: cloud.origin },
+    callerRole, persistMemory: true, load: [triggersModuleName, notificationsModuleName], backend: { kind: "cloud", origin: cloud.origin },
   }))
   const parsed = try parseLaunch(JSON.stringify(config), JSON.stringify(frame))
   const running = try acquireRelease(
@@ -608,7 +613,7 @@ effect function agent(
 const unavailable = "Prompt automation delivery conversation is unavailable"
 
 it.effect(`A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")`, effect () => {
-  const state = try scratch("scheduled-communications-recap")
+  const state = try scratch("sched-recap")
   const cloud = try cloudFake(deviceKey)
   try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
   const { reader, windows } = try Effect.sync(fixturePhoneMessages)
@@ -634,7 +639,7 @@ it.effect(`A scheduled communications recap accounts for each read when the mode
   }))
 }, 300_000)
 
-it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messages grant scoped to that occurrence (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence")`, effect () => {
+it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messages grant scoped to that occurrence (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run that stored a reply leaves the owner one notice that opens its conversation"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence")`, effect () => {
   const state = try scratch("schedule-triggers")
   const cloud = try cloudFake(deviceKey)
   const bench = try agent(state, cloud, "agent.sock", "user", {})
@@ -669,6 +674,7 @@ it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messag
     event: { said: 200, runs: [{ status: "success", source: "event" }], inferences: 2, ranFor: [observed.event.message], message: observed.event.message },
     gone: {
       chosen: true, authoredByCaller: true, firedSource: "trigger-prompt", modelToldFired: true,
+      noticed: [{ title: "Plants", body: "Plants watered.", category: "workflow", deepLink: "/chat", conversation: true, message: "string" }],
       shown: [{ role: "assistant", text: "Plants watered." }], searchedPrompt: 0,
       first: { status: "success" }, gone: { status: "error", error: unavailable },
       editedAfterGone: { status: 200, revision: 2, conversation: true },

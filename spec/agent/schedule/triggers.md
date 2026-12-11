@@ -427,3 +427,21 @@ pure val storedRepliesValues = Set(0, 1, 2)
 pure def lawARunWithoutItsRoomSendsNoReply(storedReplies: int): bool = announcedReplies(false, storedReplies) == 0
 pure def lawEachStoredReplyIsSentOnce(storedReplies: int): bool = storedReplies >= 0 implies announcedReplies(true, storedReplies) == storedReplies
 ```
+
+### A run that stored a reply leaves the owner one notice that opens its conversation
+
+A run's result reaches the owner even when no screen is open: once its turn
+stored a reply, the run also posts one notice through the agent's
+notifications ([notifications](../notifications.md)), of category
+`workflow`, titled with the trigger's name, with the first stored reply's
+text, cut to 400 characters, as its body, grouped by the trigger, and with
+the `/chat` link that names the run's conversation and that reply, so a tap
+opens the conversation at the result. A run that stored no reply, or whose
+room was gone, posts none. A notice that cannot be posted never changes the
+run's outcome.
+
+```quint
+pure def runNoticed(roomExists: bool, storedReplies: int): bool = announcedReplies(roomExists, storedReplies) > 0
+pure def lawOnlyAStoredReplyIsNoticed(roomExists: bool, storedReplies: int): bool =
+  runNoticed(roomExists, storedReplies) iff (roomExists and storedReplies > 0)
+```

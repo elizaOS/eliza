@@ -21,6 +21,7 @@ module node {
   }
 }
 import { sha256Of } from node
+export { sha256Of }
 
 export interface LauncherHoldingsOptions {
   readonly staged: string
@@ -86,10 +87,14 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
   for (const [, attributes = ""] of manifestXml.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<permission\s([^>]*?)\/?>/g)) {
     const name = /android:name="([^"]+)"/.exec(attributes)?.[1]
     if (name === undefined) continue
-    const [base = "normal", ...marks] = (/android:protectionLevel="([^"]+)"/.exec(attributes)?.[1] ?? "normal").split("|")
-    protections.set(name, base === "dangerous" ? "DangerousPermission"
-      : base === "signatureOrSystem" || marks.includes("privileged") ? "PrivilegedPermission"
-      : marks.includes("appop") ? "AppOpPermission"
+    const flags = (/android:protectionLevel="([^"]+)"/.exec(attributes)?.[1] ?? "normal")
+      .split("|")
+      .map((flag) => flag.trim())
+      .filter(Boolean)
+    const base = flags[0] ?? "normal"
+    protections.set(name, flags.includes("dangerous") ? "DangerousPermission"
+      : flags.includes("signatureOrSystem") || flags.includes("privileged") ? "PrivilegedPermission"
+      : flags.includes("appop") ? "AppOpPermission"
       : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission")
   }
   return protections
@@ -102,21 +107,22 @@ export function requestedPermissions(badging: string, imageSdk: number): readonl
 }
 
 function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
+  const uncommented = xml.map((text) => text.replace(/<!--[\s\S]*?-->/g, ""))
   const pkg = escapeRegExp(packageName)
-  const listed = (element: string) => xml.flatMap((text) => [...text.matchAll(new RegExp(`<${element} package="${pkg}">([\\s\\S]*?)</${element}>`, "g"))]
+  const listed = (element: string) => uncommented.flatMap((text) => [...text.matchAll(new RegExp(`<${element} package="${pkg}">([\\s\\S]*?)</${element}>`, "g"))]
     .flatMap(([, body = ""]) => [...body.matchAll(/<permission name="([^"]+)"/g)].map(([, name = ""]) => name)))
-  const values = (key: string) => xml.flatMap((text) => [...text.matchAll(new RegExp(`<string name="${key}"[^>]*>([^<]*)</string>`, "g"))].map(([, value = ""]) => value.trim()))
+  const values = (key: string) => uncommented.flatMap((text) => [...text.matchAll(new RegExp(`<string name="${key}"[^>]*>([^<]*)</string>`, "g"))].map(([, value = ""]) => value.trim()))
   const named = (key: string, held: LauncherHeld) => values(key).length > 0 && values(key).every((value) => defaultNamesPackage(held, value, packageName))
   const held: Readonly<Record<LauncherHeld, boolean>> = {
-    HomeHeld: xml.some((text) => text.includes("<preferred-activities>") && new RegExp(`<item name="${pkg}/[^"]+"`).test(text) && text.includes("android.intent.category.HOME")),
+    HomeHeld: uncommented.some((text) => text.includes("<preferred-activities>") && new RegExp(`<item name="${pkg}/[^"]+"`).test(text) && text.includes("android.intent.category.HOME")),
     AssistantHeld: named("config_defaultAssistant", "AssistantHeld"),
     DialerHeld: named("config_defaultDialer", "DialerHeld"),
     SmsHeld: named("config_defaultSms", "SmsHeld"),
     AutofillHeld: named("config_defaultAutofillService", "AutofillHeld"),
     ListenerAccessHeld: named("config_defaultListenerAccessPackages", "ListenerAccessHeld"),
     DndAccessHeld: named("config_defaultDndAccessPackages", "DndAccessHeld"),
-    PowerSaveHeld: xml.some((text) => text.includes(`<allow-in-power-save package="${packageName}" />`)),
-    ImageFeatureHeld: xml.some((text) => text.includes(`<feature name="${packageName}.aosp_image"`)),
+    PowerSaveHeld: uncommented.some((text) => text.includes(`<allow-in-power-save package="${packageName}" />`)),
+    ImageFeatureHeld: uncommented.some((text) => text.includes(`<feature name="${packageName}.aosp_image"`)),
   }
   return { allowList: listed("privapp-permissions"), grants: listed("exception"), access: (Object.keys(held) as LauncherHeld[]).filter((key) => held[key]) }
 }
@@ -193,7 +199,9 @@ export effect function launcherHoldings(options: LauncherHoldingsOptions) {
 
 effect function overlayTarget(aapt2: string, apk: string) {
   const overlay = firstNamed(parseXmlTree(try toolOutput(aapt2, ["dump", "xmltree", "--file", "AndroidManifest.xml", apk], undefined), { decodeAttribute: parseAaptAttributeValue }), "overlay")
-  return overlay === undefined ? undefined : { target: overlay.attrs.targetPackage ?? "", isStatic: overlay.attrs.isStatic === "true", priority: Number(overlay.attrs.priority ?? "0") }
+  if (overlay === undefined) return undefined
+  const parsedPriority = Number(overlay.attrs.priority ?? "0")
+  return { target: overlay.attrs.targetPackage ?? "", isStatic: overlay.attrs.isStatic === "true", priority: Number.isFinite(parsedPriority) ? parsedPriority : 0 }
 }
 
 export effect function appliedResources(options: AppliedResourcesOptions) {

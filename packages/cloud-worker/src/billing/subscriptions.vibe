@@ -87,7 +87,9 @@ effect function applyPeriods(tx: Tx, organizationId: string, steps: ReadonlyArra
   for (const stepped of steps) for (const each of stepped.out) {
     switch (each.tag) {
       case "OpenRenewalPeriod":
-        try Effect.provideService(openRenewal(tx, organizationId, each, now), Deployment, deployment.value)
+        provide Deployment = deployment.value {
+          try openRenewal(tx, organizationId, each, now)
+        }
         break
       case "CloseRenewalPeriods":
         try closePeriods(tx, organizationId, { kind: "SubscriptionEnded", environment: deployment.value.environment }, now)

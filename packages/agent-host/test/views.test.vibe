@@ -20,13 +20,15 @@ const loaded = {
   },
 }
 
+function isViewHostService(value: unknown): value is { readonly views: ViewHost.Shape; stop(): Promise<void> } {
+  return typeof value === "object" && value !== null && "views" in value && "stop" in value && typeof value.stop === "function"
+}
+
 effect function viewHost(agent: InProcess) {
   try host("view host start", () => agent.agent.runtime.getServiceLoadPromise(viewHostServiceType))
-  const found = agent.agent.runtime.getService(viewHostServiceType)
-  return try Effect.try(() => {
-    assert.isDefined(found)
-    return found as unknown as { readonly views: ViewHost.Shape; stop(): Promise<void> }
-  })
+  const found: unknown = agent.agent.runtime.getService(viewHostServiceType)
+  if (!isViewHostService(found)) return try Effect.die("View host service was not registered")
+  return found
 }
 
 const prepare = (agent: InProcess, viewId: string, requestId: string, clientId: string, extra: Record<string, unknown> = {}) => ask(agent, {
@@ -480,6 +482,7 @@ it.effect(`The VIEWS show action prepares a navigation for the turn's renderer b
     assert.isTrue(shown.success)
     assert.include(action?.description ?? "", "The owner's views are Notes (jottings), Chat.")
     assert.include(action?.description ?? "", "Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS")
+    assert.include(action?.description ?? "", "Tapping, pressing or clicking a control the screen description lists is PROPOSE_DEVICE_ACTION screen_press, not VIEWS.")
     assert.include(onChat ?? "", "The owner's screen showed Chat as they sent this message")
     assert.notInclude(onChat ?? "", "Notes")
     assert.isUndefined(unbound)

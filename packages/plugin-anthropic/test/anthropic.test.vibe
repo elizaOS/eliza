@@ -12,7 +12,6 @@ import {
   modelOutputIncompleteEvidence,
   modelProviderErrorDetail,
   setAnthropicAccountPoolBridge,
-  type GenerateTextResult,
   type IAgentRuntime,
   type TextStreamResult,
   readSecretSetting,
@@ -21,8 +20,15 @@ import {
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  getAnthropicModelOutputLimit,
+  isTemperatureLockedModel,
+  supportsExtendedEffort,
+} from "../src/config.vibe"
+import {
+  AnthropicFailed,
   AnthropicVisionProvider,
   clearTokenCache,
+  createAnthropicSession,
   handleActionPlanner,
   handleImageDescription,
   handleTextLarge,
@@ -32,11 +38,24 @@ import {
 } from "../src/index.vibe"
 
 module node {
-  import { once } from "node:events"
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { tmpdir } from "node:os"
   import { delimiter, join } from "node:path"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    const character = { name: "Ada", bio: [] as string[] }
+    return new CoreAgentRuntime({ character, logLevel: "fatal" })
+  }
+
+  /** @throws {never} */
+  export function createSignalLatch(): { readonly promise: Promise<void>; readonly trigger: () => void } {
+    let trigger: () => void = () => undefined
+    const promise = new Promise<void>((resolve) => { trigger = resolve })
+    return { promise, trigger }
+  }
 
   async function scopeEnv(prefix: string, keys: string[]): Promise<{ directory: string; restore: () => Promise<void> }> {
     const directory = await mkdtemp(join(tmpdir(), prefix))
@@ -61,10 +80,12 @@ module node {
       await writeFile(join(directory, "claude"), String.raw`#!/usr/bin/env node
 const run = async () => {
   const prompt = process.argv.at(-1)
-  const cap = prompt === "whole completion" ? "37" : "90000"
+  const whole = prompt === "whole completion"
+  const cap = whole ? "128000" : "90000"
   if (process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== cap) process.exit(8)
+  if (whole && process.argv[process.argv.indexOf("--model") + 1] !== "claude-sonnet-4.6") process.exit(9)
   const write = (record) => new Promise((resolve) => process.stdout.write(JSON.stringify(record) + "\n", resolve))
-  if (prompt === "whole completion") {
+  if (whole) {
     await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn" })
     return
   }
@@ -127,11 +148,11 @@ void run()
   ): Promise<CapturedAnthropicServer> {
     const requests: CapturedRequest[] = []
     const modelRequests: CapturedRequest[] = []
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+    const srv = createServer((req, res) => {
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
       req.on("end", () => {
-        const raw = Buffer.concat(chunks)
+        const raw = Buffer.concat(parts)
         let json: Record<string, unknown> | undefined
         if (raw.length > 0) {
           try {
@@ -164,19 +185,18 @@ void run()
         respond(entry, req, res)
       })
     })
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening")
-    const addr = server.address()
-    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    await new Promise<void>((ready) => { srv.listen(0, "127.0.0.1", ready) })
+    const bound = srv.address()
+    const listenPort = bound && typeof bound === "object" ? bound.port : 0
     return {
-      baseUrl: `http://127.0.0.1:${port}/v1`,
+      baseUrl: `http://127.0.0.1:${listenPort}/v1`,
       requests,
       modelRequests,
-      close: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
+      close: () => new Promise<void>((done) => { srv.close(() => done()) }),
     }
   }
 }
-import { isolateClaudeCredentials, startAnthropicServer, withClaudeFixture } from node
+import { createSignalLatch, isolateClaudeCredentials, makeBaseRuntime, startAnthropicServer, withClaudeFixture } from node
 
 const LONE_SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/
 
@@ -191,15 +211,18 @@ function makeRuntime(
     ANTHROPIC_BASE_URL: baseUrl,
     ...extra,
   }
-  return {
-    character: { name: "Ada", bio: [] },
-    getSetting: (key: string) => settings[key] ?? null,
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
-    emitEvent: async (type: string, payload: unknown) => {
-      events?.push({ type, payload })
-    },
-    reportError: () => undefined,
-  } as unknown as IAgentRuntime
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async (type: string | string[], payload: unknown) => {
+    const names = Array.isArray(type) ? type : [type]
+    for (const name of names) {
+      events?.push({ type: name, payload })
+    }
+  }
+  runtime.reportError = () => undefined
+  return runtime
 }
 
 function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: unknown) => unknown) {
@@ -230,9 +253,9 @@ it('Return only complete reported Anthropic workflow usage from the same respons
   try {
     const runtime = makeRuntime(server.baseUrl)
     const ordinary = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37 })
-    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
     complete = false
-    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
     assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, server.requests.length], [
       "Done.", "Done.", { promptTokens: 15, completionTokens: 11, totalTokens: 26, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 },
       "Done.", undefined, 3,
@@ -254,14 +277,14 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
       }))
     })
     try {
-      const result = (await handleTextLarge(makeRuntime(server.baseUrl, {}, events), {
+      const result = await handleTextLarge(makeRuntime(server.baseUrl, {}, events), {
         system: "You are a deterministic coding assistant.",
         prompt: "List workspace files.",
         tools: [
           { name: "READ", description: "Read file.", parameters: { type: "object", properties: { path: { type: "string" } } } },
           { name: "SHELL", description: "Run shell.", parameters: { type: "object", properties: { command: { type: "string" } } } },
         ],
-      })) as unknown as GenerateTextResult
+      })
       const sent = server.requests[0]?.json
       assert.deepStrictEqual(sent?.system, [
         { type: "text", text: "You are a deterministic coding assistant.", cache_control: { type: "ephemeral" } },
@@ -371,7 +394,15 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
   it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     await withClaudeFixture(async () => {
       const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
-      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", maxTokens: 37 }), "whole reply")
+      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000 }), "whole reply")
+      const aboveCapacity = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_001,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.propertyVal(aboveCapacity, "code", "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
+      const malformedModel = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude.opus.4.8", maxTokens: 37,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.propertyVal(malformedModel, "code", "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       const stream = (await handleTextSmall(runtime, { prompt: "long completion", stream: true, maxTokens: 90_000 })) as TextStreamResult
       const text = await stream.text
       const usage = await stream.usage
@@ -507,6 +538,44 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }), { prompt: "do not fall back to a guessed CLI limit" }).then(() => undefined, (error: unknown) => error)
       assert.strictEqual((noCliCapacity as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       assert.strictEqual(server.requests.length, 9)
+
+      const effortModels = [
+        ["claude-opus-4.8", "xhigh"],
+        ["anthropic/claude-opus-4.7", "xhigh"],
+        ["anthropic.claude-opus-4-8", "xhigh"],
+        ["claude-opus-4.8junk", "high"],
+        ["claude-opus-4-20250514", "high"],
+        ["anthropic.claude-opus-4-20250514-v1:0", "high"],
+      ] as const
+      const firstEffortRequest = server.requests.length
+      for (const [model] of effortModels) {
+        await handleTextLarge(compatible, {
+          prompt: "Use the supported caller effort.",
+          model,
+          maxTokens: 37,
+          providerOptions: { anthropic: { effort: "xhigh" } },
+        })
+      }
+      assert.deepStrictEqual(
+        server.requests.slice(firstEffortRequest).map(({ json }) => [json?.model, json?.output_config]),
+        effortModels.map(([model, effort]) => [model, { effort }]),
+      )
+
+      const lockedModel = "claude-sonnet-4.6"
+      const providerAlias = `anthropic/${lockedModel}`
+      const locked = makeRuntime(server.baseUrl, {
+        ANTHROPIC_LARGE_MODEL: ` ${lockedModel} `,
+        ANTHROPIC_TEMPERATURE_LOCKED_MODELS: " unused, CLAUDE-SONNET-4.6 , ",
+      })
+      const firstTemperatureRequest = server.requests.length
+      await handleTextLarge(locked, { prompt: "Use the configured sampling limit.", temperature: 0.35, maxTokens: 37 })
+      await handleTextLarge(locked, {
+        prompt: "Keep the proxy model's sampling.", model: providerAlias, temperature: 0.35, maxTokens: 37,
+      })
+      assert.deepStrictEqual(
+        server.requests.slice(firstTemperatureRequest).map(({ json }) => [json?.model, json?.temperature]),
+        [[lockedModel, 1], [providerAlias, 0.35]],
+      )
     } finally {
       await server.close()
     }
@@ -521,7 +590,7 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       | { kind: "credit-400" }
       | { kind: "http-401" }
       | { kind: "http-client"; status: number; message: string }
-      | { kind: "http-429" }
+      | { kind: "http-429"; headers: Record<string, string> }
       | { kind: "sse-rate-limit" }
       | { kind: "sse-overloaded" }
       | { kind: "retry-then-ok" }
@@ -547,7 +616,7 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
         return
       }
       if (mode.kind === "http-429") {
-        res.writeHead(429, { "content-type": "application/json", "retry-after": "5" })
+        res.writeHead(429, { "content-type": "application/json", ...mode.headers })
         res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Rate limited" } }))
         return
       }
@@ -619,13 +688,27 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
         "[Anthropic] TEXT_LARGE request using claude-opus-4-8 failed: Authentication failed. Check the configured Anthropic API key.",
       )
 
-      mode = { kind: "http-429" }
-      const rateErr = await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true }).then(
-        () => undefined,
-        (e: unknown) => e,
-      )
-      assert.strictEqual(isRateLimitError(rateErr), true)
-      assert.strictEqual(isModelProviderFallbackError(rateErr, ModelType.TEXT_LARGE), true)
+      const retryHints: Array<{ headers: Record<string, string>; delay: number | undefined }> = [
+        { headers: { "retry-after-ms": "1e3", "retry-after": "Thu, 21 Oct 2099 07:28:00 GMT" }, delay: undefined },
+        { headers: { "retry-after": "5" }, delay: 5_000 },
+        { headers: { "retry-after-ms": "2500", "retry-after": "5" }, delay: 2_500 },
+        { headers: { "retry-after-ms": "1.5", "retry-after": "5" }, delay: 1.5 },
+        { headers: { "retry-after": "Thu, 01 Jan 1970 00:00:00 GMT" }, delay: 0 },
+        { headers: { "retry-after": "Wed, 31 Dec 1969 23:59:59 GMT" }, delay: 0 },
+      ]
+      for (const { headers, delay } of retryHints) {
+        mode = { kind: "http-429", headers }
+        const rateErr = await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true }).then(
+          () => undefined,
+          (e: unknown) => e,
+        )
+        assert.instanceOf(rateErr, AnthropicFailed)
+        const published = rateErr instanceof AnthropicFailed ? rateErr : undefined
+        assert.deepStrictEqual([
+          isRateLimitError(rateErr), isModelProviderFallbackError(rateErr, ModelType.TEXT_LARGE),
+          published?.retryAfterMs, published?.responseHeaders?.["retry-after-ms"], published?.responseHeaders?.["retry-after"],
+        ], [true, true, delay, delay === undefined ? undefined : String(delay), undefined], JSON.stringify(headers))
+      }
 
       mode = { kind: "sse-rate-limit" }
       const sseStream = (await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true })) as TextStreamResult
@@ -1026,5 +1109,85 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     } finally {
       await server.close()
     }
+  })
+
+  it('cancels an aborted Anthropic request before or during flight without completing (spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
+    const inFlightResponses: Array<() => void> = []
+    const connected = createSignalLatch()
+    const server = await startAnthropicServer((_captured, req, res) => {
+      connected.trigger()
+      req.on("close", () => {
+        if (!res.writableEnded) res.end()
+      })
+      inFlightResponses.push(() => {
+        if (!res.writableEnded) res.end()
+      })
+    })
+    try {
+      const runtime = makeRuntime(server.baseUrl)
+      const preAborted = new AbortController()
+      preAborted.abort(new Error("caller cancelled"))
+      const preErr = await handleTextSmall(runtime, {
+        prompt: "should cancel before wire",
+        maxTokens: 32,
+        signal: preAborted.signal,
+      }).then(() => undefined, (error: unknown) => error)
+      assert.ok(preErr instanceof Error)
+      assert.strictEqual(server.requests.length, 0)
+
+      const liveAbort = new AbortController()
+      const pending = handleTextSmall(runtime, {
+        prompt: "hang until aborted",
+        maxTokens: 32,
+        signal: liveAbort.signal,
+      })
+      await connected.promise
+      liveAbort.abort(new Error("aborted in flight"))
+      const liveErr = await pending.then(() => undefined, (error: unknown) => error)
+      assert.ok(liveErr instanceof Error)
+
+      const session = createAnthropicSession()
+      try {
+        const begun = await session.dispatch({
+          type: "beginAnthropic",
+          auth: "AnthropicApi",
+          input: { hasNativeMessages: false, hasTools: false, hasToolChoice: false, hasSchema: false, wantsStream: false, streamingAllowed: true },
+          capacity: 64,
+          cap: { tag: "AutoCap" },
+        })
+        const cancelled = await session.dispatch({ type: "cancelAnthropic" })
+        const finishAfterCancel = await session.dispatch({
+          type: "finishAnthropic",
+          reason: "EndTurn",
+          nativeShapeValid: false,
+          usageAvailable: true,
+        })
+        const finalState = await session.observe()
+        assert.deepStrictEqual([begun, cancelled, finishAfterCancel, finalState.phase], [
+          "accepted",
+          "accepted",
+          "refused",
+          "AnthropicCancelled",
+        ])
+      } finally {
+        await session.dispose()
+      }
+    } finally {
+      for (const close of inFlightResponses) close()
+      await server.close()
+    }
+  })
+
+  it("normalizes dotted model ids in output limits, extended effort, and temperature-locked checks", () => {
+    assert.strictEqual(getAnthropicModelOutputLimit("claude-opus-4.8"), 128_000)
+    assert.strictEqual(getAnthropicModelOutputLimit("claude-sonnet-4.6"), 128_000)
+    assert.strictEqual(getAnthropicModelOutputLimit("anthropic/claude-opus-4.8"), 128_000)
+    assert.strictEqual(supportsExtendedEffort("anthropic/claude-opus-4.7"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.8"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.6"), false)
+    const runtime = makeRuntime("https://api.anthropic.com/v1", {
+      ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
+    })
+    assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })

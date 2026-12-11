@@ -1,0 +1,156 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"; spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import {
+  deleteDeviceFiles,
+  filesClient,
+  listDeviceFiles,
+  makeDeviceDirectory,
+  moveDeviceFiles,
+  readDeviceFile,
+  type ElizaFilesPlugin,
+  type FilesAccess,
+  type FilesStatus,
+  type StorageEntry,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeFilesBridge(options: {
+  readonly access?: FilesAccess
+  readonly stateStatus?: FilesStatus
+  readonly missingPaths?: readonly string[]
+  readonly failTransfer?: boolean
+} = {}) {
+  const entries: readonly StorageEntry[] = [
+    { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 },
+  ]
+  const missing = new Set(options.missingPaths ?? [])
+  const calls = { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 }
+
+  const plugin: ElizaFilesPlugin = {
+    storageState: async () => ({
+      status: options.stateStatus ?? "ready",
+      access: options.access ?? "granted",
+      volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+    }),
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async (input) => {
+      calls.list += 1
+      if (missing.has(input.path)) return { status: "missing" }
+      return { status: "ready", entries, truncated: false }
+    },
+    storageCategory: async () => ({ status: "ready", entries: [], count: 0, bytes: 0, truncated: false, folders: [] }),
+    storageQuery: async () => ({ status: "ready", entries: [] }),
+    storageReviewedIdentities: async () => ({ status: "ready", reviewed: [] }),
+    storageTransfer: async (input) => {
+      calls.transfer += 1
+      if (options.failTransfer === true) {
+        return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "failed" as const })) }
+      }
+      return {
+        status: "ready",
+        outcomes: input.paths.map((path) => ({
+          path,
+          status: input.copy ? ("copied" as const) : ("moved" as const),
+          to: `${input.dest}/moved.txt`,
+        })),
+      }
+    },
+    storageRename: async (input) => ({ status: "ready", path: input.path }),
+    storageCreateFolder: async (input) => {
+      calls.createFolder += 1
+      return { status: "ready", path: `${input.parent}/${input.name}` }
+    },
+    storageTrash: async (input) => {
+      calls.trash += 1
+      return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" as const, to: "trash:1" })) }
+    },
+    storageTrashList: async () => ({ status: "ready", items: [] }),
+    storageRestore: async () => ({ status: "ready", outcomes: [] }),
+    storageEmptyTrash: async () => ({ status: "ready", count: 0 }),
+    storageShare: async () => ({ status: "opened", count: 1 }),
+    storageOpen: async () => ({ status: "opened", count: 1 }),
+    storageSelect: async (input) => {
+      calls.select += 1
+      if (missing.has(input.path)) return { status: "missing" }
+      return { status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }
+    },
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+
+  return { client: filesClient(plugin), calls }
+}
+
+it.effect('Authorized device file operations apply inside the granted root and report missing files and failed writes honestly (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
+  const { client, calls } = createFakeFilesBridge({ missingPaths: ["/Documents/absent.txt"] })
+  const listed = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, client)
+  const missingRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/absent.txt" }, client)
+  const presentRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, client)
+  const created = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports" }, client)
+  const moved = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, client)
+  const deleted = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/reports/moved.txt"] }, client)
+
+  const failing = createFakeFilesBridge({ failTransfer: true })
+  const failedWrite = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports", copy: true }, failing.client)
+
+  try equal({
+    listedOutcome: listed.outcome,
+    listedCount: listed.entries.length,
+    missingOutcome: missingRead.outcome,
+    presentOutcome: presentRead.outcome,
+    createdOutcome: created.outcome,
+    createdPath: created.path,
+    movedOutcome: moved.outcome,
+    deletedOutcome: deleted.outcome,
+    failedWriteOutcome: failedWrite.outcome,
+    calls,
+  }, {
+    listedOutcome: "FileApplied",
+    listedCount: 1,
+    missingOutcome: "FileMissing",
+    presentOutcome: "FileApplied",
+    createdOutcome: "FileApplied",
+    createdPath: "/Documents/reports",
+    movedOutcome: "FileApplied",
+    deletedOutcome: "FileApplied",
+    failedWriteOutcome: "FileUncertain",
+    calls: { list: 1, select: 2, createFolder: 1, transfer: 1, trash: 1 },
+  })
+})
+
+it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage are denied before reaching the bridge (spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant")', effect () => {
+  const { client, calls } = createFakeFilesBridge()
+  const escapedList = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents/../Secrets" }, client)
+  const escapedMove = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Pictures" }, client)
+  const symlinkRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt", noFollowTraversal: false }, client)
+  const readOnlyWrite = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "sub", writable: false }, client)
+  const readOnlyDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], writable: false }, client)
+  const readOnlyList = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents", writable: false }, client)
+
+  const deniedStorage = createFakeFilesBridge({ access: "denied", stateStatus: "denied" })
+  const ungrantedRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, deniedStorage.client)
+
+  try equal({
+    escapedList: escapedList.outcome,
+    escapedMove: escapedMove.outcome,
+    symlinkRead: symlinkRead.outcome,
+    readOnlyWrite: readOnlyWrite.outcome,
+    readOnlyDelete: readOnlyDelete.outcome,
+    readOnlyList: readOnlyList.outcome,
+    ungrantedRead: ungrantedRead.outcome,
+    calls,
+    deniedCalls: deniedStorage.calls,
+  }, {
+    escapedList: "FileDenied",
+    escapedMove: "FileDenied",
+    symlinkRead: "FileDenied",
+    readOnlyWrite: "FileDenied",
+    readOnlyDelete: "FileDenied",
+    readOnlyList: "FileApplied",
+    ungrantedRead: "FileDenied",
+    calls: { list: 1, select: 0, createFolder: 0, transfer: 0, trash: 0 },
+    deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
+  })
+})

@@ -1,15 +1,17 @@
-// spec/telegram/index.md, "The bot token leaves only to the bot client and the poller's credential fingerprint"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"
+// spec/telegram/index.md, "The bot token leaves only to the bot client and the poller's credential fingerprint"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"; spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"
 import { Input, type Context } from "telegraf"
 import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
-import { initial, instances as telegramSettings, machineOver, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
+import { instances as telegramSettings, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
 import * as From from "./senders.auth.vibe"
+import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds } from "./bot-reliability.vibe"
 
 import { pollerIdentity, telegramBot } from "./bot.egress.vibe"
 
-const activePollers = new Map<string, string>()
+const pollerRegistry = createTelegramPollerRegistry()
 const plainMessage = Schema.Struct({ message_id: Schema.Int, date: Schema.Int, text: Schema.optionalKey(Schema.String), caption: Schema.optionalKey(Schema.String), message_thread_id: Schema.optionalKey(Schema.Int), is_topic_message: Schema.optionalKey(Schema.Boolean) })
 
+error OutboundWriteFailed { retryAfter: number | undefined }
 export error TelegramRequestFailed { stage: string }
 
 export interface TelegramConnection {
@@ -27,58 +29,77 @@ export interface TelegramConnection {
 
 export effect function connectTelegramAccount(runtime: IAgentRuntime, config: TelegramConnection) {
   const key = try Effect.try({ try: () => pollerIdentity(config.token), catch: () => new TelegramRequestFailed({ stage: "identity" }) })
-  if (activePollers.has(key.fingerprint)) throw new TelegramRequestFailed({ stage: "token-in-use" })
-  activePollers.set(key.fingerprint, key.instanceId)
-  const release = () => { if (activePollers.get(key.fingerprint) === key.instanceId) activePollers.delete(key.fingerprint) }
-  const bot = try Effect.try({ try: () => telegramBot(config.token, config.apiRoot), catch: () => { release(); return new TelegramRequestFailed({ stage: "client" }) } })
-  const current = try Ref.make(initial)
-  const poller = try machineOver(() => Ref.get(current), next => Ref.set(current, next))
-  const claim = { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode, generation: 1 }
-  poller.send({ type: "claimTelegramPoller", claim }, From.host) catch effect error => { release(); throw error }
-  const identity = try tryPromise({ try: () => bot.telegram.getMe(), catch: () => { release(); return new TelegramRequestFailed({ stage: "identity" }) } })
+  const claimed = try pollerRegistry.claim(key.fingerprint, { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode }, From.host)
+  if (claimed === undefined) throw new TelegramRequestFailed({ stage: "token-in-use" })
+  const claim = claimed
+  const release = () => pollerRegistry.step(key.fingerprint, { type: "releaseTelegramPoller", claim }, From.host)
+  const bot = Effect.try({ try: () => telegramBot(config.token, config.apiRoot), catch: () => new TelegramRequestFailed({ stage: "client" }) }) catch effect error => { try release(); throw error }
+  const identity = tryPromise({ try: () => bot.telegram.getMe(), catch: () => new TelegramRequestFailed({ stage: "identity" }) }) catch effect error => { try release(); throw error }
   bot.botInfo = identity
   const accountList = config.mode === "TelegramFull" ? [...config.accountChats] : []
+  const updates = createTelegramWebhookGuard()
+  const delivery = try createTelegramDeliveryGate()
 
   effect function send(target: TargetInfo, content: Content, inReplyTo?: number): SendHandlerOutcome!TelegramRequestFailed {
     const chat = target.channelId
     const text = content.text?.trim() ?? ""
     const attachments = content.attachments ?? []
-    if (activePollers.get(key.fingerprint) !== key.instanceId || target.accountId !== undefined && target.accountId !== config.accountId || chat === undefined || !/^-?\d+$/.test(chat) || text === "" && attachments.length === 0 || attachments.length > 10) return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The selected Telegram account, chat, or message is unavailable." }
+    if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId)) || target.accountId !== undefined && target.accountId !== config.accountId || chat === undefined || !/^-?\d+$/.test(chat) || text === "" && attachments.length === 0 || attachments.length > 10) return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The selected Telegram account, chat, or message is unavailable." }
     const topic = target.threadId === undefined ? undefined : Number(target.threadId)
     if (topic !== undefined && (!Number.isSafeInteger(topic) || topic <= 0)) return { kind: "not_delivered", code: "TELEGRAM_BAD_TOPIC", message: "The selected Telegram topic is invalid." }
-    const reply = { ...(topic === undefined ? {} : { message_thread_id: topic }), ...(inReplyTo === undefined ? {} : { reply_parameters: { message_id: inReplyTo, allow_sending_without_reply: false } }) }
-    const parts = text === "" ? [] : try Effect.try({ try: () => chunkText(text, 4096), catch: () => new TelegramRequestFailed({ stage: "text" }) })
-    const files = []
-    for (const attachment of attachments) {
-      const media = try tryPromise({ try: signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal }), catch: () => new TelegramRequestFailed({ stage: "media" }) })
-      files.push(try Effect.try({ try: () => Input.fromBuffer(media.buffer, media.fileName ?? attachment.filename ?? "attachment"), catch: () => new TelegramRequestFailed({ stage: "media" }) }))
-    }
-    const writes: Array<() => Promise<{ message_id: number }>> = [
-      ...parts.map(part => () => bot.telegram.sendMessage(chat, part, { ...reply, link_preview_options: { is_disabled: true } })),
-      ...files.map(file => () => bot.telegram.sendDocument(chat, file, reply)),
-    ]
-    const ids: string[] = []
-    for (const write of writes) {
-      if (activePollers.get(key.fingerprint) !== key.instanceId) break
-      const response = tryPromise(write) catch () => undefined
-      if (response === undefined || !Number.isSafeInteger(response.message_id) || response.message_id <= 0) break
-      ids.push(String(response.message_id))
-    }
-    const [first, ...rest] = ids
-    if (first === undefined) throw new TelegramRequestFailed({ stage: "delivery-unknown" })
-    const providerMessageIds: [string, ...string[]] = [first, ...rest]
-    const receipt = { providerMessageIds, acceptedAt: try Clock.currentTimeMillis, persistence: { status: "not_attempted" as const, reason: "Telegram returned provider message IDs." } }
-    return ids.length === writes.length ? { kind: "delivered", receipt, memories: [] } : { kind: "partially_delivered", receipt, memories: [], code: "TELEGRAM_PARTIAL_SEND", message: "Telegram confirmed only part of the send. Repeating it may duplicate messages." }
+    const acquired = try delivery.tryAcquire()
+    if (acquired === "draining") return { kind: "not_delivered", code: "TELEGRAM_STOPPING", message: "The Telegram connector is draining for shutdown." }
+    if (acquired === "rate_limited") return { kind: "not_delivered", code: "TELEGRAM_RATE_LIMITED", message: "Telegram rate-limited outbound sends; wait for the retry-after cooldown." }
+    let settled = false
+    const finishOutbound = () => effect { if (!settled) { settled = true; try delivery.complete() } }
+    return try ensuring(effect {
+      const reply = { ...(topic === undefined ? {} : { message_thread_id: topic }), ...(inReplyTo === undefined ? {} : { reply_parameters: { message_id: inReplyTo, allow_sending_without_reply: false } }) }
+      const parts = text === "" ? [] : try Effect.try({ try: () => chunkText(text, 4096), catch: () => new TelegramRequestFailed({ stage: "text" }) })
+      const files = []
+      for (const attachment of attachments) {
+        const media = try tryPromise({ try: signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal }), catch: () => new TelegramRequestFailed({ stage: "media" }) })
+        files.push(try Effect.try({ try: () => Input.fromBuffer(media.buffer, media.fileName ?? attachment.filename ?? "attachment"), catch: () => new TelegramRequestFailed({ stage: "media" }) }))
+      }
+      const writes: Array<() => Promise<{ message_id: number }>> = [
+        ...parts.map(part => () => bot.telegram.sendMessage(chat, part, { ...reply, link_preview_options: { is_disabled: true } })),
+        ...files.map(file => () => bot.telegram.sendDocument(chat, file, reply)),
+      ]
+      const ids: string[] = []
+      let rateLimited = false
+      for (const write of writes) {
+        if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId))) break
+        const response = tryPromise({ try: write, catch: cause => new OutboundWriteFailed({ retryAfter: extractTelegramRetryAfterSeconds(cause) }) }) catch effect failure => {
+          if (failure.retryAfter !== undefined && !settled) {
+            settled = true
+            rateLimited = true
+            try delivery.recordRateLimit(failure.retryAfter)
+          }
+          return undefined
+        }
+        if (response === undefined || !Number.isSafeInteger(response.message_id) || response.message_id <= 0) break
+        ids.push(String(response.message_id))
+      }
+      const [first, ...rest] = ids
+      if (first === undefined) {
+        if (rateLimited) return { kind: "not_delivered", code: "TELEGRAM_RATE_LIMITED", message: "Telegram rate-limited outbound sends; wait for the retry-after cooldown." }
+        throw new TelegramRequestFailed({ stage: "delivery-unknown" })
+      }
+      const providerMessageIds: [string, ...string[]] = [first, ...rest]
+      const receipt = { providerMessageIds, acceptedAt: try Clock.currentTimeMillis, persistence: { status: "not_attempted" as const, reason: "Telegram returned provider message IDs." } }
+      return ids.length === writes.length ? { kind: "delivered", receipt, memories: [] } : { kind: "partially_delivered", receipt, memories: [], code: "TELEGRAM_PARTIAL_SEND", message: "Telegram confirmed only part of the send. Repeating it may duplicate messages." }
+    }, finishOutbound())
   }
 
   effect function inbound(ctx: Context) {
-    if (ctx.chat === undefined || ctx.from === undefined || ctx.from.is_bot || ctx.from.id === identity.id || activePollers.get(key.fingerprint) !== key.instanceId) return
+    if (ctx.chat === undefined || ctx.from === undefined || ctx.from.is_bot || ctx.from.id === identity.id || !(try pollerRegistry.isOwner(key.fingerprint, key.instanceId))) return
+    const updateId = ctx.update?.update_id
+    if (typeof updateId === "number" && !updates.observeOffset(config.accountId, updateId)) return
     const row = Schema.decodeUnknownEffect(plainMessage)(ctx.message ?? ctx.channelPost) catch () => undefined
     if (row === undefined) return
     const text = (row.text ?? row.caption ?? "").trim()
     if (text === "") return
     const acceptedAt = try Clock.currentTimeMillis
-    poller.send({ type: "observeTelegramUpdate", claim, updatedAt: acceptedAt }, From.host) catch () => undefined
+    try pollerRegistry.step(key.fingerprint, { type: "observeTelegramUpdate", claim, updatedAt: acceptedAt }, From.host)
     const chat = String(ctx.chat.id)
     const scope = ctx.chat.type === "private" ? "TelegramDirect" : ctx.chat.type === "channel" ? "TelegramChannel" : row.is_topic_message === true ? "TelegramTopic" : "TelegramGroup"
     const policy = { accountList, globalList: config.globalChats, dmPolicy: config.dmPolicy, pairedSender: false }
@@ -99,7 +120,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     if (disposition === "TelegramIgnore") return
     const type = scope === "TelegramDirect" ? ChannelType.DM : ChannelType.GROUP
     try tryPromise(() => runtime.ensureConnection({ entityId, roomId, worldId, source: "telegram", channelId: chat, serverId: chat, type, metadata: { accountId: config.accountId, ...(topic ? { threadId: topic } : {}) } }))
-    const incoming: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: row.date * 1000, content: { text, source: "telegram", channelType: type } }
+    const senderName = [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ").trim() || ctx.from.username || sender
+    const incoming: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: row.date * 1000, content: { text, source: "telegram", channelType: type }, metadata: { type: "message", senderName, ...(ctx.from.username ? { username: ctx.from.username } : {}) } }
     const messageService = runtime.messageService
     if (disposition !== "TelegramReply" || !messageService) { try tryPromise(() => runtime.createMemory(incoming, "messages")); return }
     const destination = telegramReplyAddress(frame)
@@ -113,20 +135,21 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
   bot.on("channel_post", ctx => runPromise(inbound(ctx)))
   bot.catch(() => {})
   const connectedAt = try Clock.currentTimeMillis
-  try poller.send({ type: "connectTelegramPoller", claim, updatedAt: connectedAt }, From.host)
+  const connected = try pollerRegistry.step(key.fingerprint, { type: "connectTelegramPoller", claim, updatedAt: connectedAt }, From.host)
+  if (!connected) { try release(); throw new TelegramRequestFailed({ stage: "connect" }) }
   const worker = fork.detached ensuring(Effect.tryPromise(() => bot.launch({ dropPendingUpdates: false })), effect {
-    poller.send({ type: "terminateTelegramPoller", claim }, From.host) catch () => undefined
-    release()
+    try pollerRegistry.step(key.fingerprint, { type: "terminateTelegramPoller", claim }, From.host)
   })
   try Effect.try(() => runtime.registerMessageConnector({ source: "telegram", accountId: config.accountId, accountRouting: "connector", label: "Telegram", sendHandler: (_runtime, target, body) => runPromise(send(target, body)) }))
   return {
     send,
     effect stop() {
-      if (activePollers.get(key.fingerprint) !== key.instanceId) return
+      if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId))) return
+      try delivery.drain()
       const stop = try exit(Effect.try(() => bot.stop("agent shutdown")))
       if (!Exit.isSuccess(stop)) throw new TelegramRequestFailed({ stage: "stop-before-ready" })
       try Fiber.await(worker)
-      poller.send({ type: "releaseTelegramPoller", claim }, From.host) catch () => undefined
+      try release()
     },
   }
 }
@@ -170,3 +193,7 @@ export { mtcuteTelegram, type TelegramApp } from "./account/mtproto.vibe"
 export {
   troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type PinRequest, type QrAnswer, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
 } from "./account/api.vibe"
+export {
+  createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, verifyTelegramWebhookSecret,
+  type OutboundAcquireResult, type PollerClaimRequest, type TelegramDeliveryGate, type TelegramPollerRegistry, type TelegramWebhookGuard, type WebhookAcceptResult,
+} from "./bot-reliability.vibe"

@@ -1,5 +1,5 @@
 // What the page draws from text: icons, the Markdown specs use, Quint with its keywords marked, and a status dot.
-import { memo, useState, type ReactNode } from "react";
+import { memo, useId, useState, type ReactNode } from "react";
 import { Button, cn, focusRing } from "@repo/ui";
 import { S, select, structureVersion, useStudioSelector } from "./studio.ts";
 
@@ -66,6 +66,7 @@ export function Tooltip({
   children: ReactNode;
 }) {
   const [shown, setShown] = useState(false);
+  const tipId = useId();
   return (
     <span
       className="relative inline-flex"
@@ -73,10 +74,13 @@ export function Tooltip({
       onMouseLeave={() => setShown(false)}
       onFocus={() => setShown(true)}
       onBlur={() => setShown(false)}
+      onClick={() => setShown(false)}
+      onKeyDown={(e) => { if (e.key === "Escape") setShown(false); }}
     >
       {children}
       {shown && (
         <span
+          id={tipId}
           role="tooltip"
           className={cn(
             "pointer-events-none absolute z-50 flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-xs font-medium whitespace-nowrap text-popover-foreground shadow-md",
@@ -172,13 +176,58 @@ export function InlineMarkdown({ text, file = "", className }: { text: string; f
   return <span className={className}>{inline(text, file)}</span>;
 }
 
+function splitMarkdownBlocks(text: string): { at: number; block: string }[] {
+  const lines = text.trim().split("\n");
+  const blocks: { at: number; block: string }[] = [];
+  let current: string[] = [];
+  let startLine = 0;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  const flush = () => {
+    if (!current.length) return;
+    blocks.push({ at: startLine, block: current.join("\n") });
+    current = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fenceChar) {
+      current.push(line);
+      const close = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+      if (close.test(line)) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    const open = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (open) {
+      if (current.length) flush();
+      startLine = i;
+      fenceChar = open[1][0];
+      fenceLen = open[1].length;
+      current.push(line);
+      continue;
+    }
+    if (!current.length) startLine = i;
+    current.push(line);
+  }
+  flush();
+  return blocks;
+}
+
 /** Markdown, as far as specs use it: paragraphs, quotes, lists, code and tables kept as written. */
 export const Markdown = memo(function Markdown({ text, file, className }: { text: string; file: string; className?: string }) {
   useStudioSelector(structureVersion);
   return (
     <div className={cn("flex flex-col gap-2", className)}>
-      {[...text.trim().matchAll(/(?:.|\n(?!\s*\n))+/g)].map(({ 0: block, index: at }) =>
-        /^\s*(`{3,}|~{3,})/.test(block) ? <Code key={at}>{block.split("\n").slice(1, -1).join("\n")}</Code>
+      {splitMarkdownBlocks(text).map(({ block, at }) =>
+        /^\s*(`{3,}|~{3,})/.test(block) ? <Code key={at}>{block.split("\n").slice(1, /^\s*(`{3,}|~{3,})\s*$/.test(block.split("\n").at(-1) ?? "") ? -1 : undefined).join("\n")}</Code>
         : /^\|/.test(block) ? <Code key={at}>{block}</Code>
         : /^>/.test(block) ? <blockquote key={at} className="border-l-3 border-border pl-3">{inline(block.replace(/^>\s?/gm, ""), file)}</blockquote>
         : /^\s*[-*] /.test(block) ? <ul key={at} className="list-disc pl-5">{[...block.matchAll(/^\s*[-*] (.*(?:\n(?!\s*[-*] ).*)*)/gm)].map((l) => <li key={l.index}>{inline(l[1], file)}</li>)}</ul>
@@ -239,6 +288,36 @@ export function CollapsibleSection({
       </button>
       {open && children}
     </section>
+  );
+}
+
+export function ViewportToggle({
+  viewport,
+  onChange,
+}: {
+  viewport: "desktop" | "mobile";
+  onChange: (vp: "desktop" | "mobile") => void;
+}) {
+  return (
+    <div role="group" aria-label="Viewport" className="flex items-center rounded-md border border-border bg-background p-0.5">
+      {(["desktop", "mobile"] as const).map((vp) => (
+        <Tooltip key={vp} label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"} align="right">
+          <button
+            type="button"
+            aria-label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"}
+            aria-pressed={viewport === vp}
+            onClick={() => onChange(vp)}
+            className={cn(
+              focusRing,
+              "grid size-7 place-items-center rounded-sm transition-colors duration-fast",
+              viewport === vp ? "bg-accent text-primary" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon name={vp} className="size-3.5" />
+          </button>
+        </Tooltip>
+      ))}
+    </div>
   );
 }
 

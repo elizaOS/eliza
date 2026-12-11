@@ -104,15 +104,24 @@ const credentialSuffixes = ["API_KEY", "_TOKEN", "_SECRET", "_SECRET_KEY", "_ACC
 const credentialNames = new Set(["API_TOKEN", "BOT_TOKEN", "DATABASE_URL", "POSTGRES_URL", "ENCRYPTION_KEY"])
 const credential = (key) => typeof key === "string" && /^[A-Z][A-Z0-9_]*$/.test(key) && (credentialNames.has(key) || credentialSuffixes.some((suffix) => key.endsWith(suffix)))
 const settingReader = /^(?:getSetting|get\w*Setting|resolveSetting|readEnv|rawEnv|getStr)$/
+const calleeName = (callee) => callee.type === "MemberExpression"
+  ? callee.computed
+    ? callee.property.type === "Literal" && typeof callee.property.value === "string" ? callee.property.value
+      : callee.property.type === "TemplateLiteral" && callee.property.expressions.length === 0 ? callee.property.quasis[0]?.value.cooked : undefined
+    : callee.property.type === "Identifier" ? callee.property.name : undefined
+  : callee.type === "Identifier" ? callee.name : undefined
 const secretSettings = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
     const found = []
     return {
       CallExpression: (node) => {
-        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type !== "Identifier" || !settingReader.test(callee.name)) return
-        for (const argument of node.arguments) if (argument.type === "Literal" && credential(argument.value)) found.push({ node: argument, message: `${argument.value} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+        const reader = calleeName(node.callee)
+        if (reader === undefined || !settingReader.test(reader)) return
+        for (const argument of node.arguments) {
+          const key = argument.type === "Literal" ? argument.value : argument.type === "TemplateLiteral" && argument.expressions.length === 0 ? argument.quasis[0]?.value.cooked : undefined
+          if (credential(key)) found.push({ node: argument, message: `${key} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+        }
       },
       "Program:exit": (node) => excess(context, node, found, "credential read"),
     }
@@ -176,8 +185,8 @@ const kinds = {
       },
       ObjectExpression: (node) => objects.push(node),
       CallExpression: (node) => {
-        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type === "Identifier" && Object.hasOwn(instanceOf, callee.name)) calls.push({ node, name: callee.name, scope: context.sourceCode.getScope(node) })
+        const name = calleeName(node.callee)
+        if (name !== undefined && Object.hasOwn(instanceOf, name)) calls.push({ node, name, scope: context.sourceCode.getScope(node) })
       },
       "Program:exit": (node) => {
         const found = [
@@ -195,45 +204,17 @@ const kinds = {
 const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
-  "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
-  "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
-  "packages/plugin-assistant/src/brief.vibe": 1,
-  "packages/plugin-assistant/src/goals.vibe": 1,
+  "packages/plugin-agent-orchestrator/src/actions.vibe": 1,
   "packages/plugin-assistant/src/reminders.vibe": 1,
-  "packages/plugin-assistant/src/routines.vibe": 1,
-  "packages/plugin-assistant/src/todos.vibe": 1,
-  "packages/plugin-calendar/src/plugin/actions.vibe": 1,
-  "packages/plugin-inbox/src/agent/compose.vibe": 1,
-  "packages/plugin-maps/src/plugin.vibe": 11,
+  "packages/plugin-maps/src/plugin.vibe": 6,
   "packages/plugin-mcp/src/index.vibe": 1,
   "packages/plugin-notes/src/agent.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
-const commented = {
-  "packages/agent/src/voice/capture.worklet.mjs": 1,
-  "packages/cloud-worker/src/google-read.vibe": 1,
-  "packages/cloud-worker/src/services/google/mail-read.vibe": 1,
-  "packages/core/src/retrieval.vibe": 21,
-}
-const scheduled = {
-  "packages/agent-host/src/access/socket.vibe": 2,
-  "packages/agent-host/test/client-runtime.test.vibe": 2,
-  "packages/agent-host/test/client-tasks.test.vibe": 1,
-  "packages/agent-host/test/client-turns.test.vibe": 2,
-  "packages/agent-host/test/device-read-completion.test.vibe": 1,
-  "packages/agent-host/test/device-telephony.test.vibe": 1,
-  "packages/agent-host/test/events.test.vibe": 2,
-  "packages/agent-host/test/http.test.vibe": 2,
-  "packages/agent-host/test/schedule-triggers.test.vibe": 1,
-  "packages/agent-host/test/scheduled-tasks.test.vibe": 1,
-  "packages/agent-host/test/transport.test.vibe": 2,
-  "packages/agent/test/voice-recorded-transcription.test.vibe": 1,
-  "packages/core/src/runtime/provider-execution.vibe": 1,
-  "packages/core/src/services/task.vibe": 4,
-  "packages/core/src/utils/retry.vibe": 1,
-}
-const consoleCounts = { "packages/core/src/logger.vibe": 3 }
-const credentialReads = { "packages/core/test/core.test.vibe": 2 }
+const commented = {}
+const scheduled = {}
+const consoleCounts = {}
+const credentialReads = {}
 
 const unused = { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }
 const coreUnused = { ...unused, ignoreRestSiblings: true }
@@ -243,7 +224,7 @@ const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-u
 
 export default withWorkspaceBarrels(defineConfig(
   // Generated or disposable, .claude/worktrees, .muse/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", "test-results/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -382,7 +363,7 @@ export default withWorkspaceBarrels(defineConfig(
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
   { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**", "packages/core/src/actions/promote-subactions.vibe"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
-  { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
+  ...(Object.keys(consoleCounts).length ? [{ files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } }] : []),
   {
     files: own,
     ignores: ["**/test/**", "packages/core/src/kinds/service.vibe"],
@@ -413,73 +394,7 @@ export default withWorkspaceBarrels(defineConfig(
     },
     rules: {
       "service/lookups": ["error", {
-        left: {
-          "packages/agent-host/src/approvals/module.vibe": 1,
-          "packages/agent-host/src/approvals/queue.vibe": 1,
-          "packages/agent-host/src/conversation/message-service.vibe": 1,
-          "packages/agent-host/src/host/process.vibe": 1,
-          "packages/agent-host/src/notifications/routes.vibe": 1,
-          "packages/agent-host/src/schedule/scheduled-tasks.vibe": 1,
-          "packages/agent-host/src/views/show-action.vibe": 2,
-          "packages/agent-host/src/voice/live-asr.vibe": 1,
-          "packages/core/src/capabilities/router.vibe": 1,
-          "packages/core/src/connectors/account-manager.vibe": 2,
-          "packages/core/src/identity-clusters.vibe": 2,
-          "packages/core/src/messaging/interaction-host.vibe": 1,
-          "packages/core/src/roles.vibe": 2,
-          "packages/core/src/runtime.vibe": 4,
-          "packages/core/src/runtime/agent-settings.vibe": 1,
-          "packages/core/src/runtime/data-mutations.vibe": 1,
-          "packages/core/src/runtime/dispatch.vibe": 1,
-          "packages/core/src/runtime/embeddings.vibe": 1,
-          "packages/core/src/runtime/store.vibe": 1,
-          "packages/core/src/runtime/trajectory-semantic-stage-sink.vibe": 1,
-          "packages/core/src/security/pii-context-pack.vibe": 1,
-          "packages/core/src/services/agent-event-bridge.vibe": 2,
-          "packages/core/src/services/approval.vibe": 1,
-          "packages/core/src/services/notification.vibe": 3,
-          "packages/core/src/services/pairing-integration.vibe": 1,
-          "packages/core/src/services/pii-scrub.vibe": 1,
-          "packages/core/src/services/task.vibe": 1,
-          "packages/core/src/trajectory-utils.vibe": 2,
-          "packages/core/src/tunnel-service.vibe": 2,
-          "packages/core/src/types/swarm-coordinator.vibe": 1,
-          "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
-          "packages/plugin-agent-orchestrator/src/index.vibe": 3,
-          "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
-          "packages/plugin-assistant/src/host.vibe": 3,
-          "packages/plugin-assistant/src/index.vibe": 1,
-          "packages/plugin-browser/src/native-browser.vibe": 1,
-          "packages/plugin-calendar/src/index.vibe": 1,
-          "packages/plugin-calendar/src/plugin/actions.vibe": 2,
-          "packages/plugin-calendar/src/plugin/service.vibe": 2,
-          "packages/plugin-clock/src/module.vibe": 1,
-          "packages/plugin-coding-tools/src/actions/file-ops.vibe": 7,
-          "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 6,
-          "packages/plugin-coding-tools/src/index.vibe": 1,
-          "packages/plugin-coding-tools/src/providers.vibe": 1,
-          "packages/plugin-coding-tools/src/services/services.vibe": 1,
-          "packages/plugin-computeruse/src/actions.vibe": 1,
-          "packages/plugin-computeruse/src/index.vibe": 2,
-          "packages/plugin-computeruse/src/providers.vibe": 1,
-          "packages/plugin-computeruse/src/service.vibe": 2,
-          "packages/plugin-elizacloud/src/index.vibe": 1,
-          "packages/plugin-files/src/index.vibe": 1,
-          "packages/plugin-imessage/src/index.vibe": 1,
-          "packages/plugin-inbox/src/agent/cloud.vibe": 1,
-          "packages/plugin-maps/src/index.vibe": 1,
-          "packages/plugin-notes/src/service.vibe": 2,
-          "packages/plugin-pty/src/action.vibe": 1,
-          "packages/plugin-pty/src/index.vibe": 1,
-          "packages/plugin-pty/src/routes.vibe": 1,
-          "packages/plugin-reminders/src/agent.vibe": 2,
-          "packages/plugin-slack/src/user/module.vibe": 1,
-          "packages/plugin-telegram/src/account/module.vibe": 1,
-          "packages/plugin-vision/src/index.vibe": 1,
-          "packages/plugin-web-search/src/browser-search.vibe": 1,
-          "packages/plugin-workflows/src/automations.vibe": 1,
-          "packages/plugin-workflows/src/runtime.vibe": 3,
-        },
+        left: {},
       }],
     },
   },
@@ -502,7 +417,7 @@ export default withWorkspaceBarrels(defineConfig(
         },
       },
     },
-    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 2 } }] },
+    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 1 } }] },
   },
 ), {
   root: import.meta.dirname,
@@ -520,6 +435,7 @@ if (import.meta.main) {
   const vibeFiles = "**/*.{vibe,vibex}"
   const packageGroups = [
     [
+      "apps/console",
       "packages/agent",
       "packages/agent-host",
       "packages/cloud",
@@ -528,6 +444,7 @@ if (import.meta.main) {
       "packages/core-node",
     ],
     [
+      "packages/design-system",
       "packages/os",
       "packages/os-bridges",
       "packages/plugin-assistant",
@@ -546,6 +463,8 @@ if (import.meta.main) {
       "packages/plugin-files-client",
       "packages/plugin-inbox",
       "packages/plugin-inbox-client",
+    ],
+    [
       "packages/plugin-maps",
       "packages/plugin-maps-client",
       "packages/plugin-notes",
@@ -566,6 +485,8 @@ if (import.meta.main) {
       "packages/plugin-elizacloud",
       "packages/plugin-embeddings",
       "packages/plugin-form",
+    ],
+    [
       "packages/plugin-github",
       "packages/plugin-goals",
       "packages/plugin-google-workspace",
@@ -584,8 +505,13 @@ if (import.meta.main) {
       "packages/plugin-reminders",
       "packages/plugin-reminders-client",
       "packages/plugin-scheduling",
+      "packages/plugin-signal",
+      "packages/plugin-signal-client",
       "packages/plugin-slack",
+      "packages/plugin-slack-client",
       "packages/plugin-sql",
+    ],
+    [
       "packages/plugin-sqlite",
       "packages/plugin-telegram",
       "packages/plugin-telegram-client",
@@ -597,6 +523,36 @@ if (import.meta.main) {
       "packages/plugin-wallet-client",
       "packages/plugin-web-search",
       "packages/plugin-x",
+    ],
+    [
+      "packages/plugin-native-action-journal",
+      "packages/plugin-native-activity-tracker",
+      "packages/plugin-native-appblocker",
+      "packages/plugin-native-canvas",
+      "packages/plugin-native-contacts",
+      "packages/plugin-native-eliza-tasks",
+      "packages/plugin-native-filesystem",
+      "packages/plugin-native-gateway",
+    ],
+    [
+      "packages/plugin-native-location",
+      "packages/plugin-native-media",
+      "packages/plugin-native-messages",
+      "packages/plugin-native-mobile-signals",
+      "packages/plugin-native-notifications",
+      "packages/plugin-native-passwords",
+      "packages/plugin-native-phone",
+      "packages/plugin-native-photo-graph",
+    ],
+    [
+      "packages/plugin-native-safari-extension",
+      "packages/plugin-native-settings",
+      "packages/plugin-native-shared-types",
+      "packages/plugin-native-swabble",
+      "packages/plugin-native-system",
+      "packages/plugin-native-talkmode",
+      "packages/plugin-native-websiteblocker",
+      "packages/plugin-native-wifi",
     ],
   ]
   const ignoreVibe = ["--ignore-pattern", vibeFiles]

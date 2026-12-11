@@ -1,11 +1,12 @@
-// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/trash.md, "Story: Delete into the Trash"
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/index.md, "Story: Change my files"; spec/files/screen/index.md, "Story: Come back after a restart"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/change.md, "Story: Share what I selected"; spec/files/screen/change.md, "Story: Come back to my changes after a restart"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/preview.md, "Story: Look at a file"; spec/files/screen/preview.md, "Story: Act on the file I am looking at"; spec/files/screen/preview.md, "Story: Get a file back when access was lost"; spec/files/screen/preview.md, "Story: Come back to a preview after a restart"; spec/files/screen/recent.md, "Story: Pick a file with the system picker"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/trash.md, "Story: See what is in the Trash"; spec/files/screen/trash.md, "Story: Bring something back"; spec/files/screen/trash.md, "Story: Erase for good"; spec/files/screen/trash.md, "Story: Come back to the Trash after a restart"; spec/files/images.md, "Story: Refuse an image before it can exhaust the device"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
+import { fittedSize, imageAdmitted, pageSetAdmitted } from "../src/documents/images.vibe"
 import {
-  type FilesAnswers, type FilesCategoryGroups, type FilesItems, type FilesTrashing,
-  FileHandles, FilesBrowsing, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
+  type FilesAnswers, type FilesCategoryGroups, type FilesTrashing,
+  FileHandles, FilesBrowsing, FilesChange, FilesDestination, FilesItems, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
   agentFilterFiles, agentOpenFile, agentReadFiles, approvedFileAction, fileAction, fileHandles, filesAccessReported, filesAnswers,
   filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
 } from "../src/screen/index.vibe"
@@ -138,7 +139,19 @@ function androidFiles(storage: Storage): ElizaFilesPlugin {
     },
     storageEmptyTrash: async ({ ids }) => {
       storage.erased.push([...ids])
-      return { status: "ready", count: ids.filter((id) => storage.unreadableTrash.delete(id)).length }
+      let count = 0
+      for (const id of ids) {
+        if (storage.unreadableTrash.delete(id)) {
+          count += 1
+          continue
+        }
+        const index = storage.trash.findIndex((row) => row.id === id)
+        if (index >= 0) {
+          storage.trash.splice(index, 1)
+          count += 1
+        }
+      }
+      return { status: "ready", count }
     },
     storageShare: async ({ paths }) => {
       storage.shared.push([...paths])
@@ -240,14 +253,18 @@ function onDevice(storage: Storage, screen: { page: boolean; files: boolean }, b
 
 error Missing { what: string }
 
-it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
-  const storage: Storage = {
-    files: new Map([
-      ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
-      ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
-    ]),
+function makeStorage(entries: readonly (readonly [string, Storage["files"] extends Map<string, infer V> ? V : never])[]): Storage {
+  return {
+    files: new Map(entries),
     refusedListings: new Set(), trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
   }
+}
+
+it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
+  const storage = makeStorage([
+    ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
+    ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
+  ])
   const screen = { page: true, files: true }
   const paths = () => [...storage.files.keys()].sort()
   const writing = try Deferred.make<void>()
@@ -523,4 +540,208 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const confirmed = try approvedFileAction({ ticket: 14, act: "Naming", file: subfolder, folder: FilesBrowsing.here(showing), name: "Renamed folder", dest: nowhere }, false)
     assert.deepEqual([confirmed, storage.files.get("Documents/Old/Renamed folder")?.directory, storage.renames], [{ ran: true, outcome: "Confirmed" }, true, 3])
   }
+})
+
+it.effect('Change my files, arrange, filter, choose destination, share, and restart (spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Change my files"; spec/files/screen/index.md, "Story: Come back after a restart"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/change.md, "Story: Share what I selected"; spec/files/screen/change.md, "Story: Come back to my changes after a restart"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned")', effect () => {
+  const storage = makeStorage([
+    ["Download", folder()], ["Download/report.pdf", file("application/pdf", 40)], ["Download/photo.jpg", file("image/jpeg", 20)],
+    ["Archive", folder()], ["Archive/report.pdf", file("application/pdf", 10)],
+  ])
+  const screen = { page: true, files: true }
+  provide onDevice(storage, screen, KeyValueStore.layerMemory), FilesChange.machine(), FilesDestination.machine(), FilesSearch.machine() {
+    const files = try FilesBrowsing.Machine
+    const numbered = try FileHandles
+    const rootId = try numbered.of({ volume: "primary", path: "" })
+    const downloadId = try numbered.of({ volume: "primary", path: "Download" })
+    const archiveId = try numbered.of({ volume: "primary", path: "Archive" })
+    try files.send({ type: "enter" }, From.phone)
+    try files.send(try filesAccessReported(false), From.phone)
+    try files.send({ type: "showAs", layout: "Grid" }, From.owner)
+    try files.send({ type: "sortBy", order: "BySize" }, From.owner)
+    try files.send({ type: "openVolume", target: rootId }, From.owner)
+    try files.send({ type: "openFolder", target: downloadId }, From.owner)
+    assert.deepEqual([FilesItems.freeName("Trips", ["Trips"]), FilesItems.freeName("Trips", ["Archive"]), FilesItems.fitsKind("Document", "Pdf"), FilesItems.readAt(7, { sync: "Kept", edits: 2, carried: 2, base: 0 }).base], [false, true, true, 7])
+    const destSheet = try FilesDestination.Machine
+    const went = try destSheet.send({ type: "go", trail: [rootId, archiveId] })
+    const listed = try destSheet.send({ type: "read", ticket: went.reading.ticket, ok: true, entries: [{ id: 9, name: "report.pdf", revision: 1, kind: "Pdf", volume: rootId, bytes: 10, children: 0 }] })
+    assert.deepEqual([listed.open, listed.trail, listed.names], [true, [rootId, archiveId], ["report.pdf"]])
+    try destSheet.send({ type: "close" })
+    const searchMachine = try FilesSearch.Machine
+    const searching = try searchMachine.send({ type: "searchFor", wanted: { ...FilesSearch.everything, text: "report" }, where: { trail: [rootId, downloadId], inCategory: false, category: "Other" }, asker: 0 })
+    const found = try searchMachine.send({ type: "searched", ticket: searching.query.ticket, ok: true, complete: true, entries: [{ id: 10, name: "report.pdf", revision: 1, kind: "Pdf", volume: rootId, bytes: 40, children: 0 }] })
+    assert.deepEqual([found.hits.map((item) => item.name), found.complete], [["report.pdf"], true])
+    try searchMachine.send({ type: "clearFilter" })
+    assert.deepEqual((try searchMachine.get()).hits, [])
+    try files.send({ type: "begin", work: "NewFolder", name: "Trips" }, From.owner)
+    assert.isTrue(storage.files.has("Download/Trips"))
+    const report = (try files.get()).items.find((item) => item.name === "report.pdf")
+    if (report === undefined) throw new Missing({ what: "report.pdf is not listed" })
+    try files.send({ type: "toggle", target: report.id }, From.owner)
+    try files.send({ type: "openMoveTo" }, From.owner)
+    try files.send({ type: "moveUp", depth: 1 }, From.owner)
+    try files.send({ type: "moveInto", target: archiveId }, From.owner)
+    try files.send({ type: "begin", work: "MoveTo", name: "" }, From.owner)
+    assert.isTrue((try files.get()).change.clash.showing)
+    try files.send({ type: "keepBoth" }, From.owner)
+    assert.isFalse((try files.get()).change.clash.showing)
+    assert.deepEqual(storage.calls, ["move"])
+
+    const photo = (try files.get()).items.find((item) => item.name === "photo.jpg")
+    if (photo === undefined) throw new Missing({ what: "photo.jpg is not listed" })
+    try files.send({ type: "toggle", target: photo.id }, From.owner)
+    try files.send({ type: "openShare", mail: true }, From.owner)
+    assert.isAbove((try files.get()).change.panel, 0)
+    assert.isFalse(FilesChange.canShareTo((try files.get()).change, "Messages"))
+    try files.send({ type: "shareTo", channel: "Chooser" }, From.owner)
+    assert.deepEqual(storage.shared, [["Download/photo.jpg"]])
+    assert.equal((try files.get()).change.sending.outcome, "Confirmed")
+
+    const changes = try FilesChange.Machine
+    const sampleItem = { id: 1, name: "a", revision: 1, kind: "Document" as const, volume: 8, bytes: 0, children: 0 }
+    const dest = { folder: 4, path: [8], names: [] }
+    try changes.send({ type: "openShare", items: [sampleItem], mail: true, approval: 0 })
+    const sent = try changes.send({ type: "shareTo", channel: "Email" })
+    assert.equal(sent.sending.outcome, "Sent")
+    try changes.send({ type: "shareEnded", ticket: sent.sending.id, opened: true, known: true })
+    assert.equal((try changes.get()).sending.outcome, "Confirmed")
+    try changes.send({ type: "begin", work: "MoveTo", items: [sampleItem], names: [], folder: 1, name: "", dest, approval: 0 })
+    try changes.send({ type: "openShare", items: [sampleItem], mail: false, approval: 0 })
+    const cut = try changes.send({ type: "restart" })
+    assert.deepEqual([cut.attempt.outcome, cut.panel, cut.unsure.map((item) => item.id)], ["Unknown", 0, [1]])
+    assert.isFalse(FilesChange.canBegin(cut, "MoveTo", [sampleItem], [], 1, "", dest, 0))
+
+    const restarted = try files.send({ type: "restart" }, From.phone)
+    assert.deepEqual([restarted.state.layout, restarted.state.order, restarted.state.picked, restarted.state.sheet.open], ["Grid", "BySize", [], false])
+  }
+})
+
+it.effect('Look at a file, act on it, recover lost access, and come back after a restart (spec/files/screen/preview.md, "Story: Look at a file"; spec/files/screen/preview.md, "Story: Act on the file I am looking at"; spec/files/screen/preview.md, "Story: Get a file back when access was lost"; spec/files/screen/preview.md, "Story: Come back to a preview after a restart")', effect () => {
+  provide FilesPreview.machine() {
+    const viewer = try FilesPreview.Machine
+    const pdf = try viewer.send({ type: "show", file: 9, kind: "Pdf", revision: 1, siblings: [] }, From.owner)
+    const pdfTicket = pdf.out.find((fx) => fx.tag === "Read")?.ticket ?? 0
+    const pdfLoaded = try viewer.send({ type: "contentRead", ticket: pdfTicket, ok: true, pages: 3, why: "Fine", secret: false }, From.phone)
+    const turned = try viewer.send({ type: "turnTo", page: 2 }, From.owner)
+    assert.deepEqual([pdfLoaded.state.pages, turned.state.page], [3, 2])
+    try viewer.send({ type: "close" }, From.owner)
+    const shown = try viewer.send({ type: "show", file: 1, kind: "Photo", revision: 1, siblings: ["taken.jpg"] }, From.owner)
+    const readTicket = shown.out.find((fx) => fx.tag === "Read")?.ticket ?? 0
+    try viewer.send({ type: "contentRead", ticket: readTicket, ok: true, pages: 1, why: "Fine", secret: false }, From.phone)
+    const asked = try viewer.send({ type: "askAgent" }, From.owner)
+    const shared = try viewer.send({ type: "shareFile" }, From.owner)
+    const external = try viewer.send({ type: "openElsewhere" }, From.owner)
+    const pictured = try viewer.send({ type: "useInMessages", fitsPicture: true }, From.owner)
+    const storedAction = try viewer.send({ type: "actOnStoredFile", operation: "RenameFile", name: "fresh.jpg", stored: true }, From.owner)
+    assert.deepEqual([
+      asked.out.map((fx) => fx.tag),
+      shared.out.map((fx) => fx.tag),
+      external.out.map((fx) => fx.tag === "OpenElsewhere" ? fx.writable : true),
+      pictured.out.map((fx) => fx.tag),
+      storedAction.out.map((fx) => fx.tag),
+    ], [["AskAgent"], ["ShareFile"], [false], ["OfferPicture"], ["ActOnStoredFile"]])
+    const pickedRename = try viewer.send({ type: "renamePicked", name: "renamed.jpg", renameable: true }, From.owner)
+    assert.equal(pickedRename.state.renaming, pickedRename.state.viewer)
+    try viewer.send({ type: "pickedRenameFinished", viewer: pickedRename.state.viewer }, From.phone)
+    assert.equal((try viewer.get()).renaming, 0)
+
+    const emailed = try viewer.send({ type: "useInEmail", account: 1 }, From.owner)
+    const offerTicket = emailed.state.attempt.id
+    try viewer.send({ type: "answered", ticket: offerTicket, confirmed: false, known: false }, From.phone)
+    assert.isFalse(FilesPreview.canUseInEmail(try viewer.get(), 1, "Owner"))
+
+    const lost = try viewer.send({ type: "lost" }, From.phone)
+    assert.deepEqual([lost.state.reachable, lost.out], [false, [{ tag: "Lost", item: 1 }]])
+    assert.isFalse(FilesPreview.canShareFile(lost.state, "Owner"))
+    const reselect = try viewer.send({ type: "selectAgain" }, From.owner)
+    assert.deepEqual(reselect.out, [{ tag: "SelectAgain", item: 1 }])
+    const forgotten = try viewer.send({ type: "forget" }, From.owner)
+    assert.deepEqual([forgotten.state.viewer, forgotten.out.map((fx) => fx.tag)], [0, ["Closed", "Forget"]])
+
+    const second = try viewer.send({ type: "show", file: 2, kind: "Text", revision: 1, siblings: [] }, From.owner)
+    const secondTicket = second.out.find((fx) => fx.tag === "Read")?.ticket ?? 0
+    try viewer.send({ type: "contentRead", ticket: secondTicket, ok: true, pages: 1, why: "Fine", secret: true }, From.phone)
+    assert.isFalse(FilesPreview.canAskAgent(try viewer.get(), "Owner"))
+    try viewer.send({ type: "useInEmail", account: 2 }, From.owner)
+    const afterRestart = try viewer.send({ type: "restart" }, From.phone)
+    assert.deepEqual([afterRestart.state.viewer, afterRestart.state.attempt.outcome, afterRestart.out.map((fx) => fx.tag)], [0, "Unknown", ["Closed"]])
+  }
+})
+
+it.effect('Pick a file with the system picker (spec/files/screen/recent.md, "Story: Pick a file with the system picker")', effect () => {
+  provide FilesRecent.machine() {
+    const recent = try FilesRecent.Machine
+    const first = try recent.send({ type: "openPicker", replacing: 0 }, From.owner)
+    const second = try recent.send({ type: "openPicker", replacing: 0 }, From.owner)
+    assert.deepEqual([first.state.pickers, second.state.pickers, second.state.live], [[1], [1, 2], 2])
+    const stale = try recent.send({ type: "pickerClosed", ticket: 1, chose: true, keep: true }, From.phone)
+    assert.deepEqual([stale.state.rows, stale.out], [[], []])
+    const kept = try recent.send({ type: "pickerClosed", ticket: 2, chose: true, keep: true }, From.phone)
+    assert.deepEqual([kept.state.rows.length, kept.state.rows[0]?.origin, kept.out.map((fx) => fx.tag)], [1, "Picked", ["Open"]])
+    const pickedKey = kept.state.rows[0].key
+    try recent.send({ type: "lapsed", key: pickedKey }, From.phone)
+    assert.equal((try recent.get()).rows[0]?.grant, 0)
+    const reselecting = try recent.send({ type: "openPicker", replacing: pickedKey }, From.owner)
+    const replaced = try recent.send({ type: "pickerClosed", ticket: reselecting.state.live, chose: true, keep: false }, From.phone)
+    assert.isFalse(replaced.state.rows.some((row) => row.key === pickedKey && row.grant === 0))
+    assert.isTrue(replaced.state.rows.some((row) => row.grant > 0))
+  }
+})
+
+it.effect('See what is in the Trash, bring something back, erase for good, and come back after a restart (spec/files/screen/trash.md, "Story: See what is in the Trash"; spec/files/screen/trash.md, "Story: Bring something back"; spec/files/screen/trash.md, "Story: Erase for good"; spec/files/screen/trash.md, "Story: Come back to the Trash after a restart")', effect () => {
+  const storage: Storage = {
+    files: new Map([["Download", folder()], ["Download/one.txt", file("text/plain", 4)], ["Download/two.txt", file("text/plain", 6)]]),
+    refusedListings: new Set(),
+    trash: [
+      { id: "t-1", path: "Download/alpha.txt", was: file("text/plain", 12) },
+      { id: "t-2", path: "Download/beta.txt", was: file("text/plain", 18) },
+      { id: "t-3", path: "Download/gamma.txt", was: file("text/plain", 24) },
+    ],
+    unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
+  }
+  const screen = { page: true, files: true }
+  provide onDevice(storage, screen, KeyValueStore.layerMemory) {
+    const bin = try FilesTrash.Machine
+    try bin.send({ type: "enter", allowed: false }, From.phone)
+    assert.equal(FilesTrash.view(try bin.get()), "NoAccess")
+    try bin.send({ type: "accessReported", allowed: true }, From.phone)
+    const listed = try bin.get()
+    assert.deepEqual([FilesTrash.view(listed), listed.entries.length], ["Listing", 3])
+    const [alpha, beta, gamma] = listed.entries
+    try bin.send({ type: "openItemDetails", entry: alpha }, From.owner)
+    assert.equal((try bin.get()).details, alpha.mark)
+    try bin.send({ type: "closeItemDetails" }, From.owner)
+    try bin.send({ type: "restore", entry: alpha, now: day }, From.owner)
+    assert.isTrue(storage.files.has("Download/alpha.txt"))
+
+    const afterRestore = try bin.get()
+    assert.equal(afterRestore.entries.length, 2)
+    try bin.send({ type: "askToErase", entry: beta }, From.owner)
+    try bin.send({ type: "keepThem" }, From.owner)
+    assert.deepEqual(storage.erased, [])
+    try bin.send({ type: "askToErase", entry: beta }, From.owner)
+    try bin.send({ type: "erase" }, From.owner)
+    assert.deepEqual(storage.erased, [["t-2"]])
+    assert.deepEqual((try bin.get()).entries.map((entry) => entry.name), ["gamma.txt"])
+    try bin.send({ type: "askToEmpty" }, From.owner)
+    assert.isTrue((try bin.get()).erasing.showing)
+    const restarted = try bin.send({ type: "restart" }, From.phone)
+    assert.deepEqual([restarted.state.open, restarted.state.erasing.showing, restarted.state.waiting, restarted.state.entries], [false, false, [], []])
+    assert.isTrue(storage.trash.some((row) => row.id === "t-3"))
+    assert.equal(gamma.name, "gamma.txt")
+  }
+})
+
+it.effect('Refuse an image before it can exhaust the device (spec/files/images.md, "Story: Refuse an image before it can exhaust the device")', effect () => {
+  assert.deepEqual([
+    imageAdmitted({ type: "image/jpeg", size: 1 }),
+    imageAdmitted({ type: "image/jpeg", size: 0 }),
+    imageAdmitted({ type: "image/jpeg", size: 16 * 1024 * 1024 + 1 }),
+    imageAdmitted({ type: "image/gif", size: 100 }),
+    pageSetAdmitted([{ type: "image/png", size: 100 }]),
+    pageSetAdmitted([]),
+    pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))),
+    pageSetAdmitted(Array.from({ length: 5 }, () => ({ type: "image/png", size: 16 * 1024 * 1024 }))),
+    fittedSize(4096, 2048),
+    fittedSize(640, 480),
+  ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
 })

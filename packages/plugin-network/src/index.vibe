@@ -1,9 +1,10 @@
 // spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "Only unseen updates for the bound member appear in the read acknowledgement"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { defineAction, type FiledOn, type Handled, type Memory, type Plugin, type Refused } from "@elizaos/core"
+import type { Sender } from "../gen/_machine.ts"
 import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkWindow, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
+import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
 module node {
@@ -39,9 +40,25 @@ export interface NetworkServiceOptions {
   readonly secret: Redacted.Redacted<string>
 }
 
-const StateReceipt = Schema.Struct({ eventId: Schema.NullOr(Schema.String), previous: Schema.String, current: Schema.String, committedAt: Schema.String, replayed: Schema.Boolean, unchanged: Schema.Boolean })
-const RelayReceipt = Schema.Struct({ decision: Schema.Literals(["pass", "hold", "block", "none"]), senderNotice: Schema.String, delivered: Schema.Boolean, replayed: Schema.Boolean })
-const UpdatesReceipt = Schema.Struct({ items: Schema.Array(Schema.Struct({ summary: Schema.String })) })
+schema StateReceipt {
+  readonly eventId: string | null
+  readonly previous: string
+  readonly current: string
+  readonly committedAt: string
+  readonly replayed: boolean
+  readonly unchanged: boolean
+}
+
+schema RelayReceipt {
+  readonly decision: "pass" | "hold" | "block" | "none"
+  readonly senderNotice: string
+  readonly delivered: boolean
+  readonly replayed: boolean
+}
+
+schema UpdatesReceipt {
+  readonly items: readonly Schema.Unknown[]
+}
 
 const application = { NtwrkApp: "ntwrk", SlopApp: "slop", PeonApp: "peon", FriendsApp: "friends" } as const
 const stateName: Record<Availability, string> = { OpenAvailability: "open", BusyAvailability: "busy", TravelingAvailability: "traveling", PausedAvailability: "paused" }
@@ -80,6 +97,18 @@ function cue(text: string): AvailabilityCue {
   return "NoCue"
 }
 
+export effect function openNetworkOperation() {
+  const kept = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
+  return {
+    state: () => machine.get(),
+    bind: (turn: MemberTurn, by: Sender<"NetworkHost">) => machine.send({ type: "bindNetworkTurn", turn }, by),
+    requestAvailability: (availabilityRequest: AvailabilityRequest, by: Sender<"NetworkHost">) => machine.send({ type: "setNetworkAvailability", availabilityRequest }, by),
+    requestRelay: (itemId: string, by: Sender<"NetworkHost">) => machine.send({ type: "relayNetwork", itemId }, by),
+    observe: (turn: MemberTurn, operation: NetworkAction, result: NetworkOutcome, by: Sender<"NetworkService">) => machine.send({ type: "observeNetworkAction", turn, operation, result }, by),
+  }
+}
+
 export function createNetworkEdgePlugin(options: { readonly service: NetworkServiceOptions; readonly authority: NetworkTurnAuthority; readonly actionsEnabled?: boolean }): Plugin {
   const host = options.authority
   const turn: MemberTurn = { ...host.turn, messageUnits: units(host.text) }
@@ -91,9 +120,8 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     return runPromise(Effect.catch(Effect.provide(work, FetchHttpClient.layer), () => succeed(failed("The Network service could not confirm this request."))))
   }
   effect function journal() {
-    const kept = try Ref.make(initial)
-    const opened = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
-    try opened.send({ type: "bindNetworkTurn", turn }, From.host)
+    const opened = try openNetworkOperation()
+    try opened.bind(turn, From.host)
     return opened
   }
 
@@ -106,12 +134,12 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     if ((note?.length ?? 0) > 280 || !validNetworkAvailability(request)) return failed("Those dates or that availability do not match the member's request.")
     const next: NetworkAction = { tag: "SetAvailability", availability: effectiveNetworkAvailability(request), window: networkWindow(request) }
     const states = try journal()
-    const requested = try states.send({ type: "setNetworkAvailability", availabilityRequest: request }, by)
+    const requested = try states.requestAvailability(request, by)
     const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
     const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: note ?? null }))
     if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
     const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
-    try states.send({ type: "observeNetworkAction", turn, operation: next, result }, From.service)
+    try states.observe(turn, next, result, From.service)
     return {
       text: receipt.unchanged ? `Your availability was already ${receipt.current}.` : `Your availability is now ${receipt.current}.`,
       data: { eventId: receipt.eventId, replayed: receipt.replayed },
@@ -124,20 +152,22 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     if (host.singlePlayer) return failed("Relays are unavailable for this Network account.")
     const itemId = given(input.itemId)?.trim() ?? ""
     const relays = try journal()
-    const dispatched = try relays.send({ type: "relayNetwork", itemId }, by)
+    const dispatched = try relays.requestRelay(itemId, by)
     const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
     const result: NetworkOutcome = receipt.decision === "hold" ? { tag: "RelayHeld" } : receipt.decision === "block" ? { tag: "RelayBlocked" } : receipt.decision === "none" ? { tag: "RelayNotRequested" } : receipt.delivered ? { tag: "RelayDelivered", deliveryRequestId: turn.messageId } : { tag: "RelayUnconfirmed" }
-    try relays.send({ type: "observeNetworkAction", turn, operation: dispatched.state.operation, result }, From.service)
+    try relays.observe(turn, dispatched.state.operation, result, From.service)
     const data = { decision: receipt.decision, delivered: receipt.delivered, replayed: receipt.replayed }
     if (result.tag !== "RelayDelivered") return { ...failed(receipt.senderNotice || (result.tag === "RelayUnconfirmed" ? "The service accepted the request. Delivery is unconfirmed." : "The message was not sent.")), data }
     return { text: receipt.senderNotice || "Passed on.", data, filed: [try Effect.orDie(Effect.try({ try: () => networkRelay.receipt("network.relay", dispatched), catch: (e) => e }))], resourceId: turn.messageId } satisfies Handled<FiledOn<typeof networkRelay, "RelayItem">>
   }
 
   effect function updates() {
-    const receipt = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
+    const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
+    const decoded = try Schema.decodeUnknownEffect(Schema.Array(Schemas.NetworkUpdate))(raw.items)
+    const items = networkUpdatesFor(turn.memberId, [...decoded])
     return {
-      text: receipt.items.length === 0 ? "No new Network updates." : `Network updates:\n${receipt.items.map(item => `- ${item.summary}`).join("\n")}`,
-      data: { count: receipt.items.length },
+      text: items.length === 0 ? "No new Network updates." : `Network updates:\n${items.map(item => `- ${item.summary}`).join("\n")}`,
+      data: { count: items.length, updateIds: items.map(item => item.updateId) },
       filed: [try Effect.orDie(Effect.try({ try: () => networkUpdates.debt("network.updates"), catch: (e) => e }))],
       resourceId: turn.memberId,
     } satisfies Handled<FiledOn<typeof networkUpdates, "ShowUpdates">>

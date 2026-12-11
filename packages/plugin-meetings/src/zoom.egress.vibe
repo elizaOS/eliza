@@ -1,0 +1,31 @@
+// spec/meetings/index.md, "The Zoom cloud access token leaves only to Zoom's API authorization header"
+import { fetchWithSsrfGuard } from "@elizaos/core-node"
+import { declassifyToZoomApi, type SecretZoomToken } from "../gen/meetings.effect.vibe"
+
+export type ZoomFetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+export interface ZoomGuardedResponse {
+  readonly response: Response
+  readonly release: () => Promise<void>
+}
+
+export async function zoomAuthorizedFetch(
+  url: string,
+  accept: string,
+  token: Redacted.Redacted<SecretZoomToken>,
+  fetchImpl?: ZoomFetchLike,
+): Promise<ZoomGuardedResponse> {
+  if (fetchImpl) {
+    const response = await fetchImpl(url, {
+      headers: { Accept: accept, Authorization: `Bearer ${declassifyToZoomApi(Redacted.value(token))}` },
+    })
+    return { response, release: async () => undefined }
+  }
+  const guarded = await fetchWithSsrfGuard({
+    url,
+    timeoutMs: 30_000,
+    maxRedirects: 5,
+    init: { headers: { Accept: accept, Authorization: `Bearer ${declassifyToZoomApi(Redacted.value(token))}` } },
+  })
+  return { response: guarded.response, release: guarded.release }
+}

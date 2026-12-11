@@ -1,6 +1,6 @@
 // spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
 import { isWebAddress } from "../browser/address.ts"
-import { MAX_READING_EXCERPT, sensitiveReadingDocument, sensitiveReadingText, sensitiveReadingUrl } from "./page-reading.vibe"
+import { MAX_READING_EXCERPT, sensitiveReadingDocument, sensitiveReadingText, sensitiveReadingUrl, type ReadableNode } from "./page-reading.vibe"
 
 module web {
   /** @throws {never} */
@@ -34,9 +34,19 @@ export type PageSource =
   | { readonly text: string; readonly truncated: boolean; readonly blocked?: false }
   | { readonly blocked: true }
 
+export interface RemovableNode {
+  remove(): void
+  readonly style?: { readonly display?: string; readonly visibility?: string }
+}
+
+export interface PageSourceFragment extends ReadableNode {
+  querySelector(selector: string): ReadableNode | null
+  querySelectorAll(selector: string): Iterable<RemovableNode>
+}
+
 export interface PageSourcePorts {
   readonly fetch?: typeof globalThis.fetch
-  readonly parseHtml?: (html: string) => DocumentFragment
+  readonly parseHtml?: (html: string) => PageSourceFragment
   readonly timeoutMs?: number
 }
 
@@ -51,18 +61,18 @@ const BLOCK = /^(P|DIV|SECTION|ARTICLE|MAIN|H[1-6]|LI|BR|TR|BLOCKQUOTE|PRE)$/
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
 
-export function pageSourceText(root: DocumentFragment): string | undefined {
+export function pageSourceText(root: PageSourceFragment): string | undefined {
   if (sensitiveReadingDocument(root)) return undefined
   for (const node of root.querySelectorAll(REMOVED)) node.remove()
-  for (const node of root.querySelectorAll<HTMLElement>("[style]"))
-    if (node.style.display === "none" || node.style.visibility === "hidden") node.remove()
+  for (const node of root.querySelectorAll("[style]"))
+    if (node.style?.display === "none" || node.style?.visibility === "hidden") node.remove()
   const parts: string[] = []
-  const walk = (node: Node): void => {
+  const walk = (node: ReadableNode): void => {
     if (node.nodeType === TEXT_NODE) {
       parts.push(node.textContent ?? "")
       return
     }
-    const tag = node.nodeType === ELEMENT_NODE ? (node as Element).tagName.toUpperCase() : ""
+    const tag = node.nodeType === ELEMENT_NODE ? (node.tagName ?? "").toUpperCase() : ""
     const block = BLOCK.test(tag)
     if (block) parts.push("\n")
     for (const child of node.childNodes) walk(child)

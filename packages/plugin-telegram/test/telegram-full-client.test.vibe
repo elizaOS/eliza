@@ -1,9 +1,10 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
-import { readSecretSetting, type IAgentRuntime } from "@elizaos/core"
+import { Long, type tl } from "@mtcute/core"
+import { AgentRuntime, readSecretSetting, type UUID } from "@elizaos/core"
 import { admitRoute, type LocalRoute, type ModuleContext } from "@elizaos/agent-host"
 import {
-  telegramAccountClient, telegramAccountEvent, telegramAccountRoot, telegramMediaMaxBytes,
+  HttpsUrlWire, MessageEntityTypeWire, telegramAccountClient, telegramAccountEvent, telegramAccountRoot, telegramMediaMaxBytes,
   type AccountEvent, type TelegramAccountClient, type TelegramAccountFailure,
 } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith } from "../src/index.vibe"
@@ -29,8 +30,12 @@ module harness {
   export async function readReply(reply: Awaited<ReturnType<LocalRoute["handler"]>>): Promise<{ readonly status: number; readonly body: unknown }> {
     return { status: reply.status, body: reply instanceof Response ? await reply.json() : reply.body }
   }
+  /** @throws {never} */
+  export function unusedModelBinding(): never {
+    throw new Error("unused")
+  }
 }
-import { cleanDir, readReply, tempDir } from harness
+import { cleanDir, readReply, tempDir, unusedModelBinding } from harness
 
 interface FullClientHost {
   readonly phone: TelegramAccountClient
@@ -54,21 +59,22 @@ function routeTable(routes: readonly LocalRoute[]) {
 
 async function openHost(dir: string, fake: FakeTelegram): Promise<FullClientHost> {
   const events: AccountEvent[] = []
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000002",
-    getSetting: () => undefined,
-    getService: () => null,
-    registerMessageConnector: () => undefined,
-    unregisterMessageConnector: () => undefined,
-    contexts: { tryRegister: () => undefined },
-  } as unknown as IAgentRuntime
-  const context = {
+  const agentId: UUID = "00000000-0000-4000-8000-000000000002"
+  const runtime = new AgentRuntime({ agentId, character: { name: "TelegramClient", bio: [] }, logLevel: "fatal" })
+  runtime.registerMessageConnector = () => undefined
+  runtime.unregisterMessageConnector = () => false
+  const context: ModuleContext = {
     runtime,
+    launch: { schema: 1, character: { name: "TelegramClient", system: "Telegram client test" }, policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } }, model: { backend: "none" }, embeddings: "none", callerRole: "owner" },
     stateDirectory: dir,
+    timeZone: "UTC",
+    epoch: 1,
+    ownerEntityId: agentId,
+    binding: unusedModelBinding,
     publishEvent: (stream: string, payload: unknown) => {
       if (stream === telegramAccountEvent) events.push(payload as AccountEvent)
     },
-  } as unknown as ModuleContext
+  }
   const apiHash = readSecretSetting(AccountSchemas.SecretTelegramApiHash, "0123456789abcdef0123456789abcdef") ?? assert.fail("API hash reads as secret")
   const api = mtcuteTelegram({
     apiId: 1,
@@ -518,4 +524,300 @@ it.live(`POST /send-media uploads photos, multi-part files, and voice notes with
 
   const wayTooBig = Base64.encode(new Uint8Array(5 * 1024 * 1024))
   assert.notStrictEqual(host.admit("POST", `${telegramAccountRoot}/send-media`, { chat: "user:2001", kind: "file", mime: "application/pdf", base64: wayTooBig }), "Admitted")
+}))
+
+it.live(`Message entities preserve raw UTF-16 spans for all 18 kinds, strip unsafe or out-of-bounds entities, and withhold rich metadata on user:777000 (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  await signInHost(phone)
+
+  const segments = [
+    "\uD83D\uDE80",
+    "bold", "italic", "under", "strike", "code", "const x = 1", "secret",
+    "docs", "https://example.test", "hi@example.test", "+15550100",
+    "@bochen", "Bo", "#alpha", "$USD", "/start", "quoted", "\u2B50",
+  ]
+  const text = segments.join(" ")
+  const spanOf = (needle: string) => ({ offset: text.indexOf(needle), length: needle.length })
+  assert.strictEqual(spanOf("bold").offset, 3)
+
+  const rawEntities: tl.TypeMessageEntity[] = [
+    { _: "messageEntityBold", ...spanOf("bold") },
+    { _: "messageEntityItalic", ...spanOf("italic") },
+    { _: "messageEntityUnderline", ...spanOf("under") },
+    { _: "messageEntityStrike", ...spanOf("strike") },
+    { _: "messageEntityCode", ...spanOf("code") },
+    { _: "messageEntityPre", ...spanOf("const x = 1"), language: "ts" },
+    { _: "messageEntitySpoiler", ...spanOf("secret") },
+    { _: "messageEntityTextUrl", ...spanOf("docs"), url: "https://docs.example.test/guide" },
+    { _: "messageEntityUrl", ...spanOf("https://example.test") },
+    { _: "messageEntityEmail", ...spanOf("hi@example.test") },
+    { _: "messageEntityPhone", ...spanOf("+15550100") },
+    { _: "messageEntityMention", ...spanOf("@bochen") },
+    { _: "messageEntityMentionName", ...spanOf("Bo"), userId: 2001 },
+    { _: "messageEntityHashtag", ...spanOf("#alpha") },
+    { _: "messageEntityCashtag", ...spanOf("$USD") },
+    { _: "messageEntityBotCommand", ...spanOf("/start") },
+    { _: "messageEntityBlockquote", ...spanOf("quoted"), collapsed: true },
+    { _: "messageEntityCustomEmoji", ...spanOf("\u2B50"), documentId: Long.fromString("5368324170671202286") },
+    { _: "messageEntityBold", offset: text.length - 1, length: 5 },
+    { _: "messageEntityItalic", offset: 0, length: 0 },
+    { _: "messageEntityTextUrl", ...spanOf("docs"), url: "javascript:alert(1)" },
+    { _: "messageEntityBankCard", offset: 0, length: 2 },
+  ]
+
+  const richMsg = fake.deliver("user:2001", text, { entities: rawEntities })
+  const serviceMsg = fake.deliver("user:777000", "Code 12345", {
+    entities: [{ _: "messageEntityBold", offset: 0, length: 4 }],
+    media: { kind: "webpage", id: 7001, url: "https://example.test/service", title: "Service" },
+    replyMarkup: { _: "replyKeyboardHide", selective: true },
+  })
+
+  const page = await run(phone.history("user:2001", undefined, 10))
+  const found = page.messages.find((m) => m.id === richMsg)
+  assert.isDefined(found?.entities)
+  assert.strictEqual(found?.entities?.length, 18)
+  assert.deepStrictEqual(found?.entities?.map((e) => e.type), [...MessageEntityTypeWire.literals])
+  assert.deepStrictEqual(found?.entities?.[0], { type: "bold", ...spanOf("bold") })
+  assert.deepStrictEqual(found?.entities?.[5], { type: "pre", ...spanOf("const x = 1"), language: "ts" })
+  assert.deepStrictEqual(found?.entities?.[7], { type: "textUrl", ...spanOf("docs"), url: "https://docs.example.test/guide" })
+  assert.deepStrictEqual(found?.entities?.[12], { type: "mentionName", ...spanOf("Bo"), userId: 2001 })
+  assert.deepStrictEqual(found?.entities?.[16], { type: "blockquote", ...spanOf("quoted"), collapsed: true })
+  assert.deepStrictEqual(found?.entities?.[17], { type: "customEmoji", ...spanOf("\u2B50"), documentId: "5368324170671202286" })
+
+  const servicePage = await run(phone.history("user:777000", undefined, 10))
+  const serviceFound = servicePage.messages.find((m) => m.id === serviceMsg)
+  assert.isUndefined(serviceFound?.entities)
+  assert.isUndefined(serviceFound?.webPage)
+  assert.isUndefined(serviceFound?.replyMarkup)
+}))
+
+it.live(`WebPage link previews with thumbnail refresh and all four bot replyMarkup variants surface cleanly (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  const jpegBytes = decodeSampleJpeg()
+  await signInHost(phone)
+
+  const previewFields = {
+    url: "https://news.example.test/post",
+    displayUrl: "news.example.test/post",
+    siteName: "Example News",
+    title: "Stage 3A Preview",
+    description: "Rich Telegram link card",
+  }
+  const previewMsg = fake.deliver("user:2001", "Check https://news.example.test/post", {
+    media: {
+      kind: "webpage",
+      id: 7101,
+      ...previewFields,
+      photo: { id: 7102, bytes: jpegBytes, width: 640, height: 360, staleRef: true },
+    },
+  })
+  const badPreviewMsg = fake.deliver("user:2001", "Bad link", {
+    media: { kind: "webpage", id: 7103, url: "javascript:alert(1)", title: "Unsafe" },
+  })
+  const callbackBytes = new TextEncoder().encode("action:approve:42")
+  const inlineMsg = fake.deliver("user:2001", "Pick an action", {
+    replyMarkup: {
+      _: "replyInlineMarkup",
+      rows: [
+        {
+          _: "keyboardInlineButtonRow",
+          buttons: [
+            { _: "keyboardInlineButton", text: "Approve", type: { _: "inlineButtonTypeCallback", data: callbackBytes } },
+            { _: "keyboardInlineButton", text: "Docs", type: { _: "inlineButtonTypeUrl", url: "https://docs.example.test" } },
+            { _: "keyboardInlineButton", text: "Login", type: { _: "inlineButtonTypeUrlAuth", url: "https://auth.example.test/login", buttonId: 9 } },
+          ],
+        },
+        {
+          _: "keyboardInlineButtonRow",
+          buttons: [
+            { _: "keyboardInlineButton", text: "Open App", type: { _: "inlineButtonTypeWebView", url: "https://app.example.test/mini" } },
+            { _: "keyboardInlineButton", text: "Bad HTTP App", type: { _: "inlineButtonTypeWebView", url: "http://insecure.example.test/mini" } },
+            { _: "keyboardInlineButton", text: "Bad JS Url", type: { _: "inlineButtonTypeUrl", url: "javascript:void(0)" } },
+            { _: "keyboardInlineButton", text: "Search Here", type: { _: "inlineButtonTypeSwitchInline", query: "weather ", samePeer: true } },
+          ],
+        },
+      ],
+    },
+  })
+  const keyboardMsg = fake.deliver("user:2001", "Choose option", {
+    replyMarkup: {
+      _: "replyKeyboardMarkup",
+      resize: true,
+      singleUse: true,
+      selective: true,
+      placeholder: "Pick one",
+      rows: [
+        {
+          _: "keyboardButtonRow",
+          buttons: [
+            { _: "keyboardButton", text: "Yes", type: { _: "buttonTypeDefault" } },
+            { _: "keyboardButton", text: "No", type: { _: "buttonTypeDefault" } },
+          ],
+        },
+      ],
+    },
+  })
+  const hideMsg = fake.deliver("user:2001", "Done", {
+    replyMarkup: { _: "replyKeyboardHide", selective: true },
+  })
+  const forceReplyMsg = fake.deliver("user:2001", "Enter your name", {
+    replyMarkup: { _: "replyKeyboardForceReply", singleUse: true, selective: true, placeholder: "Your name" },
+  })
+
+  const page = await run(phone.history("user:2001", undefined, 20))
+  const byId = new Map(page.messages.map((m) => [m.id, m]))
+  assert.deepStrictEqual(byId.get(previewMsg)?.webPage, {
+    ...previewFields,
+    photo: { kind: "photo", id: "7102", mime: "image/jpeg", size: jpegBytes.length, width: 640, height: 360 },
+  })
+  assert.isUndefined(byId.get(badPreviewMsg)?.webPage)
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", previewMsg, "7102")), { mime: "image/jpeg", base64: sampleJpeg })
+
+  assert.deepStrictEqual(byId.get(inlineMsg)?.replyMarkup, {
+    kind: "inline",
+    rows: [
+      [
+        { kind: "callback", text: "Approve", data: Base64.encode(callbackBytes) },
+        { kind: "url", text: "Docs", url: "https://docs.example.test" },
+        { kind: "url", text: "Login", url: "https://auth.example.test/login" },
+      ],
+      [
+        { kind: "webApp", text: "Open App", url: "https://app.example.test/mini" },
+        { kind: "switchInline", text: "Search Here", query: "weather ", samePeer: true },
+      ],
+    ],
+  })
+  assert.deepStrictEqual(byId.get(keyboardMsg)?.replyMarkup, {
+    kind: "keyboard",
+    rows: [["Yes", "No"]],
+    resize: true,
+    singleUse: true,
+    selective: true,
+    placeholder: "Pick one",
+  })
+  assert.deepStrictEqual(byId.get(hideMsg)?.replyMarkup, { kind: "hide", selective: true })
+  assert.deepStrictEqual(byId.get(forceReplyMsg)?.replyMarkup, {
+    kind: "forceReply",
+    singleUse: true,
+    selective: true,
+    placeholder: "Your name",
+  })
+}))
+
+it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, byte/scheme validation, and HTTPS-only Mini App URLs (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  const payload = Base64.encode(new TextEncoder().encode("cb:1"))
+
+  assert.deepStrictEqual(await refused(phone.botCallback({ chat: "user:2001", message: 101, data: payload })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  assert.deepStrictEqual(await refused(phone.botCommands("user:2001")), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+
+  await signInHost(phone)
+  await run(phone.chats({ limit: 10 }))
+
+  fake.setBotCallbackReply({ message: "Updated", alert: true, url: "https://docs.example.test/done" })
+  const cbAnswer = await run(phone.botCallback({ chat: "user:2001", message: 101, data: payload }))
+  assert.deepStrictEqual(cbAnswer, { message: "Updated", alert: true, url: "https://docs.example.test/done" })
+  assert.strictEqual(fake.botCallbacks.length, 1)
+  assert.strictEqual(new TextDecoder().decode(fake.botCallbacks[0]?.data), "cb:1")
+
+  fake.setBotCallbackReply({ message: "Safe only", alert: false, url: "javascript:alert(1)" })
+  const sanitizedCb = await run(phone.botCallback({ chat: "user:2001", message: 101, data: payload }))
+  assert.deepStrictEqual(sanitizedCb, { message: "Safe only", alert: false })
+
+  const callbacksBeforeBad = fake.asked.get("messages.getBotCallbackAnswer") ?? 0
+  for (const badCb of [
+    { chat: "user:2001", message: 101, data: "" },
+    { chat: "user:2001", message: 101, data: Base64.encode(new Uint8Array(65)) },
+    { chat: "user:2001", message: 0, data: payload },
+    { chat: "bad", message: 101, data: payload },
+    { chat: "user:2001", message: 101, data: payload, extra: 1 },
+  ]) {
+    assert.strictEqual((await host.callRaw("POST", `${telegramAccountRoot}/bot-callback`, badCb)).status, 400)
+  }
+  assert.strictEqual(fake.asked.get("messages.getBotCallbackAnswer") ?? 0, callbacksBeforeBad)
+
+  fake.setBotCommands("user:2001", [
+    { command: "/start", description: "Start bot" },
+    { command: "START", description: "Duplicate ignored" },
+    { command: "help", description: "Show help" },
+  ])
+  fake.setBotCommands("chat:3001", [{ command: "poll", description: "Create poll" }])
+  fake.setBotCommands("channel:4001", [{ command: "status", description: "Build status" }])
+  assert.deepStrictEqual(await run(phone.botCommands("user:2001")), {
+    commands: [
+      { command: "start", description: "Start bot" },
+      { command: "help", description: "Show help" },
+    ],
+  })
+  assert.deepStrictEqual(await run(phone.botCommands("chat:3001")), {
+    commands: [{ command: "poll", description: "Create poll" }],
+  })
+  assert.deepStrictEqual(await run(phone.botCommands("channel:4001")), {
+    commands: [{ command: "status", description: "Build status" }],
+  })
+  assert.deepStrictEqual(await run(phone.botCommands("user:2002")), { commands: [] })
+  assert.strictEqual((await host.callRaw("GET", `${telegramAccountRoot}/bot-commands?chat=invalid`)).status, 400)
+
+  fake.setWebViewUrl("https://mini.example.test/launch#tgWebAppData=ok")
+  const fullWebApp = await run(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" }))
+  assert.deepStrictEqual(fullWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", url: "https://mini.example.test/app", platform: "android",
+  })
+
+  const menuWebApp = await run(phone.requestWebApp({ chat: "user:2001" }))
+  assert.deepStrictEqual(menuWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", platform: "android",
+  })
+
+  const simpleWebApp = await run(phone.requestWebApp({
+    chat: "chat:3001", bot: "user:2001", url: "https://mini.example.test/simple", simple: true,
+  }))
+  assert.deepStrictEqual(simpleWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: true, bot: "user:2001", url: "https://mini.example.test/simple", platform: "android",
+  })
+
+  const unicodeReqUrl = "https://mini.example.test/caf\u00e9?q=a|b{c}^d"
+  const unicodeReplyUrl = "https://mini.example.test/caf\u00e9/launch?x=a|b{c}^d#tgWebAppData=ok"
+  const isWireHttps = Schema.is(HttpsUrlWire)
+  assert.isTrue(isWireHttps(unicodeReqUrl))
+  assert.isTrue(isWireHttps(unicodeReplyUrl))
+  for (const invalidUrl of ["https://?x", "https://#x", "https://", "http://mini.example.test/app", " https://mini.example.test/app "]) {
+    assert.isFalse(isWireHttps(invalidUrl), invalidUrl)
+  }
+  fake.setWebViewUrl(unicodeReplyUrl)
+  const unicodeWebApp = await run(phone.requestWebApp({ chat: "user:2001", url: unicodeReqUrl }))
+  assert.deepStrictEqual(unicodeWebApp, { url: unicodeReplyUrl })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", url: unicodeReqUrl, platform: "android",
+  })
+
+  const webAppCallsBeforeBad = (fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0)
+  for (const badWebApp of [
+    { chat: "user:2001", url: "http://mini.example.test/app" },
+    { chat: "user:2001", url: "https://?x" },
+    { chat: "user:2001", url: "https://#x" },
+    { chat: "user:2001", url: "https://" },
+    { chat: "user:2001", url: " https://mini.example.test/app " },
+    { chat: "user:2001", url: "javascript:alert(1)" },
+    { chat: "user:2001", url: "data:text/html,<script>alert(1)</script>" },
+    { chat: "user:2001", url: "file:///etc/passwd" },
+    { chat: "user:2001", simple: true },
+    { chat: "chat:3001", url: "https://mini.example.test/app" },
+    { chat: "chat:3001", bot: "chat:3001", url: "https://mini.example.test/app" },
+    { chat: "user:2001", url: "https://mini.example.test/app", extra: 1 },
+  ]) {
+    assert.strictEqual((await host.callRaw("POST", `${telegramAccountRoot}/web-app`, badWebApp)).status, 400, JSON.stringify(badWebApp))
+  }
+  assert.strictEqual((fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0), webAppCallsBeforeBad)
+
+  fake.setWebViewUrl("http://insecure.example.test/mini")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 400, code: "WEB_APP_URL_INVALID" })
+  fake.setWebViewUrl("https://?x")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 400, code: "WEB_APP_URL_INVALID" })
+  fake.setWebViewUrl("javascript:alert(1)")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app", simple: true })), { status: 400, code: "WEB_APP_URL_INVALID" })
 }))

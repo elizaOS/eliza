@@ -3,6 +3,7 @@ import {
   defineAction,
   ElizaError,
   logger,
+  serviceOf,
   toWellFormedUnicode,
   truncateWellFormed,
   type Action,
@@ -31,9 +32,9 @@ import {
   type AgentMiddleware,
   type ComputerInterface,
 } from "./actor.vibe"
-import { utf8ByteLength } from "./platform-native.ts"
+import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
-import { COMPUTERUSE_SERVICE_TYPE, type ComputerUseService } from "./service.vibe"
+import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 import type {
   ApprovalSnapshot,
   ComputerActionResult,
@@ -167,7 +168,7 @@ type Answer = Handled<readonly []> | Refused
 const NO_SERVICE: Refused = { refused: "ComputerUseService not available." }
 
 function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | null {
-  return (runtime.getService(COMPUTERUSE_SERVICE_TYPE) as ComputerUseService | null) ?? null
+  return serviceOf(runtime, computerUseServiceKey)
 }
 
 function approvalOwnerIdFromMemory(message: Memory): string | undefined {
@@ -342,6 +343,13 @@ function stepParams(step: BatchStep): DesktopBatchStep {
   }
 }
 
+async function answerApproval(_: unknown, tools: ActionTools<undefined>): Promise<Answer> {
+  const service = getComputerUseService(tools.runtime)
+  if (!service) return NO_SERVICE
+  const decision = parseApprovalDecision(tools.message)
+  return decision ? resolveApproval(service, decision, tools.callback) : { refused: "No approve or deny reply from the owner in this message." }
+}
+
 function verb(step: BatchStep, tools: ActionTools<undefined>): Promise<Answer> {
   return desktop(stepParams(step), tools)
 }
@@ -373,12 +381,12 @@ export const useComputerAction: Action = defineAction(computerUse, {
   description:
     "Control the owner's desktop: screenshot, mouse, keyboard, scroll, drag, OCR/elements, launch/open/kill apps, approval resolution, or multi-step batch sequences in one turn.",
   descriptionCompressed:
-    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|approve",
+    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|resolve_approval",
   routingHint:
     "desktop/computer/native-app/Finder screenshots, input, or multi-step batch -> COMPUTER_USE",
   assumed: "Screenshot",
   describe: {
-    action: "Desktop operation verb (use batch for multi-step sequences).",
+    action: "Desktop operation. Use batch for a sequence. Resolve_approval, approve and deny read the decision in the owner’s reply.",
     app: "Application name or executable for launch/kill_app.",
     appArgs: "Arguments for launch.",
     button: "Mouse button: left, middle, or right.",
@@ -401,9 +409,11 @@ export const useComputerAction: Action = defineAction(computerUse, {
   },
   validate: async (runtime: IAgentRuntime): Promise<boolean> => getComputerUseService(runtime) !== null,
   handle: {
+    Approve: answerApproval,
     Batch: ({ steps, stopOnError }, tools) => desktop({ action: "batch", steps: steps.map(stepParams), stopOnError: given(stopOnError) }, tools),
     Click: verb,
     ClickWithModifiers: verb,
+    Deny: answerApproval,
     DetectElements: verb,
     DoubleClick: verb,
     Drag: verb,
@@ -420,6 +430,7 @@ export const useComputerAction: Action = defineAction(computerUse, {
     MouseUp: verb,
     Ocr: verb,
     Open: verb,
+    ResolveApproval: answerApproval,
     RightClick: verb,
     Screenshot: verb,
     Scroll: verb,
@@ -644,7 +655,7 @@ export async function runComputerUseAgentLoop(
   const startedAt = now()
   const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
   const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
-  const cascade = new Cascade({ brain, actor: getRegisteredActor() })
+  const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
   const trajectorySink: Array<Record<string, unknown>> = []
   const middlewares: AgentMiddleware[] = deps.middleware

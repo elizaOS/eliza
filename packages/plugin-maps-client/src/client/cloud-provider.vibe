@@ -15,6 +15,8 @@ import { localTime } from browser
 
 export type MapsCloud = Pick<CloudClient, "mapsCapabilities" | "mapsPlacesSearch" | "mapsPlaceDetails" | "mapsRoutes" | "mapsViewport" | "mapsTile">
 
+error CloudRequestFailed { cause: unknown }
+
 export interface CloudMapsAccount {
   readonly session: string
   readonly credential: string
@@ -174,7 +176,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
   }
 
   effect function cloudCall<A>(call: (client: MapsCloud, signal: AbortSignal) => Promise<A>, client: MapsCloud, token: number): A!MapsFailure {
-    return tryPromise({ try: (signal) => call(client, signal), catch: (error) => error }) catch effect (error) => {
+    return tryPromise({ try: (signal) => call(client, signal), catch: (cause) => new CloudRequestFailed({ cause }) }) catch effect ({ cause: error }) => {
       const now = try Clock.currentTimeMillis
       if (!(error instanceof CloudError)) throw new MapsFailure({ code: "unavailable", message: "Cloud Maps could not complete this request." })
       const retryAfter = pauseOf(error.failure, now)

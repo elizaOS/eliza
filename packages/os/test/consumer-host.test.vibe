@@ -1,6 +1,7 @@
 // spec/os/build/sourceIntegrity.md, "Story: Build and register only the plugins my host selected"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/identity/sessions.md, "Story: Stay signed in"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { ANDROID_ARM64_CPU_ARCH, ANDROID_ARM64_CPU_ARCH_I8MM, ANDROID_ARM64_KLEIDIAI_SYMBOLS, androidArm64SimdCmakeFlags, missingKleidiAiSymbols } from "../android/local-inference/scripts/build-helpers/arm64-simd.ts"
 import { consumerBuildNames, consumerImageNames, consumerPathNames, consumerPaths, withdrawnFromConsumers } from "../gen/os.effect.vibe"
 import * as buildEntry from "../src/build/index.vibe"
 import * as imageEntry from "../src/image/index.vibe"
@@ -49,7 +50,7 @@ effect function generateFor(consumerRoot: string, dependencyRoot: string, profil
   } catch (message) => message)
 }
 
-it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots")', effect () => {
+it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots"; spec/os/agentService/config.md, "The host file names a qualified service class, and status and failure notification words of 1 to 200 characters on two differently named channels"; spec/os/agentService/config.md, "The character, policy and launch settings are admitted exactly as the agent admits them")', effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
@@ -108,6 +109,40 @@ it.effect('Build and register only the plugins my host selected: a parent pnpm w
     const normalized = try files.readFileString(path.join(member, "android/.eliza-consumer-profile.json"))
     assert.match(normalized, /"embeddedAgentProjects":\s*\[\s*"eliza-runtime-files",\s*"eliza-secure-store"\s*\]/)
     assert.isTrue(try files.exists(path.join(java, "ai/eliza/plugins/agent/embedded/EmbeddedAgentService.java")))
+    for (const [notification, key] of [
+      [{ channel: "\u00a0", title: "Agent", text: "Running" }, "channel"],
+      [{ channel: "Agent", title: "\u00a0", text: "Running" }, "title"],
+      [{ channel: "Agent", title: "Agent", text: "\u00a0" }, "text"],
+    ]) {
+      try writeTree(member, {
+        "agent/host.json": JSON.stringify({
+          schema: 1, service: "example.consumer.EmbeddedService", persistMemory: false,
+          notification,
+          cloud: { baseUrl: "https://cloud.example.invalid", smallModel: "small", largeModel: "large" },
+          routes: [{ method: "GET", path: "/api/health", stream: false }],
+        }),
+      })
+      assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), `Invalid embedded agent data: Invalid embedded agent notification ${key}`)
+    }
+    try writeTree(member, {
+      "agent/host.json": JSON.stringify({
+        schema: 1, service: "example.consumer.EmbeddedService", persistMemory: false,
+        notification: { channel: "Agent", title: "Agent", text: "Running" },
+        cloud: { baseUrl: "https://cloud.example.invalid", smallModel: "small", largeModel: "large" },
+        routes: [{ method: "GET", path: "/api/health", stream: false }],
+      }),
+    })
+    assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
+    for (const character of [
+      { name: "\u00a0", system: "You are the fixture agent." },
+      { name: "Fixture", system: "\u00a0" },
+      { name: "\u00a0Fixture\u00a0", system: "You are the fixture agent." },
+    ]) {
+      try writeTree(member, { "agent/character.json": JSON.stringify(character) })
+      assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "Invalid embedded agent data: Invalid embedded agent character")
+    }
+    try writeTree(member, { "agent/character.json": JSON.stringify({ name: "Fixture", system: "You are the fixture agent." }) })
+    assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
   }
 })
 
@@ -129,6 +164,29 @@ it.effect('Keep building my product against the paths and names I import (spec/o
     assert.deepStrictEqual(
       { paths: withdrawnFromConsumers(paths, consumerPaths), names: withdrawnFromConsumers(names, consumerPathNames), build: withdrawnFromConsumers(Object.keys(buildEntry), consumerBuildNames), image: withdrawnFromConsumers(Object.keys(imageEntry), consumerImageNames) },
       { paths: [], names: [], build: [], image: [] },
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", {}),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=ON"],
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_ARM64_KLEIDIAI: "0", ELIZA_ANDROID_KLEIDIAI_DIR: "/cache/kleidiai-src" }),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=OFF"],
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_KLEIDIAI_DIR: "/cache/kleidiai-src" }),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=ON", "-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=/cache/kleidiai-src"],
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_ARM64_I8MM: "1" }),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH_I8MM}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=ON"],
+    )
+    assert.deepStrictEqual(androidArm64SimdCmakeFlags("x86_64", {}), [])
+    const completeKleidiSymbols = ANDROID_ARM64_KLEIDIAI_SYMBOLS.map((symbol, index) => `00000000006c18${index}0 t ${symbol}`).join("\n")
+    assert.deepStrictEqual(missingKleidiAiSymbols(completeKleidiSymbols), [])
+    assert.deepStrictEqual(
+      missingKleidiAiSymbols("00000000006c1800 t ggml_backend_cpu_kleidiai_buffer_type"),
+      ["kai_run_matmul_clamp_f32_qsi8d32p4x8_qsi4c32p4x8_16x4_neon_i8mm", "kai_run_matmul_clamp_f32_qsi8d32p1x8_qsi4c32p4x8_1x4x32_neon_dotprod"],
     )
   }
 })
@@ -166,5 +224,6 @@ it.effect('The packaged device account keeps mail on a lease the agent never hol
     cookieOrOrigin: false,
     newEnrollmentSurvivedLateRefreshRefusal: true,
     newEnrollmentSurvivedLateRenewalRefusal: true,
+    acknowledgmentOutcomeMatchesStorage: true,
   }))
 }, 300_000)

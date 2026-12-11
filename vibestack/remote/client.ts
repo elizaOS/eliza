@@ -10,14 +10,15 @@ import { isAdopted, isSealed, type BoxFacts, type Sealed } from "./adopt.ts";
 import { agentDigest, agentFiles, AGENT_ENTRY, bootstrapDigest } from "./agent.ts";
 import { afterRun } from "./image.ts";
 import {
-  boxHomeFiles, cacheDir, digest, EXIT_UNAVAILABLE, ensureDir, loadMachine, normalizeOrigin, packRemote, readMarker, readProject, readState, runLocal, withLocalLock, writeState,
+  boxHomeFiles, cacheDir, digest, EXIT_UNAVAILABLE, ensureDir, loadMachine, normalizeOrigin, packRemote, readMarker, readProjectLayers, readState, runLocal, withLocalLock, writeState,
   type MachineConfig, type Worktree,
 } from "./machine.ts";
 import type { JobListing } from "./job.ts";
-import { BOX_NODE, boxRequirements, isOutput, requirementsFor, returnsToLaptop, type RemoteProject, type Requirements } from "./project.ts";
+import { appendJsonlRotated } from "./lock.ts";
+import { BOX_NODE, boxRequirements, isOutput, oomAdvice, requirementsFor, returnsToLaptop, type Requirements } from "./project.ts";
 import { providerFor } from "./provider.ts";
 import { destination, gitSshCommand, repoUrl, shellQuote, sshControl, sshOptions, sshRun, type Box, type BoxWant, type Provider } from "./ssh.ts";
-import { applyDelta, diffTrees, git, snapshot, type Snapshot } from "./tree.ts";
+import { applyDelta, diffTrees, git, safePath, snapshot, type Snapshot } from "./tree.ts";
 import { decodeFromBox, encode, isJobKey, lineReader, PING_MS, type FromBox, type JobKey, type JobPhase, type Link, type RunRecord, type RunRequest, type ToBox } from "./wire.ts";
 
 export interface Invocation {
@@ -33,11 +34,6 @@ const dim = (text: string) => (process.stderr.isTTY ? `\u001b[2m${text}\u001b[0m
 export const note = (text: string): void => { process.stderr.write(dim(`[remote] ${text}`) + "\n"); };
 /** VIBESTACK_REMOTE_DEBUG=1 traces frames and phases with milliseconds since start. */
 export const debug = process.env.VIBESTACK_REMOTE_DEBUG ? (text: string) => note(`+${Math.round(performance.now())}ms ${text}`) : () => undefined;
-
-export function projectLayers(worktree: Worktree): RemoteProject[] {
-  const marker = readMarker(worktree);
-  return [marker?.project, readProject(worktree.path)].filter((layer): layer is RemoteProject => Boolean(layer));
-}
 
 /** Environment the run inherits: the project's named variables and terminal hints from the shell, then the values the project sets itself. */
 function runEnv(env: NodeJS.ProcessEnv, needs: Requirements): Record<string, string> {
@@ -94,6 +90,8 @@ async function installAgent(box: Box, machine: MachineConfig, force: boolean, ke
       const bootstrap = fs.readFileSync(files.find((file) => path.basename(file) === "bootstrap.sh")!);
       const boot = await sshRun(box.ssh, shellQuote(["bash", "-s", "--", `v${BOX_NODE}`, os.homedir()]), { input: bootstrap });
       if (boot.code !== 0) throw new Error(`box bootstrap failed: ${boot.stderr.trim().split("\n").slice(-3).join(" ")}`);
+      const bootMessages = boot.stderr.replaceAll("\u001b[2m", "").replaceAll("\u001b[0m", "");
+      for (const message of bootMessages.matchAll(/^\[remote\] (box: .*)$/gm)) note(message[1]!);
     }
     const uploads: Promise<void>[] = [];
     if (needs.upload) {
@@ -125,10 +123,20 @@ async function installAgent(box: Box, machine: MachineConfig, force: boolean, ke
 /** A gzipped tar stream of [source file or contents, name-in-archive] pairs, built with the system tar. */
 function tarFiles(entries: readonly (readonly [string | Buffer, string])[]): Promise<Buffer> {
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-"));
-  for (const [source, name] of entries) {
-    fs.mkdirSync(path.dirname(path.join(staging, name)), { recursive: true });
-    if (typeof source === "string") fs.copyFileSync(source, path.join(staging, name));
-    else fs.writeFileSync(path.join(staging, name), source, { mode: 0o600 });
+  const resolvedStaging = path.resolve(staging);
+  try {
+    for (const [source, rawName] of entries) {
+      const name = rawName.replaceAll("\\", "/");
+      if (!safePath(name)) throw new Error(`refusing to pack unsafe path ${JSON.stringify(rawName)}`);
+      const dest = path.resolve(resolvedStaging, name);
+      if (!dest.startsWith(resolvedStaging + path.sep)) throw new Error(`refusing to pack path outside staging: ${JSON.stringify(rawName)}`);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      if (typeof source === "string") fs.copyFileSync(source, dest);
+      else fs.writeFileSync(dest, source, { mode: 0o600 });
+    }
+  } catch (error) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    return Promise.reject(error);
   }
   return new Promise((resolve, reject) => {
     execFile("tar", ["-cz", "-C", staging, "--no-xattrs", "."], { encoding: "buffer", maxBuffer: 1 << 28, env: { ...process.env, COPYFILE_DISABLE: "1" } }, (error, stdout) => {
@@ -529,6 +537,60 @@ export class Outage {
   get length() { return ago(this.began ?? awake(), awake()); }
 }
 
+const OUTBOX_HIGH_WATER = 8 * 1024 * 1024;
+const OUTBOX_LOW_WATER = 4 * 1024 * 1024;
+
+function createOutbox(getLink: () => ChildProcess | null, input: Input | null) {
+  let entries: { n: number; line: string; bytes: number }[] = [];
+  let outboxBytes = 0;
+  let linkPaused = false;
+  let stdinBackpressured = false;
+  let sentN = 0;
+  const updateStdinFlow = () => {
+    if (!input || input.ended) return;
+    const congested = linkPaused || outboxBytes >= OUTBOX_HIGH_WATER;
+    if (congested && !stdinBackpressured) {
+      stdinBackpressured = true;
+      process.stdin.pause();
+    } else if (!linkPaused && outboxBytes <= OUTBOX_LOW_WATER && stdinBackpressured) {
+      stdinBackpressured = false;
+      process.stdin.resume();
+    }
+  };
+  const writeLink = (line: string) => {
+    const activeLink = getLink();
+    if (!activeLink || activeLink.stdin!.destroyed || !activeLink.stdin!.writable) return;
+    if (!activeLink.stdin!.write(line) && !linkPaused) {
+      linkPaused = true;
+      updateStdinFlow();
+      activeLink.stdin!.once("drain", () => {
+        if (getLink() !== activeLink) return;
+        linkPaused = false;
+        updateStdinFlow();
+      });
+    }
+  };
+  return {
+    writeLink,
+    toBox(frame: ToBox) {
+      if (frame.t !== "stdin") debug(`→ ${frame.t}`);
+      const line = encode(frame, ++sentN);
+      const bytes = Buffer.byteLength(line);
+      entries.push({ n: sentN, line, bytes });
+      outboxBytes += bytes;
+      writeLink(line);
+      updateStdinFlow();
+    },
+    ack(n: number) {
+      entries = entries.filter((entry) => entry.n > n);
+      outboxBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+      updateStdinFlow();
+    },
+    replay() { for (const entry of entries) writeLink(entry.line); },
+    linkClosed() { linkPaused = false; },
+  };
+}
+
 /**
  * One run, over as many ssh links as it takes. Frames to the box are numbered
  * and kept until it acknowledges them; a new link says which box frame it saw
@@ -553,9 +615,6 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
   let work = Promise.resolve();
   const queue = (task: () => Promise<void>) => { work = work.then(task).catch((error: unknown) => note(String((error as Error).message))); };
 
-  let outbox: { n: number; line: string }[] = [];
-  let sentN = 0;
-  /** The last box frame handled. */
   let seen = 0;
   /** The box has acknowledged this run at least once. */
   let welcomed = false;
@@ -565,15 +624,8 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
   let trimmed = false;
   let link: ChildProcess | null = null;
   let acked = 0;
-  const writeLink = (line: string) => {
-    if (link && !link.stdin!.destroyed && link.stdin!.writable) link.stdin!.write(line);
-  };
-  const toBox = (frame: ToBox) => {
-    if (frame.t !== "stdin") debug(`→ ${frame.t}`);
-    const line = encode(frame, ++sentN);
-    outbox.push({ n: sentN, line });
-    writeLink(line);
-  };
+  const sender = createOutbox(() => link, input);
+  const { writeLink, toBox } = sender;
   let byeSent = false;
   const bye = () => { if (!byeSent) { byeSent = true; toBox({ t: "bye" }); } };
   let leaving: "cancel" | "detach" | null = null;
@@ -646,7 +698,7 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
     let gone: Gone | null = null, left: number | null = null, down: string | null = null;
     let ping: NodeJS.Timeout | null = null;
     writeLink(encode(tail !== undefined && !welcomed ? { t: "hello", seen, client, tail } : { t: "hello", seen, client }));
-    for (const entry of outbox) writeLink(entry.line);
+    sender.replay();
     ssh.stdout.on("data", lineReader((line) => {
       let message: ReturnType<typeof decodeFromBox>;
       try { message = decodeFromBox(line); } catch { process.stderr.write(line + "\n"); return; }
@@ -663,18 +715,18 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
         return;
       }
       switch (message.t) {
+        case "hello": return;
         case "gone": gone = message; return;
         case "left": left = message.followers; return;
         case "down": down = message.detail; return;
-        case "attached":
-          if (!attached) {
-            const shown = message.trimmed ? `; showing the last ${tail} lines of its output, \`vsr attach ${message.run}\` shows all of it` : "";
-            note(`attached to run ${message.run} (${message.phase}, started ${ago(message.startedAt)} ago)${shown}`);
-          }
+        case "attached": {
+          const shown = message.trimmed ? `; showing the last ${tail} lines of its output, \`vsr attach ${message.run}\` shows all of it` : "";
+          if (!attached) note(`attached to run ${message.run} (${message.phase}, started ${ago(message.startedAt)} ago)${shown}`);
           attached ??= message.phase;
           trimmed ||= message.trimmed;
           runId = message.run;
           return;
+        }
         case "ack":
           // A fresh start runs as the job the box already has for its key, whichever of two starts the owner heard first.
           if (start && !welcomed && message.run !== undefined && message.run !== runId) {
@@ -682,7 +734,7 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
             attached ??= "preparing";
           }
           if (message.run !== runId) { gone = { t: "gone", why: "unknown" }; ssh.kill(); return; }
-          outbox = outbox.filter((entry) => entry.n > message.n);
+          sender.ack(message.n);
           if (linked) return;
           linked = true;
           acked = seen;
@@ -699,7 +751,7 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
     ssh.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
     ssh.on("close", (code) => {
       if (ping) clearInterval(ping);
-      if (link === ssh) link = null;
+      if (link === ssh) { link = null; sender.linkClosed(); }
       resolve({ code: code ?? 255, stderr, gone, left, down, sawLine });
     });
   });
@@ -822,48 +874,27 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
   return { kind: "done", code: 1 };
 }
 
-const MAX_LOCAL_RUNS_LOG_BYTES = 5 * 1024 * 1024;
-const KEEP_LOCAL_RUNS_LOG_LINES = 5000;
 async function appendRun(record: RunRecord, box: Box, worktree: Worktree) {
   const file = path.join(ensureDir(cacheDir()), "runs.jsonl");
-  const line = JSON.stringify({ ...record, box: box.name, repo: worktree.repoKey }) + "\n";
-  fs.appendFileSync(file, line);
-  try {
-    if (fs.statSync(file).size <= MAX_LOCAL_RUNS_LOG_BYTES) return;
-    await withLocalLock("runs-log", () => {
-      if (fs.statSync(file).size <= MAX_LOCAL_RUNS_LOG_BYTES) return;
-      const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
-      const kept = lines.slice(-KEEP_LOCAL_RUNS_LOG_LINES).join("\n") + "\n";
-      const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-      fs.writeFileSync(tmp, kept);
-      fs.renameSync(tmp, file);
-    });
-  } catch { /* best-effort rotation */ }
+  await appendJsonlRotated(file, { ...record, box: box.name, repo: worktree.repoKey }, path.join(cacheDir(), "locks", "runs-log"));
 }
 
 function explain(record: RunRecord) {
   if (record.outcome === "oom") {
     const command = record.script ?? record.argv.join(" ");
     const key = `remote.${record.script ? `commands.${record.script}.` : ""}memoryGb`;
-    // A limit the box capped, or one near the box's size, cannot be raised: the box is the constraint.
-    if (record.requestedBytes > record.limitBytes || record.limitBytes >= 0.85 * record.boxMemoryBytes) {
-      note(`out of memory: the box (${gb(record.boxMemoryBytes)} GB) is too small for ${command}, which asked for ${gb(record.requestedBytes)} GB. ` +
-        `Raise the boat plan for a larger box, or set a smaller ${key} in vibestack.json.`);
-    } else {
-      note(`out of memory: ${command} hit its ${gb(record.limitBytes)} GB limit (box has ${gb(record.boxMemoryBytes)} GB). Raise ${key} in vibestack.json.`);
-    }
+    note(`${oomAdvice({ command, cause: record.oomCause, limitBytes: record.limitBytes, requestedBytes: record.requestedBytes, boxBytes: record.boxMemoryBytes, key })}.`);
   }
   if (record.waitedMs > 5000) note(`waited ${(record.waitedMs / 1000).toFixed(0)}s for memory on the box`);
 }
 
-const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 export const indexFileOf = (worktree: Worktree) => path.join(worktree.gitDir, "vibestack-remote.index");
 
 function boxContext(worktree: Worktree): { provider: Provider; want: BoxWant; machine: MachineConfig } {
   const machine = loadMachine();
   const marker = readMarker(worktree);
   const provider = providerFor(machine, marker);
-  const want: BoxWant = { worktree, ...boxRequirements(projectLayers(worktree)), pinned: marker?.box ?? null };
+  const want: BoxWant = { worktree, ...boxRequirements(readProjectLayers(worktree)), pinned: marker?.box ?? null };
   return { provider, want, machine };
 }
 
@@ -886,19 +917,54 @@ const readText = (file: string) => { try { return fs.readFileSync(file, "utf8");
  */
 const QUINT_EVALUATOR = `v=$(node -p "require('@informalsystems/quint/dist/src/rust/binaryManager.js').QUINT_EVALUATOR_VERSION" 2>/dev/null) || exit 0; d="$HOME/.quint/rust-evaluator-$v"; [ -x "$d/quint_evaluator" ] || { mkdir -p "$d" && curl -fsSL --retry 3 --retry-all-errors "https://github.com/quint-co/quint/releases/download/evaluator/$v/quint_evaluator-$(uname -m)-unknown-linux-gnu.tar.gz" | tar -xz -C "$d"; }`;
 
+function remoteNeedsChromium(root: string): boolean {
+  const raw = readText(path.join(root, "vibestack.json"));
+  if (!raw) return true;
+  let config: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return true;
+    config = parsed as Record<string, unknown>;
+  } catch {
+    return true;
+  }
+  const stages = config.stages as Record<string, unknown> | undefined;
+  const defaults = config.defaults as Record<string, unknown> | undefined;
+  const defaultStages = defaults?.stages as Record<string, unknown> | undefined;
+  if (stages?.explore === "skip" || defaultStages?.explore === "skip") return false;
+  const explore = config.explore as Record<string, unknown> | undefined;
+  if (explore?.command || explore?.url) return true;
+  const lang = typeof defaults?.lang === "string" ? defaults.lang : undefined;
+  const nonWebLangs = new Set(["rust", "python", "solidity", "solana", "swift", "kotlin", "specs-only"]);
+  if (lang && nonWebLangs.has(lang)) {
+    const owners = ((config.spec as Record<string, unknown> | undefined)?.owners ?? {}) as Record<string, unknown>;
+    return Object.values(owners).some((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const owner = entry as Record<string, unknown>;
+      const ownerExplore = owner.explore as Record<string, unknown> | undefined;
+      const ownerStages = owner.stages as Record<string, unknown> | undefined;
+      if (ownerStages?.explore === "skip") return false;
+      if (ownerExplore?.command || ownerExplore?.url) return true;
+      return owner.lang === "ts" || owner.lang === "vibelang";
+    });
+  }
+  return true;
+}
+
 /**
  * Provisioning for a project that names none. A project on vibestack, and vibestack's own checkout, run
  * `doctor --install`, which installs every tool `pnpm check` runs through vibestack's own Playwright and Quint.
- * Any other project gets Playwright's Chromium when its root declares Playwright, whose bin only a root
- * dependency links, and Quint's evaluator where its lockfile has Quint.
+ * Any other project gets Playwright's Chromium when its root declares Playwright and explore is not skipped,
+ * and Quint's evaluator where its lockfile has Quint.
  */
 export function defaultProvision(root: string): string[] {
-  const manifest = JSON.parse(readText(path.join(root, "package.json")) || "{}") as Record<string, Record<string, string> | undefined>;
+  const hasPkg = exists(root, "package.json");
+  const manifest = hasPkg ? JSON.parse(readText(path.join(root, "package.json")) || "{}") as Record<string, Record<string, string> | undefined> : {};
   const declares = (name: string) => ["dependencies", "devDependencies"].some((field) => manifest[field]?.[name] !== undefined);
   if (exists(root, "vibestack/spec.ts")) return ["node vibestack/spec.ts doctor --install"];
   if (declares("vibestack")) return ["pnpm exec vibestack doctor --install"];
   return [
-    ...(declares("playwright") || declares("@playwright/test") ? ["pnpm exec playwright install --with-deps chromium"] : []),
+    ...((declares("playwright") || declares("@playwright/test")) && remoteNeedsChromium(root) ? ["pnpm exec playwright install --with-deps chromium"] : []),
     ...(readText(path.join(root, "pnpm-lock.yaml")).includes("@informalsystems/quint") ? [QUINT_EVALUATOR] : []),
   ];
 }
@@ -927,10 +993,19 @@ async function noteSubmodules(worktree: Worktree) {
   if (changed) note(`uncommitted changes in ${changed.split("\n").join(", ")} are not sent to the box`);
 }
 
+const SWEEP_EVERY_MS = 6 * 3_600_000;
+
+/** `gc --stopped` in a process of its own, at most every six hours: deleting long-stopped sandboxes is no command's to wait on. */
+function sweepLater() {
+  if (Date.now() - (readState<{ at?: number }>("sweep", "boat")?.at ?? 0) < SWEEP_EVERY_MS) return;
+  writeState("sweep", "boat", { at: Date.now() });
+  const cli = path.join(import.meta.dirname, import.meta.filename.endsWith(".js") ? "cli.js" : "cli.ts");
+  spawn(process.execPath, [cli, "gc", "--stopped"], { detached: true, stdio: "ignore" }).unref();
+}
+
 export async function runRemote(inv: Invocation): Promise<number> {
-  const layers = projectLayers(inv.worktree);
-  const named = requirementsFor(layers, inv.script);
-  const needs = layers.some((layer) => layer.provision) ? named : { ...named, provision: defaultProvision(inv.worktree.path) };
+  const layers = readProjectLayers(inv.worktree, defaultProvision);
+  const needs = requirementsFor(layers, inv.script);
   const indexFile = indexFileOf(inv.worktree);
   // `needs.include` only: outputs are never sent, they only come back.
   const [snap, acquired, upstream] = await Promise.all([
@@ -953,9 +1028,9 @@ export async function runRemote(inv: Invocation): Promise<number> {
   void provider.keepAlive(box, want).catch(() => undefined);
   try {
     await installAgent(box, machine, false, keptBy(provider, inv.worktree), files, agent);
-  } catch (error) {
+  } catch {
     box = await provider.recover(want, box).catch(() => box);
-    try { await installAgent(box, machine, true, keptBy(provider, inv.worktree), files, agent); } catch { return unavailable(inv, (error as Error).message); }
+    try { await installAgent(box, machine, true, keptBy(provider, inv.worktree), files, agent); } catch (retryError) { return unavailable(inv, (retryError as Error).message); }
   }
   debug("agent ready");
   // stdin: piped input reaches the command; a terminal's stays here.
@@ -987,7 +1062,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
     agent, repoKey: inv.worktree.repoKey, key: inv.worktree.key, worktree: inv.worktree.path, home: os.homedir(), cwd: cwdOf(inv),
     origin: originOf(inv.worktree), upstream, state: snap.commit, tree: snap.tree, head: snap.head,
     delivered: readState<string>("delivered", inv.worktree.key) ?? null, argv: inv.argv, script: inv.script, env, needs,
-    job: jobKey(inv, snap, env), stayOn: provider.stayOn(), packs: packRemote(machine),
+    job: jobKey(inv, snap, env), stayOn: provider.stayOn(box), packs: packRemote(machine),
   };
   try {
     // Each cure is tried once: a box that is shutting down is woken, a box without this agent gets it.
@@ -1003,6 +1078,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
         // The image is this runner's own business: whatever goes wrong with it, the command's exit code stands.
         try {
           if (result.code === 0 && result.facts) afterRun({ provider, worktree: inv.worktree, facts: result.facts, say: note });
+          if (loadMachine().providers[provider.name]?.kind === "boat") sweepLater();
         } catch (error) {
           note(`the repository's image was not checked: ${(error as Error).message.split("\n")[0]}`);
         }
@@ -1085,8 +1161,15 @@ async function existingBox(worktree: Worktree, resume: boolean) {
  */
 async function onBox(worktree: Worktree, args: readonly string[] | ((box: Box) => readonly string[]), options: { resume?: boolean; input?: string; timeoutMs?: number } = {}) {
   const found = await existingBox(worktree, options.resume ?? false);
-  await installAgent(found.box, found.machine, false, keptBy(found.provider, worktree));
-  const result = await sshRun(found.box.ssh, agentCommand(agentDigest(agentFiles()), typeof args === "function" ? args(found.box) : args), { input: options.input, timeoutMs: options.timeoutMs ?? 60_000 });
+  const files = agentFiles();
+  const agent = agentDigest(files);
+  const runOnce = () => sshRun(found.box.ssh, agentCommand(agent, typeof args === "function" ? args(found.box) : args), { input: options.input, timeoutMs: options.timeoutMs ?? 60_000 });
+  await installAgent(found.box, found.machine, false, keptBy(found.provider, worktree), files, agent);
+  let result = await runOnce();
+  if (result.code !== 0 && (result.code === 127 || /No such file or directory|Cannot find module|MODULE_NOT_FOUND/.test(result.stderr))) {
+    await installAgent(found.box, found.machine, true, keptBy(found.provider, worktree), files, agent);
+    result = await runOnce();
+  }
   if (result.code !== 0) throw new Error(`the box agent failed: ${result.stderr.trim().split("\n").at(-1) ?? `exit ${result.code}`}`);
   return { ...found, stdout: result.stdout.toString() };
 }
@@ -1112,7 +1195,7 @@ export async function cancelJob(worktree: Worktree, runId: string): Promise<bool
  * the box from being saved now. Resumes a stopped sandbox, and never creates one: an image is of a box that ran.
  */
 export async function sealBox(worktree: Worktree): Promise<{ box: Box; sealed: Sealed }> {
-  const { node } = requirementsFor(projectLayers(worktree), null);
+  const { node } = requirementsFor(readProjectLayers(worktree), null);
   const { box, stdout } = await onBox(worktree, (target) => ["seal", target.name, worktree.repoKey, worktree.key, node, os.homedir()], { resume: true, timeoutMs: 10 * 60_000 });
   const sealed: unknown = JSON.parse(stdout);
   if (!isSealed(sealed)) throw new Error("the box sealed itself in a form this client does not read");
@@ -1124,7 +1207,7 @@ export async function sealBox(worktree: Worktree): Promise<{ box: Box; sealed: S
  * Its files come back when this worktree still has the files the job runs on.
  */
 export async function attachJob(worktree: Worktree, job: JobListing, tail: number | undefined): Promise<number> {
-  const needs = requirementsFor(projectLayers(worktree), job.script);
+  const needs = requirementsFor(readProjectLayers(worktree), job.script);
   const [snap, acquired] = await Promise.all([
     snapshot({ worktree: worktree.path, indexFile: indexFileOf(worktree) }, { include: needs.include, maxFileBytes: MAX_FILE_BYTES }),
     existingBox(worktree, true),
@@ -1138,8 +1221,11 @@ export async function attachJob(worktree: Worktree, job: JobListing, tail: numbe
     recover: async (failed) => (box = await provider.recover(want, failed)),
   });
   let result = await follow();
-  if (result.kind === "down") {
-    box = await wake(provider, want, box, result.detail);
+  const tried = new Set<Attempt["kind"]>();
+  while ((result.kind === "down" || result.kind === "no-agent") && !tried.has(result.kind)) {
+    tried.add(result.kind);
+    if (result.kind === "down") box = await wake(provider, want, box, result.detail);
+    await installAgent(box, machine, result.kind === "no-agent", keptBy(provider, worktree));
     result = await follow();
   }
   if (result.kind === "done") return result.code;
@@ -1156,7 +1242,7 @@ const isOffer = (value: unknown): value is Offer & { files: number; bytes: numbe
  * the globs match, resuming a stopped sandbox for it. A file edited here keeps this machine's version.
  */
 export async function pullOutputs(worktree: Worktree, globs: readonly string[]): Promise<number> {
-  const needs = requirementsFor(projectLayers(worktree), null);
+  const needs = requirementsFor(readProjectLayers(worktree), null);
   const { box, stdout } = await onBox(worktree, ["pull", worktree.repoKey, worktree.key], { resume: true, input: JSON.stringify({ globs, needs }), timeoutMs: 600_000 });
   const offer: unknown = JSON.parse(stdout);
   if (!isOffer(offer)) {

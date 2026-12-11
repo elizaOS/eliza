@@ -5,6 +5,7 @@ import { decodeLaunchDocument, decodeLaunchFrame } from "@elizaos/agent"
 import { parseLaunch, startAgent, tasksModuleName } from "@elizaos/agent-host"
 import { ownKeyMaxUnits } from "../gen/agent__host__launch.ts"
 import { AGENT_ASSETS, AgentConfigRefused, admitAgentBytes, admitAgentData, type AgentFile } from "../src/build/agent-config.vibe"
+import { peerAnswers } from "./drivers/jvm-adapter.ts"
 import { peerTrusted } from "../gen/os__agentService__channel.effect.vibe"
 import { scratch, writeTree } from "./support/scratch.vibe"
 
@@ -103,19 +104,6 @@ module node {
     return out.trim().split("\n").map((line) => JSON.parse(line) as LifecycleStep)
   }
 
-  export interface PeerAnswer {
-    readonly peer: number | null
-    readonly appUid: number
-    readonly trusted: boolean
-  }
-
-  /** @throws {Error} */
-  export function peerAnswers(): PeerAnswer[] {
-    const main = "ai.eliza.os.agent.PeerCheck"
-    const out = execFileSync(java, ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 })
-    return out.trim().split("\n").map((line) => JSON.parse(line) as PeerAnswer)
-  }
-
   export interface PatternField {
     readonly field: string
     readonly flags: number
@@ -141,7 +129,7 @@ module node {
     return { exit: child.status, stateCreated: existsSync(state) }
   }
 }
-import { framed, launchOutcome, lifecycle, patternFlags, peerAnswers, project, taskStoreFiles, walkTaskKeys, type Answer, type Ask } from node
+import { framed, launchOutcome, lifecycle, patternFlags, project, taskStoreFiles, walkTaskKeys, type Answer, type Ask } from node
 
 type Files = Readonly<Record<AgentFile, string>>
 
@@ -235,6 +223,8 @@ const REFUSED: readonly { readonly name: string; readonly files: Files }[] = [
   { name: "notification text of 201 characters", files: files({ ...HOST, notification: { ...HOST.notification, text: "x".repeat(201) }, model: { backend: "none" } }) },
   { name: "no failure words", files: files({ ...HOST, notification: { channel: "Agent", title: "Agent", text: "Running" }, model: { backend: "none" } }) },
   { name: "a blank failure title", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, title: "   " } }, model: { backend: "none" } }) },
+  { name: "a notification channel of only a non-breaking space", files: files({ ...HOST, notification: { ...HOST.notification, channel: " " }, model: { backend: "none" } }) },
+  { name: "failure words on the status channel's name with non-breaking spaces", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, channel: " Agent " } }, model: { backend: "none" } }) },
   { name: "failure words on the status channel's name", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, channel: " Agent" } }, model: { backend: "none" } }) },
   { name: "an empty renderer route list", files: files({ ...HOST, routes: [], model: { backend: "none" } }) },
   { name: "a model named twice", files: files({ ...HOST, model: { backend: "none" }, cloud: { baseUrl: "https://cloud.example" } }) },
@@ -373,14 +363,19 @@ it.effect('Only a cloud launch whose broker opened is handed the mail broker, by
   for (const [index, { entry, broker }] of cases.entries()) {
     const answer = try admittedAnswer(answers[index])
     const handed: readonly (readonly [string, string])[] = answer.needsAccount && entry.ask.account !== undefined && broker === "open"
-      ? [["ELIZA_MANAGED_GMAIL_READ_BROKER", url], ["ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN", "bearer"]]
+      ? [
+          ["ELIZA_MANAGED_CALENDAR_READ_BROKER", url],
+          ["ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN", "bearer"],
+          ["ELIZA_MANAGED_GMAIL_READ_BROKER", url],
+          ["ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN", "bearer"],
+        ]
       : []
     assert.deepStrictEqual(answer.broker, handed, `${entry.name} with a broker that is ${broker}`)
-    for (const name of ["ELIZA_MANAGED_GMAIL_READ_BROKER", "__owner-gmail", "b".repeat(64)]) {
+    for (const name of ["ELIZA_MANAGED_CALENDAR_READ_BROKER", "ELIZA_MANAGED_GMAIL_READ_BROKER", "__owner-gmail", "b".repeat(64)]) {
       assert.notInclude(answer.document, name, `${entry.name}: the launch document names ${name}`)
     }
   }
-  assert.isTrue(cases.some(({ broker }, index) => broker === "open" && answers[index]?.kind === "admitted" && (answers[index]?.broker ?? []).length === 2))
+  assert.isTrue(cases.some(({ broker }, index) => broker === "open" && answers[index]?.kind === "admitted" && (answers[index]?.broker ?? []).length === 4))
 }, 180_000)
 
 effect function taskStoreAfterBoot(name: string, document: string, frame: string) {

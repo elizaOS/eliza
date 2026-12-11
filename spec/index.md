@@ -88,6 +88,7 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/plugin-relationships` | [Relationship graph](./relationships/) |
 | `@elizaos/plugin-reminders` | [Reminders](./reminders/) |
 | `@elizaos/plugin-scheduling` | [Scheduled task delivery](./scheduling/) |
+| `@elizaos/plugin-signal` | [Signal](./signal/) |
 | `@elizaos/plugin-slack` | [Slack](./slack/) |
 | `@elizaos/plugin-sql` | [PostgreSQL and PGlite persistence](./sql/) |
 | `@elizaos/plugin-sqlite` | [Per-agent SQLite persistence](./sqlite/) |

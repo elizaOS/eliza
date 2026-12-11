@@ -53,10 +53,33 @@ export effect function trustedLocalMediaUrl(rawUrl: string): (URL | null)!(Media
 }
 export const trustedLocalMediaUrlOrThrow = thrown(trustedLocalMediaUrl)
 
+const DEFAULT_LOCAL_SERVER_PORT = "3000"
+const LOCAL_SERVER_PORT_ENV_KEYS = ["ELIZA_API_PORT", "ELIZA_PORT", "SERVER_PORT"] as const
+
+function parseValidTcpPort(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed || !/^\d+$/.test(trimmed)) {
+    return undefined
+  }
+  const port = Number(trimmed)
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    return undefined
+  }
+  return String(port)
+}
+
+function resolveLocalServerPort(): string {
+  for (const key of LOCAL_SERVER_PORT_ENV_KEYS) {
+    const valid = parseValidTcpPort(getEnv(key))
+    if (valid !== undefined) {
+      return valid
+    }
+  }
+  return DEFAULT_LOCAL_SERVER_PORT
+}
+
 export function getLocalServerUrl(path: string): string {
-  const port = getEnv("ELIZA_API_PORT")
-    ?? getEnv("ELIZA_PORT")
-    ?? getEnv("SERVER_PORT", "3000")
+  const port = resolveLocalServerPort()
   const normalizedPath = path && !path.startsWith("/") ? `/${path}` : path
   return `http://localhost:${port}${normalizedPath}`
 }

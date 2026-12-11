@@ -5,7 +5,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { cutToolCalls, insufficientCredits, partial, text, toolCalls } from "./support/cloud-fake.ts"
 import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
-import { answerOf, call, cloudFake, deviceKey, host, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
+import { answerOf, call, cloudFake, deviceKey, host, startCloudOwner, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
+import { answerTagSurvivors } from "./support/driver-harness.ts"
 import { conversation, streamingConversation } from "./support/streaming.vibe"
 import { REPLY_STREAM_PROTOCOL, type ReplyOutcome } from "@elizaos/agent"
 import { cueRule, hostObjects, streamable, withoutWrittenCalls, writtenCallOf } from "../src/conversation/reply-text.vibe"
@@ -16,7 +17,7 @@ import { deviceKeyHex } from "./support/device.ts"
 
 module node {
   import { Effect } from "effect"
-  import { appendInteractionBlock, sleepWithAbort, stringToUuid, validateUuid, type Action, type AgentRuntime, type EffectReceipt, type UUID } from "@elizaos/core"
+  import { appendInteractionBlock, sleepWithAbort, stringToUuid, validateUuid, type Action, type AgentRuntime, type EffectReceipt, type HandlerOptions, type UUID } from "@elizaos/core"
   import { readReplyStream, type ReplyOutcome } from "@elizaos/agent"
   import type { AgentPlugin } from "../src/host/module.vibe"
   import { registerDeviceProposalFamily, unoffered } from "../src/device-actions/proposal/registry.vibe"
@@ -32,12 +33,37 @@ module node {
   }
 
   export const slowAgendaReads = { started: 0 }
+  export const parallelAgendaReads = {
+    lastValidated: Promise.withResolvers<void>(),
+    lastStarted: Promise.withResolvers<void>(),
+    started: new Array<string>(),
+  }
+
+  function agendaSection(options: HandlerOptions | undefined) {
+    const parameters = options?.parameters
+    return typeof parameters === "object" && parameters !== null && "section" in parameters ? parameters.section : undefined
+  }
 
   const agendaRead: Action = {
     name: "AGENDA_READ", description: "Reads the owner's agenda.", contexts: ["general", "agenda"],
     tags: ["capability:read"],
-    validate: async () => true,
-    handler: async (_runtime, message) => {
+    parameters: [{ name: "section", required: false, description: "The agenda section to read.", schema: { type: "string" } }],
+    validate: async (_runtime, _message, _state, options) => {
+      const section = agendaSection(options)
+      if (section === "first") await parallelAgendaReads.lastValidated.promise
+      if (section === "last") parallelAgendaReads.lastValidated.resolve()
+      return section !== "refused"
+    },
+    handler: async (_runtime, message, _state, options) => {
+      const section = agendaSection(options)
+      if (section === "first") {
+        parallelAgendaReads.started.push(section)
+        await parallelAgendaReads.lastStarted.promise
+      }
+      if (section === "last") {
+        parallelAgendaReads.started.push(section)
+        parallelAgendaReads.lastStarted.resolve()
+      }
       if (message.content.text?.includes("next month")) {
         slowAgendaReads.started += 1
         await sleepWithAbort(850)
@@ -203,7 +229,7 @@ module node {
     return reading.then(() => false, (answered: unknown) => answered === reason)
   }
 }
-import { agendaApp, agendaShareCopy, appliedReceiptId, browserApp, effectApp, leftRead, lockApp, privateEffectPayload, readErrorBeforeEof, readSplit, slowAgendaReads, unheardCueTurn } from node
+import { agendaApp, agendaShareCopy, appliedReceiptId, browserApp, effectApp, leftRead, lockApp, parallelAgendaReads, privateEffectPayload, readErrorBeforeEof, readSplit, slowAgendaReads, unheardCueTurn } from node
 
 
 effect function streamed(agent: InProcess, id: string, body: object, abortAfterChunks?: number) {
@@ -346,9 +372,9 @@ describe('Frames the agent never writes (spec/agent/conversation/replyStream.md,
 })
 
 const planning = "spec/agent/conversation/planning.md"
-const cued = (cue: string, call: { readonly name: string; readonly arguments: object }, tag = "[promise] ") => ({ name: call.name, arguments: { cue: `${tag}${cue}`, ...call.arguments } })
+const cued = (cue: string, call: { readonly name: string; readonly arguments: object }, tag = "[promise] ") => ({ name: call.name, arguments: { ...call.arguments, cue: `${tag}${cue}` } })
 
-it.live(`Hear that the agent heard me once while work is pending, and see which app it uses (${planning}, "The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done"; spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written"; spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"; ${planning}, "A turn acknowledges at most once, with a cue that comes with its first tool calls"; ${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; ${planning}, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; ${planning}, "A coaching response stays in the planner transcript"; ${planning}, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other")`, effect () => {
+it.live(`Hear that the agent heard me once while work is pending, and see which app it uses (${planning}, "The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done"; spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written"; spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"; ${planning}, "The first admitted tool calls can acknowledge a turn that has not already sent a receipt"; ${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; ${planning}, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; ${planning}, "A coaching response stays in the planner transcript"; ${planning}, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
     launch: {
@@ -358,7 +384,7 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
     frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]),
   })
   const { id, roomId } = try conversation(agent)
-  const agenda = { name: "AGENDA_READ", arguments: {} }
+  const agenda = { name: "AGENDA_READ", arguments: { cue: "" } }
   const show = { name: "PLANNER_SHOW", arguments: {} }
   const modelCalls = () => cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").length
   const turn = (request: string) => effect {
@@ -402,9 +428,47 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const cutBeforeTheEnd = try turn("What is on my agenda today?")
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me look.", agenda), { name: "REPLY", arguments: { text: "Nothing booked." } }, { name: "IGNORE", arguments: {} }), toolCalls("", cued("One sec.", agenda)), text("Nothing booked.")))
   const twoDecisions = try turn("What is on my agenda tomorrow?")
-  try Effect.sync(() => cloud.script(toolCalls("", agenda), text("Maps is open.")))
+  try Effect.sync(() => cloud.script(toolCalls("", cued("I'll prepare the share.", { name: "AGENDA_SHARE", arguments: {} }), cued("I'll check the agenda.", agenda)), text("Nothing booked.")))
+  const reviewedOnly = try read(try streamed(agent, id, { metadata: { reviewedEmail: { from: "owner@example.com", to: [], subject: "Agenda", bodyText: "Trip details." } } }), 0)
+  try Effect.try(() => assert.deepStrictEqual(reviewedOnly.seen.filter((frame) => frame.startsWith("tool:") || frame.startsWith("acknowledgment:")), ["acknowledgment:I'll check the agenda.", "tool:AGENDA_READ:Using Agenda"]))
+
+  try Effect.sync(() => cloud.script(toolCalls("", cued("I'll check the calculation.", { name: "CALCULATE", arguments: {} }), cued("I'll check the agenda.", agenda)), text("Nothing booked.")))
+  const invalidArguments = try read(try streamed(agent, id, { text: "Work out my calculation and read my agenda" }), 0)
+  try Effect.try(() => {
+    const rejected = invalidArguments.outcome.kind === "Done" ? invalidArguments.outcome.actionResults.find(({ action }) => action === "CALCULATE") : undefined
+    assert.deepInclude(rejected?.data, { acceptance: "rejected", executionStatus: "not_started", parameterErrors: ["Missing required argument 'expression'"] })
+    assert.deepStrictEqual(invalidArguments.seen.filter((frame) => frame.startsWith("tool:") || frame.startsWith("acknowledgment:")),
+      ["acknowledgment:I'll check the agenda.", "tool:AGENDA_READ:Using Agenda"])
+    assert.strictEqual(invalidArguments.seen.filter((frame) => frame.startsWith("steps:")).at(-1), "steps:AGENDA_READ=done")
+  })
+
+  try Effect.sync(() => cloud.script(toolCalls("",
+    cued("I'll read the first section.", { name: "AGENDA_READ", arguments: { section: "first" } }),
+    cued("I'll read the second section.", { name: "AGENDA_READ", arguments: { section: "refused" } }),
+    cued("I'll read the last section.", { name: "AGENDA_READ", arguments: { section: "last" } }),
+  ), text("Nothing booked.")))
+  const parallel = try Effect.ensuring(
+    effect { return try read(try streamed(agent, id, { text: "Read the agenda sections together" }), 0) },
+    Effect.sync(() => {
+      parallelAgendaReads.lastValidated.resolve()
+      parallelAgendaReads.lastStarted.resolve()
+    }),
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(parallelAgendaReads.started, ["first", "last"])
+    assert.deepStrictEqual(parallel.seen.filter((frame) => frame.startsWith("acknowledgment:")), ["acknowledgment:I'll read the first section."])
+    assert.strictEqual(parallel.seen.filter((frame) => frame.startsWith("steps:")).at(-1), "steps:AGENDA_READ=done,AGENDA_READ=done")
+  })
+
+  try Effect.sync(() => cloud.script(toolCalls("", cued("Checking Agenda.", agenda)), toolCalls("", { name: "UNAVAILABLE_ACTION", arguments: {} }), text("Nothing booked.")))
+  const unavailable = try read(try streamed(agent, id, { text: "Check my agenda and look for another option" }), 0)
+  try Effect.try(() => assert.deepStrictEqual({
+    tools: unavailable.seen.filter((frame) => frame.startsWith("tool:")),
+    steps: unavailable.seen.filter((frame) => frame.startsWith("steps:")).at(-1),
+  }, { tools: ["tool:AGENDA_READ:Using Agenda"], steps: "steps:AGENDA_READ=done" }))
+  try Effect.sync(() => cloud.script(toolCalls("", cued("Sure.", agenda)), text("Maps is open.")))
   const navigationOnly = try turn("Open Maps.")
-  try Effect.sync(() => cloud.script(toolCalls("", agenda), text("Opened your calendar.")))
+  try Effect.sync(() => cloud.script(toolCalls("", cued("Sure.", agenda)), text("Opened your calendar.")))
   const calendarOnly = try turn("Open my calendar")
   const system = cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions")
     .map(({ body }) => (body as { messages: { role: string; content?: unknown }[] }).messages[0])
@@ -414,7 +478,7 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const sharedNamedInWords = try turn("Show my agenda for today")
   const sharedBothNamedInWords = try turn("Show my agenda and my journal")
   const sharedUnnamed = try turn("Bring up what I wrote")
-  try Effect.sync(() => cloud.script(toolCalls("", { name: "AGENDA_FIND", arguments: {} }), toolCalls("", { name: "AGENDA_FIND", arguments: { name: "dentist" } }), text("Your dentist visit is Thursday.")))
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "AGENDA_FIND", arguments: { cue: "" } }), toolCalls("", { name: "AGENDA_FIND", arguments: { name: "dentist", cue: "" } }), text("Your dentist visit is Thursday.")))
   const coached = try turn("When is my dentist visit")
   try Effect.sync(() => cloud.script(toolCalls("", agenda), text("Nothing booked."), toolCalls("", agenda), text("Nothing booked."), toolCalls("", agenda), text("Nothing booked.")))
   const directFast = try turn("Open my agenda for this morning")
@@ -434,7 +498,8 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
 
   try Effect.sync(() => cloud.script(toolCalls("", cued("On it.", agenda), { name: "CALCULATE", arguments: { expression: "2 +" } }), toolCalls("", show), text("Your agenda is up, and 2 + is not a sum.")))
   const severalChunks = try streamed(agent, id, { text: "Read my agenda, work out 2 +, and show my planner" })
-  const several = (try read(severalChunks, 0)).seen.filter((entry) => entry.startsWith("steps:"))
+  const severalEvents = (try read(severalChunks, 0)).seen
+  const several = severalEvents.filter((entry) => entry.startsWith("steps:"))
   const severalSplit = (try read(severalChunks, 7)).seen.filter((entry) => entry.startsWith("steps:"))
 
   const phoneAsk = { name: "AGENDA_ASK_PHONE", arguments: {} }
@@ -449,18 +514,17 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   const besideChoice = summary((try read(try streamed(agent, id, { text: "Read and share my agenda" }), 0)).outcome)
 
   const done = (reply: string) => ({ kind: "Done", text: reply, failureKind: undefined, keyed: true })
-  const shared = (label: string) => ({ done: done("Shown."), asked: 2, acknowledgments: [], tools: [`tool:PLANNER_SHOW:${label}`], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true })
+  const shared = (label: string) => ({ done: done("Shown."), asked: 2, acknowledgments: ["acknowledgment:I'll work on that."], tools: [`tool:PLANNER_SHOW:${label}`], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true })
   const direct = {
-    done: done("Nothing booked."), asked: 2, acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"],
+    done: done("Nothing booked."), asked: 2, acknowledgments: ["acknowledgment:I'll check Agenda."], tools: ["tool:AGENDA_READ:Using Agenda"],
     acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
   }
   try Effect.try(() => assert.deepStrictEqual({
-    exemptionInRule: [cueRule.includes("A request only to open one app, with nothing to read, find or change there, still calls the tool that opens it, with no cue: leave its cue empty"), cueRule.includes("Any question or lookup gets its cue, even one about what is on the screen."), cueRule.includes("When one message asks for several lookups, or about several named people or items, keep the cue general and name no source; name a source only for one simple lookup."), cueRule.includes("in the person's own language"), ["On it", "One sec", "Sure, one sec", "Let me open", "Let me check"].some((phrase) => cueRule.includes(phrase)), cueRule.includes("Say that something was saved, sent, opened or changed only when a tool result in this turn shows it")],
     ruleInEverySystemPrompt: system.length > 0 && system.every((content) => content.includes(cueRule)),
     severalSteps: [several.at(-1), severalSplit.at(-1) === several.at(-1), several.every((entry, at) => at === 0 || entry.startsWith(several[at - 1]!.split(",").slice(0, -1).join(",")))],
     waitingCopy: { besidePhone, phoneAlone, choiceAlone, besideChoice },
   }, {
-    exemptionInRule: [true, true, true, true, false, true], ruleInEverySystemPrompt: true, severalSteps: ["steps:AGENDA_READ=done,CALCULATE=not_done,PLANNER_SHOW=done", true, true],
+    ruleInEverySystemPrompt: true, severalSteps: ["steps:AGENDA_READ=done,CALCULATE=not_done,PLANNER_SHOW=done", true, true],
     waitingCopy: {
       besidePhone: done("Your agenda has nothing booked.\n\nChecking your phone's agenda."), phoneAlone: done("Checking your phone's agenda."),
       choiceAlone: done(agendaShareCopy), besideChoice: done(`Your agenda has nothing booked.\n\n${agendaShareCopy}`),
@@ -494,10 +558,10 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
     sharedBothNamedInWords: shared("Working"),
     sharedUnnamed: shared("Working"),
     coached: {
-      done: done("Your dentist visit is Thursday."), asked: 3, acknowledgments: [], tools: ["tool:AGENDA_FIND:Using Agenda", "tool:AGENDA_FIND:Using Agenda"],
+      done: done("Your dentist visit is Thursday."), asked: 3, acknowledgments: ["acknowledgment:I'll work in Agenda."], tools: ["tool:AGENDA_FIND:Using Agenda", "tool:AGENDA_FIND:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
     },
-    directStopped: { acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"] },
+    directStopped: { acknowledgments: ["acknowledgment:I'll check Agenda."], tools: ["tool:AGENDA_READ:Using Agenda"] },
     openAsPart: {
       done: done("The nearest coffee is on Main Street."), asked: 2, acknowledgments: ["acknowledgment:Let me open Maps."], tools: ["tool:AGENDA_READ:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
@@ -510,11 +574,11 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
       done: done("Nothing booked."), asked: 3, acknowledgments: ["acknowledgment:One sec."], tools: ["tool:AGENDA_READ:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
     },
-    navigationOnly: { done: done("Maps is open."), asked: 2, acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true },
-    calendarOnly: { done: done("Opened your calendar."), asked: 2, acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true },
+    navigationOnly: { done: done("Maps is open."), asked: 2, acknowledgments: ["acknowledgment:Sure."], tools: ["tool:AGENDA_READ:Using Agenda"], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true },
+    calendarOnly: { done: done("Opened your calendar."), asked: 2, acknowledgments: ["acknowledgment:Sure."], tools: ["tool:AGENDA_READ:Using Agenda"], acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true },
     directFast: direct,
     directSlow: direct,
-    directQuiet: direct,
+    directQuiet: { ...direct, acknowledgments: [] },
     modelQuiet: {
       done: done("Friday is open."), asked: 2, acknowledgments: [], tools: ["tool:AGENDA_READ:Using Agenda"],
       acknowledgedBeforeTools: true, cueLeftTheText: true, sameWhenSplit: true,
@@ -522,14 +586,13 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   }))
 }, 120_000)
 
-it.live(`Hear the cue the model wrote in its tool call's cue field, whatever its words or language, and never text beside the calls, a cue it did not tag [promise], a claim the work is done, or a cue that asks, carries data or runs long (${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "A turn acknowledges at most once, with a cue that comes with its first tool calls")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ"] },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]),
-  })
+it.live(`Hear the cue the model wrote in its tool call's cue field, whatever its words or language, and never text beside the calls, a cue it did not tag [promise], a claim the work is done, or a cue that asks, carries data or runs long (${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; ${planning}, "The first admitted tool calls can acknowledge a turn that has not already sent a receipt")`, effect () => {
+  const { cloud, agent } = try startCloudOwner(
+    { callerRole: "user", load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ"] },
+    { modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]) },
+  )
   const { id } = try conversation(agent)
-  const agenda = { name: "AGENDA_READ", arguments: {} }
+  const agenda = { name: "AGENDA_READ", arguments: { cue: "" } }
   const heard = (request: string, cue: string, beside?: string, fieldTag = "[promise] ") => effect {
     try Effect.sync(() => cloud.script(beside === undefined ? toolCalls("", cued(cue, agenda, fieldTag)) : toolCalls(`${beside}${cue}`, agenda), text("Done.")))
     const chunks = try streamed(agent, id, { text: request })
@@ -569,19 +632,7 @@ it.live(`Hear the cue the model wrote in its tool call's cue field, whatever its
   try Effect.sync(() => cloud.script(toolCalls("", cued("[promise] Let me check. [promise]", agenda, "")), text("<answer> Nothing booked.</answer>")))
   const cueWhole = try read(try streamed(agent, id, { text: "Text Sam that I'm late" }), 3)
   const thirds = (words: string) => text(...(words.match(/[\s\S]{1,3}/gu) ?? []))
-  const survives = [
-    "Call useState<Answer>(null) before the 2 effects.",
-    "It returns Promise<Answer> in 2 places.",
-    "Here are 2 lines:\n```xml\n<answer>42</answer>\n```",
-    "See [answer](https://example.com/a) for 2 examples.",
-    "Type `[answer]` or `<promise>` to tag 2 replies.",
-    "Wrap it as `<answer>42</answer>` in 2 places.",
-    "Use ``a ` <answer> b`` in 2 places.",
-    "Here are 2 lines:\n~~~xml\n<answer>42</answer>\n~~~",
-    "See [answer][1] for 2 examples.\n\n[1]: https://example.com/a",
-    "Sure.\n[answer] Paris has about 2 million people. [answer]",
-    "Sure.\n[answer]\nSantiago has about 6 million people.",
-  ]
+  const survives = answerTagSurvivors
   const streamedSurvivors: (readonly [string, boolean])[] = []
   for (const said of survives) {
     try Effect.sync(() => cloud.script(thirds(`[answer] ${said}`)))
@@ -629,15 +680,15 @@ it.live(`Hear the cue the model wrote in its tool call's cue field, whatever its
   }))
 }, 120_000)
 
-it.live(`Hear the result after the cue, never the cue again, and only a cue I heard counts (${planning}, "A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence"; ${planning}, "A turn acknowledges at most once, with a cue that comes with its first tool calls")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ"] },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]),
-  })
+it.live(`Hear the result after the cue, never the cue again, and only a cue I heard counts (${planning}, "A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence"; ${planning}, "The first admitted tool calls can acknowledge a turn that has not already sent a receipt"; ${planning}, "A coaching response stays in the planner transcript")`, effect () => {
+  const { cloud, agent } = try startCloudOwner(
+    { callerRole: "user", load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ", "AGENDA_FIND"] },
+    { modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]) },
+  )
   const { id, roomId } = try conversation(agent)
-  const agenda = { name: "AGENDA_READ", arguments: {} }
+  const agenda = { name: "AGENDA_READ", arguments: { cue: "" } }
   const sentNote = "was already sent to the person as progress"
+  const heardNote = (cue: string) => `Note from the agent host, not the person: ${JSON.stringify(cue)} ${sentNote}. Do not repeat or paraphrase it. Go straight to the result, any blocker, or the question you need answered. The cue is not evidence that any work succeeded.`
   const planned = (before: number) => cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").slice(before)
     .map(({ body }) => (body as { messages: { role: string; content?: unknown; tool_calls?: unknown }[] }).messages)
   const transcript = (calls: readonly (readonly { role: string; content?: unknown; tool_calls?: unknown }[])[]) => {
@@ -660,6 +711,8 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
 
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me check your calendar.", agenda)), text("Nothing is booked tomorrow.")))
   const delivered = try turn("What do I have tomorrow?", true)
+  try Effect.sync(() => cloud.script(toolCalls("", cued("Let me find it.", { name: "AGENDA_FIND", arguments: {} })), toolCalls("", { name: "AGENDA_FIND", arguments: { name: "dentist" } }), text("Your dentist visit is Thursday.")))
+  const coached = try turn("When is my dentist visit?", true)
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me check your calendar.", agenda)), text("Nothing is booked tomorrow.")))
   const unstreamed = try turn("What do I have on Friday?", false)
   try Effect.sync(() => cloud.script(toolCalls("", agenda), text("Friday is open.")))
@@ -677,15 +730,20 @@ it.live(`Hear the result after the cue, never the cue again, and only a cue I he
   const reportedNothing = try host("a turn whose display reports nothing about its cue", () => unheardCueTurn(agent.agent.runtime, roomId, "What do I have on Saturday?", undefined))
   const unreported = { offered: reportedNothing, ...transcript(planned(unreportedFrom)) }
 
-  try Effect.try(() => assert.deepStrictEqual({ delivered, unstreamed, quiet, notACue, laterStep, refused, unreported }, {
+  const fallback = "I'll check Agenda."
+  try Effect.try(() => assert.deepStrictEqual({ delivered, coached, unstreamed, quiet, notACue, laterStep, refused, unreported }, {
     delivered: {
       heard: ["acknowledgment:Let me check your calendar."], stepText: ["Let me check your calendar."],
-      notes: [`Note from the agent host, not the person: "Let me check your calendar." ${sentNote}. Do not repeat or paraphrase it. Go straight to the result, any blocker, or the question you need answered. The cue is not evidence that any work succeeded.`],
+      notes: [heardNote("Let me check your calendar.")],
+    },
+    coached: {
+      heard: ["acknowledgment:Let me find it."], stepText: ["Let me find it.", null],
+      notes: [`Note from the agent host, not the person: "Let me find it." ${sentNote}. Do not repeat or paraphrase it. Correct the call as the tool result says; nothing has run yet. The cue is not evidence that any work succeeded.`],
     },
     unstreamed: { heard: [], stepText: [null], notes: [] },
     quiet: { heard: [], stepText: [null], notes: [] },
     notACue: { heard: [], stepText: [null], notes: [] },
-    laterStep: { heard: [], stepText: [null, null], notes: [] },
+    laterStep: { heard: [`acknowledgment:${fallback}`], stepText: [fallback, null], notes: [heardNote(fallback)] },
     refused: { offered: ["Let me check your calendar."], stepText: [null], notes: [] },
     unreported: { offered: ["Let me check your calendar."], stepText: [null], notes: [] },
   }))
@@ -837,11 +895,10 @@ it.live(`See which app a call on my phone runs in, by the app its operations bel
 }, 120_000)
 
 it.live(`Never see or keep the agent host's notes as a reply, whether the model echoes one or writes its own under the host's label in any case or spacing, or repeats a mark the host put on the history, even after an [answer] tag, and get a plain answer or the failure fallback instead, while tools called beside an echo still run with no cue (${planning}, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"; ${planning}, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole")`, effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ"] },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]),
-  })
+  const { cloud, agent } = try startCloudOwner(
+    { callerRole: "user", load: [agendaApp.name], allowed: ["REPLY", "IGNORE", "NONE", "AGENDA_READ"] },
+    { modules: builtinModuleFactories, bundled: new Map([[agendaApp.name, agendaApp]]) },
+  )
   const { id } = try conversation(agent)
   const label = "Note from the agent host"
   const screen = { view: "home", revision: 1, sensitive: false }
@@ -1041,7 +1098,7 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
   }, {
     turns: [
       { done: { kind: "Done", text: "Browser is open.", failureKind: undefined, keyed: true }, tools: ["VIEWS"], leaked: false },
-      { done: { kind: "Done", text: "I can't open that page from here.", failureKind: undefined, keyed: true }, tools: ["BROWSER_OPEN"], leaked: false },
+      { done: { kind: "Done", text: "I can't open that page from here.", failureKind: undefined, keyed: true }, tools: [], leaked: false },
       { done: { kind: "Done", text: "Home.", failureKind: undefined, keyed: true }, tools: ["VIEWS"], leaked: false },
     ],
     talk: { done: { kind: "Done", text: "I haven't changed the screen.", failureKind: undefined, keyed: true }, tools: [], leaked: false },
@@ -1198,6 +1255,48 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
     response: 0,
   }])
   const boundedDeep = recordedTurn(recordedDeep, false, "reply-2")[0]?.toolCalls?.[0]?.arguments
+  const astralArg = "a".repeat(38) + "\u{1F600}" + "b".repeat(20);
+  const astralRecord = toolRecordOf([{
+    action: "NOTES_CREATE",
+    cue: "",
+    params: { content: astralArg },
+    result: { success: true },
+    shown: [],
+    outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+    response: 0,
+  }]);
+  const astralArgs = recordedTurn(astralRecord, false, "reply-astral")[0]?.toolCalls?.[0]?.arguments as
+    { content?: string } | undefined;
+  assert.equal(astralArgs?.content?.includes("\uD83D"), false);
+  assert.equal(astralArgs?.content, `${"a".repeat(38)}\u2026`);
+  const astralCue = "a".repeat(119) + "\u{1F600}" + "x".repeat(10);
+  const cueRecord = toolRecordOf([{
+    action: "NOTES_CREATE",
+    cue: astralCue,
+    params: {},
+    result: { success: true },
+    shown: [],
+    outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+    response: 0,
+  }]);
+  const cueArgs = recordedTurn(cueRecord, false, "reply-cue")[0]?.toolCalls?.[0]?.arguments as
+    { cue?: string } | undefined;
+  assert.equal(cueArgs?.cue?.length, 119);
+  assert.equal(cueArgs?.cue?.includes("\uD83D"), false);
+  const nestedAstral = "a".repeat(39) + "\u{1F600}" + "b".repeat(20);
+  const nestedAstralRecord = toolRecordOf([{
+    action: "NOTES_CREATE",
+    cue: "",
+    params: { nested: { deep: nestedAstral } },
+    result: { success: true },
+    shown: [],
+    outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+    response: 0,
+  }]);
+  const nestedAstralDeep = recordedTurn(nestedAstralRecord, false, "reply-nested-astral")[0]?.toolCalls?.[0]?.arguments as
+    { nested?: { deep?: string } } | undefined;
+  assert.equal(nestedAstralDeep?.nested?.deep?.includes("\uD83D"), false);
+  assert.equal(nestedAstralDeep?.nested?.deep, "a".repeat(39));
   const recordedSms = (cue: string, query: string, body: string) =>
     `PROPOSE_DEVICE_ACTION(${JSON.stringify({ cue, operation: { body, type: "sms_compose", target: { kind: "contact", query }, reviewRequested: false } })})`
   const mayaRecorded = recordedSms("[promise] Drafting a hello to Maya.", "Maya", "Hey Maya, just saying hi! Hope you're")

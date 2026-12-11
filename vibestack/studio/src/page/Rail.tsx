@@ -2,51 +2,14 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Input, Skeleton, cn, focusRing } from "@repo/ui";
 import type { Component, ComponentIndex } from "../../../stories/emit.ts";
+import { splitComponents } from "./componentsModel.ts";
 import {
-  S, deleteSpec, dragging, failures, find, focusLater, graphOf, isDirty, move, newSpec, openComponent, openPrototype,
-  openStateFocus, redraw, reviewCount, select, setCmdOpen, specLabel, ui, type Working,
+  S, cssEscape, deleteSpec, dragging, failures, find, focusLater, graphOf, isDirty, move, newSpec, openComponent, openPrototype,
+  openStateFocus, redraw, reviewCount, select, setCmdOpen, specDir, specLabel, ui, type Working,
 } from "./studio.ts";
 import { Dot, Icon, IconButton, type Mark } from "./text.tsx";
 
-interface LayoutRow { component: Component; depth: number }
-
 const DOCS = "https://vibestack.fun/docs";
-
-/** Partition components into a hierarchical Layouts tree (model-bound or composing >= 2 catalogued children) and Primitives. */
-function splitComponents(index: ComponentIndex) {
-  const byName = new Map<string, Component>();
-  for (const c of index.components) if (!byName.has(c.name)) byName.set(c.name, c);
-  const isLayout = (c: Component) => !c.part && (Boolean(c.model) || (c.children?.filter((ch) => byName.has(ch)).length ?? 0) >= 2);
-  const layoutCandidates = index.components.filter(isLayout);
-  const childNames = new Set<string>();
-  for (const c of layoutCandidates) for (const ch of c.children ?? []) {
-    const child = byName.get(ch);
-    if (child && isLayout(child)) childNames.add(ch);
-  }
-
-  const layoutRoots = layoutCandidates.filter((c) => !childNames.has(c.name));
-  const placed = new Set<string>();
-  const layouts: LayoutRow[] = [];
-  const visit = (comp: Component, depth: number) => {
-    if (placed.has(comp.id) || depth > 3) return;
-    placed.add(comp.id);
-    layouts.push({ component: comp, depth });
-    for (const chName of comp.children ?? []) {
-      const child = byName.get(chName);
-      if (child && isLayout(child)) visit(child, depth + 1);
-    }
-  };
-  for (const root of layoutRoots) visit(root, 0);
-  // Any layout components participating in a cycle still appear as top-level layouts.
-  for (const c of layoutCandidates) if (!placed.has(c.id)) visit(c, 0);
-
-  const partCounts = new Map<string, number>();
-  for (const c of index.components) if (c.part) partCounts.set(c.part, (partCounts.get(c.part) ?? 0) + 1);
-  const primitives = index.components
-    .filter((c) => !c.part && !placed.has(c.id))
-    .map((c) => ({ component: c, parts: partCounts.get(c.name) ?? 0 }));
-  return { layouts, primitives };
-}
 
 function StoryToc({ spec }: { spec: Working }) {
   if (!spec.outline.stories.length) return null;
@@ -54,7 +17,7 @@ function StoryToc({ spec }: { spec: Working }) {
     const id = ui(spec.file, storyId);
     S.open.add(id);
     redraw();
-    requestAnimationFrame(() => document.querySelector(`[data-uid="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    requestAnimationFrame(() => document.querySelector(`[data-uid="${cssEscape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
   };
   return (
     <div className="mt-1 ml-3 flex flex-col gap-0.5 border-l border-border pl-2">
@@ -298,7 +261,7 @@ export function Rail() {
                   : fails.has(spec.file) ? ["bad", "failing checks"]
                   : review ? ["review", `${review} to review`]
                   : verdict === "Green" ? ["ok", "all green"] : ["", ""];
-                const depth = specLabel(spec.file).split("/").length - (spec.file === "spec/index.md" ? 1 : 0);
+                const depth = specLabel(spec.file).split("/").length - (spec.file === `${specDir()}/index.md` ? 1 : 0);
                 const active = spec.file === S.sel && (S.view === "specs" || S.view === "states" || S.view === "split");
                 const accepts = () => dragging?.kind === "story" && !spec.deleted && find(dragging.uid)?.spec.file !== spec.file;
                 return (

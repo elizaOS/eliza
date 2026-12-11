@@ -1,0 +1,41 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { computeBackoff, sleepWithAbort } from "../src/utils/retry.vibe"
+
+describe("retry backoff overflow and non-positive sleep handling", () => {
+  it("caps computeBackoff at maxMs instead of returning NaN when exponential base overflows with zero jitter", () => {
+    const delay = computeBackoff(
+      { initialMs: 300, maxMs: 30_000, factor: 2, jitter: 0 },
+      1500,
+    )
+    assert.strictEqual(delay, 30_000)
+  })
+
+  it("returns a finite bounded delay from computeBackoff when attempt is NaN or negative", () => {
+    const nanAttempt = computeBackoff(
+      { initialMs: 300, maxMs: 30_000, factor: 2, jitter: 0 },
+      Number.NaN,
+    )
+    assert.strictEqual(nanAttempt, 300)
+
+    const negAttempt = computeBackoff(
+      { initialMs: 300, maxMs: 30_000, factor: 2, jitter: 0 },
+      -5,
+    )
+    assert.strictEqual(negAttempt, 300)
+  })
+
+  it.effect("returns immediately from sleepWithAbort when ms is NaN without scheduling a sleep", () =>
+    effect {
+      const controller = new AbortController()
+      let finished = false
+      const fiber = fork effect {
+        try sleepWithAbort(Number.NaN, controller.signal)
+        finished = true
+      }
+      try Effect.yieldNow
+      try Effect.yieldNow
+      try Fiber.interrupt(fiber)
+      assert.strictEqual(finished, true)
+    })
+})

@@ -102,6 +102,19 @@ pure def alwaysRequestsAreListed(h: ViewHost): bool = h.requestIds.every(id => h
 pure def alwaysWaitersNameDeclaredViews(h: ViewHost): bool = h.requestIds.every(id => namesDeclaredView(h.views, id, waiterAt(h, id)))
 ```
 
+### The views service reads the names declared for its running agent
+
+The view service exposes the IDs, labels and aliases of its own declared
+views while serving. Before boot and after closing it returns no names.
+Reading the names changes nothing.
+
+```quint
+import service.* from "../kinds/service"
+pure val declaredViewsService: Service = { key: "agent_view_host", allowsMultiple: false, drives: Map(), reads: Set("declaredNames"), machine: reflected }
+pure def declaredNamesOf(h: ViewHost): List[str] =
+  if (h.phase == Serving) h.views.foldl(List(), (names, view) => names.concat(namesOf(view))) else List()
+```
+
 ## Story: Switch to the view the agent named
 
 > As the owner, I want my screen to switch to the view the agent named
@@ -222,11 +235,13 @@ pure val viewsAction: Action = { name: "VIEWS", contexts: Set(C::General), ownCo
 
 The show action's description names every declared view by its label,
 with its aliases, and says that a view is a screen of the app on the
-owner's device: going to a view by its name, such as going home, is
-showing that view, and only directions, a route or travel to a place
-belong to Maps. On a turn bound to a renderer, its
-turn note names the declared view the turn's observation says the screen
-showed as the message was sent, as the only view showing now; a turn whose
+owner's device. Going to a view by name, such as going home, shows that
+view. Directions, routes and travel to a place belong to Maps. The
+description directs a request to tap, press or click a listed control to
+the device proposal's [screen press](./deviceActions/operations.md). On a
+turn bound to a renderer for completed actions, the view note uses the
+turn's observation to name the one declared view showing as the message
+was sent. A turn whose
 observation names no declared view gets no such line. So the model picks a
 view among those that exist, by what is on screen now, not by a name it
 guessed, a screen an earlier turn showed, or a place the view shares a

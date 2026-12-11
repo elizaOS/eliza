@@ -88,7 +88,7 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
       ...(current.requestId !== undefined && !platform.isNative() ? [bridge.cancelPermissionRequest(current.requestId)] : []),
       ...(current.watchId !== undefined ? [bridge.clearWatch(current.watchId)] : []),
     ]
-    const settled = try all(cleanup.map((work) => exit(work)))
+    const settled = try.allSettled cleanup
     if (settled.some((ended) => ended._tag === "Failure")) throw new MapsFailure({ code: "unavailable", message: "Location cleanup could not be confirmed." })
   }
 

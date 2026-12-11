@@ -1,5 +1,5 @@
 // spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/read.md, "A query receipt carries the original query, an allowed basis and a record only on a match"; spec/notes/read.md, "Wire and authored content have different boundaries"
-import { canRetireQuery, initial, machineOver, notesBasis, transferFieldsAdmitted, type Event } from "../gen/notes__read.effect.vibe"
+import { canRetireQuery, initial, machineOver, notesBasis, transferFieldsAdmitted, type Event, type NoteRead } from "../gen/notes__read.effect.vibe"
 import { decodeDocument, digest, type Note } from "./document.vibe"
 
 const Id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/))
@@ -151,17 +151,32 @@ effect function targetFor(sourceId: string, note: Note): NotesTarget!NotesReadRe
   return { sourceId, sourceRevision, noteId: note.id, revision }
 }
 
-export effect function selectedNotes(ports: NotesReadPorts) {
+export interface NotesReadSession {
+  state(): NoteRead!!
+  step(event: Event): (NoteRead | undefined)!!
+}
+
+export effect function selectedNotesSession(): NotesReadSession!! {
   const state = try Ref.make(initial)
   const machine = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  return {
+    state: () => machine.get(),
+    step: effect (event) => machine.send(event) catch () => undefined,
+  }
+}
+
+export effect function selectedNotes(ports: NotesReadPorts) {
+  const session = try selectedNotesSession()
   const serialize = (try Semaphore.make(1)).withPermits(1)
 
   effect function send(event: Event) {
-    return try mapError(machine.send(event), () => new NotesReadRefused({ code: "not_current" }))
+    const next = try session.step(event)
+    if (next === undefined) throw new NotesReadRefused({ code: "not_current" })
+    return next
   }
 
   effect function retire(): void!! {
-    if (canRetireQuery(try machine.get())) try orDie(machine.send({ type: "retireQuery" }))
+    if (canRetireQuery(try session.state())) try session.step({ type: "retireQuery" })
   }
 
   effect function prepare(input: NotesReadOperation, proposal: NotesProposal): PreparedNotesRead!NotesReadRefused {
@@ -195,12 +210,12 @@ export effect function selectedNotes(ports: NotesReadPorts) {
     effect function checkClaim(call: NotesClaim, generation: number): void!NotesReadRefused {
       try current()
       if (call.proposalId !== held.proposalId || call.operationId !== held.operationId || !Number.isSafeInteger(call.attemptId)
-        || call.attemptId < 1 || generation !== (try machine.get()).generation || !ports.hasClaim(held, call)) {
+        || call.attemptId < 1 || generation !== (try session.state()).generation || !ports.hasClaim(held, call)) {
         throw new NotesReadRefused({ code: "not_current" })
       }
     }
 
-    const revision = (try machine.get()).generation + 1
+    const revision = (try session.state()).generation + 1
     const found = op.type === "notes_query" ? candidates(document.records, op.query) : undefined
     if (op.type === "notes_query" && found === undefined) {
       try unchanged()
@@ -247,7 +262,7 @@ export effect function selectedNotes(ports: NotesReadPorts) {
         const call = structuredClone(input)
         try checkClaim(call, binding.generation)
         return try ensuring(effect {
-          if ((try machine.get()).phase !== "Approved") throw new NotesReadRefused({ code: "not_current" })
+          if ((try session.state()).phase !== "Approved") throw new NotesReadRefused({ code: "not_current" })
           try unchanged()
           try checkClaim(call, binding.generation)
           try send({ type: "finishShare", ...reviewed, exactFields: true })

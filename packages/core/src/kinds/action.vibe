@@ -6,7 +6,7 @@ import type { RoleGateRole } from "../access-control/role-primitives.vibe"
 import { resolveActionCallerRolesPromise } from "../runtime/action-gate.vibe"
 import type { Action, ActionParameter, ActionResult, HandlerCallback, HandlerOptions, Validator } from "../types/components.vibe"
 import type { AgentContext } from "../types/contexts.vibe"
-import type { AppliedEffectReceipt } from "../types/effects.vibe"
+import { normalizeEffectReceiptOrThrow, type AppliedEffectReceipt } from "../types/effects.vibe"
 import type { Memory } from "../types/memory.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { ActionParameterSchema } from "../types/schema.vibe"
@@ -50,12 +50,12 @@ type ActsAs<B extends ActionBound> = B["instance"]["actsAs"][number]
 
 type Advertised<T> = T extends string | number | boolean ? true
   : T extends readonly (infer U)[] ? Advertised<U>
-  : T extends { readonly tag: string; readonly given: infer G } ? Advertised<G>
-  : T extends { readonly tag: string } ? true
   : T extends (...args: never[]) => unknown ? false
+  : T extends { readonly tag: string } ? Tagged<Omit<T, "tag">>
   : T extends object ? Fields<T>
   : false
 type Fields<T> = [keyof T] extends [never] ? false : false extends { [K in keyof T]-?: Advertised<T[K]> }[keyof T] ? false : true
+type Tagged<T> = [keyof T] extends [never] ? true : Fields<T>
 export type Plain<In> = In extends unknown ? { [K in FieldOf<In>]: Advertised<In[K & keyof In]> }[FieldOf<In>] : never
 
 type Stepped<B> = B extends { receipt(...args: never[]): infer R } ? R : never
@@ -68,7 +68,7 @@ type FiledAll<B, Es> = Es extends readonly [infer H extends ActionEffect, ...inf
 export type FiledOn<B extends { readonly instance: { readonly effects: readonly ActionEffect[] } }, V> = FiledAll<B, On<B["instance"]["effects"], V>>
 export type Unbound<B extends { readonly instance: { readonly effects: readonly ActionEffect[] }; readonly input: Schema.Decoder<unknown> }> = Exclude<B["instance"]["effects"][number]["on"], TagOf<InputOf<B>>>
 
-export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "userFacingEffectReceiptIds" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string; readonly reported?: boolean })
+export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "userFacingEffectReceiptIds" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string; readonly reported?: boolean; readonly committed?: readonly AppliedEffectReceipt[] })
 
 export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain" | "transcriptVisibility" | "promptData" | "promptDataMode" | "verification">
 
@@ -300,11 +300,22 @@ function applied(instance: Effecting, effect: string, resourceId: string, versio
   }
 }
 
-export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined): AppliedEffectReceipt[] | TypeError {
+export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined, recorded?: readonly AppliedEffectReceipt[]): AppliedEffectReceipt[] | TypeError {
   const due = instance.effects.filter((effect) => effect.on === variant.tag)
   const declared = filed.length === due.length && filed.every((receipt, at) => receipt.spec === instance.machine.spec && receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
   if (!declared) return new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step of ${instance.machine.spec}`)
-  return filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion))
+  if (recorded !== undefined && recorded.length !== due.length) return new TypeError(`${instance.name} ${variant.wire} must report one commit per filed effect`)
+  const receipts: AppliedEffectReceipt[] = []
+  for (const [at, receipt] of filed.entries()) {
+    const committed = recorded === undefined ? undefined : normalizeEffectReceiptOrThrow(recorded[at])
+    const effect = due[at]
+    if (committed !== undefined && (committed.outcome !== "applied" || committed.operation !== effect.name || committed.resource.kind !== effect.resource || committed.resource.id !== resourceId
+      || committed.resource.version !== resourceVersion || committed.commit.kind !== (effect.commit === "Durable" ? "durable" : "provider_accepted"))) {
+      return new TypeError(`${instance.name} ${variant.wire} filed a different commit than ${effect.name} for ${resourceId}`)
+    }
+    receipts.push(committed ?? applied(instance, receipt.effect, resourceId, resourceVersion))
+  }
+  return receipts
 }
 
 async function senderOf(instance: ActionInstance, runtime: IAgentRuntime, message: Memory): Promise<string | undefined> {
@@ -360,9 +371,9 @@ export function defineAction<B extends ActionBound, By = undefined>(
         const { asked, ...told } = done
         return { ...told, success: true, text: asked }
       }
-      const { filed, ...handled } = done
+      const { filed, committed, ...handled } = done
       const { resourceId = instance.name, resourceVersion, reported, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean } = handled
-      const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion)
+      const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
       if (effectReceipts instanceof TypeError) throw effectReceipts
       return {
         ...result,

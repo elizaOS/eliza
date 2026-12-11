@@ -306,7 +306,17 @@ module edge {
     return null
   }
 
-  function findJsonValueEnd(raw: string): number | null {
+  function isJsonValueDelimiter(char: string | undefined): boolean {
+    return (
+      char === undefined
+      || char === ","
+      || char === "}"
+      || char === "]"
+      || /\s/.test(char)
+    )
+  }
+
+  function findJsonValueEnd(raw: string, final = false): number | null {
     const leadingWhitespace = raw.match(/^\s*/)?.[0].length ?? 0
     const value = raw.slice(leadingWhitespace)
     if (value.length === 0) {
@@ -322,10 +332,17 @@ module edge {
       return end === null ? null : leadingWhitespace + end
     }
     for (const literal of ["true", "false", "null"]) {
-      if (value === literal.slice(0, value.length)) {
-        return value.length === literal.length
+      if (value.startsWith(literal)) {
+        const after = value[literal.length]
+        if (after === undefined) {
+          return final ? leadingWhitespace + literal.length : null
+        }
+        return isJsonValueDelimiter(after)
           ? leadingWhitespace + literal.length
           : null
+      }
+      if (literal.startsWith(value)) {
+        return null
       }
     }
     const numberMatch = value.match(
@@ -1022,7 +1039,7 @@ module edge {
           continue
         }
 
-        const valueEnd = findJsonValueEnd(this.buffer)
+        const valueEnd = findJsonValueEnd(this.buffer, final)
         if (valueEnd === null) {
           if (final) {
             this.buffer = ""

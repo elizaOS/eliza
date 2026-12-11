@@ -1,7 +1,7 @@
 // The studio's page: 48px top pipeline bar, 224px left rail, active lens canvas (Stories, States, Layout, Split),
 // on-demand Activity Drawer, and ⌘K Command Palette. README, "Studio".
 import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from "react";
-import { Alert, Button, EmptyState, Skeleton, cn } from "@repo/ui";
+import { Alert, Button, EmptyState, Skeleton, Spinner, cn } from "@repo/ui";
 import {
   S, can, connect, current, dirtySpecs, doneEditing, focusLater, focusRow, graphOf, setCmdOpen,
   setDrawer, toggleProtoMode, toggleRail, undo, useStudio, useStudioSelector,
@@ -65,7 +65,7 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); openPublish(); }
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdOpen(!S.cmdOpen); }
       else if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); toggleRail(); }
-      else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing && S.history.length) { e.preventDefault(); undo(); }
+      else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing && S.history.length) { e.preventDefault(); undo(); }
       else if (!e.metaKey && !e.ctrlKey && !e.altKey && !typing && S.view === "prototypes" && e.key.toLowerCase() === "c" && !document.querySelector("[role=dialog]")) { e.preventDefault(); toggleProtoMode(); }
       else if (e.key === "Escape" && !document.querySelector("[role=dialog]")) {
         if (typing && S.editing.size) {
@@ -132,7 +132,7 @@ export function App() {
       </div>
       {hasOverlay && (
         <ChunkErrorBoundary key={`${S.drawer}:${S.cmdOpen}:${publishing}:${discarding}:${S.reviewOpen}:${S.overwrite.length}`}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<div role="status" aria-label="Loading overlay" className="fixed inset-0 z-40 flex items-center justify-center bg-background/20"><Spinner label="Loading" /></div>}>
             <BuildOverlays publishing={publishing} setPublishing={setPublishing} discarding={discarding} setDiscarding={setDiscarding} />
           </Suspense>
         </ChunkErrorBoundary>

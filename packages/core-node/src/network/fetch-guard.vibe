@@ -1,5 +1,5 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
-import { errorText } from "@elizaos/core"
+import { formatError } from "@elizaos/core"
 import { failingAs, Foreign, foreign, promised, runDetached } from "@elizaos/core"
 import { logger } from "@elizaos/core"
 import type { FetchLike } from "../media/fetch.vibe"
@@ -139,7 +139,7 @@ effect function loadNodePinnedFetchDefaults() {
     throw new PinnedTransportUnavailable({
       message: "SSRF guard: pinned DNS transport (node-pinned-fetch) failed to load on a Node-like runtime. "
         + "Refusing to fall back to unpinned fetch (DNS rebinding risk). "
-        + `Underlying error: ${errorText(error.cause)}`,
+        + `Underlying error: ${formatError(error.cause)}`,
       cause: error.cause,
     })
   }
@@ -172,9 +172,9 @@ effect function guardSignal(timeoutMs: number | undefined, signal: AbortSignal |
   }
   const controller = new AbortController()
   const timer = fork.detached abortAfter(controller, timeoutMs)
-  const onAbort = () => controller.abort()
+  const onAbort = () => controller.abort(signal?.reason)
   if (signal?.aborted) {
-    controller.abort()
+    controller.abort(signal.reason)
   } else {
     signal?.addEventListener("abort", onAbort, { once: true })
   }
@@ -198,11 +198,10 @@ interface Route {
 effect function screenHost(route: Route, hostname: string, allowedHostnames: ReadonlySet<string>) {
   const { lookupFn, params, signal } = route
   if (lookupFn) {
-    const pinned = resolvePinnedHostnameWithPolicy(hostname, { lookupFn, policy: params.policy })
     if (signal?.aborted) {
-      try forkDetach(effect { pinned catch () => undefined }, { startImmediately: true })
       throw new Foreign({ cause: signal.reason })
     }
+    const pinned = resolvePinnedHostnameWithPolicy(hostname, { lookupFn, policy: params.policy })
     return try (signal ? raceFirst(pinned, failWhenAborted(signal)) : pinned)
   }
   if (!params.policy?.allowPrivateNetwork && !allowedHostnames.has(normalizeHostLike(hostname))) {

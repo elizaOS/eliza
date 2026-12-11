@@ -1,0 +1,610 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
+import type { IAgentRuntime } from "@elizaos/core"
+import {
+  Schemas,
+  intervalCoverage,
+  observationsFor,
+  validHealthWindow,
+  type HealthObservation,
+  type HealthWindow,
+  type ObservationKind,
+} from "../gen/health.effect.vibe"
+import {
+  RecordedScreenEvent,
+  screenEventToObservation,
+} from "./signals.vibe"
+
+export error HealthReadFailed { reason: string }
+export error InvalidHealthWindow
+export error HealthPayloadInvalid { provider: string; reason: string }
+
+export service HealthConnector {
+  observations(ownerId: string, window: HealthWindow, kind: ObservationKind): HealthObservation[]!HealthReadFailed
+}
+
+export interface IntervalSummary {
+  readonly observations: readonly HealthObservation[]
+  readonly coveredMs: number
+}
+
+export schema HealthProviderKind = "apple_health" | "health_connect" | "google_fit" | "raw"
+
+export interface DecodedHealthBatch {
+  readonly provider: HealthProviderKind
+  readonly observations: readonly HealthObservation[]
+  readonly screenEvents: readonly RecordedScreenEvent[]
+}
+
+export interface HealthCache {
+  getCache<T>(key: string): Promise<T | undefined>
+  setCache<T>(key: string, value: T): Promise<boolean>
+  deleteCache(key: string): Promise<boolean>
+}
+
+export interface HealthIngestResult {
+  readonly provider: HealthProviderKind
+  readonly ingestedObservations: number
+  readonly ingestedScreenEvents: number
+  readonly sources: readonly string[]
+  readonly byKind: {
+    readonly SleepInterval: number
+    readonly ScreenInterval: number
+    readonly ActivityInterval: number
+  }
+}
+
+export interface RuntimeHealthStore extends HealthConnector.Shape {
+  ingest(ownerId: string, provider: HealthProviderKind, payload: unknown): HealthIngestResult!(HealthReadFailed | HealthPayloadInvalid)
+  addObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed
+  addScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed
+  screenEvents(ownerId: string): RecordedScreenEvent[]!HealthReadFailed
+  allObservations(ownerId: string): HealthObservation[]!HealthReadFailed
+}
+
+const TimestampInput = Schema.Union([Schema.Number, Schema.String])
+
+const AppleSourceRevision = Schema.Struct({
+  source: Schema.optionalKey(Schema.Struct({
+    bundleIdentifier: Schema.optionalKey(Schema.String),
+    name: Schema.optionalKey(Schema.String),
+  })),
+})
+
+const ScreenClassificationFields = {
+  appId: Schema.optionalKey(Schema.String),
+  classification: Schema.optionalKey(Schema.String),
+  screenOn: Schema.optionalKey(Schema.Boolean),
+  deviceLocked: Schema.optionalKey(Schema.Boolean),
+  foreground: Schema.optionalKey(Schema.Boolean),
+}
+
+const AppleSample = Schema.Struct({
+  type: Schema.String,
+  startDate: TimestampInput,
+  endDate: TimestampInput,
+  value: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  sourceName: Schema.optionalKey(Schema.String),
+  sourceId: Schema.optionalKey(Schema.String),
+  device: Schema.optionalKey(Schema.String),
+  sourceRevision: Schema.optionalKey(AppleSourceRevision),
+  bundleId: Schema.optionalKey(Schema.String),
+  ...ScreenClassificationFields,
+})
+
+const AppleWorkout = Schema.Struct({
+  workoutActivityType: Schema.optionalKey(Schema.String),
+  startDate: TimestampInput,
+  endDate: TimestampInput,
+  sourceName: Schema.optionalKey(Schema.String),
+  sourceId: Schema.optionalKey(Schema.String),
+  device: Schema.optionalKey(Schema.String),
+  sourceRevision: Schema.optionalKey(AppleSourceRevision),
+})
+
+const ApplePayload = Schema.Struct({
+  samples: Schema.optionalKey(Schema.Array(AppleSample)),
+  records: Schema.optionalKey(Schema.Array(AppleSample)),
+  workouts: Schema.optionalKey(Schema.Array(AppleWorkout)),
+})
+
+const HealthConnectMetadata = Schema.Struct({
+  dataOrigin: Schema.optionalKey(Schema.Struct({ packageName: Schema.optionalKey(Schema.String) })),
+  device: Schema.optionalKey(Schema.Struct({ manufacturer: Schema.optionalKey(Schema.String), model: Schema.optionalKey(Schema.String) })),
+})
+
+const HealthConnectSession = Schema.Struct({
+  startTime: TimestampInput,
+  endTime: TimestampInput,
+  sourceId: Schema.optionalKey(Schema.String),
+  metadata: Schema.optionalKey(HealthConnectMetadata),
+})
+
+const HealthConnectScreenEvent = Schema.Struct({
+  startTime: TimestampInput,
+  endTime: TimestampInput,
+  sourceId: Schema.optionalKey(Schema.String),
+  metadata: Schema.optionalKey(HealthConnectMetadata),
+  packageName: Schema.optionalKey(Schema.String),
+  ...ScreenClassificationFields,
+})
+
+const HealthConnectPayload = Schema.Struct({
+  sleepSessions: Schema.optionalKey(Schema.Array(HealthConnectSession)),
+  exerciseSessions: Schema.optionalKey(Schema.Array(HealthConnectSession)),
+  activeSessions: Schema.optionalKey(Schema.Array(HealthConnectSession)),
+  stepsRecords: Schema.optionalKey(Schema.Array(HealthConnectSession)),
+  screenEvents: Schema.optionalKey(Schema.Array(HealthConnectScreenEvent)),
+})
+
+const GoogleFitPoint = Schema.Struct({
+  startTimeNanos: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  endTimeNanos: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  startTimeMillis: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  endTimeMillis: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  dataTypeName: Schema.optionalKey(Schema.String),
+  originDataSourceId: Schema.optionalKey(Schema.String),
+  value: Schema.optionalKey(Schema.Array(Schema.Struct({
+    intVal: Schema.optionalKey(Schema.Number),
+    fpVal: Schema.optionalKey(Schema.Number),
+    stringVal: Schema.optionalKey(Schema.String),
+  }))),
+})
+
+const GoogleFitDataset = Schema.Struct({
+  dataSourceId: Schema.optionalKey(Schema.String),
+  point: Schema.optionalKey(Schema.Array(GoogleFitPoint)),
+})
+
+const GoogleFitBucket = Schema.Struct({
+  startTimeMillis: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  endTimeMillis: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  dataset: Schema.optionalKey(Schema.Array(GoogleFitDataset)),
+})
+
+const GoogleFitSession = Schema.Struct({
+  startTimeMillis: Schema.Union([Schema.String, Schema.Number]),
+  endTimeMillis: Schema.Union([Schema.String, Schema.Number]),
+  activityType: Schema.optionalKey(Schema.Number),
+  name: Schema.optionalKey(Schema.String),
+  application: Schema.optionalKey(Schema.Struct({ packageName: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String) })),
+})
+
+const GoogleFitPayload = Schema.Struct({
+  bucket: Schema.optionalKey(Schema.Array(GoogleFitBucket)),
+  dataset: Schema.optionalKey(Schema.Array(GoogleFitDataset)),
+  session: Schema.optionalKey(Schema.Array(GoogleFitSession)),
+})
+
+const RawPayload = Schema.Struct({
+  observations: Schema.optionalKey(Schema.Array(Schemas.HealthObservation)),
+  screenEvents: Schema.optionalKey(Schema.Array(RecordedScreenEvent)),
+})
+
+const decodeApplePayload = Schema.decodeUnknownOption(ApplePayload)
+const decodeHealthConnect = Schema.decodeUnknownOption(HealthConnectPayload)
+const decodeGoogleFit = Schema.decodeUnknownOption(GoogleFitPayload)
+const decodeRawPayload = Schema.decodeUnknownOption(RawPayload)
+const decodeStoredObservations = Schema.decodeUnknownOption(Schema.Array(Schemas.HealthObservation))
+const decodeStoredScreenEvents = Schema.decodeUnknownOption(Schema.Array(RecordedScreenEvent))
+
+const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleeprem", "asleepunspecified", "hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleepunspecified", "1", "3", "4", "5"])
+const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
+const googleFitSleepActivities = new Set([72, 109, 110, 111])
+
+function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
+  const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
+  return cleaned === "" ? fallback : cleaned
+}
+
+function parseTimestampMs(raw: string | number | undefined): number | undefined {
+  if (typeof raw === "number") return Number.isSafeInteger(raw) ? raw : Number.isFinite(raw) ? Math.trunc(raw) : undefined
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  if (trimmed === "") return undefined
+  if (/^-?\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10)
+    return Number.isSafeInteger(parsed) ? parsed : undefined
+  }
+  const parsed = Date.parse(trimmed)
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined
+}
+
+module nanos {
+  /** @throws {never} */
+  export function parseNanosToMs(raw: string | number | undefined): number | undefined {
+    if (raw === undefined) return undefined
+    if (typeof raw === "number") return Number.isFinite(raw) ? Math.trunc(raw / 1_000_000) : undefined
+    const trimmed = raw.trim()
+    if (!/^-?\d+$/.test(trimmed)) return undefined
+    try {
+      const ms = Number(BigInt(trimmed) / 1_000_000n)
+      return Number.isSafeInteger(ms) ? ms : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+import { parseNanosToMs } from nanos
+
+function makeSpan(fromMs: number | undefined, untilMs: number | undefined): HealthWindow | undefined {
+  if (fromMs === undefined || untilMs === undefined) return undefined
+  if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(untilMs)) return undefined
+  const span: HealthWindow = { fromMs, untilMs }
+  return validHealthWindow(span) ? span : undefined
+}
+
+function appleSourceId(item: { readonly sourceId?: string; readonly sourceRevision?: { readonly source?: { readonly bundleIdentifier?: string; readonly name?: string } }; readonly sourceName?: string; readonly device?: string }): string {
+  const raw = item.sourceId ?? item.sourceRevision?.source?.bundleIdentifier ?? item.sourceRevision?.source?.name ?? item.sourceName ?? item.device
+  return `apple-health:${normalizeSourceSegment(raw, "device")}`
+}
+
+function healthConnectSourceId(item: { readonly sourceId?: string; readonly metadata?: { readonly dataOrigin?: { readonly packageName?: string }; readonly device?: { readonly manufacturer?: string; readonly model?: string } } }): string {
+  const deviceLabel = [item.metadata?.device?.manufacturer, item.metadata?.device?.model].filter((part): part is string => typeof part === "string" && part.trim() !== "").join("-")
+  const raw = item.sourceId ?? item.metadata?.dataOrigin?.packageName ?? (deviceLabel === "" ? undefined : deviceLabel)
+  return `health-connect:${normalizeSourceSegment(raw, "device")}`
+}
+
+function googleFitSourceId(raw: string | undefined): string {
+  return `google-fit:${normalizeSourceSegment(raw, "device")}`
+}
+
+function deduplicateObservations(items: readonly HealthObservation[]): HealthObservation[] {
+  const seen = new Set<string>()
+  const unique: HealthObservation[] = []
+  for (const item of items) {
+    const key = `${item.subjectId}|${item.sourceId}|${item.kind}|${item.span.fromMs}|${item.span.untilMs}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      unique.push(item)
+    }
+  }
+  return unique
+}
+
+function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
+  const seen = new Set<string>()
+  const unique: RecordedScreenEvent[] = []
+  for (const event of events) {
+    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      unique.push(event)
+    }
+  }
+  return unique
+}
+
+export effect function decodeAppleHealthPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
+  if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Owner identifier is required." })
+  const decoded = decodeApplePayload(payload)
+  if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Payload is not a valid Apple Health export object." })
+  const subjectId = ownerId.trim()
+  const observations: HealthObservation[] = []
+  const screenEvents: RecordedScreenEvent[] = []
+  const samples = [...(decoded.value.samples ?? []), ...(decoded.value.records ?? [])]
+  for (const sample of samples) {
+    const span = makeSpan(parseTimestampMs(sample.startDate), parseTimestampMs(sample.endDate))
+    if (span === undefined) continue
+    const sourceId = appleSourceId(sample)
+    const lowerType = sample.type.toLowerCase()
+    if (lowerType.includes("sleep")) {
+      const valueText = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
+      if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
+      observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
+    } else if (lowerType.includes("screen")) {
+      const event: RecordedScreenEvent = {
+        subjectId,
+        sourceId,
+        fromMs: span.fromMs,
+        untilMs: span.untilMs,
+        platform: "ios",
+        ...(sample.appId === undefined ? {} : { appId: sample.appId }),
+        ...(sample.bundleId === undefined ? {} : { bundleId: sample.bundleId }),
+        ...(sample.classification === undefined ? {} : { classification: sample.classification }),
+        ...(sample.screenOn === undefined ? {} : { screenOn: sample.screenOn }),
+        ...(sample.deviceLocked === undefined ? {} : { deviceLocked: sample.deviceLocked }),
+        ...(sample.foreground === undefined ? {} : { foreground: sample.foreground }),
+      }
+      screenEvents.push(event)
+      const active = screenEventToObservation(event)
+      if (active !== undefined) observations.push(active)
+    } else if (lowerType.includes("step") || lowerType.includes("active") || lowerType.includes("workout") || lowerType.includes("exercise") || lowerType.includes("distance")) {
+      observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
+    }
+  }
+  for (const workout of decoded.value.workouts ?? []) {
+    const span = makeSpan(parseTimestampMs(workout.startDate), parseTimestampMs(workout.endDate))
+    if (span === undefined) continue
+    observations.push({ subjectId, sourceId: appleSourceId(workout), kind: "ActivityInterval", span })
+  }
+  return {
+    provider: "apple_health",
+    observations: deduplicateObservations(observations),
+    screenEvents: deduplicateScreenEvents(screenEvents),
+  }
+}
+
+export effect function decodeHealthConnectPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
+  if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Owner identifier is required." })
+  const decoded = decodeHealthConnect(payload)
+  if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Payload is not a valid Android Health Connect object." })
+  const subjectId = ownerId.trim()
+  const observations: HealthObservation[] = []
+  const screenEvents: RecordedScreenEvent[] = []
+  for (const sleep of decoded.value.sleepSessions ?? []) {
+    const span = makeSpan(parseTimestampMs(sleep.startTime), parseTimestampMs(sleep.endTime))
+    if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(sleep), kind: "SleepInterval", span })
+  }
+  const activityItems = [
+    ...(decoded.value.exerciseSessions ?? []),
+    ...(decoded.value.activeSessions ?? []),
+    ...(decoded.value.stepsRecords ?? []),
+  ]
+  for (const activity of activityItems) {
+    const span = makeSpan(parseTimestampMs(activity.startTime), parseTimestampMs(activity.endTime))
+    if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(activity), kind: "ActivityInterval", span })
+  }
+  for (const screen of decoded.value.screenEvents ?? []) {
+    const span = makeSpan(parseTimestampMs(screen.startTime), parseTimestampMs(screen.endTime))
+    if (span === undefined) continue
+    const appId = screen.appId ?? screen.packageName
+    const event: RecordedScreenEvent = {
+      subjectId,
+      sourceId: healthConnectSourceId(screen),
+      fromMs: span.fromMs,
+      untilMs: span.untilMs,
+      platform: "android",
+      ...(appId === undefined ? {} : { appId }),
+      ...(screen.classification === undefined ? {} : { classification: screen.classification }),
+      ...(screen.screenOn === undefined ? {} : { screenOn: screen.screenOn }),
+      ...(screen.deviceLocked === undefined ? {} : { deviceLocked: screen.deviceLocked }),
+      ...(screen.foreground === undefined ? {} : { foreground: screen.foreground }),
+    }
+    screenEvents.push(event)
+    const active = screenEventToObservation(event)
+    if (active !== undefined) observations.push(active)
+  }
+  return {
+    provider: "health_connect",
+    observations: deduplicateObservations(observations),
+    screenEvents: deduplicateScreenEvents(screenEvents),
+  }
+}
+
+export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
+  if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Owner identifier is required." })
+  const decoded = decodeGoogleFit(payload)
+  if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Payload is not a valid Google Fit object." })
+  const subjectId = ownerId.trim()
+  const observations: HealthObservation[] = []
+  const screenEvents: RecordedScreenEvent[] = []
+  const datasets = [
+    ...(decoded.value.dataset ?? []),
+    ...(decoded.value.bucket ?? []).flatMap((bucket) => bucket.dataset ?? []),
+  ]
+  for (const dataset of datasets) {
+    const datasetSource = dataset.dataSourceId
+    for (const point of dataset.point ?? []) {
+      const fromMs = parseTimestampMs(point.startTimeMillis) ?? parseNanosToMs(point.startTimeNanos)
+      const untilMs = parseTimestampMs(point.endTimeMillis) ?? parseNanosToMs(point.endTimeNanos)
+      const span = makeSpan(fromMs, untilMs)
+      if (span === undefined) continue
+      const sourceId = googleFitSourceId(point.originDataSourceId ?? datasetSource)
+      const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
+      if (dataType.includes("sleep")) {
+        const segmentCode = point.value?.[0]?.intVal
+        if (segmentCode === 1 || segmentCode === 3) continue
+        observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
+      } else if (dataType.includes("screen")) {
+        const label = point.value?.[0]?.stringVal
+        const event: RecordedScreenEvent = {
+          subjectId,
+          sourceId,
+          fromMs: span.fromMs,
+          untilMs: span.untilMs,
+          platform: "android",
+          ...(label === undefined ? {} : { classification: label }),
+        }
+        screenEvents.push(event)
+        const active = screenEventToObservation(event)
+        if (active !== undefined) observations.push(active)
+      } else {
+        observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
+      }
+    }
+  }
+  for (const session of decoded.value.session ?? []) {
+    const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
+    if (span === undefined) continue
+    const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
+    const isSleep = (session.activityType !== undefined && googleFitSleepActivities.has(session.activityType))
+      || (session.name?.toLowerCase().includes("sleep") ?? false)
+    observations.push({ subjectId, sourceId, kind: isSleep ? "SleepInterval" : "ActivityInterval", span })
+  }
+  return {
+    provider: "google_fit",
+    observations: deduplicateObservations(observations),
+    screenEvents: deduplicateScreenEvents(screenEvents),
+  }
+}
+
+export effect function decodeHealthConnectorPayload(
+  ownerId: string,
+  provider: HealthProviderKind,
+  payload: unknown,
+): DecodedHealthBatch!HealthPayloadInvalid {
+  switch (provider) {
+    case "apple_health":
+      return try decodeAppleHealthPayload(ownerId, payload)
+    case "health_connect":
+      return try decodeHealthConnectPayload(ownerId, payload)
+    case "google_fit":
+      return try decodeGoogleFitPayload(ownerId, payload)
+    case "raw": {
+      if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
+      const decoded = decodeRawPayload(payload)
+      if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
+      const subjectId = ownerId.trim()
+      const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId))
+      const derivedScreen = screenEvents.flatMap((event) => {
+        const obs = screenEventToObservation(event)
+        return obs === undefined ? [] : [obs]
+      })
+      const observations = deduplicateObservations([
+        ...(decoded.value.observations ?? []).filter((item) => item.subjectId === subjectId && item.sourceId !== "" && validHealthWindow(item.span)),
+        ...derivedScreen,
+      ])
+      return { provider: "raw", observations, screenEvents }
+    }
+  }
+}
+
+const observationsKey = (ownerId: string) => `health:observations:${ownerId}`
+const screenEventsKey = (ownerId: string) => `health:screen-events:${ownerId}`
+
+function storeFailure(operation: string, cause: unknown): HealthReadFailed {
+  const detail = cause instanceof Error ? cause.message : String(cause)
+  return new HealthReadFailed({ reason: `Health store ${operation} failed: ${detail}` })
+}
+
+export function createMemoryHealthCache(): HealthCache {
+  const entries = new Map<string, unknown>()
+  return {
+    getCache: <T>(key: string) => Promise.resolve(entries.get(key) as T | undefined),
+    setCache: <T>(key: string, value: T) => {
+      entries.set(key, value)
+      return Promise.resolve(true)
+    },
+    deleteCache: (key: string) => Promise.resolve(entries.delete(key)),
+  }
+}
+
+export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStore!! {
+  const serialize = (try Semaphore.make(1)).withPermits(1)
+
+  effect function readObservations(ownerId: string): HealthObservation[]!HealthReadFailed {
+    const raw = try tryPromise({
+      try: () => cache.getCache<unknown>(observationsKey(ownerId)),
+      catch: (cause) => storeFailure("read observations", cause),
+    })
+    if (raw === undefined) return []
+    const decoded = decodeStoredObservations(raw)
+    if (Option.isNone(decoded)) throw new HealthReadFailed({ reason: `Stored health observations for "${ownerId}" are invalid.` })
+    return [...decoded.value]
+  }
+
+  effect function writeObservations(ownerId: string, items: readonly HealthObservation[]): void!HealthReadFailed {
+    const saved = try tryPromise({
+      try: () => cache.setCache(observationsKey(ownerId), [...items]),
+      catch: (cause) => storeFailure("write observations", cause),
+    })
+    if (!saved) throw new HealthReadFailed({ reason: `Cache refused to store health observations for "${ownerId}".` })
+  }
+
+  effect function readScreenEvents(ownerId: string): RecordedScreenEvent[]!HealthReadFailed {
+    const raw = try tryPromise({
+      try: () => cache.getCache<unknown>(screenEventsKey(ownerId)),
+      catch: (cause) => storeFailure("read screen events", cause),
+    })
+    if (raw === undefined) return []
+    const decoded = decodeStoredScreenEvents(raw)
+    if (Option.isNone(decoded)) throw new HealthReadFailed({ reason: `Stored screen events for "${ownerId}" are invalid.` })
+    return [...decoded.value]
+  }
+
+  effect function writeScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): void!HealthReadFailed {
+    const saved = try tryPromise({
+      try: () => cache.setCache(screenEventsKey(ownerId), [...events]),
+      catch: (cause) => storeFailure("write screen events", cause),
+    })
+    if (!saved) throw new HealthReadFailed({ reason: `Cache refused to store screen events for "${ownerId}".` })
+  }
+
+  effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
+    if (ownerId === "" || items.length === 0) return 0
+    return try serialize(effect {
+      const existing = try readObservations(ownerId)
+      const merged = deduplicateObservations([...existing, ...items])
+      try writeObservations(ownerId, merged)
+      return merged.length - existing.length
+    })
+  }
+
+  effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
+    if (ownerId === "" || events.length === 0) return 0
+    return try serialize(effect {
+      const existing = try readScreenEvents(ownerId)
+      const merged = deduplicateScreenEvents([...existing, ...events])
+      try writeScreenEvents(ownerId, merged)
+      return merged.length - existing.length
+    })
+  }
+
+  return {
+    observations: (ownerId, window, kind) => effect {
+      if (ownerId === "" || !validHealthWindow(window)) return []
+      return observationsFor(try readObservations(ownerId), ownerId, window, kind)
+    },
+    allObservations: (ownerId) => effect {
+      if (ownerId === "") return []
+      return try readObservations(ownerId)
+    },
+    screenEvents: (ownerId) => effect {
+      if (ownerId === "") return []
+      return try readScreenEvents(ownerId)
+    },
+    addObservations: appendObservations,
+    addScreenEvents: appendScreenEvents,
+    ingest: (ownerId, provider, payload) => effect {
+      const batch = try decodeHealthConnectorPayload(ownerId, provider, payload)
+      const ingestedObservations = try appendObservations(ownerId, batch.observations)
+      const ingestedScreenEvents = try appendScreenEvents(ownerId, batch.screenEvents)
+      const byKind = {
+        SleepInterval: batch.observations.filter((item) => item.kind === "SleepInterval").length,
+        ScreenInterval: batch.observations.filter((item) => item.kind === "ScreenInterval").length,
+        ActivityInterval: batch.observations.filter((item) => item.kind === "ActivityInterval").length,
+      }
+      const sources = [...new Set([...batch.observations.map((item) => item.sourceId), ...batch.screenEvents.map((event) => event.sourceId)])].sort()
+      return { provider, ingestedObservations, ingestedScreenEvents, sources, byKind }
+    },
+  }
+}
+
+export function runtimeHealthConnectorLayer(cache: HealthCache): Layer.Layer<HealthConnector> {
+  return Layer.effect(HealthConnector, runtimeHealthStore(cache))
+}
+
+export effect function inMemoryHealthStore(seed: readonly HealthObservation[] = []): RuntimeHealthStore!HealthReadFailed {
+  const store = try runtimeHealthStore(createMemoryHealthCache())
+  for (const item of seed) try store.addObservations(item.subjectId, [item])
+  return store
+}
+
+export function inMemoryHealthConnectorLayer(seed: readonly HealthObservation[] = []): Layer.Layer<HealthConnector, HealthReadFailed> {
+  return Layer.effect(HealthConnector, inMemoryHealthStore(seed))
+}
+
+const runtimeStores = new WeakMap<IAgentRuntime, Promise<RuntimeHealthStore>>()
+
+export function runtimeHealthStoreFor(runtime: IAgentRuntime): Promise<RuntimeHealthStore> {
+  const existing = runtimeStores.get(runtime)
+  if (existing !== undefined) return existing
+  const created = runPromise(runtimeHealthStore(runtime))
+  runtimeStores.set(runtime, created)
+  return created
+}
+
+export effect function summarizeIntervals(
+  ownerId: string,
+  window: HealthWindow,
+  kind: ObservationKind,
+): IntervalSummary!(HealthReadFailed | InvalidHealthWindow)!HealthConnector {
+  if (!Number.isSafeInteger(window.fromMs) || !Number.isSafeInteger(window.untilMs) || !validHealthWindow(window)) {
+    throw new InvalidHealthWindow()
+  }
+  if (ownerId === "") return { observations: [], coveredMs: 0 }
+  const connector = try HealthConnector
+  const observations = observationsFor(try connector.observations(ownerId, window, kind), ownerId, window, kind)
+  const spans = observations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
+  return { observations, coveredMs: intervalCoverage(spans, window) }
+}

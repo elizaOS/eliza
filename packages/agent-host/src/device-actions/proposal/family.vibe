@@ -30,11 +30,14 @@ export interface NegotiatedDevice {
   admit(operation: unknown): CheckedOperation | undefined
 }
 
+export type ReplyBefore = { readonly kind: "Unread" } | { readonly kind: "Read"; readonly text: string }
+
 export interface DeviceTurn extends NegotiatedDevice {
   readonly runtime: IAgentRuntime
   readonly by: Sender<SessionOwner>
   readonly message: Memory & { readonly id: UUID }
   readonly ownerText: string
+  readonly replyBefore?: ReplyBefore
   readonly observation: typeof Observation.Type | undefined
   readonly completedActionNavigation: boolean
   readonly completesReads: boolean
@@ -51,7 +54,9 @@ export interface DeviceTurn extends NegotiatedDevice {
 export type Grounding =
   | { readonly kind: "Grounded"; readonly operation: DeviceOperation; readonly grounding?: ProposalGrounding }
   | { readonly kind: "Refused"; readonly code: string; readonly forModel: string; readonly forOwner: string; readonly safetyCopy?: boolean }
-  | { readonly kind: "Coached"; readonly code: string; readonly forModel: string }
+  | Coaching
+
+export type Coaching = { readonly kind: "Coached"; readonly code: string; readonly forModel: string }
 
 export interface ReadContinuation {
   readonly operation?: DeviceOperation
@@ -92,6 +97,7 @@ export interface DeviceProposalFamily {
   readonly guidance: (device: NegotiatedDevice) => readonly string[]
   now?(turn: DeviceTurn): string | undefined
   prepare?(operation: unknown): unknown
+  unformed?(operation: unknown, turn: DeviceTurn): Coaching | undefined
   ground(proposed: CheckedOperation, turn: DeviceTurn, asked?: unknown): Grounding!DeviceStoreUnavailable
   proposedText(operation: DeviceOperation, pending: PendingRequest): ProposalText | undefined
   settledText(operation: DeviceOperation, result: unknown, timeZone: string | undefined): ProposalText | undefined
@@ -100,9 +106,10 @@ export interface DeviceProposalFamily {
 
 function ownersScreen(operation: DeviceOperation | undefined): boolean {
   switch (operation?.type) {
-    case "phone_keypad": case "contact_create": case "calendar_create_local": case "calendar_edit_local": case "calendar_read_day": case "messages_read_recent": case "calls_read_recent": return true
+    case "phone_keypad": case "contact_create": case "calendar_create_local": case "calendar_edit_local": case "calendar_read_day": case "calendar_read_next": case "messages_read_recent": case "calls_read_recent": return true
     case "sms_compose": return opensConversation(operation)
     case "system_volume": case "system_appearance": case "system_text_size": return true
+    case "photos_filter": case "photos_open": return true
     default: return false
   }
 }

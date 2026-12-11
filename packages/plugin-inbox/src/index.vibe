@@ -1,27 +1,203 @@
-// spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"
-import { showsApp, type AgentPlugin } from "@elizaos/agent-host"
-import { inboxAccessProvider } from "./agent/access.vibe"
-import { inboxComposeAction } from "./agent/compose.vibe"
-import { inboxContext, inboxReadAction } from "./agent/read.vibe"
+// spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
+import { showsApp, turnNotes, type AgentPlugin } from "@elizaos/agent-host"
+import type { IAgentRuntime } from "@elizaos/core"
 import { instances as managedReadSettings } from "../gen/inbox__managedRead.effect.vibe"
+import { inboxAccessProvider } from "./agent/access.vibe"
+import { inboxComposeAction, namedRecipientNote } from "./agent/compose.vibe"
+import { buildPromotedInboxActions } from "./agent/inbox-action.vibe"
+import { crossChannelContextProvider, inboxPolicyProvider, inboxTriageProvider } from "./agent/providers.vibe"
+import { inboxContext, inboxReadAction } from "./agent/read.vibe"
+import { inboxRoutes } from "./agent/routes.vibe"
+import { clearInboxChannelBindings } from "./inbox/aggregate.vibe"
+import { clearPriorityScoreCacheForRuntime } from "./inbox/priority-scoring.vibe"
+import { clearInboxRepository } from "./inbox/repository.vibe"
+import { InboxService } from "./inbox/service.vibe"
 
 export { inboxAccess, inboxAccessProvider } from "./agent/access.vibe"
-export { emailDraftAnswer, inboxComposeAction } from "./agent/compose.vibe"
-export { managedInboxRead, inboxReadAction, inboxReadActionName, type ManagedReadAnswer, type ManagedReadRequest } from "./agent/read.vibe"
-export { agentGmailClient, cloudLinkTransport, gmailTransportOf } from "./agent/cloud.vibe"
 export { brokerTransport } from "./agent/broker.vibe"
+export { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers } from "./agent/choice-markers.vibe"
+export { agentGmailClient, cloudLinkTransport, gmailTransportOf } from "./agent/cloud.vibe"
+export { emailDraftAnswer, inboxComposeAction } from "./agent/compose.vibe"
+export {
+  INBOX_ACTION_NAME,
+  INBOX_SUBACTIONS,
+  InboxQueueError,
+  buildPromotedInboxActions,
+  executeInboxQueueOperation,
+  inboxAction,
+  type InboxActionParameters,
+  type InboxQueueOperationResult,
+  type InboxSendAuthorization,
+  type InboxSubaction,
+} from "./agent/inbox-action.vibe"
+export {
+  INBOX_POLICY_PREFIX,
+  crossChannelContextProvider,
+  inboxPolicyProvider,
+  inboxTriageProvider,
+} from "./agent/providers.vibe"
+export { managedInboxRead, managedReadSession, inboxReadAction, inboxReadActionName, type ManagedReadAnswer, type ManagedReadRequest, type ManagedReadSession } from "./agent/read.vibe"
+export { inboxRoutes, type InboxRouteRuntimeTarget } from "./agent/routes.vibe"
+
+export {
+  buildGmailReplyPreviewLines,
+  buildInboxSummary,
+  canClaimCleanEmptyInbox,
+  compareInboxItemsByReceivedAt,
+  createGmailMessageId,
+  dedupeInboxItems,
+  fetchInboxItems,
+  getInboxDispatchers,
+  normalizeGeneratedGmailReplyDraftBody,
+  normalizeInboxPlatform,
+  resolveInboxPlatforms,
+  setInboxDispatchers,
+  setInboxFetchers,
+  stripSubjectReplyPrefixes,
+  type InboxArchiveDispatcher,
+  type InboxFetcher,
+  type InboxFetchers,
+  type InboxReplyDispatcher,
+} from "./inbox/aggregate.vibe"
+export { DEFAULT_INBOX_TRIAGE_CONFIG, loadInboxTriageConfig } from "./inbox/config.vibe"
+export { buildDeepLink, resolveChannelName } from "./inbox/deep-links.vibe"
+export { extractAsciiEmailAddress, extractLooseEmailAddress, isSafeHeaderEmailAddress } from "./inbox/email-address.vibe"
+export {
+  curateEmailCandidates,
+  wrapUntrustedEmailCurationContent,
+  type CurationBulkReview,
+  type CurationDecision,
+  type CurationReason,
+  type EmailCurationAction,
+  type EmailCurationBody,
+  type EmailCurationCandidate,
+  type EmailCurationCitation,
+  type EmailCurationCitationSource,
+  type EmailCurationConfidenceBand,
+  type EmailCurationEvidence,
+  type EmailCurationEvidenceEffect,
+  type EmailCurationEvidenceKind,
+  type EmailCurationIdentityContext,
+  type EmailCurationIdentityHook,
+  type EmailCurationIdentityKind,
+  type EmailCurationInput,
+  type EmailCurationMode,
+  type EmailCurationOutput,
+  type EmailCurationPerson,
+  type EmailCurationPolicy,
+  type EmailCurationPolicyEffect,
+  type EmailCurationPolicyHook,
+  type EmailCurationPolicyHookContext,
+  type EmailCurationResolvedIdentity,
+  type EmailCurationSpan,
+  type EmailCurationThreadContext,
+} from "./inbox/email-curation.vibe"
+export {
+  INBOX_PRIORITY_FLAGS_UNBOUNDED,
+  MAX_INBOX_PRIORITY_FLAGS_DEPTH,
+  MAX_INBOX_PRIORITY_FLAGS_NODES,
+  MAX_INBOX_PRIORITY_FLAGS_OUTPUT,
+  PriorityFlagsUnbounded,
+  parseFlags,
+  parseFlagsEffect,
+} from "./inbox/priority-flags.vibe"
+export {
+  scoreInboxMessages,
+  type PriorityCategory,
+  type PriorityScore,
+  type PriorityScoringMessage,
+  type ScoreInboxMessagesOptions,
+} from "./inbox/priority-scoring.vibe"
+export { reflectOnAutoReply, reflectOnSendConfirmation } from "./inbox/reflection.vibe"
+export {
+  InboxRepository,
+  namesShareWholeTokens,
+  triageQueueSession,
+  type TriageQueueSession,
+} from "./inbox/repository.vibe"
+export {
+  InboxService,
+  type CurateOptions,
+  type CuratedMessage,
+  type TriageOptions,
+  type TriageRunResult,
+  type TriageWithCurationResult,
+  type TriagedMessage,
+} from "./inbox/service.vibe"
+export {
+  INBOX_TRIAGE_INSTRUCTIONS,
+  InboxTriageClassificationError,
+  buildTriagePrompt,
+  classifyMessages,
+  parseTriageResults,
+} from "./inbox/triage-classifier.vibe"
+export {
+  InboxUnsubscribeService,
+  UnsubscribeRefused,
+  classifyUnsubscribeMethod,
+  isOneClickPostHeader,
+  parseListUnsubscribeTargets,
+  parseMailtoUnsubscribe,
+  performSsrfGuardedUnsubscribe,
+  type UnsubscribeFetch,
+  type UnsubscribeHttpResponse,
+  type UnsubscribeHttpTransport,
+  type UnsubscribeMailGateway,
+  type UnsubscribeMessageInput,
+} from "./inbox/unsubscribe.vibe"
+export {
+  INBOX_PLATFORMS,
+  type DeferredInboxDraft,
+  type EmailSubscriptionScanResult,
+  type EmailSubscriptionScanSummary,
+  type EmailSubscriptionSender,
+  type EmailUnsubscribeMethod,
+  type EmailUnsubscribeRecord,
+  type EmailUnsubscribeRequest,
+  type EmailUnsubscribeStatus,
+  type InboundMessage,
+  type InboxAutoReplyConfig,
+  type InboxDegradedPlatform,
+  type InboxItem,
+  type InboxPlatform,
+  type InboxSummaryEntry,
+  type InboxTriageConfig,
+  type InboxTriageRules,
+  type OwnerAction,
+  type TriageClassification,
+  type TriageEntry,
+  type TriageExample,
+  type TriageResult,
+  type TriageUrgency,
+} from "./inbox/types.vibe"
 
 export const inboxPluginName = "@elizaos/plugin-inbox"
 
-for (const action of [inboxReadAction, inboxComposeAction]) showsApp(action, inboxContext.id)
+const pluginRuntimes = new WeakMap<AgentPlugin, IAgentRuntime>()
+
+const allInboxActions = [inboxReadAction, inboxComposeAction, ...buildPromotedInboxActions()]
+
+for (const action of allInboxActions) showsApp(action, inboxContext.id)
+turnNotes.set(inboxComposeAction, (_runtime, message) => namedRecipientNote(typeof message.content.text === "string" ? message.content.text : ""))
 
 export const inboxPlugin: AgentPlugin = {
   name: inboxPluginName,
-  description: "Reads the owner's connected Gmail fresh and bounded, hands a new email to the phone's own composer, and reports Gmail access; sending and mailbox changes stay with the owner in Inbox",
-  actions: [inboxReadAction, inboxComposeAction],
-  providers: [inboxAccessProvider],
+  description: "Unified cross-channel inbox triage, fresh bounded Gmail reads, phone composer handoff, email curation, SSRF-guarded unsubscribe, and owner-gated inbox providers",
+  actions: allInboxActions,
+  providers: [inboxPolicyProvider, inboxAccessProvider, inboxTriageProvider, crossChannelContextProvider],
+  routes: inboxRoutes(() => pluginRuntimes.get(inboxPlugin)),
+  services: [InboxService],
   settings: managedReadSettings.Setting,
-  init: async (_config, runtime) => { runtime.contexts.tryRegister(inboxContext) },
+  init: async (_config, runtime) => {
+    pluginRuntimes.set(inboxPlugin, runtime)
+    runtime.contexts.tryRegister(inboxContext)
+  },
+  dispose: async (runtime) => {
+    clearInboxRepository(String(runtime.agentId))
+    clearInboxChannelBindings(runtime)
+    clearPriorityScoreCacheForRuntime(runtime)
+    if (pluginRuntimes.get(inboxPlugin) === runtime) pluginRuntimes.delete(inboxPlugin)
+  },
 }
 
 export default inboxPlugin

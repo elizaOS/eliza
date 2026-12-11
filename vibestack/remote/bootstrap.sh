@@ -41,6 +41,68 @@ install_node() {
   )
 }
 
+# ------------------------------------------------------------------ memory
+# memory_overflow: a run that outgrows its memory limit is slowed, its coldest
+# pages compressed in RAM (zswap), rather than killed. zswap is turned on at
+# every boot; the user's runs may swap (a box image may forbid it to every
+# user); and, when disk space allows, swap slots are reserved up to the amount
+# of RAM on the box. Each Vibestack scope enables swap only with writeback disabled.
+# Needs passwordless sudo; without it runs stay as they were.
+memory_overflow() {
+  if ! { [ -d /sys/module/zswap ] && [ -f /sys/fs/cgroup/user.slice/memory.zswap.writeback ] && command -v systemctl >/dev/null && sudo -n true 2>/dev/null; }; then
+    note "zswap, cgroup controls or passwordless sudo unavailable: memory overflow cannot be compressed"
+    return 0
+  fi
+  # zsmalloc packs compressed pages densely (the zbud default holds two to a page). With no shrinker zswap moves
+  # nothing to the disk on its own; a page it cannot hold goes to the disk only from a cgroup that allows that, and
+  # each run's scope does not, while the rest of the box may.
+  printf 'w /sys/module/zswap/parameters/%s\n' 'zpool - - - - zsmalloc' 'compressor - - - - zstd' 'max_pool_percent - - - - 25' 'shrinker_enabled - - - - N' 'enabled - - - - Y' \
+    | sudo -n tee /etc/tmpfiles.d/vibestack-zswap.conf >/dev/null || note "could not keep zswap on across boots"
+  sudo -n systemd-tmpfiles --create /etc/tmpfiles.d/vibestack-zswap.conf 2>/dev/null || note "could not apply the zswap settings"
+  if [ "$(cat /sys/module/zswap/parameters/enabled 2>/dev/null)" != Y ]; then
+    note "could not turn zswap on"
+    return 0
+  fi
+  local want file=/swapfile-vibestack free swap
+  want=$(awk '/^MemTotal:/ { ram = $2 } /^SwapTotal:/ { swap = $2 } END { printf "%.0f\n", (ram - swap) * 1024 }' /proc/meminfo)
+  free=$(df -Pk / | awk 'NR == 2 { printf "%.0f\n", $4 * 1024 }') || free=0
+  # A bootstrap stopped before swapon leaves a file no swap uses; it is made again.
+  if [ -e "$file" ] && ! grep -q "^$file " /proc/swaps && ! sudo -n swapon "$file" 2>/dev/null; then sudo -n rm -f "$file" || true; fi
+  if [ "$want" -gt $(( 1024 * 1024 * 1024 )) ] && ! [ -e "$file" ] && [ "${free:-0}" -gt $(( want * 4 )) ]; then
+    if sudo -n fallocate -l "$want" "$file" && sudo -n chmod 600 "$file" && sudo -n mkswap -q "$file" >/dev/null && sudo -n swapon "$file"; then
+      grep -q "^$file " /etc/fstab || echo "$file none swap sw 0 0" | sudo -n tee -a /etc/fstab >/dev/null || note "could not keep the swap slots across boots"
+    else
+      sudo -n swapoff "$file" 2>/dev/null || true
+      sudo -n rm -f "$file" || true
+      note "could not add swap slots"
+    fi
+  fi
+  swap=$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)
+  if [ "${swap:-0}" -gt 0 ]; then
+    sudo -n systemctl set-property user.slice MemorySwapMax=infinity 2>/dev/null || note "could not let runs swap"
+  else
+    note "no swap slots for compressed overflow"
+  fi
+}
+
+# -------------------------------------------------------------- toolchains
+# toolchain_homes: an image may keep Rust's toolchains outside the home
+# directory and find them through RUSTUP_HOME (/etc/environment). A tool that
+# passes on only part of its environment drops it (turbo's strict env mode),
+# and rustup then looks in ~/.rustup, finds no toolchain and runs no cargo.
+# ~/.rustup links to the image's, unless it holds toolchains of its own; one
+# without them (rustup writes a settings.toml there) is kept beside it.
+toolchain_homes() {
+  local image="${RUSTUP_HOME:-}" home="$HOME/.rustup"
+  if [ -z "$image" ] && [ -r /etc/environment ]; then
+    image="$(sed -n 's/^RUSTUP_HOME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/environment | tail -n 1)"
+  fi
+  if [ -z "$image" ] || ! [ -d "$image/toolchains" ] || [ "$image" = "$home" ] || [ -L "$home" ]; then return 0; fi
+  if [ -n "$(ls -A "$home/toolchains" 2>/dev/null)" ]; then return 0; fi
+  if [ -e "$home" ] && ! mv -T "$home" "$home.before-vibestack-$$" 2>/dev/null; then note "could not move $home aside"; return 0; fi
+  ln -s "$image" "$home" || note "could not link $home to $image"
+}
+
 # ---------------------------------------------------------------- bootstrap
 # bootstrap <node-version>: install the shared toolchain once per box.
 cmd_bootstrap() {
@@ -109,12 +171,14 @@ cmd_bootstrap() {
       note "could not install corepack"
     fi
   fi
+  memory_overflow
+  toolchain_homes
   # Services and `systemd-run --user` need a user manager that outlives SSH sessions.
   if command -v loginctl >/dev/null && [ -d /run/systemd/system ]; then
     sudo -n loginctl enable-linger "$USER" >/dev/null 2>&1 || true
   fi
   # Mirror the laptop's home path (e.g. /Users/me) so worktree paths match.
-  if [ -n "$laptop_home" ] && [[ "$laptop_home" =~ ^/[A-Za-z0-9._/-]+$ ]] && [ ! -w "$laptop_home" ]; then
+  if [ -n "$laptop_home" ] && [[ "$laptop_home" =~ ^/(Users|home)/[A-Za-z0-9._-]+$ ]] && [ "${laptop_home##*/}" != "." ] && [ "${laptop_home##*/}" != ".." ] && [ ! -w "$laptop_home" ]; then
     if ! { sudo -n mkdir -p "$laptop_home" && sudo -n chown "$(id -u):$(id -g)" "$laptop_home"; } 2>/dev/null; then
       note "cannot create $laptop_home; worktrees will live under ~/vs"
     fi

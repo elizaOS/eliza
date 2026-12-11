@@ -1,7 +1,6 @@
 // spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"; spec/agent/voice/clientAudio.md, "A WAV holds every sample in order as mono PCM16 behind a 44-byte header"
 import { Effect } from "effect"
 import type { CaptureAudioPort, CaptureContext, CaptureNode } from "../../src/voice/capture.vibe"
-import { browserCaptureAudio } from "../../src/voice/capture-browser.ts"
 import type {
   PlayerEvent, ProgressiveSpeechSource, SpeechAudioFrame, SpeechEndFrame, SpeechMedia, SpeechMediaSource, SpeechPlayer, SpeechSourceBuffer,
 } from "../../src/voice/playback.vibe"
@@ -104,7 +103,15 @@ export function fakeCaptureAudio(options: { readonly workletFails?: boolean } = 
       opened.push(context)
       return context
     },
-    samples: (context, receive) => browserCaptureAudio.samples(context as unknown as AudioContext, receive),
+    samples: (context, receive) => {
+      const worklet = new FakeWorkletNode(context, "eliza-capture-samples")
+      const { port } = worklet
+      port.onmessage = (event: MessageEvent<unknown>) => receive(event.data)
+      return {
+        node: worklet,
+        stop: () => { port.onmessage = null; port.postMessage("stop"); port.close() },
+      }
+    },
   }
 }
 

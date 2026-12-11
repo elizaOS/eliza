@@ -262,9 +262,9 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
     finishSignIn: effect (code, state) => {
       const asked = pending.get(state)
       if (asked === undefined) throw signInFailed("SLACK_SIGN_IN_UNKNOWN", "This Slack sign-in is unknown or was already used. Start again.")
-      pending.delete(state)
       const at = try Clock.currentTimeMillis
       const returned = model.send({ type: "codeReturned", nonce: asked.nonce, at: Math.floor(at / 1000) }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_EXPIRED", "This Slack sign-in took longer than ten minutes. Start again.") }
+      pending.delete(state)
       const failed = effect (code: string, message: string) => {
         model.send({ type: "exchangeFailed", nonce: asked.nonce }) catch () => undefined
         throw signInFailed(code, message)

@@ -250,4 +250,26 @@ test("a build rewrites only what changed and returns those files, and the ESLint
   expect(await lint("good.tsx", withSerif, 'export const S = () => <p className="font-serif">x</p>\n')).toEqual([])
   expect((await lint("scales.tsx", withScales)).map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId]))
     .toEqual(Array.from({ length: 12 }, (_, i) => [3 + i, restricted]))
+
+  const stringKeys = await lint("string-keys.tsx", eslint, 'const s = { "background-color": "red", "color": "blue" }\nexport const A = () => <div style={s} />\n')
+  expect(stringKeys.map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId])).toEqual([[1, literal], [1, literal]])
+
+  const multilineGood = await lint("multiline-good.tsx", eslint, '/* eslint-disable-next-line design-system/no-literal-colors\n   -- brand SVG color\n */\nexport const B = () => <svg fill="#4f46e5" />\n')
+  expect(multilineGood).toEqual([])
+
+  const multilineBad = await lint("multiline-bad.tsx", eslint, '/* eslint-disable-next-line\n   design-system/no-literal-colors\n */\nexport const C = () => <svg fill="#4f46e5" />\n')
+  expect(multilineBad.map(({ ruleId, message }: { ruleId: string; message: string }) => [ruleId, message])).toEqual([[literal, expect.stringContaining("-- <reason>")]])
+
+  const radiusMsg = await lint("radius.tsx", eslint, 'export const R = () => <p className="rounded-2xl">r</p>\n')
+  expect(radiusMsg[0]?.message).toContain("Use a radius token: rounded-sm")
+
+  const special = parseTokens({
+    ...tokens,
+    font: { ...tokens.font, sans: "Inter | sans-serif" },
+    keyframes: { fade: "0% { opacity: 0; }\n100% { opacity: 1; }" },
+  })
+  const escapedDoc = syncDoc(readFileSync(join(dir, "design.md"), "utf8"), special)
+  expect(escapedDoc).toContain("| `font.sans` | Inter \\| sans-serif |")
+  expect(escapedDoc).toContain("| `keyframes.fade` | 0% { opacity: 0; } 100% { opacity: 1; } |")
+  expect(check(special, escapedDoc)).toEqual([])
 }, 60_000)

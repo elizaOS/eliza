@@ -1,0 +1,28 @@
+// spec/core/batchQueue.md, "Story: Schedule one drain at a time"; spec/core/batchQueue.md, "Story: Dispose the queue and optionally flush urgent work"; spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"
+import { assert, it } from "@effect/vitest"
+import { BatchQueue, PriorityQueue } from "../src/index.vibe"
+
+it('A queue configured with a non-finite batch size still drains, and a fractional dequeue count takes whole items only (spec/core/batchQueue.md, "Story: Schedule one drain at a time"; spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items")', async () => {
+  const processed: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "batch-size-normalization",
+    batchSize: Number.NaN,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      processed.push(item)
+    },
+  })
+  queue.enqueue("first")
+  queue.enqueue("second")
+  assert.strictEqual(await queue.drain(), 1)
+  assert.deepStrictEqual(processed, ["first"])
+  assert.strictEqual(queue.size, 1)
+
+  const priorities = new PriorityQueue<string>({ getPriority: () => "normal" })
+  priorities.enqueue("a")
+  priorities.enqueue("b")
+  assert.deepStrictEqual(priorities.dequeueBatch(1.5), ["a"])
+  assert.deepStrictEqual(priorities.dequeueBatch(Number.NaN), [])
+  assert.strictEqual(priorities.size, 1)
+})

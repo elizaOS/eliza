@@ -38,7 +38,7 @@ export interface Spec {
  * project or in std/, or std/machine.md, which says what a machine is to them. Quint evaluates a kind's rules on each
  * instance (gen/kinds.ts); nothing translates one, so it may use Quint a spec may not: tuples, sets of records.
  */
-export const isKind = (spec: Pick<Spec, "name" | "file">) => spec.name.startsWith("kinds__") || (isStd(spec.file) && spec.name === "machine");
+export const isKind = (spec: Pick<Spec, "name" | "file">) => spec.name.startsWith("kinds__") || (isStd(spec.file) && (spec.name === "machine" || spec.name === "everything__plugin"));
 /** Which lines of a spec are Quint, by their index. */
 const quintLines = new WeakMap<Spec, boolean[]>();
 const specIndexCache = new WeakMap<Spec[], Map<string, Spec>>();
@@ -256,7 +256,6 @@ export function codeOf(text: string): string {
   let gap = false;
   let mode: "" | '"' | "//" | "/*" = "";
   let doc = false;
-  let prevWasComment = false;
   const emit = (i: number, keep: boolean) => {
     if (keep) {
       if (runStart < 0) {
@@ -277,49 +276,40 @@ export function codeOf(text: string): string {
     if (mode === "") {
       if (c === 34) {
         mode = '"';
-        prevWasComment = false;
         emit(i, true);
       } else if (c === 47 && text.charCodeAt(i + 1) === 47) {
-        if (!prevWasComment) doc = text.charCodeAt(i + 2) === 47;
-        prevWasComment = true;
+        doc = text.charCodeAt(i + 2) === 47;
         mode = "//";
         emit(i, doc);
         emit(i + 1, doc);
         i++;
       } else if (c === 47 && text.charCodeAt(i + 1) === 42) {
-        if (!prevWasComment) doc = false;
-        prevWasComment = true;
+        doc = false;
         mode = "/*";
-        emit(i, doc);
-        emit(i + 1, doc);
+        emit(i, false);
+        emit(i + 1, false);
         i++;
       } else {
-        prevWasComment = false;
         const space = c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(text[i]));
         emit(i, !space);
       }
     } else if (mode === '"') {
-      prevWasComment = false;
       emit(i, true);
       if (c === 34) mode = "";
     } else if (mode === "//") {
       if (c === 10) {
         mode = "";
-        prevWasComment = false;
         emit(i, false);
       } else {
-        prevWasComment = true;
         emit(i, doc);
       }
     } else if (c === 42 && text.charCodeAt(i + 1) === 47) {
-      prevWasComment = true;
       mode = "";
-      emit(i, doc);
-      emit(i + 1, doc);
+      emit(i, false);
+      emit(i + 1, false);
       i++;
     } else {
-      prevWasComment = true;
-      emit(i, doc);
+      emit(i, false);
     }
   }
   if (runStart >= 0) parts.push(text.slice(runStart));
@@ -411,10 +401,10 @@ export function expandListHelpers(text: string): string {
       const arg = expand(matchEnd, end - 1);
       const n = count++;
       const acc = `std_${m[1]}_${n}`;
-      const lambda = arg.match(/^(\s*\(?\s*(\w+)\s*\)?\s*=>)([\s\S]*)$/);
-      const item = m[1] === "includes" || !lambda ? `std_x_${n}` : lambda[2];
+      const lambda = arg.match(/^(\s*(?:(\w+)|\(\s*(\w+)\s*\))\s*=>)([\s\S]*)$/);
+      const item = m[1] === "includes" || !lambda ? `std_x_${n}` : (lambda[2] ?? lambda[3]);
       const body = m[1] === "includes" ? `${item} == (${arg})`
-        : lambda ? breaks(lambda[1]) + lambda[3]
+        : lambda ? breaks(lambda[1]) + lambda[4]
         : `${breaks(arg.match(/^\s*/)![0])}${arg.trim()}(${item})${breaks(arg.match(/\s*$/)![0])}`;
       out += `${text.slice(at, m.index)}.foldl(${LIST_HELPERS[m[1]].init}, (${acc}, ${item}) => ${LIST_HELPERS[m[1]].step(acc, body)})`;
       at = pos = end;
@@ -561,7 +551,7 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     if (!isKind(spec)) {
       const kinds = spec.uses.filter((use) => isKind(byName.get(use.module)!));
       // Only a record type of a kind makes an instance: a value of one of its plain sums, such as `Get`, is the spec's own.
-      const typed = new Map(kinds.flatMap((use) => [...byName.get(use.module)!.tangled.matchAll(/^\s*type\s+(\w+)\s*=\s*\{/gm)]
+      const typed = new Map(kinds.flatMap((use) => [...bareQuint(byName.get(use.module)!.tangled).matchAll(/^\s*type\s+(\w+)\s*=\s*\{/gm)]
         .filter((type) => use.star || use.alias !== undefined || use.names.includes(type[1])).map((type) => [use.alias ? `${use.alias}::${type[1]}` : type[1], use.module] as const)));
       for (const [at, use] of spec.uses.entries()) if (kinds.includes(use)) hold(imports[at].line - 1, (imports[at].pathLine ?? imports[at].line) - 1);
       const quint = quintLines.get(spec) ?? [];

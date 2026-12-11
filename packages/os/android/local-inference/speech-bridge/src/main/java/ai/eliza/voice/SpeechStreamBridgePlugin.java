@@ -1353,7 +1353,8 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
       }
       case Frame.Error error -> {
         boolean beforeReady = own.machine.state().phase() instanceof Phase.Connecting;
-        apply(own, new Event.FrameArrived(error), Why.code(error.funding() || beforeReady ? row.error : "unavailable"));
+        Why why = error.funding() || beforeReady ? Why.code(row.error) : new Why("unavailable", new JSObject().put("relay", row.error), null, null);
+        apply(own, new Event.FrameArrived(error), why);
       }
       case Frame.Complete complete -> complete(own, complete);
       default -> apply(own, new Event.FrameArrived(row.frame), new Why("protocol", null, row.transcript, null));

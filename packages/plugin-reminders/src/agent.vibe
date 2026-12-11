@@ -1,27 +1,31 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"; spec/reminders/lists.md, "The owner's reminders are offered to the owner in the general and Reminders contexts"
 import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
 import { scheduledTasksServiceType, showsApp, type AgentModule, type AgentPlugin, type ModuleFactory, type ScheduledTasksApi } from "@elizaos/agent-host"
-import { defineAction, defineProvider, NotificationService, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
+import { defineAction, defineProvider, notificationServiceKey, serviceContractKey, serviceOf, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
 import { remindersContext, remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { civilDateIn, civilToEpochMs, completeItem, createItem, createList, deleteItem, isWeekend, listColorOf, listIconOf, priorityOf, recurrenceOf, restoreItem, updateList } from "./document.vibe"
 import { detachCompletedTask, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { remindersManage, remindersSummaryProvider } from "../gen/reminders__lists.effect.vibe"
 import {
   changeReminder, count, createReminder, createReminderList, decodeReminderItem, deleteListFollowing, deleteReminderList, dueDateOf, dueMinuteOf, dueSummary, findReminders, flag, overdue,
-  paramsOf, rawText, renameReminderList, serially, subtasksOf, text, type Params,
+  hasRequiredDueDate, paramsOf, rawText, renameReminderList, serially, subtasksOf, text, type Params,
 } from "./manage.vibe"
 import { newId, remindersStore, RemindersUnavailable, type RemindersStoreOptions } from "./store.vibe"
 
 export const remindersModuleName = "@elizaos/plugin-reminders"
 
+const scheduledTasksServiceKey = serviceContractKey(
+  scheduledTasksServiceType,
+  (service): service is ScheduledTasksApi => typeof service === "object" && service !== null && "list" in service && "create" in service && "applyVerb" in service,
+)
+
 function scheduledTasksOf(runtime: IAgentRuntime | undefined): ScheduledTasksApi | undefined {
-  const service: unknown = runtime?.getService(scheduledTasksServiceType)
-  return typeof service === "object" && service !== null && "list" in service && "create" in service && "applyVerb" in service ? service as ScheduledTasksApi : undefined
+  return runtime === undefined ? undefined : (serviceOf(runtime, scheduledTasksServiceKey) ?? undefined)
 }
 
 effect function notifySnoozed(runtime: IAgentRuntime | undefined, item: ReminderItem): void!! {
-  const found: unknown = runtime?.getService(NotificationService.serviceType)
-  if (!(found instanceof NotificationService)) return
+  const found = runtime === undefined ? null : serviceOf(runtime, notificationServiceKey)
+  if (found === null) return
   tryPromise(() => found.notify({
     title: `Snoozed: ${item.title}`, body: "Reminder snoozed.", category: "reminder", source: remindersModuleName,
     groupKey: `reminder:${item.id}`, data: { reminderId: item.id },
@@ -163,6 +167,8 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
       before = try itemNamed(book, id)
       if (before === undefined || before.revision !== detached.item?.revision || !before.completed) return conflict("reminder_revision_changed")
     }
+  } else if (before !== undefined && !hasRequiredDueDate({ dueDate, dueMinute, recurrence }, before.dueDate)) {
+    return invalid("invalid_reminder_due_date")
   }
   const updated = try patchItem(book, id, {
     listId: text(body, "listId"), title: text(body, "title"), notes: rawText(body, "notes"), dueDate, dueMinute, alertMinutes, recurrence,
@@ -182,12 +188,15 @@ effect function reopenRoute(book: Book, id: string, body: Params): Answer!Remind
     return reopened === undefined ? missing("reminder_not_found") : try taskAnswer(book, try followTask(book, before, reopened))
   }
   const expected = revisionOf(body)
-  const dueDate = dueDateOf(body, try book.store.now(), book.timeZone)
+  const now = try book.store.now()
+  const dueDate = dueDateOf(body, now, book.timeZone)
   const dueMinute = dueMinuteOf(body)
   if (expected == null || dueDate == null || typeof dueMinute !== "number") return invalid("invalid_reminder_reopen")
   if (dueDate === "invalid") return invalid("invalid_reminder_due_date")
   if (before === undefined) return missing("reminder_not_found")
   if (before.revision !== expected || !before.completed || before.recurrence !== "none" || before.dueDate === null) return conflict("reminder_revision_changed")
+  const dueAt = civilToEpochMs(dueDate, dueMinute, book.timeZone)
+  if (dueAt === null || dueAt <= now) return invalid("invalid_reminder_reopen")
   const detached = try detachCompletedTask(book, before)
   if (!detached.followed) return try taskAnswer(book, detached)
   const current = try itemNamed(book, id)
@@ -261,16 +270,17 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       if (title === undefined) return invalid("invalid_reminder_title")
       const id = text(body, "id") ?? newId("rem")
       const dueMinute = dueMinuteOf(body)
+      const recurrence = recurrenceOf(body.recurrence)
       const claimed = try book.store.change<{ readonly item: ReminderItem; readonly created: boolean } | undefined>((document, at) => {
         const existing = document.items.find((entry) => entry.id === id)
         if (existing !== undefined) return { next: undefined, value: { item: existing, created: false } }
         if (dueMinute === "invalid") return { next: undefined, value: undefined }
         const dueDate = dueDateOf(body, at, book.timeZone)
-        if (dueDate === "invalid") return { next: undefined, value: undefined }
+        if (dueDate === "invalid" || !hasRequiredDueDate({ dueDate, dueMinute, recurrence })) return { next: undefined, value: undefined }
         const made = createItem(document, at, {
           id, listId: text(body, "listId"), title, notes: rawText(body, "notes") ?? "", dueDate: dueDate ?? null,
           dueMinute: dueMinute ?? null, alertMinutes: body.alertMinutes === null ? null : count(body, "alertMinutes") ?? null,
-          recurrence: recurrenceOf(body.recurrence), priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks) ?? [],
+          recurrence, priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks) ?? [],
         })
         return { next: made.next, value: { item: made.value, created: true } }
       })

@@ -1,4 +1,4 @@
-// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"
+// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"
 import { assert, it } from "@effect/vitest"
 import { parseLaunch } from "../src/host/launch.vibe"
 import { startAgent } from "../src/host/process.vibe"
@@ -8,8 +8,10 @@ import { scheduledProductPlugin } from "./support/product-plugin/index.ts"
 import { launchDocument, launchFrame, type Scratch } from "./support/scratch.ts"
 
 module node {
-  import { setTimeout as sleep } from "node:timers/promises"
+  import { Effect } from "effect"
   import type { TaskService } from "@elizaos/core"
+
+  const sleep = (ms: number) => Effect.runPromise(Effect.sleep(ms))
   import { vi } from "vitest"
   import type { RunningAgent } from "../src/host/process.vibe"
   import { scheduledTasksTick } from "../src/schedule/scheduled-tasks.vibe"
@@ -87,6 +89,7 @@ module node {
     const hidden = await create(reach, { kind: "check-in", ownerVisible: false, promptInstructions: "Private check-in", trigger: { kind: "manual" } })
     const stretch = await create(reach, { kind: "reminder", ownerVisible: true, promptInstructions: "Morning stretch", trigger: { kind: "cron", expression: "0 9 * * *", tz: "UTC" } })
     const clinic = await create(reach, { kind: "follow-up", ownerVisible: true, promptInstructions: "Call the clinic", trigger: { kind: "manual" } })
+    const checkin = await create(reach, { kind: "check-in", ownerVisible: true, promptInstructions: "Morning check-in", trigger: { kind: "cron", expression: "0 9 * * *", tz: "UTC" } })
 
     const listed = await send(reach, "GET", "/api/scheduled-tasks?ownerVisibleOnly=1")
     const list = {
@@ -119,10 +122,13 @@ module node {
     }
 
     const skipped = await verb(reach, stretch.taskId, "skip")
-    const fireSettled = await fire(reach, stretch.taskId)
+    const ranSkipped = await fire(reach, stretch.taskId)
     setClock(start + hourMs + 30 * minuteMs)
     await tick(running)
-    const skip = { skipped, fireSettled, afterTick: stateOf(await send(reach, "GET", `/api/scheduled-tasks/${stretch.taskId}`)), attempts: attemptsFor(stretch.taskId) }
+    const skip = {
+      skipped, ranSkipped, afterTick: stateOf(await send(reach, "GET", `/api/scheduled-tasks/${stretch.taskId}`)), attempts: attemptsFor(stretch.taskId),
+      snoozedStillFires: stateOf(await send(reach, "GET", `/api/scheduled-tasks/${water.taskId}`)), snoozedAttempts: attemptsFor(water.taskId),
+    }
 
     const dismissal = {
       dismissed: await verb(reach, stretch.taskId, "dismiss"),
@@ -147,8 +153,8 @@ module node {
       retainedTrigger: ((await send(reach, "GET", `/api/scheduled-tasks/${water.taskId}`)).json.task as { trigger: unknown }).trigger,
     }
 
-    scheduledDeliveries.script.push(...Array.from({ length: 4 }, () => ({ kind: "retry" as const, afterMs: minuteMs, reason: "offline" })))
-    const retries = [await fire(reach, clinic.taskId), await fire(reach, clinic.taskId), await fire(reach, clinic.taskId), await fire(reach, clinic.taskId)]
+    scheduledDeliveries.script.push({ kind: "retry", afterMs: minuteMs, reason: "offline" })
+    const ownerRunFails = { ran: await fire(reach, clinic.taskId), attempts: attemptsFor(clinic.taskId) }
 
     const reopenInside = {
       completed: await verb(reach, water.taskId, "complete"),
@@ -156,13 +162,30 @@ module node {
       fired: await fire(reach, water.taskId),
       completedAgain: await verb(reach, water.taskId, "complete"),
     }
+
+    scheduledDeliveries.script.push(...Array.from({ length: 4 }, () => ({ kind: "retry" as const, afterMs: minuteMs, reason: "offline" })))
+    const standUp = await create(reach, { kind: "reminder", ownerVisible: true, promptInstructions: "Stand up", trigger: { kind: "cron", expression: "35 9 * * *", tz: "UTC" } })
+    const retries = []
+    for (const minute of [35, 36, 37, 38]) {
+      setClock(start + hourMs + minute * minuteMs)
+      await tick(running)
+      retries.push(stateOf(await send(reach, "GET", `/api/scheduled-tasks/${standUp.taskId}`)))
+    }
+    const firedAtNine = stateOf(await send(reach, "GET", `/api/scheduled-tasks/${checkin.taskId}`))
+    setClock(start + 10 * hourMs)
+    const ranAtSix = await fire(reach, checkin.taskId)
+    const ranAgain = await fire(reach, checkin.taskId)
     setClock(start + 26 * hourMs + 30 * minuteMs)
     const reopenOutside = await verb(reach, water.taskId, "reopen")
+    await tick(running)
+    const ownerRunsAfterTheScheduler = {
+      firedAtNine, ranAtSix, ranAgain, nextMorning: stateOf(await send(reach, "GET", `/api/scheduled-tasks/${checkin.taskId}`)), attempts: attemptsFor(checkin.taskId),
+    }
 
     const hourly = await create(reach, { kind: "reminder", ownerVisible: true, promptInstructions: "Hourly water", trigger: { kind: "cron", expression: "0 * * * *", tz: "UTC" } })
     return {
       hourly: hourly.taskId,
-      observed: { list, snoozeThenFire, skip, dismissal, keyed, edits, retries, reopen: { ...reopenInside, reopenOutside } },
+      observed: { list, snoozeThenFire, skip, dismissal, keyed, edits, ownerRunFails, retries, reopen: { ...reopenInside, reopenOutside }, ownerRunsAfterTheScheduler },
     }
   }
 
@@ -176,16 +199,13 @@ module node {
   const at = (offsetMs: number) => new Date(start + offsetMs).toISOString()
   const fired = { http: 200, kind: "fired" }
   const refused = (http: number, error: string) => ({ http, error })
-  const deferred = (retryAt: number) => ({
-    http: 200, kind: "dispatch_deferred", reason: "offline", nextAttemptAtIso: at(retryAt),
-    state: { status: "scheduled", firedAt: at(retryAt), lastDecisionLog: "dispatch_deferred: offline" },
-  })
+  const deferred = (retryAt: number) => ({ http: 200, status: "scheduled", firedAt: at(retryAt), lastDecisionLog: "dispatch_deferred: offline" })
   const later = hourMs + 30 * minuteMs
 
   export const expectedAnswers = {
     list: {
       created: ["created", "existing", true],
-      shown: ["Call the clinic", "Drink water", "Morning stretch"],
+      shown: ["Call the clinic", "Drink water", "Morning check-in", "Morning stretch"],
       unfiltered: 404, allRows: 404, hiddenById: 200, unknown: 404,
       unknownVerb: refused(404, "not_found"),
     },
@@ -198,28 +218,30 @@ module node {
       receiptAfter: { status: 200, json: { recorded: true } },
       wrongKey: { status: 200, json: { recorded: false } },
       wrongDuration: { status: 409, json: { error: "key_reused" } },
-      fired: { ...fired, state: { status: "fired", firedAt: at(0), lastDecisionLog: "fired" } },
-      firedAgain: { http: 200, kind: "skipped", reason: "not_waiting", state: { status: "fired", firedAt: at(0), lastDecisionLog: "fired" } },
+      fired: { ...fired, state: { status: "scheduled", firedAt: at(0), lastDecisionLog: "fired" } },
+      firedAgain: { ...fired, state: { status: "scheduled", firedAt: at(0), lastDecisionLog: "fired" } },
       keyedFire: 400,
       receiptAfterFire: { status: 200, json: { recorded: true } },
-      attempts: 1,
+      attempts: 2,
     },
     skip: {
       skipped: { http: 200, status: "skipped", lastDecisionLog: "skipped" },
-      fireSettled: { http: 200, kind: "raced" },
-      afterTick: { http: 200, status: "skipped", lastDecisionLog: "skipped" },
-      attempts: 0,
+      ranSkipped: { ...fired, state: { status: "skipped", firedAt: at(0), lastDecisionLog: "fired" } },
+      afterTick: { http: 200, status: "skipped", firedAt: at(0), lastDecisionLog: "fired" },
+      attempts: 1,
+      snoozedStillFires: { http: 200, status: "fired", firedAt: at(later), lastDecisionLog: "fired" },
+      snoozedAttempts: 3,
     },
     dismissal: {
-      dismissed: { http: 200, status: "dismissed", lastDecisionLog: "dismissed" },
+      dismissed: { http: 200, status: "dismissed", firedAt: at(0), lastDecisionLog: "dismissed" },
       reopen: refused(409, "not_applicable"),
       dismissAgain: refused(409, "not_applicable"),
       edit: refused(409, "not_applicable"),
-      fired: { http: 200, kind: "skipped", reason: "dismissed", state: { status: "dismissed", lastDecisionLog: "dismissed" } },
+      fired: { http: 200, kind: "skipped", reason: "dismissed", state: { status: "dismissed", firedAt: at(0), lastDecisionLog: "dismissed" } },
     },
     keyed: {
-      acknowledged: { http: 200, status: "acknowledged", firedAt: at(0), lastDecisionLog: "acknowledged" },
-      replayed: { http: 200, status: "acknowledged", firedAt: at(0), lastDecisionLog: "acknowledged" },
+      acknowledged: { http: 200, status: "acknowledged", firedAt: at(later), lastDecisionLog: "acknowledged" },
+      replayed: { http: 200, status: "acknowledged", firedAt: at(later), lastDecisionLog: "acknowledged" },
       reused: refused(409, "key_reused"),
     },
     edits: {
@@ -230,16 +252,27 @@ module node {
       impossible: refused(400, "malformed"),
       retainedTrigger: { kind: "manual" },
     },
+    ownerRunFails: {
+      ran: { http: 200, kind: "dispatch_failed", error: "offline", state: { status: "scheduled", lastDecisionLog: "dispatch_failed: offline" } },
+      attempts: 1,
+    },
     retries: [
-      deferred(later + minuteMs), deferred(later + minuteMs), deferred(later + minuteMs),
-      { http: 200, kind: "dispatch_failed", error: "offline", state: { status: "failed", firedAt: at(later + minuteMs), lastDecisionLog: "dispatch_failed: offline" } },
+      deferred(hourMs + 36 * minuteMs), deferred(hourMs + 37 * minuteMs), deferred(hourMs + 38 * minuteMs),
+      { http: 200, status: "failed", firedAt: at(hourMs + 38 * minuteMs), lastDecisionLog: "dispatch_failed: offline" },
     ],
     reopen: {
-      completed: { http: 200, status: "completed", firedAt: at(0), lastDecisionLog: "completed" },
-      reopened: { http: 200, status: "scheduled", firedAt: at(0), lastDecisionLog: "reopened" },
-      fired: { ...fired, state: { status: "fired", firedAt: at(later), lastDecisionLog: "fired" } },
+      completed: { http: 200, status: "completed", firedAt: at(later), lastDecisionLog: "completed" },
+      reopened: { http: 200, status: "scheduled", firedAt: at(later), lastDecisionLog: "reopened" },
+      fired: { ...fired, state: { status: "scheduled", firedAt: at(later), lastDecisionLog: "fired" } },
       completedAgain: { http: 200, status: "completed", firedAt: at(later), lastDecisionLog: "completed" },
       reopenOutside: refused(409, "not_applicable"),
+    },
+    ownerRunsAfterTheScheduler: {
+      firedAtNine: { http: 200, status: "fired", firedAt: at(later), lastDecisionLog: "fired" },
+      ranAtSix: { ...fired, state: { status: "fired", firedAt: at(10 * hourMs), lastDecisionLog: "fired" } },
+      ranAgain: { ...fired, state: { status: "fired", firedAt: at(10 * hourMs), lastDecisionLog: "fired" } },
+      nextMorning: { http: 200, status: "fired", firedAt: at(26 * hourMs + 30 * minuteMs), lastDecisionLog: "fired" },
+      attempts: 4,
     },
   }
 
@@ -268,7 +301,7 @@ effect function launched(state: Scratch, socketName: string) {
   return { agent, reach: { socket, token: frame.token } }
 }
 
-it.live(`The owner answers a product's scheduled tasks from the list, and a recurring occurrence missed while stopped is recorded once and never runs (spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts")`, effect () => {
+it.live(`The owner answers a product's scheduled tasks from the list, and a recurring occurrence missed while stopped is recorded once and never runs, and the owner's run of a task the scheduler fired runs every time and leaves its next occurrence to fire (spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"; spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was")`, effect () => {
   const state = try scratch("scheduled-tasks")
   try acquireRelease(Effect.sync(() => setClock(start)), () => Effect.sync(() => realClock()))
   const first = try launched(state, "agent-first.sock")

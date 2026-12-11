@@ -381,7 +381,11 @@ effect function endLegacyRenewals(tx: Tx, root: Row, named: string, now: number)
     if (pending) {
       fileCarried((try cancelLegacySuccessor(tx, toText(successor.key) ?? "")).out, ["EraseSealedCopy"])
     } else {
-      try endKey(tx, successor, now)
+      const revoked = try endKey(tx, successor, now)
+      if (revoked.ended !== undefined) {
+        try endLease(tx, toText(successor.key) ?? "", now)
+        fileCarried(revoked.ended, ["EndLease"])
+      }
     }
   }
 }

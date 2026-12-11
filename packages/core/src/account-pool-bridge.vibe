@@ -1,13 +1,13 @@
 // spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"
-import { ambientSlots } from "./ambient-context.vibe"
+import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from "./ambient-context.vibe"
 
 function installedBridge<B>(key: symbol): B | null {
-  return (ambientSlots()[key] as B | undefined) ?? null
+  return (getAmbientSlot(key) as B | undefined) ?? null
 }
 
 function installBridge<B extends object>(key: symbol, bridge: B | null): void {
-  if (bridge) ambientSlots()[key] = bridge
-  else delete ambientSlots()[key]
+  if (bridge) setAmbientSlot(key, bridge)
+  else deleteAmbientSlot(key)
 }
 
 export const ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL: unique symbol = Symbol.for(

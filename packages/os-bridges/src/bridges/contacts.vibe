@@ -17,6 +17,7 @@ import {
 } from "../../gen/os__android__contacts.effect.vibe"
 import { noRow, startOf, type CursorRefusal, type PageCursor, type PageStart } from "../../gen/os__android__paging.effect.vibe"
 import { actionJournalPlugin, queuedDeletions } from "./action-journal.vibe"
+import type { BridgeFailure } from "./bridge.vibe"
 import { hiddenRecords, parseStagedDeletion } from "./deletion-window.vibe"
 import type { ActionJournalPlugin } from "./definitions/action-journal.ts"
 import type {
@@ -432,7 +433,7 @@ effect function read<A>(
   kind: ReadKind,
   ask: PageAsk,
   start: PageStart,
-  answer: () => A!(ContactCallRejected | MalformedContactReply),
+  answer: () => A!(ContactCallRejected | MalformedContactReply | BridgeFailure),
 ) {
   const facts = reportedFacts(try observe(book, "status", () => plugin.status()))
   const begun = book.send({ type: "beginRead", kind, facts, ask }) catch effect (refused) => {
@@ -455,10 +456,11 @@ effect function list(book: Book, plugin: AddressBookNativePlugin, journal: Actio
   const start = startOf(resume === undefined ? { tag: "FirstRequest" } : { tag: "ContinueRequest", resume }, ask.query, true)
   if (start.tag === "Refused") throw new ContactCursorRefused({ reason: start.reason })
   const options = { query: ask.query, limit, ...(ask.cursor === undefined ? {} : { cursor: ask.cursor }) }
-  const listed = try read(book, plugin, ask.kind ?? "AutomaticRead", page, start, effect () =>
-    try parseAddressBookPage(try called("list", () => plugin.list(options)), { query: ask.query, limit, start }))
-  const hidden = hiddenRecords(try queuedDeletions(journal), "contact")
-  return { ...listed, contacts: listed.contacts.filter((row) => !hidden.has(row.id)) }
+  return try read(book, plugin, ask.kind ?? "AutomaticRead", page, start, effect () => {
+    const listed = try parseAddressBookPage(try called("list", () => plugin.list(options)), { query: ask.query, limit, start })
+    const hidden = hiddenRecords(try queuedDeletions(journal), "contact")
+    return { ...listed, contacts: listed.contacts.filter((row) => !hidden.has(row.id)) }
+  })
 }
 
 effect function get(book: Book, plugin: AddressBookNativePlugin, id: ContactId, kind: ReadKind) {
@@ -478,6 +480,21 @@ effect function edit(book: Book, plugin: AddressBookNativePlugin, contact: Addre
   return try handoff(book, "edit", () => plugin.edit({ id, lookup, revision }))
 }
 
+effect function admitWrite(
+  book: Book,
+  type: "dispatchWrite" | "stageRemoval",
+  install: ContactsInstall,
+  facts: ReturnType<typeof reportedFacts>,
+) {
+  book.send({ type, install, facts }) catch effect (refused) => {
+    throw new ContactWriteRefused({
+      viewOpen: refused.state.viewOpen,
+      gate: refused.state.gate,
+      admission: writeAdmission(install, refused.state.grants, facts),
+    })
+  }
+}
+
 effect function write<A>(
   book: Book,
   plugin: AddressBookNativePlugin,
@@ -487,13 +504,7 @@ effect function write<A>(
 ) {
   const facts = reportedFacts(try observe(book, "status", () => plugin.status()))
   uninterruptible {
-    book.send({ type: "dispatchWrite", install, facts }) catch effect (refused) => {
-      throw new ContactWriteRefused({
-        viewOpen: refused.state.viewOpen,
-        gate: refused.state.gate,
-        admission: writeAdmission(install, refused.state.grants, facts),
-      })
-    }
+    try admitWrite(book, "dispatchWrite", install, facts)
     const result = try answer()
     try orDie(book.send({ type: "settleWrite", reply: classify(result) }))
     return result
@@ -517,13 +528,7 @@ effect function remove(book: Book, plugin: AddressBookNativePlugin, install: Con
   const problem = reviewProblem(reviewed)
   if (problem !== null) throw new InvalidContactRequest({ problem })
   const facts = reportedFacts(try observe(book, "status", () => plugin.status()))
-  book.send({ type: "stageRemoval", install, facts }) catch effect (refused) => {
-    throw new ContactWriteRefused({
-      viewOpen: refused.state.viewOpen,
-      gate: refused.state.gate,
-      admission: writeAdmission(install, refused.state.grants, facts),
-    })
-  }
+  try admitWrite(book, "stageRemoval", install, facts)
   return try parseContactRemove(try called("remove", () => plugin.remove({ id: reviewed.id, version: reviewed.version })))
 }
 

@@ -8,9 +8,8 @@ import {
   listTriggers, scheduledTaskByKey, scheduledTaskKeeping, StaleRevision, triggerKeeping,
   type NewScheduledTask, type TriggerDetails,
 } from "../src/schedule/store.vibe"
-import { openDeviceStorage } from "../src/storage/index.vibe"
 import { migrations } from "../src/storage/schema.vibe"
-import { host, scratch } from "./support/kernel.vibe"
+import { closeTestStore as closed, host, openTestStore as open, scratch } from "./support/kernel.vibe"
 
 const details: TriggerDetails = { displayName: "Morning", instructions: "Say good morning", triggerType: "cron", timezone: "UTC", cronExpression: "0 8 * * *" }
 const create: TriggerEvent = { type: "create", schedule: "CronSchedule", requested: "room-1", defaultRoom: "room-1", eventKind: "", at: 10_000, roomExists: true }
@@ -20,14 +19,6 @@ const newTask = (taskId: string, idempotencyKey?: string): NewScheduledTask => (
   taskId, ownerVisible: taskId !== "hidden", state: waitingTask, ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
   details: { kind: "reminder", promptInstructions: "Stretch", trigger: { kind: "manual" }, metadata: { source: "test" } },
 })
-
-effect function open(directory: string, persistMemory: boolean, list = migrations) {
-  return try host("open the store", () => openDeviceStorage({ stateDirectory: directory, persistMemory, account: null, embeddingDimensions: 0, migrations: list }))
-}
-
-effect function closed(adapter: IDatabaseAdapter) {
-  try host("close the store", () => adapter.close())
-}
 
 effect function keepRows(adapter: IDatabaseAdapter) {
   const kept = triggerKeeping(adapter, "trigger-1", { details })

@@ -10,7 +10,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfigFromFile } from "vite";
 import { deterministic, effectDriver, encodesStably, fuzz, holds, idempotent, invariant, inverse, planModel, roundTrips, runModel } from "../index.ts";
+import { tests as checkTests } from "../check.ts";
 import { generateTests } from "../generate.ts";
+import { project } from "../vitest.ts";
 import { testInputs, testReceipt } from "../../util.ts";
 import { Lamps, lamps } from "./fixture/good/src/lamps.ts";
 import { Shape, Tree, User, UserId } from "./fixture/good/src/user.schema.ts";
@@ -155,6 +157,35 @@ describe("model-based testing", () => {
 
     const capped = planModel(doorOracle, doorEvents, "scalar", { strategy: "transitions", maxPaths: 2 });
     expect(capped.coverage.transitions.uncovered).toEqual([]);
+  });
+
+  it("preserves a payload field named `by` when the oracle has no parseSender", async () => {
+    type Counter = { value: number };
+    type CounterEvent = { type: "add"; by: number };
+    const counterOracle = {
+      initial: { value: 0 } as Counter,
+      enabled: (s: Counter, e: CounterEvent) => s.value + e.by <= 6,
+      step: (s: Counter, e: CounterEvent): Counter => (s.value + e.by <= 6 ? { value: s.value + e.by } : s),
+      parseState: (raw: unknown): Counter | undefined =>
+        raw && typeof raw === "object" && Number.isSafeInteger((raw as Record<string, unknown>).value)
+          ? { value: (raw as Record<string, unknown>).value as number } : undefined,
+      parseEvent: (raw: unknown): CounterEvent | undefined =>
+        raw && typeof raw === "object" && (raw as Record<string, unknown>).type === "add" && typeof (raw as Record<string, unknown>).by === "number"
+          ? { type: "add", by: (raw as Record<string, unknown>).by as number } : undefined,
+    };
+    const seen: { by: number; metaBy: unknown }[] = [];
+    await runModel(counterOracle, {
+      setup: () => ({ value: 0 }),
+      events: {
+        add: (event, ctx, meta) => {
+          seen.push({ by: event.by, metaBy: meta.by });
+          if (meta.allowed) ctx.value += event.by;
+        },
+      },
+      assertState: (state, ctx) => { expect(ctx.value).toBe(state.value); },
+    }, { events: [{ type: "add", by: 3 }] });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((entry) => entry.by === 3 && entry.metaBy === undefined)).toBe(true);
   });
 });
 
@@ -429,4 +460,90 @@ it("built", () => expect([kit.transformed, shell.transformed, shell.state === st
       expect(fs.existsSync(receipt)).toBe(false);
     }
   }, 120_000);
+
+  it("handles shorthand adapter Schemas, reloads changed transitive ESM imports, and rejects empty exports in built()", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "vibestack-testing-audit-"));
+    try {
+      fs.mkdirSync(path.join(dir, "node_modules"), { recursive: true });
+      fs.symlinkSync(path.join(root, "node_modules/effect"), path.join(dir, "node_modules/effect"), "dir");
+      fs.mkdirSync(path.join(dir, "gen"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module" }));
+      fs.writeFileSync(path.join(dir, "gen/order.effect.vibe"), "export const Schemas = { User, Order: OrderSchema }\n");
+      fs.writeFileSync(path.join(dir, "src/dep.ts"), 'import { Schema } from "effect";\nexport const First = Schema.Int;\n');
+      fs.writeFileSync(path.join(dir, "src/reexport.schema.ts"), 'export * from "./dep.ts";\n');
+
+      const first = await generateTests(dir);
+      expect(first.written).toEqual(["gen/order.effect.test.ts", "src/reexport.schema.test.ts"]);
+      const adapterTest = fs.readFileSync(path.join(dir, ".cache/generated/tests/gen/order.effect.test.ts"), "utf8");
+      expect(adapterTest).toContain('schemaTests("User", Schemas["User"]);');
+      expect(adapterTest).toContain('schemaTests("Order", Schemas["Order"]);');
+      expect(fs.readFileSync(path.join(dir, ".cache/generated/tests/src/reexport.schema.test.ts"), "utf8")).toContain('schemaTests("First", subject["First"]);');
+
+      fs.writeFileSync(path.join(dir, "src/dep.ts"), 'import { Schema } from "effect";\nexport const Second = Schema.String;\n');
+      const second = await generateTests(dir);
+      expect(second.written).toEqual(["src/reexport.schema.test.ts"]);
+      const updated = fs.readFileSync(path.join(dir, ".cache/generated/tests/src/reexport.schema.test.ts"), "utf8");
+      expect(updated).toContain('schemaTests("Second", subject["Second"]);');
+      expect(updated).not.toContain("First");
+
+      const addPkg = (name: string, exportsField: unknown) => {
+        const pkgDir = path.join(dir, "packages", name);
+        fs.mkdirSync(path.join(pkgDir, "dist"), { recursive: true });
+        fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ name, type: "module", exports: exportsField }));
+        fs.writeFileSync(path.join(pkgDir, "dist/index.js"), "export const x = 1;\n");
+        fs.symlinkSync(pkgDir, path.join(dir, "node_modules", name), "dir");
+      };
+      addPkg("built-pkg", "./dist/index.js");
+      addPkg("empty-exports", {});
+      addPkg("types-only", { ".": { types: "./dist/index.d.ts" } });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({
+        type: "module",
+        dependencies: { "built-pkg": "workspace:*", "empty-exports": "workspace:*", "types-only": "workspace:*" },
+      }));
+      const cfg = await (project({ root: dir }) as unknown as (env: { command: string; mode: string }) => Promise<{ test: { server: { deps: { external: RegExp[] } } } }>)({ command: "serve", mode: "test" });
+      const external = cfg.test.server.deps.external.map((r) => r.source);
+      expect(external.some((pattern) => pattern.includes("built-pkg"))).toBe(true);
+      expect(external.some((pattern) => pattern.includes("empty-exports"))).toBe(false);
+      expect(external.some((pattern) => pattern.includes("types-only"))).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles `import { from }`, unclosed parens in JSX, and stdout/stderr separation in testing/check", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "vibestack-check-audit-"));
+    try {
+      fs.mkdirSync(path.join(dir, "test"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({
+        name: "check-audit",
+        type: "module",
+        scripts: { test: `node -e "process.stdout.write('last stdout line'); process.stderr.write('✖ failing tests:\\n  boom\\n'); process.exit(1)"` },
+      }));
+      const storyTitle = "Story: Go";
+      const storyCitation = `// spec/index.md, ${JSON.stringify(storyTitle)}`;
+      fs.writeFileSync(path.join(dir, "test/imports.test.ts"), [
+        storyCitation,
+        'import { it } from "vitest";',
+        'import { from } from "../src/helper.ts";',
+        'import { State } from "../gen/index.ts";',
+        'it("uses helper", () => { void from; void State; });',
+      ].join("\n"));
+      fs.writeFileSync(path.join(dir, "test/unclosed.test.tsx"), [
+        storyCitation,
+        'import { it } from "vitest";',
+        'export const view = <div>{it}(',
+      ].join("\n"));
+      const specs = [{ file: "spec/index.md", name: "index", stories: [{ title: storyTitle, text: "" }], rules: [] }] as unknown as Parameters<typeof checkTests>[2];
+      const remember: Parameters<typeof checkTests>[3] = async (_k, run) => run();
+      const results = await checkTests(dir, "", specs, remember, "normal", true, false);
+      expect(results.some(([ok, , msg]) => !ok && msg.includes("touch only generated code"))).toBe(false);
+      const failRun = results.find(([, stage, msg]) => stage === "tests" && msg === "fail");
+      expect(failRun).toBeDefined();
+      expect(failRun![3]).toContain("✖ failing tests:");
+      expect(failRun![3]).not.toContain("last stdout line✖ failing tests:");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

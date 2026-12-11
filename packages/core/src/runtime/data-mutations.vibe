@@ -4,6 +4,7 @@ import { cachePlan, type MutationKind } from "../../gen/core__entities.effect.vi
 import { Machine, machine, type Rejected } from "../../gen/core__factWrites.effect.vibe"
 import { foreign, runDetached, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { redactWithSecrets } from "../security/redact.vibe"
 import type { IDatabaseAdapter, MemoryEmbeddingUpdate, PatchOp } from "../types/database.vibe"
 import type { Component, Entity, Participant, Relationship, Room } from "../types/environment.vibe"
@@ -74,13 +75,19 @@ effect function mutate<A>(
   return result
 }
 
+const evaluatorServiceKey = serviceContractKey(
+  "evaluator",
+  (found): found is EvidenceMutationService =>
+    typeof found === "object" && found !== null && "mutateSourceEvidence" in found && typeof found.mutateSourceEvidence === "function",
+)
+
 effect function mutateSourceEvidence<A, E>(
   owner: MutationOwner,
   ids: UUID[],
   updates: Array<Partial<Memory> & { id: UUID }> | undefined,
   write: A!E,
 ): A!(E | Foreign) {
-  const evaluator = owner.runtime.getService<EvidenceMutationService>("evaluator")
+  const evaluator = serviceOf(owner.runtime, evaluatorServiceKey)
   if (!evaluator) return try write
   return try foreign((signal) => evaluator.mutateSourceEvidence(ids, updates, () => runDetached(write, signal)))
 }

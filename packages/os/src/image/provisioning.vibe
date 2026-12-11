@@ -31,16 +31,7 @@ import type { StagingMode } from "../../gen/os__image__apk.effect.vibe"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { parseXmlTree, type ManifestNode } from "./apk.vibe"
-
-module node {
-  import { createHash } from "node:crypto"
-
-  /** @throws {never} */
-  export function sha256Of(bytes: Uint8Array): string {
-    return createHash("sha256").update(bytes).digest("hex")
-  }
-}
-import { sha256Of } from node
+import { sha256Of } from "./holdings.vibe"
 
 export type ProvisioningAdmitted = Extract<ProvisioningDefaults, { tag: "ProvisioningAdmitted" }>
 
@@ -65,6 +56,7 @@ error LauncherAccessNotAdmitted { packageName: string; problem: AccessProblem; m
 error ListenerActivationRefused { packageName: string; problem: ActivationProblem; message: string }
 error UnknownSystemuiPatch { patch: string }
 error InvalidOverlayName { name: string; value: string }
+error InvalidLocationMode { mode: number }
 error ImageOverlayRefused { packageName: string; problem: OverlayProblem; message: string }
 error ClockRequiredTwice { makefile: string }
 error SecureCameraUnverified { message: string }
@@ -73,6 +65,7 @@ error SecureCameraContractInvalid { file: string; message: string }
 error SecureCameraSourceRefused { module: string; message: string }
 
 export type {
+  InvalidLocationMode,
   InvalidPackage,
   LauncherAccessNotAdmitted,
   LauncherManifestUnread,
@@ -187,7 +180,7 @@ function xml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 }
 
-function escapeRegExp(value: string): string {
+export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
@@ -369,6 +362,36 @@ export effect function writeProvisioningOverlay(output: string, packageName: str
   try validPackage(packageName)
   const overlay = provisioningOverlayFiles(packageName, admitted)
   return try stage(output, overlay.files, overlay.product)
+}
+
+export effect function writeTelephonyDefaults(output: string, packageName: string) {
+  try validPackage(packageName)
+  const content = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="config_defaultDialer" translatable="false">${xml(packageName)}</string>\n    <string name="config_defaultSms" translatable="false">${xml(packageName)}</string>\n</resources>\n`
+  return try stage(
+    output,
+    { "telephony-defaults/overlay/frameworks/base/core/res/res/values/config.xml": content },
+    `\n${directoryLine("telephony_defaults_dir", "telephony-defaults")}\nPRODUCT_PACKAGE_OVERLAYS += $(telephony_defaults_dir)/overlay\n`,
+  )
+}
+
+export effect function writeDefaultLocationMode(output: string, mode = 3) {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 3) throw new InvalidLocationMode({ mode })
+  const content = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <integer name="def_location_mode">${mode}</integer>\n</resources>\n`
+  return try stage(
+    output,
+    { "location-defaults/overlay/frameworks/base/packages/SettingsProvider/res/values/defaults.xml": content },
+    `\n${directoryLine("location_defaults_dir", "location-defaults")}\nPRODUCT_PACKAGE_OVERLAYS += $(location_defaults_dir)/overlay\n`,
+  )
+}
+
+export effect function writeSharedStorageDefault(output: string, packageName: string) {
+  try validPackage(packageName)
+  const content = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <add-resource type="string" name="config_defaultSharedStoragePackage" />\n    <string name="config_defaultSharedStoragePackage" translatable="false">${xml(packageName)}</string>\n</resources>\n`
+  return try stage(
+    output,
+    { "shared-storage-default/overlay/frameworks/base/core/res/res/values/config.xml": content },
+    `\n${directoryLine("shared_storage_default_dir", "shared-storage-default")}\nPRODUCT_PACKAGE_OVERLAYS += $(shared_storage_default_dir)/overlay\n`,
+  )
 }
 
 function launcherAccessFiles(packageName: string, access: LauncherAccess) {

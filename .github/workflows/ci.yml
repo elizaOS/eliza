@@ -1,7 +1,7 @@
 name: ci
 
-# Parallelized CI: builds, typecheck, lint, analyze, sharded tests, browser tests, workerd deploy verification,
-# and 8 weighted simulation shards start together at t=0. Only `check` waits on simulation receipts + builds.
+# Parallelized CI: `prepare-gen` caches `//#gen` + `//#build` once (5s lookup hit on warm PRs),
+# and all downstream jobs pass `skip-prepare: "true"` and replay the generated Turbo cache in ~1s.
 on:
   pull_request:
     branches: [develop, staging, main]
@@ -40,8 +40,8 @@ jobs:
             exit 0
           fi
           if [[ $BASE_SHA =~ ^[0-9a-f]{40}$ && ! $BASE_SHA =~ ^0+$ ]] &&
-            git fetch --no-tags --depth=1 origin "$BASE_SHA" >/dev/null 2>&1; then
-            changed=$(git diff --name-only "$BASE_SHA" HEAD || true)
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" >/dev/null 2>&1 &&
+            changed=$(git diff --name-only "$BASE_SHA" HEAD); then
             if grep -Eq '^(vibestack/|\.github/(workflows/(ci|fuzz|release)\.yml|actions/setup/)|package\.json$|pnpm-lock\.yaml$|turbo\.json$|tsconfig.*\.json$|eslint\.config\.js$|AGENTS\.md$|SPEC\.md$|README\.md$|CONTRIBUTING\.md$|\.agents/)' <<< "$changed"; then
               echo 'vibestack=true' >> "$GITHUB_OUTPUT"
             else
@@ -50,6 +50,56 @@ jobs:
           else
             echo 'vibestack=true' >> "$GITHUB_OUTPUT"
           fi
+
+  prepare-gen:
+    name: Prepare shared spec generation cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.gen-key.outputs.key }}
+    env: &cache-env
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_API: ${{ vars.TURBO_API }}
+      TURBO_TEAM: ${{ vars.TURBO_TEAM || 'vibestack' }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: gen-key
+        shell: bash
+        env:
+          INPUT_HASH: ${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'package.json', 'turbo.json', 'tsconfig.base.json', 'tsconfig.json', 'tsconfig.build.json', 'spec/**', 'apps/*/package.json', 'apps/*/spec/**', 'packages/*/package.json', 'packages/*/spec/**', 'vibestack/gen/**', 'vibestack/std/**', 'vibestack/*.ts', 'vibestack/studio/**') }}
+        run: |
+          if [[ $TURBO_CACHE != *remote:* ]]; then
+            echo "key=eliza-gen-turbo-v1-${RUNNER_OS}-${RUNNER_ARCH}-${INPUT_HASH}" >> "$GITHUB_OUTPUT"
+          fi
+      - id: lookup-gen
+        if: steps.gen-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ steps.gen-key.outputs.key }}
+          lookup-only: true
+      - if: steps.gen-key.outputs.key != '' && steps.lookup-gen.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+        with:
+          job: prepare-gen
+          verification: "false"
+          skip-prepare: "true"
+      - name: Run //#gen and //#build once into shared Turbo cache
+        if: steps.gen-key.outputs.key != '' && steps.lookup-gen.outputs.cache-hit != 'true'
+        run: |
+          rm -rf .turbo/cache .turbo/gen-bundle
+          node vibestack/spec.ts tasks //#gen //#build --log-order=stream --concurrency=4
+          mkdir -p .turbo/gen-bundle
+          cp .turbo/cache/*.tar.zst .turbo/cache/*-meta.json .turbo/gen-bundle/
+      - if: steps.gen-key.outputs.key != '' && steps.lookup-gen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ steps.gen-key.outputs.key }}
 
   android-node-lock:
     name: Verify published Android Node lock
@@ -93,6 +143,7 @@ jobs:
 
   build-typecheck:
     name: ${{ matrix.name }}
+    needs: prepare-gen
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -101,11 +152,7 @@ jobs:
         include:
           - name: build-typecheck
             tasks: build typecheck
-    env: &cache-env
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_API: ${{ vars.TURBO_API }}
-      TURBO_TEAM: ${{ vars.TURBO_TEAM || 'vibestack' }}
-      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
+    env: *cache-env
     steps:
       - uses: actions/checkout@v7
       - id: setup
@@ -113,14 +160,27 @@ jobs:
         with:
           job: ${{ matrix.name }}
           verification: "false"
+          skip-prepare: "true"
+      - id: restore-gen-bundle
+        if: needs.prepare-gen.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ needs.prepare-gen.outputs.key }}
+      - name: Import shared generation Turbo cache
+        if: steps.restore-gen-bundle.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p .turbo/cache
+          cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
       - name: Run build and typecheck
         env:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "$TASKS"
           node vibestack/spec.ts tasks "${tasks[@]}" --continue=dependencies-successful --summarize --log-order=stream --concurrency=4
-      - name: Save fallback Turbo cache
-        if: always() && steps.setup.outputs.turbo-cache-key != ''
+      - name: Save fallback Turbo cache on default branch pushes
+        if: always() && github.event_name == 'push' && steps.setup.outputs.turbo-cache-key != ''
         uses: actions/cache/save@v6
         with:
           path: .turbo/cache
@@ -128,6 +188,7 @@ jobs:
 
   lint-analyze:
     name: ${{ matrix.name }}
+    needs: prepare-gen
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -136,12 +197,8 @@ jobs:
         include:
           - name: lint
             tasks: //#lint:js //#lint:css
-          - name: analyze-knip
-            tasks: //#analyze:knip
-          - name: analyze-madge
-            tasks: //#analyze:madge
-          - name: analyze-jscpd
-            tasks: //#analyze:jscpd
+          - name: analyze
+            tasks: //#analyze:knip //#analyze:madge //#analyze:jscpd
     env: *cache-env
     steps:
       - uses: actions/checkout@v7
@@ -150,45 +207,42 @@ jobs:
         with:
           job: ${{ matrix.name }}
           verification: "false"
-      - name: Run lint or analysis task
+          skip-prepare: "true"
+      - id: restore-gen-bundle
+        if: needs.prepare-gen.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ needs.prepare-gen.outputs.key }}
+      - name: Import shared generation Turbo cache
+        if: steps.restore-gen-bundle.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p .turbo/cache
+          cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
+      - name: Run lint or analysis tasks
         env:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "$TASKS"
           node vibestack/spec.ts tasks "${tasks[@]}" --continue=dependencies-successful --summarize --log-order=stream --concurrency=4
-      - name: Save fallback Turbo cache
-        if: always() && steps.setup.outputs.turbo-cache-key != ''
-        uses: actions/cache/save@v6
-        with:
-          path: .turbo/cache
-          key: ${{ steps.setup.outputs.turbo-cache-key }}
 
   test-heavy:
     name: test (${{ matrix.label }} ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: prepare-gen
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 1, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 2, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 3, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 4, shards: 4, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 1, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 2, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 3, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 4, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 1, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 2, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 3, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 4, shards: 4, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
-          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
-          - { label: root, pkg: "//", dir: ".", shard: 1, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "true", quint: "true" }
-          - { label: root, pkg: "//", dir: ".", shard: 2, shards: 2, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "true", quint: "true" }
+          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 1, shards: 2, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
+          - { label: os, pkg: "@elizaos/os", dir: packages/os, shard: 2, shards: 2, android: "true", os_json_java: "true", chromium: "true", redis: "false", dafny: "false", quint: "false" }
+          - { label: agent-host, pkg: "@elizaos/agent-host", dir: packages/agent-host, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "true" }
+          - { label: cloud-worker, pkg: "@elizaos/cloud-worker", dir: packages/cloud-worker, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "true", dafny: "false", quint: "false" }
+          - { label: core, pkg: "@elizaos/core", dir: packages/core, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: core-node, pkg: "@elizaos/core-node", dir: packages/core-node, shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "false", quint: "false" }
+          - { label: root, pkg: "//", dir: ".", shard: 1, shards: 1, android: "false", os_json_java: "false", chromium: "false", redis: "false", dafny: "true", quint: "true" }
     env: *cache-env
     steps:
       - uses: actions/checkout@v7
@@ -197,14 +251,28 @@ jobs:
         with:
           job: test-${{ matrix.label }}-${{ matrix.shard }}
           verification: ${{ matrix.dafny == 'true' || matrix.quint == 'true' || matrix.android == 'true' || matrix.os_json_java == 'true' || matrix.chromium == 'true' }}
+          skip-prepare: "true"
           install-dafny: ${{ matrix.dafny }}
           install-quint: ${{ matrix.quint }}
           install-chromium: ${{ matrix.chromium }}
           install-redis: ${{ matrix.redis }}
           install-android: ${{ matrix.android }}
           install-os-json-java: ${{ matrix.os_json_java }}
+      - id: restore-gen-bundle
+        if: needs.prepare-gen.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ needs.prepare-gen.outputs.key }}
+      - name: Import shared generation Turbo cache
+        if: steps.restore-gen-bundle.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p .turbo/cache
+          cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
       - name: Compute content-addressed shard cache key
         id: shard-key
+        if: matrix.label != 'agent-host'
         shell: bash
         env:
           PKG: ${{ matrix.pkg }}
@@ -214,15 +282,6 @@ jobs:
         run: |
           hash=$(node vibestack/spec.ts tasks "${PKG}#test" --only --dry=json 2>/dev/null \
             | jq -er --arg task "${PKG}#test" '.tasks[] | select(.taskId == $task) | .hash' || true)
-          if [[ $PKG == "@elizaos/agent-host" && $hash =~ ^[0-9a-f]{16}$ ]]; then
-            graph=$(node vibestack/spec.ts tasks build --dry=json 2>/dev/null \
-              | jq -cer '.tasks | map([.taskId, .hash]) | select(length > 0) | sort' || true)
-            if [[ -n $graph ]]; then
-              hash=$(printf '%s\n%s\n' "$hash" "$graph" | sha256sum | cut -c1-16)
-            else
-              hash=
-            fi
-          fi
           if [[ $hash =~ ^[0-9a-f]{16}$ ]]; then
             printf 'hash=%s\nkey=test-shard-v1-%s-%s-%s-%sof%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$LABEL" "$SHARD" "$SHARDS" "$hash" >> "$GITHUB_OUTPUT"
           fi
@@ -235,7 +294,7 @@ jobs:
           path: .cache/test-shard-ok.txt
           key: ${{ steps.shard-key.outputs.key }}
           lookup-only: true
-      - name: Run sharded package Vitest suite
+      - name: Run package Vitest suite
         if: steps.restore-shard-cache.outputs.cache-hit != 'true'
         env:
           PKG: ${{ matrix.pkg }}
@@ -246,12 +305,37 @@ jobs:
         run: |
           if [[ $PKG == "@elizaos/agent-host" ]]; then
             node vibestack/spec.ts tasks build --log-order=stream --concurrency=4
-          elif [[ $PKG != "//" ]]; then
+          elif [[ $PKG == "//" ]]; then
+            node vibestack/spec.ts tasks //#gen //#build --log-order=stream --concurrency=4
+          else
             node vibestack/spec.ts tasks build --filter="${PKG}..." --log-order=stream --concurrency=4
           fi
-          pnpm --dir "$DIR" exec vitest run --shard="${SHARD}/${SHARDS}"
+          if (( SHARDS == 1 )); then
+            pnpm --dir "$DIR" test
+          else
+            pnpm --dir "$DIR" exec vitest run --shard="${SHARD}/${SHARDS}"
+          fi
           mkdir -p .cache
           printf '%s %s/%s\n' "$PKG" "$SHARD" "$SHARDS" > .cache/test-shard-ok.txt
+      - name: Stage a complete unit test receipt
+        if: matrix.shards == 1 && steps.restore-shard-cache.outputs.cache-hit != 'true'
+        env:
+          DIR: ${{ matrix.dir }}
+        run: |
+          receipt="$DIR/.cache/test-result-normal.json"
+          if [[ -f $receipt ]]; then
+            mkdir -p "$RUNNER_TEMP/unit-test-receipts"
+            cp --parents -- "$receipt" "$RUNNER_TEMP/unit-test-receipts/"
+          fi
+      - name: Upload the complete unit test receipt
+        if: matrix.shards == 1 && steps.restore-shard-cache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-receipts-${{ matrix.label }}
+          path: ${{ runner.temp }}/unit-test-receipts
+          if-no-files-found: ${{ matrix.label == 'agent-host' && 'error' || 'ignore' }}
+          include-hidden-files: true
+          retention-days: 1
       - name: Save per-shard test receipt
         if: success() && steps.shard-key.outputs.key != '' && steps.restore-shard-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -272,6 +356,7 @@ jobs:
 
   test-plugins:
     name: ${{ matrix.name }}
+    needs: prepare-gen
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -288,12 +373,25 @@ jobs:
         with:
           job: ${{ matrix.name }}
           verification: "true"
+          skip-prepare: "true"
           install-dafny: "true"
           install-quint: "true"
           install-chromium: "true"
           install-redis: "false"
           install-android: "false"
           install-os-json-java: "false"
+      - id: restore-gen-bundle
+        if: needs.prepare-gen.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ needs.prepare-gen.outputs.key }}
+      - name: Import shared generation Turbo cache
+        if: steps.restore-gen-bundle.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p .turbo/cache
+          cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
       - name: Run plugin unit test suites
         env:
           VITEST_MAX_WORKERS: "2"
@@ -306,15 +404,27 @@ jobs:
             --filter='!@elizaos/core-node' \
             --filter='!//' \
             --continue=dependencies-successful --summarize --log-order=stream --concurrency=4
-      - name: Save fallback Turbo cache
-        if: always() && steps.setup.outputs.turbo-cache-key != ''
-        uses: actions/cache/save@v6
+
+      - name: Stage complete unit test receipts
+        run: |
+          shopt -s nullglob
+          receipts=(apps/*/.cache/test-result-normal.json packages/*/.cache/test-result-normal.json vibestack/studio/.cache/test-result-normal.json)
+          if (( ${#receipts[@]} )); then
+            mkdir -p "$RUNNER_TEMP/unit-test-receipts"
+            cp --parents -- "${receipts[@]}" "$RUNNER_TEMP/unit-test-receipts/"
+          fi
+      - name: Upload complete unit test receipts
+        uses: actions/upload-artifact@v7
         with:
-          path: .turbo/cache
-          key: ${{ steps.setup.outputs.turbo-cache-key }}
+          name: unit-test-receipts-plugins
+          path: ${{ runner.temp }}/unit-test-receipts
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 1
 
   test-browser:
     name: ${{ matrix.name }}
+    needs: prepare-gen
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -331,12 +441,25 @@ jobs:
         with:
           job: ${{ matrix.name }}
           verification: "true"
+          skip-prepare: "true"
           install-dafny: "false"
           install-quint: "false"
           install-chromium: "true"
           install-redis: "false"
           install-android: "false"
           install-os-json-java: "false"
+      - id: restore-gen-bundle
+        if: needs.prepare-gen.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ needs.prepare-gen.outputs.key }}
+      - name: Import shared generation Turbo cache
+        if: steps.restore-gen-bundle.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p .turbo/cache
+          cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
       - name: Run browser tests
         env:
           TASKS: ${{ matrix.tasks }}
@@ -360,17 +483,18 @@ jobs:
       actions: read
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           job: simulate-${{ matrix.shard }}
           verification: "true"
+          skip-prepare: "true"
           install-dafny: "false"
           install-quint: "true"
           install-chromium: "false"
@@ -574,10 +698,10 @@ jobs:
 
   check:
     name: ${{ matrix.name }}
-    needs: [vibestack-precompute-simulations, build-typecheck]
+    needs: [prepare-gen, vibestack-precompute-simulations, build-typecheck, test-heavy, test-plugins]
     if: ${{ !cancelled() && needs.build-typecheck.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -591,6 +715,22 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.name }}
+          skip-prepare: "true"
+      - id: restore-gen-bundle
+        if: needs.prepare-gen.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/gen-bundle
+          key: ${{ needs.prepare-gen.outputs.key }}
+      - name: Import shared generation Turbo cache
+        if: steps.restore-gen-bundle.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p .turbo/cache
+          cp -n .turbo/gen-bundle/* .turbo/cache/ 2>/dev/null || true
+      - name: Materialize CLI build for tool selftests
+        if: startsWith(matrix.name, 'selftest-')
+        run: node vibestack/spec.ts tasks //#build --log-order=stream --concurrency=4
       - id: tool-selftest-cache
         if: startsWith(matrix.name, 'selftest-') && (env.TURBO_CACHE == 'local:rw' || github.event_name == 'push')
         continue-on-error: true
@@ -658,6 +798,26 @@ jobs:
       - name: Restore built packages for conformance traces and exploration
         if: matrix.name == 'check'
         run: node vibestack/spec.ts tasks build --log-order=stream --concurrency=4
+      - id: unit-test-receipts
+        if: matrix.name == 'check'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-test-receipts-*
+          path: ${{ runner.temp }}/unit-test-receipts
+          merge-multiple: true
+      - name: Import complete unit test receipts
+        if: steps.unit-test-receipts.outcome == 'success'
+        env:
+          RECEIPTS: ${{ runner.temp }}/unit-test-receipts
+        run: |
+          for dir in . apps/* packages/* vibestack/studio; do
+            [[ -f $dir/package.json ]] || continue
+            receipt="$RECEIPTS/$dir/.cache/test-result-normal.json"
+            [[ -f $receipt && ! -L $receipt ]] || continue
+            mkdir -p "$dir/.cache"
+            cp -- "$receipt" "$dir/.cache/test-result-normal.json"
+          done
       - id: verify-tasks
         env:
           JOB: ${{ matrix.name }}
@@ -667,8 +827,6 @@ jobs:
           options=()
           extra=()
           if [[ $JOB == check ]]; then
-            export VITEST_MAX_WORKERS=2
-            export VIBESTACK_CI_SKIP_TESTS=1
             options+=(--only --log-order=stream --concurrency=4)
             extra=(-- --frozen)
           elif [[ $JOB == selftest-* ]]; then
@@ -794,7 +952,7 @@ jobs:
           path: ${{ steps.setup.outputs.spec-cache-path }}
           key: ${{ steps.setup.outputs.spec-cache-key }}
       - id: prune-turbo-cache
-        if: always() && steps.setup.outputs.turbo-cache-key != '' && steps.closed-pr-cache.outputs.skip != 'true'
+        if: always() && github.event_name == 'push' && steps.setup.outputs.turbo-cache-key != '' && steps.closed-pr-cache.outputs.skip != 'true'
         shell: bash
         env:
           FIXTURE_INVENTORY: ${{ steps.setup.outputs.fixture-turbo-inventory }}
@@ -863,7 +1021,7 @@ jobs:
 
   selftest-docs-examples:
     name: ${{ matrix.name }}
-    needs: changes
+    needs: [changes, prepare-gen]
     if: needs.changes.outputs.vibestack == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -878,7 +1036,7 @@ jobs:
 
   vibestack-fixture-selftests:
     name: ${{ matrix.name }}
-    needs: changes
+    needs: [changes, prepare-gen]
     if: needs.changes.outputs.vibestack == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -901,6 +1059,8 @@ jobs:
     name: verify
     if: always()
     needs:
+      - changes
+      - prepare-gen
       - android-node-lock
       - test-deploy
       - build-typecheck
@@ -917,6 +1077,8 @@ jobs:
       - name: Require all verification jobs to pass
         shell: bash
         env:
+          R_CHANGES: ${{ needs.changes.result }}
+          R_PREPARE_GEN: ${{ needs.prepare-gen.result }}
           R_ANDROID: ${{ needs.android-node-lock.result }}
           R_DEPLOY: ${{ needs.test-deploy.result }}
           R_BUILD: ${{ needs.build-typecheck.result }}
@@ -928,7 +1090,7 @@ jobs:
           R_SELFTEST_DE: ${{ needs.selftest-docs-examples.result }}
           R_SELFTEST_FIX: ${{ needs.vibestack-fixture-selftests.result }}
         run: |
-          for job in R_ANDROID R_DEPLOY R_BUILD R_LINT R_HEAVY R_PLUGINS R_BROWSER R_CHECK; do
+          for job in R_CHANGES R_PREPARE_GEN R_ANDROID R_DEPLOY R_BUILD R_LINT R_HEAVY R_PLUGINS R_BROWSER R_CHECK; do
             if [[ ${!job} != success ]]; then
               echo "::error::Required job ${job} finished with status: ${!job}"
               exit 1

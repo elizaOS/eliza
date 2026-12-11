@@ -218,17 +218,24 @@ const turboHash = (file: string) => path.join(path.dirname(file), /^[0-9a-f]+/.e
  * Removes the groups of files `owned` accepts whose newest file was untouched for `keepMs`, then the oldest groups
  * until the rest fit in `capBytes`. False when `until` passed first.
  */
-async function trim(share: Share, now: number, until: number): Promise<{ freed: number; finished: boolean }> {
+async function trim(share: Share, now: number, until: number, startedWall: number): Promise<{ freed: number; finished: boolean }> {
   const groups = new Map<string, { files: string[]; bytes: number; mtimeMs: number }>();
   for (const f of (await filesIn(share.dir)).filter((aged) => share.owned(aged.file))) {
-    const group = groups.get(share.groupOf(f.file)) ?? { files: [], bytes: 0, mtimeMs: 0 };
-    groups.set(share.groupOf(f.file), { files: [...group.files, f.file], bytes: group.bytes + f.bytes, mtimeMs: Math.max(group.mtimeMs, f.mtimeMs) });
+    const key = share.groupOf(f.file);
+    let group = groups.get(key);
+    if (!group) {
+      group = { files: [], bytes: 0, mtimeMs: 0 };
+      groups.set(key, group);
+    }
+    group.files.push(f.file);
+    group.bytes += f.bytes;
+    if (f.mtimeMs > group.mtimeMs) group.mtimeMs = f.mtimeMs;
   }
   let kept = 0;
   let freed = 0;
   for (const group of [...groups.values()].sort((a, b) => b.mtimeMs - a.mtimeMs)) {
     if (now - group.mtimeMs <= share.keepMs && kept + group.bytes <= share.capBytes) { kept += group.bytes; continue; }
-    if (Date.now() > until) return { freed, finished: false };
+    if (now + (Date.now() - startedWall) > until) return { freed, finished: false };
     for (const file of group.files) { try { await fs.promises.rm(file, { force: true }); } catch { /* gone */ } }
     freed += group.bytes;
   }
@@ -236,6 +243,21 @@ async function trim(share: Share, now: number, until: number): Promise<{ freed: 
 }
 
 const younger = (file: string, now: number, ms: number) => { try { return now - fs.statSync(file).mtimeMs < ms; } catch { return false; } };
+
+function acquireGcClaim(claim: string, now: number): boolean {
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      const fd = fs.openSync(claim, "wx");
+      fs.closeSync(fd);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (younger(claim, now, GC_CLAIM_MS)) return false;
+      fs.rmSync(claim, { force: true });
+    }
+  }
+  return false;
+}
 
 /**
  * At most once a day, by one process at a time: spec pool entries untouched for
@@ -249,7 +271,8 @@ export async function gcDepot(root: string, now: number, until = now + GC_MS): P
   const claim = path.join(root, "gc-claim");
   if (younger(stamp, now, DAY_MS) || younger(claim, now, GC_CLAIM_MS)) return null;
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(claim, "");
+  if (!acquireGcClaim(claim, now)) return null;
+  const startedWall = Date.now();
   try {
     const repos = async (kind: string) => { try { return await fs.promises.readdir(path.join(root, kind)); } catch { return []; } };
     const shares: Share[] = [
@@ -262,7 +285,7 @@ export async function gcDepot(root: string, now: number, until = now + GC_MS): P
     ];
     let freedBytes = 0;
     for (const share of shares) {
-      const { freed, finished } = await trim(share, now, until);
+      const { freed, finished } = await trim(share, now, until, startedWall);
       freedBytes += freed;
       if (!finished) return { freedBytes, finished };
     }

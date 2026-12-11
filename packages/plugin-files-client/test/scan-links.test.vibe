@@ -1,0 +1,14 @@
+// spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list"
+import { assert, it } from "@effect/vitest"
+import { scannedLinks } from "../src/documents/scan-links.vibe"
+
+it('sentence punctuation after a scanned link does not enter the review list URL (spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list")', () => {
+  assert.deepStrictEqual(
+    scannedLinks("Visit https://example.com/path! Or www.example.com/guide?"),
+    ["https://example.com/path", "https://www.example.com/guide"],
+  )
+  assert.deepStrictEqual(
+    scannedLinks("(see https://example.com/a_(b))"),
+    ["https://example.com/a_(b)"],
+  )
+})

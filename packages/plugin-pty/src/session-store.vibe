@@ -38,6 +38,7 @@ export function formatBoundedTail(
 ): { readonly text: string; readonly truncated: boolean; readonly omittedChars: number } {
   const allowedChars = boundedOutputSlice(text.length, maxChars)
   let sliced = allowedChars < text.length ? text.slice(text.length - allowedChars) : text
+  if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
   const lines = sliced.split("\n")
   if (maxLines > 0 && lines.length > maxLines) {
     sliced = lines.slice(lines.length - maxLines).join("\n")
@@ -330,7 +331,7 @@ module node {
       const realCwd = await resolveExistingDirectory(resolved, "cwd")
       const realRoot = await resolveExistingDirectory(path.resolve(this.opts.allowedRoot), "allowed root")
       const rel = path.relative(realRoot, realCwd)
-      return { cwd: realCwd, confined: rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)) }
+      return { cwd: realCwd, confined: rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) }
     }
 
     /** @throws {ElizaError} */
@@ -579,12 +580,20 @@ module node {
       const written = this.write(sessionId, input, by)
       const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
       const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
+      const readDelta = () => {
+        const live = this.sessions.get(sessionId)
+        if (!live) return ""
+        const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
+        return live.outputBuffer.slice(sliceIndex)
+      }
       if (session.info.exited) {
         const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
         if (!current) return undefined
-        return { ...current, matched: matcher ? matcher.test(current.output) : true, timedOut: false, written }
+        return { ...current, matched: matcher ? matcher.test(readDelta()) : true, timedOut: false, written }
       }
-      const outcome = await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
+      const outcome = matcher && matcher.test(readDelta())
+        ? { matched: true, timedOut: false }
+        : await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
         let settled = false
         let idleTimer: PtyTimerHandle | undefined
         let deadlineTimer: PtyTimerHandle | undefined
@@ -596,12 +605,6 @@ module node {
           this.bridge.off("session_output", onOutput)
           this.bridge.off("session_exit", onExit)
           resolve({ matched, timedOut })
-        }
-        const readDelta = () => {
-          const live = this.sessions.get(sessionId)
-          if (!live) return ""
-          const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
-          return live.outputBuffer.slice(sliceIndex)
         }
         const resetIdle = () => {
           idleTimer?.cancel()

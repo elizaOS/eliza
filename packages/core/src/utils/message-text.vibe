@@ -3,14 +3,39 @@ import type { Memory } from "../types/memory.vibe"
 
 const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextual documents"
 
-const USER_REQUEST_WRAPPER = /<user_request>([\s\S]*?)<\/user_request>/i
+const USER_REQUEST_OPEN_TAG_RE = /<user_request>/gi
+const USER_REQUEST_CLOSE_TAG_RE = /<\/user_request>/gi
 const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\]]*\]\s*$/i
+
+type UserRequestBounds = {
+  readonly openEnd: number
+  readonly closeStart: number
+  readonly closeEnd: number
+}
+
+function lastUserRequestBounds(text: string): UserRequestBounds | null {
+  const close = [...text.matchAll(USER_REQUEST_CLOSE_TAG_RE)].at(-1)
+  if (!close) return null
+  const closeStart = close.index
+  const open = [...text.matchAll(USER_REQUEST_OPEN_TAG_RE)].findLast(
+    (match) => match.index + match[0].length <= closeStart,
+  )
+  if (!open) return null
+  return {
+    openEnd: open.index + open[0].length,
+    closeStart,
+    closeEnd: closeStart + close[0].length,
+  }
+}
 
 export function extractUserText(raw: string): string {
   let text = raw
   if (hasDocumentAugmentationEnvelope(text)) {
-    const match = text.match(USER_REQUEST_WRAPPER)
-    const captured = match?.[1]?.trim()
+    const withoutLanguageSuffix = text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trimEnd()
+    const bounds = lastUserRequestBounds(withoutLanguageSuffix)
+    const captured = bounds
+      ? withoutLanguageSuffix.slice(bounds.openEnd, bounds.closeStart).trim()
+      : ""
     if (captured) {
       text = captured
     }
@@ -85,9 +110,9 @@ export function stripAugmentationForPersistence<
   } as T
 }
 
-const USER_REQUEST_BLOCK = /<user_request>\n?([\s\S]*?)\n?<\/user_request>\s*$/
-
 export function userRequestFromAugmentedText(text: string): string {
-  const match = USER_REQUEST_BLOCK.exec(text)
-  return match ? match[1].trim() : text
+  const trimmedEnd = text.trimEnd()
+  const bounds = lastUserRequestBounds(trimmedEnd)
+  if (!bounds || bounds.closeEnd !== trimmedEnd.length) return text
+  return trimmedEnd.slice(bounds.openEnd, bounds.closeStart).trim()
 }

@@ -1,4 +1,4 @@
-// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card"; spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
 import { labelMatch, screenLabelUnits, screenRun, screenValueUnits, type ScreenRun } from "../../../gen/agent__deviceActions__operations.effect.vibe"
 import { withoutResult } from "./device.schema.vibe"
 import type { FamilySchemas } from "./family.vibe"
@@ -13,8 +13,39 @@ const ControlLabel = Schema.String.check(Schema.makeFilter(oneLine)).pipe(Schema
 ))
 const FilledValue = Schema.String.check(Schema.isMaxLength(screenValueUnits), Schema.makeFilter(typedLines))
 
-const ScreenPress = Schema.Struct({ type: Schema.Literal("screen_press"), label: ControlLabel })
-const ScreenFill = Schema.Struct({ type: Schema.Literal("screen_fill"), label: ControlLabel, value: FilledValue })
+schema ScreenPress {
+  readonly type: "screen_press"
+  readonly label: ControlLabel
+}
+schema ScreenFill {
+  readonly type: "screen_fill"
+  readonly label: ControlLabel
+  readonly value: FilledValue
+}
+const fillValue = Schema.decodeUnknownOption(FilledValue)
+
+export function literalScreenFill(
+  controls: readonly { readonly role: string; readonly label: string }[],
+  ownerText: string,
+): { readonly label: string; readonly value: string } | undefined {
+  const wrapped = /^set /iu.test(ownerText)
+  const prefix = wrapped ? "set " : "fill "
+  const connector = wrapped ? " to " : " with "
+  const quoteUnits = wrapped ? 1 : 0
+  if (ownerText.length > prefix.length + screenLabelUnits + connector.length + screenValueUnits + 2 * quoteUnits) return undefined
+  const closing = ownerText.at(-1)
+  if (wrapped ? !ownerText.includes("\n") || (closing !== '"' && closing !== "”") : !/^fill /iu.test(ownerText)) return undefined
+  const opening = closing === "”" ? "“" : '"'
+  const words = ownerText.slice(prefix.length)
+  const [field, ...others] = controls.filter(({ role, label }) => {
+    const start = label.length + connector.length
+    return role === "field" && words.startsWith(label) && words.slice(label.length, start).toLowerCase() === connector
+      && (!wrapped || words.startsWith(opening, start))
+  })
+  if (field === undefined || others.length > 0) return undefined
+  const value = words.slice(field.label.length + connector.length + quoteUnits, words.length - quoteUnits)
+  return value.trim() !== "" && Option.isSome(fillValue(value)) ? { label: field.label, value } : undefined
+}
 
 export const screenOperations = {
   screen_press: withoutResult(ScreenPress, "ScreenPress"),
@@ -55,7 +86,7 @@ export function chooseScreenControl<C extends { readonly label: string; readonly
   }
 }
 
-export function screenControlRun(control: { readonly disabled?: boolean; readonly consequence?: "outward" | "destructive" }, reviewed: boolean): ScreenRun {
+export function screenControlRun(control: { readonly disabled?: boolean; readonly consequence?: "outward" | "destructive"; readonly answers?: true }, reviewed: boolean): ScreenRun {
   const consequence = control.consequence === "outward" ? "OutwardConsequence" : control.consequence === "destructive" ? "DestructiveConsequence" : "NoConsequence"
-  return screenRun("OneControlMatches", consequence, control.disabled !== true, reviewed)
+  return screenRun("OneControlMatches", consequence, control.disabled !== true, reviewed, control.answers === true)
 }

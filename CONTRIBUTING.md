@@ -118,7 +118,7 @@ the UI stories and the design theme before analysis reads their outputs.
 
 ## Changing the tools
 
-Eliza's vendored toolchain incorporates upstream changes through [Vibestack `4066825c`](https://github.com/lalalune/vibestack/commit/4066825cd8fb146fd5d6cb607fd779317922a687) (0.3.4; 0.3.2 brought kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330), [#333](https://github.com/lalalune/vibestack/pull/333), [#334](https://github.com/lalalune/vibestack/pull/334) and [#336](https://github.com/lalalune/vibestack/pull/336); then the branded secrets of [#331](https://github.com/lalalune/vibestack/pull/331), the checked values of [#335](https://github.com/lalalune/vibestack/pull/335), the remounted component's current state of [#338](https://github.com/lalalune/vibestack/pull/338), the confirmed file digests of [#340](https://github.com/lalalune/vibestack/pull/340), the bound filers of [#341](https://github.com/lalalune/vibestack/pull/341), the Endpoint methods of [#342](https://github.com/lalalune/vibestack/pull/342), the secret egress of [#339](https://github.com/lalalune/vibestack/pull/339), the trace receipts of [#337](https://github.com/lalalune/vibestack/pull/337), the racily clean digests of [#344](https://github.com/lalalune/vibestack/pull/344) and the remote fixes of [#343](https://github.com/lalalune/vibestack/pull/343) and [#345](https://github.com/lalalune/vibestack/pull/345), the docs selftest's own Turbo cache of [#346](https://github.com/lalalune/vibestack/pull/346), the nested-repository-safe `clean`, `doctor --install`, every agent's worktree hook and the workspace-root repair of [#348](https://github.com/lalalune/vibestack/pull/348), the release of [#350](https://github.com/lalalune/vibestack/pull/350), the box's Turbo cache link of [#352](https://github.com/lalalune/vibestack/pull/352) and Studio's surrogate-safe labels of [#349](https://github.com/lalalune/vibestack/pull/349), the declared declassify results of [#351](https://github.com/lalalune/vibestack/pull/351), and the release of [#354](https://github.com/lalalune/vibestack/pull/354), whose `doctor --install` says how to get Dafny on Linux arm64), except what only upstream's own repository uses: its template app, but for the workspace file whose overrides `upgrade` and `link` give a workspace root (`vibestack/template/pnpm-workspace.yaml`), its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
+Eliza's vendored toolchain incorporates upstream changes through [Vibestack `dd8236fb`](https://github.com/lalalune/vibestack/commit/dd8236fbba7c004b5da1c653789c58b223c6c42d) (0.3.5: multi-target support in `vibestack/targets/`, PRs #364–#393 engine/tooling/remote/qa/studio audit, perf, and CI fixes, `CHROME` passthrough, and `explore` HTTP readiness; plus 0.3.4, [#356](https://github.com/lalalune/vibestack/pull/356) keeping a kind's instances out of LemmaScript, [#358](https://github.com/lalalune/vibestack/pull/358) path-stable spec order in the review guard, stateful external-service emulation in `vibestack/emulate/`, cached story-driven QA in `vibestack/qa/`, and shared secret redaction in `vibestack/redact.ts`, [#359](https://github.com/lalalune/vibestack/pull/359) dropping newly-gitignored untracked files from remote snapshots and `vsr npm run` script limits, [#361](https://github.com/lalalune/vibestack/pull/361) fixing the remote seal test ack race, and [#362](https://github.com/lalalune/vibestack/pull/362) deleting long-stopped boat sandboxes during `gc`; 0.3.2 brought kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330), [#333](https://github.com/lalalune/vibestack/pull/333), [#334](https://github.com/lalalune/vibestack/pull/334) and [#336](https://github.com/lalalune/vibestack/pull/336); then the branded secrets of [#331](https://github.com/lalalune/vibestack/pull/331), the checked values of [#335](https://github.com/lalalune/vibestack/pull/335), the remounted component's current state of [#338](https://github.com/lalalune/vibestack/pull/338), the confirmed file digests of [#340](https://github.com/lalalune/vibestack/pull/340), the bound filers of [#341](https://github.com/lalalune/vibestack/pull/341), the Endpoint methods of [#342](https://github.com/lalalune/vibestack/pull/342), the secret egress of [#339](https://github.com/lalalune/vibestack/pull/339), the trace receipts of [#337](https://github.com/lalalune/vibestack/pull/337), the racily clean digests of [#344](https://github.com/lalalune/vibestack/pull/344) and the remote fixes of [#343](https://github.com/lalalune/vibestack/pull/343) and [#345](https://github.com/lalalune/vibestack/pull/345), the docs selftest's own Turbo cache of [#346](https://github.com/lalalune/vibestack/pull/346), the nested-repository-safe `clean`, `doctor --install`, every agent's worktree hook and the workspace-root repair of [#348](https://github.com/lalalune/vibestack/pull/348), the release of [#350](https://github.com/lalalune/vibestack/pull/350), the box's Turbo cache link of [#352](https://github.com/lalalune/vibestack/pull/352) and Studio's surrogate-safe labels of [#349](https://github.com/lalalune/vibestack/pull/349), the declared declassify results of [#351](https://github.com/lalalune/vibestack/pull/351), and the release of [#354](https://github.com/lalalune/vibestack/pull/354), whose `doctor --install` says how to get Dafny on Linux arm64), except what only upstream's own repository uses: its template app, but for the workspace file whose overrides `upgrade` and `link` give a workspace root (`vibestack/template/pnpm-workspace.yaml`), its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
 Eliza also carries its product-specific proof rendering, positive guard probes, check phase reporting,
 and workspace and CI integration, and spec companions: `specCompanions` in the root `package.json`,
 read by `specCompanionPaths`, `areaDirs` and `codeDirs` (`vibestack/util.ts`), `mirrorGen`'s owner
@@ -126,10 +126,7 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 (SPEC.md, "One spec tree"), and the sealing of a secret that is a record, a list or a set, or holds
 secrets: `sealing` and `sealedSig` in `vibestack/gen/secrecy.ts`, read by `vibestack/gen/print.ts` and
 `vibestack/gen/typescript.ts`, which reveal and conceal such a secret wherever generated code reads or
-makes one, element by element where a list crosses (SPEC.md, "Secrets"), and a kind's instances kept
-out of LemmaScript, which cannot read a tuple of records such as an action's effects: `instanceTs` in
-`vibestack/gen/kinds.ts` names each instance's type to it as a string (`//@ declare-type`) and leaves
-its constant out (`//@ skip`), as `vibestack/kinds.ts` leaves out the list of every instance. These
+makes one, element by element where a list crosses (SPEC.md, "Secrets"). These
 are not upstream yet; a sync from Vibestack keeps them.
 
 | File | Role |
@@ -155,6 +152,8 @@ are not upstream yet; a sync from Vibestack keeps them.
 | `vibestack/explore.ts` | the `explore` stage and `spec explore`: serves a package's page with its app script, runs Bombadil on it, and replays and removes a saved run |
 | `vibestack/conformance.ts` | the comparing: journeys, deterministic model-based path planning (`planModel`), malformed-input probes, walks, receipts against the events the spec accepted (`receiptProblem`), shrinking and replay; copied into `gen/` for a driver's types |
 | `vibestack/testing/` | what packages import via `vibestack/testing*`: `project()` (the Vitest configuration), the property-test generator, `effectDriver`, `planModel`, `runModel` |
+| `vibestack/emulate/`, `vibestack/redact.ts` | stateful network-boundary emulators (`vibestack/emulate`), `emulate audit|status|capture|verify`, fixture helpers and shared secret redaction |
+| `vibestack/qa/` | cached, change-scoped story-driven QA (`vibestack/qa`) and `qa plan|run|record|status|clean` over `spec/**/*.md` stories |
 | `vibestack/stories/`, `vibestack/design/` | generated stories and their tests; design tokens and their lint rules. The design project module in [`vibestack/design/project.ts`](vibestack/design/project.ts) builds or checks several token directories in one process |
 | `vibestack/eslint.ts` | `withWorkspaceBarrels` and `vibestackConfig`: ESLint rules enforcing barrel-only workspace `exports` and imports plus a reusable downstream preset |
 | `vibestack/vite.ts` | `vibestack/vite.ts`: composable Vite dev plugins (`vibestackVite`, `vibelangHmrGuard`, `designTokens`, `mobileHmr`) for Fast Refresh, live token CSS HMR, and mobile WebView resilience |
@@ -214,10 +213,24 @@ Set `version` in the root `package.json`, merge to the default branch, and push 
 `.github/workflows/release.yml` builds, packs with `pnpm pack`, materializes the shard prerequisites and runs `pnpm selftest --only --concurrency=1` using the same keys as CI, and attaches the tarball to a GitHub release of that tag.
 A project installs it as [the Vibestack guide, "Using it from another package"](vibestack/README.md#using-it-from-another-package) says.
 
-### Eliza Cloud database migration 0135
+The public `@elizaos/*` packages are published to npm as one cohort: every one
+of them carries the same `version`. A package that only deploys, such as
+`@elizaos/cloud-worker`, stays `private`. Set the version in each
+`package.json`, merge to `main`, and run
+[`publish-npm.yml`](.github/workflows/publish-npm.yml) on `main`
+(`gh workflow run publish-npm.yml --repo elizaOS/eliza --ref main`). It builds
+and packs every public package, and refuses a manifest at another version, one
+with a `workspace:` or `catalog:` range, or code that imports a package its
+manifest does not declare. It installs all tarballs together and imports each,
+publishes those tarballs under an `eliza-candidate-<commit>` tag with the
+repository's `NPM_TOKEN`, and moves the `dist_tag` input (`latest` by default)
+only once every one is on npm. A rerun completes an interrupted publication.
+
+### Eliza Cloud database migration 0136
 
 The [reviewed migration job](.github/workflows/cloud-reviewed-migration.yml)
-applies the sponsored Maps constraint to an identified Eliza Cloud database.
+adds the verified Google sign-in hosted domain column to an identified Eliza Cloud
+database.
 The Worker deployment checks the migration ledger before it serves traffic.
 
 A repository administrator configures the `eliza-cloud-v4-staging-migrations`
@@ -227,7 +240,7 @@ and `eliza-cloud-v4-production-migrations` environments for the `staging` and
 `ELIZA_CLOUD_V4_DATABASE_CA`, and the deployment's expected SHA-256 identity
 in the `ELIZA_CLOUD_V4_DATABASE_IDENTITY` environment variable. Use a
 hostname covered by the server certificate. The database role needs to read
-the identity and ledger, alter the usage table constraint, create a temporary
+the identity and ledger, alter the OAuth attempts table, create a temporary
 table, and record the migration in the ledger.
 
 After the workflow has reached the default branch and both deployment

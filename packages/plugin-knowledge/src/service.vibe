@@ -1,0 +1,558 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"; spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"; spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"
+import { Service, serviceKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import type { Proven } from "../gen/_machine.ts"
+import {
+  decodeEvent,
+  decodeState,
+  documentManageable,
+  documentReadable,
+  initial,
+  knowledgeDocumentService,
+  machineOver,
+  searchableDocuments,
+  visibleDocuments,
+  type DocumentScope,
+  type Event,
+  type KnowledgeDocument,
+  type KnowledgeLifecycle,
+} from "../gen/knowledge.effect.vibe"
+import {
+  chunkText,
+  scoreChunksBm25AndCosine,
+  type ChunkingOptions,
+  type KnowledgeChunk,
+} from "./retrieval.vibe"
+
+export error DocumentStoreUnavailable { reason: string; cause?: unknown }
+export error DocumentMissingOrDenied { docId: string }
+
+export service KnowledgeStore {
+  list(viewerId: string): KnowledgeDocument[]!DocumentStoreUnavailable
+  document(viewerId: string, docId: string): (KnowledgeDocument | undefined)!DocumentStoreUnavailable
+  setPinned(ownerId: string, docId: string, pinned: boolean): boolean!DocumentStoreUnavailable
+}
+
+export effect function listDocuments(viewerId: string, indexedOnly: boolean) {
+  if (viewerId === "") return []
+  const rows = try (try KnowledgeStore).list(viewerId)
+  return indexedOnly ? searchableDocuments(rows, viewerId) : visibleDocuments(rows, viewerId)
+}
+
+export effect function readDocument(viewerId: string, docId: string) {
+  if (viewerId === "" || docId === "") throw new DocumentMissingOrDenied({ docId })
+  const row = try (try KnowledgeStore).document(viewerId, docId)
+  if (row === undefined || row.docId !== docId || !documentReadable(row, viewerId)) {
+    throw new DocumentMissingOrDenied({ docId })
+  }
+  return row
+}
+
+export effect function pinDocument(ownerId: string, docId: string, pinned: boolean) {
+  const row = try readDocument(ownerId, docId)
+  if (!documentManageable(row, ownerId)) throw new DocumentMissingOrDenied({ docId })
+  return try (try KnowledgeStore).setPinned(ownerId, docId, pinned)
+}
+
+export interface KnowledgeServiceHost {
+  getCache<T>(key: string): Promise<T | undefined>
+  setCache<T>(key: string, value: T): Promise<boolean>
+}
+
+export type EmbeddingProvider = (text: string) => Promise<readonly number[]>
+
+export interface IngestDocumentParams {
+  readonly docId?: string
+  readonly ownerId: string
+  readonly title: string
+  readonly content: string
+  readonly scope?: DocumentScope
+  readonly audience?: readonly string[]
+  readonly autoIndex?: boolean
+  readonly chunking?: ChunkingOptions
+  readonly embed?: EmbeddingProvider
+}
+
+export interface IngestDocumentResult {
+  readonly docId: string
+  readonly doc: KnowledgeDocument
+  readonly lifecycle: KnowledgeLifecycle
+  readonly chunks: readonly KnowledgeChunk[]
+  readonly ingested: Proven<KnowledgeLifecycle, "knowledge", Extract<Event, { readonly type: "ingest" }>>
+  readonly indexed?: Proven<KnowledgeLifecycle, "knowledge", Extract<Event, { readonly type: "completeIndex" }>>
+  readonly failed?: Proven<KnowledgeLifecycle, "knowledge", Extract<Event, { readonly type: "failIndex" }>>
+}
+
+export interface KnowledgeDocumentDetail {
+  readonly doc: KnowledgeDocument
+  readonly lifecycle: KnowledgeLifecycle
+  readonly content: string
+  readonly chunks: readonly KnowledgeChunk[]
+}
+
+export interface KnowledgeSearchOptions {
+  readonly limit?: number
+  readonly queryEmbedding?: readonly number[]
+  readonly embed?: EmbeddingProvider
+}
+
+export interface KnowledgeSearchHit {
+  readonly doc: KnowledgeDocument
+  readonly chunk: KnowledgeChunk
+  readonly score: number
+  readonly bm25Score: number
+  readonly cosineScore: number
+  readonly pinned: boolean
+}
+
+export interface KnowledgeStepResult<E extends Event = Event> {
+  readonly docId: string
+  readonly doc: KnowledgeDocument
+  readonly lifecycle: KnowledgeLifecycle
+  readonly accepted: Proven<KnowledgeLifecycle, "knowledge", E>
+}
+
+schema DocumentIndex = {
+  readonly ids: readonly string[]
+}
+
+schema StoredChunk = {
+  readonly chunkId: string
+  readonly docId: string
+  readonly index: number
+  readonly text: string
+  readonly tokens: readonly string[]
+  readonly embedding?: readonly number[]
+}
+
+schema StoredPayload = {
+  readonly content: string
+  readonly chunks: readonly StoredChunk[]
+}
+
+const decodeIndex = Schema.decodeUnknownOption(DocumentIndex)
+const decodePayload = Schema.decodeUnknownOption(StoredPayload)
+
+const indexCacheKey = "knowledge:documents:index"
+const lifecycleKey = (docId: string) => `knowledge:lifecycle:${docId}`
+const payloadKey = (docId: string) => `knowledge:payload:${docId}`
+
+function memoryHost(): KnowledgeServiceHost {
+  const rows = new Map<string, unknown>()
+  return {
+    getCache: async <T,>(key: string) => rows.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => {
+      rows.set(key, value)
+      return true
+    },
+  }
+}
+
+function runtimeHost(runtime: IAgentRuntime | undefined): KnowledgeServiceHost {
+  if (runtime === undefined) return memoryHost()
+  return {
+    getCache: (key) => runtime.getCache(key),
+    setCache: (key, value) => runtime.setCache(key, value),
+  }
+}
+
+function normalizeAudience(scope: DocumentScope, audience: readonly string[] | undefined): string[] {
+  if (scope !== "SharedDocument") return []
+  return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
+}
+
+export class KnowledgeService extends Service {
+  static override readonly serviceType = knowledgeDocumentService.instance.key
+  static override readonly allowsMultiple = knowledgeDocumentService.instance.allowsMultiple
+  override capabilityDescription = "Knowledge document lifecycle, deterministic chunking and indexing, BM25 and cosine retrieval, and audience enforcement"
+
+  private readonly host: KnowledgeServiceHost
+  private readonly lock = Semaphore.makeUnsafe(1)
+  private nextSequence = 1
+
+  constructor(runtime?: IAgentRuntime, host?: KnowledgeServiceHost) {
+    super(runtime)
+    this.host = host ?? runtimeHost(runtime)
+  }
+
+  static override start(runtime: IAgentRuntime): Promise<Service> {
+    return Promise.resolve(new KnowledgeService(runtime))
+  }
+
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  private serial<A, E>(work: A!E): A!E {
+    return this.lock.withPermits(1)(work)
+  }
+
+  private effect readLifecycleRaw(docId: string): KnowledgeLifecycle!DocumentStoreUnavailable {
+    const raw = try tryPromise({
+      try: () => this.host.getCache<unknown>(lifecycleKey(docId)),
+      catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not read lifecycle for ${docId}.`, cause }),
+    })
+    if (raw === undefined) return initial
+    return decodeState(raw) catch effect (cause) => {
+      throw new DocumentStoreUnavailable({ reason: `Stored lifecycle for ${docId} is malformed.`, cause })
+    }
+  }
+
+  private effect writeLifecycleRaw(docId: string, next: KnowledgeLifecycle): void!DocumentStoreUnavailable {
+    const saved = try tryPromise({
+      try: () => this.host.setCache(lifecycleKey(docId), next),
+      catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not save lifecycle for ${docId}.`, cause }),
+    })
+    if (!saved) throw new DocumentStoreUnavailable({ reason: `Cache refused to store lifecycle for ${docId}.` })
+    try this.trackDocId(docId)
+  }
+
+  private effect readIndex(): readonly string[]!DocumentStoreUnavailable {
+    const raw = try tryPromise({
+      try: () => this.host.getCache<unknown>(indexCacheKey),
+      catch: (cause) => new DocumentStoreUnavailable({ reason: "Could not read knowledge document index.", cause }),
+    })
+    if (raw === undefined) return []
+    const parsed = decodeIndex(raw)
+    return Option.isSome(parsed) ? parsed.value.ids : []
+  }
+
+  private effect trackDocId(docId: string): void!DocumentStoreUnavailable {
+    const ids = try this.readIndex()
+    if (ids.includes(docId)) return
+    const saved = try tryPromise({
+      try: () => this.host.setCache(indexCacheKey, { ids: [...ids, docId] }),
+      catch: (cause) => new DocumentStoreUnavailable({ reason: "Could not update knowledge document index.", cause }),
+    })
+    if (!saved) throw new DocumentStoreUnavailable({ reason: "Cache refused to update knowledge document index." })
+  }
+
+  private effect readPayload(docId: string): { readonly content: string; readonly chunks: readonly KnowledgeChunk[] }!DocumentStoreUnavailable {
+    const raw = try tryPromise({
+      try: () => this.host.getCache<unknown>(payloadKey(docId)),
+      catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not read payload for ${docId}.`, cause }),
+    })
+    if (raw === undefined) return { content: "", chunks: [] }
+    const parsed = decodePayload(raw)
+    return Option.isSome(parsed) ? parsed.value : { content: "", chunks: [] }
+  }
+
+  private effect writePayload(docId: string, content: string, chunks: readonly KnowledgeChunk[]): void!DocumentStoreUnavailable {
+    const saved = try tryPromise({
+      try: () => this.host.setCache(payloadKey(docId), { content, chunks }),
+      catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not write payload for ${docId}.`, cause }),
+    })
+    if (!saved) throw new DocumentStoreUnavailable({ reason: `Cache refused to store payload for ${docId}.` })
+  }
+
+  private effect machineFor(docId: string) {
+    return try machineOver(
+      () => this.readLifecycleRaw(docId),
+      (next) => orDie(this.writeLifecycleRaw(docId, next)),
+    )
+  }
+
+  effect getLifecycleEffect(docId: string): KnowledgeLifecycle!DocumentStoreUnavailable {
+    return try this.serial(this.readLifecycleRaw(docId))
+  }
+
+  getLifecycle(docId: string): Promise<KnowledgeLifecycle> {
+    return runPromise(this.getLifecycleEffect(docId))
+  }
+
+  effect ingestDocumentEffect(params: IngestDocumentParams) {
+    return try this.serial(effect {
+      let assignedId = params.docId?.trim() ?? ""
+      if (assignedId === "") {
+        const known = new Set(try this.readIndex())
+        while (true) {
+          assignedId = `doc-${this.nextSequence++}`
+          if (!known.has(assignedId) && !(try this.readLifecycleRaw(assignedId)).created) break
+        }
+      }
+      const scope: DocumentScope = params.scope ?? "OwnerDocument"
+      const audience = normalizeAudience(scope, params.audience)
+      const machine = try this.machineFor(assignedId)
+      const ingested = try machine.send({
+        type: "ingest",
+        docId: assignedId,
+        ownerId: params.ownerId.trim(),
+        scope,
+        audience,
+        title: params.title.trim(),
+      })
+      try this.writePayload(assignedId, params.content, [])
+      if (params.autoIndex === false) {
+        return {
+          docId: assignedId,
+          doc: ingested.doc,
+          lifecycle: ingested,
+          chunks: [],
+          ingested,
+        } satisfies IngestDocumentResult
+      }
+      const rawChunks = chunkText(assignedId, params.content, params.chunking)
+      if (rawChunks.length === 0) {
+        const failed = try machine.send({ type: "failIndex" })
+        return {
+          docId: assignedId,
+          doc: failed.doc,
+          lifecycle: failed,
+          chunks: [],
+          ingested,
+          failed,
+        } satisfies IngestDocumentResult
+      }
+      const embeddedChunks: KnowledgeChunk[] = []
+      for (const chunk of rawChunks) {
+        if (params.embed !== undefined) {
+          const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
+          embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: vector } : chunk)
+        } else {
+          embeddedChunks.push(chunk)
+        }
+      }
+      try this.writePayload(assignedId, params.content, embeddedChunks)
+      const indexed = try machine.send({ type: "completeIndex", chunkCount: embeddedChunks.length })
+      return {
+        docId: assignedId,
+        doc: indexed.doc,
+        lifecycle: indexed,
+        chunks: embeddedChunks,
+        ingested,
+        indexed,
+      } satisfies IngestDocumentResult
+    })
+  }
+
+  ingestDocument(params: IngestDocumentParams): Promise<IngestDocumentResult> {
+    return runPromise(this.ingestDocumentEffect(params))
+  }
+
+  effect completeDocumentIndexEffect(docId: string, chunks: readonly KnowledgeChunk[]) {
+    return try this.serial(effect {
+      const payload = try this.readPayload(docId)
+      const machine = try this.machineFor(docId)
+      const current = try machine.get()
+      if (current.doc.documentState === "IndexingDocument") {
+        try this.writePayload(docId, payload.content, chunks)
+      }
+      const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
+      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
+    })
+  }
+
+  completeDocumentIndex(docId: string, chunks: readonly KnowledgeChunk[]) {
+    return runPromise(this.completeDocumentIndexEffect(docId, chunks))
+  }
+
+  effect failDocumentIndexEffect(docId: string) {
+    return try this.serial(effect {
+      const machine = try this.machineFor(docId)
+      const accepted = try machine.send({ type: "failIndex" })
+      const payload = try this.readPayload(docId)
+      try this.writePayload(docId, payload.content, [])
+      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "failIndex" }>>
+    })
+  }
+
+  failDocumentIndex(docId: string) {
+    return runPromise(this.failDocumentIndexEffect(docId))
+  }
+
+  effect pinDocumentEffect(actorId: string, docId: string, pinned: boolean) {
+    return try this.serial(effect {
+      const machine = try this.machineFor(docId)
+      const accepted = try machine.send({ type: "setPinned", actor: actorId, pinned })
+      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
+    })
+  }
+
+  pinDocument(actorId: string, docId: string, pinned: boolean) {
+    return runPromise(this.pinDocumentEffect(actorId, docId, pinned))
+  }
+
+  effect shareDocumentEffect(actorId: string, docId: string, scope: DocumentScope, audience: readonly string[]) {
+    return try this.serial(effect {
+      const machine = try this.machineFor(docId)
+      const normalized = normalizeAudience(scope, audience)
+      const accepted = try machine.send({ type: "updateAudience", actor: actorId, scope, audience: normalized })
+      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "updateAudience" }>>
+    })
+  }
+
+  shareDocument(actorId: string, docId: string, scope: DocumentScope, audience: readonly string[]) {
+    return runPromise(this.shareDocumentEffect(actorId, docId, scope, audience))
+  }
+
+  effect removeDocumentEffect(actorId: string, docId: string) {
+    return try this.serial(effect {
+      const machine = try this.machineFor(docId)
+      const accepted = try machine.send({ type: "removeDocument", actor: actorId })
+      try this.writePayload(docId, "", [])
+      return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "removeDocument" }>>
+    })
+  }
+
+  removeDocument(actorId: string, docId: string) {
+    return runPromise(this.removeDocumentEffect(actorId, docId))
+  }
+
+  private effect allLifecycles(): readonly KnowledgeLifecycle[]!DocumentStoreUnavailable {
+    const ids = try this.readIndex()
+    const lifecycles: KnowledgeLifecycle[] = []
+    for (const id of ids) {
+      const state = try this.readLifecycleRaw(id)
+      if (state.created) lifecycles.push(state)
+    }
+    return lifecycles
+  }
+
+  effect listDocumentsEffect(viewerId: string, indexedOnly = false): KnowledgeDocument[]!DocumentStoreUnavailable {
+    return try this.serial(effect {
+      if (viewerId === "") return []
+      const lifecycles = try this.allLifecycles()
+      const docs = lifecycles.map((item) => item.doc)
+      return indexedOnly ? searchableDocuments(docs, viewerId) : visibleDocuments(docs, viewerId)
+    })
+  }
+
+  listDocuments(viewerId: string, indexedOnly = false): Promise<KnowledgeDocument[]> {
+    return runPromise(this.listDocumentsEffect(viewerId, indexedOnly))
+  }
+
+  effect readDocumentEffect(viewerId: string, docId: string): (KnowledgeDocumentDetail | undefined)!DocumentStoreUnavailable {
+    return try this.serial(effect {
+      if (viewerId === "" || docId === "") return undefined
+      const lifecycle = try this.readLifecycleRaw(docId)
+      if (!lifecycle.created || !documentReadable(lifecycle.doc, viewerId)) return undefined
+      const payload = try this.readPayload(docId)
+      return {
+        doc: lifecycle.doc,
+        lifecycle,
+        content: payload.content,
+        chunks: payload.chunks,
+      }
+    })
+  }
+
+  readDocument(viewerId: string, docId: string): Promise<KnowledgeDocumentDetail | undefined> {
+    return runPromise(this.readDocumentEffect(viewerId, docId))
+  }
+
+  effect getDocumentChunksEffect(viewerId: string, docId: string): (readonly KnowledgeChunk[])!DocumentStoreUnavailable {
+    const detail = try this.readDocumentEffect(viewerId, docId)
+    return detail === undefined ? [] : detail.chunks
+  }
+
+  getDocumentChunks(viewerId: string, docId: string): Promise<readonly KnowledgeChunk[]> {
+    return runPromise(this.getDocumentChunksEffect(viewerId, docId))
+  }
+
+  effect searchDocumentsEffect(
+    viewerId: string,
+    query: string,
+    options?: KnowledgeSearchOptions,
+  ): (readonly KnowledgeSearchHit[])!DocumentStoreUnavailable {
+    return try this.serial(effect {
+      if (viewerId === "" || query.trim() === "") return []
+      const lifecycles = try this.allLifecycles()
+      const byId = new Map<string, KnowledgeLifecycle>(lifecycles.map((item) => [item.doc.docId, item] as const))
+      const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewerId)
+      if (readyDocs.length === 0) return []
+      const candidateChunks: KnowledgeChunk[] = []
+      for (const doc of readyDocs) {
+        const payload = try this.readPayload(doc.docId)
+        for (const chunk of payload.chunks) candidateChunks.push(chunk)
+      }
+      if (candidateChunks.length === 0) return []
+      let queryEmbedding = options?.queryEmbedding
+      if (queryEmbedding === undefined && options?.embed !== undefined) {
+        queryEmbedding = tryPromise(() => options.embed!(query)) catch () => undefined
+      }
+      const scored = scoreChunksBm25AndCosine(query, candidateChunks, {
+        ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
+      })
+      const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
+      const hits: KnowledgeSearchHit[] = []
+      for (const item of scored) {
+        const lifecycle = byId.get(item.chunk.docId)
+        if (lifecycle === undefined) continue
+        hits.push({
+          doc: lifecycle.doc,
+          chunk: item.chunk,
+          score: item.score,
+          bm25Score: item.bm25Score,
+          cosineScore: item.cosineScore,
+          pinned: lifecycle.pinned,
+        })
+        if (hits.length >= limit) break
+      }
+      return hits
+    })
+  }
+
+  searchDocuments(
+    viewerId: string,
+    query: string,
+    options?: KnowledgeSearchOptions,
+  ): Promise<readonly KnowledgeSearchHit[]> {
+    return runPromise(this.searchDocumentsEffect(viewerId, query, options))
+  }
+
+  effect dispatchRawEvent(docId: string, input: unknown) {
+    return try this.serial(effect {
+      const event = try decodeEvent(input)
+      const machine = try this.machineFor(docId)
+      return try machine.send(event)
+    })
+  }
+}
+
+export const knowledgeServiceKey = serviceKey(knowledgeDocumentService.instance, KnowledgeService)
+
+export function knowledgeStoreLayer(service: KnowledgeService): Layer.Layer<KnowledgeStore> {
+  return Layer.succeed(KnowledgeStore, {
+    list: (viewerId) => service.listDocumentsEffect(viewerId, false),
+    document: (viewerId, docId) => Effect.map(service.readDocumentEffect(viewerId, docId), (detail) => detail?.doc),
+    setPinned: (ownerId, docId, pinned) => effect {
+      const current = try service.getLifecycleEffect(docId)
+      if (!current.created || !documentManageable(current.doc, ownerId)) return false
+      if (current.pinned === pinned) return true
+      return Effect.map(service.pinDocumentEffect(ownerId, docId, pinned), () => true) catch () => false
+    },
+  })
+}
+
+export function runtimeKnowledgeStoreLayer(runtime: IAgentRuntime): Layer.Layer<KnowledgeStore, DocumentStoreUnavailable> {
+  return Layer.effect(KnowledgeStore, effect {
+    const service = serviceOf(runtime, knowledgeServiceKey)
+    if (service === null) {
+      throw new DocumentStoreUnavailable({ reason: "KnowledgeService is not registered on this runtime." })
+    }
+    return {
+      list: (viewerId) => tryPromise({
+        try: () => service.listDocuments(viewerId, false),
+        catch: (cause) => new DocumentStoreUnavailable({ reason: "Could not list knowledge documents.", cause }),
+      }),
+      document: (viewerId, docId) => tryPromise({
+        try: async () => (await service.readDocument(viewerId, docId))?.doc,
+        catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not read knowledge document ${docId}.`, cause }),
+      }),
+      setPinned: (ownerId, docId, pinned) => effect {
+        const current = try tryPromise({
+          try: () => service.getLifecycle(docId),
+          catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not inspect knowledge document ${docId}.`, cause }),
+        })
+        if (!current.created || !documentManageable(current.doc, ownerId)) return false
+        if (current.pinned === pinned) return true
+        return tryPromise({
+          try: async () => {
+            await service.pinDocument(ownerId, docId, pinned)
+            return true
+          },
+          catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not pin knowledge document ${docId}.`, cause }),
+        }) catch () => false
+      },
+    }
+  })
+}

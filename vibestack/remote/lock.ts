@@ -7,14 +7,43 @@
 // may, so a lock another waiter has just taken over is never broken in its
 // place. A lock is moved aside before it is removed: a rename onto the emptied
 // directory would otherwise take the lock while it is half removed.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const BREAKER_STALE_MS = 10_000;
+const BREAKER_GRACE_MS = 200;
 const CONTENTION_CODES = new Set(["EEXIST", "ENOTEMPTY", "EBUSY", "EISDIR"]);
 const VANISHED_MS = 5;
-const unique = (lock: string) => `${lock}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+const unique = (lock: string) => `${lock}.${process.pid}.${randomBytes(4).toString("hex")}`;
+
+export function writeAtomically(file: string, content: string | Buffer, options: { mode?: number; dirMode?: number } = {}): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, ...(options.dirMode !== undefined ? { mode: options.dirMode } : {}) });
+  const scratch = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(scratch, content, options.mode !== undefined ? { mode: options.mode } : undefined);
+    if (options.mode !== undefined) fs.chmodSync(scratch, options.mode);
+    fs.renameSync(scratch, file);
+  } catch (error) {
+    fs.rmSync(scratch, { force: true });
+    throw error;
+  }
+}
+
+export async function appendJsonlRotated(file: string, entry: unknown, lockPath: string, maxBytes = 5 * 1024 * 1024, keepLines = 5000): Promise<void> {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(entry) + "\n");
+  try {
+    if (fs.statSync(file).size <= maxBytes) return;
+    await withLock(lockPath, () => {
+      if (fs.statSync(file).size <= maxBytes) return;
+      const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+      const kept = lines.slice(-keepLines).join("\n") + "\n";
+      writeAtomically(file, kept);
+    }, 60_000);
+  } catch { /* best-effort rotation */ }
+}
 const read = (file: string) => { try { return fs.readFileSync(file, "utf8").trim(); } catch { return null; } };
 /** This boot of the machine; "" where the kernel names none, so every lock there is this boot's. */
 const BOOT = read("/proc/sys/kernel/random/boot_id") ?? "";
@@ -51,6 +80,7 @@ function readOwner(lock: string): string | undefined {
 
 async function withBreakerLock(lock: string, body: () => void): Promise<void> {
   const breaker = `${lock}.break`;
+  let untouched: { readonly mtimeMs: number; readonly since: number } | null = null;
   for (;;) {
     try {
       fs.mkdirSync(breaker);
@@ -58,7 +88,13 @@ async function withBreakerLock(lock: string, body: () => void): Promise<void> {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
       if (code !== "EEXIST") throw error;
-      try { if (Date.now() - fs.statSync(breaker).mtimeMs > BREAKER_STALE_MS) fs.rmdirSync(breaker); } catch { /* released meanwhile */ }
+      try {
+        const { mtimeMs } = fs.statSync(breaker);
+        if (!untouched || untouched.mtimeMs !== mtimeMs) untouched = { mtimeMs, since: performance.now() };
+        if (Date.now() - mtimeMs > BREAKER_STALE_MS && performance.now() - untouched.since > BREAKER_GRACE_MS) fs.rmdirSync(breaker);
+      } catch {
+        untouched = null;
+      }
       await sleep(20);
     }
   }

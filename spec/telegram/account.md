@@ -395,11 +395,17 @@ pure val fair_restored = "weak"
 
 ```quint
 pure def sometimesAuthenticated(s: Auth): bool = s.stage == Authenticated
+pure val eval_witness_sometimesAuthenticated = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthStoredUser({ account: 1 }), 0))
 pure def sometimesTwoFactorAsked(s: Auth): bool = s.stage == TwoFactorRequired
+pure val eval_witness_sometimesTwoFactorAsked = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthNeeds2fa, 0))
 pure def sometimesQrShown(s: Auth): bool = s.stage == QrPending and s.qrExpiresAt > 0
+pure val eval_witness_sometimesQrShown = ("openSignIn", ("startQr", 0), ("qrOffered", 1, 60000, 0))
 pure def sometimesFloodWaited(s: Auth): bool = s.trouble == FloodWait and s.floodUntil > s.clock
+pure val eval_witness_sometimesFloodWaited = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, SendFailed({ trouble: FloodWait, wait: 30000 }), 0))
 pure def sometimesRevoked(s: Auth): bool = s.stage == SessionExpired and s.trouble == SessionRevoked
+pure val eval_witness_sometimesRevoked = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthStoredUser({ account: 1 }), 0), ("revoked", 1))
 pure def sometimesBotRefused(s: Auth): bool = s.trouble == BotRefused
+pure val eval_witness_sometimesBotRefused = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthBot, 0))
 pure def sometimesSignedOutAfterSignIn(s: Auth): bool = s.stage == SignedOut and s.credentialRev >= 2 and s.work == Idle and s.trouble == Fine
 pure val eval_witness_sometimesSignedOutAfterSignIn = ("openSignIn", ("sendCode", "+15550100", 0),
   ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0),

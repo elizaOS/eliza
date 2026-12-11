@@ -1,9 +1,9 @@
 // spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"; spec/assistant/checkin.md, "Story: Mention only calendar events that changed recently"; spec/assistant/checkin.md, "A recent check-in keeps an event that is today or whose provider change is recent"; spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day"; spec/assistant/checkin.md, "A failed check-in leaves storage unchanged, and a summary is stored at most once"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "A check-in comes at the time the owner chose, the morning one at eight until they choose, and the night one only once chosen"
-import { createReminderPresentation, type ActionResult, type IAgentRuntime, type UUID } from "@elizaos/core"
+import { type ActionResult, type IAgentRuntime, type UUID } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { Machine, checkinAfterDismissal, checkinMinuteValid, checkinSchedule, machine, projectChange, type CheckinSetting, type CheckinSlot, type EventClocks, type RenderResult, Schemas } from "../gen/assistant__checkin.effect.vibe"
+import { Machine, checkinAfterDismissal, checkinMinuteValid, checkinSchedule, initial as initialCheckin, machine, machineOver as checkinOver, projectChange, type Checkin, type CheckinSetting, type CheckinSlot, type Event as CheckinEvent, type EventClocks, type RenderResult, Schemas } from "../gen/assistant__checkin.effect.vibe"
 import type { ChangeClock } from "../gen/calendar__managedFeed.effect.vibe"
-import { Calendar, Facts, Model, Scheduler, SchedulerUnavailable, onAgent, presentOnce, readRecord, writeRecord, type CalendarEventFacts, type DeliveryAnswer, type TaskRow, type VerbAnswer } from "./host.vibe"
+import { Calendar, Facts, Model, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, writeRecord, type CalendarEventFacts, type DeliveryAnswer, type TaskRow, type VerbAnswer } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt } from "./replies.vibe"
 import { followGoalClock, listGoals } from "./goals.vibe"
 import { followReminderClock, liveReminders } from "./reminders.vibe"
@@ -12,6 +12,15 @@ import { currentTodos, renderTodos } from "./todos.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 
 export const checkinKind = "personal-assistant.checkin"
+
+export effect function checkinSession() {
+  const held = try Ref.make(initialCheckin)
+  const m = try checkinOver(() => Ref.get(held), (next) => Ref.set(held, next))
+  return {
+    state: () => m.get(),
+    step: effect (event: CheckinEvent): (Checkin | undefined)!! => m.send(event) catch () => undefined,
+  }
+}
 
 import { civilDate, dayStart, hhmm, longDate, minuteOf, nextDate } from "./time.vibe"
 
@@ -38,6 +47,21 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
   }
   for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})\\.?(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
     if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
+  }
+  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+(${monthNames})\\.?(?![’']s\\b)(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
+    if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
+  }
+  for (const slash of summary.matchAll(/\b(\d{4})\/(\d{1,2})\/(\d{1,2})\b/gu)) {
+    if (Number(slash[1]) !== year || Number(slash[2]) !== month || Number(slash[3]) !== day) return "WrongDaySummary"
+  }
+  for (const slash of summary.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gu)) {
+    const first = Number(slash[1])
+    const second = Number(slash[2])
+    const monthFirst = first >= 1 && first <= 12 && second >= 1 && second <= 31
+    const dayFirst = second >= 1 && second <= 12 && first >= 1 && first <= 31
+    if (monthFirst && dayFirst && first !== second) return "WrongDaySummary"
+    const namesReportDay = Number(slash[3]) === year && ((monthFirst && first === month && second === day) || (dayFirst && first === day && second === month))
+    if (!namesReportDay) return "WrongDaySummary"
   }
   return year === undefined ? "WrongDaySummary" : "ValidSummary"
 }
@@ -95,7 +119,8 @@ export effect function collectFacts(at: number, zone: string) {
     renderTodos(todos, false) || "No open to-dos.",
     goals.length === 0 ? "No goals." : ["# Goals", ...goals.map(({ record, goal }) => `- ${record.title}: ${goal.reviewState}`)].join("\n"),
     reminders.length === 0 ? "No reminders waiting." : ["# Reminders", ...reminders.map((task) => `- ${task.promptInstructions}`)].join("\n"),
-    kept.length === 0 ? "No calendar events today or changed recently." : ["# Calendar", ...kept.map(({ event, change }) => `- ${event.title}${change.changeClock === "ClockRecent" ? " (changed recently)" : ""}`)].join("\n"),
+    events === undefined ? "# Calendar\nThe calendar could not be read; say it was not checked."
+      : kept.length === 0 ? "No calendar events today or changed recently." : ["# Calendar", ...kept.map(({ event, change }) => `- ${event.title}${change.changeClock === "ClockRecent" ? " (changed recently)" : ""}`)].join("\n"),
     ...(partial ? ["Some calendar changes could not be read, so this calendar section may be incomplete."] : []),
   ].join("\n\n")
   return { facts, partial }
@@ -129,10 +154,10 @@ export effect function deliverCheckin(task: TaskRow) {
   const ran = try runCheckin(kind)
   if (!ran.stored || ran.summary === undefined) return { kind: "undeliverable", error: `The check-in was not stored: ${ran.result}` } satisfies DeliveryAnswer
   const summary = ran.summary
-  const presentation = Effect.try({ try: () => createReminderPresentation(summary, summary, kind === "morning" ? "Morning check-in" : "Night check-in"), catch: () => "unpresentable" }) catch () => undefined
+  const presentation = try issueReminderPresentation(summary, summary, kind === "morning" ? "Morning check-in" : "Night check-in")
   if (presentation === undefined) return { kind: "undeliverable", error: "The summary cannot be presented" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
-  return try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation })
+  return try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation, opensChat: true })
 }
 
 const CheckinTimes = Schema.Struct({
@@ -230,7 +255,8 @@ export effect function setCheckinTimes(given: { readonly morning?: unknown; read
   const times = try checkinTimes()
   try writeRecord(timesKey, { ...times, morning: morning ?? times.morning, night: night ?? times.night })
   const chosen = slotNames.filter((name) => (name === "morning" ? morning : night) !== undefined)
-  const zone = reconcileCheckins(key, chosen) catch (failed) => failed
+  const reconciled = reconcileCheckins(key, chosen) catch (failed) => ({ failed })
+  const zone = typeof reconciled === "string" ? reconciled : reconciled.failed
   const facts = { operation: "checkin.schedule", kind: "checkin-schedule", id: "owner", key, at }
   if (typeof zone !== "string" && !(zone instanceof SchedulerUnavailable)) try writeRecord(timesKey, times)
   const receipt = typeof zone === "string" ? appliedReceipt(facts)

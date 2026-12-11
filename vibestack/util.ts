@@ -3,17 +3,27 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import type * as TS from "typescript";
-import { isExcludedSpecPath, loadConfig, type ResolvedVibestackConfig } from "./config.ts";
+import { isExcludedSpecPath, loadConfig, OWNER_MANIFEST_FILES, parsePnpmWorkspacePackages, workspaceGlobs, workspaceMemberDirs, type ResolvedVibestackConfig, type WorkspaceGlobs } from "./config.ts";
 import { escapeRegex, formatStamp, writeWhole } from "./run.ts";
 import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs, lasting } from "./installed.ts";
 import { badSpecName, heading, type Spec } from "./parse.ts";
 import type { Result } from "./pipeline.ts";
-import { REGISTRY } from "./skill-links.ts";
+import { REGISTRY, shellQuote } from "./skill-links.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 
-export { invalidateCheckInputs, writeWhole };
+export { invalidateCheckInputs, parsePnpmWorkspacePackages, shellQuote, workspaceGlobs, workspaceMemberDirs, writeWhole, type WorkspaceGlobs };
+
+/** Quote an executable path for a shell command on the current platform; undefined on Windows when it holds shell metacharacters. */
+export function quoteCommandBin(binPath: string): string | undefined {
+  if (process.platform === "win32") {
+    if (/["%&^]/.test(binPath)) return undefined;
+    return /\s/.test(binPath) ? `"${binPath}"` : binPath;
+  }
+  return shellQuote(binPath);
+}
 
 let tsModule: typeof TS | undefined;
 /** Load TypeScript lazily so commands that never touch it skip its startup cost. */
@@ -34,17 +44,46 @@ export async function allDone(promises: readonly unknown[]): Promise<unknown[]> 
   });
 }
 
-/** Files and symbolic links below a project directory, excluding directory entries. */
-export const filesUnder = (root: string, dir: string) => !fs.existsSync(path.join(root, dir)) ? []
-  : fs.readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() || e.isSymbolicLink())
-    .map((e) => path.relative(root, path.join(e.parentPath, e.name)).split(path.sep).join("/")).sort();
+/** What `work` gives for each item, with at most `concurrency` of them running at once: a failure is thrown only once every lane has stopped. */
+export async function pool<T, R>(items: readonly T[], work: (item: T) => Promise<R>, concurrency = os.availableParallelism() * 2): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await work(items[i]);
+    }
+  };
+  await allDone(Array.from({ length: Math.min(items.length, Math.max(1, concurrency)) }, lane));
+  return results;
+}
+
+/** Regular files (including symlinks targeting regular files) below a project directory. */
+export function filesUnder(root: string, dir: string): string[] {
+  const base = path.join(root, dir);
+  if (!fs.existsSync(base)) return [];
+  const out: string[] = [];
+  const stack = [base];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const e of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, e.name);
+      if (e.isDirectory()) {
+        stack.push(full);
+      } else if (e.isFile() || (e.isSymbolicLink() && fs.statSync(full, { throwIfNoEntry: false })?.isFile() === true)) {
+        out.push(path.relative(root, full).split(path.sep).join("/"));
+      }
+    }
+  }
+  return out.sort();
+}
 
 const sidecarSource = /^(.*?)(?:\.vibex?\.[^./]+\.d\.ts|\.d\.vibex?\.tsx?|\.d\.ts)$/;
 
 const FILE_DIGEST_CACHE_LIMIT = 16_384;
 const NAMES_CACHE_LIMIT = 2_048;
 const CITATIONS_CACHE_LIMIT = 4_096;
-const FORMAL_TOOL_REF = /(?:vibestack\/(?:src|dist|bin|formal)|@informalsystems\/quint|\blemmascript\b|\bspec\.(?:ts|js)\b|node:child_process|["']child_process["']|\bChildProcess\b)/;
+const FORMAL_TOOL_REF = /(?:vibestack\/(?:src|dist|bin|formal)|@informalsystems\/quint|\blemmascript\b|\bspec\.(?:ts|js)\b)/;
 /** What a file is known to be while its stamp holds: its digest and lightweight boolean flags. */
 interface Stamped { stamp: string | undefined; sha: string; genImport?: boolean; hasContract?: boolean; mayRunTools?: boolean; shelled?: string[] }
 const fileDigestCache = new Map<string, Stamped>();
@@ -251,13 +290,17 @@ export function pruneSidecars(dir: string) {
     const host: TS.ParseConfigHost = { ...ts.sys, readDirectory: () => [] };
     rootDirs = ts.parseJsonConfigFileContent(config, host, dir).options.rootDirs ?? [];
   }
+  const bases: string[] = [];
   for (const mirror of rootDirs) {
     const within = path.relative(sidecars, mirror);
     if (within.startsWith("..") || path.isAbsolute(within)) continue;
-    const base = path.resolve(dir, ...within.split(path.sep).filter(Boolean).map(() => ".."));
-    for (const file of existing) {
-      const stem = sidecarSource.exec(file)?.[1];
-      if (stem && ![".vibe", ".vibex"].some((ext) => fs.existsSync(path.join(base, stem + ext)))) fs.rmSync(path.join(sidecars, file), { force: true });
+    bases.push(path.resolve(dir, ...within.split(path.sep).filter(Boolean).map(() => "..")));
+  }
+  if (!bases.length) return;
+  for (const file of existing) {
+    const stem = sidecarSource.exec(file)?.[1];
+    if (stem && !bases.some((base) => [".vibe", ".vibex"].some((ext) => fs.existsSync(path.join(base, stem + ext))))) {
+      fs.rmSync(path.join(sidecars, file), { force: true });
     }
   }
 }
@@ -439,15 +482,24 @@ function specOwnerPathsFrom(declared: Readonly<Record<string, string>>, name: st
   const claimed = new Set<string>();
   let match: string | undefined;
   for (const [area, dir] of entries) {
-    claimed.add(dir);
+    if (dir) claimed.add(dir);
     if (area === name) match = dir;
   }
-  return match ? [match] : conventional.filter((dir) => !claimed.has(dir));
+  if (match !== undefined) return match ? [match] : [];
+  return conventional.filter((dir) => !claimed.has(dir));
 }
 
 /** The directories a spec area may map to: an entry in `vibestack.json` `spec.owners` or `package.json` `specOwners`, or conventional `apps/<name>` and `packages/<name>`. */
 export function specOwnerPaths(root: string, name: string): string[] {
   return specOwnerPathsFrom(loadConfig(root).spec.owners, name);
+}
+
+function isOwnerDir(root: string, dir: string, specDir: string, isDeclared: boolean, exists: (file: string) => boolean): boolean {
+  const full = path.join(root, dir);
+  if (!exists(full) || !fs.statSync(full, { throwIfNoEntry: false })?.isDirectory()) return false;
+  if (exists(path.join(full, specDir))) return false;
+  if (isDeclared) return true;
+  return OWNER_MANIFEST_FILES.some((file) => exists(path.join(full, file)));
 }
 
 /** The area a spec belongs to: the directory under the spec tree that holds it, unless excluded. */
@@ -467,7 +519,8 @@ function ownerFrom(root: string, spec: string, specConfig: ResolvedVibestackConf
   observe?.(path.join(root, "package.json"));
   observe?.(path.join(root, "vibestack.json"));
   const exists = observe ? (file: string) => { observe(file); return fs.existsSync(file); } : fs.existsSync;
-  return specOwnerPathsFrom(specConfig.owners, name).find((dir) => exists(path.join(root, dir, "package.json")) && !exists(path.join(root, dir, specConfig.dir)));
+  const isDeclared = Object.hasOwn(specConfig.owners, name);
+  return specOwnerPathsFrom(specConfig.owners, name).find((dir) => isOwnerDir(root, dir, specConfig.dir, isDeclared, exists));
 }
 
 /**
@@ -507,33 +560,89 @@ export function companions(root: string, spec: string): string[] {
 }
 
 /**
- * The workspace package a spec belongs to by name, as a path from the root: `<specDir>/<name>/…` is `apps/<name>` or
- * `packages/<name>`, if that is a package with no `<specDir>/` of its own. The root's check generates into its `gen/` and
- * checks its code (SPEC.md, "One spec tree").
+ * The workspace package a spec belongs to by name, as a path from the root: `<specDir>/<name>/…` is a declared owner
+ * or conventional `apps/<name>` / `packages/<name>`, if that directory has no `<specDir>/` of its own. The root's check
+ * generates into its `gen/` and checks its code (SPEC.md, "One spec tree").
  */
 export function owner(root: string, spec: string, observe?: (file: string) => void): string | undefined {
   return ownerFrom(root, spec, loadConfig(root).spec, observe);
 }
 /**
  * The directories whose code a check reads, each as the prefix of a path from the root: "" for the root's own
- * `src/` and `test/`, then `apps/app/` for each package that owns a directory of the spec tree, and each companion
+ * `src/` and `test/`, then `<dir>/` for each package that owns a directory of the spec tree, and each companion
  * of an owned area (`specCompanionPaths`).
  */
 export const codeDirs = (root: string): string[] => {
   const { spec: specConfig } = loadConfig(root);
   const specRoot = path.join(root, specConfig.dir);
-  return ["", ...!fs.existsSync(specRoot) ? []
-    : [...new Set(fs.readdirSync(specRoot)
+  const discovered = !fs.existsSync(specRoot)
+    ? []
+    : fs.readdirSync(specRoot)
       .filter((name) => !isExcludedSpecPath(`${specConfig.dir}/${name}`, specConfig))
-      .flatMap((name) => areaDirs(root, `${specConfig.dir}/${name}/`)))].sort().map((dir) => `${dir}/`)];
+      .flatMap((name) => areaDirs(root, `${specConfig.dir}/${name}/`));
+  const declared = Object.values(specConfig.ownerConfigs)
+    .map((cfg) => cfg.dir)
+    .filter((dir) => dir !== "" && isOwnerDir(root, dir, specConfig.dir, true, fs.existsSync));
+  return ["", ...[...new Set([...discovered, ...declared])].sort().map((dir) => `${dir}/`)];
 };
 /** The owner of a spec's area, then its companions: every directory whose code the area's spec governs. */
 export const areaDirs = (root: string, spec: string): string[] => {
   const dir = owner(root, spec);
   return dir ? [dir, ...companions(root, spec)] : [];
 };
-/** Which of `codeDirs` a path from the root is in: the root holds no `apps/` or `packages/` code of its own. */
-export const codeDirOf = (file: string): string => file.match(/^(?:(?:apps|packages)\/[^/]+\/)?/)![0];
+/** Parse a TOML string array value (e.g. `members = [...]`) under a matching `[section]`. */
+export function parseTomlStringArray(content: string, sectionHeaderRe: RegExp, keyName: string): string[] {
+  const lines = content.split(/\r?\n/);
+  let inSection = false;
+  let collecting = false;
+  let buffer = "";
+  const results: string[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    if (line.startsWith("[")) {
+      if (collecting) break;
+      inSection = sectionHeaderRe.test(line);
+      continue;
+    }
+    if (!inSection) continue;
+    if (!collecting) {
+      const m = new RegExp(`^${keyName}\\s*=\\s*(.*)$`).exec(line);
+      if (!m) continue;
+      collecting = true;
+      buffer = m[1]!;
+    } else {
+      buffer += ` ${line}`;
+    }
+    if (collecting && buffer.includes("]")) {
+      const slice = buffer.slice(0, buffer.indexOf("]") + 1);
+      for (const strMatch of slice.matchAll(/["']([^"']+)["']/g)) {
+        const val = strMatch[1]!.trim().replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+        if (val) results.push(val);
+      }
+      collecting = false;
+      buffer = "";
+    }
+  }
+  return results;
+}
+
+/** Which of `codeDirs` a path from the root is in. */
+export function codeDirOf(file: string, rootOrDirs?: string | readonly string[]): string {
+  const normalized = file.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (rootOrDirs !== undefined) {
+    const dirs = typeof rootOrDirs === "string" ? codeDirs(rootOrDirs) : rootOrDirs;
+    let best = "";
+    for (const dir of dirs) {
+      if (!dir) continue;
+      const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+      if (normalized.startsWith(prefix) && prefix.length > best.length) best = prefix;
+    }
+    return best;
+  }
+  return normalized.match(/^(?:(?:apps|packages)\/[^/]+\/)?/)![0];
+}
 
 /** A file with `//@` under a `src/` the check reads; `file` is its path from the root (`src/x.ts`, `apps/app/src/x.ts`). */
 export interface SrcFile { file: string; code: string; ts: boolean }
@@ -603,7 +712,7 @@ export function appScript(root: string): "start" | "dev" | undefined {
 /** A terminal colour code, which development servers print around their address. */
 export const COLOUR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 /** The address a development server says it serves at, in a line it printed. @throws {never} */
-export const servedAt = (line: string) => line.replace(COLOUR, "").match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s]*/)?.[0];
+export const servedAt = (line: string) => line.replace(COLOUR, "").match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s]*/)?.[0]?.replace(/[.,;:)\]"'>]+$/, "");
 
 /** `run()`, or what it returned the last time for the same fingerprint, if `keep` kept it then (cache.ts). */
 export type Remember = <T>(fingerprint: string, run: () => Promise<T>, keep: (result: T) => boolean) => Promise<T>;
@@ -623,7 +732,7 @@ interface ParsedPnpmLock {
   sliceDigests: Map<string, string>;
 }
 
-const pnpmLockCache = new Map<string, ParsedPnpmLock | null>();
+const pnpmLockCache = new Map<string, { sha: string; parsed: ParsedPnpmLock | null }>();
 
 function unquoteYamlKey(raw: string): string {
   const trimmed = raw.trim();
@@ -654,7 +763,12 @@ function splitYamlEntry(trimmed: string): [key: string, rest: string] | undefine
 
 function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null {
   const cached = pnpmLockCache.get(lockFile);
-  if (cached !== undefined && (cached === null ? false : cached.sha === lockSha)) return cached;
+  if (cached !== undefined && cached.sha === lockSha) return cached.parsed;
+  const cacheResult = (parsed: ParsedPnpmLock | null): ParsedPnpmLock | null => {
+    if (pnpmLockCache.size >= 8) pnpmLockCache.clear();
+    pnpmLockCache.set(lockFile, { sha: lockSha, parsed });
+    return parsed;
+  };
   const text = fs.readFileSync(lockFile, "utf8");
   const lines = text.split(/\r?\n/);
   let versionOk = false;
@@ -690,7 +804,7 @@ function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null
     if (indentLen === 0) {
       flushBlock(i);
       const colon = line.indexOf(":");
-      if (colon <= 0) return null;
+      if (colon <= 0) return cacheResult(null);
       section = line.slice(0, colon);
       if (section === "lockfileVersion") {
         const ver = unquoteYamlKey(line.slice(colon + 1));
@@ -708,7 +822,7 @@ function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null
     if (indentLen === 2) {
       flushBlock(i);
       const entry = splitYamlEntry(line.slice(2));
-      if (!entry || (entry[1] && entry[1] !== "{}")) return null;
+      if (!entry || (entry[1] && entry[1] !== "{}")) return cacheResult(null);
       currentKey = entry[0];
       blockStart = i;
       subSection = "";
@@ -719,14 +833,14 @@ function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null
     if (section === "importers") {
       if (indentLen === 4) {
         const entry = splitYamlEntry(line.slice(4));
-        if (!entry) return null;
+        if (!entry) return cacheResult(null);
         const isDepGroup = entry[0] === "dependencies" || entry[0] === "devDependencies" || entry[0] === "optionalDependencies" || entry[0] === "peerDependencies";
-        if (isDepGroup && entry[1] && entry[1] !== "{}") return null;
+        if (isDepGroup && entry[1] && entry[1] !== "{}") return cacheResult(null);
         subSection = isDepGroup && !entry[1] ? entry[0] : "";
         importerPkg = undefined;
       } else if (indentLen === 6 && subSection) {
         const entry = splitYamlEntry(line.slice(6));
-        if (!entry || (entry[1] && entry[1] !== "{}")) return null;
+        if (!entry || (entry[1] && entry[1] !== "{}")) return cacheResult(null);
         importerPkg = entry[0];
       } else if (indentLen === 8 && importerPkg) {
         const trimmed = line.slice(8);
@@ -737,9 +851,9 @@ function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null
     } else if (section === "snapshots") {
       if (indentLen === 4) {
         const entry = splitYamlEntry(line.slice(4));
-        if (!entry) return null;
+        if (!entry) return cacheResult(null);
         const isDepGroup = entry[0] === "dependencies" || entry[0] === "optionalDependencies";
-        if (isDepGroup && entry[1] && entry[1] !== "{}") return null;
+        if (isDepGroup && entry[1] && entry[1] !== "{}") return cacheResult(null);
         subSection = isDepGroup && !entry[1] ? entry[0] : "";
       } else if (indentLen === 6 && subSection) {
         const entry = splitYamlEntry(line.slice(6));
@@ -750,18 +864,15 @@ function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null
     }
   }
   flushBlock(lines.length);
-  if (!versionOk || !importers.size || !snapshots.size) return null;
-  const parsed: ParsedPnpmLock = {
+  if (!versionOk || !importers.size || !snapshots.size) return cacheResult(null);
+  return cacheResult({
     sha: lockSha,
     headerDigest: digest(headerLines.join("\n")),
     importers,
     packages,
     snapshots,
     sliceDigests: new Map(),
-  };
-  if (pnpmLockCache.size >= 8) pnpmLockCache.clear();
-  pnpmLockCache.set(lockFile, parsed);
-  return parsed;
+  });
 }
 
 /**
@@ -829,7 +940,7 @@ export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string
   for (let i = 0; i < importerQueue.length; i++) {
     const imp = importerQueue[i];
     for (const [pkg, ver] of parsed.importers.get(imp)!.deps) {
-      if (!enqueue(pkg, ver, imp)) return fullSha;
+      if (!enqueue(pkg, ver, imp)) return persistSlice(fullSha);
     }
   }
   const seenPkgs = new Set<string>();
@@ -838,10 +949,10 @@ export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string
     const snap = parsed.snapshots.get(snapKey)!;
     const paren = snapKey.indexOf("(", 1);
     const baseKey = paren >= 0 ? snapKey.slice(0, paren) : snapKey;
-    if (!parsed.packages.has(baseKey)) return fullSha;
+    if (!parsed.packages.has(baseKey)) return persistSlice(fullSha);
     seenPkgs.add(baseKey);
     for (const [dep, ver] of snap.deps) {
-      if (!enqueue(dep, ver)) return fullSha;
+      if (!enqueue(dep, ver)) return persistSlice(fullSha);
     }
   }
   const hash = createHash("sha256").update("pnpm-lock-slice-v1\0").update(parsed.headerDigest);
@@ -893,7 +1004,8 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
   const memo = currentCheckMemo();
   const memoKey = memo && !options?.fresh ? `${path.resolve(root)}\0${mode}\0${read}` : undefined;
   if (memoKey && memo!.testInputs.has(memoKey)) return memo!.testInputs.get(memoKey);
-  const needsEvaluator = read === "tests" || read === "driver";
+  const needsEvaluator = (read === "tests" || read === "driver")
+    && packageRunsFormalTools(root, read === "driver" ? "traces" : "tests");
   const evaluator = needsEvaluator ? evaluatorIdentity(root) : undefined;
   if (needsEvaluator && !evaluator) return undefined;
   const hash = createHash("sha256").update(JSON.stringify(["tests-v7", read, process.versions.node, process.platform, process.arch, profile(mode), ...evaluator ? [evaluator] : []]));
@@ -952,6 +1064,104 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
 
 /** A successful complete Node test run, also restored by the Turbo test task. */
 export const testReceipt = (root: string, mode: TestProfile = "normal") => path.join(root, ".cache", `test-result-${mode}.json`);
+
+/** A successful sharded Node test run receipt for shard `index` of `count`. */
+export const testShardReceipt = (root: string, mode: TestProfile, index: number, count: number) =>
+  path.join(root, ".cache", `test-result-${mode}-shard-${index}-of-${count}.json`);
+
+/** True when either an unsharded test receipt or a complete 1..count set of sharded receipts matches `fingerprint`. */
+export function hasCompleteTestReceipt(root: string, mode: TestProfile, fingerprint: string): boolean {
+  try {
+    if (JSON.parse(fs.readFileSync(testReceipt(root, mode), "utf8")).fingerprint === fingerprint) return true;
+  } catch { /* check sharded receipts below */ }
+  const cacheDir = path.join(root, ".cache");
+  let files: string[];
+  try { files = fs.readdirSync(cacheDir); } catch { return false; }
+  const prefix = `test-result-${mode}-shard-`;
+  const shardPattern = new RegExp(`^${escapeRegex(prefix)}(\\d+)-of-(\\d+)\\.json$`);
+  const matchedByCount = new Map<number, Set<number>>();
+  for (const file of files) {
+    const m = shardPattern.exec(file);
+    if (!m) continue;
+    const index = Number(m[1]);
+    const count = Number(m[2]);
+    if (!Number.isInteger(index) || !Number.isInteger(count) || count < 1 || index < 1 || index > count) continue;
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(cacheDir, file), "utf8")) as {
+        fingerprint?: unknown;
+        shard?: { index?: unknown; count?: unknown };
+      };
+      if (data.fingerprint !== fingerprint || data.shard?.index !== index || data.shard?.count !== count) continue;
+      let seen = matchedByCount.get(count);
+      if (!seen) { seen = new Set(); matchedByCount.set(count, seen); }
+      seen.add(index);
+      if (seen.size === count) return true;
+    } catch { /* ignore unreadable shard receipt */ }
+  }
+  return false;
+}
+
+/** A successful typecheck receipt written by a standalone typecheck task (e.g. Turbo `typecheck`). */
+export const typecheckReceipt = (root: string, compiler: "vibelang" | "tsc" = "vibelang") =>
+  path.join(root, ".cache", `typecheck-result-${compiler}.json`);
+
+export function writeTypecheckReceipt(root: string, compiler: "vibelang" | "tsc" = "vibelang", readFiles?: readonly string[]): boolean {
+  const inputs = testInputs(root, "normal", "types");
+  if (inputs === undefined) return false;
+  const snapshot = configuredSnapshot(root);
+  const configured: [string, string][] = snapshot.files.map((file) => [path.relative(root, file), fileDigestIfExists(file)]);
+  const read: [string, string][] | undefined = readFiles?.map((file) => [path.relative(root, file), fileDigestIfExists(file)]);
+  writeWhole(typecheckReceipt(root, compiler), JSON.stringify({
+    format: "typecheck-receipt-v1",
+    compiler,
+    fingerprint: inputs,
+    configured,
+    ...(read ? { read } : {}),
+    safeSkip: snapshot.safeSkip,
+  }));
+  return true;
+}
+
+export function readValidTypecheckReceipt(
+  root: string,
+  compiler: "vibelang" | "tsc",
+  inputs: string,
+): { safeSkip: boolean; configuredFiles: string[] } | undefined {
+  try {
+    const raw = JSON.parse(fs.readFileSync(typecheckReceipt(root, compiler), "utf8")) as {
+      format?: unknown;
+      compiler?: unknown;
+      fingerprint?: unknown;
+      configured?: unknown;
+      read?: unknown;
+      safeSkip?: unknown;
+    };
+    if (raw.format !== "typecheck-receipt-v1" || raw.compiler !== compiler || raw.fingerprint !== inputs || !Array.isArray(raw.configured)) {
+      return undefined;
+    }
+    const saved: [string, string][] = [];
+    for (const item of raw.configured) {
+      if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || typeof item[1] !== "string") return undefined;
+      saved.push([item[0], item[1]]);
+    }
+    if (raw.read !== undefined) {
+      if (!Array.isArray(raw.read)) return undefined;
+      for (const item of raw.read) {
+        if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || typeof item[1] !== "string") return undefined;
+        if (fileDigestIfExists(path.join(root, item[0])) !== item[1]) return undefined;
+      }
+    }
+    const snapshot = configuredSnapshot(root);
+    const current: [string, string][] = snapshot.files.map((file) => [path.relative(root, file), fileDigestIfExists(file)]);
+    if (saved.length !== current.length) return undefined;
+    for (let i = 0; i < saved.length; i++) {
+      if (saved[i]![0] !== current[i]![0] || saved[i]![1] !== current[i]![1]) return undefined;
+    }
+    return { safeSkip: snapshot.safeSkip && raw.safeSkip === true, configuredFiles: snapshot.files };
+  } catch {
+    return undefined;
+  }
+}
 
 const specDirContext = new AsyncLocalStorage<string>();
 export const withSpecDir = <T>(specDir: string, run: () => T): T => specDirContext.run(specDir, run);
@@ -1029,7 +1239,7 @@ export function missingCitations(specs: Spec[], found: Citation[]): string[] {
 export const danglingCitations = (root: string, specs: Spec[], dir = ""): string[] => missingCitations(specs, citations(root, [dir]));
 
 /** A directory no stage reads in a package: build output, dependencies, saved explorations and hidden directories. */
-export const UNREAD = /^(node_modules|dist|build|out|coverage|storybook-static|__traces__|__screenshots__|\..*)$/;
+export const UNREAD = /^(node_modules|dist|build|out|coverage|storybook-static|__traces__|__screenshots__|target|__pycache__|cache|broadcast|\..*)$/;
 
 /**
  * A package's files under `dir` that `keep` accepts, as paths from it: not gen/, build output, dependencies, hidden
@@ -1039,6 +1249,13 @@ export const UNREAD = /^(node_modules|dist|build|out|coverage|storybook-static|_
 export function packageFiles(root: string, keep: (file: string) => boolean,
   { dir = "", fixtures = false, enters = () => true }: { dir?: string; fixtures?: boolean; enters?: (dir: string) => boolean } = {}): string[] {
   const out: string[] = [];
+  let declaredOwners: Set<string> | undefined;
+  if (fs.existsSync(path.join(root, "vibestack.json")) || fs.existsSync(path.join(root, "package.json"))) {
+    try {
+      const owners = Object.values(loadConfig(root).spec.owners).filter(Boolean);
+      if (owners.length) declaredOwners = new Set(owners);
+    } catch { /* ignore invalid config during raw file walks */ }
+  }
   const walk = (current: string) => {
     for (const e of fs.readdirSync(path.join(root, current), { withFileTypes: true })) {
       const rel = current ? `${current}/${e.name}` : e.name;
@@ -1048,7 +1265,8 @@ export function packageFiles(root: string, keep: (file: string) => boolean,
         continue;
       }
       if (!e.isDirectory() || UNREAD.test(e.name)) continue;
-      const nested = fs.existsSync(path.join(root, rel, "package.json"));
+      if (rel === "gen") continue;
+      const nested = Boolean(declaredOwners?.has(rel)) || OWNER_MANIFEST_FILES.some((file) => fs.existsSync(path.join(root, rel, file)));
       const skip = nested && (e.name === "gen" || !fixtures || !/(?:^|\/)test\//.test(rel));
       if (!skip && enters(rel)) walk(rel);
     }
@@ -1056,9 +1274,10 @@ export function packageFiles(root: string, keep: (file: string) => boolean,
   walk(dir);
   return out.sort();
 }
-export const packageCode = (root: string) => packageFiles(root, (file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file) && !SIDECAR.test(file));
+export const CODE_EXT = /\.(?:[cm]?[jt]sx?|vibex?|rs|py|sol|swift|kt)$/;
+export const packageCode = (root: string) => packageFiles(root, (file) => CODE_EXT.test(file) && !SIDECAR.test(file));
 
-function findGitTopLevel(root: string): string | undefined {
+export function findGitTopLevel(root: string): string | undefined {
   let dir: string;
   try { dir = fs.realpathSync(path.resolve(root)); } catch { dir = path.resolve(root); }
   for (;;) {
@@ -1189,8 +1408,17 @@ export function dependencyFiles(root: string, keep: (file: string) => boolean): 
   return [...reached].sort();
 }
 
-/** A test of a package: test/**\/*.test.*, but not a driver, which the traces stage runs. */
-export const isTestFile = (file: string) => /^test\/(?!drivers\/).*\.test\.[^/.]+$/.test(file);
+const TEST_FILE_PATTERNS = [
+  /^test\/(?!drivers\/).*\.test\.[^/.]+$/,
+  /^tests\/.*\.rs$/,
+  /^tests?\/(?:.*\/)?(?:test_[^/]+\.py|[^/]+_test\.py)$/,
+  /^test\/.*\.t\.sol$/,
+  /^Tests\/.*Tests\.swift$/,
+  /^src\/test\/.*Test\.kt$/,
+] as const;
+
+/** A test of a package across supported targets, excluding conformance drivers. */
+export const isTestFile = (file: string) => TEST_FILE_PATTERNS.some((pattern) => pattern.test(file));
 
 /** Where a package keeps its drivers, the traces they replay and the counterexamples the simulator found (SPEC.md, "Conformance"). */
 export const TRACES = "test/traces", DRIVERS = "test/drivers", COUNTEREXAMPLES = "test/counterexamples";
@@ -1199,7 +1427,7 @@ export const SIMULATIONS = "gen/traces";
 
 /** A token of a script, and how many brackets it sits in. */
 interface Token { text: string; pos: number; start: number; depth: number; fresh: boolean }
-const JSX_FILE = /\.[cm]?[jt]sx$/i;
+const JSX_FILE = /\.(?:[cm]?[jt]sx|vibex)$/i;
 
 function hasLineBreak(text: string, from: number, to: number): boolean {
   for (let i = from; i < to; i++) {
@@ -1250,7 +1478,9 @@ export function tokenize(text: string, file?: string): Token[] | undefined {
   for (let kind = scanner.scan(); kind !== K.EndOfFileToken; kind = scanner.scan()) {
     // A slash after a value divides; anywhere else it starts a regular expression.
     const last = out.at(-1)?.text ?? "";
-    if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && !(/[\w$)\]}'"`]$/.test(last) && !/^(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/.test(last)))
+    const dividesAfter = (/[\w$)\]}'"`]$/.test(last) && !/^(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await|default)$/.test(last))
+      || last === "++" || last === "--";
+    if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && !dividesAfter)
       kind = scanner.reScanSlashToken();
     if (kind === K.CloseBraceToken && open.at(-1)) kind = scanner.reScanTemplateToken(false);
     if (kind === K.CloseParenToken || kind === K.CloseBracketToken || kind === K.CloseBraceToken || kind === K.TemplateTail) {
@@ -1277,8 +1507,47 @@ export function packageManager(root: string): { name: string; lock?: string } {
     declared ??= pkg.packageManager?.split("@")[0];
     const lock = Object.keys(locks).find((f) => fs.existsSync(path.join(dir, f)));
     if (lock) { result = { name: declared ?? locks[lock], lock: path.join(dir, lock) }; break; }
-    if (pkg.workspaces || fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) { result = { name: declared ?? "npm" }; break; }
+    if (pkg.workspaces || fs.existsSync(path.join(dir, "pnpm-workspace.yaml")) || fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) { result = { name: declared ?? "npm" }; break; }
   }
   memo?.packageManagers.set(resolved, result);
   return result;
+}
+
+/** Read `[package] name` from a Cargo.toml file, normalized to Rust's underscore crate identifier. */
+export function readCargoPackageName(cargoTomlPath: string): string | undefined {
+  if (!fs.existsSync(cargoTomlPath)) return undefined;
+  try {
+    const text = fs.readFileSync(cargoTomlPath, "utf8");
+    let inPkg = false;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.replace(/#.*$/, "").trim();
+      if (!line) continue;
+      if (line.startsWith("[")) {
+        inPkg = /^\[package\]$/i.test(line);
+        continue;
+      }
+      if (!inPkg) continue;
+      const match = /^name\s*=\s*["']([^"']+)["']/.exec(line);
+      if (match) return match[1]!.trim().replaceAll("-", "_");
+    }
+  } catch { /* ignore unreadable Cargo.toml */ }
+  return undefined;
+}
+
+/** Scan Python `def test_*` functions with 1-based start and end line spans. */
+export function scanPythonTestDefs(lines: readonly string[]): { name: string; startLine: number; endLine: number }[] {
+  const spans: { name: string; startLine: number; endLine: number }[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = /^(\s*)(?:async\s+)?def\s+(test_[A-Za-z0-9_]*)\s*\(/.exec(lines[i]!);
+    if (!match) continue;
+    const baseIndent = match[1]!.length;
+    let endLine = lines.length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const raw = lines[j]!;
+      if (!raw.trim() || raw.trim().startsWith("#")) continue;
+      if (raw.length - raw.trimStart().length <= baseIndent) { endLine = j; break; }
+    }
+    spans.push({ name: match[2]!, startLine: i + 1, endLine });
+  }
+  return spans;
 }

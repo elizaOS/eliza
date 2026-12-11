@@ -4,7 +4,7 @@
 import { useRef, useSyncExternalStore } from "react";
 import { enabled as allowed, type Event as SessionEvent, type Session } from "../../gen/index.ts";
 import { enabled, step, type Event as Edit, type Outline, type Rule, type Story } from "../../gen/outline.ts";
-import { bodyOf, nodeId, nodesOfOutline, specOrder, textBody, textOf, type Item } from "../markdown.ts";
+import { bodyOf, itemsOf, nodeId, nodesOfOutline, specOrder, textBody, textOf, type Item } from "../markdown.ts";
 import type { Result } from "../../../pipeline.ts";
 import type { DeviceView } from "../device.ts";
 import type { Snapshot, SpecView } from "../project.ts";
@@ -47,6 +47,16 @@ const startupView = (): StudioView => {
   return startupProto ? "prototypes" : "specs";
 };
 
+export interface EditableItem extends Item { key: number }
+let nextItemKey = 0;
+export const makeEditableItem = (quint: boolean, text: string): EditableItem => ({ quint, text, key: ++nextItemKey });
+
+export function cssEscape(value: string): string {
+  return typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, "\\$&");
+}
+
 export const S = {
   projects: [] as { id: string; name: string }[],
   project: startupParams.get("project") ?? "",
@@ -61,7 +71,7 @@ export const S = {
   collapsedRules: new Set<string>(),
   editing: new Set<string>(),
   /** The prose and Quint blocks of each rule being edited, while it is edited. */
-  items: new Map<string, Item[]>(),
+  items: new Map<string, EditableItem[]>(),
   history: [] as Working[][],
   conflicts: [] as string[],
   /** Specs a publish found changed on disk: to be overwritten, or not, by choice. */
@@ -108,8 +118,21 @@ export const structureVersion = () => structureVer;
 export interface DragItem { uid: string; kind: "story" | "rule" }
 export let dragging: DragItem | null = null;
 export function setDragging(next: DragItem | null) { dragging = next; }
+let lastReportedDirty: boolean | undefined;
+function syncDirtyState() {
+  if (!S.snap || S.publishing || S.offline) return;
+  const dirty = dirtySpecs().length > 0;
+  if (dirty === lastReportedDirty) return;
+  lastReportedDirty = dirty;
+  api("dirty", { unpublished: dirty }).then((res) => {
+    if (S.snap && res?.session) S.snap.session = res.session;
+  }).catch(() => {
+    if (lastReportedDirty === dirty) lastReportedDirty = undefined;
+  });
+}
+
 /** Redraw every component that reads the page's state. */
-export const redraw = () => { version++; syncProtoBridge(); listeners.forEach((l) => l()); };
+export const redraw = () => { version++; syncDirtyState(); syncProtoBridge(); listeners.forEach((l) => l()); };
 const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l); };
 /** The page's state, redrawn whenever it changes. */
 export const useStudio = () => {
@@ -180,8 +203,8 @@ export function setAllStoriesOpen(spec: Working, open: boolean) {
 
 export function setDrawer(open: boolean) {
   S.drawer = open;
-  if (open) findDevice();
-  else S.device = undefined;
+  if (open) { findDevice(); return; }
+  S.device = undefined;
   redraw();
 }
 
@@ -232,9 +255,9 @@ export function openComponent(idOrName?: string) {
   redraw();
 }
 
-export function prototypeUrl(slot: number, file: string, filesStamp: string): string {
+export function prototypeUrl(slot: number, token: string, file: string, filesStamp: string): string {
   const encoded = file.split("/").map(encodeURIComponent).join("/");
-  return `/prototypes/${slot}/${encoded}?h=${encodeURIComponent(filesStamp)}`;
+  return `/prototypes/${encodeURIComponent(token)}/${slot}/${encoded}?h=${encodeURIComponent(filesStamp)}`;
 }
 
 let protoFrame: HTMLIFrameElement | null = null;
@@ -300,7 +323,7 @@ function postToProto(msg: ParentToProtoMessage) {
 }
 
 function syncProtoBridge() {
-  if (!protoReady || !protoToken || !protoFrame?.contentWindow) return;
+  if (S.view !== "prototypes" || !protoReady || !protoToken || !protoFrame?.contentWindow) return;
   const file = S.selectedProto ?? S.prototypes?.files[0]?.file;
   if (!file) return;
   const msg: ParentToProtoMessage = {
@@ -595,8 +618,13 @@ export const dirtySpecs = () => S.specs.filter(isDirty);
 const session = (): Session => ({ ...S.snap!.session, unpublished: dirtySpecs().length > 0 });
 export const can = (event: SessionEvent) => !!S.snap && allowed(session(), event);
 export const current = () => S.specs.find((s) => s.file === S.sel);
-/** A spec's name in the rail: its path below spec/, and its directory for an index. */
-export const specLabel = (file: string) => file.slice(5, -3).replace(/(^|\/)index$/, "") || "index";
+export const specDir = () => S.snap?.specDir ?? "spec";
+/** A spec's name in the rail: its path below specDir/, and its directory for an index. */
+export const specLabel = (file: string) => {
+  const prefix = `${specDir()}/`;
+  const rel = file.startsWith(prefix) ? file.slice(prefix.length) : file;
+  return rel.replace(/\.md$/, "").replace(/(^|\/)index$/, "") || "index";
+};
 /** `text` cut to at most `max` characters, the last an ellipsis, and never between the halves of a surrogate pair. */
 export function clip(text: string, max: number): string {
   const chars = Array.from(text);
@@ -634,7 +662,7 @@ function merge(snap: Snapshot, mine: Working[]): Working[] {
     out.push(d);
   }
   for (const f of snap.specs) if (!out.some((o) => o.file === f.file)) out.push(working(f));
-  out.sort((a, b) => specOrder(a.file, b.file));
+  out.sort((a, b) => specOrder(a.file, b.file, snap.specDir));
   // A story or rule stays open, or being edited, across a reload: by what it is called, since its number may change.
   const after = keys(out);
   const idToKey = new Map<string, string>();
@@ -723,6 +751,7 @@ export async function refresh(published?: { specs: Map<string, { text: string | 
   }
   const hadComponents = Boolean(S.components?.components.length);
   S.snap = snap;
+  lastReportedDirty = snap.session.unpublished;
   S.components = components;
   if (!hadComponents && Boolean(components?.components.length)) clearPreviewCache();
   if (!components && (S.view === "components" || S.view === "split")) S.view = "specs";
@@ -740,7 +769,7 @@ export function start(route: string, body: unknown = {}) {
 export function connect(): () => void {
   const events = new EventSource(`/api/events${query()}`);
   const load = async () => {
-    const { projects, open } = await (await fetch("/api/projects")).json();
+    const { projects, open } = await api("projects") as { projects: { id: string; name: string }[]; open: string };
     S.projects = projects;
     S.project ||= open;
     await Promise.all([refresh(), refreshPrototypes().catch((e: Error) => toast(e.message))]);
@@ -765,7 +794,7 @@ export function connect(): () => void {
 // --- what the checks say about each story and rule ----------------------------------------------------------------
 
 /** The spec a result is about, if it is about one. */
-const specOf = (r: Result) => (r.where?.startsWith("spec/") ? r.where : S.snap?.specs.find((s) => `${s.module}.ts` === r.where)?.file);
+const specOf = (r: Result) => (r.where?.startsWith(`${specDir()}/`) ? r.where : S.snap?.specs.find((s) => `${s.module}.ts` === r.where)?.file);
 /** Where on the page a result belongs: the rules it concerns, or else its spec. */
 export const locate = (r: Result): { file: string; key?: string } | undefined => {
   const file = specOf(r);
@@ -792,6 +821,8 @@ export const failures = once(() => S.snap?.check, () => {
   return { byKey, bySpec };
 });
 
+let pendingRevealRaf = 0;
+
 /** Show the spec a result is about and open the rule it names. */
 export function reveal(file: string, key?: string) {
   select(file);
@@ -803,7 +834,11 @@ export function reveal(file: string, key?: string) {
   S.open.add(id);
   S.collapsedRules.delete(id);
   redraw();
-  setTimeout(() => document.querySelector(`[data-uid="${id}"]`)?.scrollIntoView({ block: "center" }), 0);
+  if (pendingRevealRaf) cancelAnimationFrame(pendingRevealRaf);
+  pendingRevealRaf = requestAnimationFrame(() => {
+    pendingRevealRaf = 0;
+    document.querySelector(`[data-uid="${cssEscape(id)}"]`)?.scrollIntoView({ block: "center" });
+  });
 }
 
 /** The stages of `pnpm check`, in the order it reports them (SPEC.md, "Stages of `pnpm check`"). */
@@ -860,7 +895,7 @@ function remember() {
 }
 export function change(fn: () => boolean | void, message?: string) {
   remember();
-  if (fn() === false) { S.history.pop(); return toast("The outline does not allow that"); }
+  if (fn() === false) { S.specs = S.history.pop()!; return toast("The outline does not allow that"); }
   structureVer++;
   redraw();
   if (message) toast(message, { label: "Undo", run: undo });
@@ -889,15 +924,20 @@ export const focusLater = (selector: string) => {
   });
 };
 /** Focus the line of a story or rule (./Spec.tsx, `Row`). */
-export const focusRow = (id: string) => focusLater(`[data-uid="${id}"] [data-row]`);
+export const focusRow = (id: string) => focusLater(`[data-uid="${cssEscape(id)}"] [data-row]`);
 
 /** Open a story or rule for editing, as one undoable change. */
 export function editNode(id: string, undoable = true) {
   if (undoable && !S.editing.has(id)) remember();
+  const found = find(id);
+  if (found?.rule && !S.items.has(id)) {
+    const parsed = itemsOf(found.rule.body);
+    S.items.set(id, parsed.length ? parsed.map((item) => makeEditableItem(item.quint, item.text)) : [makeEditableItem(false, "")]);
+  }
   S.editing.add(id);
   S.open.add(id);
   redraw();
-  focusLater(`[data-uid="${id}"] input[data-heading]`);
+  focusLater(`[data-uid="${cssEscape(id)}"] input[data-heading]`);
 }
 /** Stop editing a story or rule; its edits stay in the working copy. */
 export function doneEditing(id: string) {
@@ -980,6 +1020,24 @@ const storyInto = (at: number, story: Story): Edit[] => [
   ...story.rules.map((r, i): Edit => ({ type: "addRule", s: at, at: i, title: r.title, body: r.body, origin: r.origin })),
 ];
 
+function applyPair(firstSpec: Working, firstEvents: Edit[], secondSpec: Working, secondEvents: Edit[]) {
+  let first = firstSpec.outline;
+  for (const e of firstEvents) {
+    if (!enabled(first, e)) return false;
+    first = step(first, e);
+  }
+  let second = secondSpec.outline;
+  for (const e of secondEvents) {
+    if (!enabled(second, e)) return false;
+    second = step(second, e);
+  }
+  firstSpec.outline = first;
+  secondSpec.outline = second;
+  structureVer++;
+  redraw();
+  return true;
+}
+
 /**
  * Move a story or rule before or after another, into a story, or to the end of another spec: one outline event for
  * a move within a spec, and a removal and additions, keeping each one's key, for a move between specs.
@@ -989,23 +1047,24 @@ export function move(dragged: string, target: { uid?: string; where?: "before" |
   if (!from || dragged === target.uid) return;
   change(() => {
     if (target.spec) {
-      const into = S.specs.find((s) => s.file === target.spec)!;
-      if (!from.rule) return apply(into, ...storyInto(into.outline.stories.length, from.story)) && apply(from.spec, { type: "removeStory", s: from.s });
+      const into = S.specs.find((s) => s.file === target.spec);
+      if (!into) return false;
+      if (!from.rule) return applyPair(into, storyInto(into.outline.stories.length, from.story), from.spec, [{ type: "removeStory", s: from.s }]);
       const last = into.outline.stories.length - 1;
       if (last < 0) return false;
       const r = from.rule;
-      return apply(into, { type: "addRule", s: last, at: into.outline.stories[last].rules.length, title: r.title, body: r.body, origin: r.origin }) && apply(from.spec, { type: "removeRule", s: from.s, r: from.r! });
+      return applyPair(into, [{ type: "addRule", s: last, at: into.outline.stories[last].rules.length, title: r.title, body: r.body, origin: r.origin }], from.spec, [{ type: "removeRule", s: from.s, r: from.r! }]);
     }
-    const to = find(target.uid!)!;
+    const to = target.uid ? find(target.uid) : undefined;
+    if (!to) return false;
     const after = target.where === "after" ? 1 : 0;
     if (to.spec !== from.spec) {
-      if (!from.rule) return apply(to.spec, ...storyInto(to.s + after, from.story)) && apply(from.spec, { type: "removeStory", s: from.s });
+      if (!from.rule) return applyPair(to.spec, storyInto(to.s + after, from.story), from.spec, [{ type: "removeStory", s: from.s }]);
       const at = to.rule ? to.r! + after : to.story.rules.length;
       const r = from.rule;
-      return apply(to.spec, { type: "addRule", s: to.s, at, title: r.title, body: r.body, origin: r.origin }) && apply(from.spec, { type: "removeRule", s: from.s, r: from.r! });
+      return applyPair(to.spec, [{ type: "addRule", s: to.s, at, title: r.title, body: r.body, origin: r.origin }], from.spec, [{ type: "removeRule", s: from.s, r: from.r! }]);
     }
     if (!from.rule) {
-      // A story's new position, counted without it.
       const dest = to.s + after - (from.s < to.s + after ? 1 : 0);
       return apply(from.spec, { type: "moveStory", s: from.s, dest });
     }
@@ -1025,16 +1084,17 @@ export function nudge(id: string, by: number) {
  * hands both to the agent (spec/index.md, "Story: Edit, then publish").
  */
 export function newSpec(path: string) {
-  const file = `spec/${path}/index.md`;
+  const dir = specDir();
+  const file = `${dir}/${path}/index.md`;
   if (!/^([a-z][A-Za-z0-9]*\/)*[a-z][A-Za-z0-9]*$/.test(path)) return toast("A spec's path is names like billing or billing/payments");
-  if (S.specs.some((s) => s.file === file || s.file === `spec/${path}.md`)) return toast(`${file} already exists`);
+  if (S.specs.some((s) => s.file === file || s.file === `${dir}/${path}.md`)) return toast(`${file} already exists`);
   const name = path.split("/").pop()!;
   const empty: Outline = { title: name[0].toUpperCase() + name.slice(1), body: "\n", stories: [], counter: 1 };
   change(() => {
     S.specs.push({ file, base: null, orig: null, was: empty, outline: empty, deleted: false });
     const dirs = path.split("/");
     for (let n = dirs.length - 1; n >= 0; n--) {
-      const parent = S.specs.find((s) => s.file === `spec/${[...dirs.slice(0, n), "index.md"].join("/")}` && !s.deleted);
+      const parent = S.specs.find((s) => s.file === `${dir}/${[...dirs.slice(0, n), "index.md"].join("/")}` && !s.deleted);
       if (!parent) continue;
       retitle(parent, parent.outline.title, `${parent.outline.body.trim()}\n\n[${empty.title}](./${dirs.slice(n).join("/")}/)`);
       break;
@@ -1057,6 +1117,9 @@ export function takeTheirs(file: string) {
   const fresh = S.snap!.specs.find((s) => s.file === file);
   S.specs = S.specs.flatMap((s) => (s.file !== file ? [s] : fresh ? [working(fresh)] : []));
   S.conflicts = S.conflicts.filter((f) => f !== file);
+  const prefix = `${file}#`;
+  for (const id of [...S.editing]) if (id.startsWith(prefix)) S.editing.delete(id);
+  for (const id of [...S.items.keys()]) if (id.startsWith(prefix)) S.items.delete(id);
   S.draftGraphs.delete(file);
   redraw();
 }

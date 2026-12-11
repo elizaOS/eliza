@@ -28,12 +28,10 @@ module stable {
 
     if (Array.isArray(value)) {
       const serialized = `[${
-        value
-          .map((item) => {
-            const serialized = stableStringifyValue(item, seen)
-            return serialized === "" ? "null" : serialized
-          })
-          .join(",")
+        Array.from(value, (item) => {
+          const serialized = stableStringifyValue(item, seen)
+          return serialized === "" ? "null" : serialized
+        }).join(",")
       }]`
       seen.delete(value)
       return serialized

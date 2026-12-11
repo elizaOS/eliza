@@ -113,6 +113,15 @@ effect function settle(channel: WorkerChannel, start: WorkerStart): void!WorkerS
   let allowed = start.allowed
   let last = results.findLast((result) => result.status === "completed")?.text ?? ""
   const anchor = Date.parse(start.anchorAt)
+  effect function commitOutput(stepId: string, value: string): WorkerStepResult!WorkerStepFailed {
+    if (phoneWorkflowBytes(value) > WORKFLOW_STEP_MAX_BYTES) throw new WorkerStepFailed({ message: "Typed output exceeds reviewed byte bound", cancelled: false })
+    values[stepId] = value
+    last = value
+    const completed: WorkerStepResult = { id: stepId, status: "completed", text: value }
+    results.push(completed)
+    completedIds.add(stepId)
+    return completed
+  }
   let index = start.next
   while (index < start.spec.steps.length) {
     if (!allowed) {
@@ -180,12 +189,7 @@ effect function settle(channel: WorkerChannel, start: WorkerStart): void!WorkerS
         const value = step.operation === "supplied_text" ? step.text
           : step.operation === "compose_draft" ? step.prefix + prior + step.suffix
           : draftedByStep.get(step.id) ?? ""
-        if (phoneWorkflowBytes(value) > WORKFLOW_STEP_MAX_BYTES) throw new WorkerStepFailed({ message: "Typed output exceeds reviewed byte bound", cancelled: false })
-        values[step.id] = value
-        last = value
-        const completed: WorkerStepResult = { id: step.id, status: "completed", text: value }
-        results.push(completed)
-        completedIds.add(step.id)
+        const completed = try commitOutput(step.id, value)
         batchResults.push(completed)
       }
       index += wave.length
@@ -228,12 +232,7 @@ effect function settle(channel: WorkerChannel, start: WorkerStart): void!WorkerS
         value = step.kind === "Read" ? resume.value : prior
       }
     }
-    if (phoneWorkflowBytes(value) > WORKFLOW_STEP_MAX_BYTES) throw new WorkerStepFailed({ message: "Typed output exceeds reviewed byte bound", cancelled: false })
-    values[step.id] = value
-    last = value
-    const completed: WorkerStepResult = { id: step.id, status: "completed", text: value }
-    results.push(completed)
-    completedIds.add(step.id)
+    const completed = try commitOutput(step.id, value)
     index += 1
     try channel.send({ type: "step", result: completed, next: index, allowed })
   }

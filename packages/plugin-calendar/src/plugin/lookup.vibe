@@ -6,7 +6,8 @@ const unasked = new Set(["a", "an", "the", "my", "our", "your", "his", "her", "t
   "was", "what", "what's", "whats", "when", "where", "which", "any", "event", "events", "calendar"])
 const denseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-const words = (text: string) => folded(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
+const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
+const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
 function forms(word: string): readonly string[] {
   const found = new Set([word])
@@ -16,43 +17,55 @@ function forms(word: string): readonly string[] {
   return [...found]
 }
 
-function holds(field: string, word: string): boolean {
+function holds(field: string, word: string, norm: (s: string) => string): boolean {
   const asked = forms(word)
-  return words(field).some((other) => forms(other).some((form) => asked.includes(form))) || (denseScript.test(word) && folded(field).includes(word))
+  return words(field, norm).some((other) => forms(other).some((form) => asked.includes(form))) || (denseScript.test(word) && norm(field).includes(word))
 }
 
 function fieldsOf(event: CalendarEvent): readonly string[] {
   return [event.title, event.description, event.location, ...event.attendees.flatMap((attendee) => [attendee.displayName ?? "", attendee.email ?? ""])]
 }
 
-function askedWords(query: string): readonly string[] {
-  const all = words(query)
+function askedWords(query: string, norm: (s: string) => string): readonly string[] {
+  const all = words(query, norm)
   const meaningful = all.filter((word) => !unasked.has(word))
   return meaningful.length > 0 ? meaningful : all
 }
 
-function coverage(event: CalendarEvent, asked: readonly string[], whole: string): { readonly found: number; readonly titleFound: number } {
+function coverage(event: CalendarEvent, asked: readonly string[], whole: string, norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
   const every = Math.max(asked.length, 1)
-  const wholeIn = (field: string) => whole !== "" && folded(field).includes(whole)
+  const wholeIn = (field: string) => whole !== "" && norm(field).includes(whole)
   if (wholeIn(event.title)) return { found: every, titleFound: every }
   const fields = fieldsOf(event)
   return {
-    found: fields.some(wholeIn) ? every : asked.filter((word) => fields.some((field) => holds(field, word))).length,
-    titleFound: asked.filter((word) => holds(event.title, word)).length,
+    found: fields.some(wholeIn) ? every : asked.filter((word) => fields.some((field) => holds(field, word, norm))).length,
+    titleFound: asked.filter((word) => holds(event.title, word, norm)).length,
   }
 }
 
-export function lookupMatches(events: readonly CalendarEvent[], query: string): CalendarEvent[] {
-  const asked = askedWords(query)
-  const scored = events.map((event) => ({ event, ...coverage(event, asked, folded(query)) }))
+function matchWith(events: readonly CalendarEvent[], query: string, norm: (s: string) => string): CalendarEvent[] {
+  const asked = askedWords(query, norm)
+  const scored = events.map((event) => ({ event, ...coverage(event, asked, norm(query), norm) }))
   const bestFound = Math.max(0, ...scored.map((row) => row.found))
   const bestTitle = Math.max(0, ...scored.filter((row) => row.found === bestFound).map((row) => row.titleFound))
   return scored.filter((row) => lookupKeeps(row.found, row.titleFound, bestFound, bestTitle)).map((row) => row.event)
 }
 
+export function lookupMatches(events: readonly CalendarEvent[], query: string): CalendarEvent[] {
+  const matches = matchWith(events, query, latinFolded)
+  if (matches.length < 2) return matches
+  const exact = matchWith(matches, query, folded)
+  return exact.length > 0 ? exact : matches
+}
+
+function tripMarksWith(events: readonly CalendarEvent[], place: string, norm: (s: string) => string): CalendarEvent[] {
+  const asked = askedWords(place, norm)
+  return events.filter((event) => coverage(event, asked, norm(place), norm).found > 0)
+}
+
 export function tripEvents(events: readonly CalendarEvent[], place: string): CalendarEvent[] {
-  const asked = askedWords(place)
-  const marks = events.filter((event) => coverage(event, asked, folded(place)).found > 0)
+  const exact = tripMarksWith(events, place, folded)
+  const marks = exact.length > 0 ? exact : tripMarksWith(events, place, latinFolded)
   if (marks.length === 0) return []
   const first = Math.min(...marks.map((event) => Date.parse(event.startAt)))
   const last = Math.max(...marks.map((event) => Date.parse(event.endAt)))

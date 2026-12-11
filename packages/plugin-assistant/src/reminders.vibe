@@ -1,15 +1,15 @@
 // spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "The original message is checked before a reminder is written"; spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing"; spec/assistant/reminders.md, "The written reminder keeps the planned clock"; spec/assistant/reminders.md, "A known delivery choice is kept, and only an unknown one is taken from the message"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"; spec/assistant/replies.md, "A claim that something was not done needs a cited result that failed and was not superseded"; spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminders.md, "Story: Take back the reminder I just saved"; spec/assistant/reminders.md, "A retraction takes back only the reminder this conversation just saved, from a later message within five minutes"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/reminders.md, "Story: Move the reminder I just saved"; spec/assistant/reminders.md, "A delay moves a waiting reminder to that long after the request, and anything else changes nothing"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"; spec/assistant/reminderEscalation.md, "A reminder's own intensity wins over the owner's, and an unset one is normal"; spec/assistant/reminders.md, "A reminder is high priority only when the owner's message says so"; spec/assistant/reminders.md, "A stated time moves a waiting reminder to that time, and a time already passed changes nothing"; spec/assistant/reminders.md, "Story: Hear and rename the reminders I keep"; spec/assistant/reminders.md, "Listing reminders changes nothing, and a rename changes the title of the one reminder named"; spec/assistant/reminders.md, "An alert nobody stated is an alert"; spec/assistant/reminders.md, "A silent reminder comes due without a phone notification"; spec/assistant/reminders.md, "A reminder for a day comes at 09:00 that day, and a repeat at its time on the days it names, or every day when it names none"; spec/assistant/reminders.md, "A reminder repeats on an interval only when the interval divides the hour or the day evenly"; spec/assistant/reminders.md, "Story: Answer the question a reminder I asked for drew"; spec/assistant/reminders.md, "An answer finishes only the reminder this conversation asked about, from a later message within five minutes"; spec/assistant/reminders.md, "Story: Answer or put off a reminder I keep"; spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates"; spec/assistant/reminders.md, "A skip passes over one occurrence of a repeating reminder, and a reminder that does not repeat is not skipped"; spec/assistant/reminders.md, "A snooze until tonight comes at 20:00, and one until tomorrow morning at 08:00, on the owner's clock"; spec/assistant/reminders.md, "The owner's reminders that have not settled are offered to a turn that asks for them"
 import { showsApp } from "@elizaos/agent-host"
 import { remindersContext } from "@elizaos/plugin-reminders-client"
-import { defineProvider, computeNextCronRunAtMs, createReminderPresentation, parseCronExpression, stringToUuid, type Action, type ActionParameterSchema, type ActionResult, type IAgentRuntime, type UUID } from "@elizaos/core"
+import { defineProvider, computeNextCronRunAtMs, parseCronExpression, stringToUuid, type Action, type ActionParameterSchema, type ActionResult, type IAgentRuntime, type UUID } from "@elizaos/core"
 import {
-  Machine, alertWhenUnstated, answersKeptReminder, dayReminderMinute, firstAlert, intervalRepeats, machine, minutesUntilTomorrowMorning, minutesUntilTonight, moveAdmitted, moveToAdmitted,
-  movedDueAt, maxMoveDelayMs, recoveredChoice, renameAdmitted, repeatsOnDay, retractsRecentSave, skipAdmitted, type DeliveryChoice, type ReminderClock, type ReminderIntent,
+  Machine, alertWhenUnstated, answersKeptReminder, dayReminderMinute, firstAlert, initial as initialReminder, intervalRepeats, machine, machineOver as reminderOver, minutesUntilTomorrowMorning, minutesUntilTonight, moveAdmitted, moveToAdmitted,
+  movedDueAt, maxMoveDelayMs, recoveredChoice, renameAdmitted, repeatsOnDay, retractsRecentSave, skipAdmitted, type DeliveryChoice, type Event as ReminderEvent, type ReminderClock, type ReminderIntent,
   Schemas, ownerRemindersProvider as ownerRemindersProviderInstance,
 } from "../gen/assistant__reminders.effect.vibe"
 import { namedCount } from "../gen/assistant__names.effect.vibe"
 import {
-  Facts, Model, Scheduler, SchedulerUnavailable, onAgent, presentOnce, readRecord, removeRecord, requestOf, writeRecord,
+  Facts, Model, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, removeRecord, requestOf, writeRecord,
   type DeliveryAnswer, type OwnerRequest, type TaskRow, type TaskTrigger, type TaskVerb, type VerbAnswer,
 } from "./host.vibe"
 import { changeEscalation, changeIntensity, isIntensityName, noteOwnerAnswer, scheduleEscalation, type IntensityName } from "./escalation.vibe"
@@ -19,7 +19,7 @@ import { namedRoutines } from "./routines.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { plain } from "./todos.vibe"
 
-import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, wallText, zonedInstant } from "./time.vibe"
+import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, phoneWallTime, wallText, zonedInstant } from "./time.vibe"
 
 export const reminderKind = "personal-assistant.reminder"
 
@@ -41,7 +41,10 @@ function dueTrigger(due: ReminderDue, now: number, zone: string): DueTrigger {
   switch (due.kind) {
     case "in": return once(now + due.minutes * 60_000)
     case "at": return once(offsetInstant(due.instant))
-    case "local": return once(zonedInstant(due.date, due.time, zone))
+    case "local": {
+      const wall = phoneWallTime(due.date, due.time, zone)
+      return once(wall?.kind === "Unique" ? wall.instant : undefined)
+    }
     case "day": return once(zonedInstant(due.date, hhmm(dayReminderMinute), zone))
     case "repeat": {
       const minute = minuteOf(due.time)
@@ -90,7 +93,14 @@ export function reminderDueWithin(task: TaskRow, startAt: number, endAt: number)
   return computeNextCronRunAtMs(task.trigger.expression, startAt - 1, task.trigger.tz, endAt) !== null
 }
 
-const DoneLog = Schema.Struct({ done: Schema.Array(Schema.Struct({ taskId: Schema.String, title: Schema.String, at: Schema.Number })) })
+schema DoneEntry {
+  taskId: string
+  title: string
+  at: number
+}
+schema DoneLog {
+  done: DoneEntry[]
+}
 const decodeDone = Schema.decodeUnknownOption(DoneLog)
 const doneKey = "reminders-done"
 const doneLogLimit = 50
@@ -152,6 +162,7 @@ export interface ReminderRequest {
 
 export type ReminderOutcome =
   | { readonly kind: "malformed" }
+  | { readonly kind: "blankTitle"; readonly intent: ReminderIntent }
   | { readonly kind: "notRequested"; readonly intent: ReminderIntent }
   | { readonly kind: "unverified"; readonly intent: ReminderIntent }
   | { readonly kind: "badTime"; readonly intent: ReminderIntent }
@@ -224,6 +235,7 @@ export effect function createReminder(request: ReminderRequest) {
     if (checked.reminderPhase !== "IntentReady") {
       return { kind: verified ? "notRequested" : "unverified", intent: checked } satisfies ReminderOutcome
     }
+    if (plan.title.trim() === "") return { kind: "blankTitle", intent: try send({ type: "cancelReminder" }) } satisfies ReminderOutcome
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
@@ -252,8 +264,8 @@ export effect function createReminder(request: ReminderRequest) {
     const attempts: Attempt[] = []
     let taskId: string | undefined
     for (const round of [1, 2]) {
-      const made = scheduler.create(task) catch (refused) => refused
-      if (made instanceof SchedulerUnavailable) {
+      const made = scheduler.create(task) catch () => undefined
+      if (made === undefined) {
         attempts.push({ actionName: saveAction, success: false, receipts: [failedReceipt({ ...facts, at: now + round }, "SCHEDULER_UNAVAILABLE", "unknown")] })
         continue
       }
@@ -277,6 +289,7 @@ export effect function createReminder(request: ReminderRequest) {
 export function reminderReply(outcome: ReminderOutcome): ActionResult {
   switch (outcome.kind) {
     case "malformed": return { success: false, text: "The reminder plan was incomplete, so no reminder was saved.", data: { outcome: "REMINDER_PLAN_INVALID" } }
+    case "blankTitle": return { success: false, text: "What should the reminder be called?", data: { outcome: "REMINDER_TITLE_MISSING" } }
     case "notRequested": return { success: false, text: "I didn't save a reminder because your message didn't ask me to remind you.", data: { outcome: "OWNER_REMINDER_INTENT_MISMATCH" } }
     case "unverified": return { success: false, text: "I couldn't confirm from your message that you asked for a reminder, so no reminder was saved.", data: { outcome: "OWNER_REMINDER_INTENT_UNVERIFIED" } }
     case "badTime": return { success: false, text: "I couldn't read that reminder time. When should I remind you?", data: { outcome: "REMINDER_TIME_INVALID" } }
@@ -297,7 +310,7 @@ function metadataText(task: TaskRow, name: string): string {
 
 export effect function deliverReminder(task: TaskRow) {
   const body = metadataText(task, "body").trim() || task.promptInstructions.trim() || metadataText(task, "title").trim()
-  const presentation = Effect.try({ try: () => createReminderPresentation(body, body, "Reminder"), catch: () => "unpresentable" }) catch () => undefined
+  const presentation = try issueReminderPresentation(body, body, "Reminder")
   if (presentation === undefined) return { kind: "undeliverable", error: "The reminder has no text to present" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
   const roomId = typeof room === "string" ? room as UUID : undefined
@@ -309,10 +322,11 @@ export effect function deliverReminder(task: TaskRow) {
 }
 
 const live = new Set(["Scheduled", "Fired", "Acknowledged"])
+const settled = new Set(["Skipped", "Completed", "Failed"])
 
 export effect function liveReminders() {
   const scheduler = try Scheduler
-  return (try scheduler.list()).filter((task) => task.kind === reminderKind && live.has(task.status))
+  return (try scheduler.list()).filter((task) => task.kind === reminderKind && (live.has(task.status) || (task.trigger.kind === "cron" && settled.has(task.status))))
 }
 
 function snoozeUntil(answer: ReminderAnswer, at: number, minuteOfDay: number, zone: string): number {
@@ -404,7 +418,8 @@ export effect function answerReminder(input: unknown, messageId: string) {
   const zone = try ownerClockAt(at)
   const verb = verbOf(answer, at, localMinutes(at, zone) % 1440, zone)
   const until = verb.tag === "SnoozeUntil" ? ` until ${fireTimeText(verb.until, zone, at)}` : ""
-  const reply: VerbAnswer | SchedulerUnavailable = scheduler.answer(task.taskId, verb, key) catch (refused) => refused
+  const answered = scheduler.answer(task.taskId, verb, key) catch (refused) => ({ refused })
+  const reply: VerbAnswer | SchedulerUnavailable = "refused" in answered ? answered.refused : answered
   const receipt = schedulerReceipt(facts, reply)
   if (receipt.outcome === "applied") {
     try noteOwnerAnswer()
@@ -465,7 +480,8 @@ export effect function retractRecentSave(request: Pick<ReminderRequest, "message
     if (!matches.some((task) => task.taskId === recent.taskId)) return nothingToRetract(request, now)
     if (matches.length > 1) return unmatched("retract", named, matches, facts.key, now)
   }
-  const reply: VerbAnswer | SchedulerUnavailable = (try Scheduler).answer(recent.taskId, { tag: "Dismiss" }, facts.key) catch (refused) => refused
+  const answered = (try Scheduler).answer(recent.taskId, { tag: "Dismiss" }, facts.key) catch (refused) => ({ refused })
+  const reply: VerbAnswer | SchedulerUnavailable = "refused" in answered ? answered.refused : answered
   const receipt = schedulerReceipt(facts, reply)
   if (receipt.outcome === "applied") {
     try removeRecord(key)
@@ -533,7 +549,8 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
     change = { trigger: { kind: "once", atIso: new Date(at).toISOString() }, told: fireTimeText(at, zone, now) }
   }
   const facts = { operation: "reminder.move", kind: "reminder", id: task.taskId, key, at: now }
-  const reply: VerbAnswer | SchedulerUnavailable = (try Scheduler).edit(task.taskId, { trigger: change.trigger }, key) catch (refused) => refused
+  const edited = (try Scheduler).edit(task.taskId, { trigger: change.trigger }, key) catch (refused) => ({ refused })
+  const reply: VerbAnswer | SchedulerUnavailable = "refused" in edited ? edited.refused : edited
   const receipt = schedulerReceipt(facts, reply)
   return attributed([{ actionName: saveAction, success: receipt.outcome === "applied", receipts: [receipt] }], `reminder:${task.taskId}`, {
     done: `Moved "${title}" to ${change.told}.`,
@@ -554,7 +571,8 @@ export effect function renameReminder(target: unknown, title: unknown, messageId
   }
   const task = matches[0]
   const facts = { operation: "reminder.rename", kind: "reminder", id: task.taskId, key, at }
-  const reply: VerbAnswer | SchedulerUnavailable = (try Scheduler).edit(task.taskId, { promptInstructions: renamed }, key) catch (refused) => refused
+  const edited = (try Scheduler).edit(task.taskId, { promptInstructions: renamed }, key) catch (refused) => ({ refused })
+  const reply: VerbAnswer | SchedulerUnavailable = "refused" in edited ? edited.refused : edited
   const receipt = schedulerReceipt(facts, reply)
   return attributed([{ actionName: saveAction, success: receipt.outcome === "applied", receipts: [receipt] }], `reminder:${task.taskId}`, {
     done: `Renamed "${task.promptInstructions}" to "${renamed}".`,
@@ -687,3 +705,12 @@ export const ownerRemindersProvider = defineProvider(ownerRemindersProviderInsta
     return { text: lines.length === 0 ? "" : ["# Owner reminders", ...lines].join("\n"), data: { reminders: tasks.map(({ taskId, promptInstructions, status }) => ({ taskId, title: promptInstructions, status })) } }
   },
 })
+
+export effect function reminderIntentSession() {
+  const held = try Ref.make(initialReminder)
+  const m = try reminderOver(() => Ref.get(held), (next) => Ref.set(held, next))
+  return {
+    state: () => m.get(),
+    step: effect (event: ReminderEvent): (ReminderIntent | undefined)!! => m.send(event) catch () => undefined,
+  }
+}

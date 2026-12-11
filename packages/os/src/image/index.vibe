@@ -46,6 +46,7 @@ export {
   provisioningComponents,
   requireClockProduct,
   verifySecureCameraSource,
+  writeDefaultLocationMode,
   writeImageCapability,
   writeImageProvisioningOverlay,
   writeLauncherAccess,
@@ -53,7 +54,18 @@ export {
   writeProvisioningOverlay,
   writeRoleOverrides,
   writeSecureCameraOverlay,
+  writeSharedStorageDefault,
+  writeTelephonyDefaults,
 } from "./provisioning.vibe"
+export {
+  VERIFIED_BOOT_TARGETS,
+  VerifiedBootStagingRefused,
+  rewriteFstabAvbOwners,
+  stageVerifiedBoot,
+  type StageVerifiedBootOptions,
+  type VerifiedBootTarget,
+  type VerifiedBootTargetSpec,
+} from "./verified-boot.vibe"
 export {
   appliedResources,
   builtLauncher,
@@ -86,6 +98,7 @@ export {
   writeReleaseRecord,
   type GateReview,
 } from "./signing.vibe"
+export { loadCandidate, loadUpdate } from "./ota-records.vibe"
 export { otaMain } from "./ota-operator.vibe"
 export { evaluate, main, qualifyDevice, validateRequirements, verifyImage } from "./verify-device.vibe"
 export {

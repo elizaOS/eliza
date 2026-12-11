@@ -16,7 +16,7 @@ import { manifestOf, nodesOf } from "../src/doc.ts"
 import { NODE, REPO_ROOT, STUDIO_ROOT, TOOLS, type Snapshot } from "../src/project.ts"
 import type { PrototypesSnapshot } from "../src/prototype-types.ts"
 import type { ComponentIndex } from "../../stories/emit.ts"
-import { serve, startStudio } from "../src/server.vibe"
+import { serve, servingAt, startStudio } from "../src/server.vibe"
 import { agents, scratch } from "./served.vibe"
 
 const services = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp, ExperimentalNodeProcess.layer)
@@ -220,7 +220,8 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const green = try settled()
     const ledger = try fs.exists(`${root}/spec/lock.json`)
     // spec/index.md, "A change to the specs on disk makes the last verdict unknown"; spec/index.md, "A change to the specs on disk is checked when no job runs and nothing is unpublished"
-    try fs.writeFileString(`${root}/spec/door.md`, text)
+    try fs.writeFileString(`${root}/door.tmp`, text)
+    try fs.rename(`${root}/door.tmp`, `${root}/spec/door.md`)
     const touched = try until(project, (p) => p.session.job === "Checking", (p) => p.session)
     const rechecked = try settled()
     // A check already running when the specs change starts again on them, so its verdict is about what is on disk now:
@@ -829,7 +830,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try check(() => assert.deepStrictEqual({
       tabSelected,
       railInitial,
-      iframe: [iframeSandbox, /^\/prototypes\/0\/index\.html\?h=/.test(iframeSrc ?? ""), ctaBg],
+      iframe: [iframeSandbox, iframeSrc?.startsWith(`/prototypes/${listed.token}/0/index.html?h=`) ?? false, ctaBg],
       anchorVisible,
       stored: [stored.v, stored.notes.length, Object.keys(firstNote), firstNote.id, firstNote.file, firstNote.sel, firstNote.txt, inRangePair(firstNote.xy), inRangePair(firstNote.at), firstNote.note],
       pinAndNoReload: [pinText, tokenAfterAdd, tokenAfterNotes],
@@ -861,25 +862,33 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try fs.symlink(`${root}/spec`, `${root}/prototype/linked`)
     const { get, post, project } = try studioOn(root)
 
-    const served = try get("/prototypes/0/index.html")
+    const listedSnap = (try get("/api/prototypes")).body as PrototypesSnapshot
+    const listedFiles = listedSnap.files.map((f) => f.file)
+    const token = listedSnap.token
+
+    const tokenChecks = [
+      /^[a-f0-9]{32}$/.test(token),
+      (try get("/prototypes/0/index.html")).status,
+      (try get("/prototypes/0/index.html", { origin: "null" })).status,
+      (try get("/prototypes/deadbeef/0/index.html", { origin: "null" })).status,
+    ]
+    const served = try get(`/prototypes/${token}/0/index.html`)
     const csp = served.headers["content-security-policy"] ?? ""
-    const nullOriginProto = (try get("/prototypes/0/index.html", { origin: "null" })).status
-    const foreignRefererProto = (try get("/prototypes/0/index.html", { referer: "https://evil.example/attack" })).status
+    const nullOriginProto = (try get(`/prototypes/${token}/0/index.html`, { origin: "null" })).status
+    const foreignRefererProto = (try get(`/prototypes/${token}/0/index.html`, { referer: "https://evil.example/attack" })).status
     const nullOriginApi = [
       (try get("/api/prototypes", { origin: "null" })).status,
       (try post("prototypes/notes", { op: "add", file: "index.html", xy: [10, 10], note: "nope" }, { origin: "null" })).status,
       (try post("publish", { files: [{ file: "spec/index.md", base: (try project()).specs[0].hash, text: "# Changed\n" }], origins: [] }, { origin: "null" })).status,
     ]
     const blockedPaths = [
-      (try get("/prototypes/0/../spec/index.md")).status,
-      (try get("/prototypes/0/%2e%2e/spec/index.md")).status,
-      (try get("/prototypes/0/..%5cspec%5cindex.md")).status,
-      (try get("/prototypes/0/.notes.json")).status,
-      (try get("/prototypes/0/escape.html")).status,
-      (try get("/prototypes/0/linked/index.md")).status,
+      (try get(`/prototypes/${token}/0/../spec/index.md`)).status,
+      (try get(`/prototypes/${token}/0/%2e%2e/spec/index.md`)).status,
+      (try get(`/prototypes/${token}/0/..%5cspec%5cindex.md`)).status,
+      (try get(`/prototypes/${token}/0/.notes.json`)).status,
+      (try get(`/prototypes/${token}/0/escape.html`)).status,
+      (try get(`/prototypes/${token}/0/linked/index.md`)).status,
     ]
-    const listedSnap = (try get("/api/prototypes")).body as PrototypesSnapshot
-    const listedFiles = listedSnap.files.map((f) => f.file)
 
     const nonHtmlNote = (try post("prototypes/notes", { op: "add", file: "style.css", xy: [10, 10], note: "css note" })).status
     const oversizedNote = (try post("prototypes/notes", { op: "add", file: "index.html", xy: [10, 10], note: "a".repeat(2001) })).status
@@ -893,6 +902,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const malformedPreserved = try fs.readFileString(notesPath)
 
     try check(() => assert.deepStrictEqual({
+      tokenChecks,
       served: [served.status, csp.includes("sandbox allow-scripts allow-forms"), csp.includes("frame-ancestors 'self'"), served.headers["x-content-type-options"]],
       originChecks: [nullOriginProto, foreignRefererProto],
       nullOriginApi,
@@ -901,6 +911,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       validation: [nonHtmlNote, oversizedNote, oversizedPayload],
       malformed: [malformedGet.status, Boolean(malformedGet.body.notesError), malformedGet.body.notes, malformedPost, malformedPreserved],
     }, {
+      tokenChecks: [true, 403, 403, 403],
       served: [200, true, true, "nosniff"],
       originChecks: [200, 403],
       nullOriginApi: [403, 403, 403],
@@ -908,6 +919,46 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       listedFiles: ["index.html"],
       validation: [400, 400, 413],
       malformed: [200, true, [], 409, malformedRaw],
+    }))
+  }) } })
+
+  it.live('enforces dirty session state, custom spec.dir publishing, GET-only events, and loopback servingAt validation (spec/index.md, "Story: Edit, then publish")', effect () => { provide services { try scoped(effect {
+    const fs = try FileSystem.FileSystem
+    const root = try scratch({
+      "vibestack.json": JSON.stringify({ spec: { dir: "my-specs" } }),
+      "my-specs/index.md": "# Custom\n",
+    })
+    const { post, project, settled } = try studioOn(root)
+    const initial = try project()
+    const badEventsMethod = (try post("events", {})).status
+    const setDirty = try post("dirty", { unpublished: true })
+    const syncWhileDirty = (try post("agent", { agent: "fake" })).status
+    const clearDirty = try post("dirty", { unpublished: false })
+    const published = try post("publish", {
+      files: [{ file: "my-specs/index.md", base: initial.specs[0].hash, text: "# Custom\n\nUpdated.\n" }],
+      origins: [],
+    })
+    const afterPublish = try settled()
+
+    const evilServingRoot = try scratch({
+      "spec/index.md": "# Evil\n",
+      ".studio/serving.json": JSON.stringify({ url: "https://evil.example/?project=." }),
+    })
+    const nonLoopbackServing = servingAt(evilServingRoot) catch () => "rejected"
+    const writtenCustom = try fs.readFileString(`${root}/my-specs/index.md`)
+
+    try check(() => assert.deepStrictEqual({
+      specDir: initial.specDir,
+      badEventsMethod,
+      dirty: [setDirty.status, setDirty.body?.session?.unpublished, syncWhileDirty, clearDirty.status, clearDirty.body?.session?.unpublished],
+      published: [published.status, afterPublish.specDir, writtenCustom],
+      nonLoopbackServing,
+    }, {
+      specDir: "my-specs",
+      badEventsMethod: 405,
+      dirty: [200, true, 409, 200, false],
+      published: [200, "my-specs", "# Custom\n\nUpdated.\n"],
+      nonLoopbackServing: "rejected",
     }))
   }) } })
 })

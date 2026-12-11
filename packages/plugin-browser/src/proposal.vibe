@@ -188,7 +188,7 @@ function directText(operation: DeviceOperation): ProposalText | undefined {
     case "browser_navigate": return { forOwner: `Opening ${URL.parse(operation.url)?.host ?? operation.url}.`, forModel: OPENING }
     case "browser_search": return { forOwner: `Searching ${operation.site === undefined ? "the web" : URL.parse(operation.site)?.host ?? operation.site} for “${operation.query}”.`, forModel: CONTROLLING }
     case "browser_tab_new": return { forOwner: operation.private === true ? "Opening a new private tab." : "Opening a new tab.", forModel: CONTROLLING }
-    case "browser_tab_switch": return { forOwner: `Switching to the “${operation.target}” tab.`, forModel: CONTROLLING }
+    case "browser_tab_switch": return { forOwner: `Looking for the “${operation.target}” tab; if no open tab matches, the tab in front stays.`, forModel: CONTROLLING }
     case "browser_tabs_show": return { forOwner: "Showing your open tabs.", forModel: CONTROLLING }
     case "browser_find": return { forOwner: `Finding “${operation.text}” on the page.`, forModel: CONTROLLING }
     case "browser_history": return { forOwner: historyWords[operation.action], forModel: CONTROLLING }

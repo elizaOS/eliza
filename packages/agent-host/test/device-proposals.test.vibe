@@ -366,7 +366,7 @@ module node {
 
 import { fullPhoneTool, enrolledFullPhone, firstTurn, proposeFromChat, proposeTool, sentModelCalls, sharedRules } from node
 
-it.live(`An owner's chat request becomes one reviewed device proposal in its own words, a refusal offers nothing, and later turns learn what applied and what never ran (spec/agent/conversation/planning.md, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
+it.live(`An owner's chat request becomes one reviewed device proposal in its own words, a refusal offers nothing, and later turns learn what applied and what never ran (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "propose from chat", proposeFromChat)
   const { expectedPayload, ...seen } = observed
   try Effect.try(() => assert.deepStrictEqual(seen, {
@@ -421,7 +421,18 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
   const warmed = try host("warm up", () => phone.call("POST", "/api/turns/warm"))
   for (let waited = 0; waited < 5_000 && sentModelCalls(cloud).length === 0; waited += 20) try Effect.sleep(20)
   const answered = try host("first turn", () => firstTurn(phone, "Hi"))
-  const [warm, turn] = sentModelCalls(cloud) as unknown as readonly { messages: readonly unknown[]; tools?: readonly { function: { name: string } }[]; prompt_cache_key?: string; max_tokens?: number; max_completion_tokens?: number }[]
+  interface SentModelCall {
+    readonly messages: readonly unknown[]
+    readonly tools?: readonly { readonly function: { readonly name: string } }[]
+    readonly prompt_cache_key?: string
+    readonly max_tokens?: number
+    readonly max_completion_tokens?: number
+  }
+  const asModelCall = (call: unknown): SentModelCall | undefined =>
+    typeof call === "object" && call !== null && "messages" in call && Array.isArray(call.messages) ? call as SentModelCall : undefined
+  const calls = sentModelCalls(cloud)
+  const warm = asModelCall(calls[0])
+  const turn = asModelCall(calls[1])
   try Effect.try(() => assert.deepStrictEqual({
     warmed: warmed.status, answered,
     sameSystem: JSON.stringify(warm?.messages[0]) === JSON.stringify(turn?.messages[0]),
@@ -429,11 +440,16 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
     deviceTool: warm?.tools?.some(({ function: { name } }) => name === proposeTool),
     sameKey: warm?.prompt_cache_key !== undefined && warm.prompt_cache_key === turn?.prompt_cache_key,
     caps: [warm?.max_tokens, warm?.max_completion_tokens, turn?.max_tokens, turn?.max_completion_tokens],
-  }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [undefined, undefined, undefined, undefined] }))
+  }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [1, undefined, undefined, undefined] }))
 }, 120_000)
 
-it(`A Browser open or control grounded as asked carries the owner's message only on a phone that negotiated opening it at once, a tab close never, and that capability binds no other family (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
-  const message = (metadata: unknown) => ({ id: "00000000-0000-4000-8000-000000000021" as UUID, content: { text: "Open https://www.acme.ai/ in Browser.", metadata } }) as unknown as Memory & { readonly id: UUID }
+it(`A Browser open or control grounded as asked carries the owner's message only on a phone that negotiated opening it at once, a tab close never, and that capability binds no other family, while a Photos filter or opened item carries it whatever the mode (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
+  const message = (metadata: NonNullable<Memory["content"]["metadata"]>): Memory & { readonly id: UUID } => ({
+    id: "00000000-0000-4000-8000-000000000021" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000001" as UUID,
+    roomId: "00000000-0000-4000-8000-000000000002" as UUID,
+    content: { text: "Open https://www.acme.ai/ in Browser.", metadata },
+  })
   const opens = negotiation(true, "files.browser.v1,browser.open-direct.v1")
   const reviews = negotiation(true, "files.browser.v1")
   const plain = message({})
@@ -450,8 +466,14 @@ it(`A Browser open or control grounded as asked carries the owner's message only
     draftStaysReviewed: directRequests({ message: filesOnly, negotiation: reviews }, "telephony", { ...conversation, body: "hi" }),
     filesStillDirect: directRequests({ message: filesOnly, negotiation: opens }, "files", { type: "files_open", path: "a.txt" }),
     filesModeOpensNothing: directRequests({ message: filesOnly, negotiation: reviews }, "browser", navigate),
+    photosFilterShows: directRequests({ message: plain, negotiation: reviews }, "surfaces", { type: "photos_filter", kind: "video" }),
+    photosOpenShows: directRequests({ message: plain, negotiation: reviews }, "surfaces", { type: "photos_open", id: "lib:i:12:345" }),
+    photosShareStaysReviewed: directRequests({ message: plain, negotiation: reviews }, "surfaces", { type: "photos_share", selected: true }),
+    nextEventReadsAtOnce: directRequests({ message: plain, negotiation: reviews }, "calendar", { type: "calendar_read_next" }),
+    namedEventStaysReviewed: directRequests({ message: plain, negotiation: reviews }, "calendar", { type: "calendar_named", action: "read", name: "standup" }),
   }, {
     opensAtOnce: true, reviewedWithout: false, searchOpensAtOnce: true, tabCloseStaysReviewed: false, otherFamily: false, conversationOpens: true, draftStaysReviewed: false,
-    filesStillDirect: true, filesModeOpensNothing: false,
+    filesStillDirect: true, filesModeOpensNothing: false, photosFilterShows: true, photosOpenShows: true, photosShareStaysReviewed: false,
+    nextEventReadsAtOnce: true, namedEventStaysReviewed: false,
   })
 })

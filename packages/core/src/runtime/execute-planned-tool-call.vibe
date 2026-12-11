@@ -1,5 +1,5 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { randomUuid } from "../utils/uuid.vibe"
 
 import { type ValidateToolArgsResult, validateToolArgs } from "../actions/validate-tool-args.vibe"
@@ -72,6 +72,12 @@ export type ExecutePlannedToolCallOptions = HandlerOptions & {
   actions?: readonly Action[]
   onStreamChunk?: StreamChunkCallback
   abortSignal?: AbortSignal
+
+  dispatch?: {
+    readonly after?: Promise<void>
+    readonly onAdmitted: () => void | Promise<void>
+    readonly onHandlerStarting?: () => void
+  }
 
   onSettledResult?: (result: ActionResult) => void
 
@@ -706,6 +712,7 @@ effect function admitHandler(
     : undefined
   const {
     actions: _scopedActions,
+    dispatch: _dispatch,
     onSettledResult,
     onBeforeCallbacks,
     ...handlerOptionOverrides
@@ -797,7 +804,7 @@ function reportEmitEventFailure(
       src: "execute-planned-tool-call",
       action: action.name,
       eventType,
-      err: errorText(err),
+      err: formatError(err),
     },
     "emitEvent failed",
   )
@@ -827,12 +834,7 @@ effect function deliverOwnerExclusiveCallback(
   )
 }
 
-effect function invokePlannedAction(
-  run: PlannedRun,
-  executorCtx: ExecutePlannedToolCallContext,
-  handlerOptions: HandlerOptions,
-  actionCallback: HandlerCallback | undefined,
-) {
+effect function currentExecutionFailure(run: PlannedRun, executorCtx: ExecutePlannedToolCallContext) {
   const { runtime, action } = run
   const currentGateFailure = try actionGateFailure(action, {
     ...executorCtx,
@@ -844,6 +846,20 @@ effect function invokePlannedAction(
     return failureResult(action.name, currentGateFailure)
   }
   try foreignSync(() => run.options.abortSignal?.throwIfAborted())
+}
+
+effect function invokePlannedAction(
+  run: PlannedRun,
+  executorCtx: ExecutePlannedToolCallContext,
+  handlerOptions: HandlerOptions,
+  actionCallback: HandlerCallback | undefined,
+) {
+  const { runtime, action } = run
+  const { dispatch, abortSignal } = run.options
+  const after = dispatch?.after
+  if (after !== undefined) try foreign(() => runDetached(promise(() => after), abortSignal))
+  const failure = try currentExecutionFailure(run, executorCtx)
+  if (failure !== undefined) return failure
 
   const piiSwapSession = getTrajectoryContext()?.piiSwapSession
   if (piiSwapSession && handlerOptions.parameters !== undefined) {
@@ -856,6 +872,12 @@ effect function invokePlannedAction(
       handlerOptions.parameters,
       { failOnUnresolved: true },
     )
+  }
+  const notified = try foreignSync(() => dispatch?.onAdmitted())
+  if (notified !== undefined) {
+    try foreign(() => runDetached(promise(() => notified), abortSignal))
+    const changed = try currentExecutionFailure(run, executorCtx)
+    if (changed !== undefined) return changed
   }
   observeOwnerToolExecution(runtime, () => ({
     phase: "started",
@@ -880,15 +902,18 @@ effect function invokePlannedAction(
   }
   return try ensuring(
     foreign(() =>
-      runWithActionRoutingContext(routingContext, () =>
-        action.handler(
+      runWithActionRoutingContext(routingContext, () => {
+        abortSignal?.throwIfAborted()
+        dispatch?.onHandlerStarting?.()
+        return action.handler(
           runtime,
           executorCtx.message,
           executorCtx.state,
           handlerOptions,
           actionCallback,
           executorCtx.responses,
-        ))
+        )
+      })
     ),
     sync(() => {
       routingContext.replyOwner = undefined

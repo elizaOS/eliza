@@ -34,6 +34,21 @@ The spec format, naming rules and everything the tools accept are in
   with stories and specs, apply any feedback in `prototype/.notes.json` to both
   the prototype and specs (clearing addressed entries), and show it to the user
   in Vibestack Studio.
+- **External services** → whenever a new external service is added, an
+  integration changes, or an outbound API lacks an emulator, follow the
+  [`external-service-testing` skill](.agents/skills/external-service-testing/SKILL.md)
+  to audit outbound calls (`pnpm exec vibestack emulate audit --json`), build a
+  stateful network-boundary emulator (`vibestack/emulate` or
+  `vercel-labs/emulate`) registered in `emulators/manifest.json`, and verify it
+  against the real API locally when credentials exist (explicitly reporting any
+  `unverified` or `stale` emulators).
+- **Story-driven QA** → whenever a feature or change is added, follow the
+  [`qa-testing` skill](.agents/skills/qa-testing/SKILL.md) to run
+  change-scoped cached QA over affected `spec/**/*.md` stories
+  (`pnpm exec vibestack qa plan --changed --json` and
+  `pnpm exec vibestack qa run --changed --json`), thoroughly test changed
+  user-facing flows end-to-end for bugs, UX gaps, and inconsistencies,
+  crystallize checks into deterministic tests, and stamp cached receipts.
 - **Just do it.** Use any available MCP tool within its permissions. Reversible
   work and authorized external actions (team chat, ticket updates, kicking off
   evals) proceed without asking for confirmation.
@@ -102,9 +117,10 @@ The spec format, naming rules and everything the tools accept are in
 ## Loading skills
 
 The canonical skill files are committed in `.agents/skills/`, including
-`sync`, `shell`, `prove`, `design`, `make-a-prototype`, `alchemy`, `architect`,
-`bug-review`, `make-it-secure`, `make-it-faster`, `make-it-better`,
-`make-it-complete`, `worktrees`, `remote` and the [principles](#principles).
+`sync`, `shell`, `prove`, `design`, `make-a-prototype`, `alchemy`,
+`external-service-testing`, `qa-testing`, `architect`, `bug-review`,
+`make-it-secure`, `make-it-faster`, `make-it-better`, `make-it-complete`,
+`worktrees`, `remote` and the [principles](#principles).
 Edit them there. `pnpm install` (via `vibestack/skill-links.ts`) and `vibestack init`
 create project-relative skill links for Claude, Cursor, Muse, Grokbot and the
 other supported agents, and `CLAUDE.md` links to `AGENTS.md`. These generated
@@ -185,6 +201,8 @@ installed the tools has `README.md` in `node_modules/vibestack/`.
 | [`design` skill](.agents/skills/design/SKILL.md) | anything a person looks at: layout, components, stories and tokens |
 | [`make-a-prototype` skill](.agents/skills/make-a-prototype/SKILL.md) | frontends and terminal UIs (TUIs): interactive HTML prototypes in `prototype/`, synced with specs and `prototype/.notes.json` feedback |
 | [`alchemy` skill](.agents/skills/alchemy/SKILL.md) | configuring `alchemy.run.ts`, running local `workerd` dev/tests (`pnpm dev:cf`, `pnpm test:deploy`), deploying to Cloudflare, or writing deployment CI workflows |
+| [`external-service-testing` skill](.agents/skills/external-service-testing/SKILL.md) | adding or changing an external service integration: auditing outbound calls, building stateful network-boundary emulators (`vibestack/emulate`), and verifying against real APIs with secret redaction |
+| [`qa-testing` skill](.agents/skills/qa-testing/SKILL.md) | adding or changing code or features: change-scoped cached QA over `spec/**/*.md` stories (`pnpm exec vibestack qa`), exploratory UX verification, and crystallizing deterministic regression tests |
 | [`worktrees` skill](.agents/skills/worktrees/SKILL.md) | creating a worktree for parallel work, after a pull request merges, at the end of a session, and when the disk fills up |
 | [`remote` skill](.agents/skills/remote/SKILL.md) | setting up, configuring or debugging remote boxes: `vibestack-remote`, `vibestack.json` `remote`, `[remote]` lines and exit code 75, or an agent running in a cloud container |
 | [`bug-review` skill](.agents/skills/bug-review/SKILL.md) | finishing an app, feature or PR: parallel review for bugs, leaks, state/rendering issues, inefficiencies and smells past `pnpm check` |
@@ -397,7 +415,10 @@ and nothing else would catch it.
   database such as PGlite, a container, a local emulator, a provider's test
   mode. Fake only a service that costs money, cannot
   be undone, or cannot be run and reset locally; fake it once, at its network
-  boundary, shared by every test. No mocks of your own code.
+  boundary, shared by every test (`vibestack/emulate` or `vercel-labs/emulate`,
+  tracked in `emulators/manifest.json` per the
+  [`external-service-testing` skill](.agents/skills/external-service-testing/SKILL.md)).
+  No mocks of your own code.
 - **Search, then extend before adding.** Search the tests for the citation of
   the story or rule first, and extend the journey that has it: a step or
   assertion in an existing journey before a new test; a new test before a new
@@ -468,6 +489,12 @@ How `pnpm check` runs them, in its `tests` stage:
   `pnpm test:deploy` (`@alchemy.run/test/Vitest` with `dev: true`), keeping
   `pnpm check` offline and fast while catching edge runtime errors before
   deploying ([`alchemy` skill](.agents/skills/alchemy/SKILL.md)).
+- **Story-driven QA is cached.** `pnpm exec vibestack qa plan --changed --json`
+  and `pnpm exec vibestack qa run --changed --json` index `spec/**/*.md`
+  `Story:` headings, fingerprint each story's prose, rules, citing files, and
+  emulator contracts into `.cache/qa/receipts.json`, skip untouched passing
+  stories, and write structured failure evidence under `.cache/qa/evidence/`
+  ([`qa-testing` skill](.agents/skills/qa-testing/SKILL.md)).
 - **Notes**, never failures: two test files for one runner and language, a
   test file of 15,000 lines, and a spec of the package that no test cites and
   no driver, trace or `driver:` script checks.
@@ -487,20 +514,30 @@ How `pnpm check` runs them, in its `tests` stage:
 - Before declaring an application, feature or non-trivial change done, after
   normal development reaches a green `pnpm check`, run the post-development
   quality passes in order:
-  1. [`bug-review`](.agents/skills/bug-review/SKILL.md) — catch and resolve
+  1. [`external-service-testing`](.agents/skills/external-service-testing/SKILL.md) —
+     when external services were added or changed, confirm every outbound
+     service has a stateful network-boundary emulator in
+     `emulators/manifest.json`, passes offline tests, and reports any
+     `unverified` or `stale` status.
+  2. [`bug-review`](.agents/skills/bug-review/SKILL.md) — catch and resolve
      all `P0`/`P1` defects (and any `P2`s worth fixing), leaks, and
      state/rendering issues (full pass when finishing an app, diff-scoped
      pass for incremental changes).
-  2. [`make-it-secure`](.agents/skills/make-it-secure/SKILL.md) — audit
+  3. [`make-it-secure`](.agents/skills/make-it-secure/SKILL.md) — audit
      models, shells, UI, and deployments for security flaws, attack vectors,
      and abuse (Phase B; Phase A runs before building).
-  3. [`make-it-faster`](.agents/skills/make-it-faster/SKILL.md) — after major
+  4. [`make-it-faster`](.agents/skills/make-it-faster/SKILL.md) — after major
      feature adds or milestones, measure and land high-impact runtime,
      rendering, bundle, and build/check/test speedups.
-  4. [`make-it-better`](.agents/skills/make-it-better/SKILL.md) — unify into
+  5. [`make-it-better`](.agents/skills/make-it-better/SKILL.md) — unify into
      canonical codebase patterns, de-slop UI and match visual prototypes,
      consolidate duplicates, and delete legacy or patched-over paths.
-  5. [`make-it-complete`](.agents/skills/make-it-complete/SKILL.md) — audit
+  6. [`qa-testing`](.agents/skills/qa-testing/SKILL.md) — run change-scoped
+     cached QA over affected `spec/**/*.md` stories
+     (`pnpm exec vibestack qa run --changed --json`), thoroughly exercise
+     changed user flows end-to-end for bugs, UX gaps, and inconsistencies,
+     crystallize regression tests, and stamp passing receipts.
+  7. [`make-it-complete`](.agents/skills/make-it-complete/SKILL.md) — audit
      100% of user requirements, Vibestack-compliant tests, existing docs
      (without adding new ones), missing production env vars, and deployment
      readiness until merge-to-main ready.

@@ -1,0 +1,39 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+export * from "./wire.schema.vibe"
+export {
+  readSignalAccountEvent,
+  signalAccountClient,
+  signalAccountEvent,
+  signalAccountFeed,
+  signalAccountRoot,
+  signalChatDeepLink,
+  signalProposalDeepLink,
+  SignalAccountInvalid,
+  SignalAccountRefused,
+  SignalAccountUnreachable,
+  type SignalAccountClient,
+  type SignalAccountFailure,
+  type SignalAccountReply,
+  type SignalAccountTransport,
+  type SignalChatQuery,
+  type SignalCreateGroupInput,
+  type SignalMigrateStartInput,
+  type SignalMigrateVerifyInput,
+  type SignalProfilePinInput,
+  type SignalRegisterStartInput,
+  type SignalUpdateGroupInput,
+  type SignalUploadAttachmentInput,
+} from "./client.vibe"
+export {
+  signalChatListScreen,
+  signalConversationScreen,
+  signalFailureOf,
+  type SignalChatListScreen,
+  type SignalChatListView,
+  type SignalConversationScreen,
+  type SignalConversationView,
+} from "./screens.vibe"
+export * as AccountMachine from "../gen/signal__account.effect.vibe"
+export * as ChatListMachine from "../gen/signal__chats.effect.vibe"
+export * as ConversationMachine from "../gen/signal__conversation.effect.vibe"
+export * as AgentSignalMachine from "../gen/signal__agent.effect.vibe"

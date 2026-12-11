@@ -208,7 +208,7 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
   const allowanceAvailable = open?.period.available ?? 0
   const heldQuote = payer?.kind === "projected" && !sponsored ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
   const admitted = admission(initial, true, lane, heldQuote, allowanceAvailable, credit)
-  const lease = payer?.kind === "projected" || lane === "SponsoredMaps" ? undefined : try readActiveFundingLease(tx, owner.organizationId)
+  const lease = payer?.kind === "projected" || sponsored ? undefined : try readActiveFundingLease(tx, owner.organizationId)
   if (lease !== undefined) {
     if (key.service !== "MeteredMaps") throw refused("ServiceUnavailable", "NoReason", now + 5000)
     const coordinated = applied && returned?.allowanceExhausted === true && returned.leaseId === lease.id && lease.phase === "open" && now < lease.expiresAt
@@ -285,6 +285,24 @@ export type Settlement =
   | { readonly kind: "known"; readonly actual: number }
   | { readonly kind: "unknown" }
   | { readonly kind: "release" }
+
+export function settlementOf(
+  settlement:
+    | { readonly tag: "ChargeObserved" | "ChargeMeasured"; readonly actual: number }
+    | { readonly tag: "ChargeQuote" }
+    | { readonly tag: "ReleaseUncharged" },
+): Settlement {
+  switch (settlement.tag) {
+    case "ChargeObserved":
+    case "ChargeMeasured": return { kind: "known", actual: settlement.actual }
+    case "ChargeQuote": return { kind: "unknown" }
+    case "ReleaseUncharged": return { kind: "release" }
+    default: {
+      const _exhaustive: never = settlement
+      return _exhaustive
+    }
+  }
+}
 
 function settleEvent(settlement: Settlement, creditFree: number): Event {
   switch (settlement.kind) {

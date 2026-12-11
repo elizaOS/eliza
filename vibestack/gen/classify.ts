@@ -40,7 +40,18 @@ export interface Roles {
  * it; each transition then corresponds to the machine's transition of the same name, or to none (SPEC.md, "Refinement").
  */
 export interface ImportedMachine { alias: string; module: string; stateType: Json; transitions: Transition[] }
-export interface Refinement { fn: string; of: ImportedMachine }
+export interface Refinement {
+  fn: string;
+  of: ImportedMachine;
+  actionFn?: string;
+  actionMap?: ReadonlyMap<string, string>;
+}
+
+/** The abstract transition a concrete transition maps to, or undefined when it stutters. */
+export function refinedTarget(refines: Refinement, transitionName: string): Transition | undefined {
+  const target = refines.actionMap ? refines.actionMap.get(transitionName) : transitionName;
+  return target ? refines.of.transitions.find((u) => u.name === target) : undefined;
+}
 
 /** The parameter that names who sent an event (SPEC.md, "What goes in the Quint blocks"). */
 export const SENDER = "by";
@@ -126,18 +137,91 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
   if (senders.some((p) => shape(p.type) !== shape(senders[0].type))) fail(`\`${SENDER}\` names who sent an event, so every transition that takes it takes the same type`);
   return { stateType, transitions, always, sometimes, steps, leadsTo, laws, opaques: [], sender: senders[0]?.type, output, refines: refinement(), admits: undefined, subsets: [], checks: [] };
 
+  function evalActionTarget(fn: Json, viaValue: string): string {
+    const defined = new Map(funs.map((f) => [f.name as string, f]));
+    const evaluate = (e: Json, env: ReadonlyMap<string, unknown>, depth = 0): unknown => {
+      if (depth > 32) fail(`${fn.name}: action mapping recursion too deep`);
+      if (e.kind === "bool" || e.kind === "str") return e.value;
+      if (e.kind === "int") return Number(e.value);
+      if (e.kind === "name") {
+        if (env.has(e.name)) return env.get(e.name);
+        fail(`${fn.name}: cannot statically evaluate \`${e.name}\` in action mapping`);
+      }
+      if (e.kind === "let" && e.opdef.qualifier?.endsWith("val")) {
+        return evaluate(e.expr, new Map([...env, [e.opdef.name, evaluate(e.opdef.expr, env, depth)]]), depth);
+      }
+      if (e.kind !== "app") fail(`${fn.name}: unsupported expression \`${e.kind}\` in action mapping`);
+      const a: Json[] = e.args;
+      switch (e.opcode) {
+        case "eq": return evaluate(a[0], env, depth) === evaluate(a[1], env, depth);
+        case "neq": return evaluate(a[0], env, depth) !== evaluate(a[1], env, depth);
+        case "not": return !evaluate(a[0], env, depth);
+        case "and": return a.every((x) => Boolean(evaluate(x, env, depth)));
+        case "or": return a.some((x) => Boolean(evaluate(x, env, depth)));
+        case "implies": return !evaluate(a[0], env, depth) || Boolean(evaluate(a[1], env, depth));
+        case "iff": return Boolean(evaluate(a[0], env, depth)) === Boolean(evaluate(a[1], env, depth));
+        case "ite": return evaluate(a[0], env, depth) ? evaluate(a[1], env, depth) : evaluate(a[2], env, depth);
+      }
+      const callee = defined.get(e.opcode);
+      if (callee?.expr.kind !== "lambda" || callee.expr.params.length !== a.length) {
+        fail(`${fn.name}: cannot statically evaluate \`${e.opcode}\` in action mapping`);
+      }
+      const next = new Map<string, unknown>(callee.expr.params.map((p: Json, i: number) => [p.name as string, evaluate(a[i], env, depth)]));
+      return evaluate(callee.expr.expr, next, depth + 1);
+    };
+    const param = sig(fn).params[0].name;
+    const value = evaluate(fn.expr.expr, new Map([[param, viaValue]]));
+    if (typeof value !== "string") return fail(`${fn.name}: must evaluate to a transition name string for \`${viaValue}\``);
+    return value;
+  }
+
   function refinement(): Refinement | undefined {
-    const [d, twice] = named("refines");
-    if (!d) return undefined;
+    const allRefines = named("refines");
+    const isActionMapping = (d: Json) =>
+      /^refinesAction[A-Z]/.test(d.name) && !machines.some((m) => m.alias === d.name.slice("refines".length));
+    const actionDefs = allRefines.filter(isActionMapping);
+    const stateDefs = allRefines.filter((d) => !isActionMapping(d));
+    const [d, twice] = stateDefs;
+    if (!d) {
+      if (actionDefs.length) fail(`${actionDefs[0].name}: requires a matching \`refines<Alias>\` state mapping`);
+      return undefined;
+    }
     if (twice) fail(`${twice.name}: a spec refines one machine, and ${d.name} already names it`);
     const alias = d.name.slice("refines".length);
     const of = machines.find((m) => m.alias === alias) ?? fail(`${d.name}: \`refines${alias}\` maps the state onto the machine imported as ${alias} (\`import <spec> as ${alias} from "./<spec>"\`), and no machine is imported as ${alias}`);
     if (!stateType || sig(d).params.length !== 1 || !onState(d) || shape(sig(d).result) !== shape(of.stateType)) fail(`${d.name}: takes the state and returns the state of ${alias}`);
     // Abstract states are compared with ==, which the proof would do in order for a set (gen/print.ts, `comparable`).
     if (holdsSet(of.stateType)) fail(`${d.name}: the state of ${alias} holds a set, which a refinement cannot compare yet`);
-    // A transition corresponds to the abstract one of its name, which takes its parameters by name, as a guard does.
-    for (const t of transitions) for (const p of of.transitions.find((u) => u.name === t.name)?.params ?? [])
-      if (!t.params.some((q) => q.name === p.name && shape(q.type) === shape(p.type))) fail(`${t.name} corresponds to ${alias}::${t.name}, which takes \`${p.name}\`: give ${t.name} a parameter \`${p.name}\` of the same type, or another name if it is not that step of ${alias}`);
-    return { fn: d.name, of };
+    if (actionDefs.length > 1) fail(`${actionDefs[1].name}: a spec may declare at most one action mapping`);
+    let actionFn: string | undefined;
+    let actionMap: Map<string, string> | undefined;
+    if (actionDefs.length === 1) {
+      const ad = actionDefs[0];
+      if (ad.name !== `refinesAction${alias}`) fail(`${ad.name}: expected \`refinesAction${alias}\` to match \`${d.name}\``);
+      const asig = sig(ad);
+      if (asig.params.length !== 1 || resolve(asig.params[0].type).kind !== "str" || resolve(asig.result).kind !== "str") {
+        fail(`${ad.name}: takes a concrete transition name (\`via: str\`) and returns an abstract transition name of ${alias} (or "" for stutter)`);
+      }
+      actionFn = ad.name;
+      actionMap = new Map<string, string>();
+      for (const t of transitions) {
+        const target = evalActionTarget(ad, t.name);
+        if (target && !of.transitions.some((u) => u.name === target)) {
+          fail(`${ad.name}: maps \`${t.name}\` to ${alias}::${target}, which is not a transition of ${alias}`);
+        }
+        actionMap.set(t.name, target);
+      }
+    }
+    const result: Refinement = { fn: d.name, of, ...(actionFn ? { actionFn, actionMap } : {}) };
+    // A transition corresponds to the abstract one mapped to it (same name by default), which takes its parameters by name.
+    for (const t of transitions) {
+      const u = refinedTarget(result, t.name);
+      for (const p of u?.params ?? []) {
+        if (!t.params.some((q) => q.name === p.name && shape(q.type) === shape(p.type))) {
+          fail(`${t.name} corresponds to ${alias}::${u!.name}, which takes \`${p.name}\`: give ${t.name} a parameter \`${p.name}\` of the same type, or another name if it is not that step of ${alias}`);
+        }
+      }
+    }
+    return result;
   }
 }

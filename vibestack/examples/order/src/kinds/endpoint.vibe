@@ -39,15 +39,21 @@ export function route<I extends Endpoint, In, Ev extends { readonly type: string
     endpoint,
     effect answer(id, body, by) {
       if (!sentAs(by)) throw new NotThisSender({ path: endpoint.path, as: endpoint.as })
-      const event = try decode({ ...(typeof body === "object" ? body : undefined), type: endpoint.does })
+      if (body !== undefined && (typeof body !== "object" || body === null || Array.isArray(body))) {
+        try decode(body)
+        return try die(`${endpoint.path} accepted non-object body`)
+      }
+      const event = try decode({ ...body, type: endpoint.does })
       return sends(event) ? try send(id, event, by) : try die(`${endpoint.path} decoded another event than ${endpoint.does}`)
     },
   }
 }
 
-/** The order a path names on an endpoint's path, or undefined where it is not on it. */
 export function idOn(endpoint: Endpoint, pathname: string): string | undefined {
-  const [before, after] = endpoint.path.split(":id")
-  const id = pathname.startsWith(before) && pathname.endsWith(after) ? pathname.slice(before.length, pathname.length - after.length) : ""
+  const parts = endpoint.path.split(":id")
+  if (parts.length !== 2) return undefined
+  const [before, after] = parts as [string, string]
+  if (!pathname.startsWith(before) || !pathname.endsWith(after) || pathname.length <= before.length + after.length) return undefined
+  const id = pathname.slice(before.length, pathname.length - after.length)
   return id && !id.includes("/") ? id : undefined
 }

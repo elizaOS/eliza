@@ -11,6 +11,7 @@ import type { BoxFacts } from "./adopt.ts";
 import type { Lifetime, StayedOnBy } from "./job.ts";
 import type { PackRemote } from "./packs.ts";
 import type { Requirements } from "./project.ts";
+import { safePath } from "./tree.ts";
 import type { WarmReport } from "./warm.ts";
 
 export type Sha = string;
@@ -73,10 +74,17 @@ export interface RunRecord {
   readonly limitBytes: number;
   /** The highest RSS sum of the run's processes, sampled each second: what the command itself needs. */
   readonly peakBytes: number;
-  /** The run's cgroup memory.peak, page cache included; 0 when the run had no scope. */
+  /** The sum of the run's cgroup memory.peak and memory.swap.peak; 0 when the run had no scope. */
   readonly cgroupPeakBytes: number;
-  /** Processes of the run the kernel killed at its memory limit, whatever ended the run. */
+  /** The run's cgroup memory.swap.peak in bytes, when compressed overflow was measured. */
+  readonly swapPeakBytes?: number;
+  /** Processes of the run the kernel killed for memory, whatever ended the run. */
   readonly oomKills: number;
+  /**
+   * Why the kernel killed them: the run reached its own limit (`limit`), or the runs together filled the memory they
+   * share while this one was under its own (`slice`). Absent from older boxes and from runs nothing killed.
+   */
+  readonly oomCause?: "limit" | "slice";
   readonly boxMemoryBytes: number;
   readonly endedAt: string;
   /** What the depot's spec pool did for a run that started its command. */
@@ -212,8 +220,12 @@ const isPackRemote = (value: unknown): value is PackRemote =>
   isRecord(value) && typeof value.apiUrl === "string" && typeof value.token === "string" && (value.mode === "rw" || value.mode === "r");
 
 function isRunRequest(run: unknown): run is RunRequest {
-  return isRecord(run) && isSha(run.state) && isSha(run.tree) && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string" && typeof run.cwd === "string" && Array.isArray(run.argv) && isJobKey(run.job)
-    && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs)) && isRecord(run.needs) && isLifetime(run.needs.lifetime);
+  return isRecord(run) && isName(run.repoKey) && isName(run.key) && isSha(run.state) && isSha(run.tree)
+    && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string"
+    && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
+    && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
+    && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
+    && isRecord(run.needs) && isLifetime(run.needs.lifetime);
 }
 
 function toBox(frame: Record<string, unknown>): ToBox {

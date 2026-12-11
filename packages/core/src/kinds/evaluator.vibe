@@ -78,8 +78,8 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
         if (variant === undefined) return undefined
         const done = await arms[tag](value, context)
         if (done === undefined) return undefined
-        const { filed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
-        const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion)
+        const { filed, committed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
+        const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
         if (effectReceipts instanceof TypeError) throw effectReceipts
         return { ...result, success: true, effectReceipts }
       },

@@ -148,6 +148,8 @@ export async function sha256File(file: string): Promise<string> {
 const manifestSchema = z.object({
   name: z.string(),
   version: z.string(),
+  private: z.boolean().optional(),
+  files: z.array(z.string()).optional(),
   exports: z.record(z.string(), z.record(z.string(), z.string())),
   dependencies: z.record(z.string(), z.string()).optional(),
 });
@@ -168,7 +170,7 @@ async function filesUnder(directory: string): Promise<string[]> {
 async function producerFiles(packageDir: string): Promise<string[]> {
   const workspace = path.resolve(packageDir, "../..");
   const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.base.json", "LICENSE"];
-  const packageFiles = ["package.json", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
+  const packageFiles = ["package.json", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "NOTICE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
   return [
     ...rootFiles.map((file) => path.join(workspace, file)),
     ...packageFiles.map((file) => path.join(packageDir, file)),

@@ -290,17 +290,17 @@ export function supportsEffortParameter(modelName: string): boolean {
 }
 
 export function supportsExtendedEffort(modelName: string): boolean {
-  const name = modelName.toLowerCase()
+  const name = modelName.trim().toLowerCase()
   if (name.includes("fable-5")) return true
-  const opus = name.match(/opus-4-(\d+)/)
+  const opus = name.match(/opus-4-(\d{1,2})(?=$|[-.:@])/) ?? name.match(/^(?:anthropic\/)?claude-opus-4\.(\d+)$/)
   return opus !== null && Number(opus[1]) >= 7
 }
 
 export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
   const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
   if (!raw) return false
-  const target = modelName.toLowerCase()
-  return raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+  const target = modelName.trim().toLowerCase()
+  return target !== "" && raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
 }
 
 const modelsWith128kOutput = new Set([
@@ -311,7 +311,7 @@ const modelsWith128kOutput = new Set([
 
 export function getAnthropicModelOutputLimit(modelName: string): number | undefined {
   const name = modelName.trim().toLowerCase()
-  const publishedId = name.startsWith("anthropic/") ? name.slice("anthropic/".length).replaceAll(".", "-") : name
+  const publishedId = name.replace(/^anthropic\//, "").replaceAll(/(?<=\d)\.(?=\d)/g, "-")
   return modelsWith128kOutput.has(publishedId) ? 128_000 : undefined
 }
 

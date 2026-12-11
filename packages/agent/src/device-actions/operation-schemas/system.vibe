@@ -54,8 +54,22 @@ export const systemOperations = {
   } satisfies OperationSchema<typeof SystemTextSize.Type, SystemTextSizeResult>,
 } satisfies FamilySchemas
 
+const appUpdateFindings = ["installable", "nothing-newer", "other-key", "check-failed", "installing"] as const
+
+const VersionName = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64), Schema.makeFilter(oneLine))
+const Build = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_100_000_000 }))
+
+const noticeCollectionStops = ["off", "paused", "not-allowed", "no-apps"] as const
+
+const NoticeCount = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }))
+const NoticeApps = Schema.Array(Schema.Struct({
+  app: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64), Schema.makeFilter(oneLine)), count: NoticeCount,
+})).check(Schema.isMaxLength(50), Schema.makeFilter((apps) => new Set(apps.map(({ app }) => app)).size === apps.length))
+
 export const PhoneStatus = Schema.Struct({
-  battery: Schema.optionalKey(Schema.Struct({ percent: percent(0, 100), charging: Schema.optionalKey(Schema.Boolean), powerSave: Schema.optionalKey(Schema.Boolean) })),
+  battery: Schema.optionalKey(Schema.Struct({
+    percent: percent(0, 100), charging: Schema.optionalKey(Schema.Boolean), plugged: Schema.optionalKey(Schema.Boolean), powerSave: Schema.optionalKey(Schema.Boolean),
+  })),
   volumes: Schema.optionalKey(Schema.Array(Schema.Struct({ stream: VolumeStream, percent: VolumePercent })).check(
     Schema.isMaxLength(systemVolumeStreams.length), Schema.makeFilter((volumes) => new Set(volumes.map(({ stream }) => stream)).size === volumes.length),
   )),
@@ -64,6 +78,19 @@ export const PhoneStatus = Schema.Struct({
   account: Schema.optionalKey(Schema.Union([
     Schema.Struct({ signedIn: Schema.Literal(false) }),
     Schema.Struct({ signedIn: Schema.Literal(true), contact: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(320), Schema.makeFilter(oneLine))) }),
+  ])),
+  app: Schema.optionalKey(Schema.Struct({
+    build: Build,
+    version: Schema.optionalKey(VersionName),
+    update: Schema.optionalKey(Schema.Struct({
+      finding: Schema.Literals(appUpdateFindings),
+      build: Schema.optionalKey(Build),
+      version: Schema.optionalKey(VersionName),
+    })),
+  })),
+  notices: Schema.optionalKey(Schema.Union([
+    Schema.Struct({ collecting: Schema.Literals(noticeCollectionStops), own: Schema.optionalKey(NoticeCount) }),
+    Schema.Struct({ collecting: Schema.Literal("on"), apps: Schema.optionalKey(NoticeApps), own: Schema.optionalKey(NoticeCount) }),
   ])),
 })
 export type PhoneStatus = typeof PhoneStatus.Type

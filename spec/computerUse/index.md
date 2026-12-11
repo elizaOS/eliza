@@ -104,8 +104,10 @@ batch of steps in one turn. Its verbs read the screen, move or press the
 pointer at a point, type text, press keys, and open, launch or end apps, each
 with the fields a batch step of that verb reads. A screenshot is the verb when
 the model names none. An approve or deny reply that the owner sends in
-chat resolves its pending command before any verb runs. The model's input
-never resolves one. WINDOW lists and queries windows and can focus, switch
+chat resolves its pending command before any verb runs. Each of
+`resolve_approval`, `approve` and `deny` reads the decision in the owner's
+reply and only settles the pending command named there. WINDOW lists and
+queries windows and can focus, switch
 to, move, resize, minimize, maximize, restore or close them where the host
 supports the operation. The arrangement request is unsupported on every
 host. CLIPBOARD reads or writes the host clipboard. COMPUTER_USE_AGENT
@@ -120,9 +122,11 @@ import actionInput as O from "../core/actionInput"
 import observation as V from "./observation"
 import batching as B from "./batching"
 type ComputerUseInput =
+  | Approve
   | Batch({ steps: List[B::BatchStep], stopOnError: O::MaybeFlag })
   | Click({ button: B::MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
   | ClickWithModifiers({ coordinate: List[int], displayId: O::MaybeInt, modifiers: B::MaybeModifiers })
+  | Deny
   | DetectElements
   | DoubleClick({ coordinate: List[int], displayId: O::MaybeInt })
   | Drag({ button: B::MaybeButton, coordinate: V::MaybePoint, displayId: O::MaybeInt, path: V::MaybePath, startCoordinate: V::MaybePoint })
@@ -139,6 +143,7 @@ type ComputerUseInput =
   | MouseUp({ button: B::MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
   | Ocr
   | Open({ target: str })
+  | ResolveApproval
   | RightClick({ coordinate: List[int], displayId: O::MaybeInt })
   | Screenshot
   | Scroll({ coordinate: V::MaybePoint, displayId: O::MaybeInt, scrollAmount: O::MaybeInt, scrollDirection: V::MaybeScrollDirection })

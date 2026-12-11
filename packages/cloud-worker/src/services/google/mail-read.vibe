@@ -352,7 +352,6 @@ effect function arrivalRoute(context: RouteContext) {
     return decodeInboxWatch(claim.slice(binding.length), now) catch effect () => { throw refused("GoogleReauthRequired") }
   })
   const grant = try useGrant(caller, grantId, capability, subject)
-  // Grant refresh must settle before the HTTP server can interrupt this read.
   return try Effect.interruptible(effect {
     const answer = observeInboxWatch(watch, now, effect (path) => {
       return googleJson(grant.accessToken, "GET", gmail + path, { maxBytes: inboxArrivalBodyLimit }) catch effect (failure) => {

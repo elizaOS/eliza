@@ -1,5 +1,5 @@
 // spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"; spec/cloud/returnPages.md, "Story: Tell a payer the checkout ended"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
-import { renderedTemplate } from "./rendered.ts"
+import { renderedTemplate } from "./rendered.vibe"
 
 export service PageTemplates {
   static readonly key = "@elizaos/cloud/pages/PageTemplates"

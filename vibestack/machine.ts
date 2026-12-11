@@ -91,6 +91,17 @@ export interface Bound<Instance, Input, Event extends Sent, Spec extends string 
 
 const proofs = new WeakMap<object, { readonly spec: string; readonly event: Sent }>();
 
+function cloneProven(state: object): object {
+  if (Array.isArray(state)) return [...state];
+  if (state instanceof Map) return new Map(state);
+  if (state instanceof Set) return new Set(state);
+  if (state instanceof Date) return new Date(state.getTime());
+  if (ArrayBuffer.isView(state)) return structuredClone(state);
+  const proto: unknown = Object.getPrototypeOf(state);
+  if (proto === Object.prototype || proto === null) return { ...state };
+  return Object.assign(Object.create(proto as object), state) as object;
+}
+
 /**
  * For generated code alone: records that `event` led `spec` to `state`, and returns the state as that proof. The state
  * is not changed or copied, unless another event already led to the same object, as a transition that returns its
@@ -99,7 +110,7 @@ const proofs = new WeakMap<object, { readonly spec: string; readonly event: Sent
  */
 export function prove<S, Spec extends string, E extends Sent>(spec: Spec, state: S, event: E): Proven<S, Spec, E> {
   if (typeof state !== "object" || state === null) return state as Proven<S, Spec, E>;
-  const proven: object = !proofs.has(state) ? state : Array.isArray(state) ? [...state] : { ...state };
+  const proven: object = !proofs.has(state) ? state : cloneProven(state);
   proofs.set(proven, { spec, event });
   return proven as Proven<S, Spec, E>;
 }

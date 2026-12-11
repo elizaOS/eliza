@@ -1,13 +1,14 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import type {
-  AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramForwardResult, TelegramMediaData, TelegramMeProfile, TelegramPeerProfile, TelegramPinResult,
+  AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramBotCallbackAnswer, TelegramBotCommands, TelegramChat, TelegramChatPhoto, TelegramForwardResult, TelegramMediaData, TelegramMeProfile, TelegramPeerProfile, TelegramPinResult, TelegramWebApp,
 } from "@elizaos/plugin-telegram-client"
+import { truncateWellFormed } from "@elizaos/core"
 import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, Schemas as AccountSchemas, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
-import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed } from "../../gen/telegram__notices.effect.vibe"
+import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed, type Notices } from "../../gen/telegram__notices.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
-import { revokedCodes, type AccountUpdate, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type SendMediaRequest, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
+import { revokedCodes, type AccountUpdate, type BotCallbackRequest, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type RequestWebAppRequest, type SendMediaRequest, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 import { telegramDayHistory, type DayHistory, type DayWindow } from "./day-history.vibe"
 import { checkCloudPassword, signInWithCode } from "./sign-in.egress.vibe"
 
@@ -204,9 +205,11 @@ function sendFailure(failure: TelegramCallFailed): SendOutcome {
   return { tag: "SendFailed", trouble: "Unreachable", wait: 0 }
 }
 
-function authFailure(failure: TelegramCallFailed, wrong: "WrongCode" | "WrongPassword"): AuthOutcome {
+function authFailure(failure: TelegramCallFailed): AuthOutcome {
+  if (failure.code === "TELEGRAM_SESSION_NOT_STORED") return { tag: "AuthStoreFailed" }
   if (floodCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
-  if (wrongCodes.has(failure.code) || failure.code === "PASSWORD_HASH_INVALID") return { tag: "AuthFailed", trouble: wrong, wait: 0 }
+  if (wrongCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "WrongCode", wait: 0 }
+  if (failure.code === "PASSWORD_HASH_INVALID") return { tag: "AuthFailed", trouble: "WrongPassword", wait: 0 }
   if (expiredCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "ExpiredCode", wait: 0 }
   if (revokedCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "SessionRevoked", wait: 0 }
   return { tag: "AuthFailed", trouble: "Unreachable", wait: 0 }
@@ -230,6 +233,7 @@ export interface TelegramAccount {
   readonly configured: boolean
   status(): Status!!
   signedIn(): boolean!!
+  openSignIn(): Status!TelegramAccountRefused
   signIn(step: SignInStep): Status!TelegramAccountRefused
   signOut(): Status!TelegramAccountRefused
   restore(): void!!
@@ -248,6 +252,9 @@ export interface TelegramAccount {
   react(chat: string, message: number, emoji: string): Change!TelegramAccountRefused
   forward(request: ForwardRequest): TelegramForwardResult!TelegramAccountRefused
   pin(request: PinRequest): TelegramPinResult!TelegramAccountRefused
+  botCallback(request: BotCallbackRequest): TelegramBotCallbackAnswer!TelegramAccountRefused
+  botCommands(chat: string): TelegramBotCommands!TelegramAccountRefused
+  requestWebApp(request: RequestWebAppRequest): TelegramWebApp!TelegramAccountRefused
   markRead(chat: string, upTo: number): Marked!TelegramAccountRefused
   mute(chat: string, muted: boolean): Muted!TelegramAccountRefused
   profile(chat: string, offset: number, limit: number): TelegramPeerProfile!TelegramAccountRefused
@@ -288,9 +295,75 @@ interface ChatSettings {
   readonly at: number
 }
 
-effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRev: number) => void!!, current: (credentialRev: number) => boolean!!, listeners: ReadonlyArray<(signedIn: boolean) => void!!>): Updates!! {
+export interface TelegramNotices {
+  state(): Notices!!
+  syncChanged(syncing: boolean, notifyAllowed: boolean): boolean!!
+  chatSettingsChanged(chat: string, isMuted: boolean, isArchived: boolean): boolean!!
+  caughtUp(point: number): boolean!!
+  arrived(point: number, incoming: Incoming, now: number, title: string, body: string): boolean!!
+  frontChatChanged(chat: string, now: number): boolean!!
+  chatRead(chat: string): boolean!!
+}
+
+export effect function openTelegramNotices(port: NoticePort | undefined): TelegramNotices!! {
   const watched = try Ref.make(quiet)
   const notices = try noticesOver(() => Ref.get(watched), (next) => Ref.set(watched, next))
+
+  effect function carried(call: () => Promise<unknown>): boolean!! {
+    return map(tryPromise(call), () => true) catch () => false
+  }
+
+  effect function dispatch(moved: Proven<Noticed, "telegram__notices", NoticeEvent>, title: string, body: string, upChats: readonly string[] = []): void!! {
+    if (port === undefined) return
+    for (const effect of moved.out) {
+      let done = true
+      switch (effect.tag) {
+        case "PostNotice": done = try carried(() => port.post(effect.chat, title, truncateWellFormed(body, noticeLength))); break
+        case "WithdrawChat": done = try carried(() => port.withdraw(effect.chat)); break
+        case "WithdrawAll": for (const chat of upChats) done = (try carried(() => port.withdraw(chat))) && done; break
+      }
+      if (done) fileReceipt("telegram__notices", effect.tag, moved)
+    }
+  }
+
+  return {
+    state: () => notices.get(),
+    effect syncChanged(syncing, notifyAllowed) {
+      const before = try notices.get()
+      const moved = notices.send({ type: "syncChanged", syncing, notifyAllowed }) catch () => undefined
+      if (moved === undefined) return false
+      try dispatch(moved, "", "", before.upChats)
+      return true
+    },
+    effect chatSettingsChanged(chat, isMuted, isArchived) {
+      return map(notices.send({ type: "chatSettingsChanged", chat, isMuted, isArchived }), () => true) catch () => false
+    },
+    effect caughtUp(point) {
+      return map(notices.send({ type: "caughtUp", point }), () => true) catch () => false
+    },
+    effect arrived(point, incoming, now, title, body) {
+      const moved = notices.send({ type: "arrived", point, incoming, now }) catch () => undefined
+      if (moved === undefined) return false
+      try dispatch(moved, title, body)
+      return true
+    },
+    effect frontChatChanged(chat, now) {
+      const moved = notices.send({ type: "frontChatChanged", chat, now }) catch () => undefined
+      if (moved === undefined) return false
+      try dispatch(moved, "", "")
+      return true
+    },
+    effect chatRead(chat) {
+      const moved = notices.send({ type: "chatRead", chat }) catch () => undefined
+      if (moved === undefined) return false
+      try dispatch(moved, "", "")
+      return true
+    },
+  }
+}
+
+effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRev: number) => void!!, current: (credentialRev: number) => boolean!!, listeners: ReadonlyArray<(signedIn: boolean) => void!!>): Updates!! {
+  const notices = try openTelegramNotices(host.notices)
   const loop = try Ref.make<Fiber.Fiber<void, never> | undefined>(undefined)
   const settings = try Ref.make<ReadonlyMap<string, ChatSettings>>(new Map())
   const publish = (event: AccountEvent) => publishTo(host, event)
@@ -298,7 +371,7 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
   const allowed = () => host.notices !== undefined && host.notices.available()
 
   effect function permitted(): void!! {
-    const state = try notices.get()
+    const state = try notices.state()
     if (state.syncing && state.notifyAllowed !== allowed()) try setSyncing(true)
   }
 
@@ -316,28 +389,8 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     try Ref.update(settings, (map) => chat === "" ? new Map() : new Map([...map].filter(([key]) => key !== chat)))
   }
 
-  effect function carried(call: () => Promise<unknown>): boolean!! {
-    return map(tryPromise(call), () => true) catch () => false
-  }
-
-  effect function notice(moved: Proven<Noticed, "telegram__notices", NoticeEvent>, title: string, body: string, upChats: readonly string[] = []): void!! {
-    const port = host.notices
-    if (port === undefined) return
-    for (const effect of moved.out) {
-      let done = true
-      switch (effect.tag) {
-        case "PostNotice": done = try carried(() => port.post(effect.chat, title, body.slice(0, noticeLength))); break
-        case "WithdrawChat": done = try carried(() => port.withdraw(effect.chat)); break
-        case "WithdrawAll": for (const chat of upChats) done = (try carried(() => port.withdraw(chat))) && done; break
-      }
-      if (done) fileReceipt("telegram__notices", effect.tag, moved)
-    }
-  }
-
   effect function setSyncing(syncing: boolean): void!! {
-    const before = try notices.get()
-    const moved = notices.send({ type: "syncChanged", syncing, notifyAllowed: syncing && allowed() }) catch () => undefined
-    if (moved !== undefined) try notice(moved, "", "", before.upChats)
+    try notices.syncChanged(syncing, syncing && allowed())
   }
 
   effect function setSession(syncing: boolean): void!! {
@@ -350,15 +403,14 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     const message = update.message
     const now = try Clock.currentTimeMillis
     try permitted()
-    const state = try notices.get()
+    const state = try notices.state()
     const point = Math.max(update.pts, state.since)
     const asked: Incoming = { chat: message.chat, message: message.id, kind: kindOfChat[update.kind] ?? "DirectMessage", isOwn: message.out, mentioned: message.mentioned }
     const chat = mayNotify(state, asked, now) ? try settingsOf(message.chat, now) : undefined
-    if (chat !== undefined) notices.send({ type: "chatSettingsChanged", chat: message.chat, isMuted: chat.muteUntil > Math.floor(now / 1000), isArchived: chat.archived }) catch () => undefined
+    if (chat !== undefined) try notices.chatSettingsChanged(message.chat, chat.muteUntil > Math.floor(now / 1000), chat.archived)
     const incoming: Incoming = { ...asked, kind: chat?.kind ?? asked.kind }
-    const moved = notices.send({ type: "arrived", point, incoming, now }) catch () => undefined
     const noticeBody = message.text !== "" ? message.text : message.media?.kind === "photo" ? "Photo" : message.media?.kind === "document" ? (message.media.name ?? "File") : "New message"
-    if (moved !== undefined) try notice(moved, chat?.title ?? message.fromName ?? "Telegram", noticeBody)
+    try notices.arrived(point, incoming, now, chat?.title ?? message.fromName ?? "Telegram", noticeBody)
     try publish({ kind: "messages", chat: message.chat })
     try publish({ kind: "chats" })
   }
@@ -372,8 +424,7 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
         try publish({ kind: "chats" })
         return
       case "read": {
-        const moved = notices.send({ type: "chatRead", chat: update.chat }) catch () => undefined
-        if (moved !== undefined) try notice(moved, "", "")
+        try notices.chatRead(update.chat)
         try publish({ kind: "chats" })
         return
       }
@@ -382,7 +433,7 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
 
   effect function attach(queue: Queue.Queue<AccountUpdate>): (() => void)!TelegramCallFailed {
     const caught = try call((api, signal) => api.catchUp(signal))
-    notices.send({ type: "caughtUp", point: Math.max(1, caught.pts) }) catch () => undefined
+    try notices.caughtUp(Math.max(1, caught.pts))
     return try call((api) => api.listen((update) => { Queue.offerUnsafe(queue, update) }))
   }
 
@@ -414,13 +465,11 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     start: startSync,
     stop: stopSync,
     effect read(chat) {
-      const moved = notices.send({ type: "chatRead", chat }) catch () => undefined
-      if (moved !== undefined) try notice(moved, "", "")
+      try notices.chatRead(chat)
       try publish({ kind: "chats" })
     },
     effect front(chat) {
-      const moved = notices.send({ type: "frontChatChanged", chat, now: try Clock.currentTimeMillis }) catch () => undefined
-      if (moved !== undefined) try notice(moved, "", "")
+      try notices.frontChatChanged(chat, try Clock.currentTimeMillis)
     },
     changed: forgetSettings,
     effect close() {
@@ -493,8 +542,7 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, l
     read,
     answer: (answer: SignInAnswer | { readonly kind: "qr" } | Failed, attempt: Verification) => Effect.uninterruptible(permit.withPermits(1)(effect {
       if (!acceptsVerification[attempt.type](try account.get(), attempt.ticket)) return
-      const wrong = attempt.type === "passwordChecked" ? "WrongPassword" : "WrongCode"
-      let outcome: AuthOutcome = "failed" in answer ? authFailure(answer.failed, wrong)
+      let outcome: AuthOutcome = "failed" in answer ? authFailure(answer.failed)
         : answer.kind === "qr" ? { tag: "AuthFailed", trouble: "Unreachable", wait: 0 } : authOf(answer)
       if (!("failed" in answer) && answer.kind === "user") {
         const kept = Number.isSafeInteger(answer.user.id) && answer.user.id > 0 && (Effect.as(tryPromise(() => installSession(file, answer.session)), true) catch () => false)
@@ -579,7 +627,7 @@ interface AccountOpsDeps {
   readonly announce: () => void!!
 }
 
-function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configured" | "status" | "signedIn" | "signIn" | "signOut" | "restore" | "close" | "front" | "onSession"> {
+function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configured" | "status" | "signedIn" | "openSignIn" | "signIn" | "signOut" | "restore" | "close" | "front" | "onSession"> {
   const { account, user, updates, run, currentCredential, photoReads, mediaReads, guarded, changed, announce } = deps
   return {
     chats: (query) => guarded((api, signal) => api.chats(query, signal)),
@@ -639,6 +687,9 @@ function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configu
       }
       return { outcome: "delivered", chat: request.chat, message: request.message, pinned: !request.unpin } satisfies TelegramPinResult
     },
+    botCallback: (request) => guarded((api, signal) => api.botCallback(request, signal)),
+    botCommands: (chat) => guarded((api, signal) => api.botCommands(chat, signal)),
+    requestWebApp: (request) => guarded((api, signal) => api.requestWebApp(request, signal)),
     effect markRead(chat, upTo) {
       const read = try guarded((api, signal) => api.markRead(chat, upTo, signal))
       try updates.read(chat)
@@ -766,7 +817,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           const answer: SignInAnswer | Failed = stored.kind === "Held"
             ? call((api, signal) => api.restore(stored.session, signal)) catch (failure) => ({ failed: failure })
             : { failed: new TelegramCallFailed({ code: "UNREACHABLE", seconds: 0 }) }
-          const outcome: AuthOutcome = "failed" in answer ? authFailure(answer.failed, "WrongCode") : authOf(answer)
+          const outcome: AuthOutcome = "failed" in answer ? authFailure(answer.failed) : authOf(answer)
           if (!("failed" in answer) && answer.kind === "user") try Ref.set(user, answer.user)
           const moved = account.send({ type: "restored", ticket: effect.ticket, authOutcome: outcome }) catch () => undefined
           if (moved !== undefined) try carry(moved)
@@ -850,6 +901,15 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     configured: api !== undefined,
     status,
     signedIn: () => Effect.map(account.get(), (state) => state.stage === "Authenticated"),
+    effect openSignIn() {
+      try needApi(api)
+      const current = try account.get()
+      if (current.work === "LoggingOut") throw cleanupPending
+      const stored = try sessions.forEntry()
+      if (stored.kind === "CleanupOwed" || stored.kind === "Unreadable") throw cleanupPending
+      account.send({ type: "openSignIn" }) catch effect () => { throw notNow("open") }
+      return try status()
+    },
     effect signIn(step) {
       try needApi(api)
       const now = try Clock.currentTimeMillis

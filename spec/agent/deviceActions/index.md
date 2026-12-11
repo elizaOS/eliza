@@ -8,7 +8,8 @@ the enrollment of the device it is offered to. The request holds a core
 invocation and ambiguity it reuses; dispatch to a device that declared the
 capability is the core [device bridge](../../core/deviceBridge.md). What the
 device does with a claimed request and its execution journal are
-[device execution](./execution.md); the reviewed wire shapes are
+[device execution](./execution.md), and how much one message runs without a
+review is [direct runs](./direct.md); the reviewed wire shapes are
 [device operations](./operations.md). Native executors belong to the
 [Android device](../../os/index.md). The capability vocabulary and header negotiation are
 [capabilities](./capabilities.md). The agent's own proposal families are
@@ -420,10 +421,14 @@ wire type may first prepare it, as telephony restores the digits of a
 number the owner wrote with separators and Notes sets aside the intent the
 model gave a lookup, which stays with the agent, and the operation must then match
 one of the offered forms exactly, not only by its type, and be available
-on this message. One that matches no offered form is refused before the
-family grounds it as coaching for the planner
-([planning](../conversation/planning.md)): the model reads that nothing
-was created, so it may correct it or answer without it, and it is no step
+on this message. An operation that cannot be decoded or matches no
+offered form is refused before grounding, as coaching for the planner
+([planning](../conversation/planning.md)). The model reads that nothing
+was created, so it may correct the operation or answer without it. If
+decoding fails, the family of the named wire type may supply more specific
+coaching. On a Photos screen with `screen_press` available, Photos can
+redirect a label used as a library ID to its matching listed control
+([surfaces](./surfaces.md)). The refusal is no step
 of the turn, so a corrected proposal is reported alone and the owner hears
 no failure for the attempt the model corrected. One whose form this
 message does not allow is a call the message serves in
@@ -552,13 +557,16 @@ person's Messages conversation, and opening Contacts' new-contact form or
 Calendar's new-event form filled in, are screens the owner finishes
 themselves: the keypad never dials, the conversation sends only on the
 owner's own Send, and a form saves only on the owner's own Save, so one grounded as asked carries the message on any live turn,
-whatever its mode, and the phone opens it at once with no card. A read of
+whatever its mode, and the phone opens it at once with no card. So does
+narrowing Photos' grid or opening one item in Photos' viewer: each changes
+only what Photos shows, and the owner undoes it with Back or by asking
+again. A read of
 the owner's recent Messages conversations or of the phone's recent calls
 ([telephony](./telephony.md))
 grounded as asked carries the message on any live turn too: it changes
 nothing on the phone, and its result goes only to the owner's own agent, to
 answer the message that asked. So do a read of the events of the days the
-owner asked about from the phone's calendar, and the search for the event
+owner asked about from the phone's calendar, a read of its next event, and the search for the event
 the owner asked to change there, which opens that event's edit form filled
 with the change for the owner to save ([Calendar](../../calendar/reviewedReads.md)).
 A change of a volume, the appearance or the text size
@@ -580,8 +588,8 @@ The reply follows the choice. A pending request that carries the message
 tells the model that it is a handoff that has not run yet, so the model
 never claims what it found or shows, nor repeats what an earlier message
 said of it, which may be out of date. Where the family gives the owner a
-sentence for it ("Opening example.com.", "Switching to the “reddit”
-tab."), that sentence, which says what the phone is about to do and never
+sentence for it ("Opening example.com.", "Looking for the “reddit”
+tab; if no open tab matches, the tab in front stays."), that sentence, which says what the phone is about to do and never
 what it did, is the whole reply, as a review's is: the phone answers after
 the reply, so no words written before it may say the request was done,
 found or shown. Only where the family gives none does the model word the
@@ -733,8 +741,12 @@ only, that an applied screen press or fill acted once on the screen then in
 front and says nothing of a control with that label described now, that a
 completed request is never replayed, and that earlier pending
 dialogue proves nothing is still pending; a turn with no outcome to report
-then sends no such note. A device turn whose negotiation was refused or
-offers no form has no device tool to describe this, so its note says it:
+then sends no such note. Even when the tool is offered, a note that lists
+a screen press or fill repeats the guidance about historical screens
+after the outcome lines. A note listing an applied SMS with a validated
+transport status explains how to read that status. A device turn whose
+negotiation was refused or offers no form has no device tool to describe
+this, so its note says it:
 after the outcomes it names, how to read them, and with none, that earlier
 pending dialogue proves nothing is still pending. It looks at the fifty
 newest requests of this conversation that settled. It is a historical receipt, never a current read or authority for

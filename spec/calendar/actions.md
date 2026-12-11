@@ -80,11 +80,13 @@ A word is found in an event when its title, notes, place, or a guest's name
 or address holds it as written or as its singular or plural
 ("appointments" finds "appointment"); a word in Han, Hiragana, Katakana or
 Hangul script is also found inside a longer word. The whole query found in
-one of them finds every asked word. The answer is the events that hold the
-most asked words, and among them those whose titles hold the most; an event
-that holds none is never part of it. So "my meeting with Sam" finds the
-meeting Sam is invited to and not every meeting, and "the Ferry Building"
-finds the event held there.
+one of the fields finds every asked word. Both comparisons fold Latin
+accents. The answer is the events that hold the most asked words, and among
+them those whose titles hold the most. An event that holds none is never
+part of it. Events still tied are ranked again with accents preserved. If
+none match with accents preserved, all remain tied. So "my meeting with Sam"
+finds only the meeting Sam is invited to, and "the Ferry Building" finds
+the event held there.
 
 ```quint
 pure def lookupKeeps(found: int, titleFound: int, bestFound: int, bestTitle: int): bool =
@@ -105,10 +107,12 @@ pure val bestTitleValues = Set(0, 1, 2)
 
 A trip question (`trip_window`) names the place in its query and reads the
 asked range, the next sixty days by default, on the calendar named or on
-every listed calendar. The events that hold a word of the place, as a
-lookup finds a word, mark the trip; the answer is every event from the
-start of the first of them to the end of the last. With none, the answer
-says that no trip there was found. A read that was not complete says so.
+every listed calendar. The events that hold a word of the place with
+accents preserved mark the trip. If no event matches, the comparison folds
+Latin accents and looks again. The answer is every event from the start of
+the first matching event to the end of the last. If no events match, the
+answer says that no trip there was found. A read that was not complete says
+so.
 
 ```quint
 pure def tripHolds(eventBegin: int, eventFinish: int, tripStart: int, tripEnd: int): bool = eventFinish >= tripStart and eventBegin <= tripEnd
@@ -193,6 +197,24 @@ pure val calendarContextProvider: Provider = { name: "CALENDAR_CONTEXT", context
 > As the owner, I want the agent to tell me whether a whole period is
 > free, or to find openings of the length I asked for inside it, from a
 > complete read of my calendars and only within the period I named.
+
+### The next event and free time are read on the phone where the phone offers those reads
+
+"What's my next event?" and "am I free at 5pm today?" are about the
+calendars the owner keeps on the phone, which a phone that negotiated its
+next-event read (`calendar.next-read.v1`) or its availability check
+(`calendar.availability-read.v1`) for the turn reads itself, as a review on
+the phone. On that turn the Calendar action reads nothing for the matching
+question (`next_event`, or `check_availability`), and the result tells the
+model to propose the phone's read instead, so the owner never hears an
+answer from calendars the phone did not read. Openings of a length
+(`propose_times`) and a turn whose phone offers neither read go on as before.
+
+```quint
+type FreeRead = ReadHere | ReadOnPhone
+pure def freeRead(phoneOffersIt: bool): FreeRead = if (phoneOffersIt) ReadOnPhone else ReadHere
+pure def lawAQuestionThePhoneReadsIsNeverReadHere(phoneOffersIt: bool): bool = (freeRead(phoneOffersIt) == ReadHere) iff not(phoneOffersIt)
+```
 
 ### A free-time question reads exactly the asked window and answers only from a complete read
 
@@ -946,4 +968,86 @@ pure def lawDeleteNamesItsTarget(targetVersioned: bool, changedVersioned: bool):
   targetVersioned implies receiptVersion(DeleteChange, targetVersioned, changedVersioned) == FromDeletedTarget
 pure def lawUnversionedTargetHasNoReceipt(op: ChangeOp, changedVersioned: bool): bool =
   receiptVersion(op, false, changedVersioned) == NoVersion
+```
+
+### CALENDAR reads and changes the owner's calendar in calendar, automation and general contexts
+
+The owner's agent offers `CALENDAR` to the owner alone in the calendar,
+automation and general contexts, disclosed only where the owner alone hears
+the turn. Its read operations (`search_events`, `next_event`, `trip_window`,
+`check_availability`, `propose_times`) change nothing. Its write operations
+(`create_event`, `update_event`, `delete_event`) either queue an owner
+approval or commit immediately through the calendar mutation ledger, filing
+a durable receipt for each applied change. Because the mutation ledger runs
+in its own machine and returns a durable receipt rather than a proof of this
+spec, each write effect is filed as a debt here.
+
+```quint
+import actionInput as AI from "../core/actionInput"
+type CalendarScope = Instance | ThisAndFollowing | Series
+type MaybeScope = NoScope | SomeScope({ given: CalendarScope })
+type CalendarStatedClock = Start | Range | None
+type MaybeStatedClock = NoStatedClock | SomeStatedClock({ given: CalendarStatedClock })
+type CalendarOwnerAnswer = Yes | No
+type MaybeOwnerAnswer = NoOwnerAnswer | SomeOwnerAnswer({ given: CalendarOwnerAnswer })
+type CalendarActionInput = SearchEvents({
+    query: AI::MaybeText, timeMin: AI::MaybeText, timeMax: AI::MaybeText,
+    date: AI::MaybeText, endDate: AI::MaybeText, calendarId: AI::MaybeText,
+    account: AI::MaybeText, timeZone: AI::MaybeText
+  })
+  | NextEvent({
+    query: AI::MaybeText, timeMin: AI::MaybeText, timeMax: AI::MaybeText,
+    calendarId: AI::MaybeText, account: AI::MaybeText, timeZone: AI::MaybeText
+  })
+  | TripWindow({
+    query: AI::MaybeText, timeMin: AI::MaybeText, timeMax: AI::MaybeText,
+    calendarId: AI::MaybeText, account: AI::MaybeText, timeZone: AI::MaybeText
+  })
+  | CheckAvailability({
+    timeMin: AI::MaybeText, timeMax: AI::MaybeText, calendarId: AI::MaybeText,
+    account: AI::MaybeText, timeZone: AI::MaybeText, statedClock: MaybeStatedClock,
+    morningOnly: AI::MaybeFlag, afternoonOnly: AI::MaybeFlag
+  })
+  | ProposeTimes({
+    timeMin: AI::MaybeText, timeMax: AI::MaybeText, durationMinutes: AI::MaybeInt,
+    calendarId: AI::MaybeText, account: AI::MaybeText, timeZone: AI::MaybeText,
+    statedClock: MaybeStatedClock, morningOnly: AI::MaybeFlag, afternoonOnly: AI::MaybeFlag
+  })
+  | CreateEvent({
+    calendarId: AI::MaybeText, account: AI::MaybeText, title: AI::MaybeText,
+    description: AI::MaybeText, location: AI::MaybeText, startAt: AI::MaybeText,
+    endAt: AI::MaybeText, isAllDay: AI::MaybeFlag, timeZone: AI::MaybeText,
+    durationMinutes: AI::MaybeInt, confirmedPastStart: AI::MaybeFlag,
+    reviewBeforeCreate: AI::MaybeFlag, reviewBeforeSaving: AI::MaybeFlag,
+    repeat: AI::MaybeText, repeatUntil: AI::MaybeText, skipStarts: AI::MaybeTexts,
+    attendees: AI::MaybeTexts, statedClock: MaybeStatedClock, phoneCalendar: AI::MaybeFlag
+  })
+  | UpdateEvent({
+    eventId: AI::MaybeText, query: AI::MaybeText, timeMin: AI::MaybeText,
+    timeMax: AI::MaybeText, calendarId: AI::MaybeText, account: AI::MaybeText,
+    title: AI::MaybeText, description: AI::MaybeText, location: AI::MaybeText,
+    startAt: AI::MaybeText, endAt: AI::MaybeText, isAllDay: AI::MaybeFlag,
+    timeZone: AI::MaybeText, addGuests: AI::MaybeTexts, removeGuests: AI::MaybeTexts,
+    notifyAttendees: AI::MaybeFlag, recurrenceScope: MaybeScope, statedClock: MaybeStatedClock
+  })
+  | Delete_event({
+    eventId: AI::MaybeText, query: AI::MaybeText, timeMin: AI::MaybeText,
+    timeMax: AI::MaybeText, calendarId: AI::MaybeText, account: AI::MaybeText,
+    timeZone: AI::MaybeText, notifyAttendees: AI::MaybeFlag,
+    recurrenceScope: MaybeScope, ownerAnswer: MaybeOwnerAnswer
+  })
+pure val ledgerKeepsReceipt = "the calendar mutation ledger commits the change in its own machine and returns its durable receipt rather than a proof of this spec"
+pure val calendarAction: Action = {
+  name: "CALENDAR",
+  contexts: Set(C::Calendar, C::Automation, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [
+    { name: "calendar.event.create", on: "CreateEvent", resource: "calendar.event", binding: Unmodeled(ledgerKeepsReceipt), commit: Durable },
+    { name: "calendar.event.update", on: "UpdateEvent", resource: "calendar.event", binding: Unmodeled(ledgerKeepsReceipt), commit: Durable },
+    { name: "calendar.event.delete", on: "Delete_event", resource: "calendar.event", binding: Unmodeled(ledgerKeepsReceipt), commit: Durable }
+  ]
+}
 ```

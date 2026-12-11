@@ -21,14 +21,37 @@ interface Flow {
 /** Fails with every place a secret reaches that is not secret. */
 export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flow, roles: Roles, { isSecret, typedef, resolve, fields, payload, ownerOf, named }: Types) {
   /** A type that is secret itself, directly or as an alias of one, or a list, set or map of such: what is read from it is secret. */
+  const safeTypedef = (n: string): Json | undefined => { try { return typedef(n); } catch { return undefined; } };
+  const safeIsSecret = (t: Json | undefined): boolean => {
+    if (t?.kind !== "const") return false;
+    try { return isSecret(t); } catch { return /^Secret[A-Z]/.test(t.name.split("::").pop() ?? ""); }
+  };
+  const safeResolve = (t: Json): Json => { try { return resolve(t); } catch { return t; } };
   const secretCache = new WeakMap<object, boolean>();
   const secret = (t: Json | undefined): boolean => {
     if (!t || typeof t !== "object") return false;
     const cached = secretCache.get(t);
     if (cached !== undefined) return cached;
-    const result = t.kind === "const" ? isSecret(t) || secret(typedef(t.name).type)
+    const result = t.kind === "const" ? safeIsSecret(t) || secret(safeTypedef(t.name)?.type)
       : t.kind === "list" || t.kind === "set" ? secret(t.elem) : t.kind === "fun" && secret(t.res);
     secretCache.set(t, result);
+    return result;
+  };
+  const containsSecretCache = new WeakMap<object, boolean>();
+  const containsSecret = (t: Json | undefined): boolean => {
+    if (!t || typeof t !== "object") return false;
+    const cached = containsSecretCache.get(t);
+    if (cached !== undefined) return cached;
+    containsSecretCache.set(t, false);
+    let result = secret(t);
+    if (!result) {
+      const r = safeResolve(t);
+      if (r.kind === "rec") result = fields(r).some((f) => containsSecret(f.fieldType));
+      else if (r.kind === "sum") result = fields(r).some((f) => { const p = payload(f); return p !== undefined && containsSecret(p); });
+      else if (r.kind === "list" || r.kind === "set") result = containsSecret(r.elem);
+      else if (r.kind === "fun") result = containsSecret(r.arg) || containsSecret(r.res);
+    }
+    containsSecretCache.set(t, result);
     return result;
   };
   const name = (t: Json) => (t.kind === "const" ? t.name : t.kind);
@@ -49,30 +72,93 @@ export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flo
   /** The declared type of a record value: the place it goes into, else the named type with its fields. */
   const declared = (e: Json, slot: Json | undefined) => slot ?? named(inferred(e.id) ?? { kind: "none" }, "rec")?.type ?? inferred(e.id);
 
+  const valHoldsMemo = new Map<string, boolean>();
+  const holdsSecret = (e: Json, env: Map<string, boolean>, deepEnv: Map<string, boolean>): boolean => {
+    if (containsSecret(inferred(e.id))) return true;
+    if (e.kind === "name") return Boolean(env.get(e.name) || deepEnv.get(e.name) || valHoldsSecret(e.name));
+    if (e.kind === "let") {
+      const boundHolds = holdsSecret(e.opdef.expr, env, deepEnv);
+      return holdsSecret(e.expr, env, new Map([...deepEnv, [e.opdef.name, boundHolds]]));
+    }
+    if (e.kind !== "app") return false;
+    const op: string = e.opcode;
+    if (DECLASSIFY.test(op.split("::").pop()!)) return false;
+    if (op === "Rec") {
+      for (let i = 1; i < e.args.length; i += 2) if (holdsSecret(e.args[i], env, deepEnv)) return true;
+      return false;
+    }
+    if (op === "with") return holdsSecret(e.args[0], env, deepEnv) || holdsSecret(e.args[2], env, deepEnv);
+    if (op === "field") return containsSecret(field(inferred(e.args[0].id), e.args[1].value));
+    if (op === "ite") return holdsSecret(e.args[1], env, deepEnv) || holdsSecret(e.args[2], env, deepEnv);
+    if (op === "matchVariant") return e.args.some((x: Json, i: number) => i % 2 === 0 && i > 0 && holdsSecret(x.expr, env, deepEnv));
+    if (variants.has(op)) {
+      const tag = op.split("::").pop()!;
+      const p = payload(fields(ownerOf(op).type).find((f: Json) => f.fieldName === tag));
+      return Boolean(p && (containsSecret(p) || (e.args.length > 0 && holdsSecret(e.args[0], env, deepEnv))));
+    }
+    if (byName.has(op)) return containsSecret(result(byName.get(op)!));
+    if (op === "List" || op === "Set" || op === "append" || op === "concat" || op === "select" || op === "tail"
+      || op === "union" || op === "intersect" || op === "exclude" || op === "put" || op === "set" || op === "Map" || op === "Tup") {
+      return e.args.some((x: Json) => x.kind !== "lambda" && holdsSecret(x, env, deepEnv));
+    }
+    if (op === "nth" || op === "head" || op === "get") {
+      return containsSecret(elem(inferred(e.args[0].id))) || holdsSecret(e.args[0], env, deepEnv);
+    }
+    return false;
+  };
+  const isPublicVariant = (e: Json, env: Map<string, boolean>, deepEnv: Map<string, boolean>): boolean => {
+    if (e.kind === "name" && variants.has(e.name)) return true;
+    if (e.kind === "app" && variants.has(e.opcode)) {
+      const tag = e.opcode.split("::").pop()!;
+      const p = payload(fields(ownerOf(e.opcode).type).find((f: Json) => f.fieldName === tag));
+      return !p || (!containsSecret(p) && !(e.args.length > 0 && holdsSecret(e.args[0], env, deepEnv)));
+    }
+    return false;
+  };
+  const valHoldsSecret = (n: string): boolean => {
+    const d = valsByName.get(n);
+    if (!d) return false;
+    if (!valHoldsMemo.has(n)) {
+      valHoldsMemo.set(n, false);
+      valHoldsMemo.set(n, containsSecret(d.typeAnnotation ?? inferred(d.id)) || holdsSecret(d.expr, new Map(), new Map()));
+    }
+    return valHoldsMemo.get(n)!;
+  };
+
   /**
    * Whether `e` carries a secret, with `env` saying which names do. `slot` is the declared type of the place `e`
    * goes into, which a record literal's fields are checked against.
    */
-  const carries = (e: Json, env: Map<string, boolean>, at: string, slot?: Json): boolean => {
+  const carries = (e: Json, env: Map<string, boolean>, at: string, slot?: Json, deepEnv = new Map<string, boolean>()): boolean => {
     const own = secret(inferred(e.id));
     /** Whether `x` carries a secret into a place of type `t`, which must then be secret. */
     const into = (x: Json, t: Json | undefined, what: string): boolean => {
-      const carried = carries(x, env, at, t);
+      const carried = carries(x, env, at, t, deepEnv);
       if (carried && !secret(t)) found.add(`${at}: a secret reaches ${what}${t ? `, of type ${name(t)},` : ""} which is not secret: give that place a Secret type, or pass the value through a declassify function`);
       return carried;
     };
     // A lambda's parameters carry what the values it is applied to carry.
     const all = (xs: Json[]) => {
-      const outer = xs.filter((x) => x.kind !== "lambda").map((x) => carries(x, env, at)).some(Boolean);
-      return xs.filter((x) => x.kind === "lambda").map((l) => carries(l.expr, new Map([...env, ...l.params.map((p: Json) => [p.name, outer || secret(inferred(p.id))] as const)]), at)).some(Boolean) || outer;
+      const outer = xs.filter((x) => x.kind !== "lambda").map((x) => carries(x, env, at, undefined, deepEnv)).some(Boolean);
+      return xs.filter((x) => x.kind === "lambda").map((l) => carries(
+        l.expr,
+        new Map([...env, ...l.params.map((p: Json) => [p.name, outer || secret(inferred(p.id))] as const)]),
+        at,
+        undefined,
+        new Map([...deepEnv, ...l.params.map((p: Json) => [p.name, outer || containsSecret(inferred(p.id))] as const)]),
+      )).some(Boolean) || outer;
     };
     if (e.kind === "name") return own || (env.get(e.name) ?? valCarries(e.name));
-    if (e.kind === "let") return carries(e.expr, new Map([...env, [e.opdef.name, carries(e.opdef.expr, env, at)]]), at, slot);
+    if (e.kind === "let") {
+      const boundCarries = carries(e.opdef.expr, env, at, undefined, deepEnv);
+      const boundHolds = boundCarries || holdsSecret(e.opdef.expr, env, deepEnv);
+      return carries(e.expr, new Map([...env, [e.opdef.name, boundCarries]]), at, slot, new Map([...deepEnv, [e.opdef.name, boundHolds]]));
+    }
     if (e.kind !== "app") return own;
     const a: Json[] = e.args;
     const op: string = e.opcode;
     if (DECLASSIFY.test(op.split("::").pop()!)) { all(a); return false; }
-    if (byName.has(op)) return own || call(op, a.map((x) => carries(x, env, at)));
+    if (byName.has(op)) return own || call(op, a.map((x) => carries(x, env, at, undefined, deepEnv)));
     if (variants.has(op)) {
       const tag = op.split("::").pop()!;
       if (a.length) into(a[0], payload(fields(ownerOf(op).type).find((f: Json) => f.fieldName === tag)), `the payload of ${tag}`);
@@ -85,13 +171,23 @@ export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flo
     }
     if (op === "with") {
       into(a[2], field(declared(e, slot), a[1].value), `the field ${a[1].value}`);
-      return carries(a[0], env, at, slot);
+      return carries(a[0], env, at, slot, deepEnv);
     }
     // A collection is as secret as what it holds: whatever reads an element reads a secret.
     if (op === "List" || op === "Set") return a.map((x) => into(x, elem(slot ?? inferred(e.id)), "an element of a collection")).some(Boolean);
-    if (op === "append") return [into(a[1], elem(slot ?? inferred(e.id)), "an element of a list"), carries(a[0], env, at, slot)].some(Boolean);
-    if (op === "put" || op === "set") return [into(a[2], elem(slot ?? inferred(e.id)), "a value in a map"), carries(a[0], env, at, slot), carries(a[1], env, at)].some(Boolean);
-    if (op === "field") return own || secret(field(inferred(a[0].id), a[1].value)) || carries(a[0], env, at);
+    if (op === "append") return [into(a[1], elem(slot ?? inferred(e.id)), "an element of a list"), carries(a[0], env, at, slot, deepEnv)].some(Boolean);
+    if (op === "put" || op === "set") return [into(a[2], elem(slot ?? inferred(e.id)), "a value in a map"), carries(a[0], env, at, slot, deepEnv), carries(a[1], env, at, undefined, deepEnv)].some(Boolean);
+    if (op === "field") return own || secret(field(inferred(a[0].id), a[1].value)) || carries(a[0], env, at, undefined, deepEnv);
+    if (op === "eq" || op === "neq") {
+      const tainted = all(a);
+      const comparesPublicVariant = a.some((x) => isPublicVariant(x, env, deepEnv));
+      return own || tainted || (!comparesPublicVariant && a.some((x) => holdsSecret(x, env, deepEnv)));
+    }
+    if (op === "contains" || op === "in") {
+      const tainted = all(a);
+      const target = op === "contains" ? a[1] : a[0];
+      return own || tainted || (!isPublicVariant(target, env, deepEnv) && a.some((x) => holdsSecret(x, env, deepEnv)));
+    }
     return own || all(a);
   };
 
@@ -109,7 +205,8 @@ export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flo
     if (!memo.has(key)) {
       const d = byName.get(fn)!;
       const env = new Map<string, boolean>(d.expr.params.map((p: Json, i: number) => [p.name, args[i] || secret(p.typeAnnotation ?? sig(d).params[i].type)]));
-      memo.set(key, carries(d.expr.expr, env, where(fn), result(d)));
+      const deepEnv = new Map<string, boolean>(d.expr.params.map((p: Json, i: number) => [p.name, args[i] || containsSecret(p.typeAnnotation ?? sig(d).params[i].type)]));
+      memo.set(key, carries(d.expr.expr, env, where(fn), result(d), deepEnv));
     }
     return memo.get(key)!;
   };

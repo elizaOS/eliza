@@ -95,7 +95,9 @@ export effect function hear(said: Said): Turn!(Rejected | NoAnswer)!(Machine | M
       return (try machine.receive({ type: "choose", choice: try model.choose(seen(state)) }, sentBy("Agent"))).state
     } catch effect (error) => {
       refused.push(error)
-      return (try machine.send({ type: "choose", choice: "Finish" }, sentBy("Agent"))).state
+      const latest = try machine.get()
+      if (latest.phase !== "Planning") return latest
+      return (machine.send({ type: "choose", choice: "Finish" }, sentBy("Agent")) catch effect () => ({ state: try machine.get(), out: [] as T.Effect[] })).state
     }
     // spec/assistant.md, "What the program carries out": what this choice returned beside the state.
     try deliver()

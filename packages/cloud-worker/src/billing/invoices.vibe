@@ -81,7 +81,10 @@ const ProviderInvoice = Schema.Struct({
 
 type ProviderInvoiceRead = typeof ProviderInvoice.Type
 
-const ProviderInvoices = Schema.Struct({ data: Schema.Array(ProviderInvoice), has_more: Schema.Boolean })
+schema ProviderInvoices {
+  readonly data: ReadonlyArray<ProviderInvoice>
+  readonly has_more: boolean
+}
 
 const PortalFeatures = Schema.Struct({
   customer_update: Schema.Struct({ enabled: Schema.Boolean }),

@@ -1,0 +1,171 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
+import {
+  SwabbleLeaseRefused,
+  forwardBrowserWakeSpeech,
+  observeWakeTranscript,
+  observeWakeWord,
+  resolveWakeRecognizer,
+  setWakeAudioDevice,
+  startWakeListening,
+  stopWakeListening,
+  wakeListenerEntry,
+  type SwabbleAudioLevelEvent,
+  type SwabbleErrorEvent,
+  type SwabblePermissionStatus,
+  type SwabblePlugin,
+  type SwabbleStateEvent,
+  type SwabbleTranscriptEvent,
+  type SwabbleWakeWordEvent,
+  type WakeLease,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface SwabbleListenerMap {
+  wakeWord: SwabbleWakeWordEvent
+  transcript: SwabbleTranscriptEvent
+  stateChange: SwabbleStateEvent
+  audioLevel: SwabbleAudioLevelEvent
+  error: SwabbleErrorEvent
+}
+
+type SwabbleSubscription = {
+  [K in keyof SwabbleListenerMap]: [eventName: K, listener: (event: SwabbleListenerMap[K]) => void]
+}[keyof SwabbleListenerMap]
+
+function createFakeSwabble(permissions: SwabblePermissionStatus = { microphone: "granted", speechRecognition: "granted" }) {
+  const calls: string[] = []
+  let wakeWordHandler: ((event: SwabbleWakeWordEvent) => void) | undefined
+  let transcriptHandler: ((event: SwabbleTranscriptEvent) => void) | undefined
+  let wakeRemoved = 0
+  let transcriptRemoved = 0
+
+  async function addListener(...args: SwabbleSubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "wakeWord") {
+      wakeWordHandler = args[1]
+      return { remove: async () => { wakeRemoved += 1; wakeWordHandler = undefined } }
+    }
+    if (args[0] === "transcript") {
+      transcriptHandler = args[1]
+      return { remove: async () => { transcriptRemoved += 1; transcriptHandler = undefined } }
+    }
+    return { remove: async () => {} }
+  }
+
+  const port: SwabblePlugin = {
+    start: async ({ config }) => {
+      calls.push(`start:${config.triggers.join(",")}`)
+      return { started: true }
+    },
+    stop: async () => {
+      calls.push("stop")
+    },
+    isListening: async () => ({ listening: calls.some((entry) => entry.startsWith("start:")) }),
+    getConfig: async () => ({ config: null }),
+    updateConfig: async () => {},
+    checkPermissions: async () => permissions,
+    requestPermissions: async () => permissions,
+    getAudioDevices: async () => ({ devices: [{ id: "mic-1", name: "Built-in", isDefault: true }, { id: "mic-2", name: "Headset", isDefault: false }] }),
+    setAudioDevice: async ({ deviceId }) => {
+      calls.push(`setAudioDevice:${deviceId}`)
+    },
+    addListener,
+    removeAllListeners: async () => {},
+  }
+
+  return {
+    port,
+    calls,
+    emitWakeWord: (event: SwabbleWakeWordEvent) => { wakeWordHandler?.(event) },
+    emitTranscript: (event: SwabbleTranscriptEvent) => { transcriptHandler?.(event) },
+    removed: () => ({ wakeRemoved, transcriptRemoved }),
+  }
+}
+
+it.effect('Wake listening starts with granted lease, rotates lease on audio device switch, discards retired callbacks, and stops cleanly (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const { port, calls, emitWakeWord, emitTranscript, removed } = createFakeSwabble()
+  let lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const wakeEvents: SwabbleWakeWordEvent[] = []
+  const transcripts: SwabbleTranscriptEvent[] = []
+
+  const started = try startWakeListening(lease, { config: { triggers: ["  hey eliza  ", ""] } }, port)
+
+  try scoped(effect {
+    try observeWakeWord(() => lease, (event) => { wakeEvents.push(event) }, port)
+    try observeWakeTranscript(() => lease, (event) => { transcripts.push(event) }, port)
+
+    emitWakeWord({ wakeWord: "hey eliza", command: "play music", transcript: "hey eliza play music", postGap: 0.35 })
+    emitTranscript({ transcript: "play music", isFinal: true, segments: [{ text: "play music", start: 0, duration: 0.5, isFinal: true }] })
+
+    lease = try setWakeAudioDevice(lease, "mic-2", "listener-2", port)
+
+    emitWakeWord({ wakeWord: "hey eliza", command: "stale", transcript: "hey eliza stale", postGap: 0.2 })
+    emitTranscript({ transcript: "stale", isFinal: true, segments: [] })
+  })
+
+  lease = try stopWakeListening(lease, port)
+
+  try equal({
+    started: started.started,
+    calls,
+    wakeCount: wakeEvents.length,
+    transcriptCount: transcripts.length,
+    retiredLease: lease,
+    removed: removed(),
+  }, {
+    started: true,
+    calls: ["start:hey eliza", "setAudioDevice:mic-2", "stop"],
+    wakeCount: 1,
+    transcriptCount: 1,
+    retiredLease: { leaseId: "listener-2", enabled: false, microphoneGranted: true, ownerEnabled: true },
+    removed: { wakeRemoved: 1, transcriptRemoved: 1 },
+  })
+})
+
+it.effect('Swabble refuses start without microphone grant or owner consent and bridges shared-types browser speech results under active leases only (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const deniedMic = createFakeSwabble({ microphone: "denied", speechRecognition: "granted" })
+  const grantedLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const noMicLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: false, ownerEnabled: true }
+
+  const deniedStart = startWakeListening(grantedLease, { config: { triggers: ["eliza"] } }, deniedMic.port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const leaseNoMicStart = startWakeListening(noMicLease, { config: { triggers: ["eliza"] } }, createFakeSwabble().port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+
+  const forwarded: SwabbleTranscriptEvent[] = []
+  const entry = wakeListenerEntry("transcript", () => grantedLease, "listener-1", "FinalWakeTranscript", (event: SwabbleTranscriptEvent) => {
+    forwarded.push(event)
+  })
+  const speechEvent: SpeechRecognitionResultEvent = {
+    resultIndex: 1,
+    results: {
+      length: 3,
+      0: { isFinal: true, 0: { transcript: "old", confidence: 0.9 } },
+      1: { isFinal: false, 0: { transcript: "hey", confidence: 0.8 } },
+      2: { isFinal: true, 0: { transcript: "hey eliza", confidence: 0.95 } },
+    },
+  }
+
+  const deliveredActive = forwardBrowserWakeSpeech(() => grantedLease, "listener-1", speechEvent, entry.callback)
+  const deliveredStale = forwardBrowserWakeSpeech(() => grantedLease, "listener-old", speechEvent, entry.callback)
+  const missingRecognizer = resolveWakeRecognizer({})
+
+  try equal({
+    deniedStart,
+    leaseNoMicStart,
+    entryEvent: entry.eventName,
+    deliveredActive,
+    deliveredStale,
+    forwardedTranscripts: forwarded.map((item) => item.transcript),
+    missingRecognizer,
+  }, {
+    deniedStart: "refused",
+    leaseNoMicStart: "refused",
+    entryEvent: "transcript",
+    deliveredActive: 2,
+    deliveredStale: 0,
+    forwardedTranscripts: ["hey", "hey eliza"],
+    missingRecognizer: undefined,
+  })
+})

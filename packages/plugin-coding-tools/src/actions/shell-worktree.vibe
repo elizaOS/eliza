@@ -2,6 +2,7 @@
 import {
   defineAction,
   hasOwnerAccess,
+  serviceOf,
   type Action,
   type ActionResult,
   type HandlerCallback,
@@ -44,10 +45,15 @@ import {
   type StdinTarget,
 } from "../lib/security.vibe"
 import {
+  backgroundShellServiceKey,
   platformShellDialect,
   resolveInputPath,
   runGitCommand,
   runShellProcessNode,
+  sandboxServiceKey,
+  sessionCwdServiceKey,
+  shellServiceKey,
+  statPathNode,
   workspaceAccess,
   type BackgroundShellService,
   type BackgroundShellSessionSnapshot,
@@ -55,12 +61,6 @@ import {
   type SessionCwdService,
   type ShellService,
 } from "../services/services.vibe"
-import {
-  BACKGROUND_SHELL_SERVICE,
-  SANDBOX_SERVICE,
-  SESSION_CWD_SERVICE,
-  SHELL_SERVICE,
-} from "../types.vibe"
 
 const TIMEOUT_MIN_MS = 100
 const TIMEOUT_MAX_MS = 600_000
@@ -92,8 +92,8 @@ async function resolveValidatedCwd(
   conversationId: string,
   requestedCwd: string | undefined,
 ): Promise<{ readonly ok: true; readonly cwd: string; readonly root: string } | { readonly ok: false; readonly result: ActionResult }> {
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) {
     return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   }
@@ -111,6 +111,13 @@ async function resolveValidatedCwd(
       ok: false,
       result: failureToActionResult({ reason: check.reason === "blocked" ? "path_blocked" : "invalid_param", message: check.message }),
     }
+  }
+  const stat = await statPathNode(check.resolved)
+  if (!stat.exists) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `working directory does not exist: ${check.resolved}` }) }
+  }
+  if (!stat.isDirectory) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `working directory is not a directory: ${check.resolved}` }) }
   }
   return { ok: true, cwd: check.resolved, root: check.root }
 }
@@ -211,11 +218,11 @@ const NO_BACKGROUND = failureToActionResult({ reason: "internal", message: "back
 const NO_HISTORY = failureToActionResult({ reason: "internal", message: "shell history service unavailable" })
 
 function backgroundOf(runtime: IAgentRuntime): BackgroundShellService | null {
-  return runtime.getService(BACKGROUND_SHELL_SERVICE) as BackgroundShellService | null
+  return serviceOf(runtime, backgroundShellServiceKey)
 }
 
 function historyOf(runtime: IAgentRuntime): ShellService | null {
-  return runtime.getService(SHELL_SERVICE) as ShellService | null
+  return serviceOf(runtime, shellServiceKey)
 }
 
 async function admitCommand(params: {
@@ -333,12 +340,12 @@ async function runCommand(
     const failureMessage = proc.outcome === "output_overflow"
       ? "command output exceeded the 16 MiB capture buffer"
       : `shell could not start (${proc.errorCode ?? "unknown"})`
-    return failureToActionResult({ reason: "io_error", message: failureMessage }, fullData, promptData)
+    return failureToActionResult({ reason: "io_error", message: `${failureMessage}\n${combinedOutput}` }, fullData, promptData)
   }
   if (proc.timedOut) {
     return {
       ...(verification ? { verification } : {}),
-      ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms` }, fullData, promptData),
+      ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms\n${combinedOutput}` }, fullData, promptData),
     }
   }
   if (proc.exitCode !== 0) {
@@ -388,7 +395,7 @@ function pollBackground(runtime: IAgentRuntime, conversationId: string, poll: Sh
   if (!polled.ok) return failureToActionResult({ reason: "invalid_param", message: polled.message })
   const res = polled.result
   const snap = res.snapshot
-  const parts = [`[${snap.handle} ${snap.status}${snap.exitCode !== null ? ` exit=${snap.exitCode}` : ""}]`]
+  const parts = [`[${snap.handle} ${snap.status}${snap.exitCode !== null ? ` exit=${snap.exitCode}` : ""}${snap.signal !== null ? ` signal=${snap.signal}` : ""}]`]
   if (res.stdout.text) parts.push(res.stdout.text)
   if (res.stderr.text) parts.push(`[stderr]\n${res.stderr.text}`)
   if (res.stdout.hasMore || res.stderr.hasMore) {
@@ -401,6 +408,7 @@ function pollBackground(runtime: IAgentRuntime, conversationId: string, poll: Sh
     handle: snap.handle,
     status: snap.status,
     exit_code: snap.exitCode,
+    signal: snap.signal,
     stdout_offset: res.stdout.nextOffset,
     stderr_offset: res.stderr.nextOffset,
     truncated: res.stdout.hasMore || res.stderr.hasMore,
@@ -491,7 +499,7 @@ export const shellAction: Action = defineAction(shellTool, {
       if (!bgSvc) return refusedBy(NO_BACKGROUND)
       const admitted = await admitCommand({ runtime, message, callback, conversationId, command: start.command, cwd: given(start.cwd), confirmation: start })
       if (!admitted.ok) return refusedBy(admitted.result)
-      const started = bgSvc.startSession({ conversationId, command: start.command, cwd: admitted.cwd })
+      const started = bgSvc.startSession({ conversationId, command: start.command, cwd: admitted.cwd, history: historyOf(runtime) })
       if (!started.ok) return refusedBy(failureToActionResult({ reason: "invalid_param", message: started.message }))
       const snap = started.snapshot
       const summary: ProviderDataRecord = { handle: snap.handle, status: snap.status, cwd: snap.cwd, stdout_offset: 0, stderr_offset: 0 }
@@ -513,7 +521,7 @@ export const shellAction: Action = defineAction(shellTool, {
       if (!bgSvc) return refusedBy(NO_BACKGROUND)
       const killed = bgSvc.kill({ conversationId, handle: kill.handle })
       if (!killed.ok) return refusedBy(failureToActionResult({ reason: "invalid_param", message: killed.message }))
-      return filedBy(successActionResult(`Terminated ${kill.handle}`, { handle: kill.handle, status: killed.snapshot.status }), kill.handle, () => shellTool.debt("shell.kill_background"))
+      return filedBy(successActionResult(killed.snapshot.status === "exited" ? `Background session ${kill.handle} already exited` : `Terminated ${kill.handle}`, { handle: kill.handle, status: killed.snapshot.status }), kill.handle, () => shellTool.debt("shell.kill_background"))
     },
     ListBackground: async (_, { runtime, message }) => {
       const conversationId = conversationIdOf(message)
@@ -556,8 +564,8 @@ function resolveWorktreeContext(
 ): { readonly ok: true; readonly conversationId: string; readonly sandbox: SandboxService; readonly session: SessionCwdService } | { readonly ok: false; readonly result: ActionResult } {
   const conversationId = conversationIdOf(message)
   if (!conversationId) return { ok: false, result: NO_ROOM }
-  const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const sandbox = serviceOf(runtime, sandboxServiceKey)
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   if (!sandbox || !session) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   return { ok: true, conversationId, sandbox, session }
 }

@@ -39,6 +39,22 @@ module fake {
       readonly ttlSeconds?: number
       readonly staleRef?: boolean
     }
+    | {
+      readonly kind: "webpage"
+      readonly id: number
+      readonly url: string
+      readonly displayUrl?: string
+      readonly siteName?: string
+      readonly title?: string
+      readonly description?: string
+      readonly photo?: {
+        readonly id: number
+        readonly bytes: Uint8Array
+        readonly width: number
+        readonly height: number
+        readonly staleRef?: boolean
+      }
+    }
 
   interface Stored {
     readonly id: number
@@ -52,6 +68,8 @@ module fake {
     editDate?: number
     reaction?: string
     readonly media?: FakeMedia
+    readonly entities?: readonly tl.TypeMessageEntity[]
+    readonly replyMarkup?: tl.TypeReplyMarkup
   }
 
   interface Person {
@@ -93,6 +111,24 @@ module fake {
     readonly randomId: string
   }
 
+  export interface BotCallbackRecord {
+    readonly chat: string
+    readonly message: number
+    readonly data: Uint8Array
+  }
+
+  export interface WebAppRecord {
+    readonly simple: boolean
+    readonly chat?: string
+    readonly bot: string
+    readonly url?: string
+    readonly platform: string
+  }
+
+  export type FakeBotCallbackReply =
+    | { readonly message?: string; readonly alert?: boolean; readonly url?: string }
+    | { readonly errorCode: number; readonly errorMessage: string }
+
   interface Session { revoked: boolean }
 
   type NetworkManager = Parameters<RpcCallMiddleware>[0]["manager"]
@@ -108,9 +144,20 @@ module fake {
     readonly forwarded: readonly ForwardedRecord[]
     readonly pins: readonly PinRecord[]
     readonly sentMedia: readonly SentMediaRecord[]
+    readonly botCallbacks: readonly BotCallbackRecord[]
+    readonly webAppRequests: readonly WebAppRecord[]
     readonly loggedOut: number
     readonly asked: Map<string, number>
-    deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string; readonly media?: FakeMedia }): number
+    deliver(chat: string, text: string, options?: {
+      readonly mentioned?: boolean
+      readonly from?: string
+      readonly media?: FakeMedia
+      readonly entities?: readonly tl.TypeMessageEntity[]
+      readonly replyMarkup?: tl.TypeReplyMarkup
+    }): number
+    setBotCommands(chat: string, commands: readonly { readonly command: string; readonly description: string }[]): void
+    setBotCallbackReply(reply: FakeBotCallbackReply): void
+    setWebViewUrl(url: string): void
     holdNextChatList(): { readonly started: Promise<void>; finish(): void }
     holdNextHistory(chat: string): { readonly started: Promise<void>; finish(): void }
     refuseNextHistory(chat: string): void
@@ -247,6 +294,16 @@ module fake {
     const channelPts = new Map<number, number>()
     const sent: { chat: string; text: string }[] = []
     const sendRandomIds: string[] = []
+    const botCallbacks: BotCallbackRecord[] = []
+    const webAppRequests: WebAppRecord[] = []
+    const botCommandsByChat = new Map<string, readonly { readonly command: string; readonly description: string }[]>()
+    let botCallbackReply: FakeBotCallbackReply = { message: "OK", alert: false }
+    let webViewUrl = "https://mini.example.test/app"
+    const botInfoOf = (userId: number, commands: readonly { readonly command: string; readonly description: string }[]): tl.RawBotInfo => ({
+      _: "botInfo",
+      userId,
+      commands: commands.map((entry) => ({ _: "botCommand" as const, command: entry.command, description: entry.description })),
+    })
     const asked = new Map<string, number>()
     const photoHistory = new Map<string, { readonly revision: number; readonly bytes: Uint8Array }[]>()
     const currentPhoto = (key: string) => photoHistory.get(key)?.[0]
@@ -296,6 +353,34 @@ module fake {
     }
 
     function rawMedia(media: FakeMedia, fresh: boolean): tl.TypeMessageMedia {
+      if (media.kind === "webpage") {
+        const photoRef = media.photo === undefined ? undefined : !fresh && media.photo.staleRef === true ? staleRef : freshRef
+        const photo: tl.RawPhoto | undefined = media.photo === undefined
+          ? undefined
+          : {
+            _: "photo",
+            id: Long.fromNumber(media.photo.id),
+            accessHash: accessHash(media.photo.id),
+            fileReference: photoRef ?? freshRef,
+            date: base,
+            sizes: [{ _: "photoSize", type: "x", w: media.photo.width, h: media.photo.height, size: media.photo.bytes.length }],
+            dcId: 2,
+          }
+        return {
+          _: "messageMediaWebPage",
+          webpage: {
+            _: "webPage",
+            id: Long.fromNumber(media.id),
+            url: media.url,
+            displayUrl: media.displayUrl ?? media.url,
+            hash: 1,
+            ...(media.siteName === undefined ? {} : { siteName: media.siteName }),
+            ...(media.title === undefined ? {} : { title: media.title }),
+            ...(media.description === undefined ? {} : { description: media.description }),
+            ...(photo === undefined ? {} : { photo }),
+          },
+        }
+      }
       const fileReference = !fresh && media.staleRef === true ? staleRef : freshRef
       if (media.kind === "photo") {
         const size = media.declaredSize ?? media.bytes.length
@@ -337,6 +422,8 @@ module fake {
         ...(m.editDate === undefined ? {} : { editDate: m.editDate }),
         ...(m.reaction === undefined ? {} : { reactions: { _: "messageReactions", results: [{ _: "reactionCount", reaction: { _: "reactionEmoji", emoticon: m.reaction }, count: 1, chosenOrder: 1 }] } }),
         ...(m.media === undefined ? {} : { media: rawMedia(m.media, fresh) }),
+        ...(m.entities === undefined ? {} : { entities: [...m.entities] }),
+        ...(m.replyMarkup === undefined ? {} : { replyMarkup: m.replyMarkup }),
       }
     }
 
@@ -507,15 +594,20 @@ module fake {
           if (request.location._ === "inputPhotoFileLocation" || request.location._ === "inputDocumentFileLocation") {
             const wantKind = request.location._ === "inputPhotoFileLocation" ? "photo" : "document"
             const targetId = request.location.id.toNumber()
-            const found = messages.find((m) => m.media?.kind === wantKind && m.media.id === targetId)?.media
-            if (found === undefined) return rpcError(400, "LOCATION_INVALID")
+            const foundBytes = messages.find((m) => {
+              if (m.media === undefined) return false
+              if (m.media.kind === wantKind && m.media.id === targetId) return true
+              return wantKind === "photo" && m.media.kind === "webpage" && m.media.photo?.id === targetId
+            })
+            const bytes = foundBytes?.media?.kind === "webpage" ? foundBytes.media.photo?.bytes : foundBytes?.media?.bytes
+            if (bytes === undefined) return rpcError(400, "LOCATION_INVALID")
             if (Buffer.compare(Buffer.from(request.location.fileReference), Buffer.from(freshRef)) !== 0) return rpcError(400, "FILE_REFERENCE_EXPIRED")
             const held = heldMedia.shift()
             if (held !== undefined) {
               held.started()
               await held.finished
             }
-            return { _: "upload.file", type: { _: "storage.fileUnknown" }, mtime: base, bytes: found.bytes.slice(offset, offset + request.limit) }
+            return { _: "upload.file", type: { _: "storage.fileUnknown" }, mtime: base, bytes: bytes.slice(offset, offset + request.limit) }
           }
           return rpcError(400, "LOCATION_INVALID")
         }
@@ -708,6 +800,7 @@ module fake {
           const person = people.find((p) => `user:${p.id}` === key)
           if (person === undefined) return rpcError(400, "USER_ID_INVALID")
           const image = currentPhoto(key)
+          const commands = botCommandsByChat.get(key)
           return {
             _: "users.userFull",
             fullUser: {
@@ -718,6 +811,7 @@ module fake {
               notifySettings: { _: "peerNotifySettings" },
               commonChatsCount: person.commonChatsCount ?? 0,
               ...(image === undefined ? {} : { profilePhoto: profilePhotoTl(image.revision, image.bytes.length, base) }),
+              ...(commands === undefined ? {} : { botInfo: botInfoOf(person.id, commands) }),
             },
             chats: [],
             users: [userOf(person)],
@@ -732,6 +826,7 @@ module fake {
             { _: "chatParticipantAdmin", userId: 2001, inviterId: ownerId, date: base },
             { _: "chatParticipant", userId: 2002, inviterId: ownerId, date: base + 10 },
           ]
+          const commands = botCommandsByChat.get(key)
           return {
             _: "messages.chatFull",
             fullChat: {
@@ -740,6 +835,7 @@ module fake {
               about: chatBios.get(key) ?? "",
               participants: { _: "chatParticipants", chatId: request.chatId, participants, version: 1 },
               notifySettings: { _: "peerNotifySettings" },
+              ...(commands === undefined ? {} : { botInfo: [botInfoOf(2001, commands)] }),
             },
             chats: [chatObject(chat)],
             users: usersById([ownerId, 2001, 2002]),
@@ -751,6 +847,7 @@ module fake {
           if (chat === undefined || !key.startsWith("channel:")) return rpcError(400, "CHANNEL_INVALID")
           const id = Number(key.split(":")[1])
           const canViewParticipants = channelCanView.get(key) ?? false
+          const commands = botCommandsByChat.get(key)
           return {
             _: "messages.chatFull",
             fullChat: {
@@ -765,7 +862,7 @@ module fake {
               chatPhoto: { _: "photoEmpty", id: Long.ZERO },
               notifySettings: { _: "peerNotifySettings" },
               pts: channelPts.get(id) ?? 1,
-              botInfo: [],
+              botInfo: commands === undefined ? [] : [botInfoOf(2001, commands)],
             },
             chats: [chatObject(chat)],
             users: [],
@@ -907,6 +1004,37 @@ module fake {
           })
           return wrap([])
         }
+        case "messages.getBotCallbackAnswer": {
+          const key = keyOfInput(request.peer)
+          if (chatOf(key) === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
+          const match = messages.find((m) => m.chat === key && m.id === request.msgId)
+          if (match === undefined) return rpcError(400, "MESSAGE_ID_INVALID")
+          botCallbacks.push({ chat: key, message: request.msgId, data: new Uint8Array(request.data ?? new Uint8Array()) })
+          if ("errorCode" in botCallbackReply) return rpcError(botCallbackReply.errorCode, botCallbackReply.errorMessage)
+          return {
+            _: "messages.botCallbackAnswer",
+            ...(botCallbackReply.alert === true ? { alert: true } : {}),
+            ...(botCallbackReply.url === undefined ? {} : { hasUrl: true, url: botCallbackReply.url }),
+            ...(botCallbackReply.message === undefined ? {} : { message: botCallbackReply.message }),
+            cacheTime: 0,
+          }
+        }
+        case "messages.requestWebView":
+        case "messages.requestSimpleWebView": {
+          const simple = request._ === "messages.requestSimpleWebView"
+          const chatKey = simple ? undefined : keyOfInput(request.peer)
+          const botKey = keyOfInput(request.bot)
+          if (chatKey !== undefined && chatOf(chatKey) === undefined && !people.some((p) => `user:${p.id}` === chatKey)) return rpcError(400, "PEER_ID_INVALID")
+          if (!people.some((p) => `user:${p.id}` === botKey)) return rpcError(400, "USER_ID_INVALID")
+          webAppRequests.push({
+            simple,
+            ...(chatKey === undefined ? {} : { chat: chatKey }),
+            bot: botKey,
+            ...(request.url === undefined ? {} : { url: request.url }),
+            platform: request.platform,
+          })
+          return { _: "webViewResultUrl", url: webViewUrl }
+        }
         case "messages.sendMedia": {
           const key = keyOfInput(request.peer)
           const chat = chatOf(key)
@@ -1002,7 +1130,7 @@ module fake {
         packetCodec: () => new IntermediatePacketCodec(),
       },
       rpc: (ctx) => answer(ctx.request, ctx.manager),
-      sent, sendRandomIds, forwarded, pins, sentMedia, asked,
+      sent, sendRandomIds, forwarded, pins, sentMedia, botCallbacks, webAppRequests, asked,
       get loggedOut() { return loggedOut },
       deliver(key, text, options = {}) {
         const chat = chatOf(key)
@@ -1011,11 +1139,16 @@ module fake {
           id: nextId++, chat: key, ...(chat.kind === "DirectMessage" || chat.kind === "BroadcastChannel" ? {} : { from: options.from ?? "user:2001" }),
           date: now(), text, out: false, mentioned: options.mentioned === true,
           ...(options.media === undefined ? {} : { media: options.media }),
+          ...(options.entities === undefined ? {} : { entities: options.entities }),
+          ...(options.replyMarkup === undefined ? {} : { replyMarkup: options.replyMarkup }),
         }
         messages.push(created)
         push(wrap([updateOf(created)]))
         return created.id
       },
+      setBotCommands(chat, commands) { botCommandsByChat.set(chat, commands) },
+      setBotCallbackReply(reply) { botCallbackReply = reply },
+      setWebViewUrl(url) { webViewUrl = url },
       holdNextChatList() { return createHold((gate) => { heldList = gate }) },
       holdNextSendAnswer() { return createHold((gate) => { heldSend = gate }) },
       holdNextPhoto() { return createHold((gate) => { heldPhoto = gate }) },

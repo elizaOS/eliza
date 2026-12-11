@@ -1,12 +1,13 @@
-// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import {
-  SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackSectionName, SlackSendWire,
+  SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackRunCommandWire, SlackSectionName, SlackSendWire,
   SlackSignInRequestWire, SlackSignInReturnWire, SlackUploadFileWire, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAccountView,
 } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
 import type { SlackActivity } from "./activity.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
+import { decideSlackCommand, formatSlackShrugText, parseSlackSlashCommand, slackBuiltinCommands } from "./rich.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
 export interface SlackRoutePorts {
@@ -230,6 +231,26 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "GET", path: `${account}/search`, query: [{ key: "query", accepts: any }, { key: "page", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,2}" } }], handler: (input) => answered(
       workspaces.search(parameter(input, "accountId"), input.query.get("query") ?? "", input.query.has("page") ? Number(input.query.get("page")) : undefined),
     ) },
+    { method: "GET", path: `${account}/commands`, handler: (input) => answered(effect {
+      try accounts.get(parameter(input, "accountId"))
+      return { commands: slackBuiltinCommands }
+    }) },
+    { method: "POST", path: `${account}/commands`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
+      const given = try bodyOf(input, SlackRunCommandWire)
+      const channel = given.channel.trim()
+      const command = parseSlackSlashCommand(given.command)
+      const text = (given.text ?? "").trim()
+      if (decideSlackCommand(command, channel, text) === "SlackCommandRefused") {
+        throw new SlackBadRequest({ message: "Unsupported Slack slash command or missing required arguments." })
+      }
+      const effectiveText = command === "SlackCmdShrug" ? formatSlackShrugText(text) : text
+      if (slackMessageTooLong(effectiveText)) throw new SlackBadRequest({ message: "A Slack command argument over 40,000 characters cannot be sent." })
+      const threadTs = try resolveUploadThreadTs(given.threadTs)
+      if (threadTs !== undefined && command === "SlackCmdMe") {
+        throw new SlackBadRequest({ message: "Slack /me messages cannot be posted inside a thread." })
+      }
+      return try workspaces.runCommand(parameter(input, "accountId"), channel, command, text, threadTs)
+    }) },
     { method: "GET", path: "/api/slack/drafts", handler: () => answered(Effect.map(drafts.list(), (listed) => ({ drafts: listed }))) },
     { method: "POST", path: "/api/slack/drafts/{draftId}/revise", maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackReviseWire)

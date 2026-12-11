@@ -95,7 +95,7 @@ export const modelFile = (abs: string, spec: string, observe?: (file: string) =>
   });
 };
 const ancestors = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...ancestors(dirname(dir))]);
-export const modelTag = (text: string) => /@model\s+(\S+)/.exec(text)?.[1];
+export const modelTags = (text: string) => [...new Set([...text.matchAll(/@model\s+(\S+)/g)].map((m) => m[1]))];
 
 const skippedSource = /(^|\/)(node_modules|\.[^/]+)\/|\.(test|spec|stories|meta)\.tsx?$|\.d\.ts$/;
 export const isComponentSource = (file: string) => file.endsWith(".tsx") && !skippedSource.test(file);
@@ -116,9 +116,11 @@ const sibling = (abs: string, name: string, kind: "meta" | "stories") => ["tsx",
 /** The files beside a component that change its stories, present or not: metadata, hand-written stories, its model. */
 export function beside(abs: string, names: string[], sourceText?: string): string[] {
   const content = sourceText ?? (existsSync(abs) ? readFileSync(abs, "utf8") : undefined);
-  const spec = content ? modelTag(content) : undefined;
-  const model = spec && modelFile(abs, spec);
-  return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...(model ? [model] : [])];
+  const models = content ? [...new Set(modelTags(content).flatMap((spec) => {
+    const file = modelFile(abs, spec);
+    return file ? [file] : [];
+  }))] : [];
+  return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...models];
 }
 
 /**
@@ -389,7 +391,8 @@ function shape(ts: typeof TS, checker: TS.TypeChecker, type: TS.Type, text: stri
   if (whole.getCallSignatures().length) return { kind: "function" };
   if (checker.isArrayType(whole) || checker.isTupleType(whole)) return { kind: "array" };
   if (parts.some((t) => /^(ReactElement|ReactPortal|Element)$/.test((t.aliasSymbol ?? t.symbol)?.name ?? ""))) return { kind: "node" };
-  if (all(ts.TypeFlags.BooleanLike)) return { kind: "boolean" };
+  if (all(ts.TypeFlags.BooleanLike) && (parts.some((t) => Boolean(t.flags & ts.TypeFlags.Boolean))
+    || (parts.some((t) => checker.typeToString(t) === "true") && parts.some((t) => checker.typeToString(t) === "false")))) return { kind: "boolean" };
   if (all(ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral)) {
     const options = parts.map((t) => (t.isLiteral() ? (t.value as string | number) : checker.typeToString(t) === "true"));
     const at = (option: unknown) => {
@@ -477,9 +480,15 @@ export function analyze(built: TS.Program, abs: string): Found[] {
   if (!file || !module) return [];
   const own = (d: TS.Declaration) => !built.isSourceFileFromExternalLibrary(d.getSourceFile()) && !built.isSourceFileDefaultLibrary(d.getSourceFile());
   const pkg = packageOf(dirname(abs));
-  const spec = modelTag(file.text);
-  const model = spec && modelFile(abs, spec, undefined, pkg.dir);
-  const gen = model && built.getSourceFile(model);
+  const fallbackSpec = modelTags(file.text)[0];
+  const gens = new Map<string, TS.SourceFile | undefined>();
+  const genFor = (spec: string) => {
+    if (!gens.has(spec)) {
+      const model = modelFile(abs, spec, undefined, pkg.dir);
+      gens.set(spec, model ? built.getSourceFile(model) : undefined);
+    }
+    return gens.get(spec);
+  };
   const citations = readCitations(file.text);
   const uses = genUses(ts, file);
 
@@ -494,7 +503,10 @@ export function analyze(built: TS.Program, abs: string): Found[] {
     const metaSource = sibling(abs, exportOf.name, "meta").map((path) => built.getSourceFile(path)).find(Boolean);
     const meta = metaSource && readMeta(ts, checker, metaSource);
     const manual = sibling(abs, exportOf.name, "stories").find(existsSync);
-    const { model, state } = (gen && tags("model").length ? readModel(ts, checker, gen, spec) : undefined) ?? {};
+    const modelTagList = tags("model");
+    const spec = modelTagList.length ? (modelTagList[0]?.split(/\s+/)[0] || fallbackSpec) : undefined;
+    const gen = spec ? genFor(spec) : undefined;
+    const { model, state } = (gen && spec ? readModel(ts, checker, gen, spec) : undefined) ?? {};
 
     const binding = body(ts, decl)?.parameters[0]?.name;
     const taken = new Map((binding && ts.isObjectBindingPattern(binding) ? binding.elements : []).filter((e) => !e.dotDotDotToken).map((e) => [(e.propertyName ?? e.name).getText(), e.initializer]));
@@ -534,7 +546,7 @@ export function analyze(built: TS.Program, abs: string): Found[] {
       meta,
       manual: manual ? readManual(ts, built, manual) : undefined,
       model,
-      ...(gen && tags("model").length && !model ? { unlinked: `@model ${spec} has no state to show: ${moduleOf(spec!)}.ts exports no \`initial\`; name the spec whose model holds what it shows` } : {}),
+      ...(gen && spec && !model ? { unlinked: `@model ${spec} has no state to show: ${moduleOf(spec)}.ts exports no \`initial\`; name the spec whose model holds what it shows` } : {}),
       design: tags("design"),
       inherited: symbols.filter((p) => !p.declarations?.some(own)).map((p) => p.name),
       ...(children.length ? { children } : {}),

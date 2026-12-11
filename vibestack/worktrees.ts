@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { isRecord } from "./config.ts";
 import { onPath, tryLock, writeWhole } from "./run.ts";
+import { pool } from "./util.ts";
 import { AGENT_HOSTS, IN_REPO_WORKTREES, noteCommand, REGISTRY, unlinkWorktreeHook, vibestackCommand, WORKTREE_DIR, type AgentHost } from "./skill-links.ts";
 
 /** Who can make a worktree: `gemini` stands for Antigravity and Gemini CLI, `cursor` for Cursor and Grok Build's Agents Window, `droid` for Factory. */
@@ -135,27 +136,19 @@ const fate = (w: Worktree, idle: boolean): Fate => {
 
 const run = promisify(execFile);
 
-async function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+async function git(cwd: string, args: string[], input?: string): Promise<{ ok: boolean; out: string }> {
   try {
+    if (input !== undefined) {
+      const { exec } = await import("./run.ts");
+      const res = await exec("git", args, cwd, { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, input);
+      return res.status === 0 && !res.stopped ? { ok: true, out: res.stdout } : { ok: false, out: res.stderr || res.stdout || res.stopped || "git failed" };
+    }
     const { stdout } = await run("git", args, { cwd, maxBuffer: 1 << 26, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } });
     return { ok: true, out: stdout };
   } catch (e) {
     const failed = e as { stdout?: string; stderr?: string; message: string };
     return { ok: false, out: failed.stderr || failed.stdout || failed.message };
   }
-}
-
-async function pool<T, R>(items: readonly T[], work: (item: T) => Promise<R>, concurrency = os.availableParallelism() * 2): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await work(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, concurrency)) }, lane));
-  return results;
 }
 
 const DU_CONCURRENCY = 4;
@@ -169,7 +162,7 @@ function vibestackCacheRoot(): string {
 async function size(dir: string): Promise<number> {
   if (!fs.existsSync(dir)) return 0;
   try {
-    const { stdout } = await run("du", ["-sk", dir], { maxBuffer: 1 << 20 });
+    const { stdout } = await run("du", ["-sk", "--", dir], { maxBuffer: 1 << 20 });
     return Number(stdout.split(/\s/)[0]) * 1024 || 0;
   } catch (e) {
     return Number((e as { stdout?: string }).stdout?.split(/\s/)[0]) * 1024 || 0;
@@ -281,7 +274,7 @@ async function mergedHeads(main: string, baseBranch: string): Promise<Set<string
 /** Whether a commit was ever made in this worktree or on its branch, so a fresh checkout of the base never counts as merged work. */
 async function worked(main: string, worktree: string, branch: string | undefined): Promise<boolean> {
   const logs = await Promise.all([
-    git(worktree, ["log", "-g", "--format=%gs", "HEAD", "--"]),
+    ...(fs.existsSync(worktree) ? [git(worktree, ["log", "-g", "--format=%gs", "HEAD", "--"])] : []),
     ...(branch ? [git(main, ["log", "-g", "--format=%gs", `refs/heads/${branch}`, "--"])] : []),
   ]);
   return logs.some(({ ok, out }) => ok && out.split("\n").some((line) => MADE_HERE.test(line)));
@@ -318,7 +311,10 @@ async function holdsWork(repo: string): Promise<boolean> {
   const made = new Set(entries.filter(({ subject }) => MADE_IN_NESTED.test(subject) && !RECEIVED.test(subject)).map(({ commit }) => commit));
   const recorded = await Promise.all(records.out.split("\n").filter(Boolean).map((file) => fs.promises.readFile(path.resolve(repo, file), "utf8").catch(() => "")));
   const received = new Set([...entries.filter(({ subject }) => RECEIVED.test(subject)).map(({ commit }) => commit), ...recorded.flatMap((text) => text.match(/^[0-9a-f]{40,64}\b/gm) ?? [])].filter((commit) => !made.has(commit)));
-  const unaccounted = await git(repo, ["rev-list", "--max-count=1", "--ignore-missing", "--all", "--not", "--remotes", ...received]);
+  const receivedList = [...received];
+  const unaccounted = receivedList.length > 500
+    ? await git(repo, ["rev-list", "--max-count=1", "--ignore-missing", "--all", "--stdin"], ["--not", "--remotes", ...receivedList].join("\n") + "\n")
+    : await git(repo, ["rev-list", "--max-count=1", "--ignore-missing", "--all", "--not", "--remotes", ...receivedList]);
   return !unaccounted.ok || unaccounted.out.trim() !== "";
 }
 
@@ -358,8 +354,8 @@ async function repository(cwd: string): Promise<Place> {
   return { main: (await list(cwd))[0].path, common: commonOut, current };
 }
 
-/** A checkout under a directory where agents keep worktrees; `gitdir` is absent for a full clone. */
-interface Link { top: string; dir: string; gitdir?: string }
+/** A checkout under a directory where agents keep worktrees; `gitdir` is absent for a full clone or non-git entry. */
+interface Link { top: string; dir: string; gitdir?: string; topHasOther?: boolean }
 
 /** Where agents keep worktrees: this machine's agent homes, and this repository's own places. */
 const agentRoots = (main: string) => [
@@ -379,7 +375,7 @@ const within = (parent: string, dir: string) => {
 /** The repository a `.git` file names: a linked worktree's administrative directory sits in its `worktrees/`. */
 const repositoryOf = (gitdir: string) => path.basename(path.dirname(gitdir)) === "worktrees" ? path.dirname(path.dirname(gitdir)) : gitdir;
 
-/** Every checkout one level or two under the agent roots; a directory that cannot be read counts as a clone, never as an orphan. */
+/** Every checkout one level or two under the agent roots; symlinks and directories holding non-git siblings are never wiped as a whole. */
 function agentLinks(main: string): Link[] {
   const links: Link[] = [];
   for (const root of agentRoots(main)) {
@@ -387,13 +383,35 @@ function agentLinks(main: string): Link[] {
     try { names = fs.readdirSync(root); } catch { continue; }
     for (const name of names) {
       const top = path.join(root, name);
-      if (!fs.statSync(top, { throwIfNoEntry: false })?.isDirectory()) continue;
+      const topStat = fs.lstatSync(top, { throwIfNoEntry: false });
+      if (!topStat || !topStat.isDirectory() || topStat.isSymbolicLink()) continue;
       try {
-        const children = fs.readdirSync(top, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(top, e.name));
-        for (const dir of [top, ...children]) {
-          const dotgit = fs.statSync(path.join(dir, ".git"), { throwIfNoEntry: false });
-          if (dotgit?.isDirectory()) links.push({ top, dir });
-          else if (dotgit?.isFile()) links.push({ top, dir, gitdir: gitdirOf(dir) });
+        const topDotGit = fs.lstatSync(path.join(top, ".git"), { throwIfNoEntry: false });
+        if (topDotGit?.isDirectory()) {
+          links.push({ top, dir: top });
+          continue;
+        }
+        if (topDotGit?.isFile()) {
+          links.push({ top, dir: top, gitdir: gitdirOf(top) });
+          continue;
+        }
+        const entries = fs.readdirSync(top, { withFileTypes: true });
+        let topHasOther = false;
+        const childLinks: Link[] = [];
+        for (const entry of entries) {
+          if (entry.name === ".DS_Store") continue;
+          if (!entry.isDirectory() || entry.isSymbolicLink()) {
+            topHasOther = true;
+            continue;
+          }
+          const dir = path.join(top, entry.name);
+          const dotgit = fs.lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false });
+          if (dotgit?.isDirectory()) childLinks.push({ top, dir });
+          else if (dotgit?.isFile()) childLinks.push({ top, dir, gitdir: gitdirOf(dir) });
+          else topHasOther = true;
+        }
+        for (const link of childLinks) {
+          links.push(topHasOther ? { ...link, topHasOther: true } : link);
         }
       } catch {
         links.push({ top, dir: top });
@@ -474,10 +492,20 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
   let orphans: Orphan[] = [];
   if (options.orphans && links.length) {
     const claimed = new Set([...realPaths, ...worktrees.flatMap((w) => w.relink ? [real(w.relink)] : [])]);
+    const isOrphanLink = ({ dir, gitdir }: Link) => gitdir !== undefined && confirmedMissing(repositoryOf(gitdir)) && !claimed.has(real(dir));
     const tops = [...new Set(links.map((link) => link.top))].filter((top) => !within(main, top));
-    const gone = tops.filter((top) => links.filter((link) => link.top === top)
-      .every(({ dir, gitdir }) => gitdir !== undefined && confirmedMissing(repositoryOf(gitdir)) && !claimed.has(real(dir))));
-    orphans = await pool(gone, async (top) => ({ path: top, nested: await orphanWork(top) }), GIT_INVENTORY_CONCURRENCY);
+    const gone: string[] = [];
+    for (const top of tops) {
+      const ofTop = links.filter((link) => link.top === top);
+      if (!ofTop.some((link) => link.topHasOther) && ofTop.every(isOrphanLink)) {
+        gone.push(top);
+      } else {
+        for (const link of ofTop) {
+          if (link.dir !== top && isOrphanLink(link)) gone.push(link.dir);
+        }
+      }
+    }
+    orphans = await pool(gone, async (target) => ({ path: target, nested: await orphanWork(target) }), GIT_INVENTORY_CONCURRENCY);
   }
   return { main, base, worktrees, orphans };
 }
@@ -759,7 +787,8 @@ async function postCheckout(cwd: string, [old = "", , flag, ...rest]: string[]) 
   const linked = /^0+$/.test(old) && flag === "1" ? await linkedWorktree(cwd) : undefined;
   if (!linked) return;
   const terminal = rest.includes("--tty") || process.stderr.isTTY;
-  const born = Math.floor(fs.statSync(linked.gitDir).birthtimeMs);
+  const gitDirStat = fs.statSync(linked.gitDir);
+  const born = Math.floor(gitDirStat.birthtimeMs || gitDirStat.ctimeMs);
   await reconcile(linked.place, (registry, listed, adopted) => {
     const made = linked.where(listed);
     if (!made || !(adopted.has(made.path) || Date.parse(registry.worktrees[made.path].createdAt) < born)) return;
@@ -885,10 +914,11 @@ async function addWorktree(cwd: string, name: string, purpose: string, base?: st
   const dir = name.replaceAll("/", "-");
   if (!(await git(main, ["check-ref-format", "--branch", name])).ok || dir.startsWith(".")) throw new Error(`${name} cannot name a worktree and its branch`);
   const from = base ?? await baseRef(main) ?? "HEAD";
+  if (from.startsWith("-")) throw new Error(`${from} cannot name a base revision`);
   if (!base && from.startsWith("origin/")) await git(main, ["fetch", "--quiet", "origin", from.slice("origin/".length)]);
   await ensureIgnored(place);
   const target = path.join(main, WORKTREE_DIR, dir);
-  const added = await git(main, ["worktree", "add", "--no-track", "-b", name, target, from]);
+  const added = await git(main, ["worktree", "add", "--no-track", "-b", name, "--", target, from]);
   if (!added.ok) throw new Error(added.out.trim());
   let made = target;
   await reconcile(place, (registry, listed) => {
@@ -940,17 +970,17 @@ export async function cleanCommand(cwd: string, args: string[]): Promise<number>
   const removed: string[] = [];
   const repaired: string[] = [];
   if (relinks.length) {
-    const fixed = await git(repo.main, ["worktree", "repair", ...relinks]);
+    const fixed = await git(repo.main, ["worktree", "repair", "--", ...relinks]);
     if (fixed.ok) repaired.push(...relinks);
     else failed.push({ path: repo.main, error: fixed.out.trim() });
   }
   for (const w of doomed) {
-    const gone = await git(repo.main, ["-c", "status.showUntrackedFiles=normal", "worktree", "remove", w.path]);
+    const gone = await git(repo.main, ["-c", "status.showUntrackedFiles=normal", "worktree", "remove", "--", w.path]);
     if (!gone.ok) { failed.push({ path: w.path, error: gone.out.trim() }); continue; }
     removed.push(w.path);
     if (!w.integrated || !w.branch || !w.head) continue;
     const tip = await git(repo.main, ["rev-parse", "--verify", "-q", `refs/heads/${w.branch}`]);
-    if (tip.ok && tip.out.trim() === w.head) await git(repo.main, ["branch", "-D", w.branch]);
+    if (tip.ok && tip.out.trim() === w.head) await git(repo.main, ["branch", "-D", "--", w.branch]);
   }
   for (const o of loose) {
     try { fs.rmSync(o.path, { recursive: true, force: true }); removed.push(o.path); } catch (e) { failed.push({ path: o.path, error: (e as Error).message }); }

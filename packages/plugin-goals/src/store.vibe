@@ -1,0 +1,175 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import type { IAgentRuntime } from "@elizaos/core"
+import {
+  Schemas,
+  checkinsFor,
+  mayImportGoal,
+  visibleGoals,
+  type GoalReviewEntry,
+  type GoalViewFilter,
+  type GoalViewRow,
+} from "../gen/goals.effect.vibe"
+
+export error GoalDirectoryFailed { reason: string }
+
+export service GoalDirectory {
+  listForOwner(ownerId: string): GoalViewRow[]!GoalDirectoryFailed
+  checkinsForOwner(ownerId: string, goalId: string): GoalReviewEntry[]!GoalDirectoryFailed
+  insertMissing(row: GoalViewRow): boolean!GoalDirectoryFailed
+}
+
+export interface GoalCache {
+  getCache<T>(key: string): Promise<T | undefined>
+  setCache<T>(key: string, value: T): Promise<boolean>
+  deleteCache(key: string): Promise<boolean>
+}
+
+export interface RuntimeGoalDirectory extends GoalDirectory.Shape {
+  recordCheckin(entry: GoalReviewEntry): boolean!GoalDirectoryFailed
+  upsertGoal(row: GoalViewRow): GoalViewRow!GoalDirectoryFailed
+}
+
+export interface GoalDirectorySeed {
+  readonly goals?: readonly GoalViewRow[]
+  readonly checkins?: readonly GoalReviewEntry[]
+}
+
+const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
+const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReviewEntry))
+const rowsKey = (ownerId: string) => `goals:directory:${ownerId}:rows`
+const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${ownerId}:checkins:${goalId}`
+
+function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
+  const detail = cause instanceof Error ? cause.message : String(cause)
+  return new GoalDirectoryFailed({ reason: `Goal directory ${operation} failed: ${detail}` })
+}
+
+export function createMemoryGoalCache(): GoalCache {
+  const store = new Map<string, unknown>()
+  return {
+    getCache: async <T>(key: string) => store.get(key) as T | undefined,
+    setCache: async <T>(key: string, value: T) => { store.set(key, value); return true },
+    deleteCache: async (key: string) => store.delete(key),
+  }
+}
+
+export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirectory!! {
+  const serialize = (try Semaphore.make(1)).withPermits(1)
+
+  effect function readRows(ownerId: string): GoalViewRow[]!GoalDirectoryFailed {
+    const raw = try tryPromise({
+      try: () => cache.getCache<unknown>(rowsKey(ownerId)),
+      catch: (cause) => cacheFailure("read rows", cause),
+    })
+    if (raw === undefined) return []
+    const decoded = decodeRows(raw)
+    if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
+    return [...decoded.value]
+  }
+
+  effect function writeRows(ownerId: string, rows: readonly GoalViewRow[]): void!GoalDirectoryFailed {
+    const saved = try tryPromise({
+      try: () => cache.setCache(rowsKey(ownerId), [...rows]),
+      catch: (cause) => cacheFailure("write rows", cause),
+    })
+    if (!saved) throw new GoalDirectoryFailed({ reason: `Cache refused to persist goals for owner "${ownerId}".` })
+  }
+
+  effect function readEntries(ownerId: string, goalId: string): GoalReviewEntry[]!GoalDirectoryFailed {
+    const raw = try tryPromise({
+      try: () => cache.getCache<unknown>(checkinsKey(ownerId, goalId)),
+      catch: (cause) => cacheFailure("read check-ins", cause),
+    })
+    if (raw === undefined) return []
+    const decoded = decodeEntries(raw)
+    if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
+    return [...decoded.value]
+  }
+
+  effect function writeEntries(ownerId: string, goalId: string, entries: readonly GoalReviewEntry[]): void!GoalDirectoryFailed {
+    const saved = try tryPromise({
+      try: () => cache.setCache(checkinsKey(ownerId, goalId), [...entries]),
+      catch: (cause) => cacheFailure("write check-ins", cause),
+    })
+    if (!saved) throw new GoalDirectoryFailed({ reason: `Cache refused to persist check-ins for goal "${goalId}".` })
+  }
+
+  return {
+    listForOwner: (ownerId) => effect {
+      if (ownerId === "") return []
+      return try readRows(ownerId)
+    },
+    checkinsForOwner: (ownerId, goalId) => effect {
+      if (ownerId === "" || goalId === "") return []
+      return try readEntries(ownerId, goalId)
+    },
+    insertMissing: (row) => serialize(effect {
+      if (row.ownerId === "" || row.goalId === "") return false
+      const existing = try readRows(row.ownerId)
+      const known = [...new Set(existing.map((goal) => goal.goalId))]
+      if (!mayImportGoal(row, row.ownerId, known)) return false
+      try writeRows(row.ownerId, [...existing, row])
+      return true
+    }),
+    upsertGoal: (row) => serialize(effect {
+      if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
+      const existing = try readRows(row.ownerId)
+      const next = [...existing.filter((goal) => goal.goalId !== row.goalId), row]
+      try writeRows(row.ownerId, next)
+      return row
+    }),
+    recordCheckin: (entry) => serialize(effect {
+      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
+      const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
+      const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
+      try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
+      return true
+    }),
+  }
+}
+
+export function runtimeGoalDirectoryLayer(cache: GoalCache): Layer.Layer<GoalDirectory> {
+  return Layer.effect(GoalDirectory, runtimeGoalDirectory(cache))
+}
+
+export effect function inMemoryGoalDirectory(seed: GoalDirectorySeed = {}): RuntimeGoalDirectory!GoalDirectoryFailed {
+  const store = try runtimeGoalDirectory(createMemoryGoalCache())
+  for (const row of seed.goals ?? []) try store.upsertGoal(row)
+  for (const entry of seed.checkins ?? []) try store.recordCheckin(entry)
+  return store
+}
+
+export function inMemoryGoalDirectoryLayer(seed: GoalDirectorySeed = {}): Layer.Layer<GoalDirectory, GoalDirectoryFailed> {
+  return Layer.effect(GoalDirectory, inMemoryGoalDirectory(seed))
+}
+
+const runtimeDirectories = new WeakMap<IAgentRuntime, Promise<RuntimeGoalDirectory>>()
+
+export function runtimeGoalDirectoryFor(runtime: IAgentRuntime): Promise<RuntimeGoalDirectory> {
+  const existing = runtimeDirectories.get(runtime)
+  if (existing !== undefined) return existing
+  const created = runPromise(runtimeGoalDirectory(runtime))
+  runtimeDirectories.set(runtime, created)
+  return created
+}
+
+export effect function listGoals(ownerId: string, filter: GoalViewFilter) {
+  if (ownerId === "") return []
+  const directory = try GoalDirectory
+  return visibleGoals(try directory.listForOwner(ownerId), ownerId, filter)
+}
+
+export effect function listGoalHistory(ownerId: string, goalId: string) {
+  if (ownerId === "" || goalId === "") return []
+  const directory = try GoalDirectory
+  return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
+}
+
+export effect function importLegacyGoal(ownerId: string, row: GoalViewRow) {
+  if (ownerId === "") return false
+  const directory = try GoalDirectory
+  const existing = try directory.listForOwner(ownerId)
+  const known = [...new Set(existing.map((goal) => goal.goalId))]
+  if (!mayImportGoal(row, ownerId, known)) return false
+  return try directory.insertMissing(row)
+}

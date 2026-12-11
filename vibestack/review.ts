@@ -75,14 +75,27 @@ export function defines(rule: Rule): string[] {
   let cached = definesCache.get(rule);
   if (cached) return cached;
   const variants: string[] = [];
-  let inType = false;
+  let typeBody: string[] | undefined;
+  const flushType = () => {
+    if (!typeBody) return;
+    const joined = typeBody.join("\n");
+    if (joined.includes("|") || joined.includes("(")) {
+      for (const line of typeBody) {
+        for (const m of line.matchAll(/(?:^|\|)\s*([A-Z]\w*)\s*(?=\(|\||$)/g)) variants.push(m[1]);
+      }
+    }
+    typeBody = undefined;
+  };
   for (const line of bare(rule.code).split("\n")) {
     const declared = line.match(/^\s*(?:pure\s+)?(?:def|val|type|import|var|const)\b/);
-    if (declared) inType = /^\s*type\s+\w+\s*=/.test(line);
-    if (!inType) continue;
-    const after = declared ? line.slice(line.indexOf("=") + 1) : line;
-    for (const m of after.matchAll(/(?:^|\|)\s*([A-Z]\w*)\s*(?=\(|\||$)/g)) variants.push(m[1]);
+    if (declared) {
+      flushType();
+      if (/^\s*type\s+\w+\s*=/.test(line)) typeBody = [line.slice(line.indexOf("=") + 1)];
+      continue;
+    }
+    if (typeBody) typeBody.push(line);
   }
+  flushType();
   cached = [...rule.defs, ...variants];
   definesCache.set(rule, cached);
   return cached;

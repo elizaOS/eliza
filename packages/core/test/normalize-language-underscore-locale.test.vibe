@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeLanguage } from "../src/i18n/language.vibe"
+
+it('normalizeLanguage accepts underscore locales like es_MX and zh_CN (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeLanguage("es_MX"), "es")
+  assert.strictEqual(normalizeLanguage("zh_CN"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("pt_BR"), "pt")
+  assert.strictEqual(normalizeLanguage("fil_PH"), "tl")
+  assert.strictEqual(normalizeLanguage("es-MX"), "es")
+  assert.strictEqual(normalizeLanguage("zh-CN"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("fr_FR"), "en")
+})

@@ -8,7 +8,7 @@ import { opaqueId } from node
 
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import {
-  Machine, canAnswerHeldPull, canCancel, canCloseConnection, canConnect, canLapse, canReply, canSend, currentConnection, handedOver, hasWork, isCurrent, machine,
+  Machine, canAnswerHeldPull, canCancel, canCloseConnection, canConnect, canLapse, canReply, canSend, currentConnection, enabled, handedOver, hasWork, isCurrent, machine,
   type Channel, type ChannelStep, type Event, type Outcome,
 } from "../../gen/agent__surfaceChannel.effect.vibe"
 import { fileReceipt } from "../../gen/_machine.ts"
@@ -44,6 +44,8 @@ export interface SurfaceChannel {
   currentConnection(): (string | null)!!
   send(command: SurfaceCommand): SurfaceAnswer!SurfaceRefused
   shutdown(): void!!
+  step(event: Event): (ChannelStep | undefined)!!
+  state(): Channel!!
   readonly routes: readonly LocalRoute[]
   readonly run: Run
 }
@@ -309,6 +311,13 @@ export effect function openSurfaceChannel() {
         if (!state.closed) try stepped({ type: "shutdown" })
       })
     },
+    step: effect (event: Event) => {
+      return try serial(effect {
+        if (!enabled(try model.get(), event)) return undefined
+        return try stepped(event)
+      })
+    },
+    state: () => model.get(),
     routes: [
       route("/api/surface/connect", connect),
       route("/api/surface/pull", pull),

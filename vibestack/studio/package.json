@@ -1,6 +1,6 @@
 {
   "name": "vibestack-studio",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": false,
   "description": "Standalone Vibestack Studio UI and server for Vibestack specs.",
   "license": "MIT",
@@ -28,7 +28,6 @@
   },
   "files": [
     "dist",
-    "README.md",
     "LICENSE"
   ],
   "scripts": {

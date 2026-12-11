@@ -3,11 +3,20 @@ import { profilesWellFormed } from "../../gen/agent__plugins__bundle.ts"
 
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const NonBlank = Schema.Trimmed.check(Schema.isMinLength(1))
-const Package = Schema.Struct({ name: NonBlank, version: NonBlank, sha256: Digest })
+schema Package {
+  readonly name: NonBlank
+  readonly version: NonBlank
+  readonly sha256: Digest
+}
 const Action = Schema.Struct({ name: NonBlank, umbrella: Schema.optionalKey(NonBlank) })
 const Group = Schema.Array(NonBlank)
 
-export const ProfileGroups = Schema.Struct({ core: Group, views: Group, aospOnly: Group, optional: Group })
+export schema ProfileGroups {
+  readonly core: Group
+  readonly views: Group
+  readonly aospOnly: Group
+  readonly optional: Group
+}
 
 export const BundleManifest = Schema.Struct({
   schema: Schema.Literal(1),
@@ -30,11 +39,9 @@ export const BundleManifest = Schema.Struct({
   && manifest.actions.every(({ umbrella }) => umbrella === undefined || manifest.actions.some((entry) => entry.name === umbrella && entry.umbrella === undefined))
   && (manifest.profiles === undefined || profilesWellFormed(groupLists(manifest.profiles), [...manifest.plugins]))))
 
-export function groupLists(groups: typeof ProfileGroups.Type) {
+export function groupLists(groups: ProfileGroups) {
   return { core: [...groups.core], views: [...groups.views], aospOnly: [...groups.aospOnly], optional: [...groups.optional] }
 }
-
-export type ProfileGroups = typeof ProfileGroups.Type
 
 export type BundleManifest = typeof BundleManifest.Type
 export const readManifest = Schema.decodeUnknownSync(Schema.fromJsonString(BundleManifest), { onExcessProperty: "error" })

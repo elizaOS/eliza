@@ -57,7 +57,11 @@ pure def busy(s: AgentTelegram): bool = s.attempt.outcome == O::Sent or s.readba
 The owner can ask for Telegram even while signed out. The actions then read and propose nothing. One
 asked for then tells the owner that Telegram is not signed in on the
 phone, or that Telegram is not set up on it, so the owner hears why and
-what to do instead of only that it could not be done.
+what to do instead of only that it could not be done. While signed out,
+every turn that offers the list of chats also tells the agent so, in the
+same words, so that a Telegram request it might otherwise question, or a
+question of why Telegram is not working, is answered with that reason and
+never a guessed one; once signed in, the turn says nothing of it.
 
 ```quint
 pure def accountAvailable(s: AgentTelegram): bool = s.signedIn
@@ -72,12 +76,15 @@ pure def sessionChanged(s: AgentTelegram, signedIn: bool, by: Actor): AgentTeleg
 ### A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing
 
 The list of chats names, for each chat, its unread and mention counts and
-when and by whom its newest message was sent, so the agent can say who
-wrote today; it carries no message text, which only a read or a search of
-a chat does. A chat is named by its title, its `@username`, a
-phone number or its peer key; a bare word is matched against the owner's
-chats only and never looked up as a username, and when it matches none the
-owner is told to say a username with `@`.
+when and by whom its newest message was sent; it carries no message text,
+which only a read or a search of a chat does. Who wrote today is the day
+read's, below, since a chat's newest message may be the owner's own reply.
+A chat is named by its title, its `@username`, a phone number or its peer
+key; a bare word is matched against the titles and usernames of the owner's
+own chats, regular and archived, and never looked up as a username; the
+agent passes a name as the owner said it, adding no `@`, so a stranger's
+public username never stands in for a chat the owner named, and
+when it matches none the owner is told to say a username with `@`.
 
 ```quint
 pure def canRunRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): bool =
@@ -95,7 +102,10 @@ pure def stepReadsChangeNothing(before: AgentTelegram, via: str, after: AgentTel
 
 In a conversation only the owner can read, a recap can read the owner's
 regular and archived Telegram chats for a half-open time range no longer
-than 26 hours. This includes messages both received and sent in that range.
+than 26 hours. Asked for no range, it reads today so far: from the start of
+the day on the phone's clock (the zone the turn names, else the agent's
+launch zone, else the host's) until now, which answers who wrote today,
+read or not. This includes messages both received and sent in that range.
 It shows up to 50 text excerpts of up to 640 characters each, never Telegram
 service codes, and changes nothing in Telegram. It sets aside up to 3,000
 characters of serialized message records so the agent sees the result without
@@ -250,9 +260,13 @@ pure def leadsToSendEnds(s: AgentTelegram, after: AgentTelegram): bool = s.attem
 pure val fair_answered = "weak"
 
 pure def sometimesDelivered(s: AgentTelegram): bool = s.told == Delivered and s.attempt.outcome == O::Confirmed
+pure val eval_witness_sometimesDelivered = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent), ("approve", 1, 1, Owner), ("answered", 1, true, true, Network))
 pure def sometimesUnknownReadBackDelivered(s: AgentTelegram): bool = s.told == Delivered and s.attempt.outcome == O::Unknown and s.readbacks == 1
+pure val eval_witness_sometimesUnknownReadBackDelivered = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent), ("approve", 1, 1, Owner), ("answered", 1, false, false, Network), ("readBackSend", Agent), ("readBackAnswered", 1, ExactSendReceipt({ message: 1 }), Network))
 pure def sometimesStaleApprovalSendsNothing(s: AgentTelegram): bool = s.told == Stale and s.attempt.outcome == O::Planned
+pure val eval_witness_sometimesStaleApprovalSendsNothing = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent), ("approve", 1, 2, Owner))
 pure def sometimesAwaitingApproval(s: AgentTelegram): bool = s.review.showing and s.pending.id > 0
+pure val eval_witness_sometimesAwaitingApproval = (("sessionChanged", true, Agent), ("propose", 1, "user:1", "hello", true, Agent))
 ```
 
 ### The Telegram actions read for the owner and propose a send as the agent
@@ -261,7 +275,7 @@ Five actions are offered in the plugin's own `telegram` context and the
 general one, to the owner alone. `TELEGRAM_LIST_CHATS` lists chats, by a
 filter where the owner names one; `TELEGRAM_READ_MESSAGES` reads one chat;
 `TELEGRAM_SEARCH_MESSAGES` searches every chat, or one; `TELEGRAM_READ_DAY`
-reads a day's history for a recap. Each reads as the agent and changes
+reads a day's history for a recap, or today so far when given no cutoffs. Each reads as the agent and changes
 nothing. `TELEGRAM_SEND_MESSAGE` trims the text's surrounding whitespace
 and proposes the result to the named chat as the agent. The proposal waits
 for the owner's review. A caller below the owner acts as an outsider, whom
@@ -275,7 +289,7 @@ type MaybeChatFilter = NoChatFilter | SomeChatFilter({ given: ChatFilter })
 type TelegramListChatsInput = ListTelegramChats({ limit: int, filter: MaybeChatFilter })
 type TelegramReadMessagesInput = ReadTelegramChat({ chat: str, limit: int })
 type TelegramSearchMessagesInput = SearchTelegram({ query: str, limit: int, chat: I::MaybeText })
-type TelegramReadDayInput = ReadTelegramDay({ startAt: str, endAt: str })
+type TelegramReadDayInput = ReadTelegramDay({ startAt: I::MaybeText, endAt: I::MaybeText })
 type TelegramSendMessageInput = ProposeTelegramSend({ chat: str, text: str })
 pure val telegramListChats: Action = { name: "TELEGRAM_LIST_CHATS", contexts: Set(C::General), ownContexts: Set("telegram"), role: Z::Owner,
   via: Z::gateRoles.mapBy(r => senderName(Agent)), machine: reflected, effects: [] }

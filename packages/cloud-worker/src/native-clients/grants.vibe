@@ -6,7 +6,10 @@ import type { Row, Tx } from "../store/connection.vibe"
 import { Schemas } from "../../gen/cloud__deployment.effect.vibe"
 
 const NonEmpty = Schema.String.check(Schema.isMinLength(1))
-const Return = Schema.Struct({ origin: NonEmpty, path: NonEmpty })
+schema Return {
+  readonly origin: NonEmpty
+  readonly path: NonEmpty
+}
 const Client = Schema.Struct({ clientId: NonEmpty, environment: Schemas.Environment, signInReturn: Return })
 const BoundClient = Schema.Struct({ tag: Schema.Literal("BoundClient"), ...Client.fields })
 const OldState = Schema.Struct({
@@ -54,7 +57,9 @@ const KeyRow = Schema.Struct({
   grant_epoch: Integer,
   account_epoch: Integer
 })
-const Flat = Schema.Struct({ flatDeviceGrant: Schema.Literal("FlatTokenStarted") })
+schema Flat {
+  readonly flatDeviceGrant: "FlatTokenStarted"
+}
 const recordedPhases: Readonly<Record<typeof KeyRow.Type.phase, RecordedKeyPhase>> = {
   code_issued: "RecordedPending", exchanged: "RecordedPending", active: "RecordedActive", expired: "RecordedExpired", ended: "RecordedRevoked"
 }

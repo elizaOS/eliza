@@ -1,0 +1,655 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Each source message has at most one triage entry and a reply send claims once"; spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"; spec/inbox/triage.md, "INBOX and the triage providers serve only the owner in inbox, email, messaging and task contexts"
+import {
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  defineAction,
+  hasRoleAccess,
+  promoteSubactionsToActions,
+  type Action,
+  type Handled,
+  type HandlerCallback,
+  type IAgentRuntime,
+  type Memory,
+  type ProviderDataRecord,
+  type Refused,
+} from "@elizaos/core"
+import { compactMailSnippet, sanitizeHeaderValue } from "@elizaos/plugin-inbox-client"
+import type { MaybeFlag, MaybeInt, MaybeText, MaybeTexts } from "../../gen/core__actionInput.effect.vibe"
+import { inboxQueueAction } from "../../gen/inbox__triage.effect.vibe"
+import {
+  buildInboxSummary,
+  canClaimCleanEmptyInbox,
+  fetchInboxItems,
+  getInboxDispatchers,
+  resolveInboxPlatforms,
+} from "../inbox/aggregate.vibe"
+import { InboxRepository } from "../inbox/repository.vibe"
+import { reflectOnSendConfirmation } from "../inbox/reflection.vibe"
+import { InboxService } from "../inbox/service.vibe"
+import {
+  type InboundMessage,
+  type InboxDegradedPlatform,
+  type InboxItem,
+  type TriageClassification,
+  type TriageEntry,
+} from "../inbox/types.vibe"
+import { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers } from "./choice-markers.vibe"
+
+export const INBOX_ACTION_NAME = "INBOX"
+
+export const INBOX_SUBACTIONS = [
+  "approve",
+  "archive",
+  "list_messages",
+  "reply",
+  "search",
+  "snooze",
+  "summarize",
+  "triage",
+] as const
+
+export type InboxSubaction = (typeof INBOX_SUBACTIONS)[number]
+
+const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
+const DEFAULT_SNOOZE_MS = 24 * 60 * 60 * 1000
+const MAX_RETURNED_ITEMS = 50
+const MAX_SNIPPET_CHARS = 180
+
+export interface InboxActionParameters {
+  readonly action?: string
+  readonly body?: string
+  readonly classification?: string
+  readonly entryId?: string
+  readonly includeSnoozed?: boolean
+  readonly limit?: number
+  readonly platforms?: readonly string[]
+  readonly query?: string
+  readonly since?: string
+  readonly until?: string
+  readonly subaction?: string
+  readonly op?: string
+  readonly id?: string
+  readonly messageId?: string
+  readonly text?: string
+  readonly draft?: string
+  readonly snoozedUntil?: string
+}
+
+export interface InboxQueueOperationResult {
+  readonly success: boolean
+  readonly text: string
+  readonly data: ProviderDataRecord
+}
+
+export type InboxSendAuthorization =
+  | { readonly kind: "route"; readonly send: boolean }
+  | { readonly kind: "turn"; readonly message: Memory; readonly confirmed?: boolean }
+
+export error InboxQueueError { readonly status: number; readonly message: string }
+
+const givenText = (value: MaybeText) => (value.tag === "SomeText" ? value.given : undefined)
+const givenTexts = (value: MaybeTexts) => (value.tag === "SomeTexts" ? value.given : undefined)
+const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : undefined)
+const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
+
+function normalizeSubaction(value: unknown): InboxSubaction | null {
+  if (typeof value !== "string") return null
+  const lower = value.trim().toLowerCase()
+  if (lower === "list") return "list_messages"
+  return (INBOX_SUBACTIONS as readonly string[]).includes(lower) ? (lower as InboxSubaction) : null
+}
+
+function resolveSubaction(params: InboxActionParameters): InboxSubaction | null {
+  return normalizeSubaction(params.action) ?? normalizeSubaction(params.subaction) ?? normalizeSubaction(params.op)
+}
+
+function parseEntryId(params: InboxActionParameters): string | null {
+  const raw = params.entryId ?? params.id ?? params.messageId
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null
+}
+
+function parseReplyBody(params: InboxActionParameters): string | null {
+  const raw = params.body ?? params.text ?? params.draft
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null
+}
+
+function parseClassification(value: unknown): TriageClassification | null {
+  if (typeof value !== "string") return null
+  const norm = value.trim().toLowerCase()
+  return TRIAGE_CLASSIFICATIONS.has(norm as TriageClassification) ? (norm as TriageClassification) : null
+}
+
+function canonicalSince(value: unknown): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly error: string } {
+  if (value === undefined || value === null || value === "") return { ok: true, value: undefined }
+  if (typeof value !== "string") return { ok: false, error: "valid since timestamp is required" }
+  const parsed = Date.parse(value.trim())
+  if (!Number.isFinite(parsed)) return { ok: false, error: "valid since timestamp is required" }
+  return { ok: true, value: new Date(parsed).toISOString() }
+}
+
+function resolveSnoozeUntil(params: InboxActionParameters): string | null {
+  const raw = params.snoozedUntil ?? params.until
+  if (raw === undefined) return new Date(Date.now() + DEFAULT_SNOOZE_MS).toISOString()
+  if (typeof raw !== "string" || raw.trim() === "") return null
+  const parsed = Date.parse(raw.trim())
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
+}
+
+function toInboundMessage(item: InboxItem): InboundMessage {
+  const parsed = Date.parse(item.receivedAt)
+  const timestamp = Number.isFinite(parsed) ? parsed : Date.now()
+  return {
+    id: item.id,
+    source: item.platform,
+    senderName: item.senderName,
+    channelName: item.threadTopic ?? item.channel,
+    channelType: "dm",
+    text: item.snippet,
+    snippet: compactMailSnippet(item.snippet, MAX_SNIPPET_CHARS),
+    timestamp,
+    ...(item.threadKey ? { threadId: item.threadKey } : {}),
+    ...(item.deepLink ? { deepLink: item.deepLink } : {}),
+  }
+}
+
+function degradedSuffix(degraded: readonly InboxDegradedPlatform[]): string {
+  if (degraded.length === 0) return ""
+  return ` Unchecked platforms: ${degraded.map((d) => `${d.platform} (${d.error})`).join(", ")}.`
+}
+
+function compactItem(item: InboxItem): InboxItem {
+  return {
+    ...item,
+    snippet: compactMailSnippet(item.snippet, MAX_SNIPPET_CHARS),
+    ...(item.threadTopic ? { threadTopic: sanitizeHeaderValue(item.threadTopic) ?? compactMailSnippet(item.threadTopic, 120) } : {}),
+  }
+}
+
+function compactEntry(entry: TriageEntry): Record<string, unknown> {
+  return {
+    id: entry.id,
+    source: entry.source,
+    channelName: entry.channelName,
+    senderName: entry.senderName,
+    classification: entry.classification,
+    urgency: entry.urgency,
+    snippet: compactMailSnippet(entry.snippet, MAX_SNIPPET_CHARS),
+    draftResponse: entry.draftResponse,
+    snoozedUntil: entry.snoozedUntil,
+    resolved: entry.resolved,
+  }
+}
+
+async function hasInboxAccess(runtime: IAgentRuntime, message: Memory): Promise<boolean> {
+  if (!runtime || typeof runtime.agentId !== "string" || !message || typeof message.entityId !== "string" || message.entityId.length === 0) {
+    return false
+  }
+  return hasRoleAccess(runtime, message, "OWNER")
+}
+
+effect function replyToEntry(args: {
+  readonly runtime: IAgentRuntime
+  readonly repo: InboxRepository
+  readonly entry: TriageEntry
+  readonly body: string
+  readonly authorization: InboxSendAuthorization
+}): InboxQueueOperationResult!InboxQueueError {
+  const sourceMessageId = args.entry.sourceMessageId
+  if (!sourceMessageId) throw new InboxQueueError({ status: 400, message: `inbox entry ${args.entry.id} has no source message id for connector dispatch` })
+  const send = args.authorization.kind === "route"
+    ? args.authorization.send
+    : args.authorization.confirmed === true
+
+  if (!send) {
+    if (!args.repo.updateDraftResponse(args.entry.id, args.body)) {
+      return {
+        success: false,
+        text: "This inbox entry is already resolved or being sent.",
+        data: { subaction: "reply", entryId: args.entry.id, resolved: true },
+      }
+    }
+    return {
+      success: true,
+      text: appendInboxDraftChoiceMarker(
+        `Drafted reply for ${args.entry.senderName ?? args.entry.channelName}: "${compactMailSnippet(args.body, 160)}". Confirm before sending.`,
+        args.entry.id,
+      ),
+      data: {
+        subaction: "reply",
+        requiresConfirmation: true,
+        entryId: args.entry.id,
+        source: args.entry.source,
+      },
+    }
+  }
+
+  if (!args.repo.claimReplySend(args.entry.id, args.body)) {
+    return {
+      success: false,
+      text: "This reply was already sent or is in progress. Nothing was sent again.",
+      data: { subaction: "reply", entryId: args.entry.id, alreadySent: true },
+    }
+  }
+
+  const dispatcher = getInboxDispatchers(args.runtime).reply
+  if (dispatcher === null) {
+    args.repo.releaseReplySend(args.entry.id, args.entry)
+    throw new InboxQueueError({ status: 500, message: `No reply dispatcher registered for ${args.entry.source}.` })
+  }
+
+  const outcome = tryPromise({
+    try: () => dispatcher({ runtime: args.runtime, source: args.entry.source, sourceMessageId, body: args.body }),
+    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+  }) catch (error) => ({ ok: false as const, reason: error, externalId: undefined as string | undefined })
+
+  if (!outcome.ok) {
+    args.repo.releaseReplySend(args.entry.id, args.entry)
+    throw new InboxQueueError({ status: 500, message: outcome.reason ?? `Reply dispatch failed for ${args.entry.source}.` })
+  }
+
+  args.repo.confirmReplySent(args.entry.id, { draftResponse: args.body })
+  return {
+    success: true,
+    text: `Sent reply on ${args.entry.source}.`,
+    data: {
+      subaction: "reply",
+      entryId: args.entry.id,
+      source: args.entry.source,
+      externalId: outcome.externalId ?? null,
+    },
+  }
+}
+
+effect function archiveQueueEntry(runtime: IAgentRuntime, repo: InboxRepository, entry: TriageEntry): InboxQueueOperationResult!InboxQueueError {
+  const dispatcher = getInboxDispatchers(runtime).archive
+  if (dispatcher !== null && entry.sourceMessageId) {
+    const res = try tryPromise({
+      try: () => dispatcher({ runtime, source: entry.source, sourceMessageId: entry.sourceMessageId! }),
+      catch: (cause) => new InboxQueueError({ status: 500, message: cause instanceof Error ? cause.message : String(cause) }),
+    })
+    if (!res.ok) {
+      return {
+        success: false,
+        text: `Could not archive inbox entry ${entry.id}: ${res.reason ?? "adapter rejected archive"}.`,
+        data: { subaction: "archive", entryId: entry.id, error: "ARCHIVE_FAILED", reason: res.reason ?? null },
+      }
+    }
+  }
+  repo.markResolved(entry.id)
+  return {
+    success: true,
+    text: `Archived ${entry.channelName}.`,
+    data: { subaction: "archive", entryId: entry.id, source: entry.source },
+  }
+}
+
+effect function requireQueueEntry(repo: InboxRepository, params: InboxActionParameters): { readonly id: string; readonly entry: TriageEntry }!InboxQueueError {
+  const id = parseEntryId(params)
+  if (!id) throw new InboxQueueError({ status: 400, message: "entry id is required" })
+  const entry = repo.getById(id)
+  if (!entry) throw new InboxQueueError({ status: 404, message: `inbox entry ${id} was not found` })
+  return { id, entry }
+}
+
+export effect function executeInboxQueueOperation(args: {
+  readonly runtime: IAgentRuntime
+  readonly subaction: Extract<InboxSubaction, "triage" | "reply" | "snooze" | "archive" | "approve">
+  readonly params: InboxActionParameters
+  readonly authorization: InboxSendAuthorization
+}): InboxQueueOperationResult!InboxQueueError {
+  const repo = new InboxRepository(String(args.runtime.agentId))
+  switch (args.subaction) {
+    case "triage": {
+      const limit = typeof args.params.limit === "number" && Number.isFinite(args.params.limit) && args.params.limit > 0
+        ? Math.min(MAX_RETURNED_ITEMS, Math.floor(args.params.limit))
+        : 20
+      const classification = parseClassification(args.params.classification)
+      const sinceParsed = canonicalSince(args.params.since)
+      if (!sinceParsed.ok) throw new InboxQueueError({ status: 400, message: sinceParsed.error })
+      const platforms = resolveInboxPlatforms(args.params.platforms)
+      if (platforms.length === 0) {
+        return { success: false, text: "No supported platforms were specified.", data: { subaction: "triage", error: "NO_PLATFORMS" } }
+      }
+      const fetched = try fetchInboxItems({
+        runtime: args.runtime,
+        ...(args.authorization.kind === "turn" ? { requester: args.authorization.message } : {}),
+        platforms,
+        ...(sinceParsed.value ? { since: sinceParsed.value } : {}),
+        limit,
+      })
+      let classifiedCount = 0
+      const freshMessages: InboundMessage[] = []
+      for (const platform of platforms) {
+        const itemsForPlatform = fetched.merged.filter((item) => item.platform === platform)
+        const existing = repo.getBySourceMessageIds(platform, itemsForPlatform.map((item) => item.id))
+        for (const item of itemsForPlatform) {
+          if (!existing.has(item.id)) freshMessages.push(toInboundMessage(item))
+        }
+      }
+      if (freshMessages.length > 0) {
+        const service = new InboxService(args.runtime)
+        const triaged = service.triage(freshMessages) catch effect (err) => {
+          throw new InboxQueueError({ status: 500, message: err.message })
+        }
+        classifiedCount = triaged.triaged.length
+      }
+      const includeSnoozed = args.params.includeSnoozed === true
+      const entries = classification
+        ? repo.getByClassification(classification, { limit, includeSnoozed })
+        : repo.getUnresolved({ limit, includeSnoozed })
+      const summaryLine = entries.length === 0
+        ? canClaimCleanEmptyInbox(entries.length, fetched.degraded.length)
+          ? `Triaged ${classifiedCount} new message(s); no unresolved items pending.`
+          : `Triaged ${classifiedCount} new message(s); no pending items from reachable platforms.${degradedSuffix(fetched.degraded)}`
+        : `Triaged ${classifiedCount} new message(s); ${entries.length} pending item(s).${degradedSuffix(fetched.degraded)}`
+      return {
+        success: true,
+        text: appendInboxTriageChoiceMarkers(summaryLine, entries),
+        data: {
+          subaction: "triage",
+          classifiedCount,
+          entries: entries.map(compactEntry),
+          degraded: fetched.degraded,
+          capped: fetched.capped,
+        },
+      }
+    }
+    case "snooze": {
+      const { id } = try requireQueueEntry(repo, args.params)
+      const until = resolveSnoozeUntil(args.params)
+      if (!until) throw new InboxQueueError({ status: 400, message: "valid snooze timestamp is required" })
+      if (!repo.snoozeUntil(id, until)) {
+        return { success: false, text: `Inbox entry ${id} cannot be snoozed.`, data: { subaction: "snooze", entryId: id } }
+      }
+      return { success: true, text: `Snoozed inbox entry ${id} until ${until}.`, data: { subaction: "snooze", entryId: id, snoozedUntil: until } }
+    }
+    case "archive": {
+      const { entry } = try requireQueueEntry(repo, args.params)
+      return try archiveQueueEntry(args.runtime, repo, entry)
+    }
+    case "reply": {
+      const { entry } = try requireQueueEntry(repo, args.params)
+      const body = parseReplyBody(args.params)
+      if (!body) throw new InboxQueueError({ status: 400, message: "reply body is required" })
+      return try replyToEntry({ runtime: args.runtime, repo, entry, body, authorization: args.authorization })
+    }
+    case "approve": {
+      const { entry } = try requireQueueEntry(repo, args.params)
+      const explicitBody = parseReplyBody(args.params)
+      if (args.authorization.kind === "route") {
+        const body = explicitBody ?? entry.draftResponse ?? entry.suggestedResponse
+        if (!body) throw new InboxQueueError({ status: 400, message: "approved entry has no draft or suggested response" })
+        return try replyToEntry({ runtime: args.runtime, repo, entry, body, authorization: args.authorization })
+      }
+      const reviewedDraft = entry.draftResponse
+      const candidateBody = explicitBody ?? reviewedDraft ?? entry.suggestedResponse
+      if (!candidateBody) throw new InboxQueueError({ status: 400, message: "approved entry has no draft or suggested response" })
+      if (reviewedDraft === null || (explicitBody !== null && explicitBody !== reviewedDraft)) {
+        return try replyToEntry({
+          runtime: args.runtime,
+          repo,
+          entry,
+          body: candidateBody,
+          authorization: { kind: "turn", message: args.authorization.message, confirmed: false },
+        })
+      }
+      const turnText = typeof args.authorization.message.content.text === "string"
+        ? args.authorization.message.content.text.trim()
+        : ""
+      const exactChip = turnText.toLowerCase() === `inbox approve ${entry.id}`.toLowerCase()
+      let confirmed = exactChip
+      if (!confirmed && turnText !== "") {
+        const reflected = try reflectOnSendConfirmation(args.runtime, {
+          userMessage: turnText,
+          draftText: reviewedDraft,
+          channelName: entry.channelName,
+          recipientName: entry.senderName ?? entry.channelName,
+        })
+        confirmed = reflected.confirmed
+      }
+      return try replyToEntry({
+        runtime: args.runtime,
+        repo,
+        entry,
+        body: reviewedDraft,
+        authorization: { kind: "turn", message: args.authorization.message, confirmed },
+      })
+    }
+  }
+}
+
+type InboxActionOutcome = Handled<readonly []> | Refused
+
+async function denyUnlessOwner(
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+): Promise<Refused | undefined> {
+  if (await hasInboxAccess(runtime, message)) return undefined
+  const text = "The inbox is restricted to the owner."
+  await callback?.({ text })
+  return { refused: text, data: { error: "PERMISSION_DENIED" } }
+}
+
+async function handleQueueSubaction(
+  subaction: Extract<InboxSubaction, "triage" | "reply" | "snooze" | "archive" | "approve">,
+  params: InboxActionParameters,
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+): Promise<InboxActionOutcome> {
+  const denied = await denyUnlessOwner(runtime, message, callback)
+  if (denied !== undefined) return denied
+  const result = await runPromise(Effect.result(executeInboxQueueOperation({
+    runtime,
+    subaction,
+    params,
+    authorization: { kind: "turn", message },
+  })))
+  if (Result.isFailure(result)) {
+    await callback?.({ text: result.failure.message, source: "action", action: INBOX_ACTION_NAME })
+    return { refused: result.failure.message, data: { subaction, error: "INBOX_OPERATION_FAILED" } }
+  }
+  const outcome = result.success
+  await callback?.({ text: outcome.text, source: "action", action: INBOX_ACTION_NAME })
+  if (!outcome.success) return { refused: outcome.text, data: outcome.data }
+  return { text: outcome.text, data: outcome.data, filed: [] }
+}
+
+async function handleReadFanout(
+  subaction: "list" | "search" | "summarize",
+  params: InboxActionParameters,
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+): Promise<InboxActionOutcome> {
+  const denied = await denyUnlessOwner(runtime, message, callback)
+  if (denied !== undefined) return denied
+  const platforms = resolveInboxPlatforms(params.platforms)
+  if (platforms.length === 0) {
+    return { refused: "No supported platforms were specified.", data: { subaction, error: "NO_PLATFORMS" } }
+  }
+  const limit = typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0
+    ? Math.min(MAX_RETURNED_ITEMS, Math.floor(params.limit))
+    : 25
+  let query: string | undefined
+  if (subaction === "search") {
+    const trimmed = typeof params.query === "string" ? params.query.trim() : ""
+    if (trimmed.length === 0) {
+      return { refused: "A non-empty query is required to search.", data: { subaction, error: "MISSING_QUERY" } }
+    }
+    query = trimmed
+  }
+  const sinceParsed = canonicalSince(params.since)
+  if (!sinceParsed.ok) {
+    return { refused: sinceParsed.error, data: { subaction, error: "INVALID_SINCE" } }
+  }
+  const fetched = await runPromise(fetchInboxItems({
+    runtime,
+    requester: message,
+    platforms,
+    ...(sinceParsed.value ? { since: sinceParsed.value } : {}),
+    limit,
+    ...(query ? { query } : {}),
+  }))
+  const compacted = fetched.merged.slice(0, MAX_RETURNED_ITEMS).map(compactItem)
+  const items = subaction === "summarize" ? [] : compacted
+  const summary = subaction === "summarize" ? buildInboxSummary(compacted, platforms) : undefined
+  let text: string
+  if (subaction === "list") {
+    text = compacted.length === 0
+      ? canClaimCleanEmptyInbox(compacted.length, fetched.degraded.length)
+        ? "Your inbox is empty for this window."
+        : "No messages from reachable platforms for this window."
+      : `Pulled ${compacted.length} messages across ${platforms.length} platforms.`
+  } else if (subaction === "search") {
+    text = compacted.length === 0 ? `No matches for "${compactMailSnippet(query ?? "", 60)}".` : `Found ${compacted.length} matches.`
+  } else {
+    text = `Summarized ${platforms.length} platforms (${compacted.length} unique messages).`
+  }
+  text = `${text}${degradedSuffix(fetched.degraded)}`
+  await callback?.({ text, source: "action", action: INBOX_ACTION_NAME })
+  return {
+    text,
+    promptDataMode: "replace-data",
+    promptData: {
+      subaction,
+      count: compacted.length,
+      degraded: fetched.degraded.map((d) => d.platform),
+      ...(summary ? { summary } : { items: items.slice(0, 15) }),
+    },
+    data: {
+      subaction,
+      platforms,
+      items,
+      ...(summary ? { summary } : {}),
+      ...(query ? { query } : {}),
+      ...(sinceParsed.value ? { since: sinceParsed.value } : {}),
+      totalBeforeDedupe: fetched.totalBeforeDedupe,
+      degraded: fetched.degraded,
+      capped: fetched.capped,
+    },
+    filed: [],
+  }
+}
+
+export const inboxAction: Action = defineAction(inboxQueueAction, {
+  similes: ["CROSS_CHANNEL_INBOX", "ALL_MESSAGES", "INBOX_TRIAGE_PRIORITY"],
+  tags: ["domain:inbox", "capability:read", "capability:search", "capability:summarize", "surface:internal"],
+  description: "Cross-channel inbox (gmail|slack|discord|telegram|imessage|whatsapp): list, search, summarize, AI triage, reply, snooze, archive, approve.",
+  descriptionCompressed: "INBOX approve|archive|list|reply|search|snooze|summarize|triage across channels.",
+  routingHint: "Cross-channel inbox or triage queue -> INBOX; single-account fresh Gmail read -> INBOX_READ.",
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  toolSchemaStrict: true,
+  cacheStable: true,
+  cacheScope: "agent",
+  suppressPostActionContinuation: true,
+  subActions: [...INBOX_SUBACTIONS],
+  aliases: { list: "ListMessages" },
+  describe: {
+    action: "Inbox op: approve|archive|list_messages|reply|search|snooze|summarize|triage.",
+    body: "Reply text for reply or approve.",
+    classification: "Triage filter: ignore|info|notify|needs_reply|urgent.",
+    entryId: "Triage entry id.",
+    includeSnoozed: "Include snoozed entries.",
+    limit: "Per-platform cap (1..50).",
+    platforms: "Platform filter (default all).",
+    query: "Search query.",
+    since: "ISO-8601 lower bound.",
+    until: "ISO-8601 snooze target.",
+  },
+  bounds: { limit: { minimum: 1, maximum: 50 } },
+  summarize: (result, params) => {
+    const op = resolveSubaction(params as InboxActionParameters) ?? "unknown"
+    return `INBOX.${op} [${result?.success ? "ok" : "err"}]`
+  },
+  validate: async (runtime, message) => hasInboxAccess(runtime, message),
+  handle: {
+    Approve: (asked, { runtime, message, callback }) => handleQueueSubaction("approve", {
+      ...(givenText(asked.entryId) === undefined ? {} : { entryId: givenText(asked.entryId) }),
+      ...(givenText(asked.body) === undefined ? {} : { body: givenText(asked.body) }),
+    }, runtime, message, callback),
+    Archive: (asked, { runtime, message, callback }) => handleQueueSubaction("archive", {
+      ...(givenText(asked.entryId) === undefined ? {} : { entryId: givenText(asked.entryId) }),
+    }, runtime, message, callback),
+    ListMessages: (asked, { runtime, message, callback }) => handleReadFanout("list", {
+      ...(givenTexts(asked.platforms) === undefined ? {} : { platforms: givenTexts(asked.platforms) }),
+      ...(givenText(asked.since) === undefined ? {} : { since: givenText(asked.since) }),
+      ...(givenInt(asked.limit) === undefined ? {} : { limit: givenInt(asked.limit) }),
+    }, runtime, message, callback),
+    Reply: (asked, { runtime, message, callback }) => handleQueueSubaction("reply", {
+      ...(givenText(asked.entryId) === undefined ? {} : { entryId: givenText(asked.entryId) }),
+      ...(givenText(asked.body) === undefined ? {} : { body: givenText(asked.body) }),
+    }, runtime, message, callback),
+    Search: (asked, { runtime, message, callback }) => handleReadFanout("search", {
+      ...(givenText(asked.query) === undefined ? {} : { query: givenText(asked.query) }),
+      ...(givenTexts(asked.platforms) === undefined ? {} : { platforms: givenTexts(asked.platforms) }),
+      ...(givenText(asked.since) === undefined ? {} : { since: givenText(asked.since) }),
+      ...(givenInt(asked.limit) === undefined ? {} : { limit: givenInt(asked.limit) }),
+    }, runtime, message, callback),
+    Snooze: (asked, { runtime, message, callback }) => handleQueueSubaction("snooze", {
+      ...(givenText(asked.entryId) === undefined ? {} : { entryId: givenText(asked.entryId) }),
+      ...(givenText(asked.until) === undefined ? {} : { until: givenText(asked.until) }),
+    }, runtime, message, callback),
+    Summarize: (asked, { runtime, message, callback }) => handleReadFanout("summarize", {
+      ...(givenTexts(asked.platforms) === undefined ? {} : { platforms: givenTexts(asked.platforms) }),
+      ...(givenText(asked.since) === undefined ? {} : { since: givenText(asked.since) }),
+      ...(givenInt(asked.limit) === undefined ? {} : { limit: givenInt(asked.limit) }),
+    }, runtime, message, callback),
+    Triage: (asked, { runtime, message, callback }) => handleQueueSubaction("triage", {
+      ...(givenText(asked.classification) === undefined ? {} : { classification: givenText(asked.classification) }),
+      ...(givenFlag(asked.includeSnoozed) === undefined ? {} : { includeSnoozed: givenFlag(asked.includeSnoozed) }),
+      ...(givenInt(asked.limit) === undefined ? {} : { limit: givenInt(asked.limit) }),
+      ...(givenTexts(asked.platforms) === undefined ? {} : { platforms: givenTexts(asked.platforms) }),
+      ...(givenText(asked.since) === undefined ? {} : { since: givenText(asked.since) }),
+    }, runtime, message, callback),
+  },
+})
+
+export function buildPromotedInboxActions(): readonly Action[] {
+  return promoteSubactionsToActions(inboxAction, {
+    overrides: {
+      triage: {
+        description: "Run AI triage over new cross-channel messages (urgent|needs_reply|notify|info|ignore) and return prioritized queue.",
+        descriptionCompressed: "INBOX_TRIAGE classify new messages into prioritized queue.",
+        similes: ["TRIAGE_INBOX", "PRIORITIZE_INBOX", "CLASSIFY_INBOX"],
+        modelClass: "TEXT_SMALL",
+      },
+      list_messages: {
+        description: "List deduplicated cross-channel inbox messages with optional platform, window, and limit filters.",
+        descriptionCompressed: "INBOX_LIST_MESSAGES merged cross-channel messages.",
+        similes: ["INBOX_LIST"],
+        modelClass: "TEXT_SMALL",
+      },
+      search: {
+        description: "Search cross-channel inbox messages by keyword query with optional platform and window filters.",
+        descriptionCompressed: "INBOX_SEARCH cross-channel messages by query.",
+        modelClass: "TEXT_SMALL",
+      },
+      summarize: {
+        description: "Summarize per-platform inbox counts and latest timestamps across connected channels.",
+        descriptionCompressed: "INBOX_SUMMARIZE per-platform counts and latest timestamps.",
+        modelClass: "TEXT_SMALL",
+      },
+      snooze: {
+        description: "Snooze a triage queue entry until a specified ISO-8601 timestamp (default 24h).",
+        descriptionCompressed: "INBOX_SNOOZE hide triage entry until ISO timestamp.",
+        modelClass: "TEXT_SMALL",
+      },
+      archive: {
+        description: "Archive and resolve a triage queue entry, dispatching channel archive when supported.",
+        descriptionCompressed: "INBOX_ARCHIVE archive and resolve triage entry.",
+        modelClass: "TEXT_SMALL",
+      },
+      reply: {
+        description: "Draft a reply for a triage queue entry for owner confirmation before sending.",
+        descriptionCompressed: "INBOX_REPLY draft reply for triage entry (confirm before send).",
+        modelClass: "TEXT_LARGE",
+      },
+      approve: {
+        description: "Send an owner-confirmed drafted reply for a triage queue entry once without double-sending.",
+        descriptionCompressed: "INBOX_APPROVE send stored draft/suggested reply once.",
+        modelClass: "TEXT_LARGE",
+      },
+    },
+  })
+}

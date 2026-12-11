@@ -1,0 +1,377 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"; spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, ModelType, serviceOf, stringToUuid, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
+import {
+  accountStatus,
+  accountStatusAction,
+  connectionProvider,
+  detachCloudAccount,
+  ElizaCloudService,
+  elizaCloudServiceKey,
+  evaluateCloudTextReadiness,
+  expandCatalogAliases,
+  handleCloudImageGeneration,
+  handleCloudTextEmbedding,
+  handleCloudTextLarge,
+  handleCloudTextSmall,
+  handleCloudTextToSpeech,
+  handleCloudTranscription,
+  plugin,
+  resolveCloudFundingUrl,
+  resolveEffectiveCloudModels,
+} from "../src/index.vibe"
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface LoopbackCloudState {
+    accountId: string
+    modelsStatus: number
+    modelsList: string[]
+    seenAuthHeaders: string[]
+    seenPaths: string[]
+    embeddingDimensions: Array<number | undefined>
+  }
+
+  export interface LoopbackCloudServer {
+    readonly origin: string
+    readonly state: LoopbackCloudState
+    readonly close: () => Promise<void>
+  }
+
+  async function readBody(req: IncomingMessage): Promise<string> {
+    const chunks: Uint8Array[] = []
+    for await (const chunk of req) {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
+    }
+    return Buffer.concat(chunks).toString("utf8")
+  }
+
+  function sendJson(res: ServerResponse, status: number, body: unknown): void {
+    const encoded = JSON.stringify(body)
+    res.writeHead(status, { "content-type": "application/json", "content-length": String(Buffer.byteLength(encoded)) })
+    res.end(encoded)
+  }
+
+  /** @throws {never} */
+  export function startLoopbackCloud(): Promise<LoopbackCloudServer> {
+    const state: LoopbackCloudState = {
+      accountId: "acct-owner-1",
+      modelsStatus: 200,
+      modelsList: ["openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-5", "elizaos/gpt-4.1"],
+      seenAuthHeaders: [],
+      seenPaths: [],
+      embeddingDimensions: [],
+    }
+    const server = createServer((req, res) => {
+      void (async () => {
+        const path = (req.url ?? "/").split("?", 1)[0] ?? "/"
+        const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : ""
+        state.seenAuthHeaders.push(auth)
+        state.seenPaths.push(path)
+        if (auth === "") {
+          sendJson(res, 401, { error: { code: "unauthorized", message: "Missing bearer token" } })
+          return
+        }
+        if (req.method === "GET" && path === "/api/v1/user") {
+          sendJson(res, 200, {
+            success: true,
+            data: {
+              id: state.accountId,
+              name: "Owner",
+              organization_id: "org-1",
+              organization: { id: "org-1", name: "Eliza Org" },
+            },
+          })
+          return
+        }
+        if (req.method === "GET" && path === "/api/v1/billing/limits") {
+          sendJson(res, 200, {
+            data: {
+              schemaVersion: 3,
+              observedAt: Date.now(),
+              account: { status: "active" },
+              balance: { usdMicros: 25_500_000, revision: 1 },
+              plan: { key: "free", source: "free", effectiveUntil: null },
+              subscription: null,
+              grant: null,
+              allowance: null,
+              funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" },
+            },
+          })
+          return
+        }
+        if (req.method === "GET" && path === "/api/v1/models") {
+          if (state.modelsStatus !== 200) {
+            sendJson(res, state.modelsStatus, { error: { code: "unavailable", message: "catalog down" } })
+            return
+          }
+          sendJson(res, 200, {
+            object: "list",
+            data: state.modelsList.map((id) => ({ id, object: "model", owned_by: "elizaos" })),
+          })
+          return
+        }
+        if (req.method === "POST" && path === "/api/v1/chat/completions") {
+          const raw = await readBody(req)
+          const parsed = JSON.parse(raw) as { model?: string; messages?: Array<{ content?: string }> }
+          const prompt = parsed.messages?.map((m) => m.content ?? "").join(" | ") ?? ""
+          const model = parsed.model ?? "gpt-4.1-mini"
+          res.writeHead(200, { "content-type": "text/event-stream" })
+          const firstChunk = JSON.stringify({
+            id: "cmpl-1",
+            object: "chat.completion.chunk",
+            created: 1700000000,
+            model,
+            choices: [{ index: 0, delta: { role: "assistant", content: `[${model}] ` }, finish_reason: null }],
+          })
+          const secondChunk = JSON.stringify({
+            id: "cmpl-1",
+            object: "chat.completion.chunk",
+            created: 1700000000,
+            model,
+            choices: [{ index: 0, delta: { content: prompt }, finish_reason: "stop" }],
+          })
+          res.end(`data: ${firstChunk}\n\ndata: ${secondChunk}\n\ndata: [DONE]\n\n`)
+          return
+        }
+        if (req.method === "POST" && path === "/api/v1/embeddings") {
+          const raw = await readBody(req)
+          const parsed = JSON.parse(raw) as { input?: string; dimensions?: number }
+          state.embeddingDimensions.push(parsed.dimensions)
+          const len = (parsed.input ?? "").length
+          sendJson(res, 200, { data: [{ embedding: [0.25, 0.5, len / 100] }] })
+          return
+        }
+        if (req.method === "POST" && path === "/api/v1/images/generations") {
+          const raw = await readBody(req)
+          const parsed = JSON.parse(raw) as { prompt?: string }
+          sendJson(res, 200, { data: [{ url: `https://cdn.elizaos.cloud/img/${encodeURIComponent(parsed.prompt ?? "art")}.png` }] })
+          return
+        }
+        if (req.method === "POST" && path === "/api/v1/voice/tts") {
+          const raw = await readBody(req)
+          const parsed = JSON.parse(raw) as { text?: string; voice?: string }
+          const bytes = Buffer.from(`AUDIO:${parsed.voice ?? "alloy"}:${parsed.text ?? ""}`, "utf8")
+          res.writeHead(200, { "content-type": "audio/mpeg", "content-length": String(bytes.length) })
+          res.end(bytes)
+          return
+        }
+        if (req.method === "POST" && path === "/api/v1/voice/stt") {
+          const raw = await readBody(req)
+          const parsed = JSON.parse(raw) as { audioBase64?: string; audioUrl?: string }
+          const decoded = parsed.audioBase64 !== undefined ? Buffer.from(parsed.audioBase64, "base64").toString("utf8") : (parsed.audioUrl ?? "")
+          sendJson(res, 200, { text: `transcript:${decoded}` })
+          return
+        }
+        sendJson(res, 404, { error: { code: "not_found", message: path } })
+      })()
+    })
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        resolve({
+          origin: `http://127.0.0.1:${port}`,
+          state,
+          close: () => new Promise((done) => { server.close(() => done()) }),
+        })
+      })
+    })
+  }
+}
+import { startLoopbackCloud } from node
+
+const OWNER_ID: UUID = stringToUuid("elizacloud-owner")
+const GUEST_ID: UUID = stringToUuid("elizacloud-guest")
+const ROOM_ID: UUID = stringToUuid("elizacloud-room")
+
+function makeMessage(entityId: UUID, text: string): Memory {
+  return {
+    id: stringToUuid(`msg-${entityId}-${text}`),
+    entityId,
+    roomId: ROOM_ID,
+    content: { text },
+  }
+}
+
+async function createTestRuntime(settings: Record<string, string>) {
+  const runtime = new AgentRuntime({
+    character: {
+      name: "CloudTestAgent",
+      bio: ["Cloud test agent"],
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        ...settings,
+      },
+    },
+  })
+  await runtime.registerPlugin(plugin)
+  const svc = await ElizaCloudService.start(runtime)
+  runtime.services.set(elizaCloudServiceKey.key as ServiceTypeName, [svc])
+  return runtime
+}
+
+effect function withLoopbackCloud<A>(
+  settings: (origin: string) => Record<string, string>,
+  run: (server: Awaited<ReturnType<typeof startLoopbackCloud>>, runtime: AgentRuntime) => A!unknown,
+): A!unknown {
+  const server = try tryPromise(() => startLoopbackCloud())
+  return try ensuring(effect {
+    const runtime = try tryPromise(() => createTestRuntime(settings(server.origin)))
+    return try run(server, runtime)
+  }, promise(() => server.close()))
+}
+
+describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection")', () => {
+  it.live('tracks persistent connection epochs, catalog alias normalization, detachCloud logout, and funding checks (spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+      SMALL_MODEL: "gpt-4.1-mini",
+      ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+    }), (server, runtime) => effect {
+      const svc = serviceOf(runtime, elizaCloudServiceKey)
+      try Effect.try(() => {
+        assert.isNotNull(svc)
+        assert.deepStrictEqual(expandCatalogAliases(["openai/gpt-4.1-mini", "elizaos/gpt-4.1"]), ["openai/gpt-4.1-mini", "gpt-4.1-mini", "elizaos/gpt-4.1", "gpt-4.1"])
+      })
+      const status1 = try accountStatus(runtime)
+      try Effect.try(() => {
+        assert.strictEqual(status1.accountId, "acct-owner-1")
+        assert.strictEqual(status1.originId, server.origin)
+        assert.strictEqual(status1.epoch, 1)
+        assert.strictEqual(status1.readiness, "TextModelsAvailable")
+        assert.strictEqual(status1.small.suppliedBy, "GenericSetting")
+        assert.strictEqual(status1.large.suppliedBy, "CloudSetting")
+        assert.isTrue(status1.view.profileReady)
+        assert.isTrue(status1.view.creditsReady)
+      })
+      const checkout = try resolveCloudFundingUrl(status1.view.link, {
+        boundAccount: "acct-owner-1",
+        originUrl: server.origin,
+        suppliedEpoch: 1,
+        checkoutUrl: "https://checkout.elizaos.cloud/session/cs_123",
+      })
+      try Effect.try(() => assert.strictEqual(checkout.href, "https://checkout.elizaos.cloud/session/cs_123"))
+      const expiredOutcome = (resolveCloudFundingUrl(status1.view.link, {
+        boundAccount: "acct-owner-1",
+        originUrl: server.origin,
+        suppliedEpoch: 99,
+        checkoutUrl: "https://checkout.elizaos.cloud/session/cs_123",
+      })) catch (err) => err._tag
+      const insecureOutcome = (resolveCloudFundingUrl(status1.view.link, {
+        boundAccount: "acct-owner-1",
+        originUrl: server.origin,
+        suppliedEpoch: 1,
+        checkoutUrl: "http://evil.example.com/steal",
+      })) catch (err) => err._tag
+      try Effect.try(() => {
+        assert.strictEqual(expiredOutcome, "CloudFundingRefused")
+        assert.strictEqual(insecureOutcome, "CloudFundingRefused")
+      })
+      const detached = try detachCloudAccount(runtime)
+      try Effect.try(() => {
+        assert.strictEqual(detached.link.accountId, "")
+        assert.strictEqual(detached.link.epoch, 1)
+        assert.isFalse(detached.profileReady)
+        assert.isFalse(detached.creditsReady)
+      })
+      server.state.modelsStatus = 503
+      const status2 = try accountStatus(runtime)
+      try Effect.try(() => {
+        assert.strictEqual(status2.epoch, 2)
+        assert.strictEqual(status2.readiness, "UnknownTextModels")
+      })
+      const staleObserve = (tryPromise({
+        try: () => svc!.observe("acct-owner-1", server.origin, 1, "AccountKeys"),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => assert.strictEqual(staleObserve, "refused"))
+      try Effect.try(() => {
+        assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", ["openai/gpt-4.1-mini"], "gpt-4.1-mini", "gpt-4.1"), "LargeUnavailable")
+        assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", [], "gpt-4.1-mini", "gpt-4.1"), "UnknownTextModels")
+      })
+    }),
+  )
+
+  it.live('runs CLOUD_ACCOUNT_STATUS for owner only and exposes connection status provider (spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_action_key",
+    }), (_server, runtime) => effect {
+      const providerReply = try tryPromise(() => connectionProvider.get(runtime, makeMessage(GUEST_ID, "status"), { values: {}, data: {}, text: "" }))
+      const ownerValid = try tryPromise(() => accountStatusAction.validate(runtime, makeMessage(OWNER_ID, "status")))
+      const guestValid = try tryPromise(() => accountStatusAction.validate(runtime, makeMessage(GUEST_ID, "status")))
+      const actionResult = try tryPromise(() => accountStatusAction.handler(runtime, makeMessage(OWNER_ID, "status"), undefined, {}))
+      try Effect.try(() => {
+        assert.strictEqual(providerReply.text, "Cloud is connected.")
+        assert.isTrue(ownerValid)
+        assert.isFalse(guestValid)
+        assert.isDefined(actionResult)
+        assert.isTrue(actionResult?.success)
+        assert.include(actionResult?.text ?? "", "both configured text models are available")
+      })
+    }),
+  )
+
+  it.live('routes all 6 Cloud model handlers over authenticated loopback HTTP (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_models_key",
+      ELIZAOS_CLOUD_SMALL_MODEL: "gpt-4.1-mini",
+      ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+      ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS: "512",
+    }), (server, runtime) => effect {
+      const resolved = resolveEffectiveCloudModels(runtime)
+      const streamed: string[] = []
+      const smallText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "hello small",
+        onStreamChunk: (chunk) => { streamed.push(chunk) },
+      }))
+      const largeText = try tryPromise(() => handleCloudTextLarge(runtime, {
+        system: "be concise",
+        prompt: "hello large",
+      }))
+      const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
+      const images = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "sunrise" }))
+      const speech = try tryPromise(() => handleCloudTextToSpeech(runtime, { text: "good morning", voice: "nova" }))
+      const transcript = try tryPromise(() => handleCloudTranscription(runtime, {
+        audioUrl: "",
+        audio: new TextEncoder().encode("spoken-words"),
+        mimeType: "audio/wav",
+      }))
+      try Effect.try(() => {
+        assert.strictEqual(resolved.small.modelId, "gpt-4.1-mini")
+        assert.strictEqual(smallText, "[gpt-4.1-mini] hello small")
+        assert.isAbove(streamed.length, 0)
+        assert.strictEqual(largeText, "[gpt-4.1] be concise | hello large")
+        assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
+        assert.deepStrictEqual(server.state.embeddingDimensions, [512])
+        assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
+        assert.strictEqual(new TextDecoder().decode(speech), "AUDIO:nova:good morning")
+        assert.strictEqual(transcript, "transcript:spoken-words")
+        assert.isTrue(plugin.models !== undefined && ModelType.TEXT_SMALL in plugin.models && ModelType.TRANSCRIPTION in plugin.models)
+        assert.isTrue(server.state.seenAuthHeaders.every((h) => h === "Bearer eliza_secret_models_key"))
+      })
+    }),
+  )
+
+  it.live('refuses a malformed ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS instead of reinterpreting it (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_key_epoch_1",
+      ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS: "1e3",
+    }), (server, runtime) => effect {
+      const refused = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed me" }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
+        assert.deepStrictEqual(server.state.embeddingDimensions, [])
+      })
+    }),
+  )
+})

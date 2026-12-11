@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Redacted, Schema } from "effect";
-import { ContextRegistry, NotificationService, satisfiesContextGate, type Action, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core";
+import { AgentRuntime, NotificationService, satisfiesContextGate, type Action, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput, type UUID } from "@elizaos/core";
 import type { LocalRoute, ModuleContext } from "@elizaos/agent-host";
 import type { FakeSlack } from "./fake-slack.ts";
 
@@ -25,30 +25,50 @@ export async function hostFor(slack: FakeSlack): Promise<Host> {
   const withdrawn: string[] = [];
   const published: unknown[] = [];
   const cache = new Map<string, unknown>();
-  const recorded = {
-    notify: (input: NotificationInput) => { notices.push(input); return inbox.notify(input); },
-    markReadByGroupKey: (groupKey: string) => { withdrawn.push(groupKey); return inbox.markReadByGroupKey(groupKey); },
-    list: (query: Parameters<NotificationService["list"]>[0]) => inbox.list(query),
-  };
   const settings: Record<string, string> = {
     SLACK_CLIENT_ID: "1111.2222", SLACK_REDIRECT_URI: "app.example://slack/oauth/callback", SLACK_EVENTS_URL: `${slack.origin}/api/slack/events/read`,
   };
-  const runtime = {
-    agentId: "00000000-0000-4000-8000-000000000001",
-    contexts: new ContextRegistry(),
-    getSetting: (key: string) => settings[key],
-    registerMessageConnector: (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration); },
-    unregisterMessageConnector: (_source: string, accountId?: string) => connectors.delete(accountId ?? ""),
-    getService: (type: string) => type === "notification" ? recorded : null,
-    getCache: (key: string) => Promise.resolve(cache.get(key)),
-    setCache: (key: string, value: unknown) => { cache.set(key, value); return Promise.resolve(true); },
-    reportError: () => undefined,
-  } as unknown as IAgentRuntime;
+  const agentId: UUID = "00000000-0000-4000-8000-000000000001";
+  const runtime = new AgentRuntime({ agentId, character: { name: "Eliza", bio: [] }, logLevel: "fatal", settings });
+  runtime.registerMessageConnector = (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration); };
+  runtime.unregisterMessageConnector = (_source: string, accountId?: string) => connectors.delete(accountId ?? "");
+  runtime.getCache = <T>(key: string) => Promise.resolve(cache.get(key) as T | undefined);
+  runtime.setCache = <T>(key: string, value: T) => { cache.set(key, value); return Promise.resolve(true); };
   const inbox = await NotificationService.start(runtime) as NotificationService;
-  const context = {
-    runtime, stateDirectory: mkdtempSync(join(tmpdir(), "slack-user-")), storageKey: Redacted.make(randomBytes(32).toString("base64")),
+  class RecordedNotices extends NotificationService {
+    override async notify(input: NotificationInput): Promise<AgentNotification> {
+      notices.push(input);
+      return inbox.notify(input);
+    }
+    override async markReadByGroupKey(groupKey: string): Promise<number> {
+      withdrawn.push(groupKey);
+      return inbox.markReadByGroupKey(groupKey);
+    }
+    override list(query?: Parameters<NotificationService["list"]>[0]) {
+      return inbox.list(query);
+    }
+  }
+  const recorded = new RecordedNotices(runtime);
+  runtime.getService = (<T>(type: string) => (type === NotificationService.serviceType ? recorded : null) as T | null);
+  const launch: ModuleContext["launch"] = {
+    schema: 1,
+    character: { name: "Eliza", system: "Helpful assistant" },
+    policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } },
+    model: { backend: "none" },
+    embeddings: "none",
+    callerRole: "owner",
+  };
+  const context: ModuleContext = {
+    runtime,
+    launch,
+    stateDirectory: mkdtempSync(join(tmpdir(), "slack-user-")),
+    storageKey: Redacted.make(randomBytes(32).toString("base64")),
+    timeZone: "UTC",
+    epoch: 1,
+    ownerEntityId: agentId,
+    binding: () => { throw new Error("unused"); },
     publishEvent: (stream: string, payload: unknown) => { published.push({ stream, payload }); },
-  } as unknown as ModuleContext;
+  };
   return { runtime, context, connectors, notices, withdrawn, inbox, published };
 }
 
@@ -101,10 +121,12 @@ export async function serve(routes: readonly LocalRoute[]): Promise<Served> {
   return { base: `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`, close: () => { server.close(); } };
 }
 
-export const ownerTurn = {
-  id: "00000000-0000-4000-8000-0000000000aa", entityId: "00000000-0000-4000-8000-0000000000bb", roomId: "00000000-0000-4000-8000-0000000000cc",
+export const ownerTurn: Memory = {
+  id: "00000000-0000-4000-8000-0000000000aa",
+  entityId: "00000000-0000-4000-8000-0000000000bb",
+  roomId: "00000000-0000-4000-8000-0000000000cc",
   content: { text: "", source: "device" },
-} as unknown as Memory;
+};
 
 export async function act(actions: readonly Action[], name: string, runtime: IAgentRuntime, parameters: Record<string, unknown>) {
   const action = actions.find((candidate) => candidate.name === name);

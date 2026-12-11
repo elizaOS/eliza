@@ -1,0 +1,881 @@
+// spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"; spec/imessage/index.md, "Story: Resume native Messages polling after a recoverable row failure"; spec/imessage/index.md, "Story: Ignore already processed Blooio deliveries and preserve signed-channel isolation"; spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts"; spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety"
+import { assert, it } from "@effect/vitest"
+import {
+  actionToJsonSchema,
+  AgentRuntime,
+  EventType,
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  ServiceType,
+  validateToolArgs,
+  type Memory,
+  type MessageConnectorRegistration,
+  type Service,
+  type ServiceTypeName,
+  type Task,
+  type TaskWorker,
+  type UUID,
+} from "@elizaos/core"
+import { Schemas } from "../gen/imessage.effect.vibe"
+import {
+  addContact,
+  appleDateToJsMs,
+  blooioReceiptCacheKey,
+  classifyBlooioDispatchReceipt,
+  createIMessageConnectorAccountProvider,
+  decodeAttributedBody,
+  deleteContact,
+  formatPhoneNumber,
+  handleBlooioRequest,
+  handleIMessageRoute,
+  imessageActions,
+  imessageCanonicalAction,
+  imessageCapabilitiesProvider,
+  imessageContextProvider,
+  imessageDataRoutes,
+  imessageDmSensitiveRequestAdapter,
+  imessageLocalRoutes,
+  IMessageMessageAdapter,
+  imessagePlugin,
+  IMessageService,
+  imessageSetupRoutes,
+  isAllowlistedHandle,
+  isEmail,
+  isPhoneNumber,
+  isValidIMessageContactId,
+  listAllContacts,
+  listEnabledIMessageAccounts,
+  MAX_CONTEXT_CHATS,
+  MAX_CONTEXT_MESSAGES,
+  MAX_MESSAGE_PREVIEW_CHARS,
+  normalizeContactHandle,
+  openChatDb,
+  parseChatsFromAppleScript,
+  parseContactsOutput,
+  parseIMessageContactId,
+  parseMessagesFromAppleScript,
+  resolveBackfillRows,
+  resolveHeartbeatIntervalMs,
+  resolveIMessageAccount,
+  setNativeContactsBridge,
+  shouldEnableIMessage,
+  splitMessageForIMessage,
+  updateContact,
+  verifyBlooioChannel,
+  verifyBlooioSignature,
+  type IMessageRouteResponse,
+  type NativeContactsBridge,
+  type NativeMessagesExecutor,
+} from "../src/index.vibe"
+
+module node {
+  import { Buffer } from "node:buffer"
+  import { createHmac } from "node:crypto"
+  import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { createServer, type Server } from "node:http"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+
+  export const WebRequest = globalThis.Request
+
+  export function createTempDir(prefix: string): string {
+    return mkdtempSync(join(tmpdir(), prefix))
+  }
+
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  export function pathExists(p: string): boolean {
+    return existsSync(p)
+  }
+
+  export function writeTempFile(dir: string, name: string, content: string | Uint8Array): string {
+    const filePath = join(dir, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(filePath, content)
+    return filePath
+  }
+
+  export function parseJsonSafe<T>(raw: string): T | null {
+    try {
+      return JSON.parse(raw) as T
+    } catch {
+      return null
+    }
+  }
+
+  export function makeAttributedBodyBlob(text: string): Uint8Array {
+    const utf8 = Buffer.from(text, "utf8")
+    const prefix = Buffer.concat([
+      Buffer.from("streamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01\x2b", "latin1"),
+      utf8.length < 0x80
+        ? Buffer.from([utf8.length])
+        : Buffer.from([0x81, utf8.length & 0xff, (utf8.length >> 8) & 0xff]),
+      utf8,
+      Buffer.from("\x86\x84\x02iI\x01", "latin1"),
+    ])
+    return new Uint8Array(prefix)
+  }
+
+  export function createFixtureChatDb(dir: string, attachmentFilePath: string): string {
+    const dbPath = join(dir, "chat.db")
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT, service TEXT);
+      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, chat_identifier TEXT, display_name TEXT, service_name TEXT, style INTEGER, last_read_message_timestamp INTEGER);
+      CREATE TABLE message (
+        ROWID INTEGER PRIMARY KEY,
+        guid TEXT,
+        text TEXT,
+        attributedBody BLOB,
+        date INTEGER,
+        date_read INTEGER,
+        date_edited INTEGER,
+        date_retracted INTEGER,
+        is_from_me INTEGER,
+        is_read INTEGER,
+        is_sent INTEGER,
+        is_delivered INTEGER,
+        item_type INTEGER,
+        reply_to_guid TEXT,
+        associated_message_guid TEXT,
+        associated_message_type INTEGER,
+        associated_message_emoji TEXT,
+        cache_has_attachments INTEGER,
+        service TEXT,
+        handle_id INTEGER
+      );
+      CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+      CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+      CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, transfer_name TEXT, filename TEXT, mime_type TEXT, uti TEXT, total_bytes INTEGER, is_sticker INTEGER);
+      CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+    `)
+    db.prepare("INSERT INTO handle (ROWID, id, service) VALUES (1, '+15551234567', 'iMessage'), (2, 'alice@example.com', 'iMessage'), (3, '+15559990000', 'SMS')").run()
+    db.prepare("INSERT INTO chat (ROWID, guid, chat_identifier, display_name, service_name, style, last_read_message_timestamp) VALUES (1, 'iMessage;-;+15551234567', '+15551234567', NULL, 'iMessage', 45, 750000000000000000), (2, 'iMessage;+;chat123', 'chat123', 'Family Group', 'iMessage', 43, 750000001000000000)").run()
+    db.prepare("INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (1, 1), (2, 1), (2, 2)").run()
+    const blob = makeAttributedBodyBlob("Decoded from attributedBody!")
+    db.prepare(`
+      INSERT INTO message (ROWID, guid, text, attributedBody, date, date_read, date_edited, date_retracted, is_from_me, is_read, is_sent, is_delivered, item_type, reply_to_guid, associated_message_guid, associated_message_type, associated_message_emoji, cache_has_attachments, service, handle_id)
+      VALUES
+        (1, 'guid-1', 'Hello from Alice', NULL, 750000000000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 1),
+        (2, 'guid-2', NULL, ?, 750000001000000000, 0, 0, 0, 0, 1, 0, 1, 0, 'guid-1', NULL, 0, NULL, 1, 'iMessage', 1),
+        (3, 'guid-3', '', NULL, 750000002000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, 'p:0/guid-1', 2000, NULL, 0, 'iMessage', 1),
+        (4, 'guid-4', 'Group ping', NULL, 750000003000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 2),
+        (5, 'guid-5', 'Own reply', NULL, 750000004000000000, 0, 0, 0, 1, 1, 1, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 1)
+    `).run(blob)
+    db.prepare("INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, 1), (1, 2), (1, 3), (2, 4), (1, 5)").run()
+    db.prepare("INSERT INTO attachment (ROWID, guid, transfer_name, filename, mime_type, uti, total_bytes, is_sticker) VALUES (1, 'att-1', 'photo.png', ?, 'image/png', 'public.png', 12, 0)").run(attachmentFilePath)
+    db.prepare("INSERT INTO message_attachment_join (message_id, attachment_id) VALUES (2, 1)").run()
+    db.close()
+    return dbPath
+  }
+
+  export function signBlooio(secret: string, rawBody: string, timestampSeconds: number): string {
+    const mac = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")
+    return `t=${timestampSeconds},v1=${mac}`
+  }
+
+  export interface LoopbackBlooioServer {
+    readonly baseUrl: string
+    readonly sentRequests: Array<{ readonly path: string; readonly auth: string; readonly idempotencyKey: string; readonly body: Record<string, unknown> }>
+    close(): Promise<void>
+  }
+
+  export async function startLoopbackBlooio(options: {
+    readonly channelId: string
+    readonly expectedToken: string
+  }): Promise<LoopbackBlooioServer> {
+    const sentRequests: Array<{ readonly path: string; readonly auth: string; readonly idempotencyKey: string; readonly body: Record<string, unknown> }> = []
+    let seq = 0
+    const server: Server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        const auth = String(req.headers.authorization ?? "")
+        if (auth !== `Bearer ${options.expectedToken}`) {
+          res.writeHead(401, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "unauthorized" }))
+          return
+        }
+        const url = req.url ?? ""
+        if (req.method === "GET" && url.startsWith("/v4/channels/") && url.endsWith("/settings")) {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ data: { channel_id: options.channelId, type: "blooio" } }))
+          return
+        }
+        if (req.method === "POST" && (url === "/v4/messages" || url.startsWith("/v4/chats/"))) {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+          sentRequests.push({
+            path: url,
+            auth,
+            idempotencyKey: String(req.headers["idempotency-key"] ?? ""),
+            body: parsed,
+          })
+          seq += 1
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ message_id: `blooio-msg-${seq}`, success: true }))
+          return
+        }
+        res.writeHead(404, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: "not_found" }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const addr = server.address()
+    const port = typeof addr === "object" && addr ? addr.port : 0
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      sentRequests,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve())
+          server.closeAllConnections()
+        }),
+    }
+  }
+}
+
+import {
+  createFixtureChatDb,
+  createTempDir,
+  makeAttributedBodyBlob,
+  parseJsonSafe,
+  pathExists,
+  removeTempDir,
+  signBlooio,
+  startLoopbackBlooio,
+  WebRequest,
+  writeTempFile,
+} from node
+
+function makeRuntimeHarness(settings: Record<string, string | boolean | number> = {}) {
+  const cache = new Map<string, unknown>()
+  const memories: Memory[] = []
+  const events: Array<{ readonly event: string; readonly payload: unknown }> = []
+  const errors: Array<{ readonly source: string; readonly error: unknown }> = []
+  const taskWorkers = new Map<string, TaskWorker>()
+  const tasks = new Map<string, Task>()
+  const connectors: MessageConnectorRegistration[] = []
+  let taskSeq = 0
+
+  const stringSettings: Record<string, string> = {}
+  for (const [k, v] of Object.entries(settings)) {
+    stringSettings[k] = String(v)
+  }
+
+  const runtime = runSync(
+    Effect.try(
+      () =>
+        new AgentRuntime({
+          agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+          character: { name: "Eliza", bio: [], settings: {} },
+          logLevel: "fatal",
+          settings: stringSettings,
+        }),
+    ),
+  )
+  runtime.getCache = async <T>(key: string) => cache.get(key) as T | undefined
+  runtime.setCache = async <T>(key: string, value: T) => {
+    cache.set(key, value)
+    return true
+  }
+  runtime.deleteCache = async (key: string) => cache.delete(key)
+  runtime.ensureConnection = async () => undefined
+  runtime.ensureRoomExists = async () => undefined
+  runtime.getRoom = async () => null
+  runtime.getMemories = async () => memories.slice()
+  runtime.createMemory = async (memory: Memory) => {
+    memories.push(memory)
+    return memory.id as UUID
+  }
+  runtime.emitEvent = async (event: string | string[], payload: unknown) => {
+    for (const name of Array.isArray(event) ? event : [event]) {
+      events.push({ event: name, payload })
+    }
+  }
+  runtime.reportError = (source: string, error: unknown) => {
+    errors.push({ source, error })
+  }
+  runtime.registerMessageConnector = (reg: MessageConnectorRegistration) => {
+    connectors.push(reg)
+  }
+  runtime.registerSendHandler = () => undefined
+  runtime.registerTaskWorker = (worker: TaskWorker) => {
+    taskWorkers.set(worker.name, worker)
+  }
+  runtime.getTaskWorker = (name: string) => taskWorkers.get(name)
+  runtime.getTasksByName = async (name: string) => Array.from(tasks.values()).filter((t) => t.name === name)
+  runtime.createTask = async (task: Task) => {
+    taskSeq += 1
+    const id = `00000000-0000-0000-0000-${String(taskSeq).padStart(12, "0")}` as UUID
+    tasks.set(id, { ...task, id })
+    return id
+  }
+  runtime.deleteTask = async (id: UUID) => {
+    tasks.delete(id)
+  }
+
+  const services = {
+    set(key: string, value: unknown) {
+      runtime.services.set(key as ServiceTypeName, [value as Service])
+    },
+    get(key: string) {
+      return runtime.services.get(key as ServiceTypeName)?.[0]
+    },
+  }
+
+  return { runtime, cache, memories, events, errors, services, taskWorkers, tasks, connectors }
+}
+
+function makeMockContactsBridge(): NativeContactsBridge {
+  const store = new Map<string, { id: string; firstName: string; lastName: string; phones: Array<{ label: string | null; value: string }>; emails: Array<{ label: string | null; value: string }> }>([
+    [
+      "person-1",
+      {
+        id: "person-1",
+        firstName: "Alice",
+        lastName: "Smith",
+        phones: [{ label: "mobile", value: "+1 (555) 123-4567" }],
+        emails: [{ label: "home", value: "alice@example.com" }],
+      },
+    ],
+  ])
+  let seq = 1
+  return {
+    loadContacts: () => {
+      const contacts: Array<{ handle: string; name: string }> = []
+      for (const p of store.values()) {
+        const name = `${p.firstName} ${p.lastName}`.trim()
+        for (const ph of p.phones) contacts.push({ handle: ph.value, name })
+        for (const em of p.emails) contacts.push({ handle: em.value, name })
+      }
+      return JSON.stringify({ ok: true, contacts })
+    },
+    listAllContacts: () =>
+      JSON.stringify({
+        ok: true,
+        contacts: Array.from(store.values()).map((p) => ({
+          id: p.id,
+          name: `${p.firstName} ${p.lastName}`.trim(),
+          firstName: p.firstName || null,
+          lastName: p.lastName || null,
+          phones: p.phones,
+          emails: p.emails,
+        })),
+      }),
+    addContact: (payloadJson: string) => {
+      const input = parseJsonSafe<{ firstName?: string; lastName?: string; phones?: Array<{ label?: string; value: string }>; emails?: Array<{ label?: string; value: string }> }>(payloadJson)
+      if (!input) return JSON.stringify({ ok: false, error: "invalid_json" })
+      seq += 1
+      const id = `person-${seq}`
+      store.set(id, {
+        id,
+        firstName: input.firstName ?? "",
+        lastName: input.lastName ?? "",
+        phones: (input.phones ?? []).map((p) => ({ label: p.label ?? null, value: p.value })),
+        emails: (input.emails ?? []).map((e) => ({ label: e.label ?? null, value: e.value })),
+      })
+      return JSON.stringify({ ok: true, id })
+    },
+    updateContact: (personId: string, payloadJson: string) => {
+      const existing = store.get(personId)
+      const patch = parseJsonSafe<{ firstName?: string; lastName?: string }>(payloadJson)
+      if (!existing || !patch) return JSON.stringify({ ok: false, error: "not_found" })
+      if (patch.firstName !== undefined) existing.firstName = patch.firstName
+      if (patch.lastName !== undefined) existing.lastName = patch.lastName
+      return JSON.stringify({ ok: true, id: personId })
+    },
+    deleteContact: (personId: string) => {
+      const deleted = store.delete(personId)
+      return JSON.stringify(deleted ? { ok: true, id: personId } : { ok: false, error: "not_found" })
+    },
+  }
+}
+
+async function runNativeChatDbJourney(): Promise<void> {
+  const dir = createTempDir("imessage-native-")
+  try {
+    const attFile = writeTempFile(dir, "photo.png", "PNGDATA12345")
+    const dbPath = createFixtureChatDb(dir, attFile)
+    const reader = await openChatDb(dbPath)
+    assert.isNotNull(reader)
+    if (!reader) return
+    const rows = reader.fetchNewMessages(0, 50)
+    assert.strictEqual(rows.length, 5)
+    assert.strictEqual(rows[0].text, "Hello from Alice")
+    assert.strictEqual(rows[1].text, "Decoded from attributedBody!")
+    assert.strictEqual(rows[1].replyToGuid, "guid-1")
+    assert.strictEqual(rows[1].attachments.length, 1)
+    assert.strictEqual(rows[2].kind, "reaction")
+    assert.strictEqual(rows[2].reaction?.kind, "love")
+    assert.strictEqual(rows[2].reaction?.targetGuid, "guid-1")
+    assert.strictEqual(rows[3].chatType, "group")
+    assert.strictEqual(rows[4].isFromMe, true)
+    assert.strictEqual(reader.getLatestRowId(), 5)
+    assert.isAbove(reader.getLatestOwnMessageTimestamp() ?? 0, Date.UTC(2020, 0, 1))
+    assert.strictEqual(reader.listChats().length, 2)
+    assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("Hi 👋")), "Hi 👋")
+    assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
+    reader.close()
+
+    const sentTexts: Array<{ to: string; text: string }> = []
+    const executor: NativeMessagesExecutor = {
+      sendText: async (to, text) => {
+        sentTexts.push({ to, text })
+        return `imessage-effect:text-${sentTexts.length}`
+      },
+      sendAttachment: async () => "imessage-effect:att-1",
+    }
+    setNativeContactsBridge(makeMockContactsBridge())
+    const harness = makeRuntimeHarness({
+      IMESSAGE_TRANSPORT: "native",
+      IMESSAGE_DB_PATH: dbPath,
+      IMESSAGE_POLL_INTERVAL_MS: "0",
+      IMESSAGE_BACKFILL: "5",
+      IMESSAGE_DM_POLICY: "allowlist",
+      IMESSAGE_GROUP_POLICY: "disabled",
+      IMESSAGE_ALLOW_FROM: "+1 (555) 123-4567",
+      IMESSAGE_AUTO_REPLY: "false",
+      ELIZA_LIFEOPS_PASSIVE_CONNECTORS: "true",
+    })
+    const storedMedia: Array<{ size: number; mimeType: string }> = []
+    harness.services.set(ServiceType.REMOTE_FILES, {
+      store: async (bytes: Uint8Array, mimeType: string) => {
+        storedMedia.push({ size: bytes.byteLength, mimeType })
+        return { url: "/api/media/0123456789abcdef0123456789abcdef.png", fileName: "stored.png", size: bytes.byteLength }
+      },
+    })
+    const service = await IMessageService.start(harness.runtime, {
+      nativeExecutor: executor,
+      inboundAttachmentsRoot: dir,
+      skipMacOsCheck: true,
+    })
+    harness.services.set(IMessageService.serviceType, service)
+    await service.pollOnce()
+    assert.strictEqual(service.isConnected(), true)
+    assert.strictEqual(service.getCursorState().committedRow, 5)
+    assert.strictEqual(harness.memories.length, 2)
+    assert.strictEqual(sentTexts.length, 0)
+    assert.strictEqual(storedMedia.length, 1)
+    assert.strictEqual(harness.memories[1].content.attachments?.[0]?.url, "/api/media/0123456789abcdef0123456789abcdef.png")
+    assert.isTrue(harness.events.some((e) => e.event === EventType.REACTION_RECEIVED))
+    assert.isTrue(harness.events.some((e) => e.event === EventType.WORLD_JOINED))
+    assert.strictEqual(harness.connectors.length, 1)
+
+    const connector = harness.connectors[0]
+    const searchHits = await connector.searchMessages!({ runtime: harness.runtime }, { query: "attributedBody", limit: 5 })
+    const resolvedTargets = await connector.resolveTargets!("Alice", { runtime: harness.runtime })
+    const chatCtx = await connector.getChatContext!({ source: "imessage", channelId: "+15551234567" }, { runtime: harness.runtime })
+    assert.strictEqual(searchHits.length, 1)
+    assert.isAbove(resolvedTargets.length, 0)
+    assert.isNotNull(chatCtx)
+    assert.isAbove(chatCtx?.recentMessages?.length ?? 0, 0)
+
+    const retryHarness = makeRuntimeHarness({
+      IMESSAGE_TRANSPORT: "native",
+      IMESSAGE_DB_PATH: dbPath,
+      IMESSAGE_BACKFILL: "10",
+      IMESSAGE_POLL_INTERVAL_MS: "0",
+      IMESSAGE_DM_POLICY: "open",
+      IMESSAGE_GROUP_POLICY: "open",
+      IMESSAGE_AUTO_REPLY: "true",
+    })
+    let handleAttempts = 0
+    retryHarness.runtime.messageService = {
+      handleMessage: async () => {
+        handleAttempts += 1
+        throw new Error("transient db busy")
+      },
+      shouldRespond: () => ({ shouldRespond: true, skipEvaluation: true, reason: "test" }),
+      deleteMessage: async () => undefined,
+      clearChannel: async () => undefined,
+    }
+    const retrySvc = await IMessageService.start(retryHarness.runtime, {
+      nativeExecutor: executor,
+      inboundAttachmentsRoot: dir,
+      skipMacOsCheck: true,
+    })
+    await retrySvc.pollOnce()
+    assert.strictEqual(retrySvc.getCursorState().committedRow, 0)
+    assert.strictEqual(retrySvc.getCursorState().retryRow, 1)
+    assert.strictEqual(handleAttempts, 1)
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await retrySvc.pollOnce()
+    }
+    assert.isAtLeast(retrySvc.getCursorState().committedRow, 1)
+    await retrySvc.stop()
+
+    await service.stop()
+    assert.strictEqual(service.getContacts().size, 0)
+    setNativeContactsBridge(null)
+  } finally {
+    removeTempDir(dir)
+  }
+}
+
+async function runBlooioLoopbackJourney(): Promise<void> {
+  const secret = "whsec_test_secret_12345"
+  const channelId = "chan_imessage_primary"
+  const token = "blooio_live_token"
+  const secretCredential = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)(secret))
+  const tokenCredential = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)(token))
+  const server = await startLoopbackBlooio({ channelId, expectedToken: token })
+  try {
+    await verifyBlooioChannel({
+      apiKey: tokenCredential,
+      fromNumber: "+15550001111",
+      channelId,
+      apiBaseUrl: server.baseUrl,
+    })
+    const harness = makeRuntimeHarness({
+      IMESSAGE_TRANSPORT: "blooio",
+      IMESSAGE_BLOOIO_API_KEY: token,
+      IMESSAGE_BLOOIO_WEBHOOK_SECRET: secret,
+      IMESSAGE_BLOOIO_FROM_NUMBER: "+15550001111",
+      IMESSAGE_BLOOIO_CHANNEL_ID: channelId,
+      IMESSAGE_DM_POLICY: "open",
+      IMESSAGE_GROUP_POLICY: "open",
+      IMESSAGE_AUTO_REPLY: "false",
+    })
+    const service = await IMessageService.start(harness.runtime, { blooioApiBaseUrl: server.baseUrl })
+    harness.services.set(IMessageService.serviceType, service)
+
+    const nowSec = Math.floor(Date.now() / 1000)
+    const validBody = JSON.stringify({
+      id: "evt-1",
+      type: "message.received",
+      created_at: nowSec,
+      data: {
+        message_id: "bm-100",
+        channel_id: channelId,
+        sender: "+15552223333",
+        text: "Hello over Blooio",
+        attachments: [
+          { url: "https://media.blooio.com/photo.jpg", name: "photo.jpg" },
+          { url: "https://evil.example.com/steal.jpg", name: "steal.jpg" },
+        ],
+      },
+    })
+    const validSig = signBlooio(secret, validBody, nowSec)
+    const foreignBody = JSON.stringify({
+      id: "evt-2",
+      type: "message.received",
+      created_at: nowSec,
+      data: { message_id: "bm-101", channel_id: "chan_other", sender: "+15552223333", text: "Wrong channel" },
+    })
+    assert.isTrue(verifyBlooioSignature(secretCredential, validSig, validBody, nowSec))
+    assert.strictEqual(await service.handleBlooioWebhook(validBody, "t=1,v1=deadbeef"), "unauthorized")
+    assert.strictEqual(await service.handleBlooioWebhook(foreignBody, signBlooio(secret, foreignBody, nowSec)), "ignored")
+    assert.strictEqual(await service.handleBlooioWebhook(validBody, validSig), "accepted")
+    assert.strictEqual(await service.handleBlooioWebhook(validBody, validSig), "ignored")
+
+    const futureKey = blooioReceiptCacheKey(channelId, "bm-future")
+    await harness.runtime.setCache(futureKey, { version: 2, acceptedAt: 0 })
+    const futureBody = JSON.stringify({
+      id: "evt-3",
+      type: "message.received",
+      created_at: nowSec,
+      data: { message_id: "bm-future", channel_id: channelId, sender: "+15552223333", text: "Future receipt" },
+    })
+    assert.strictEqual(await service.handleBlooioWebhook(futureBody, signBlooio(secret, futureBody, nowSec)), "ignored")
+    assert.strictEqual(harness.memories.length, 1)
+    assert.strictEqual(harness.memories[0].content.attachments?.length, 1)
+    assert.strictEqual(harness.memories[0].content.attachments?.[0]?.url, "https://media.blooio.com/photo.jpg")
+
+    const sendOk = await service.sendMessage("+15552223333", "Reply via Blooio", { idempotencyKey: "k-1" })
+    const sendMediaBlocked = await service.sendMessage("+15552223333", "With file", { mediaUrl: "/tmp/file.png" })
+    assert.strictEqual(sendOk.success, true)
+    assert.strictEqual(sendOk.messageId, "blooio-msg-1")
+    assert.strictEqual(server.sentRequests[0].idempotencyKey, "k-1-0")
+    assert.strictEqual(sendMediaBlocked.success, false)
+
+    const webResp = await handleBlooioRequest(
+      harness.runtime,
+      new WebRequest("http://localhost/api/imessage/webhook/blooio", {
+        method: "POST",
+        headers: { "x-blooio-signature": validSig },
+        body: validBody,
+      }),
+    )
+    assert.strictEqual(webResp.status, 200)
+    assert.strictEqual(classifyBlooioDispatchReceipt({ version: 2, acceptedAt: 0 }, Date.now()).kind, "future-version")
+    const expiredKey = blooioReceiptCacheKey(channelId, "bm-expired")
+    await harness.runtime.setCache(expiredKey, { version: 1, acceptedAt: 1 })
+    const cleanupWorker = harness.taskWorkers.get("IMESSAGE_BLOOIO_RECEIPT_CLEANUP")
+    assert.isDefined(cleanupWorker)
+    const cleanupTask = Array.from(harness.tasks.values()).find((t) => t.name === "IMESSAGE_BLOOIO_RECEIPT_CLEANUP")
+    const fallbackTask: Task = { name: "IMESSAGE_BLOOIO_RECEIPT_CLEANUP" }
+    await cleanupWorker!.execute(harness.runtime, { receiptKey: expiredKey, acceptedAt: 999 }, cleanupTask ?? fallbackTask)
+    assert.isDefined(await harness.runtime.getCache(expiredKey))
+    await cleanupWorker!.execute(harness.runtime, { receiptKey: expiredKey, acceptedAt: 1 }, cleanupTask ?? fallbackTask)
+    assert.isUndefined(await harness.runtime.getCache(expiredKey))
+    assert.isDefined(await harness.runtime.getCache(futureKey))
+    await service.stop()
+  } finally {
+    await server.close()
+  }
+}
+
+async function runDeliverySecurityJourney(): Promise<void> {
+  const dir = createTempDir("imessage-delivery-")
+  try {
+    const validFile = writeTempFile(dir, "clip.txt", "hello attachment bytes")
+    const stagedPaths: string[] = []
+    const executor: NativeMessagesExecutor = {
+      sendText: async () => "imessage-effect:t1",
+      sendAttachment: async (_to, mediaPath) => {
+        stagedPaths.push(mediaPath)
+        return "imessage-effect:a1"
+      },
+    }
+    const harness = makeRuntimeHarness({
+      IMESSAGE_TRANSPORT: "native",
+      IMESSAGE_DB_PATH: `${dir}/missing.db`,
+      IMESSAGE_POLL_INTERVAL_MS: "0",
+    })
+    const service = await IMessageService.start(harness.runtime, {
+      nativeExecutor: executor,
+      outboundMediaRoot: dir,
+      dnsLookup: async (host) =>
+        host.includes("127.0.0.1") || host.includes("rebind")
+          ? [{ address: "127.0.0.1", family: 4 }]
+          : [{ address: "93.184.216.34", family: 4 }],
+      skipMacOsCheck: true,
+    })
+    const okSend = await service.sendMessage("+15551234567", "Caption", { mediaUrl: validFile })
+    const traversalSend = await service.sendMessage("+15551234567", "Bad path", { mediaUrl: `${dir}/../etc/passwd` })
+    const escapeRootSend = await service.sendMessage("+15551234567", "Outside root", { mediaUrl: "/etc/hosts" })
+    const fileUrlEscapeSend = await service.sendMessage("+15551234567", "File URL", { mediaUrl: "file:///etc/hosts" })
+    const actionBlockedLocalSend = await service.sendMessage("+15551234567", "No local", {
+      mediaUrl: validFile,
+      allowLocalFiles: false,
+    })
+    const ssrfSend = await service.sendMessage("+15551234567", "SSRF", { mediaUrl: "https://127.0.0.1/secret.png" })
+    const dnsRebindSsrfSend = await service.sendMessage("+15551234567", "DNS SSRF", {
+      mediaUrl: "https://127.0.0.1.nip.io/secret.png",
+    })
+    const oversizedSend = await service.sendMessage("+15551234567", "Too big", { mediaUrl: validFile, maxBytes: 4 })
+    const emojiText = "👨‍👩‍👧‍👦👨‍👩‍👧‍👦🇺🇸"
+    const emojiChunks = splitMessageForIMessage(emojiText, 12)
+    assert.strictEqual(okSend.success, true)
+    assert.strictEqual(stagedPaths.length, 1)
+    assert.strictEqual(pathExists(stagedPaths[0]), false)
+    assert.strictEqual(traversalSend.success, false)
+    assert.strictEqual(escapeRootSend.success, false)
+    assert.strictEqual(fileUrlEscapeSend.success, false)
+    assert.strictEqual(actionBlockedLocalSend.success, false)
+    assert.strictEqual(ssrfSend.success, false)
+    assert.strictEqual(dnsRebindSsrfSend.success, false)
+    assert.strictEqual(oversizedSend.success, false)
+    assert.strictEqual(emojiChunks.join(""), emojiText)
+    assert.strictEqual(formatPhoneNumber("07123456789"), "07123456789")
+    assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
+    assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
+    assert.isTrue(isEmail("Alice@Example.com"))
+    assert.isTrue(isAllowlistedHandle(["1 (555) 123-4567"], "+15551234567"))
+    assert.strictEqual(normalizeContactHandle("Alice@Example.com"), "alice@example.com")
+    assert.strictEqual(resolveHeartbeatIntervalMs(undefined), 60_000)
+    assert.strictEqual(resolveBackfillRows("10"), 10)
+    assert.strictEqual(parseMessagesFromAppleScript("1\tHi\t1700000000000\t0\t+1555\t+1555").length, 1)
+    assert.strictEqual(parseChatsFromAppleScript('{"iMessage;+;chat1", "Team"}')[0]?.chatType, "group")
+    assert.strictEqual(parseContactsOutput("phone\t1 (555) 123-4567\tAlice").get("+15551234567")?.name, "Alice")
+    await service.stop()
+  } finally {
+    removeTempDir(dir)
+  }
+}
+
+async function runActionsProvidersRoutesJourney(): Promise<void> {
+  const dir = createTempDir("imessage-actions-")
+  try {
+    const attFile = writeTempFile(dir, "photo.png", "PNGDATA12345")
+    const dbPath = createFixtureChatDb(dir, attFile)
+    setNativeContactsBridge(makeMockContactsBridge())
+    const executor: NativeMessagesExecutor = {
+      sendText: async () => "imessage-effect:act-1",
+      sendAttachment: async () => "imessage-effect:act-2",
+    }
+    const harness = makeRuntimeHarness({
+      IMESSAGE_TRANSPORT: "native",
+      IMESSAGE_DB_PATH: dbPath,
+      IMESSAGE_POLL_INTERVAL_MS: "0",
+    })
+    const service = await IMessageService.start(harness.runtime, { nativeExecutor: executor, skipMacOsCheck: true })
+    harness.services.set(IMessageService.serviceType, service)
+
+    const schema = actionToJsonSchema(imessageCanonicalAction)
+    const paramNames = (imessageCanonicalAction.parameters ?? []).map((p) => p.name)
+    assert.deepStrictEqual(paramNames, [...paramNames].sort((a, b) => a.localeCompare(b)))
+    assert.strictEqual(schema.type, "object")
+    assert.isTrue(validateToolArgs(imessageCanonicalAction, { action: "send", to: "+15551234567", text: "Hi" }).valid)
+    assert.strictEqual(imessageCanonicalAction.private, true)
+    assert.strictEqual(imessageCanonicalAction.roleGate?.minRole, "OWNER")
+    assert.strictEqual(imessageCanonicalAction.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
+    assert.strictEqual(imessageActions.length, 7)
+    assert.isTrue(imessageActions.every((a) => a.roleGate?.minRole === "OWNER" && a.disclosureGate === OWNER_EXCLUSIVE_DISCLOSURE_GATE))
+
+    const sendVirtual = imessageActions.find((a) => a.name === "IMESSAGE_SEND")!
+    const statusVirtual = imessageActions.find((a) => a.name === "IMESSAGE_STATUS")!
+    const listVirtual = imessageActions.find((a) => a.name === "IMESSAGE_LIST_MESSAGES")!
+    const searchVirtual = imessageActions.find((a) => a.name === "IMESSAGE_SEARCH_MESSAGES")!
+    const contactsVirtual = imessageActions.find((a) => a.name === "IMESSAGE_CONTACTS")!
+    assert.strictEqual(sendVirtual.modelClass, "TEXT_LARGE")
+    assert.strictEqual(statusVirtual.modelClass, "TEXT_SMALL")
+
+    const dummyMsg = { id: "00000000-0000-0000-0000-000000000010" as UUID, entityId: harness.runtime.agentId, roomId: harness.runtime.agentId, content: { text: "check" } } as Memory
+    const dummyState = { values: {}, data: {}, text: "" }
+    const statusRes = await statusVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: {} })
+    const listRes = await listVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: { limit: 10 } })
+    const searchRes = await searchVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: { query: "Alice" } })
+    const sendRes = await sendVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: { to: "+15551234567", text: "Hello!" } })
+    const sendLocalBlocked = await sendVirtual.handler(harness.runtime, dummyMsg, dummyState, {
+      parameters: { to: "+15551234567", mediaUrl: attFile },
+    })
+    assert.isString(imessageCanonicalAction.summarize?.(statusRes, { action: "status" }))
+    assert.strictEqual(statusRes.success, true)
+    assert.strictEqual(listRes.success, true)
+    assert.strictEqual(searchRes.success, true)
+    assert.strictEqual(sendRes.success, true)
+    assert.strictEqual(sendLocalBlocked.success, false)
+
+    const createdId = await addContact({ firstName: "Bob", lastName: "Jones", phones: [{ value: "+15557654321" }] })
+    assert.isNotNull(createdId)
+    assert.strictEqual(await updateContact(createdId!, { firstName: "Robert" }), true)
+    assert.strictEqual(await updateContact("a/b", { firstName: "Bad" }), false)
+    assert.strictEqual(await deleteContact("a\\b"), false)
+    assert.strictEqual(isValidIMessageContactId("."), false)
+    assert.strictEqual(isValidIMessageContactId("person/1"), false)
+    assert.strictEqual((await listAllContacts()).length, 2)
+    const contactsActionRes = await contactsVirtual.handler(harness.runtime, dummyMsg, dummyState, { parameters: { contactOp: "search", query: "Robert" } })
+    const contactsUpdateRemoveRes = await contactsVirtual.handler(harness.runtime, dummyMsg, dummyState, {
+      parameters: { contactOp: "update", contactId: createdId!, removePhones: ["+15557654321"] },
+    })
+    const contactsSlashRes = await contactsVirtual.handler(harness.runtime, dummyMsg, dummyState, {
+      parameters: { contactOp: "delete", contactId: "a/b" },
+    })
+    assert.strictEqual(contactsActionRes.success, true)
+    assert.strictEqual(contactsUpdateRemoveRes.success, true)
+    assert.strictEqual(contactsSlashRes.success, false)
+    assert.strictEqual(await deleteContact(createdId!), true)
+
+    const capProv = await imessageCapabilitiesProvider.get(harness.runtime, dummyMsg, dummyState)
+    const ctxProv = await imessageContextProvider.get(harness.runtime, dummyMsg, dummyState)
+    assert.strictEqual(imessageCapabilitiesProvider.cacheStable, true)
+    assert.strictEqual(imessageCapabilitiesProvider.roleGate?.minRole, "OWNER")
+    assert.strictEqual(imessageContextProvider.roleGate?.minRole, "OWNER")
+    assert.deepStrictEqual(imessageContextProvider.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
+    assert.strictEqual(capProv.referenceBodyDeferred, true)
+    assert.strictEqual(ctxProv.referenceBodyDeferred, true)
+    assert.isAbove((capProv.discoveryText ?? "").length, 0)
+    assert.isAbove((ctxProv.discoveryText ?? "").length, 0)
+    assert.isFalse((capProv.discoveryText ?? "").includes("connected="))
+    assert.isUndefined(capProv.data?.connected)
+    assert.isAtMost((ctxProv.data?.recentChats as unknown[]).length, MAX_CONTEXT_CHATS)
+    assert.isAtMost((ctxProv.data?.recentMessages as unknown[]).length, MAX_CONTEXT_MESSAGES)
+    assert.isTrue(((ctxProv.data?.recentMessages as Array<{ text: string }>) ?? []).every((m) => m.text.length <= MAX_MESSAGE_PREVIEW_CHARS))
+
+    const setupConfig: Record<string, unknown> = {}
+    harness.services.set("connector-setup", {
+      getConfig: () => setupConfig,
+      updateConfig: (fn: (c: Record<string, unknown>) => void) => fn(setupConfig),
+    })
+    const captured: Array<{ status: number; body: unknown }> = []
+    const makeRes = (): IMessageRouteResponse => {
+      let code = 200
+      return {
+        status(s: number) {
+          code = s
+          return this
+        },
+        json(payload: unknown) {
+          captured.push({ status: code, body: payload })
+        },
+      }
+    }
+    await imessageSetupRoutes.find((r) => r.path === "/api/setup/imessage/status")!.handler({}, makeRes(), harness.runtime)
+    await imessageSetupRoutes.find((r) => r.path === "/api/setup/imessage/start")!.handler({}, makeRes(), harness.runtime)
+    const msgRoute = imessageDataRoutes.find((r) => r.type === "GET" && r.path === "/api/imessage/messages")!
+    await msgRoute.handler({ url: "/api/imessage/messages?limit=1e2" }, makeRes(), harness.runtime)
+    await msgRoute.handler({ url: "/api/imessage/messages?limit=2" }, makeRes(), harness.runtime)
+    assert.strictEqual(captured[0].status, 200)
+    assert.strictEqual((captured[0].body as { state: string }).state, "paired")
+    assert.strictEqual(captured[2].status, 400)
+    assert.strictEqual(captured[3].status, 200)
+
+    const localStatus = await imessageLocalRoutes(() => service).find((r) => r.path === "/api/imessage/status")!.handler({
+      parameters: new Map(),
+      query: new Map(),
+    })
+    assert.strictEqual(localStatus.status, 200)
+    const localWebhookTooLarge = await imessageLocalRoutes(() => service).find((r) => r.path === "/api/imessage/webhook/blooio")!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      rawBody: "x".repeat(256 * 1024 + 1),
+    })
+    assert.strictEqual(localWebhookTooLarge.status, 413)
+    let legacyJson: unknown = null
+    const legacyMatched = await handleIMessageRoute(
+      { url: "/api/imessage/status" },
+      {},
+      "/api/imessage/status",
+      "GET",
+      { runtime: harness.runtime },
+      {
+        json: (_res, payload) => {
+          legacyJson = payload
+        },
+        error: () => undefined,
+        readJsonBody: async () => null,
+      },
+    )
+    assert.strictEqual(legacyMatched, true)
+    assert.isNotNull(legacyJson)
+    assert.strictEqual(parseIMessageContactId("/api/imessage/contacts/..%2Fetc").ok, false)
+    assert.strictEqual(parseIMessageContactId("/api/imessage/contacts/person-1").ok, true)
+
+    const accountProvider = createIMessageConnectorAccountProvider(harness.runtime)
+    const accounts = await accountProvider.listAccounts!({} as never)
+    assert.strictEqual(accounts[0]?.status, "connected")
+    const sensitiveRes = await imessageDmSensitiveRequestAdapter.deliver({
+      request: {
+        id: "req-1",
+        originUserId: "+15551234567",
+        delivery: { reason: "API token needed", linkBaseUrl: "https://app.eliza.ai/secure/1" },
+      } as never,
+      runtime: harness.runtime,
+    })
+    assert.strictEqual(sensitiveRes.delivered, true)
+    assert.strictEqual(new IMessageMessageAdapter().isAvailable(harness.runtime), true)
+    assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
+    assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
+    assert.strictEqual(resolveIMessageAccount(harness.runtime).accountId, "default")
+    assert.strictEqual(listEnabledIMessageAccounts(harness.runtime).length, 1)
+    assert.strictEqual(imessagePlugin.name, "@elizaos/plugin-imessage")
+    await service.stop()
+    setNativeContactsBridge(null)
+  } finally {
+    removeTempDir(dir)
+  }
+}
+
+it.live(
+  'Native chat.db polling, passive guard, reactions, attachment rehosting, and connector hooks (spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"; spec/imessage/index.md, "Story: Resume native Messages polling after a recoverable row failure")',
+  () => tryPromise(() => runNativeChatDbJourney()),
+)
+
+it.live(
+  'Blooio loopback channel verification, signed webhook isolation, durable receipts, and send receipts (spec/imessage/index.md, "Story: Ignore already processed Blooio deliveries and preserve signed-channel isolation")',
+  () => tryPromise(() => runBlooioLoopbackJourney()),
+)
+
+it.live(
+  'Outbound staging security, grapheme-safe chunking, handle normalization, and cleanup (spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts")',
+  () => tryPromise(() => runDeliverySecurityJourney()),
+)
+
+it.live(
+  'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
+  () => tryPromise(() => runActionsProvidersRoutesJourney()),
+)

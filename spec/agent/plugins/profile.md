@@ -77,6 +77,17 @@ type CalculateActionInput = | Calculate({ expression: str })
 pure val calculateAction: Action = { name: "CALCULATE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
+### PROPOSE_DEVICE_ACTION offers one typed device operation for the owner and runs nothing itself
+
+`PROPOSE_DEVICE_ACTION` is offered in the general context to the owner. It
+takes one device operation to propose to the enrolled device, narrows its
+offered forms to the turn, and performs no device operation itself.
+
+```quint
+type DeviceProposalActionInput = | Propose({ operation: str })
+pure val deviceProposalAction: Action = { name: "PROPOSE_DEVICE_ACTION", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
 ### Storage, the cloud link and the privacy service are reserved and cannot be listed
 
 They are the agent's own; a load list that names one, or a product plugin
@@ -249,7 +260,8 @@ pass.
 ```quint
 pure val offeredValues = Set(Set(PlainSetting), Set(PlainSetting, DeviceCredential, LaunchToken, SealingKey))
 pure def workerVerified(worker: WorkerState): bool = match worker { | Verified(w) => true | _ => false }
-pure def canSpawnWorker(s: PluginPlan, offered: Set[ProcessValue]): bool = s.phase == Ready and s.swap != RetireForRecovery and workerVerified(s.worker)
+pure def swapRetired(w: SwapState): bool = match w { | RetireForRecovery => true | _ => false }
+pure def canSpawnWorker(s: PluginPlan, offered: Set[ProcessValue]): bool = s.phase == Ready and not(swapRetired(s.swap)) and workerVerified(s.worker)
 pure def spawnWorker(s: PluginPlan, offered: Set[ProcessValue]): PluginPlan =
   { ...s, workerEnv: s.workerEnv.union(offered.filter(v => v == PlainSetting)), workerRuns: s.workerRuns + 1 }
 pure def alwaysWorkerGetsNoSecret(s: PluginPlan): bool = s.workerEnv.forall(v => v == PlainSetting)
@@ -378,9 +390,9 @@ pure def failSwap(s: PluginPlan, restored: bool): PluginPlan = {
   ...s, swap: if (restored) Idle else RetireForRecovery, lastSwap: Unregistered({ name: swapName(s.swap) }),
 }
 pure def lawFailedRestorationRetiresTheRuntime(s: PluginPlan): bool =
-  canFailSwap(s, false) implies failSwap(s, false).swap == RetireForRecovery
+  canFailSwap(s, false) implies swapRetired(failSwap(s, false).swap)
 pure def lawARetiringRuntimeStartsNoNewWork(s: PluginPlan, name: str, offered: Set[ProcessValue]): bool =
-  s.swap == RetireForRecovery implies (not(canBeginSwap(s, name, Set())) and not(canSpawnWorker(s, offered)))
+  swapRetired(s.swap) implies (not(canBeginSwap(s, name, Set())) and not(canSpawnWorker(s, offered)))
 pure def isSwapped(o: SwapOutcome): bool = match o { | Swapped(w) => true | _ => false }
 pure def stepAFailedSwapKeepsThePlan(before: PluginPlan, after: PluginPlan): bool =
   (swapping(before.swap) and swapIdle(after.swap) and not(isSwapped(after.lastSwap))) implies

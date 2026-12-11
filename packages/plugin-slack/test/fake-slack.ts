@@ -7,15 +7,47 @@ export interface FakeMessage {
   user?: string;
   bot_id?: string;
   username?: string;
-  bot_profile?: { name?: string | null };
+  bot_profile?: { name?: string | null; icons?: { image_72?: string | null; image_48?: string | null; image_36?: string | null } };
   text: string;
   thread_ts?: string;
   subtype?: string;
   reply_count?: number;
   reactions?: { name: string; users: string[]; count: number }[];
   edited?: { ts: string };
-  attachments?: { fallback?: string | null; pretext?: string | null; title?: string | null; text?: string | null }[];
-  files?: { name?: string | null; title?: string | null }[];
+  permalink?: string | null;
+  blocks?: unknown[];
+  attachments?: {
+    color?: string | null;
+    fallback?: string | null;
+    pretext?: string | null;
+    author_name?: string | null;
+    author_link?: string | null;
+    author_icon?: string | null;
+    title?: string | null;
+    title_link?: string | null;
+    text?: string | null;
+    service_name?: string | null;
+    service_icon?: string | null;
+    from_url?: string | null;
+    image_url?: string | null;
+    thumb_url?: string | null;
+    footer?: string | null;
+    fields?: { title?: string | null; value?: string | null; short?: boolean | null }[];
+  }[];
+  files?: {
+    id?: string | null;
+    name?: string | null;
+    title?: string | null;
+    mimetype?: string | null;
+    filetype?: string | null;
+    size?: number | null;
+    permalink?: string | null;
+    thumb_480?: string | null;
+    thumb_360?: string | null;
+    thumb_160?: string | null;
+    original_w?: number | null;
+    original_h?: number | null;
+  }[];
 }
 
 export interface FakeUser {
@@ -23,7 +55,15 @@ export interface FakeUser {
   name: string;
   real_name?: string | null;
   deleted?: boolean;
-  profile?: { real_name?: string | null; display_name?: string | null; image_72?: string | null };
+  is_bot?: boolean;
+  profile?: {
+    real_name?: string | null;
+    display_name?: string | null;
+    image_72?: string | null;
+    title?: string | null;
+    status_text?: string | null;
+    status_emoji?: string | null;
+  };
 }
 
 export interface FakeChannelInput {
@@ -32,6 +72,9 @@ export interface FakeChannelInput {
   kind: "channel" | "private" | "im" | "mpim";
   members: string[];
   peer?: string;
+  topic?: string;
+  purpose?: string;
+  numMembers?: number;
   lastRead?: Record<string, string>;
   messages?: FakeMessage[];
 }
@@ -42,6 +85,9 @@ interface FakeChannel {
   kind: "channel" | "private" | "im" | "mpim";
   members: string[];
   peer?: string;
+  topic?: string;
+  purpose?: string;
+  numMembers?: number;
   lastRead: Record<string, string>;
   messages: FakeMessage[];
 }
@@ -141,6 +187,9 @@ function view(channel: FakeChannel, user: string) {
   return {
     id: channel.id, name: channel.name, is_channel: channel.kind === "channel", is_group: channel.kind === "private", is_private: channel.kind === "private",
     is_im: channel.kind === "im", is_mpim: channel.kind === "mpim", ...(channel.peer === undefined ? {} : { user: channel.peer }),
+    ...(channel.topic === undefined ? {} : { topic: { value: channel.topic } }),
+    ...(channel.purpose === undefined ? {} : { purpose: { value: channel.purpose } }),
+    ...(channel.numMembers === undefined ? {} : { num_members: channel.numMembers }),
     last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead, updated: 1_699_000_000_000,
   };
 }
@@ -312,6 +361,21 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           if (!member) return reply(response, { ok: false, error: "not_in_channel" });
           const posted = add(channel, user, fields.text ?? "", fields.thread_ts);
           return answer({ channel: channel.id, ts: posted.ts, message: posted });
+        }
+        case "chat.meMessage": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          const posted = addMessage(channel, { ts: nextTs(), user, subtype: "me_message", text: fields.text ?? "" });
+          return answer({ channel: channel.id, ts: posted.ts });
+        }
+        case "conversations.setTopic": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          channel.topic = fields.topic ?? "";
+          return answer({ topic: channel.topic });
+        }
+        case "conversations.leave": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          channel.members = channel.members.filter((entry) => entry !== user);
+          return answer({});
         }
         case "files.getUploadURLExternal": {
           const fileName = fields.filename ?? "";

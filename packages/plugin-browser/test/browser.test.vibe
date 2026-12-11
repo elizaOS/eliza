@@ -1,10 +1,10 @@
-// spec/browser/requestGrounding.md, "Story: Open a destination stated in this message"; spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/remoteControl.md, "Story: Go back, forward or reload only on the tab the turn observed"; spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "Story: Propose a Browser control in my own words"; spec/browser/control.md, "Story: Tell me you cannot read my page, and never reload it unasked"
+// spec/browser/requestGrounding.md, "Story: Open a destination stated in this message"; spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/remoteControl.md, "Story: Go back, forward or reload only on the tab the turn observed"; spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "Story: Propose a Browser control in my own words"; spec/browser/control.md, "Story: Tell me you cannot read my page, and never reload it unasked"; spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/manualActivity.md, "Story: Let a known harmless form step explain only its own readback"; spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"
 import { assert, it } from "@effect/vitest"
-import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type ActionResult, type AgentRuntime, type ContentValue, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import { activityLabel, deviceOwner, deviceTurnPort, offeredActions, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { capabilitiesHeader, type DeviceOperation } from "@elizaos/agent"
-import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand } from "@elizaos/plugin-browser-client"
-import { browserAction, browserOpenAction, browserPlugin, opensOnScreen } from "../src/index.vibe"
+import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand, selectGuideComposition, validateBoardAnswerList, WEBSITE_EXPIRED_MESSAGE, WEBSITE_RESULT_RETENTION_MS } from "@elizaos/plugin-browser-client"
+import { browserAction, browserOpenAction, browserPlugin, evaluatePaymentControl, makeBrowserArbitrator, makeClipboardLease, makeInferenceSession, makeManualActivityGuide, makePairedRemoteBrowserController, makeWebsiteGoalCoordinator, opensOnScreen, withScopedClipboardLease, type BrowserPeerPort, type ClipboardBackendPort, type RenderedControlElement } from "../src/index.vibe"
 import { browserProposalFamily } from "../src/proposal.vibe"
 import { BROWSER_VIEW, type BrowserViewAsked, type BrowserViewAsker, type BrowserViewWait } from "../src/native-browser.vibe"
 
@@ -140,12 +140,20 @@ const dispatched = receipt({ dispatched: true, completed: false, requiresReadbac
 const replied = (result: unknown): BrowserViewAsked => ({ kind: "asked", wait: succeed<BrowserViewWait>({ kind: "Replied", reply: "Answered", answer: { success: true, result } }) })
 const browserTab = { view: "browser", revision: 4, sensitive: false, selectedObject: { kind: "browser-tab", id: "tab-a", revision: "r1" } }
 
-function turn(observation?: unknown): Memory {
+function stubRuntime(overrides: Partial<IAgentRuntime>): IAgentRuntime {
+  return overrides as IAgentRuntime
+}
+
+function stubAgentRuntime(overrides: Partial<AgentRuntime>): AgentRuntime {
+  return overrides as AgentRuntime
+}
+
+function turn(observation?: ContentValue): Memory {
   return {
     entityId: "00000000-0000-4000-8000-000000000001",
     roomId: "00000000-0000-4000-8000-000000000002",
     content: { text: "go back", metadata: { viewClientId: "client-1", ...(observation === undefined ? {} : { observation }) } },
-  } as unknown as Memory
+  }
 }
 
 function renderer(answers: BrowserViewAsked[]) {
@@ -157,7 +165,7 @@ function renderer(answers: BrowserViewAsked[]) {
       return next
     },
   }
-  const runtime = { getService: (name: string) => (name === "agent_view_host" ? { views } : null) } as unknown as IAgentRuntime
+  const runtime = stubRuntime({ getService: ((name: string) => (name === "agent_view_host" ? { views } : null)) as IAgentRuntime["getService"] })
   return { asks, runtime }
 }
 
@@ -181,9 +189,9 @@ it.effect('Go back on the tab the turn observed and say only that the browser wa
   ])
   const run = (message: Memory, action = back) => promise(() => action!.handler(device.runtime, message, undefined, {}))
   const commandOffered = try promise(() => back!.validate(device.runtime, turn(browserTab)))
-  const commandWithoutBrowser = try promise(() => back!.validate({ getService: () => null } as unknown as IAgentRuntime, turn(browserTab)))
+  const commandWithoutBrowser = try promise(() => back!.validate(stubRuntime({ getService: () => null }), turn(browserTab)))
   const toolsOffered = (getService: IAgentRuntime["getService"]) =>
-    offeredActions({ actions: browserPlugin.actions ?? [], getService } as unknown as AgentRuntime, turn(browserTab), () => undefined).map(({ name }) => name).toSorted()
+    offeredActions(stubAgentRuntime({ actions: browserPlugin.actions ?? [], getService }), turn(browserTab), () => undefined).map(({ name }) => name).toSorted()
   const offeredWithBrowser = toolsOffered(device.runtime.getService)
   const offeredWithoutBrowser = toolsOffered(() => null)
   const observed = try run(turn(browserTab))
@@ -378,7 +386,7 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     browserProposalFamily.settledText(wikipedia, { outcome: "applied" }, undefined),
   ]
   const toldShown = browserProposalFamily.proposedText(shown, { direct: true, timeZone: undefined, ownerText: "show my open tabs" })
-  const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
+  const runtime = stubRuntime({ contexts: try Effect.try(() => new ContextRegistry()) })
   try promise(() => Promise.resolve(browserPlugin.init?.({}, runtime)))
   const again = try Effect.result(registerDeviceProposalFamily(runtime, browserProposalFamily))
   const rival = try Effect.result(registerDeviceProposalFamily(runtime, { ...browserProposalFamily, name: "files" }))
@@ -423,6 +431,8 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     assert.notMatch(`${told[0]} ${told[1]}`, /for the owner to open|ready to open/)
     assert.deepStrictEqual(told.slice(2), [undefined, undefined])
     assert.strictEqual(toldShown?.forOwner, "Showing your open tabs.")
+    assert.strictEqual(browserProposalFamily.proposedText({ type: "browser_tab_switch", target: "reddit" }, { direct: true, timeZone: undefined, ownerText: "Switch to the reddit tab" })?.forOwner,
+      "Looking for the “reddit” tab; if no open tab matches, the tab in front stays.")
     assert.match(toldShown?.forModel ?? "", /has not run yet/)
     assert.isUndefined(browserProposalFamily.settledText(shown, { outcome: "applied" }, undefined))
     assert.deepStrictEqual(outright, [
@@ -523,9 +533,9 @@ it.effect(`Review a reload of a page the phone withheld on the phone, and run it
   ]
   const modelSays = (text: string) => asks.includes(text) ? { ownerAskedReload: true } : {}
   const device = renderer(Array.from({ length: asks.length + 1 }, () => replied(dispatched)))
-  const commandTurn = (text: string, browserPage: unknown, observation: unknown = browserTab): Memory =>
-    ({ ...turn(observation), content: { text, metadata: { viewClientId: "client-1", observation, browserPage } } }) as Memory
-  const command = (text: string, browserPage: unknown, parameters: { readonly ownerAskedReload?: boolean } = modelSays(text), observation: unknown = browserTab) =>
+  const commandTurn = (text: string, browserPage: ContentValue, observation: ContentValue = browserTab): Memory =>
+    ({ ...turn(observation), content: { text, metadata: { viewClientId: "client-1", observation, browserPage } } })
+  const command = (text: string, browserPage: ContentValue, parameters: { readonly ownerAskedReload?: boolean } = modelSays(text), observation: ContentValue = browserTab) =>
     promise(() => reloadCommand!.handler(device.runtime, commandTurn(text, browserPage, observation), undefined, { parameters }))
   const refusedMentions: string[] = []
   for (const text of mentions) if ((try command(text, withheld("unreadable", "tab-a", "r1"))).success) refusedMentions.push(text)
@@ -561,11 +571,11 @@ it.effect(`Review a reload of a page the phone withheld on the phone, and run it
 })
 
 it.effect('Open on the screen the owner asked from an address their whole message asked for, show any other for the owner to open, and nowhere an enrolled phone takes it (spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/control.md, "An open has one home: the Browser proposal where my enrolled phone takes it, else the screen I asked from"; spec/browser/control.md, "The screen opens an address my whole message asked for at once, and shows any other address for me to open"; spec/browser/control.md, "A refused Browser proposal tells me how to ask, and never says anything opened")', effect () => {
-  const runtime = { character: { name: "Eliza" } } as unknown as IAgentRuntime
-  const asked = (text: string, delivery: unknown = "completed-action") => ({
+  const runtime = stubRuntime({ character: { name: "Eliza", bio: [] } })
+  const asked = (text: string, delivery: ContentValue = "completed-action"): Memory => ({
     id: "00000000-0000-4000-8000-000000000011", entityId: "00000000-0000-4000-8000-000000000001", roomId: "00000000-0000-4000-8000-000000000002",
     content: { text, metadata: { viewClientId: "client-1", viewDelivery: delivery } },
-  }) as unknown as Memory
+  })
   const open = (text: string, url: string) => promise(() => browserOpenAction.handler(runtime, asked(text), undefined, { parameters: { url } }) as Promise<ActionResult>)
   const results = [
     try open("open example.com", "https://example.com"),
@@ -608,5 +618,552 @@ it.effect('Open on the screen the owner asked from an address their whole messag
     assert.notMatch(results.slice(1, 4).map((result) => result.text ?? "").join(" "), /Opening|with no review/)
     assert.isTrue(browserPlugin.actions?.includes(browserOpenAction))
     assert.match(browserOpenAction.description ?? "", /To show Browser itself, with no address to open, use VIEWS\./)
+  })
+})
+
+it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fences and peer revocation outcomes (spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/arbitration.md, "A trusted owned browser can participate on-device, and the visible WebView is read first"; spec/browser/arbitration.md, "An operation uses the target it found before awaiting a visibility read"; spec/browser/arbitration.md, "A delayed binding response cannot restore a superseded or revoked numeric epoch"; spec/browser/arbitration.md, "Bounded local records and malformed numbers do not substitute for peer authority"; spec/browser/arbitration.md, "Revocation keeps the local fence and forwards the peer outcomes")', effect () => {
+  let embeddedPage: { readonly ok: boolean; readonly page?: string; readonly errorKind?: string; readonly errorCode?: string } = { ok: true, page: "https://shop.example/cart" }
+  let ownedPage: { readonly ok: boolean; readonly page?: string; readonly errorKind?: string; readonly errorCode?: string } = { ok: true, page: "https://owned.example/" }
+  let embeddedRevoke = { accepted: true, kind: "", code: "" }
+  let ownedRevoke = { accepted: false, kindPresent: true, kind: "UNCERTAIN_OUTCOME", code: "STALE_REF" }
+  const ops: string[] = []
+  let stopped = 0
+  const embedded: BrowserPeerPort = {
+    hasProfile: () => true,
+    readCurrentPage: () => Effect.sync(() => embeddedPage),
+    bind: () => Effect.succeed({ accepted: true }),
+    runOperation: (key) => Effect.sync(() => { ops.push(`embedded:${key}`); return { accepted: true } }),
+    revoke: () => Effect.sync(() => embeddedRevoke),
+    stop: () => Effect.sync(() => { stopped += 1 }),
+  }
+  const owned: BrowserPeerPort = {
+    hasProfile: () => true,
+    readCurrentPage: () => Effect.sync(() => ownedPage),
+    bind: () => Effect.succeed({ accepted: true }),
+    runOperation: (key) => Effect.sync(() => { ops.push(`owned:${key}`); return { accepted: true } }),
+    revoke: () => Effect.sync(() => ownedRevoke),
+    stop: () => Effect.sync(() => { stopped += 1 }),
+  }
+  const arbitrator = try makeBrowserArbitrator({ nativeHost: true, embeddedConstructor: true, trustValue: "trusted", owned, embedded })
+  const firstRead = try arbitrator.readCurrentPage()
+  embeddedPage = { ok: false, errorKind: "STALE_REF", errorCode: "STALE_REF" }
+  const propagated = try arbitrator.readCurrentPage()
+  embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
+  const fallbackRead = try arbitrator.readCurrentPage()
+  embeddedPage = { ok: true, page: "https://shop.example/cart" }
+  const bound = try arbitrator.bindTask("task-1", "bind-1", 1)
+  const sentSame = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" })
+  embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
+  const staleSwitch = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" })
+  const cleanupKept = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "pause" }, { cleanup: true })
+  const malformedBind = try arbitrator.bindTask("task-1", "bind-bad", -1)
+  const hardRevoke = try arbitrator.revokeTask("task-1", "bind-1", 1)
+  const staleAfterRevoke = try arbitrator.bindTask("task-1", "bind-1", 1)
+  ownedRevoke = { accepted: false, kindPresent: true, kind: "STALE_REF", code: "STALE_REF" }
+  embeddedRevoke = { accepted: true, kind: "", code: "" }
+  const softRevoke = try arbitrator.revokeTask("task-1", "bind-1", 2)
+  const begun = try arbitrator.step("task-race", { type: "beginBind", epoch: 3 })
+  const chosen = try arbitrator.step("task-race", { type: "choosePeer", active: "EmbeddedPeer" })
+  const overtakenBy = try arbitrator.recordCompetingBind("task-race", { epoch: 4, capturedPeer: "NoPeer", settledPeer: "OwnedPeer" })
+  const finishedLate = try arbitrator.step("task-race", { type: "finishBind", peerAccepted: true })
+  for (let i = 0; i < 18; i += 1) {
+    embeddedPage = { ok: true, page: `https://shop.example/${i}` }
+    try arbitrator.bindTask(`overflow-task-${i}`, `overflow-bind-${i}`, 0)
+  }
+  const bindingCount = (try arbitrator.bindingKeys()).length
+  try arbitrator.stopAll()
+  const afterStopBindings = (try arbitrator.bindingKeys()).length
+  const afterStopFence = (try arbitrator.stateFor("task-1")).fence.revokedThrough
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      [selectGuideComposition(false, false, ""), selectGuideComposition(true, false, "trusted"), selectGuideComposition(true, true, "1"), selectGuideComposition(true, true, "trusted")],
+      ["OwnedOnly", "MissingEmbedded", "EmbeddedOnly", "DualTargets"],
+    )
+    assert.strictEqual(arbitrator.composition, "DualTargets")
+    assert.strictEqual(firstRead.kind, "page")
+    assert.strictEqual(firstRead.kind === "page" ? firstRead.peer : "", "EmbeddedPeer")
+    assert.strictEqual(propagated.kind, "error")
+    assert.strictEqual(fallbackRead.kind === "page" ? fallbackRead.peer : "", "OwnedPeer")
+    assert.strictEqual(bound.kind, "bound")
+    assert.strictEqual(sentSame.kind, "sent")
+    assert.strictEqual(staleSwitch.kind, "stale-ref")
+    assert.strictEqual(cleanupKept.kind, "sent")
+    assert.deepStrictEqual(ops, ["embedded:bind-1", "embedded:bind-1"])
+    assert.strictEqual(malformedBind.kind, "refused")
+    assert.strictEqual(hardRevoke.kind, "refused")
+    assert.strictEqual(hardRevoke.kind === "refused" ? hardRevoke.peer : "", "OwnedPeer")
+    assert.strictEqual(staleAfterRevoke.kind, "refused")
+    assert.strictEqual(softRevoke.kind, "accepted")
+    assert.strictEqual(softRevoke.kind === "accepted" ? softRevoke.peer : "", "EmbeddedPeer")
+    assert.strictEqual(begun?.phase, "NeedPage")
+    assert.strictEqual(chosen?.phase, "PeerCall")
+    assert.strictEqual(overtakenBy?.boundPeer, "OwnedPeer")
+    assert.strictEqual(finishedLate?.phase, "Overtaken")
+    assert.strictEqual(bindingCount, 16)
+    assert.strictEqual(afterStopBindings, 0)
+    assert.strictEqual(afterStopFence, 2)
+    assert.strictEqual(stopped, 2)
+  })
+})
+
+it.effect('Bind a credential clipboard lease to its admitting backend, preserve newer copies, and never fall back when missing (spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"; spec/browser/clipboardLease.md, "A lease keeps the command it was admitted with until it is cleaned up"; spec/browser/clipboardLease.md, "An active lease is always cleaned up")', effect () => {
+  const makePort = (port: number, executable: string): ClipboardBackendPort & { value: string | undefined; available: boolean; clears: number } => {
+    const state = {
+      port,
+      executable,
+      env: { DISPLAY: `:${port}` },
+      value: "initial-other" as string | undefined,
+      available: true,
+      clears: 0,
+      isAvailable: () => Effect.sync(() => state.available),
+      read: () => Effect.sync(() => state.value),
+      write: (next: string) => Effect.sync(() => { state.value = next; return true }),
+      clear: () => Effect.sync(() => { state.clears += 1; state.value = ""; return true }),
+    }
+    return state
+  }
+  const p0 = makePort(0, "/usr/bin/pbcopy")
+  const p1 = makePort(1, "/usr/bin/wl-copy")
+  const lease = try makeClipboardLease([p0, p1])
+  const admitted = try lease.admit("top-secret-password")
+  const switched = try lease.switchBackend(1)
+  const finished = try lease.finish()
+  const secretAfter = try lease.activeSecret()
+
+  const p0Newer = makePort(0, "/usr/bin/pbcopy")
+  const p1Newer = makePort(1, "/usr/bin/wl-copy")
+  const leaseNewer = try makeClipboardLease([p0Newer, p1Newer])
+  try leaseNewer.admit("secret-2")
+  try leaseNewer.observeNewerCopy("user-copied-note")
+  const finishedNewer = try leaseNewer.finish()
+
+  const p0Missing = makePort(0, "/usr/bin/pbcopy")
+  const p1Missing = makePort(1, "/usr/bin/wl-copy")
+  const leaseMissing = try makeClipboardLease([p0Missing, p1Missing])
+  try leaseMissing.admit("secret-3")
+  p0Missing.available = false
+  try leaseMissing.removeBoundExecutable()
+  try leaseMissing.switchBackend(1)
+  const finishedMissing = try leaseMissing.finish()
+
+  const scopedPort = makePort(0, "/usr/bin/pbcopy")
+  const scopedSecretDuring = try Effect.scoped(withScopedClipboardLease([scopedPort], "scoped-secret", (held) => held.activeSecret()))
+
+  try Effect.try(() => {
+    assert.strictEqual(admitted?.bound, 0)
+    assert.strictEqual(switched?.current, 1)
+    assert.strictEqual(finished?.lastCleanup, 0)
+    assert.strictEqual(p0.value, "")
+    assert.strictEqual(p0.clears, 1)
+    assert.strictEqual(p1.value, "initial-other")
+    assert.isUndefined(secretAfter)
+    assert.strictEqual(finishedNewer?.phase, "LeaseFinished")
+    assert.strictEqual(p0Newer.value, "user-copied-note")
+    assert.strictEqual(p0Newer.clears, 0)
+    assert.strictEqual(finishedMissing?.phase, "LeaseFinished")
+    assert.strictEqual(p0Missing.value, "secret-3")
+    assert.strictEqual(p1Missing.value, "initial-other")
+    assert.strictEqual(scopedSecretDuring, "scoped-secret")
+    assert.strictEqual(scopedPort.value, "")
+  })
+})
+
+it.effect(`Redact non-system inference text, retry only current quota refusals with the exact prepared request, and discard stale replies (spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"; spec/browser/inference.md, "Only a quota refusal retries, at most twice, with the same prepared request"; spec/browser/inference.md, "A result outside the current look is discarded, and an accepted one is only advice")`, effect () => {
+  const sentPayloads: string[] = []
+  const sentCreds: string[] = []
+  let callIndex = 0
+  let accountReads = 0
+  const session = try makeInferenceSession()
+  const outcome = try session.execute(
+    1,
+    () => Effect.sync(() => {
+      accountReads += 1
+      return { routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }
+    }),
+    [
+      { role: "system", content: "System rule keeps sk-system1234567890 intact" },
+      { role: "user", content: { note: "Account secret sk-live1234567890 and private SSN 123-45-6789" } },
+    ],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    {
+      send: (payload) => Effect.sync(() => {
+        sentPayloads.push(payload.serializedBytes)
+        sentCreds.push(payload.route.credential)
+        callIndex += 1
+        if (callIndex < 3) return { kind: "quota", retryAfterMs: 100 }
+        return { kind: "ok", message: '{"action":"click","ref":"b1"}' }
+      }),
+    },
+    { redaction: { rememberedTexts: ["private SSN 123-45-6789"] }, maxRetryWaitMs: 1000, waitForQuota: () => Effect.void },
+  )
+
+  const staleSession = try makeInferenceSession()
+  let staleSends = 0
+  const staleOutcome = try staleSession.execute(
+    2,
+    () => Effect.succeed({ routeId: 2, endpoint: "https://api.example/v1", credential: "acct-token-2" }),
+    [{ role: "user", content: "Check page" }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(false) },
+    { send: () => Effect.sync(() => { staleSends += 1; return { kind: "quota", retryAfterMs: 10 } }) },
+  )
+
+  const cycleSession = try makeInferenceSession()
+  const circular: Record<string, unknown> = {}
+  circular.self = circular
+  let cycleSent = false
+  const cycleOutcome = try cycleSession.execute(
+    3,
+    () => Effect.succeed({ routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }),
+    [{ role: "user", content: circular }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    { send: () => Effect.sync(() => { cycleSent = true; return { kind: "ok", message: "{}" } }) },
+  )
+
+  const noCredSession = try makeInferenceSession()
+  const noCredOutcome = try noCredSession.execute(
+    4,
+    () => Effect.succeed(undefined),
+    [{ role: "user", content: "hello" }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    { send: () => Effect.succeed({ kind: "ok", message: "{}" }) },
+  )
+
+  try Effect.try(() => {
+    assert.strictEqual(accountReads, 1)
+    assert.strictEqual(outcome.result, "AcceptedObject")
+    assert.deepStrictEqual(outcome.advice, { action: "click", ref: "b1" })
+    assert.strictEqual(sentPayloads.length, 3)
+    assert.strictEqual(sentPayloads[0], sentPayloads[1])
+    assert.strictEqual(sentPayloads[1], sentPayloads[2])
+    assert.deepStrictEqual(sentCreds, ["acct-token-1", "acct-token-1", "acct-token-1"])
+    assert.include(sentPayloads[0] ?? "", "sk-system1234567890")
+    assert.notInclude(sentPayloads[0] ?? "", "sk-live1234567890")
+    assert.notInclude(sentPayloads[0] ?? "", "private SSN 123-45-6789")
+    assert.strictEqual(staleOutcome.result, "DiscardedStale")
+    assert.strictEqual(staleSends, 1)
+    assert.isFalse(cycleSent)
+    assert.strictEqual(cycleOutcome.state.phase, "Unprepared")
+    assert.strictEqual(noCredOutcome.state.phase, "Unprepared")
+  })
+})
+
+it.effect(`Validate manual activity evidence, explain pointed gaps once, attribute closed submit windows, and withdraw host landing answers on risky page changes (spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/manualActivity.md, "Story: Let a known harmless form step explain only its own readback"; spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"; spec/browser/manualActivity.md, "A named gap can follow the upstream's own pointed form for only one observation"; spec/browser/manualActivity.md, "Each observed submit must fit its own closed window"; spec/browser/manualActivity.md, "A host answer can cover a harmless landing and expires at the next risky page change")`, effect () => {
+  const guide = makeManualActivityGuide()
+  const absent = guide.refresh({ rawActivity: undefined, origin: "https://site.example", taskOrigin: "https://site.example", epoch: 2, documentId: "doc-1" })
+  const malformed = guide.refresh({
+    rawActivity: { events: [], overflow: false, captureGap: false, gapIds: ["00000000-0000-4000-8000-000000000001"] },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+  })
+
+  const gapId = "00000000-0000-4000-8000-00000000000a"
+  guide.recordPointedForm({ epoch: 2, documentId: "doc-1", address: "https://site.example/form#top", gapAlreadyOpen: false })
+  const explained = guide.refresh({
+    rawActivity: { events: [], overflow: false, captureGap: true, gapIds: [gapId] },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+    currentAddress: "https://site.example/results",
+  })
+
+  guide.recordShownStep({
+    stepKey: "search-step", origin: "https://site.example", documentId: "doc-1", epoch: 1,
+    idsKnown: true, ids: [], isPerson: true, knownControl: true, hasFormIndex: true, sameTaskOrigin: true, quiet: true, commits: false,
+  })
+  guide.recordShownStep({
+    stepKey: "results-step", origin: "https://site.example", documentId: "doc-1", epoch: 1,
+    idsKnown: true, ids: ["evt-1"], isPerson: true, knownControl: true, hasFormIndex: true, sameTaskOrigin: true, quiet: true, commits: false,
+  })
+  const attributed = guide.refresh({
+    rawActivity: {
+      events: [{ origin: "https://site.example", documentId: "doc-1", epoch: 1, observedAt: 100, eventId: "evt-1" }],
+      overflow: false,
+      captureGap: false,
+    },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+  })
+
+  const overflowInput = {
+    rawActivity: { events: [], overflow: true, captureGap: false },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+  }
+  const overflowAsk = guide.refresh(overflowInput)
+  const staleAccepted = overflowAsk.decision === "manual-activity" ? guide.acceptPersonAnswer(overflowAsk.questionKey, 1, 2) : false
+  const freshAccepted = overflowAsk.decision === "manual-activity" ? guide.acceptPersonAnswer(overflowAsk.questionKey, 2, 2) : false
+  const afterPersonAnswer = guide.refresh(overflowInput)
+
+  const landingCovered = guide.refresh({
+    rawActivity: { events: [], overflow: false, captureGap: true },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+    waiting: {
+      waits: true, theirs: true, commits: false, quietBefore: true, gapBefore: false,
+      leadsAnywhere: true, exactDestination: false, readable: true, pageUnchanged: false, addressPresent: true, addressChanged: true,
+    },
+  })
+  const landingKey = landingCovered.decision === "continue" ? landingCovered.questionKey ?? "" : ""
+  const hostHeldBefore = guide.hasHostAnswer(landingKey)
+  guide.refresh({
+    rawActivity: undefined,
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-2",
+    waiting: {
+      waits: true, theirs: true, commits: true, quietBefore: true, gapBefore: false,
+      leadsAnywhere: false, exactDestination: false, readable: false, pageUnchanged: false, addressPresent: false, addressChanged: false,
+    },
+  })
+  const hostHeldAfter = guide.hasHostAnswer(landingKey)
+  const personHeldAfter = overflowAsk.decision === "manual-activity" ? guide.hasPersonAnswer(overflowAsk.questionKey) : false
+
+  try Effect.try(() => {
+    assert.strictEqual(absent.decision, "continue")
+    assert.strictEqual(malformed.decision, "invalid-evidence")
+    assert.strictEqual(explained.decision, "continue")
+    assert.strictEqual(attributed.decision, "continue")
+    assert.strictEqual(attributed.decision === "continue" ? attributed.attributedByWindow : false, true)
+    assert.strictEqual(overflowAsk.decision, "manual-activity")
+    assert.isFalse(staleAccepted)
+    assert.isTrue(freshAccepted)
+    assert.strictEqual(afterPersonAnswer.decision, "continue")
+    assert.strictEqual(landingCovered.decision, "continue")
+    assert.strictEqual(landingCovered.decision === "continue" ? landingCovered.hostCoveredLanding : false, true)
+    assert.isTrue(hostHeldBefore)
+    assert.isFalse(hostHeldAfter)
+    assert.isTrue(personHeldAfter)
+  })
+})
+
+it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gate pointers behind consent, and forbid agent presses on money controls (spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/paymentControl.md, "The structural classifier gives the control's own evidence precedence"; spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"; spec/browser/paymentControl.md, "A payment control gets a pointer for the person only after the money question, and never an agent press")`, effect () => {
+  const baseGuidance = {
+    controlPresent: true, controlKind: "GuideButton" as const, ownViewsOnlyOnward: false,
+    narrowMoneyWords: false, narrowSectionWords: false, narrowSubmits: true,
+    narrowSendWords: false, narrowOwnCode: false, ownNamePresent: true, rawReadable: true, handedMoneyForRef: false,
+  }
+  const elements: RenderedControlElement[] = [
+    { ref: "btn-pay", tag: "button", type: "submit", label: "Place order $42.00", formIndex: 1 },
+    { ref: "btn-prep", tag: "button", type: "submit", label: "Continue to Payment Information", formIndex: 1 },
+    { ref: "card-field", tag: "input", type: "text", label: "Card number", sensitiveClassification: "credit-card", formIndex: 1 },
+    { ref: "opt-unknown", tag: "input", type: "checkbox", label: "Auto-renew membership", formIndex: 1 },
+    { ref: "opt-clear", tag: "input", type: "checkbox", label: "Marketing newsletter", formIndex: 1, checked: false },
+    { ref: "opt-other-form", tag: "input", type: "checkbox", label: "Auto-renew other", formIndex: 2, checked: true },
+  ]
+  const askOptIn = evaluatePaymentControl({
+    control: elements[0],
+    pageElements: elements,
+    pageText: "Order total: $42.00",
+    guidance: baseGuidance,
+    currentObservation: true,
+    optInAnswered: false,
+    moneyAnswerCurrent: false,
+  })
+  const askMoney = evaluatePaymentControl({
+    control: elements[0],
+    pageElements: elements,
+    pageText: "Order total: $42.00",
+    guidance: baseGuidance,
+    currentObservation: true,
+    optInAnswered: true,
+    moneyAnswerCurrent: false,
+  })
+  const pointPerson = evaluatePaymentControl({
+    control: elements[0],
+    pageElements: elements,
+    pageText: "Order total: $42.00",
+    guidance: baseGuidance,
+    currentObservation: true,
+    optInAnswered: true,
+    moneyAnswerCurrent: true,
+  })
+  const prepOnly = evaluatePaymentControl({
+    control: elements[1],
+    pageElements: elements,
+    pageText: "Order total: $42.00",
+    guidance: baseGuidance,
+    currentObservation: true,
+    optInAnswered: true,
+    moneyAnswerCurrent: false,
+  })
+  const freshMultilingual = evaluatePaymentControl({
+    control: { ref: "btn-jp", tag: "button", label: "次へ", formIndex: 3 },
+    pageElements: [],
+    pageText: "",
+    guidance: { ...baseGuidance, narrowSubmits: false },
+    freshPaymentControl: true,
+    currentObservation: true,
+    optInAnswered: true,
+    moneyAnswerCurrent: false,
+  })
+  try Effect.try(() => {
+    assert.strictEqual(askOptIn.consequence, "GuideMoney")
+    assert.strictEqual(askOptIn.handoff, "AskAboutOptIns")
+    assert.isFalse(askOptIn.agentMayPress)
+    assert.deepStrictEqual(askOptIn.optInBoxes, [{ ref: "opt-unknown", name: "Auto-renew membership", state: "BoxUnknown" }])
+    assert.strictEqual(askMoney.handoff, "AskMoney")
+    assert.strictEqual(pointPerson.handoff, "PointForPerson")
+    assert.isFalse(pointPerson.agentMayPress)
+    assert.strictEqual(prepOnly.consequence, "GuideNone")
+    assert.isTrue(prepOnly.agentMayPress)
+    assert.strictEqual(freshMultilingual.consequence, "GuideMoney")
+    assert.strictEqual(freshMultilingual.handoff, "AskMoney")
+    assert.isFalse(freshMultilingual.agentMayPress)
+  })
+})
+
+it.effect('Dispatch paired-device browser commands once under the current grant, recover unresolved enqueues, and accept only verified completed results (spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/remoteControl.md, "A command is sent once, under the current grant, and never replayed"; spec/browser/remoteControl.md, "Only a verified completed result is success")', effect () => {
+  const controller = try makePairedRemoteBrowserController()
+  let enqueueCalls = 0
+  let persistOk = true
+  const transport = {
+    enqueue: () => Effect.sync(() => { enqueueCalls += 1; return true }),
+    persistReceipt: () => Effect.sync(() => persistOk),
+  }
+  const verifier = {
+    verifyStart: () => Effect.succeed(true),
+    verifyResult: (_id: number, env: { readonly signature: string }) => Effect.succeed(env.signature === "valid-sig"),
+  }
+  const refusedUnpaired = try controller.dispatch({ subaction: "back" }, 1, transport)
+  const paired = try controller.pair(1)
+  const wrongRevision = try controller.dispatch({ subaction: "back" }, 2, transport)
+  const sent1 = try controller.dispatch({ subaction: "back" }, 1, transport)
+  const started1 = try controller.handleStartReceipt({ commandId: 1, signature: "start-sig", verified: true }, verifier)
+  const done1 = try controller.handleResultEnvelope(
+    { commandId: 1, status: "StatusCompleted", httpStatus: 200, rawBody: '{"ok":true}', signature: "valid-sig", envelopeVerified: true },
+    verifier,
+  )
+
+  persistOk = false
+  const unpersisted = try controller.dispatch({ subaction: "reload" }, 1, transport)
+  const blockedPending = try controller.dispatch({ subaction: "forward" }, 1, transport)
+  const recovered = try controller.recoverPendingEnqueue()
+  persistOk = true
+  const sent3 = try controller.dispatch({ subaction: "forward" }, 1, transport)
+  const badSig = try controller.handleResultEnvelope(
+    { commandId: 3, status: "StatusCompleted", httpStatus: 200, rawBody: '{"ok":true}', signature: "bad-sig", envelopeVerified: true },
+    verifier,
+  )
+  try controller.revoke()
+  const afterRevoke = try controller.dispatch({ subaction: "back" }, 1, transport)
+
+  try Effect.try(() => {
+    assert.strictEqual(refusedUnpaired.ok, false)
+    assert.strictEqual(paired?.paired, true)
+    assert.strictEqual(wrongRevision.ok, false)
+    assert.strictEqual(sent1.ok, true)
+    assert.strictEqual(started1?.phase, "RemoteStarted")
+    assert.strictEqual(done1.ok, true)
+    assert.deepStrictEqual(done1.ok ? done1.body : undefined, { ok: true })
+    assert.strictEqual(unpersisted.ok, false)
+    assert.strictEqual(unpersisted.state.pendingEnqueue, true)
+    assert.strictEqual(blockedPending.ok, false)
+    assert.strictEqual(recovered?.pendingEnqueue, false)
+    assert.strictEqual(sent3.ok, true)
+    assert.strictEqual(badSig.ok, false)
+    assert.strictEqual(badSig.state.phase, "RemoteNotVerified")
+    assert.strictEqual(afterRevoke.ok, false)
+    assert.strictEqual(enqueueCalls, 3)
+  })
+})
+
+it.effect(`Verify website goal contracts, completion reviews, observed answers, retention sweeps, completion markers, and board validation (spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"; spec/browser/websiteGoal.md, "The goal contract keeps the user's entire request and names each requested outcome"; spec/browser/websiteGoal.md, "A separate completion review cites exact quotes under every requirement ID"; spec/browser/websiteGoal.md, "The displayed answer binds to the current cleaned address and page body"; spec/browser/websiteGoal.md, "An active current task can save an answer and only an eligible answer can request completion"; spec/browser/websiteGoal.md, "Expiry deletes the answer for every owner and preserves only a matching completion marker"; spec/browser/websiteGoal.md, "A completed saved result loses its answer at expiry and keeps the task finished")`, effect () => {
+  const coordinator = try makeWebsiteGoalCoordinator()
+  const request = "Check the shipping status for order 42"
+  const contract = coordinator.interpretGoal(request, {
+    segments: [{ text: request, role: "requirement", kind: "read", condition: "Shipping status is shown" }],
+  })
+  const invalidReview = coordinator.reviewCompletion(contract!, [{ id: "current", text: "Order 42: Delivered Tuesday" }], { requirements: {} }, 3)
+  const validReview = coordinator.reviewCompletion(
+    contract!,
+    [{ id: "current", text: "Order 42: Delivered Tuesday" }],
+    { requirements: { g1: { status: "supported", quotes: [{ sourceId: "current", text: "Delivered Tuesday" }] } } },
+    1,
+  )
+  const answer = coordinator.buildObservedAnswer(contract!, validReview, "https://shop.example/orders/42?token=secret#top", "Order 42: Delivered Tuesday")
+  const baseClock = WEBSITE_RESULT_RETENTION_MS * 2
+  const produced = coordinator.produceHostResult(
+    { done: true, heldAnswer: true, taskActive: true, sameEpoch: true, sameGoalRevision: true },
+    answer,
+    3,
+    2,
+    baseClock,
+  )
+  const activeTask = { taskStatus: "active", taskRevision: 3, taskEpoch: 2 }
+  const saved = try coordinator.saveResult({
+    ownerId: "owner-1",
+    taskId: "task-42",
+    task: activeTask,
+    answer: produced!.answer,
+    revision: 3,
+    epoch: 2,
+    observedAt: baseClock,
+    clock: baseClock,
+  })
+  const repeat = try coordinator.saveResult({
+    ownerId: "owner-1",
+    taskId: "task-42",
+    task: activeTask,
+    answer: produced!.answer,
+    revision: 3,
+    epoch: 2,
+    observedAt: baseClock + 1000,
+    clock: baseClock + 1000,
+  })
+  const foreignConflict = try coordinator.saveResult({
+    ownerId: "owner-2",
+    taskId: "task-42",
+    task: activeTask,
+    answer: produced!.answer,
+    revision: 3,
+    epoch: 2,
+    observedAt: baseClock,
+    clock: baseClock,
+  })
+  const completed = try coordinator.completeTask("task-42", "owner-1", activeTask, true, false)
+  const completedTask = completed.nextTask!
+  const taskMap = new Map([["task-42", completedTask]])
+  const boardBeforeExpiry = try coordinator.listBoard("owner-1", taskMap, new Set(), baseClock + 100)
+  const boardHidden = try coordinator.listBoard("owner-1", taskMap, new Set(["task-42"]), baseClock + 100)
+  const clientValidated = validateBoardAnswerList(boardBeforeExpiry, 2, 2, [])
+  const clientStaleDrop = validateBoardAnswerList([], 1, 2, clientValidated)
+  const expiredClock = baseClock + WEBSITE_RESULT_RETENTION_MS
+  const expiredRoute = try coordinator.projectRoute("owner-1", "task-42", completedTask, "GET", "check", expiredClock)
+  const expiredMutate = try coordinator.projectRoute("owner-1", "task-42", completedTask, "POST", "fill", expiredClock)
+  const boardAfterExpiry = try coordinator.listBoard("owner-1", taskMap, new Set(), expiredClock)
+
+  try Effect.try(() => {
+    assert.strictEqual(contract?.segments[0]?.id, "g1")
+    assert.strictEqual(invalidReview.nextStep, "planner-502")
+    assert.strictEqual(validReview.verdict, "supported")
+    assert.strictEqual(answer?.cleanUrl, "https://shop.example/orders/42")
+    assert.strictEqual(answer?.message, "The website says: Delivered Tuesday")
+    assert.strictEqual(saved.status, "write")
+    assert.strictEqual(repeat.status, "keep-first")
+    assert.strictEqual(repeat.row?.kind === "answer" ? repeat.row.observedAt : 0, baseClock)
+    assert.strictEqual(foreignConflict.status, "key-conflict")
+    assert.strictEqual(completed.admission, "complete")
+    assert.deepStrictEqual(completedTask, { taskStatus: "completed", taskRevision: 4, taskEpoch: 3 })
+    assert.strictEqual(boardBeforeExpiry.length, 1)
+    assert.strictEqual(boardHidden.length, 0)
+    assert.strictEqual(clientValidated.length, 1)
+    assert.strictEqual(clientStaleDrop.length, 1)
+    assert.strictEqual(expiredRoute.branch, "retained-finished")
+    assert.strictEqual(expiredRoute.saved, false)
+    assert.isNull(expiredRoute.url)
+    assert.isNull(expiredRoute.observedAt)
+    assert.strictEqual(expiredRoute.message, WEBSITE_EXPIRED_MESSAGE)
+    assert.strictEqual(expiredMutate.branch, "TASK_CONFLICT")
+    assert.strictEqual(boardAfterExpiry.length, 0)
   })
 })

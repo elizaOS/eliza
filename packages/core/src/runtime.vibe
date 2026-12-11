@@ -55,6 +55,12 @@ module edge {
   import { getConversationLength, getLLMMode, getOptimizationDir, getSecret, getSetting, isActionPlanningEnabled, isCheckShouldRespondEnabled, locateConfiguredSecretFragmentTaint, redactSecrets, replaceRuntimeSettings, runtimeSettings, setSetting } from "./runtime/agent-settings.vibe"
   import * as store from "./runtime/store.vibe"
   import * as services from "./runtime/service-lifecycle.vibe"
+  import {
+    getService as lookupService,
+    getServiceLoadPromise as lookupServiceLoadPromise,
+    getServicesByType as lookupServicesByType,
+    getTypedService as lookupTypedService,
+  } from "./runtime/service-lifecycle.vibe"
   import * as components from "./runtime/components.vibe"
   import * as dispatch from "./runtime/dispatch.vibe"
 
@@ -443,17 +449,17 @@ module edge {
 
     /** @throws {never} */
     getService<T extends Service = Service>(serviceName: ServiceTypeName | string): T | null {
-      return this.#kernel.runSync(services.getService<T>(serviceName))
+      return this.#kernel.runSync(lookupService<T>(serviceName))
     }
 
     /** @throws {never} */
     getTypedService<T extends Service = Service>(serviceName: ServiceTypeName | string): T | null {
-      return this.#kernel.runSync(services.getTypedService<T>(serviceName))
+      return this.#kernel.runSync(lookupTypedService<T>(serviceName))
     }
 
     /** @throws {never} */
     getServicesByType<T extends Service = Service>(serviceName: ServiceTypeName | string): T[] {
-      return this.#kernel.runSync(services.getServicesByType<T>(serviceName))
+      return this.#kernel.runSync(lookupServicesByType<T>(serviceName))
     }
 
     /** @throws {never} */
@@ -498,7 +504,7 @@ module edge {
 
     /** @throws {never} */
     getServiceLoadPromise(serviceType: ServiceTypeName | string): Promise<Service> {
-      return this.#kernel.run(legacy(services.getServiceLoadPromise(serviceType)))
+      return this.#kernel.run(legacy(lookupServiceLoadPromise(serviceType)))
     }
 
     /** @throws {never} */

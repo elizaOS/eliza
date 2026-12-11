@@ -80,7 +80,13 @@ export {
   validateEmbeddingDimension,
   type VectorDimension,
 } from "./config.vibe"
-export { handleBatchTextEmbedding, handleTextEmbedding } from "./embedding.vibe"
+export {
+  createEmbeddingSession,
+  handleBatchTextEmbedding,
+  handleTextEmbedding,
+  type EmbeddingRunEvent,
+  type EmbeddingRunSession,
+} from "./embedding.vibe"
 export { EmbeddingProviderFailed } from "./errors.vibe"
 export { emitModelUsageEvent, type EmbeddingUsage } from "./events.vibe"
 export type { EmbeddingResponse, TokenUsage } from "./types.vibe"

@@ -1,4 +1,5 @@
 // spec/core/events.md, "Each emission captures its payload and allocates the next run sequence"; spec/core/events.md, "Fanout visits the live listener map in insertion order"; spec/core/events.md, "Original fanout precedes its diagnostic reports"; spec/core/events.md, "Heartbeat snapshots use an explicit indicator before the default"
+import { serviceContractKey } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
 import type {
   ActionEventData,
@@ -360,3 +361,8 @@ export class AgentEventService extends Service {
     this.emitEvaluator(runId, { type: "complete", ...params }, sessionKey)
   }
 }
+
+export const agentEventServiceKey = serviceContractKey(
+  ServiceType.AGENT_EVENT,
+  (found): found is AgentEventService => found instanceof AgentEventService,
+)

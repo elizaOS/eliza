@@ -24,7 +24,7 @@ import { pathToFileURL } from "node:url";
 import { SENDER } from "./gen/classify.ts";
 import { ANSWERS, act, type Input, type Ran } from "./action.ts";
 import { dafnyLauncher, entry, installedProgram, inSteadyCheck, recall, solver, steady, store, verifierIdentity, type Memory } from "./cache.ts";
-import { bin, exec, writeWhole } from "./run.ts";
+import { bin, escapeRegex, exec, writeWhole } from "./run.ts";
 import { plainText } from "./scan.ts";
 import { allDone } from "./util.ts";
 
@@ -518,7 +518,7 @@ function assumedAxioms(gen: string, laws: string[]): Additions["axioms"] {
 interface Verdict { unproved: Map<string, string>; exhausted: Set<string>; errors: Set<string>; failing: Map<string, Set<number>> }
 
 /** Dafny's closing line: how many it verified, and how many failures of each kind it reported. */
-const SUMMARY = /^Dafny program verifier finished with \d+ verified, (\d+) errors?((?:, \d+ [a-z ]+)*)$/gm;
+const SUMMARY = /^Dafny program verifier finished with \d+ verified, (\d+) errors?((?:, \d+ [a-z ]+)*)\r?$/gm;
 const FINISHED = new RegExp(SUMMARY.source, "m");
 const finished = (out: string) => FINISHED.test(out);
 
@@ -536,8 +536,10 @@ const finished = (out: string) => FINISHED.test(out);
  * such as a name that does not resolve.
  */
 export function readVerdict(out: string, dfy: string, file: string, regions: Region[], rename = (n: string) => n): Verdict {
-  const lines = out.split("\n");
-  const source = dfy.split("\n");
+  const normalizedOut = out.replace(/\r\n/g, "\n");
+  const normalizedDfy = dfy.replace(/\r\n/g, "\n");
+  const lines = normalizedOut.split("\n");
+  const source = normalizedDfy.split("\n");
   const own = `${file}(`;
   const pattern = /^\((\d+),\d+\): (Error|Warning|Related location): (.*)$/;
   const messages = lines.map((l) => {
@@ -546,7 +548,7 @@ export function readVerdict(out: string, dfy: string, file: string, regions: Reg
   });
   const defAt = (line: number) => regions[line - 1]?.def ?? "?";
   const clause = (line: number) => { const l = source[line - 1] ?? ""; return ensured(l) ?? l.trim(); };
-  const verified = finished(out);
+  const verified = finished(normalizedOut);
   const v: Verdict = { unproved: new Map(), exhausted: new Set(), errors: new Set(), failing: new Map() };
   const fail = (line: number, text: string, exhausted: boolean) => {
     const r = regions[line - 1];
@@ -587,7 +589,7 @@ export function readVerdict(out: string, dfy: string, file: string, regions: Reg
     else if (m.kind === "Error") v.errors.add(`${defAt(m.line)}: ${m.what}: ${clause(m.line)}`);
     else if (m.kind === "Warning") v.errors.add(`${defAt(m.line)}: ${m.what}`);
   });
-  const reported = [...out.matchAll(SUMMARY)].reduce((n, s) => n + Number(s[1]) + [...s[2].matchAll(/\d+/g)].reduce((a, x) => a + Number(x[0]), 0), 0);
+  const reported = [...normalizedOut.matchAll(SUMMARY)].reduce((n, s) => n + Number(s[1]) + [...s[2].matchAll(/\d+/g)].reduce((a, x) => a + Number(x[0]), 0), 0);
   if (verified && reported !== read) v.errors.add(`Dafny reported ${reported} failures, but ${read} were read from its output`);
   return v;
 }
@@ -602,7 +604,7 @@ const hashText = (text: string | Buffer) => createHash("sha256").update(text).di
 interface ProofLibraryDoo { path: string; key: string }
 
 interface InflightProofLib {
-  promise: Promise<{ path: string; key: string; entryName: string; wrote: boolean } | undefined>;
+  promise: Promise<{ path: string; key: string; entryName: string; wrote: boolean; receipt?: { name: string; bytes: Uint8Array } } | undefined>;
   controller: AbortController;
   activeCallers: number;
 }
@@ -632,7 +634,14 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
   let inflight = proofLibBuilds.get(inflightKey);
   if (!inflight || inflight.controller.signal.aborted) {
     const controller = new AbortController();
-    const sharedMemory: Memory = { root: memory.root, fresh: memory.fresh, used: new Set(), actionSignal: controller.signal };
+    let capturedReceipt: { name: string; bytes: Uint8Array } | undefined;
+    const sharedMemory: Memory = {
+      root: memory.root,
+      fresh: memory.fresh,
+      used: new Set(),
+      actionSignal: controller.signal,
+      captureReceipt: (receipt) => { capturedReceipt = receipt; },
+    };
     const promise = (async () => {
       const buildArgs = ["build", "--target:lib", ...TEXT_FLAGS, ...DAFNY_FLAGS, "--verification-time-limit", "0", "--solver-path", solverPath];
       const at = await entry(sharedMemory.root, "action", `dafny build ${PROOF_LIB_DOO}`, {
@@ -645,7 +654,7 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
       if (known && typeof known.doo === "string") {
         const buf = Buffer.from(known.doo, "base64");
         const doo = materializeDoo(sharedMemory.root, buf);
-        return { ...doo, entryName: at.name, wrote: false };
+        return { ...doo, entryName: at.name, wrote: false, receipt: capturedReceipt };
       }
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-prooflib-"));
       try {
@@ -665,7 +674,7 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
         const buf = fs.readFileSync(dooFile);
         store(sharedMemory, at, { doo: buf.toString("base64") }, "dafny");
         const doo = materializeDoo(sharedMemory.root, buf);
-        return { ...doo, entryName: at.name, wrote: Boolean(sharedMemory.wrote) };
+        return { ...doo, entryName: at.name, wrote: Boolean(sharedMemory.wrote), receipt: capturedReceipt };
       } catch {
         return undefined;
       } finally {
@@ -690,7 +699,7 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
       current.controller.abort();
     }
   };
-  let built: { path: string; key: string; entryName: string; wrote: boolean } | undefined;
+  let built: { path: string; key: string; entryName: string; wrote: boolean; receipt?: { name: string; bytes: Uint8Array } } | undefined;
   const callerSignal = memory.actionSignal;
   if (callerSignal) {
     built = await new Promise((resolve) => {
@@ -718,6 +727,7 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
   if (!built || callerSignal?.aborted) return undefined;
   if (built.wrote) memory.wrote = true;
   memory.used.add(built.entryName);
+  if (built.receipt) memory.captureReceipt?.(built.receipt);
   return { path: built.path, key: built.key };
 }
 
@@ -789,7 +799,7 @@ export function isolatedCopies({ dfy, regions }: Spliced, wanted: Map<string, (e
       const header = Array.from({ length: open! - start }, (_, i) => start + i).filter((i) => ensured(lines[i]) === undefined || keep.includes(i + 1));
       copies.push({
         name, def,
-        lines: [lines[start].replace(new RegExp(`\\b${def}\\b`), name), ...header.slice(1).map((i) => lines[i]), ...body],
+        lines: [lines[start].replace(new RegExp(`(?<![A-Za-z0-9_'?])${escapeRegex(def)}(?![A-Za-z0-9_'?])`), name), ...header.slice(1).map((i) => lines[i]), ...body],
         origin: [...header.map((i) => i + 1), ...body.map((_, j) => open! + 1 + j)],
       });
     }
@@ -926,7 +936,7 @@ export interface BatchAuditor {
 }
 
 const AUDIT_BATCH_MAX = 16;
-const AUDIT_BATCH_WINDOW_MS = 35;
+const AUDIT_BATCH_WINDOW_MS = 150;
 const AUDIT_STDIN_LINE = /^<stdin>\((\d+),(\d+)\): (Warning|Error): (.*)$/;
 const AUDIT_BENIGN_LINE = /^(?:$|Dafny auditor completed with \d+ findings?$|Dafny program verifier did not attempt verification$)/;
 const signalIds = new WeakMap<AbortSignal, number>();
@@ -1093,6 +1103,14 @@ export interface Proof {
 
 export interface Unit {
   unit: string;
+  /** Proof emitter backend: spec units emit Dafny directly from Quint IR; `src/` `//@` units use LemmaScript. */
+  backend?: "direct-dafny" | "lemmascript";
+  /** Pre-emitted Dafny text when `backend === "direct-dafny"`. */
+  dfy?: string;
+  /** Pre-emitted imported dependency Dafny text (with obligations) for `importedAxioms`. */
+  importedDfy?: string;
+  /** Prelude helper function names emitted directly by `gen/dafny.ts`. */
+  prelude?: ReadonlySet<string>;
   text: string;
   /** Hand-written code under src/, whose obligations must be proved: nothing simulates them. */
   src: boolean;
@@ -1204,35 +1222,50 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
     compilerOptions: { target: "es2023", lib: ["es2023"], module: "nodenext", strict: true, noEmit: true, allowImportingTsExtensions: true, types: [] },
     files: [u.unit],
   });
-  const unitText = u.text;
-  const unitTextHash = hashText(unitText);
+  let total = 0;
+  const result = (errors: string[], log: string, dfy = ""): Proof => ({ total, unproved: [], exhausted: [], resting: {}, errors, log, dfy, scaffold: "" });
+  const isDirect = u.backend === "direct-dafny" && u.dfy !== undefined;
+  let gen: string;
+  let importedGen: string | undefined;
+  let genOut = "";
+  let prelude: ReadonlySet<string>;
+  let unitText = "";
+  let unitTextHash = "";
   const sources = (text: string, key = text, sharedKey?: string): Record<string, Input> => ({
     [u.unit]: { text, key, sharedKey },
     "lemmascript.json": { text: lscCfg, key: lscCfg },
     "tsconfig.json": { text: tsCfg, key: tsCfg },
   });
-  let total = 0;
-  const result = (errors: string[], log: string, dfy = ""): Proof => ({ total, unproved: [], exhausted: [], resting: {}, errors, log, dfy, scaffold: "" });
-  // What imported units proved, and the library, are only of use to a proof file. The imported modules are generated
-  // again beside the unit, with their obligations, for the lemmas that state them.
-  const lsc = async (at: string, text: string, key = text, sharedKey?: string) => {
-    const { ok, out, files } = await act(memory, "lsc", ["gen", "--backend=dafny", u.unit], path.join(dir, at), sources(text, key, sharedKey));
-    return { out, gen: ok ? files[`${file}.gen`] : undefined };
-  };
-  const [generated, imported] = await allDone([lsc("gen", unitText, u.meaning, unitTextHash), offered.proof && offered.axioms.length ? lsc("imported", u.imports.text) : undefined]);
-  for (const g of [generated, imported]) if (g && !g.gen) return result([lastLines(g.out) || "lsc generated nothing"], g.out);
-  const gen = generated.gen!;
-  const prelude = await helperNames(memory);
+  if (isDirect) {
+    gen = u.dfy!;
+    importedGen = offered.proof && offered.axioms.length ? u.importedDfy : undefined;
+    prelude = u.prelude ?? new Set<string>();
+  } else {
+    unitText = u.text;
+    unitTextHash = hashText(unitText);
+    // What imported units proved, and the library, are only of use to a proof file. The imported modules are generated
+    // again beside the unit, with their obligations, for the lemmas that state them.
+    const lsc = async (at: string, text: string, key = text, sharedKey?: string) => {
+      const { ok, out, files } = await act(memory, "lsc", ["gen", "--backend=dafny", u.unit], path.join(dir, at), sources(text, key, sharedKey));
+      return { out, gen: ok ? files[`${file}.gen`] : undefined };
+    };
+    const [generated, imported] = await allDone([lsc("gen", unitText, u.meaning, unitTextHash), offered.proof && offered.axioms.length ? lsc("imported", u.imports.text) : undefined]);
+    for (const g of [generated, imported]) if (g && !g.gen) return result([lastLines(g.out) || "lsc generated nothing"], g.out);
+    gen = generated.gen!;
+    importedGen = imported?.gen;
+    genOut = generated.out;
+    prelude = await helperNames(memory);
+  }
   const selectedSolver = await solver();
   const genRegions = regionsOf(gen, prelude);
   total = gen.split("\n").filter((line, i) => ensured(line) !== undefined && !genRegions[i].prelude).length;
   let axioms: Additions["axioms"];
   let spliced: Spliced;
   try {
-    axioms = [...(imported ? importedAxioms(imported.gen!, offered.axioms) : []), ...(offered.proof ? assumedAxioms(gen, u.assumed) : [])];
+    axioms = [...(importedGen ? importedAxioms(importedGen, offered.axioms) : []), ...(offered.proof ? assumedAxioms(gen, u.assumed) : [])];
     spliced = splice(gen, { proof: offered.proof, lib: offered.proof && offered.lib, axioms, stepBody: u.transitions && stepBody(gen, u.transitions) }, where.dfy, prelude);
   } catch (e) {
-    return result([(e as Error).message], generated.out);
+    return result([(e as Error).message], genOut);
   }
   const axiomNames = new Set([...axioms.map((a) => a.name), ...u.externs]);
   const { dfy } = spliced;
@@ -1244,13 +1277,15 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
   const verifyFiles: Record<string, Input> = { [file]: { text: verifySpliced.dfy, key: verifySpliced.dfy, sharedKey: verifyDfyHash } };
   if (doo) verifyFiles[PROOF_LIB_DOO] = { text: "", key: doo.key, binaryFrom: doo.path };
   const cores = () => typeof maxCores === "function" ? maxCores() : maxCores;
-  // LemmaScript checks the exact generated-output relationship; Dafny verifies the same file with the pinned solver.
+  // For LemmaScript units, check the exact generated-output relationship; Dafny verifies the same file with the pinned solver.
   const [audited, integrity, checked] = await allDone([
     audit(memory, dir, verifySpliced.dfy, file, axiomNames, doo, batchAuditor, verifyDfyHash),
-    act(memory, "lsc", ["gen-check", "--backend=dafny", u.unit], path.join(dir, "check"), { ...sources(unitText, u.meaning, unitTextHash), [file]: { text: dfy, key: dfy, sharedKey: dfyHash } }),
+    isDirect
+      ? Promise.resolve<Ran>({ ok: true, status: 0, out: "", stderr: "", files: {} })
+      : act(memory, "lsc", ["gen-check", "--backend=dafny", u.unit], path.join(dir, "check"), { ...sources(unitText, u.meaning, unitTextHash), [file]: { text: dfy, key: dfy, sharedKey: dfyHash } }),
     act(memory, "dafny", [...verifyArgs(selectedSolver.path, doo ? PROOF_LIB_DOO : undefined), file], path.join(dir, "verify"), verifyFiles, { maxCores: cores() }),
   ]);
-  let log = `solver: Z3 ${selectedSolver.version} (${selectedSolver.path})\n${generated.out}${integrity.out}${checked.out}`;
+  let log = `solver: Z3 ${selectedSolver.version} (${selectedSolver.path})\n${genOut}${integrity.out}${checked.out}`;
   const v = readVerdict(checked.out, verifySpliced.dfy, file, verifySpliced.regions);
   if (!integrity.ok) v.errors.add(`LemmaScript refused the final Dafny: ${lastLines(integrity.out)}`);
   // The verdict is Dafny's own summary; without it, or with anything left unexplained, the unit was not checked.

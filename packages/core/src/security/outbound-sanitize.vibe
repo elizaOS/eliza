@@ -1,6 +1,12 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
 import { failingAs, thrown } from "../edge.vibe"
-import { REASONING_TAG_NAMES, stripPairedTagBlocks, stripUnclosedTagSuffix } from "../utils/reasoning-tags.vibe"
+import {
+  REASONING_TAG_ALTERNATION,
+  REASONING_TAG_NAMES,
+  stripPairedTagBlocks,
+  stripSelfClosingTags,
+  stripUnclosedTagSuffix,
+} from "../utils/reasoning-tags.vibe"
 
 const MACHINE_SYNTAX_TAGS = [
   ...REASONING_TAG_NAMES,
@@ -30,8 +36,8 @@ const CONTROL_TAG_RE = new RegExp(
   "gi",
 )
 
-const STRAY_MACHINE_TAG_RE = new RegExp(
-  `</(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>|<(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*/>`,
+const STRAY_MACHINE_CLOSE_TAG_RE = new RegExp(
+  `<\\s*\\/\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>`,
   "gi",
 )
 const STRAY_FINAL_TAG_RE = /<\/?final(?=[\s/>])[^>]*>/gi
@@ -213,12 +219,13 @@ effect function sanitizeOutboundTextWithLiterals(
 
   processed = degradePseudoLinks(processed)
 
-  for (const tag of MACHINE_SYNTAX_TAGS) {
-    processed = stripPairedTagBlocks(processed, tag)
-    processed = stripUnclosedTagSuffix(processed, tag)
+  for (const tagGroup of [REASONING_TAG_ALTERNATION, "tool_call", "function_call"]) {
+    processed = stripPairedTagBlocks(processed, tagGroup)
+    processed = stripUnclosedTagSuffix(processed, tagGroup)
   }
 
-  processed = processed.replace(STRAY_MACHINE_TAG_RE, "")
+  processed = stripSelfClosingTags(processed, MACHINE_SYNTAX_TAG_ALTERNATION)
+  processed = processed.replace(STRAY_MACHINE_CLOSE_TAG_RE, "")
   processed = processed.replace(STRAY_FINAL_TAG_RE, "")
 
   processed = processed.replace(/\n{3,}/g, "\n\n")

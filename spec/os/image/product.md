@@ -1,9 +1,10 @@
 # Product composition
 
 A consumer composes its product from a descriptor it supplies over one of
-the two device profiles the os package pins: a Pixel 10a (`stallion`) kept
-on its stock factory vendor partition, or the Cuttlefish x86_64 phone
-(`cf_x86_64_phone`). The os package names no product and ships no default
+the device profiles the os package pins: a Pixel 10a (`stallion`), Pixel 10
+(`frankel`), or Pixel Tablet (`tangorpro`) kept on its stock factory vendor
+partition, or the Cuttlefish x86_64 (`cf_x86_64_phone`) or arm64
+(`cf_arm64_phone`) phone. The os package names no product and ships no default
 identity. The writer is `composeProduct` and `enrollUpdater` in
 `src/image/compose-product.vibe`, exported from `@elizaos/os`; the
 sources are develop's `pixel10a-product.ts`, `pixel10a-brand-assets.mjs`,
@@ -30,21 +31,24 @@ staging output: only a boot of the built image shows what the device does.
 > without knowing mine, never overwrites what is there, and nothing
 > half-configured or unreviewed reaches a production build.
 
-### A product targets the Pixel 10a or the Cuttlefish x86_64 phone, from the source profile pinned for it and a source verdict that admitted it
+### A product targets a pinned Pixel (10a, 10, or Tablet) or Cuttlefish (x86_64 or arm64) profile, from the source profile pinned for it and a source verdict that admitted it
 
 The device profile is a variant, so Pixel-only fields (the hardware config
 identity) and Cuttlefish-only fields (host packages and platform
-certificate) cannot be mixed. A descriptor that is not schema 1 or fails
-the syntax check is refused, and so is one whose source profile is not the
-one pinned for its device. The source verdict must come from the
-profile pinned for the descriptor, a physical device's lock for a Pixel and
-a virtual one for Cuttlefish, over the checkout that holds the output, and
-must have admitted this brand token, the profile's lock target and the build
-purpose; the source lock refuses a brand mismatch and a development-only
-lock for production. A Pixel product named `<brand>_stallion` or
-`<brand>_stallion_phone` uses the same `stallion` source target. The
-product name is kept in its makefile and lunch choices. Other suffixes
-and the brand parsed from the name keep their original values.
+certificate) cannot be mixed. Optional `characteristics` (`phone` or `tablet`)
+and `productProperties` (`key=value` entries) are syntax-checked by the shell.
+A descriptor that is not schema 1 or fails the syntax check is refused, and so
+is one whose source profile is not the one pinned for its device. The source
+verdict must come from the profile pinned for the descriptor, a physical
+device's lock for a Pixel and a virtual one for Cuttlefish, over the checkout
+that holds the output, and must have admitted this brand token, the profile's
+lock target and the build purpose; the source lock refuses a brand mismatch
+and a development-only lock for production. A Pixel product named with its
+form-factor alias (`<brand>_stallion_phone`, `<brand>_frankel_phone`, or
+`<brand>_tangorpro_tablet`) maps to its codename source target (`stallion`,
+`frankel`, or `tangorpro`). The product name is kept in its makefile and lunch
+choices. Other suffixes and the brand parsed from the name keep their original
+values.
 
 ```quint
 import apk.* from "./apk"
@@ -52,26 +56,39 @@ import sourceLock as V from "./sourceLock"
 import staging as St from "./staging"
 import provisioning as Pv from "./provisioning"
 type PixelConfig = { moduleName: str, packageName: str, mimeType: str }
+type PixelTarget = Pixel10a | Pixel10 | PixelTablet
+type CuttlefishArch = CuttlefishX86_64 | CuttlefishArm64
+type ProductCharacteristics = DefaultCharacteristics | PhoneCharacteristics | TabletCharacteristics
 type HostPackage = { name: str, version: str, sha256: Digest }
-type DeviceProfile = PixelProfile({ pixelConfig: PixelConfig }) | CuttlefishProfile({ hostPackages: List[HostPackage], platformCertificate: Digest })
+type DeviceProfile = PixelProfile({ pixelTarget: PixelTarget, pixelConfig: PixelConfig }) | CuttlefishProfile({ arch: CuttlefishArch, hostPackages: List[HostPackage], platformCertificate: Digest })
 type ListenerChoice = NoListener | WithListener({ moduleName: str, packageName: str })
 type BootAnimation = StockBootAnimation | PinnedBootAnimation({ sha256: Digest })
 type ProductDescriptor = { schemaVersion: int, syntaxValid: bool, placeholderFields: int, device: DeviceProfile, sourceProfile: str, vendorDirectory: str,
   productName: str, model: str, brand: str, manufacturer: str, releaseConfig: str, launcherModule: str, launcherPackage: str, listener: ListenerChoice,
-  systemUpdater: bool, firstRun: bool, bootAnimation: BootAnimation }
+  systemUpdater: bool, firstRun: bool, bootAnimation: BootAnimation, characteristics: ProductCharacteristics, productProperties: List[str] }
 type CompositionProblem = DescriptorInvalid | SourceProfileNotPinned | SourceNotAdmitted | LauncherDiffers | LauncherOnSystemPartition | PixelConfigCollides
   | OutputExists | BuildSettingsChanged | BootAnimationDiffers | ClockNamedTwice | UpdaterNotReviewed | PlaceholderInProduction | CuttlefishHostUnpinned
 pure def isPixel(d: ProductDescriptor): bool = { val device = d.device
   match device { | PixelProfile(p) => true | CuttlefishProfile(c) => false } }
-pure def pinnedSourceProfile(d: ProductDescriptor): str = if (isPixel(d)) "pixel10a" else "cuttlefish"
-pure def lockTarget(d: ProductDescriptor): str = if (isPixel(d)) "stallion" else "cf_x86_64_phone"
+pure def pixelTargetProfile(t: PixelTarget): str = match t { | Pixel10a => "pixel10a" | Pixel10 => "pixel10" | PixelTablet => "pixel_tablet" }
+pure def pixelTargetCodename(t: PixelTarget): str = match t { | Pixel10a => "stallion" | Pixel10 => "frankel" | PixelTablet => "tangorpro" }
+pure def pixelTargetAlias(t: PixelTarget): str = match t { | Pixel10a => "stallion_phone" | Pixel10 => "frankel_phone" | PixelTablet => "tangorpro_tablet" }
+pure def cuttlefishLockTarget(a: CuttlefishArch): str = match a { | CuttlefishX86_64 => "cf_x86_64_phone" | CuttlefishArm64 => "cf_arm64_phone" }
+pure def cuttlefishDeviceName(a: CuttlefishArch): str = match a { | CuttlefishX86_64 => "vsoc_x86_64_only" | CuttlefishArm64 => "vsoc_arm64" }
+pure def pinnedSourceProfile(d: ProductDescriptor): str = { val device = d.device
+  match device { | PixelProfile(p) => pixelTargetProfile(p.pixelTarget) | CuttlefishProfile(c) => "cuttlefish" } }
+pure def lockTarget(d: ProductDescriptor): str = { val device = d.device
+  match device { | PixelProfile(p) => pixelTargetCodename(p.pixelTarget) | CuttlefishProfile(c) => cuttlefishLockTarget(c.arch) } }
+pure def pixelDeviceAlias(d: ProductDescriptor): str = { val device = d.device
+  match device { | PixelProfile(p) => pixelTargetAlias(p.pixelTarget) | CuttlefishProfile(c) => "" } }
 pure def sourceProduct(d: ProductDescriptor, name: V::ProductName): V::ProductName =
-  if (isPixel(d) and name.target == "stallion_phone") { ...name, target: lockTarget(d) } else name
+  if (isPixel(d) and name.target == pixelDeviceAlias(d)) { ...name, target: lockTarget(d) } else name
 pure def lawOnlyThePixelPhoneNameChangesItsSourceTarget(d: ProductDescriptor, name: V::ProductName): bool =
   sourceProduct(d, name).brand == name.brand and
-  (if (isPixel(d) and name.target == "stallion_phone") sourceProduct(d, name).target == "stallion"
+  (if (isPixel(d) and name.target == pixelDeviceAlias(d)) sourceProduct(d, name).target == lockTarget(d)
    else sourceProduct(d, name) == name)
-pure def deviceName(d: ProductDescriptor): str = if (isPixel(d)) "stallion" else "vsoc_x86_64_only"
+pure def deviceName(d: ProductDescriptor): str = { val device = d.device
+  match device { | PixelProfile(p) => pixelTargetCodename(p.pixelTarget) | CuttlefishProfile(c) => cuttlefishDeviceName(c.arch) } }
 pure def refuseWhen(found: bool, problem: CompositionProblem): Set[CompositionProblem] = if (found) Set(problem) else Set()
 pure def sourceAdmits(c: CompositionCall): bool = c.source.verdict == V::Match and c.outputInCheckout and
   c.source.lock.name == pinnedSourceProfile(c.descriptor) and (isPixel(c.descriptor) iff (c.source.lock.device != V::VirtualDevice)) and
@@ -113,10 +130,10 @@ pure def lawPixelLauncherIsTheStagedOneOffSystem(c: CompositionCall): bool = (co
 
 ### Composition never overwrites the product list, the product makefile, the device templates, the brand assets, the record, the updater or first-run sources
 
-The outputs are `AndroidProducts.mk`, `<product>.mk`, `stallion/` (Pixel
-only; Cuttlefish inherits the stock device tree), `brand/`,
-`physical-product.json`, and `system-updater/` and `first-run/` when the
-descriptor includes them. If an output exists at preflight, the shell
+The outputs are `AndroidProducts.mk`, `<product>.mk`, `<device>/` (`stallion/`,
+`frankel/`, or `tangorpro/` on Pixel; Cuttlefish inherits the stock device
+tree), `brand/`, `physical-product.json`, and `system-updater/` and `first-run/`
+when the descriptor includes them. If an output exists at preflight, the shell
 refuses the composition before writing. Each publication also requires a
 vacant destination so it cannot replace an output created during the run.
 
@@ -145,10 +162,21 @@ pure def lawEveryBuildIsALunchChoiceAndProductionIsUser(d: ProductDescriptor, pu
 
 ### The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once
 
-The shell reads these settings from the composed makefiles, the consumer's
-included. An override of any refuses composition. If DeskClock is absent
-from `PRODUCT_PACKAGES`, composition adds it once. Composition refuses
-duplicate DeskClock entries, including entries on the same line.
+The shell reads literal platform-setting assignments and the
+`androidboot.selinux` flag in the staged `.mk` files and the consumer
+makefiles reached from the inherited launcher and contribution. This scan
+also reads declarations inside conditionals. Composition refuses a build
+when the settings read by this check differ from the required values.
+
+Only reachable consumer makefiles count toward the DeskClock requirement.
+Consumer paths refer to the staged vendor overlay relative to the AOSP root.
+The staged listener also uses a file-relative `include`. A missing optional
+include contributes nothing. Inheritance is unconditional and assignment names
+are literal. Reachable `PRODUCT_PACKAGES +=` declarations append literal module
+names. DeskClock is
+declared unconditionally and without a bitness suffix. A prepared contribution
+declares it in its inherited `product.mk`. Composition adds DeskClock if it is
+absent and refuses duplicate active entries, including entries on the same line.
 
 ```quint
 type KernelChoice = StockKernel | CustomKernel
@@ -214,11 +242,20 @@ pure def compositionProblems(c: CompositionCall): Set[CompositionProblem] =
     .union(refuseWhen(c.descriptor.systemUpdater and c.updater != ReviewedDisabledUpdater, UpdaterNotReviewed))
 pure def compositionAdmitted(c: CompositionCall): bool = compositionProblems(c).size() == 0
 pure val acmePixel: ProductDescriptor = { schemaVersion: 1, syntaxValid: true, placeholderFields: 0,
-  device: PixelProfile({ pixelConfig: { moduleName: "AcmeConfig", packageName: "com.acme.config", mimeType: "vnd.android.cursor.dir/vnd.acme.flags" } }),
+  device: PixelProfile({ pixelTarget: Pixel10a, pixelConfig: { moduleName: "AcmeConfig", packageName: "com.acme.config", mimeType: "vnd.android.cursor.dir/vnd.acme.flags" } }),
   sourceProfile: "pixel10a", vendorDirectory: "acme", productName: "acme_stallion", model: "Acme", brand: "Acme", manufacturer: "Acme", releaseConfig: "bp4a",
-  launcherModule: "AcmeHome", launcherPackage: "com.acme.home", listener: NoListener, systemUpdater: true, firstRun: true, bootAnimation: StockBootAnimation }
+  launcherModule: "AcmeHome", launcherPackage: "com.acme.home", listener: NoListener, systemUpdater: true, firstRun: true, bootAnimation: StockBootAnimation,
+  characteristics: DefaultCharacteristics, productProperties: List() }
+pure val acmePixel10: ProductDescriptor = { ...acmePixel,
+  device: PixelProfile({ pixelTarget: Pixel10, pixelConfig: { moduleName: "AcmeConfig", packageName: "com.acme.config", mimeType: "vnd.android.cursor.dir/vnd.acme.flags" } }),
+  sourceProfile: "pixel10", productName: "acme_frankel" }
+pure val acmePixelTablet: ProductDescriptor = { ...acmePixel,
+  device: PixelProfile({ pixelTarget: PixelTablet, pixelConfig: { moduleName: "AcmeConfig", packageName: "com.acme.config", mimeType: "vnd.android.cursor.dir/vnd.acme.flags" } }),
+  sourceProfile: "pixel_tablet", productName: "acme_tangorpro", characteristics: TabletCharacteristics }
 pure val acmeCuttlefish: ProductDescriptor = { ...acmePixel, sourceProfile: "cuttlefish", productName: "acme_cf_x86_64_phone", systemUpdater: false, firstRun: false,
-  device: CuttlefishProfile({ hostPackages: List({ name: "cuttlefish-base", version: "1.0", sha256: Sha256({ hex: "h1" }) }), platformCertificate: Sha256({ hex: "p1" }) }) }
+  device: CuttlefishProfile({ arch: CuttlefishX86_64, hostPackages: List({ name: "cuttlefish-base", version: "1.0", sha256: Sha256({ hex: "h1" }) }), platformCertificate: Sha256({ hex: "p1" }) }) }
+pure val acmeCuttlefishArm64: ProductDescriptor = { ...acmeCuttlefish, productName: "acme_cf_arm64_phone",
+  device: CuttlefishProfile({ arch: CuttlefishArm64, hostPackages: List({ name: "cuttlefish-base", version: "1.0", sha256: Sha256({ hex: "h1" }) }), platformCertificate: Sha256({ hex: "p1" }) }) }
 pure val acmeSource: V::SourceVerdict = { ...V::initial, verified: 1, verdict: V::Match,
   lock: { ...V::noLock, name: "pixel10a", digest: "lockA", device: V::PhysicalDevice({ archive: "z1", archiveSize: 9, vendorApiLevel: 202604 }), developmentOnly: false, targets: List("stallion") },
   admitted: List({ brand: "acme", product: { brand: "acme", target: "stallion" }, purpose: V::Production }) }
@@ -239,7 +276,7 @@ pure val cValues = Set(pixelCall, cuttlefishCall, { ...pixelCall, purpose: V::De
   { ...pixelCall, descriptor: { ...acmePixel, bootAnimation: PinnedBootAnimation({ sha256: Sha256({ hex: "b1" }) }) },
     bootArchive: BootArchiveRead({ sha256: Sha256({ hex: "b1" }), storedOnly: true, descAtRoot: true, framesInEveryPart: true }) },
   { ...pixelCall, bootArchive: BootArchiveRead({ sha256: Sha256({ hex: "b1" }), storedOnly: true, descAtRoot: true, framesInEveryPart: true }) },
-  { ...cuttlefishCall, descriptor: { ...acmeCuttlefish, device: CuttlefishProfile({ hostPackages: List(), platformCertificate: NotADigest }) } })
+  { ...cuttlefishCall, descriptor: { ...acmeCuttlefish, device: CuttlefishProfile({ arch: CuttlefishX86_64, hostPackages: List(), platformCertificate: NotADigest }) } })
 ```
 
 ### The composition record binds every staged artifact to the descriptor digest and claims staging only
@@ -287,7 +324,8 @@ pure def lawEnabledOrChangedUpdaterIsNeverStaged(c: CompositionCall): bool =
 ### An enrollment enables updates from an HTTPS manifest on a listed host, for this product and device, under the channel's OTA certificate
 
 The host list is not empty and names no host twice. The product is the descriptor's, and the
-device is `stallion` for a Pixel and `vsoc_x86_64_only` for Cuttlefish. The
+device is the target device codename (`stallion`, `frankel`, or `tangorpro` for Pixel;
+`vsoc_x86_64_only` or `vsoc_arm64` for Cuttlefish). The
 OTA certificate is both the one the channel names and the one read from the
 consumer's public certificate.
 
@@ -305,8 +343,9 @@ pure val acmeEnrollment: Enrollment = { manifestUrl: { scheme: "https", host: "u
   device: "stallion", otaCertificate: Sha256({ hex: "o1" }) }
 pure val eValues = Set(acmeEnrollment, { ...acmeEnrollment, manifestUrl: { scheme: "http", host: "updates.acme.test" } }, { ...acmeEnrollment, hosts: List() },
   { ...acmeEnrollment, hosts: List("cdn.acme.test") }, { ...acmeEnrollment, device: "vsoc_x86_64_only" }, { ...acmeEnrollment, otaCertificate: Sha256({ hex: "o2" }) })
-pure val dValues = Set(acmePixel, acmeCuttlefish)
+pure val dValues = Set(acmePixel, acmePixel10, acmePixelTablet, acmeCuttlefish, acmeCuttlefishArm64)
 pure val nameValues = V::productValues.union(Set({ brand: "acme", target: "stallion_phone" },
+  { brand: "acme", target: "frankel_phone" }, { brand: "acme", target: "tangorpro_tablet" },
   { brand: "other", target: "stallion_phone" }, { brand: "acme", target: "stallion_phone_phone" }))
 pure val channelCertificateValues = Set(Sha256({ hex: "o1" }), NotADigest)
 pure val certificateReadValues = Set(Sha256({ hex: "o1" }), Sha256({ hex: "o2" }))

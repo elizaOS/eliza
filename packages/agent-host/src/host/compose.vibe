@@ -74,7 +74,7 @@ export function bootFailureOf(failure: ComposeFailure): BootFailure {
   }
 }
 
-effect function planMachine() {
+export effect function openPluginPlan() {
   provide machine() {
     return try Machine
   }
@@ -135,7 +135,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     modules: input.modules ?? builtinModuleFactories,
     context: { ...input.context, runtime },
   }
-  const plan = try planMachine()
+  const plan = try openPluginPlan()
   plan.send({
     type: "choosePlan",
     bundled: [...sources.bundled.keys()],

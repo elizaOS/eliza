@@ -45,7 +45,9 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
       return workerProfile(fakes.url)
     })
     const database = try acquireRelease(promise(() => serveDatabase()), (served) => promise(() => served.close()))
-    try Effect.provide(migrate({ digest: testDatabaseIdentity, environment: "staging", now: 1 }), storeLayer({ kind: "pg", url: database.url }))
+    provide storeLayer({ kind: "pg", url: database.url }) {
+      try migrate({ digest: testDatabaseIdentity, environment: "staging", now: 1 })
+    }
     const parsed = try parseProfile(profile)
     const platform = Layer.mergeAll(
       storeLayer({ kind: "pg", url: database.url }),
@@ -1408,7 +1410,8 @@ module cachedJourney {
       await drain()
 
       const issued = await publicSpeechTicket()
-      const issuedRelay = await openSpeechRelay(issued.sessionId, publicOffline)
+      const issuedEnded = Promise.withResolvers<void>()
+      const issuedRelay = await openSpeechRelay(issued.sessionId, publicOffline, undefined, issuedEnded.resolve)
       const livePair = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
         publicPermitId: Schema.NonEmptyString, publicPermitStartsBefore: Schema.Number,
       }))])
@@ -1437,6 +1440,7 @@ module cachedJourney {
         }, false)
         issuedRelay.send({ t: "stop" })
         await issuedRelay.until((frame) => frame.kind === "close")
+        await issuedEnded.promise
       } finally {
         afterReceipt = undefined
         issuedRelay.close()

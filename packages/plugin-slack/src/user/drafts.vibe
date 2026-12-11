@@ -41,6 +41,7 @@ export interface SlackDrafts {
   list(): readonly SlackDraftView[]!!
   revise(id: string, text: string): SlackDraftView!SlackDraftRefused
   approve(id: string, revision: number): SlackDraftView!SlackDraftRefused
+  check(id: string): SlackDraftView!SlackDraftRefused
   decline(id: string): SlackDraftView!SlackDraftRefused
 }
 
@@ -133,6 +134,18 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
           try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
         }
       }
+      return try settled(id, draft)
+    },
+    check: effect (id) => {
+      const draft = try find(id)
+      const state = try draft.machine.get()
+      if (state.phase !== "SlackUnconfirmed") {
+        throw new SlackDraftRefused({ code: "SLACK_DRAFT_STALE", message: "Only an unconfirmed Slack draft can be checked." })
+      }
+      const since = (try Clock.currentTimeMillis) * 1000 - 5_000_000
+      const found = workspaces.findPosted(draft.request.accountId, draft.request.channel, draft.text, since, draft.request.threadTs) catch () => undefined
+      if (found !== undefined) draft.ts = found
+      try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
       return try settled(id, draft)
     },
     decline: effect (id) => {

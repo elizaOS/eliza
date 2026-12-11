@@ -1,8 +1,9 @@
 // spec/core/notifications/index.md, "Inbox mutations retain stable IDs and increasing sequence coordinates"; spec/core/notifications/index.md, "Acknowledgement publishes success while ambiguity requires reconciliation"; spec/core/notifications/index.md, "Read fences use quiescent durable state and restart reloads that state"; spec/core/notifications/index.md, "Exact grouped projections reuse the durable row"; spec/core/notifications/index.md, "Group count and expiry use the current row and commit time"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"; spec/core/notifications/recovery.md, "Availability and in-flight ownership decide recovery admission"; spec/core/notifications/recovery.md, "Failure cleanup retains attempt ownership and elapsed time controls the next retry"; spec/core/notifications/recoveryOwners.md, "A successful old callback clears the map only if its own identity is still mapped"; spec/core/notifications/index.md, "An explicit priority wins, otherwise the category sets it"; spec/core/notifications/index.md, "A native record carries only closed presentation data, and a workflow notice its exact run route"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { delayMs } from "../../gen/core__notifications__recovery.effect.vibe"
 import { keptLink, nativeRoute, type LinkText, type RouteText } from "../../gen/core__notifications.effect.vibe"
 import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
+import { loadService, serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
 import {
   type AgentNotification,
@@ -99,7 +100,6 @@ export class NotificationNativeError extends Data.TaggedError("NotificationNativ
 error WriteRejected { message: string }
 error TitleRequired { message: string }
 error PersistRejected { message: string }
-error UnexpectedRecovery { message: string }
 error PersistenceUnreconciled { errors: unknown[] }
 
 const recoveryByRuntime = new WeakMap<
@@ -185,8 +185,8 @@ function recordAvailability(
 }
 
 function availabilityOf(runtime: NotificationServiceLifecycleRuntime): NotificationServiceAvailability {
-  const service = runtime.getService(ServiceType.NOTIFICATION)
-  if (service instanceof NotificationService) {
+  const service = serviceOf(runtime, notificationServiceKey)
+  if (service !== null) {
     recoveryByRuntime.delete(runtime)
     return recordAvailability(runtime, "registered")
   }
@@ -224,10 +224,9 @@ function requestRecovery(runtime: NotificationServiceLifecycleRuntime): Notifica
     inFlight: false,
   }
   const attempt = recovery.failures + 1
-  const loading = runtime.getServiceLoadPromise(ServiceType.NOTIFICATION)
   recovery.inFlight = true
   recoveryByRuntime.set(runtime, recovery)
-  void runDetached(recover(runtime, recovery, attempt, loading))
+  void runDetached(recover(runtime, recovery, attempt))
   logger.info(
     { src: "service:notification", agentId: runtime.agentId, attempt },
     "NotificationService recovery started",
@@ -239,14 +238,10 @@ effect function recover(
   runtime: NotificationServiceLifecycleRuntime,
   recovery: NotificationRecoveryState,
   attempt: number,
-  loading: Promise<Service>,
 ) {
   try ensuring(effect {
     effect {
-      const service = try foreign(() => loading)
-      if (!(service instanceof NotificationService)) {
-        throw new UnexpectedRecovery({ message: "Recovered notification service has an unexpected implementation" })
-      }
+      try loadService(runtime, notificationServiceKey)
       if (recoveryByRuntime.get(runtime) !== recovery) return
       recoveryByRuntime.delete(runtime)
       try foreignSync(() => {
@@ -257,7 +252,9 @@ effect function recover(
         )
       })
     } catch (failure) => {
-      const error = failure instanceof Foreign ? failure.cause : new Error(failure.message)
+      const error = failure instanceof Foreign
+        ? failure.cause
+        : (failure.cause ?? new Error("Recovered notification service has an unexpected implementation"))
       const failures = recovery.failures + 1
       const delay = delayMs(failures)
       recovery.failures = failures
@@ -272,7 +269,7 @@ effect function recover(
           agentId: runtime.agentId,
           attempt,
           retryAfterSeconds: retryAfterSeconds(delay),
-          error: errorText(error),
+          error: formatError(error),
         },
         "NotificationService recovery failed; backing off",
       )
@@ -498,7 +495,8 @@ effect function ensureGroupedNotification(
 ) {
   const admitted = copyNotification(input)
   return try enqueueWrite(inbox, effect {
-    const grouped = inbox.notifications.filter((entry) => entry.groupKey === admitted.groupKey)
+    const now = Date.now()
+    const grouped = inbox.notifications.filter((entry) => entry.groupKey === admitted.groupKey && !isExpired(entry, now))
     if (grouped.length === 1 && try foreignSync(() => isExact(copyNotification(grouped[0])))) {
       return withNativeCoordinates(inbox, grouped[0])
     }
@@ -576,8 +574,8 @@ function broadcast(
 ): void {
   const { runtime } = inbox
   try {
-    const bus = runtime.getService(ServiceType.AGENT_EVENT)
-    if (!isEventBus(bus)) return
+    const bus = serviceOf(runtime, eventBusServiceKey)
+    if (bus === null) return
     const data: NotificationEventData = {
       type,
       notification: removed ? copyNotification(notification) : withNativeCoordinates(inbox, notification),
@@ -848,6 +846,11 @@ export class NotificationService extends Service {
 
   private readonly inbox: Inbox = newInbox(() => this.runtime)
 
+  static registered(runtime: Pick<NotificationServiceLifecycleRuntime, "getService">): NotificationService | null {
+    const service = serviceOf(runtime, notificationServiceKey)
+    return service instanceof NotificationService ? service : null
+  }
+
   static observeCommitted(runtime: IAgentRuntime, observer: NotificationObserver): () => void {
     const observers = committedObservers.get(runtime) ?? new Set<NotificationObserver>()
     observers.add(observer)
@@ -945,3 +948,10 @@ export class NotificationService extends Service {
     return settled(enqueueWrite(this.inbox, clear(this.inbox)))
   }
 }
+
+export const notificationServiceKey = serviceContractKey(
+  ServiceType.NOTIFICATION,
+  (found): found is NotificationService => found instanceof NotificationService,
+)
+
+const eventBusServiceKey = serviceContractKey(ServiceType.AGENT_EVENT, isEventBus)

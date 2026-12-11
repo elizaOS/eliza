@@ -7,7 +7,7 @@ import {
 } from "../gen/localInference__models.effect.vibe"
 import { localEmbeddingModel, localTextModel } from "../gen/localInference__textAndEmbeddings.effect.vibe"
 import { curatedModels, isCatalogId, modelNamed, type Catalog, type CatalogId, type CatalogModel, type PublishedFile } from "./catalog.vibe"
-import { sha256 } from "./digest.ts"
+import { sha256 } from "./digest.vibe"
 import { InferenceEngine, type InstalledModel } from "./engine.vibe"
 import { AssignmentRecord, BundleManifest, InstalledRecord } from "./records.schema.vibe"
 
@@ -65,10 +65,12 @@ export interface LocalModelsApi {
   view(): ModelsView!!
   download(id: CatalogId): Stepped<"startDownload">!Rejected
   cancelDownload(id: CatalogId): Stepped<"cancelDownload">!Rejected
-  assign(slot: ModelSlot, id: CatalogId | undefined): void!Rejected
+  assign(slot: ModelSlot, id: CatalogId | undefined): Stepped<"setAssignment">!Rejected
   activate(id: CatalogId): Stepped<"activateModel">!Rejected
   deactivate(): Stepped<"deactivateModel">!Rejected
   uninstall(id: CatalogId): Stepped<"uninstallModel">!Rejected
+  verifyAssignments(): boolean!Rejected
+  probeUnreadable(id: CatalogId): boolean!Rejected
   repairAssignments(): Stepped<"assignmentsRepaired">!(Rejected | AssignmentsUnreadable)
   embeddingModel(): (InstalledModel | undefined)!!
   textModel(): (InstalledModel | undefined)!!
@@ -188,6 +190,44 @@ effect function fetchFile(stores: { readonly fs: FileSystem.FileSystem; readonly
   return { path: file.path, sha256: file.sha256, bytes } satisfies InstalledFile
 }
 
+effect function probeModelOnDisk(fs: FileSystem.FileSystem, path: Path.Path, directory: string, model: CatalogModel): (string | undefined)!! {
+  const target = model.source.kind === "pinned"
+    ? path.join(directory, model.source.files[0]?.path ?? "")
+    : directory
+  const info = try read(fs.stat(target))
+  if (info.kind === "unreadable") return info.code
+  if (info.kind === "read" && model.source.kind === "pinned") {
+    const staged = try stagedFile(fs, target)
+    if (staged.kind === "unreadable") return staged.code
+  }
+  if (info.kind === "read" && model.source.kind === "bundle") {
+    if (info.value.type !== "Directory") return "ENOTDIR"
+    const check = try read(fs.readDirectory(target))
+    if (check.kind === "unreadable") return check.code
+  }
+  return undefined
+}
+
+function modelsView(state: LocalModels, catalog: Catalog, unreadable: string | undefined): ModelsView {
+  const active = isCatalogId(state.active) ? catalog[state.active].name : null
+  return {
+    models: Object.values(catalog).map((model): ModelView => {
+      const entry = modelOf(state, model.id)
+      return {
+        name: model.name,
+        role: model.role === "ChatRole" ? "chat" : "embedding",
+        install: installNames[entry.install],
+        evalsPassed: entry.evalsPassed,
+        active: state.active === model.id,
+        slots: allSlots.filter((slot) => assignedTo(state, slot) === model.id).map((slot) => slotNames[slot]),
+      }
+    }),
+    active: { model: active, status: statusNames[state.activeStatus], servesText: localTextModel(state.active, state.activeStatus) !== "" },
+    assignmentsReadable: state.assignmentsReadable,
+    unreadable: unreadable ?? null,
+  }
+}
+
 export effect function openLocalModels(stateDirectory: string, catalog: Catalog = curatedModels) {
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
@@ -288,8 +328,8 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     for (const file of plan.files) {
       const got = try fetchFile({ fs, path, http }, model, file, directory)
       if (got === undefined) {
-        try change({ type: "finishDownload", modelId: model.id, digestMatches: false, evalsPassed: false })
         try discard(model)
+        try change({ type: "finishDownload", modelId: model.id, digestMatches: false, evalsPassed: false })
         return
       }
       fetched.push(got)
@@ -342,24 +382,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     changes: models.changes,
     state: () => models.get(),
     effect view() {
-      const state = try models.get()
-      const active = isCatalogId(state.active) ? catalog[state.active].name : null
-      return {
-        models: Object.values(catalog).map((model): ModelView => {
-          const entry = modelOf(state, model.id)
-          return {
-            name: model.name,
-            role: model.role === "ChatRole" ? "chat" : "embedding",
-            install: installNames[entry.install],
-            evalsPassed: entry.evalsPassed,
-            active: state.active === model.id,
-            slots: allSlots.filter((slot) => assignedTo(state, slot) === model.id).map((slot) => slotNames[slot]),
-          }
-        }),
-        active: { model: active, status: statusNames[state.activeStatus], servesText: localTextModel(state.active, state.activeStatus) !== "" },
-        assignmentsReadable: state.assignmentsReadable,
-        unreadable: unreadable ?? null,
-      } satisfies ModelsView
+      return modelsView(try models.get(), catalog, unreadable)
     },
     effect download(id) {
       const started = try change({ type: "startDownload", modelId: id })
@@ -383,7 +406,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       return held.cancelled
     },
     effect assign(slot, id) {
-      try change(id === undefined ? { type: "clearAssignment", slot } : { type: "assignModel", slot, modelId: id })
+      return try change({ type: "setAssignment", slot, modelId: id ?? "" })
     },
     activate: (id) => lock.withPermits(1)(Effect.uninterruptible(effect {
       const activated = try changed({ type: "activateModel", modelId: id })
@@ -414,6 +437,22 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       files.delete(id)
       if (catalog[id].source.kind === "bundle") (fs.remove(directory, { recursive: true }) catch () => undefined)
       return removed
+    }),
+    verifyAssignments: () => lock.withPermits(1)(effect {
+      const text = try readText(assignmentsFile)
+      const decoded = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
+      if (decoded !== undefined) return true
+      try changed({ type: "assignmentsUnreadable" })
+      return false
+    }),
+    probeUnreadable: (id) => lock.withPermits(1)(effect {
+      const model = catalog[id]
+      if (modelOf(try models.get(), id).install !== "NotInstalled") return false
+      const code = try probeModelOnDisk(fs, path, directoryOf(model), model)
+      if (code === undefined) return false
+      unreadable ??= code
+      try changed({ type: "modelUnreadable", modelId: id })
+      return true
     }),
     repairAssignments: () => lock.withPermits(1)(effect {
       const text = try readText(assignmentsFile)

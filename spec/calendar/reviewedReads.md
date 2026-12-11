@@ -20,7 +20,10 @@ the exact selected target, from a complete feed, whose fresh title
 matches the request (normalized, case-insensitive containment). A stale
 or non-applied receipt, a partial feed, a new search, an inferred target
 or a substituted provider shares nothing, and nothing is written.
-Switching owner or cancelling retires the read.
+Switching owner or cancelling retires the read. The model proposes it only
+to share what the owner's screen does not show of the event, such as its
+guests: what an event open in Calendar shows on the screen the turn
+carries is answered from that screen with no proposal.
 
 ```quint
 type EventTarget = { sourceId: str, sourceVersion: int, eventId: str, eventVersion: int }
@@ -110,8 +113,14 @@ pointed at, which only opens that event's edit form, may
 be proposed from any screen; a named event and an availability check from
 Home or Calendar;
 a selected read, delete or new event in a chosen calendar only with that
-phone record selected. A selected app calendar record is never proposed to
-the phone. The tool form for a new event is advertised wherever the phone
+phone record selected. Where the phone offers them, the owner's next event
+and whether the owner is free at a time are those phone reads, never the
+agent's own calendar action, which reads only the calendars connected to
+the agent and never the phone's own. The next event the owner shares
+completes their message in fixed words built from the phone's answer: the
+event's title, time and day in the phone's zone, or that nothing is on the
+phone's calendar in the next thirty days. A selected app calendar record is
+never proposed to the phone. The tool form for a new event is advertised wherever the phone
 negotiated `calendar.draft.v1`: there every new event the owner asks for,
 in whichever calendar, is that form, and the owner chooses the calendar
 and saves it in Calendar's own form.
@@ -195,7 +204,9 @@ nothing and asks which day, and so does any past start of an event the
 phone would save at once (`calendar_create`). Code reads only whether the
 words name a day, never which; a start comes with its end after it and its zone. The
 form opens with no repeat, guests or all-day time, which the owner sets
-there before saving. A description or location is kept only when its
+there before saving, so a person the request names ("lunch with Sam")
+stays in the title and the model asks for no guest, email or contact
+before proposing. A description or location is kept only when its
 words are among the owner's, and is otherwise left empty. A start or end
 in a new-event form is read from the owner's request as a civil date and
 wall-clock time (`YYYY-MM-DDTHH:mm`) with the phone's IANA time zone.
@@ -239,7 +250,8 @@ the model gives the first civil day on the phone's clock (today when the
 owner named none) and how many days, at most 31. It is offered wherever the
 phone negotiated `calendar.day-read.v1`, from any screen, grounded as
 asked, so the phone reads its own calendar with no card and changes
-nothing. The phone answers with the titles and times of the events that
+nothing. Days asked about again are read again, never answered from an
+earlier read or reply in the conversation. The phone answers with the titles and times of the events that
 overlap those days in its own zone, whether it could read every calendar,
 or that Calendar has no access to the phone's calendar yet. That answer
 completes the owner's message in fixed words built from the result, with
@@ -248,7 +260,12 @@ those days when the read is complete, or how to give Calendar access.
 When an incomplete read finds nothing, the answer says that the phone
 found no events in the calendars it could read and that there may be
 more. The model writes none of it and says nothing about the calendar
-before the phone answers.
+before the phone answers. "What's next on my calendar?" may instead be the
+next event read (`calendar_read_next`), offered wherever the phone
+negotiated `calendar.next-read.v1`: it is grounded as asked too, and runs
+with no card, since it tells the agent only the title and times of one
+event of the coming thirty days, which a day read of those days already
+tells with every other.
 
 ```quint
 type CalendarDayAnswer = CalendarDayPermissionRequired | CalendarDayCompleteEmpty | CalendarDayPartialEmpty | CalendarDayCompleteEvents | CalendarDayPartialEvents
@@ -260,6 +277,68 @@ pure def calendarDayAnswer(hasPermission: bool, complete: bool, hasEvents: bool)
   else CalendarDayPartialEmpty
 pure def lawOnlyACompleteAuthorizedDayReadCanSayThereAreNoEvents(hasPermission: bool, complete: bool, hasEvents: bool): bool =
   (calendarDayAnswer(hasPermission, complete, hasEvents) == CalendarDayCompleteEmpty) == (hasPermission and complete and not(hasEvents))
+```
+
+### An event the owner names by its title to see or hear about is found by a day read of the next thirty-one days, and answered alone
+
+"Show me the details of test event" and "when is the dentist?" name an
+event by its title and no day. Where the phone negotiated a day read and
+no event is open on the owner's screen, the model reads the phone's days
+from today for thirty-one days (`calendar_read_day`), never the agent's own
+calendar action, whose search reads only a connected Google calendar and
+never the phone's own. When the read answers and the owner's words hold
+the title of events it lists, and they ask to delete none of them (next
+rule), the answer gives those events alone, each with its day and time in
+the phone's zone, saying when the phone could not read every calendar;
+where the words hold no listed title, the day answer stands. Where the
+phone also negotiated edit forms, a named read (`calendar_named`) with no
+event open on the owner's screen is turned back to the model to read the
+days instead, and nothing is proposed: with nothing selected the phone
+shares nothing, and a change goes by the edit form (later rule).
+
+```quint
+type DayShown = EveryEventOfTheDays | OnlyTheNamedEvents
+pure def dayShown(titlesListed: bool, deletionAsked: bool): DayShown =
+  if (titlesListed and not(deletionAsked)) OnlyTheNamedEvents else EveryEventOfTheDays
+pure def lawOnlyEventsTheOwnerNamedAreAnsweredAlone(titlesListed: bool, deletionAsked: bool): bool =
+  (dayShown(titlesListed, deletionAsked) == OnlyTheNamedEvents) iff (titlesListed and not(deletionAsked))
+pure def namedReadProposed(eventOpen: bool, daysAndForms: bool): bool = eventOpen or not(daysAndForms)
+pure def lawANamedReadWithNothingOpenReadsTheDays(eventOpen: bool): bool = namedReadProposed(eventOpen, true) iff eventOpen
+```
+
+### A deletion of an event the owner pointed at by its time follows the read of its day, as a review of that one event
+
+"Cancel my 6pm event" points at a phone event by its time alone, so the
+agent knows no title to name it by. Where the phone negotiated a day read
+and named deletes, deleting or cancelling an event the owner points at by
+its time or day, with or without its title, is first a day read of that
+day, never the agent's own calendar action, so the event of that day is
+the one offered; one the owner names by its title alone is a named delete
+at once (previous rules). When the day read answers, and the owner's words
+give a clock time or the title of an event it lists, the model reads from
+the owner's original request which one listed event, if any, they asked to
+delete; code matches no delete words. The phone's day answer is then
+followed by a named delete of that event (`calendar_named`) carrying its
+day and, unless it is all day, its start on the phone's clock, so the
+phone deletes the event of that day and no earlier one of the same title;
+the read's own follow-up, which the owner reviews on the phone like every
+phone delete, is offered only when its title is not empty, its start is a clock time the
+owner's words give or its title is among their words, and no other event
+of the read starts then or has that title. Its answer adds which event the
+review deletes, by its title, day and time, and that nothing has been
+deleted yet. Where several events
+fit, the answer asks which one, by its title, and offers nothing; anything
+else leaves the day answer alone.
+
+```quint
+type DayDeletion = DeletionNotAsked | DeletionOffered | DeletionUnpointed | DeletionAmbiguous
+pure def dayDeletion(asked: bool, pointedByOwner: bool, titled: bool, onlyOne: bool): DayDeletion =
+  if (not(asked)) DeletionNotAsked
+  else if (not(pointedByOwner) or not(titled)) DeletionUnpointed
+  else if (not(onlyOne)) DeletionAmbiguous
+  else DeletionOffered
+pure def lawADeletionFollowsOnlyTheOneTitledEventTheOwnerPointedAt(asked: bool, pointedByOwner: bool, titled: bool, onlyOne: bool): bool =
+  (dayDeletion(asked, pointedByOwner, titled, onlyOne) == DeletionOffered) iff (asked and pointedByOwner and titled and onlyOne)
 ```
 
 ### A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for
@@ -278,7 +357,10 @@ contradict is dropped where the owner named the event by its title and the
 only clock time in their words is the new start, so "move “QA sync” to
 4pm" finds the event by its title and day alone. It is proposed only when the title left
 is among the owner's words, each clock time is one the owner's words do not contradict, and a new title
-is among the owner's words; a new place or notes not among them is left
+is among the owner's words; the start the event is pointed at by may
+also come from earlier in the conversation, when the only clock the
+words give is the new one ("move it to 8pm" after "cancel my 6pm
+event"); a new place or notes not among them is left
 out. Grounded as asked, it runs with no card: the phone finds the event on
 its own calendar (on the day given, else on the first day from today that
 has a match), and

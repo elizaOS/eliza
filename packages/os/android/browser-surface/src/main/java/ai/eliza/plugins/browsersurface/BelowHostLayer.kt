@@ -52,6 +52,9 @@ internal fun pageOwnsPoint(
 internal fun takesPageInput(layer: SurfaceLayer, foregrounded: Boolean, paused: Boolean, disposed: Boolean): Boolean =
     layer == SurfaceLayer.BELOW_HOST && foregrounded && !paused && !disposed
 
+internal fun hostRectsReceivedOnResume(layer: SurfaceLayer, presented: Boolean): Boolean =
+    presented && layer == SurfaceLayer.BELOW_HOST
+
 /**
  * Child index for a new surface container: appended (drawn above the host) for
  * `above-host`, or at the host WebView's own index (drawn below it) for `below-host`.

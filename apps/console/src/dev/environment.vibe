@@ -280,10 +280,12 @@ module node {
       async closeServer() {
         closing = true
         const running = child
-        if (running !== undefined) {
+        if (running !== undefined && running.exitCode === null && running.signalCode === null) {
           const exited = new Promise((done) => running.once("exit", done))
           running.kill("SIGTERM")
+          const forceExit = Effect.runFork(Effect.delay(Effect.sync(() => running.kill("SIGKILL")), Duration.millis(5000)))
           await exited
+          Effect.runFork(Fiber.interrupt(forceExit))
         }
         await consoleState.dispose()
         rmSync(directory, { recursive: true, force: true })

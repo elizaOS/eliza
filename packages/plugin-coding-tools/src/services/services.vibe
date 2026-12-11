@@ -1,11 +1,15 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling"; spec/codingTools/worktree.md, "Entering and exiting a worktree keeps the directory stack and dynamic sandbox roots in lockstep"
-import { Service, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
+  canContinueRead,
   canCreateNewFile,
+  canDeleteExternally,
   canEditFile,
+  canExternalModify,
   canReadFile,
   canWriteExistingFile,
+  continueRead,
   createNewFile,
   deleteExternally,
   editFile,
@@ -13,20 +17,32 @@ import {
   initial as initialFileSession,
   readFile as stepReadFile,
   writeExistingFile,
+  type Event as FileSessionEvent,
   type FileSession,
 } from "../../gen/codingTools__fileSession.effect.vibe"
 import {
+  advanceClock,
   appendBgOutput,
+  canAdvanceClock,
   canAppendBgOutput,
+  canConsumeChallenge,
+  canCreateArtifact,
   canExitBackground,
+  canIssueChallenge,
   canKillBackground,
   canPollBackground,
+  canReadArtifactPage,
   canStartBackground,
+  consumeChallenge,
+  createArtifact,
   exitBackground,
   initial as initialShellSession,
+  issueChallenge,
   killBackground,
   pollBackground,
+  readArtifactPage,
   startBackground,
+  type Event as ShellSessionEvent,
   type ShellSession,
 } from "../../gen/codingTools__shellSession.effect.vibe"
 import {
@@ -59,7 +75,6 @@ import {
   splitShellArgs,
   traversesBlockedPath,
   type ShellDialect,
-  type StdinTarget,
 } from "../lib/security.vibe"
 import {
   BACKGROUND_SHELL_SERVICE,
@@ -77,6 +92,7 @@ import {
 
 module node {
   import { execFile, spawn, type ChildProcess } from "node:child_process"
+  import { constants } from "node:fs"
   import * as fs from "node:fs/promises"
   import * as path from "node:path"
 
@@ -87,6 +103,7 @@ module node {
     readonly ino: number
     readonly size: number
     readonly mtimeMs: number
+    readonly ctimeMs: number
   }
 
   export async function statPathNode(target: string): Promise<FileStatInfo> {
@@ -99,9 +116,10 @@ module node {
         ino: info.ino,
         size: info.size,
         mtimeMs: info.mtimeMs,
+        ctimeMs: info.ctimeMs,
       }
     } catch {
-      return { exists: false, isFile: false, isDirectory: false, ino: 0, size: 0, mtimeMs: 0 }
+      return { exists: false, isFile: false, isDirectory: false, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0 }
     }
   }
 
@@ -226,6 +244,28 @@ module node {
     }
   }
 
+  async function readGrepFile(filePath: string): Promise<Buffer | undefined> {
+    const maxFileBytes = 2 * 1024 * 1024
+    const file = await fs.open(filePath, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined)
+    if (file === undefined) return undefined
+    try {
+      const info = await file.stat()
+      if (!info.isFile() || info.size > maxFileBytes) return undefined
+      const bytes = Buffer.allocUnsafe(info.size + 1)
+      let length = 0
+      while (length < bytes.length) {
+        const { bytesRead } = await file.read(bytes, length, bytes.length - length, length)
+        if (bytesRead === 0) return bytes.subarray(0, length)
+        length += bytesRead
+      }
+      return undefined
+    } catch {
+      return undefined
+    } finally {
+      await file.close().catch(() => undefined)
+    }
+  }
+
   export async function fallbackGrepWalkNode(params: {
     readonly root: string
     readonly admit: (filePath: string) => Promise<boolean>
@@ -236,43 +276,45 @@ module node {
     readonly contextBefore: number
     readonly contextAfter: number
     readonly headLimit: number
-  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly filesMatched: number }> {
+    readonly maxOutputBytes: number
+    readonly deadline: number
+  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly totalLines: number; readonly limit: "bytes" | "time" | undefined }> {
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".spec-cache", ".next"])
     const linesOut: string[] = []
     let matchCount = 0
-    let filesMatched = 0
-
-    const matchGlob = (name: string, pattern: string): boolean => {
-      const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
-      return new RegExp(`^${escaped}$`).test(name)
+    let extraLines = 0
+    let outputBytes = 0
+    let overflow = false
+    const stopped = () => overflow || Date.now() >= params.deadline
+    const emit = (line: string) => {
+      if (linesOut.length === params.headLimit) {
+        extraLines += 1
+        return
+      }
+      outputBytes += Buffer.byteLength(line) + (linesOut.length === 0 ? 0 : 1)
+      if (outputBytes > params.maxOutputBytes) overflow = true
+      else linesOut.push(line)
     }
 
     async function searchFile(filePath: string): Promise<void> {
-      if (linesOut.length >= params.headLimit) return
-      if (!(await params.admit(filePath))) return
-      let bytes: Buffer
-      try {
-        bytes = await fs.readFile(filePath)
-      } catch {
-        return
-      }
-      if (bytes.includes(0) || bytes.byteLength > 2 * 1024 * 1024) return
+      if (!(await params.admit(filePath)) || stopped()) return
+      const bytes = await readGrepFile(filePath)
+      if (bytes === undefined || bytes.includes(0)) return
       const text = bytes.toString("utf8")
       const fileLines = text.split("\n")
       const hitIndices: number[] = []
-      for (let i = 0; i < fileLines.length; i += 1) {
+      for (let i = 0; i < fileLines.length && !stopped(); i += 1) {
         params.regex.lastIndex = 0
         if (params.regex.test(fileLines[i])) hitIndices.push(i)
       }
       if (hitIndices.length === 0) return
-      filesMatched += 1
       matchCount += hitIndices.length
       if (params.mode === "files_with_matches") {
-        linesOut.push(filePath)
+        emit(filePath)
         return
       }
       if (params.mode === "count") {
-        linesOut.push(`${filePath}:${hitIndices.length}`)
+        emit(`${filePath}:${hitIndices.length}`)
         return
       }
       const emitted = new Set<number>()
@@ -280,17 +322,17 @@ module node {
         const start = Math.max(0, idx - params.contextBefore)
         const end = Math.min(fileLines.length - 1, idx + params.contextAfter)
         for (let j = start; j <= end; j += 1) {
+          if (stopped()) return
           if (emitted.has(j)) continue
           emitted.add(j)
           const prefix = params.showLineNumbers ? `${filePath}:${j + 1}:` : `${filePath}:`
-          linesOut.push(`${prefix}${fileLines[j]}`)
-          if (linesOut.length >= params.headLimit) return
+          emit(`${prefix}${fileLines[j]}`)
         }
       }
     }
 
     async function walk(current: string): Promise<void> {
-      if (linesOut.length >= params.headLimit) return
+      if (stopped()) return
       const info = await fs.stat(current).catch(() => undefined)
       if (!info) return
       if (info.isFile()) {
@@ -301,20 +343,20 @@ module node {
       const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => [])
       entries.sort((a, b) => a.name.localeCompare(b.name))
       for (const entry of entries) {
-        if (linesOut.length >= params.headLimit) return
+        if (stopped()) return
         if (excluded.has(entry.name) || entry.name.startsWith(".")) continue
         const full = path.join(current, entry.name)
         if (entry.isDirectory()) {
           await walk(full)
         } else if (entry.isFile()) {
-          if (params.glob && !matchGlob(entry.name, params.glob)) continue
+          if (params.glob && !path.matchesGlob(path.relative(params.root, full), params.glob) && (params.glob.includes("/") || !path.matchesGlob(entry.name, params.glob))) continue
           await searchFile(full)
         }
       }
     }
 
     await walk(params.root)
-    return { stdout: linesOut.join("\n"), matchCount, filesMatched }
+    return { stdout: linesOut.join("\n"), matchCount, totalLines: linesOut.length + extraLines, limit: overflow ? "bytes" : stopped() ? "time" : undefined }
   }
 
   export async function readJsonFileSafeNode(filePath: string): Promise<string | undefined> {
@@ -346,7 +388,7 @@ import {
   type SpawnedBgChild,
 } from node
 
-export { runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
+export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []
@@ -366,7 +408,8 @@ export function workspaceAccess(root: string, ownerConfirmed = false): Workspace
 }
 
 function isProtectedSegment(segment: string): boolean {
-  return segment === ".git" || segment === ".ssh" || segment === ".env" || segment.startsWith(".env.")
+  const folded = segment.toLowerCase()
+  return folded === ".git" || folded === ".ssh" || folded === ".env" || folded.startsWith(".env.")
 }
 
 export class SandboxService extends Service {
@@ -479,7 +522,7 @@ export class SandboxService extends Service {
 }
 
 export function fileRevision(stat: FileStatInfo): string {
-  return `${stat.ino}:${stat.size}:${Math.trunc(stat.mtimeMs)}`
+  return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
 }
 
 interface TrackedFileEntry {
@@ -527,11 +570,9 @@ export class FileStateService extends Service {
     return meta
   }
 
-  async recordRead(conversationId: string, absPath: string, statOverride?: FileStatInfo): Promise<FileMeta> {
-    const stat = statOverride ?? (await statPathNode(absPath))
-    const revision = fileRevision(stat)
+  private recordSessionRead(conversationId: string, key: string, stat: FileStatInfo, revision: string): FileMeta {
     const map = this.convMap(conversationId)
-    const prev = map.get(absPath)
+    const prev = map.get(key)
     let nextSession = prev ? prev.session : initialFileSession
     if (!nextSession.fileExists) {
       nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : initialFileSession
@@ -542,7 +583,12 @@ export class FileStateService extends Service {
     if (canReadFile(nextSession)) {
       nextSession = stepReadFile(nextSession)
     }
-    return this.saveEntry(map, absPath, stat, revision, nextSession)
+    return this.saveEntry(map, key, stat, revision, nextSession)
+  }
+
+  async recordRead(conversationId: string, absPath: string, statOverride?: FileStatInfo): Promise<FileMeta> {
+    const stat = statOverride ?? (await statPathNode(absPath))
+    return this.recordSessionRead(conversationId, absPath, stat, fileRevision(stat))
   }
 
   async recordWrite(conversationId: string, absPath: string, mode: "write" | "edit" = "write"): Promise<FileMeta> {
@@ -599,20 +645,12 @@ export class FileStateService extends Service {
   }
 
   recordDeviceRead(conversationId: string, devicePath: string, revision: string, size: number): FileMeta {
-    const key = this.deviceKey(devicePath)
-    const map = this.convMap(conversationId)
-    const prev = map.get(key)
-    let nextSession = prev ? prev.session : initialFileSession
-    if (!nextSession.fileExists) {
-      nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : initialFileSession
-    }
-    if (prev && prev.meta.revision !== revision && nextSession.fileExists) {
-      nextSession = externalModify(nextSession)
-    }
-    if (canReadFile(nextSession)) {
-      nextSession = stepReadFile(nextSession)
-    }
-    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0 }, revision, nextSession)
+    return this.recordSessionRead(
+      conversationId,
+      this.deviceKey(devicePath),
+      { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0, ctimeMs: 0 },
+      revision,
+    )
   }
 
   deviceReadMatches(conversationId: string, devicePath: string, currentRevision: string): boolean {
@@ -632,7 +670,30 @@ export class FileStateService extends Service {
     } else {
       nextSession = stepReadFile(initialFileSession)
     }
-    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0 }, revision, nextSession)
+    return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0, ctimeMs: 0 }, revision, nextSession)
+  }
+
+  getFileSessionState(conversationId: string, absPath: string): FileSession {
+    const entry = this.sessions.get(conversationId)?.get(absPath)
+    return entry ? { ...entry.session } : { ...initialFileSession }
+  }
+
+  stepFileSession(conversationId: string, absPath: string, event: FileSessionEvent): { readonly accepted: boolean; readonly state: FileSession } {
+    const map = this.convMap(conversationId)
+    const prev = map.get(absPath)
+    const current = prev ? prev.session : initialFileSession
+    let next: FileSession | undefined
+    if (event.type === "readFile" && canReadFile(current)) next = stepReadFile(current)
+    else if (event.type === "continueRead" && canContinueRead(current, event.expectedRev)) next = continueRead(current, event.expectedRev)
+    else if (event.type === "editFile" && canEditFile(current, event.hasSecret, event.matchCount, event.replaceAll)) next = editFile(current, event.hasSecret, event.matchCount, event.replaceAll)
+    else if (event.type === "writeExistingFile" && canWriteExistingFile(current, event.overwrite, event.hasSecret)) next = writeExistingFile(current, event.overwrite, event.hasSecret)
+    else if (event.type === "createNewFile" && canCreateNewFile(current, event.hasSecret)) next = createNewFile(current, event.hasSecret)
+    else if (event.type === "externalModify" && canExternalModify(current)) next = externalModify(current)
+    else if (event.type === "deleteExternally" && canDeleteExternally(current)) next = deleteExternally(current)
+    if (next === undefined) return { accepted: false, state: { ...current } }
+    const meta = prev?.meta ?? { path: absPath, mtimeMs: 0, size: 0, readAt: Date.now(), revision: `rev:${next.currentRev}` }
+    map.set(absPath, { meta: { ...meta, revision: `rev:${next.currentRev}` }, session: next })
+    return { accepted: true, state: { ...next } }
   }
 
   invalidate(conversationId: string, absPath: string): void {
@@ -738,7 +799,7 @@ export function resolveInputPath(
   const expanded = expandHome(trimmed)
   if (isUncPath(expanded)) return failure("path_blocked", "UNC paths are not allowed")
   if (isAbsolutePath(expanded)) return success(pathResolve(expanded))
-  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  const session = serviceOf(runtime, sessionCwdServiceKey)
   const base = session ? session.getCwd(conversationId) : currentProcessCwd()
   return success(pathResolve(base, expanded))
 }
@@ -755,6 +816,8 @@ export async function runGitCommand(args: {
 }
 
 export type RipgrepMode = "content" | "files_with_matches" | "count"
+export const GREP_MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+export const GREP_TIMEOUT_MS = 20_000
 
 export interface RipgrepOptions {
   readonly pattern: string
@@ -768,10 +831,12 @@ export interface RipgrepOptions {
   readonly multiline?: boolean
   readonly showLineNumbers?: boolean
   readonly headLimit?: number
+  readonly maxOutputBytes?: number
+  readonly timeoutMs?: number
 }
 
 export type RipgrepResult =
-  | { readonly ok: true; readonly exitCode: 0 | 1; readonly stdout: string; readonly engine: "rg" | "fallback" }
+  | { readonly ok: true; readonly exitCode: 0 | 1; readonly stdout: string; readonly engine: "rg" | "fallback"; readonly totalLines: number }
   | { readonly ok: false; readonly reason: "timeout" | "invalid_param" | "io_error"; readonly message: string }
 
 const PROTECTED_SEARCH_GLOBS: readonly string[] = [".git", ".ssh", ".env", ".env.*"]
@@ -861,13 +926,17 @@ export class RipgrepService extends Service {
     }
     args.push("-e", options.pattern, options.path)
 
-    const rgOut = await execFileNode("rg", args, { cwd: pathDirname(options.path), timeoutMs: 20_000 })
+    const maxOutputBytes = options.maxOutputBytes ?? GREP_MAX_CAPTURE_BYTES
+    const timeoutMs = options.timeoutMs ?? GREP_TIMEOUT_MS
+    const deadline = Date.now() + timeoutMs
+    const rgOut = await execFileNode("rg", args, { cwd: pathDirname(options.path), timeoutMs, maxBuffer: maxOutputBytes })
     if (rgOut.outcome === "exited" && (rgOut.exitCode === 0 || rgOut.exitCode === 1)) {
-      const admitted = await admitRipgrepOutput(rgOut.stdout, mode, options.showLineNumbers !== false, sandbox.admit)
-      return { ok: true, exitCode: admitted.length > 0 ? 0 : 1, stdout: admitted, engine: "rg" }
+      const admitted = await admitRipgrepOutput(rgOut.stdout, mode, options.showLineNumbers !== false, async (path) => Date.now() < deadline && await sandbox.admit(path))
+      if (Date.now() >= deadline) return { ok: false, reason: "timeout", message: "Search timed out; narrow the path or glob." }
+      return { ok: true, exitCode: admitted.length > 0 ? 0 : 1, stdout: admitted, engine: "rg", totalLines: admitted.length === 0 ? 0 : admitted.replace(/\n$/, "").split("\n").length }
     }
-    if (rgOut.outcome === "timed_out") return { ok: false, reason: "timeout", message: "ripgrep timed out after 20000ms; narrow path or glob" }
-    if (rgOut.outcome === "output_overflow") return { ok: false, reason: "io_error", message: "ripgrep output exceeded the 8 MiB buffer; narrow path, glob or pattern" }
+    if (rgOut.outcome === "timed_out") return { ok: false, reason: "timeout", message: "Search timed out; narrow the path or glob." }
+    if (rgOut.outcome === "output_overflow") return { ok: false, reason: "io_error", message: "Search output exceeded the capture limit; narrow the path, glob or pattern." }
     if (rgOut.outcome !== "spawn_failed" || rgOut.errorCode !== "ENOENT") {
       return { ok: false, reason: "invalid_param", message: `ripgrep failed (${rgOut.errorCode ?? `exit ${rgOut.exitCode}`}): ${rgOut.stderr.trim()}` }
     }
@@ -887,8 +956,12 @@ export class RipgrepService extends Service {
       contextBefore: options.contextBefore ?? options.contextAround ?? 0,
       contextAfter: options.contextAfter ?? options.contextAround ?? 0,
       headLimit: options.headLimit ?? 500,
+      maxOutputBytes,
+      deadline,
     })
-    return { ok: true, exitCode: fallback.matchCount > 0 ? 0 : 1, stdout: fallback.stdout, engine: "fallback" }
+    if (fallback.limit === "time") return { ok: false, reason: "timeout", message: "Search timed out; narrow the path or glob." }
+    if (fallback.limit === "bytes") return { ok: false, reason: "io_error", message: "Search output exceeded the capture limit; narrow the path, glob or pattern." }
+    return { ok: true, exitCode: fallback.matchCount > 0 ? 0 : 1, stdout: fallback.stdout, engine: "fallback", totalLines: fallback.totalLines }
   }
 }
 
@@ -940,6 +1013,7 @@ interface InternalBgSession {
   endedAt?: number
   exitCode: number | null
   signal: string | null
+  historyRecorded: boolean
   stdoutBuf: string
   stderrBuf: string
   stdoutDropped: number
@@ -957,12 +1031,15 @@ export class BackgroundShellService extends Service {
   override capabilityDescription = "Manages bounded per-conversation background shell sessions with incremental output polling."
 
   private sessions = new Map<string, InternalBgSession>()
+  private specSessions = new Map<string, ShellSession>()
+  private stopped = false
 
   static override async start(runtime: IAgentRuntime): Promise<BackgroundShellService> {
     return new BackgroundShellService(runtime)
   }
 
   override async stop(): Promise<void> {
+    this.stopped = true
     for (const session of this.sessions.values()) {
       if (session.status === "running") {
         session.child.kill("SIGTERM")
@@ -970,13 +1047,50 @@ export class BackgroundShellService extends Service {
       }
     }
     this.sessions.clear()
+    this.specSessions.clear()
+  }
+
+  getShellSessionState(conversationId: string): ShellSession {
+    const state = this.specSessions.get(conversationId) ?? initialShellSession
+    return { ...state }
+  }
+
+  stepShellSession(conversationId: string, event: ShellSessionEvent): { readonly accepted: boolean; readonly state: ShellSession } {
+    const current = this.specSessions.get(conversationId) ?? initialShellSession
+    let next: ShellSession | undefined
+    if (event.type === "issueChallenge" && canIssueChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)) {
+      next = issueChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)
+    } else if (event.type === "consumeChallenge" && canConsumeChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)) {
+      next = consumeChallenge(current, event.digest, event.cwd, event.issuer, event.messageId)
+    } else if (event.type === "advanceClock" && canAdvanceClock(current, event.delta)) {
+      next = advanceClock(current, event.delta)
+    } else if (event.type === "startBackground" && canStartBackground(current)) {
+      next = startBackground(current)
+    } else if (event.type === "appendBgOutput" && canAppendBgOutput(current, event.bytes)) {
+      next = appendBgOutput(current, event.bytes)
+    } else if (event.type === "pollBackground" && canPollBackground(current, event.offset)) {
+      next = pollBackground(current, event.offset)
+    } else if (event.type === "exitBackground" && canExitBackground(current)) {
+      next = exitBackground(current)
+    } else if (event.type === "killBackground" && canKillBackground(current)) {
+      next = killBackground(current)
+    } else if (event.type === "createArtifact" && canCreateArtifact(current, event.artifactSize)) {
+      next = createArtifact(current, event.artifactSize)
+    } else if (event.type === "readArtifactPage" && canReadArtifactPage(current, event.offset, event.limit)) {
+      next = readArtifactPage(current, event.offset, event.limit)
+    }
+    if (next === undefined) return { accepted: false, state: { ...current } }
+    this.specSessions.set(conversationId, next)
+    return { accepted: true, state: { ...next } }
   }
 
   startSession(args: {
     readonly conversationId: string
     readonly command: string
     readonly cwd: string
+    readonly history?: Pick<ShellService, "recordHistory"> | null
   }): { readonly ok: true; readonly snapshot: BackgroundShellSessionSnapshot } | { readonly ok: false; readonly message: string } {
+    if (this.stopped) return { ok: false, message: "background shell service stopped" }
     this.evictEnded(Date.now())
     const running = [...this.sessions.values()].filter((s) => s.status === "running").length
     if (running >= MAX_BG_SESSIONS_GLOBAL) {
@@ -1001,6 +1115,7 @@ export class BackgroundShellService extends Service {
       status: "running",
       exitCode: null,
       signal: null,
+      historyRecorded: false,
       stdoutBuf: "",
       stderrBuf: "",
       stdoutDropped: 0,
@@ -1033,6 +1148,16 @@ export class BackgroundShellService extends Service {
           session.endedAt = Date.now()
           session.exitCode = code
           session.signal = sig
+          if (!this.stopped && !session.historyRecorded) {
+            session.historyRecorded = true
+            args.history?.recordHistory(session.conversationId, {
+              command: session.command,
+              cwd: session.cwd,
+              exitCode: code ?? -1,
+              timestamp: session.endedAt,
+              stdoutPreview: redactShellText(this.runtime, session.stdoutBuf).slice(0, 200),
+            })
+          }
         },
       ),
     }
@@ -1094,22 +1219,20 @@ export class BackgroundShellService extends Service {
     return { ok: true, result: { snapshot: this.toSnapshot(session), stdout, stderr } }
   }
 
-  describe(args: {
-    readonly conversationId: string
-    readonly handle: string
-  }): { readonly ok: true; readonly snapshot: BackgroundShellSessionSnapshot } | { readonly ok: false; readonly message: string } {
+  private withSession<R>(
+    args: { readonly conversationId: string; readonly handle: string },
+    run: (session: InternalBgSession) => R,
+  ): R | { readonly ok: false; readonly message: string } {
     const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    return { ok: true, snapshot: this.toSnapshot(found.session) }
+    return found.ok ? run(found.session) : found
   }
 
-  stdinTarget(args: {
-    readonly conversationId: string
-    readonly handle: string
-  }): { readonly ok: true; readonly target: StdinTarget } | { readonly ok: false; readonly message: string } {
-    const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    return { ok: true, target: classifyStdinTarget(found.session.command) }
+  describe(args: { readonly conversationId: string; readonly handle: string }) {
+    return this.withSession(args, (session) => ({ ok: true as const, snapshot: this.toSnapshot(session) }))
+  }
+
+  stdinTarget(args: { readonly conversationId: string; readonly handle: string }) {
+    return this.withSession(args, (session) => ({ ok: true as const, target: classifyStdinTarget(session.command) }))
   }
 
   write(args: {
@@ -1117,33 +1240,28 @@ export class BackgroundShellService extends Service {
     readonly handle: string
     readonly stdin: string
   }): { readonly ok: true; readonly bytesWritten: number } | { readonly ok: false; readonly message: string } {
-    const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    const { session } = found
-    if (session.status !== "running") {
-      return { ok: false, message: `background session is not running: ${args.handle}` }
-    }
-    const ok = session.child.writeStdin(args.stdin)
-    if (!ok) return { ok: false, message: `failed to write stdin to ${args.handle}` }
-    return { ok: true, bytesWritten: new TextEncoder().encode(args.stdin).byteLength }
+    return this.withSession(args, (session) => {
+      if (session.status !== "running") {
+        return { ok: false as const, message: `background session is not running: ${args.handle}` }
+      }
+      const ok = session.child.writeStdin(args.stdin)
+      if (!ok) return { ok: false as const, message: `failed to write stdin to ${args.handle}` }
+      return { ok: true as const, bytesWritten: new TextEncoder().encode(args.stdin).byteLength }
+    })
   }
 
-  kill(args: {
-    readonly conversationId: string
-    readonly handle: string
-  }): { readonly ok: true; readonly snapshot: BackgroundShellSessionSnapshot } | { readonly ok: false; readonly message: string } {
-    const found = this.lookupSession(args.conversationId, args.handle)
-    if (!found.ok) return found
-    const { session } = found
-    if (session.status === "running") {
-      session.child.kill("SIGTERM")
-      session.status = "killed"
-      session.endedAt = Date.now()
-      if (canKillBackground(session.specState)) {
-        session.specState = killBackground(session.specState)
+  kill(args: { readonly conversationId: string; readonly handle: string }) {
+    return this.withSession(args, (session) => {
+      if (session.status === "running") {
+        session.child.kill("SIGTERM")
+        session.status = "killed"
+        session.endedAt = Date.now()
+        if (canKillBackground(session.specState)) {
+          session.specState = killBackground(session.specState)
+        }
       }
-    }
-    return { ok: true, snapshot: this.toSnapshot(session) }
+      return { ok: true as const, snapshot: this.toSnapshot(session) }
+    })
   }
 
   list(conversationId: string): BackgroundShellSessionSnapshot[] {
@@ -1252,18 +1370,20 @@ export class ShellService extends Service {
   static override serviceType = SHELL_SERVICE
   override capabilityDescription = "Executes shell commands and records per-conversation redacted command history."
 
-  private history = new Map<string, CommandHistoryEntry[]>()
+  private history: Map<string, CommandHistoryEntry[]> | undefined = new Map()
 
   static override async start(runtime: IAgentRuntime): Promise<ShellService> {
     return new ShellService(runtime)
   }
 
   override async stop(): Promise<void> {
-    this.history.clear()
+    this.history = undefined
   }
 
   recordHistory(conversationId: string, entry: CommandHistoryEntry): void {
-    const list = this.history.get(conversationId) ?? []
+    const history = this.history
+    if (history === undefined) return
+    const list = history.get(conversationId) ?? []
     list.push({
       ...entry,
       command: redactShellText(this.runtime, entry.command),
@@ -1271,17 +1391,17 @@ export class ShellService extends Service {
       stdoutPreview: redactShellText(this.runtime, entry.stdoutPreview).slice(0, 400),
     })
     if (list.length > 50) list.splice(0, list.length - 50)
-    this.history.set(conversationId, list)
+    history.set(conversationId, list)
   }
 
   getHistory(conversationId: string, limit?: number): readonly CommandHistoryEntry[] {
-    const list = this.history.get(conversationId) ?? []
+    const list = this.history?.get(conversationId) ?? []
     if (limit !== undefined && limit > 0) return list.slice(-limit)
     return list.slice()
   }
 
   clearHistory(conversationId: string): void {
-    this.history.delete(conversationId)
+    this.history?.delete(conversationId)
   }
 
   async execute(command: string, cwd: string, timeoutMs = 120_000): Promise<ExecProcessOutput> {
@@ -1297,6 +1417,14 @@ export function detectTerminalSupported(env: Readonly<Record<string, string | un
   if (!mobile) return true
   return platform === "android" && (env.ELIZA_RUNTIME_MODE ?? "").trim().toLowerCase() === "local-yolo"
 }
+
+export const sandboxServiceKey = serviceContractKey(SANDBOX_SERVICE, (found: unknown): found is SandboxService => found instanceof SandboxService)
+export const fileStateServiceKey = serviceContractKey(FILE_STATE_SERVICE, (found: unknown): found is FileStateService => found instanceof FileStateService)
+export const sessionCwdServiceKey = serviceContractKey(SESSION_CWD_SERVICE, (found: unknown): found is SessionCwdService => found instanceof SessionCwdService)
+export const execApprovalServiceKey = serviceContractKey(EXEC_APPROVAL_SERVICE, (found: unknown): found is ExecApprovalService => found instanceof ExecApprovalService)
+export const ripgrepServiceKey = serviceContractKey(RIPGREP_SERVICE, (found: unknown): found is RipgrepService => found instanceof RipgrepService)
+export const backgroundShellServiceKey = serviceContractKey(BACKGROUND_SHELL_SERVICE, (found: unknown): found is BackgroundShellService => found instanceof BackgroundShellService)
+export const shellServiceKey = serviceContractKey(SHELL_SERVICE, (found: unknown): found is ShellService => found instanceof ShellService)
 
 export function platformShellDialect(): ShellDialect {
   return osPlatform() === "win32" ? "powershell" : "posix"

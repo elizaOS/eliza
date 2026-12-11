@@ -1,6 +1,6 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"; spec/os/agentService/inference.md, "Speech readiness and the end-of-turn score say only what the host answered"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
-import { endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
-import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.ts"
+import { embeddingVerdict, endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
+import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.vibe"
 
 export type Capability = "text" | "embedding" | "synthesis" | "transcription" | "endOfTurn"
 
@@ -54,12 +54,12 @@ export service AndroidInferenceEngine {
   scoreEndOfTurn(transcript: string): EndOfTurnScore!!
 }
 
-const Refused = Schema.Struct({ ok: Schema.Literal(false), code: Schema.String, error: Schema.String })
-const Done = Schema.Struct({ ok: Schema.Literal(true) })
-const Ready = Schema.Struct({ ok: Schema.Literal(true), synthesis: Schema.Boolean, transcription: Schema.Boolean })
-const Vector = Schema.Struct({ ok: Schema.Literal(true), embedding: Schema.Array(Schema.Number) })
-const Speech = Schema.Struct({ ok: Schema.Literal(true), sampleRate: Schema.Number, pcmBase64: Schema.String })
-const Transcript = Schema.Struct({ ok: Schema.Literal(true), text: Schema.String })
+schema Refused { readonly ok: false; readonly code: string; readonly error: string }
+schema Done { readonly ok: true }
+schema Ready { readonly ok: true; readonly synthesis: boolean; readonly transcription: boolean }
+schema Vector { readonly ok: true; readonly embedding: readonly number[] }
+schema Speech { readonly ok: true; readonly sampleRate: number; readonly pcmBase64: string }
+schema Transcript { readonly ok: true; readonly text: string }
 const Score = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), available: Schema.Literal(true), milli: Schema.Number }),
   Schema.Struct({ ok: Schema.Literal(true), available: Schema.Literal(false), reason: Schema.String }),
@@ -84,6 +84,7 @@ effect function embedding(model: InstalledModel) {
   const space = model.model.embedding?.space
   const file = model.files.find((one) => one.endsWith(".gguf"))
   if (space === undefined || file === undefined) throw new EngineUnavailable({ capability: "embedding", reason: `${model.model.name} is not an embedding model` })
+  if (!Number.isSafeInteger(space.dimensions) || space.dimensions <= 0) throw new EngineFailed({ capability: "embedding", reason: `${model.model.name} has invalid embedding dimensions` })
   const source = model.model.source
   const pinned = source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
   if (pinned === undefined) throw new EngineUnavailable({ capability: "embedding", reason: `${model.model.name} has no pinned digest` })
@@ -114,6 +115,11 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
     embed: (model, text) => effect {
       const { space, request } = try embedding(model)
       const reply = try ask(socket, "embedding", { op: "embed", ...request, text }, Vector)
+      const finite = reply.embedding.every(Number.isFinite)
+      const nonZero = reply.embedding.some((value) => value !== 0)
+      if (embeddingVerdict(true, space.dimensions, reply.embedding.length, finite, nonZero) !== "VectorServed") {
+        throw new EngineFailed({ capability: "embedding", reason: "the inference host answered no valid embedding vector" })
+      }
       return { values: reply.embedding, space }
     },
     speechReady: effect () => map(ask(socket, "synthesis", { op: "capabilities" }, Ready), (reply) => speechReadiness(true, reply.synthesis, reply.transcription)) catch () => speechReadiness(false, false, false),

@@ -1,0 +1,98 @@
+// spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back"
+import { readOperation, type DeviceOperation } from "@elizaos/agent"
+import type { SystemIntentEvidence } from "../../../../gen/agent__deviceActions__operations.effect.vibe"
+
+export type SystemOperation = Extract<DeviceOperation, { readonly type: "system_volume" | "system_appearance" | "system_text_size" }>
+type Volume = Extract<SystemOperation, { readonly type: "system_volume" }>
+
+const subjects: Readonly<Record<string, Volume["stream"]>> = {
+  volume: "media", sound: "media", "sound volume": "media", "media volume": "media", "music volume": "media",
+  "ring volume": "ring", ringer: "ring", "ringer volume": "ring", ringtone: "ring", "ringtone volume": "ring",
+  "alarm volume": "alarm",
+}
+const volumeSteps: Readonly<Record<string, Volume["change"]>> = {
+  lower: "down", decrease: "down", down: "down", "turn down": "down",
+  raise: "up", increase: "up", up: "up", "turn up": "up",
+  mute: "mute", unmute: "unmute",
+}
+
+const politeStart = /^(?:(?:please|(?:can|could|would|will) you|(?:hey|ok|okay) (?:alpha|eliza))[ ,]+)+/u
+const batteryStatus = /^(?:how much (?:battery|charge)(?: do i have)? left|what(?:'s| is) (?:my |the )?(?:battery (?:level|percentage|status)|battery at)|how (?:full|charged) is (?:my |the )?battery|is (?:my |the )?(?:phone (?:charging|plugged in)|battery charging))$/u
+const accountStatus = /^(?:(?:what|which) (?:alpha )?account am i signed (?:in|into)(?: with)?(?: (?:to|on|in) alpha)?|what(?:'s| is) my alpha account|am i signed in(?: (?:to|on) alpha)?)$/u
+const otherStatus = /^(?:what(?:'s| is) (?:my |the )?(?:volume|(?:media|sound|alarm|ring) volume|text size|display mode)|is (?:my |the )?(?:phone|ringer) (?:muted|silent)|is (?:my |the )?display in (?:light|dark|system) mode)$/u
+
+export function isSystem(operation: DeviceOperation): operation is SystemOperation {
+  return operation.type === "system_volume" || operation.type === "system_appearance" || operation.type === "system_text_size"
+}
+
+function operationOf(input: unknown): SystemOperation | undefined {
+  const operation = readOperation(input)?.operation
+  return operation !== undefined && isSystem(operation) ? operation : undefined
+}
+
+function percentOf(words: string): number | undefined {
+  const found = /^(\d{1,3})(?:\s*%| percent)$/u.exec(words)?.[1]
+  return found === undefined ? undefined : Number(found)
+}
+
+function volumeOf(words: string): SystemOperation | undefined {
+  if (/^(?:silence (?:the |my )?phone|(?:set|put|switch) (?:the |my )?phone (?:to|on) silent(?: mode)?)$/u.test(words)) {
+    return operationOf({ type: "system_volume", stream: "ring", change: "mute" })
+  }
+  const level = /^set (.+) to (.+)$/u.exec(words)
+  const step = /^(lower|decrease|raise|increase|mute|unmute|turn up|turn down) (.+)$/u.exec(words)
+  const phrasal = /^turn (.+) (up|down)$/u.exec(words)
+  const subject = level?.[1] ?? step?.[2] ?? phrasal?.[1] ?? ""
+  const key = subject.replace(/^(?:(?:the|my) |phone's )+/u, "")
+  const stream = Object.hasOwn(subjects, key) ? subjects[key] : undefined
+  if (stream === undefined) return undefined
+  const levelWords = level?.[2] ?? ""
+  const percent = percentOf(levelWords)
+  const verb = step?.[1] ?? phrasal?.[2] ?? ""
+  const change = /^(?:max|maximum|full)$/u.test(levelWords) ? "max" : Object.hasOwn(volumeSteps, verb) ? volumeSteps[verb] : undefined
+  return operationOf({ type: "system_volume", stream, ...(percent === undefined ? { change } : { percent }) })
+}
+
+function commandOf(clause: string): SystemOperation | "status" | undefined {
+  const words = clause.trim().replace(politeStart, "").replace(/,? please$/u, "")
+  if (batteryStatus.test(words) || accountStatus.test(words) || otherStatus.test(words)) return "status"
+  const theme = /^(?:(?:change|set|switch) (?:my |the )?(?:phone's )?(?:display|appearance|theme) to (light|dark|system)(?: mode)?|(?:switch to|turn on) (light|dark|system) mode)$/u.exec(words)
+  const chosenTheme = theme?.[1] ?? theme?.[2]
+  if (chosenTheme !== undefined) return operationOf({ type: "system_appearance", theme: chosenTheme })
+  const size = /^(?:make|set|change) (?:my |the )?(?:text|font)(?: size)? (?:to )?(.+)$/u.exec(words)?.[1]
+  if (size !== undefined) {
+    const percent = percentOf(size)
+    const change = size === "bigger" || size === "larger" ? "larger" : size === "smaller" ? "smaller" : undefined
+    return operationOf({ type: "system_text_size", ...(percent === undefined ? { change } : { percent }) })
+  }
+  return volumeOf(words)
+}
+
+function targetOf(operation: SystemOperation): string {
+  return operation.type === "system_volume" ? operation.stream : operation.type
+}
+
+function maximum(volume: Volume): boolean {
+  return volume.change === "max" || volume.percent === 100
+}
+
+function matches(written: SystemOperation, proposed: SystemOperation): boolean {
+  switch (written.type) {
+    case "system_volume": return proposed.type === "system_volume" && written.stream === proposed.stream
+      && ((written.change === proposed.change && written.percent === proposed.percent) || (maximum(written) && maximum(proposed)))
+    case "system_appearance": return proposed.type === "system_appearance" && written.theme === proposed.theme
+    case "system_text_size": return proposed.type === "system_text_size" && written.change === proposed.change && written.percent === proposed.percent
+  }
+}
+
+export function systemIntent(text: string, proposed: SystemOperation): SystemIntentEvidence {
+  const normalized = text.normalize("NFKC").toLowerCase().replace(/’/gu, "'").replace(/\s+/gu, " ").trim()
+  if (normalized.length > 512 || /["“”«»`]|(?:^|\s)'[^']+'(?:\s|$)/u.test(normalized)) return "SystemIntentUnclear"
+  const evidence = normalized.split(/[.!?;]+/u).filter((clause) => clause.trim() !== "").map(commandOf)
+  if (evidence.length > 0 && evidence.every((clause) => clause === "status")) return "SystemStatusOnly"
+  if (evidence.includes(undefined)) return "SystemIntentUnclear"
+  const commands = evidence.filter((clause): clause is SystemOperation =>
+    typeof clause === "object" && targetOf(clause) === targetOf(proposed))
+  const [only] = commands
+  return commands.length === 1 && only !== undefined && matches(only, proposed) ? "SystemCommandMatches" : "SystemIntentUnclear"
+}

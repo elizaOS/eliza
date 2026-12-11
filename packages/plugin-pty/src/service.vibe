@@ -1,7 +1,7 @@
 // spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 
 module node {
-  import { ElizaError, type IAgentRuntime, logger, Service } from "@elizaos/core"
+  import { ElizaError, type IAgentRuntime, logger, Service, serviceContractKey } from "@elizaos/core"
   import { validIdleTimeoutMs } from "../gen/pty__policy.ts"
   import {
     PtyConsoleBridge,
@@ -134,7 +134,12 @@ module node {
       logger.info("[plugin-pty] PTY_SERVICE stopped; all sessions killed")
     }
   }
+
+  export const ptyServiceKey = serviceContractKey(
+    PtyService.serviceType,
+    (found: unknown): found is PtyService => found instanceof PtyService,
+  )
 }
 
-import { PtyService, resolveIdleTimeoutMs } from node
-export { PtyService, resolveIdleTimeoutMs }
+import { PtyService, ptyServiceKey, resolveIdleTimeoutMs } from node
+export { PtyService, ptyServiceKey, resolveIdleTimeoutMs }

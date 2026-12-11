@@ -1,5 +1,5 @@
 // boat.dev: one sandbox per worktree, created from the repository's image (a
-// saved snapshot) when there is one, kept on by its own jobs (`boat extend self`),
+// saved snapshot) when there is one, kept on by its own jobs (`boat extend <id>`),
 // stopped by boat's TTL once idle and resumed on the next command. Wraps the
 // `boat` CLI, which owns login and keys.
 import { spawn } from "node:child_process";
@@ -8,16 +8,18 @@ import os from "node:os";
 import path from "node:path";
 import { imageOf, recordImage } from "./image.ts";
 import { BOAT_ON } from "./job.ts";
+import { writeAtomically } from "./lock.ts";
 import { BOAT_TYPES, cacheDir, ensureDir, loadMachine, readState, withLocalLock, writeState, type BoatType, type ProviderConfig } from "./machine.ts";
+import { BOX_SHARE } from "./project.ts";
 import { sshControl, sshRun, type Box, type BoxWant, type Provider, type SshTarget } from "./ssh.ts";
 
 export { BOAT_TYPES };
 
 const rank = (type: BoatType) => BOAT_TYPES.findIndex((t) => t.type === type);
 
-/** The smallest type whose RAM leaves 25% headroom over the run limit, capped by `maxType`. */
+/** The smallest type whose runs' share of its RAM holds the run limit, capped by `maxType`. */
 export function boatTypeFor(memoryBytes: number, cpus: number, maxType: BoatType = "xlarge"): BoatType {
-  const fits = BOAT_TYPES.slice(0, rank(maxType) + 1).find((t) => t.memoryGb * 1024 ** 3 >= memoryBytes * 1.25 && t.cpus >= Math.min(cpus, 16));
+  const fits = BOAT_TYPES.slice(0, rank(maxType) + 1).find((t) => t.memoryGb * 1024 ** 3 * BOX_SHARE >= memoryBytes && t.cpus >= Math.min(cpus, 16));
   return fits?.type ?? maxType;
 }
 
@@ -69,9 +71,8 @@ export async function boatPlan(): Promise<BoatPlan> {
     const result = await runBoat(["limits", "--json"], { quiet: true });
     const plan = parseBoatLimits(result.code === 0 ? jsonValues(result.stdout)[0] : undefined);
     if (result.code === 0) {
-      const scratch = `${path.join(ensureDir(cacheDir()), "boat-limits.json")}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
-      fs.writeFileSync(scratch, JSON.stringify({ at: Date.now(), plan }));
-      fs.renameSync(scratch, file);
+      ensureDir(cacheDir());
+      writeAtomically(file, JSON.stringify({ at: Date.now(), plan }));
     } else if (planMemo === entry) {
       planMemo = undefined;
     }
@@ -268,9 +269,7 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
     return withLocalLock("boat-known-hosts", () => {
       if (!fs.existsSync(knownHosts)) return;
       const lines = fs.readFileSync(knownHosts, "utf8").split("\n").filter((line) => line && !line.startsWith(`${alias} `) && !line.startsWith(`${alias},`));
-      const scratch = `${knownHosts}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-      fs.writeFileSync(scratch, lines.length ? lines.join("\n") + "\n" : "", { mode: 0o600 });
-      fs.renameSync(scratch, knownHosts);
+      writeAtomically(knownHosts, lines.length ? lines.join("\n") + "\n" : "", { mode: 0o600 });
     });
   }
 
@@ -344,8 +343,8 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
       const id = late ?? findKey(events.find((event) => findKey(event, "event") === "ready") ?? events.at(-1), "id");
       if (typeof id !== "string") throw new Error(`boat new did not report a sandbox id: ${result.stdout.slice(0, 200)}`);
       adopt(want, id, type);
-      if (spec.memoryGb * 1024 ** 3 < want.memoryBytes * 1.25) {
-        note(`this project wants ${Math.round(want.memoryBytes / 1024 ** 3 * 10) / 10} GB; your boat plan allows ${type} (${spec.memoryGb} GB)`);
+      if (spec.memoryGb * 1024 ** 3 * BOX_SHARE < want.memoryBytes) {
+        note(`this project's largest command reserves ${Math.round(want.memoryBytes / 1024 ** 3 * 10) / 10} GB; on ${type} (${spec.memoryGb} GB), the largest your boat plan allows, it runs alone with ${Math.floor(spec.memoryGb * BOX_SHARE * 10) / 10} GB, and its tasks wait for room`);
       }
       return wake(want, id, true);
     }
@@ -391,7 +390,8 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
       await sshControl(failed.ssh, "exit");
       return whileUnreachable(() => withLocalLock(`boat-${want.worktree.key}`, async () => boxOf(await wake(want, failed.name))));
     },
-    stayOn: () => ({ argv: ["boat", "extend", "self", "--ttl", String(ttlSeconds)], everyMs: Math.min(ttlMs / 3, RENEW_MS), idleMs: ttlMs }),
+    // By its name: boat's `self` needs BOAT_ID, which a box's own shell does not always set.
+    stayOn: (box) => ({ argv: ["boat", "extend", box.name, "--ttl", String(ttlSeconds)], everyMs: Math.min(ttlMs / 3, RENEW_MS), idleMs: ttlMs }),
     /** boat's TTL counts from the last start or extend, not from idleness: renew it while runs last. */
     async keepAlive(box, want) {
       const known = readState<Sandbox>("boat", want.worktree.key);
@@ -406,10 +406,16 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
         name: String(findKey(item, "id") ?? "?"),
         state: String(findKey(item, "state") ?? "?"),
         detail: `${String(findKey(item, "name") ?? "")} ${String(findKey(item, "type") ?? findKey(item, "size") ?? "")}`.trim(),
+        ...(Date.parse(String(findKey(item, "stoppedAt") ?? "")) ? { stoppedAt: Date.parse(String(findKey(item, "stoppedAt"))) } : {}),
       }));
     },
     async stop(id) { await boat(["stop", id, "--yes"]); },
     async destroy(id) { await boat(["delete", id, "--yes"]); },
+    async destroyIfStopped(id) {
+      if (!/^stopped$/i.test(stateOf(await info(id)))) return false;
+      await boat(["delete", id, "--yes"]);
+      return true;
+    },
     images: {
       save: saveSnapshot,
       async remove(snapshot) { await boat(["snapshot", "rm", snapshot], { quiet: true }); },

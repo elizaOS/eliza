@@ -498,13 +498,14 @@ export effect function inboxOperation(deps: InboxOperationDependencies): InboxOp
       if (saved === null || saved.phase !== "review" || saved.review === null || saved.receipt?.state !== "prepared") throw refused("not-reviewable")
       const kind = operationKind(saved.proposal) ?? "send"
       const shown: Event[] = []
-      if (current !== undefined && composerKind(kind)) {
-        const binding = reviewBinding(saved, current)
+      if (composerKind(kind)) {
+        const currentComposer = current ?? null
+        const binding = reviewBinding(saved, currentComposer)
         if (binding !== "bound") {
-          if (current !== null) try save(null, [{ type: "showComposer", copy: composerCopy(current.draftId, current.proposal) }, { type: "discardStaleReview" }])
+          if (currentComposer !== null) try save(null, [{ type: "showComposer", copy: composerCopy(currentComposer.draftId, currentComposer.proposal) }, { type: "discardStaleReview" }])
           throw new ReviewNotBound({ binding })
         }
-        if (current !== null) shown.push({ type: "showComposer", copy: composerCopy(current.draftId, current.proposal) })
+        if (currentComposer !== null) shown.push({ type: "showComposer", copy: composerCopy(currentComposer.draftId, currentComposer.proposal) })
       }
       const caps = deps.capabilities()
       try save({ ...saved, phase: "dispatching" }, [...shown, {
@@ -566,7 +567,7 @@ export effect function inboxOperation(deps: InboxOperationDependencies): InboxOp
         forwardedSource: state.forwarded, exactForwardMetadata: checks.exactForwardMetadata, localAcknowledged: checks.localAcknowledged,
       }
       if (!canAdoptProviderReference(state, observedDraft, revision, providerRead)) throw refused("not-adoptable")
-      const cleared = try exchange(null)
+      const cleared = exchange(null) catch () => false
       try model.step({ type: "adoptProviderReference", observedDraft, revision, providerRead, receiptCleared: cleared })
       return { cleared }
     }),

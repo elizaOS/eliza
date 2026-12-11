@@ -1,13 +1,12 @@
 // spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/observation.md, "The capability catalog, the live state and the desktop scene are offered to the owner alone"
-import { defineProvider, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
+import { defineProvider, serviceOf, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
 import { computerCapabilitiesProvider as capabilitiesInstance, computerStateProvider as stateInstance, sceneProvider as sceneInstance } from "../gen/computerUse__observation.effect.vibe"
 import { currentPlatform } from "./platform.vibe"
 import { serializeSceneForPrompt } from "./scene.vibe"
-import { COMPUTERUSE_SERVICE_TYPE, ComputerUseService } from "./service.vibe"
+import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 
 function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | undefined {
-  const found: unknown = runtime.getService(COMPUTERUSE_SERVICE_TYPE)
-  return found instanceof ComputerUseService ? found : undefined
+  return serviceOf(runtime, computerUseServiceKey) ?? undefined
 }
 
 export const computerCapabilitiesProvider = defineProvider(capabilitiesInstance, {

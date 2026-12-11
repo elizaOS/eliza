@@ -8,9 +8,8 @@ import {
   type AdmittedRequestReceipt, type OfferEvent, type RequestEvent, type RequestTerms,
 } from "../src/device-actions/store.vibe"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
-import { openDeviceStorage } from "../src/storage/index.vibe"
 import { migrations } from "../src/storage/schema.vibe"
-import { host, scratch } from "./support/kernel.vibe"
+import { closeTestStore as closed, host, openTestStore as open, scratch } from "./support/kernel.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
@@ -67,14 +66,6 @@ const offerOf = (proposalId: string, now: number): OfferEvent => ({
   type: "offer", proposalId, digest: `digest-${proposalId}`, capability, expiresAt: now + 600_000, readBack: false,
   origin: { requestId: "", conversationId: "", inReplyTo: "" },
 })
-
-effect function open(directory: string, persistMemory: boolean, list = migrations) {
-  return try host("open the store", () => openDeviceStorage({ stateDirectory: directory, persistMemory, account: null, embeddingDimensions: 0, migrations: list }))
-}
-
-effect function closed(adapter: IDatabaseAdapter) {
-  try host("close the store", () => adapter.close())
-}
 
 effect function incarnationOf(adapter: IDatabaseAdapter) {
   return try host("read the live enrollment in a transaction", () => storedIncarnation(adapter))

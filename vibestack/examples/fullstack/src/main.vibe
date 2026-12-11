@@ -3,14 +3,26 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { listening, server } from "./server.vibe"
 
+module env {
+  /** @throws {never} */
+  export function requestedPort(): number | undefined {
+    const raw = process.env.PORT
+    if (raw === undefined || raw === "") return undefined
+    const parsed = Number(raw)
+    return Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535 ? parsed : undefined
+  }
+}
+import { requestedPort } from env
+
 effect function main() {
-  // `pnpm build` puts this file in dist/src and the page in dist/web; the list is kept beside them, in dist/todos.json.
   const path = try Path.Path
   const web = try path.fromFileUrl(new URL("../web", import.meta.url))
   const list = try path.fromFileUrl(new URL("../todos.json", import.meta.url))
-  provide server(web, Layer.catchTag(listening(3000), "ServeError", () => listening(0)), list) {
+  const port = requestedPort()
+  const listener = port !== undefined ? listening(port) : Layer.catchTag(listening(3000), "ServeError", () => listening(0))
+  provide server(web, listener, list) {
     const { address } = try HttpServer.HttpServer
-    if ("port" in address) try Console.log(`http://localhost:${address.port}`)
+    if ("port" in address) try Console.log(`http://127.0.0.1:${address.port}`)
     try never
   }
 }

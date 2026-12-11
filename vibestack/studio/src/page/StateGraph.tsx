@@ -1,9 +1,10 @@
 // Interactive state machine viewer, live simulator and structural transition composer for a spec's model graph.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Button, EmptyState, Input, Label, cn, focusRing } from "@repo/ui";
 import type { GraphEdge, GraphNode, SimResult, SpecModelGraph } from "../graph.ts";
 import { itemsOf, ruleKey } from "../markdown.ts";
-import { S, addRuleFromGraph, clip, postSim, reveal, type Working } from "./studio.ts";
+import { cap, formatStateValue, transitionNameFromGuard, useModelSim } from "./componentsModel.ts";
+import { S, addRuleFromGraph, clip, reveal, type Working } from "./studio.ts";
 import { CollapsibleSection, Icon, IconButton, InspectorToggle, Markdown, Quint, Tooltip } from "./text.tsx";
 
 interface GraphOverlays {
@@ -83,16 +84,9 @@ type SimState =
   | { kind: "unavailable"; reason?: string }
   | { kind: "ready"; data: SimResult; stepCount: number };
 
-const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-function normalizeTransitionName(name: string): string {
-  const m = /^can([A-Z]\w*)$/.exec(name);
-  return m ? m[1][0].toLowerCase() + m[1].slice(1) : name;
-}
-
 function edgeHighlighted(edge: GraphEdge, list: string[] | undefined): boolean {
   if (!list?.length) return false;
-  const targets = new Set(list.flatMap((n) => [n, normalizeTransitionName(n)]));
+  const targets = new Set(list.flatMap((n) => [n, transitionNameFromGuard(n)]));
   return targets.has(edge.name) || (edge.guard !== undefined && targets.has(edge.guard));
 }
 
@@ -104,15 +98,20 @@ function cleanExpr(expr: string): string {
     .trim();
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function shortGuardSnippet(edge: GraphEdge, statusField?: string): string {
   if (edge.condition) {
     const cond = cleanExpr(edge.condition);
     return clip(cond, 14);
   }
   if (!edge.guardExpr) return "";
+  const statusRe = statusField ? new RegExp(`^\\w+\\.${escapeRegExp(statusField)}\\s*==`) : undefined;
   const clauses = edge.guardExpr.split(/\s+and\s+/).map((c) => c.trim()).filter((c) => {
     if (/^by\s*==/.test(c)) return false;
-    if (statusField && new RegExp(`^\\w+\\.${statusField}\\s*==`).test(c)) return false;
+    if (statusRe?.test(c)) return false;
     if (/^(?:not\s*\(\s*)?\w+\.[A-Za-z_]\w*\s*\)?$/.test(c)) return false;
     if (/[()]/.test(c)) return false;
     return true;
@@ -632,7 +631,7 @@ export function StateGraphCanvas({
   return (
     <svg
       viewBox={`0 0 ${layout.width} ${layout.height}`}
-      role="img"
+      role="group"
       aria-label={`${graph.stateType ?? graph.module} state machine`}
       className={cn("h-full w-full select-none", compact ? "min-h-64" : "min-h-88")}
     >
@@ -711,7 +710,7 @@ export function StateGraphCanvas({
             role={onSelectNode ? "button" : undefined}
             tabIndex={onSelectNode ? 0 : undefined}
             aria-label={`State ${node.label}`}
-            className={cn(onSelectNode && "cursor-pointer")}
+            className={cn(onSelectNode && "cursor-pointer focus-visible:outline-2 focus-visible:outline-primary")}
             onClick={() => onSelectNode?.(node.id)}
             onKeyDown={(e) => { if (onSelectNode && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelectNode(node.id); } }}
           >
@@ -756,7 +755,7 @@ export function StateGraphCanvas({
               role={clickable ? "button" : undefined}
               tabIndex={clickable ? 0 : undefined}
               aria-label={pill.edgeId ? `Transition ${pill.text}` : pill.text}
-              className={cn(clickable && "cursor-pointer")}
+              className={cn(clickable && "cursor-pointer focus-visible:outline-2 focus-visible:outline-primary")}
               onClick={() => { if (pill.edgeId) onSelectEdge?.(pill.edgeId); }}
               onKeyDown={(e) => {
                 if (clickable && pill.edgeId && (e.key === "Enter" || e.key === " ")) {
@@ -792,16 +791,10 @@ function primitiveToString(v: unknown, fallback: string): string {
   return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : fallback;
 }
 
-function formatStateValue(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.length}]`;
-  if (v && typeof v === "object") return `{${Object.keys(v).length}}`;
-  return primitiveToString(v, "");
-}
-
 function formatStateCompact(state: unknown): string {
   if (!state || typeof state !== "object" || Array.isArray(state)) return JSON.stringify(state) ?? "";
   const entries = Object.entries(state as Record<string, unknown>);
-  return `{ ${entries.map(([k, v]) => `${k}: ${formatStateValue(v)}`).join(", ")} }`;
+  return `{ ${entries.map(([k, v]) => `${k}: ${formatStateValue(v, true)}`).join(", ")} }`;
 }
 
 function evaluateGuardClause(
@@ -1222,7 +1215,7 @@ function TransitionComposer({
   onClose: () => void;
 }) {
   const defaultStory = spec.outline.stories.find((s) => s.title.startsWith("Story:"))?.title ?? spec.outline.stories[0]?.title ?? "Story: Transitions";
-  const [name, setName] = useState("refund");
+  const [name, setName] = useState("transition");
   const [sender, setSender] = useState(graph.roles[graph.roles.length - 1] ?? "");
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
@@ -1236,7 +1229,7 @@ function TransitionComposer({
   const cleanName = name.trim().replace(/[^A-Za-z0-9_]/g, "") || "transition";
   const capName = cap(cleanName);
   const hasRoles = graph.roles.length > 0;
-  const senderParam = hasRoles ? ", by: Role" : "";
+  const senderParam = hasRoles ? `, by: ${graph.roleType ?? "Role"}` : "";
 
   const defaultHeading = sender
     ? `${sender} can ${cleanName} from ${from} to ${to}`
@@ -1373,7 +1366,7 @@ function TransitionComposer({
 
 function StateComposer({ spec, graph, onClose }: { spec: Working; graph: SpecModelGraph; onClose: () => void }) {
   const defaultStory = spec.outline.stories.find((s) => s.title.startsWith("Story:"))?.title ?? spec.outline.stories[0]?.title ?? "Story: States";
-  const [stateName, setStateName] = useState("Refunded");
+  const [stateName, setStateName] = useState("NewState");
   const [story, setStory] = useState(defaultStory);
   const [headingOverride, setHeadingOverride] = useState<string | null>(null);
   const [invOverride, setInvOverride] = useState<string | null>(null);
@@ -1599,13 +1592,12 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
   const focusKey = `${spec.file}|${S.focusNode ?? ""}|${S.focusEdge ?? ""}`;
   const [savedInspector, setSavedInspector] = useState<{ forKey: string; mode: InspectorMode } | undefined>(undefined);
   const [draftEdge, setDraftEdge] = useState<DraftEdge | undefined>(undefined);
-  const [simEntry, setSimEntry] = useState<{ module: string; state: SimState } | undefined>(undefined);
-  const [steppingState, setSteppingState] = useState<{ module: string; token: object } | undefined>(undefined);
   const [paramDrafts, setParamDrafts] = useState<Record<string, string>>({});
-  const simReqRef = useRef(0);
 
   const moduleName = graph?.module ?? S.snap?.specs.find((s) => s.file === spec.file)?.module;
-  const stepping = Boolean(moduleName && steppingState?.module === moduleName);
+  const isLibrary = !graph || graph.projectionKind === "library";
+  const { sim: simData, loading: simLoading, busy: stepping, stepCount, step, reset } = useModelSim(moduleName, !isLibrary);
+
   const inspector = savedInspector?.forKey === focusKey
     ? savedInspector.mode
     : defaultInspectorFor(graph, S.focusNode, S.focusEdge);
@@ -1614,27 +1606,6 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
     setSavedInspector({ forKey: focusKey, mode });
     if (mode.kind !== "compose-transition") setDraftEdge(undefined);
   };
-
-  const toSimState = (data: SimResult, stepCount: number): SimState =>
-    data.available ? { kind: "ready", data, stepCount } : { kind: "unavailable", reason: data.error };
-
-  const isLibrary = !graph || graph.projectionKind === "library";
-  useEffect(() => {
-    const req = ++simReqRef.current;
-    let cancelled = false;
-    if (!moduleName || isLibrary) return () => { cancelled = true; };
-    void postSim({ module: moduleName }).then(
-      (data) => {
-        if (!cancelled && simReqRef.current === req) setSimEntry({ module: moduleName, state: toSimState(data, 0) });
-      },
-      (err: unknown) => {
-        if (!cancelled && simReqRef.current === req) {
-          setSimEntry({ module: moduleName, state: { kind: "unavailable", reason: err instanceof Error ? err.message : undefined } });
-        }
-      },
-    );
-    return () => { cancelled = true; };
-  }, [moduleName, isLibrary]);
 
   if (!graph || graph.projectionKind === "library") {
     return (
@@ -1648,9 +1619,11 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
 
   const sim: SimState = !moduleName
     ? { kind: "unavailable" }
-    : simEntry?.module === moduleName
-      ? simEntry.state
-      : { kind: "loading" };
+    : simLoading
+      ? { kind: "loading" }
+      : simData?.available
+        ? { kind: "ready", data: simData, stepCount }
+        : { kind: "unavailable", reason: simData?.error };
 
   const activeNode = sim.kind === "ready" ? sim.data.activeNode : graph.nodes.find((n) => n.initial)?.id;
   const selectedEdgeId = inspector.kind === "edge" ? inspector.edgeId : undefined;
@@ -1660,22 +1633,9 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
   const openTransitionComposer = (from?: string) => {
     const startFrom = from ?? activeNode ?? graph.nodes[0]?.id ?? "";
     const startTo = graph.nodes.find((n) => n.id !== startFrom)?.id ?? startFrom;
-    setDraftEdge({ name: "refund", from: startFrom, to: startTo, sender: graph.roles[graph.roles.length - 1] });
+    setDraftEdge({ name: "transition", from: startFrom, to: startTo, sender: graph.roles[graph.roles.length - 1] });
     setInspector({ kind: "compose-transition", from: startFrom, to: startTo });
     setInspectorOpen(true);
-  };
-
-  const runGraphSim = (body: { module: string; state?: unknown; event?: unknown; by?: unknown }, nextSteps: number) => {
-    const req = ++simReqRef.current;
-    const token = {};
-    setSteppingState({ module: body.module, token });
-    void postSim(body).then(
-      (data) => {
-        setSteppingState((cur) => (cur?.token === token ? undefined : cur));
-        if (simReqRef.current === req) setSimEntry({ module: body.module, state: toSimState(data, nextSteps) });
-      },
-      () => setSteppingState((cur) => (cur?.token === token ? undefined : cur)),
-    );
   };
 
   const handleStep = (ev: NonNullable<SimResult["enabledEvents"]>[number]) => {
@@ -1692,20 +1652,20 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
         eventPayload[p.name] = raw;
       }
     }
-    runGraphSim({ module: moduleName, state: sim.data.state, event: eventPayload, by: ev.sender }, sim.stepCount + 1);
+    void step(eventPayload, ev.sender);
   };
 
   const handleReset = () => {
     if (!moduleName) return;
     setParamDrafts({});
-    runGraphSim({ module: moduleName }, 0);
+    void reset();
   };
 
   const selectedEdgeObj = selectedEdgeId ? graph.edges.find((e) => e.id === selectedEdgeId) : undefined;
   const selectedNodeObj = selectedNodeId ? graph.nodes.find((n) => n.id === selectedNodeId) : undefined;
 
   return (
-    <div className="flex min-h-0 w-full flex-1 overflow-hidden">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1786,7 +1746,7 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
       </div>
 
       {inspectorOpen && (
-        <aside aria-label="State machine inspector" className="w-84 shrink-0 overflow-y-auto border-l border-border bg-card p-4 max-xl:w-80">
+        <aside aria-label="State machine inspector" className="max-h-[45%] w-full shrink-0 overflow-y-auto border-t border-border bg-card p-4 lg:max-h-none lg:w-84 lg:border-t-0 lg:border-l">
           {inspector.kind === "compose-transition" ? (
             <TransitionComposer
               key={`${inspector.from}->${inspector.to}`}

@@ -3,14 +3,15 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Alert, Button, Input, Textarea, cn, focusRing } from "@repo/ui";
 import type { Outline, Rule, Story } from "../../gen/outline.ts";
-import { itemsOf, nodeId, nodesOfOutline, ruleKey, storyKey, textBody, type Item } from "../markdown.ts";
+import { itemsOf, nodeId, nodesOfOutline, ruleKey, storyKey, textBody } from "../markdown.ts";
 import type { RuleMeta, RuleRole, SpecModelGraph, StoryMeta } from "../graph.ts";
 import type { Component } from "../../../stories/emit.ts";
+import { ROLE_GLYPH_META } from "./componentsModel.ts";
 import {
-  S, addRule, addStory, deleteSpec, doneEditing, dragging, editNode, editRule, editStory, failures, find, focusLater, graphOf,
-  keepMine, move, nudge, openComponent, openStateFocus, peekComponent, quoteBody, redraw, removeNode, retitle, reveal,
+  S, addRule, addStory, cssEscape, deleteSpec, doneEditing, dragging, editNode, editRule, editStory, failures, find, focusLater, graphOf,
+  keepMine, makeEditableItem, move, nudge, openComponent, openStateFocus, peekComponent, quoteBody, redraw, removeNode, retitle, reveal,
   reviewCount, reviewOf, ruleBodyVisible, ruleChanged, setAllStoriesOpen, setDragging, setView, soleHeading, specLabel,
-  storyChanged, stripQuote, structureVersion, takeTheirs, toggle, toggleRuleBody, ui, useStudioSelector, type Working,
+  storyChanged, stripQuote, structureVersion, takeTheirs, toggle, toggleRuleBody, ui, useStudioSelector, type EditableItem, type Working,
 } from "./studio.ts";
 import { Code, Dot, Icon, IconButton, InlineMarkdown, Markdown, Quint, Tooltip, type Mark } from "./text.tsx";
 import type { Result } from "../../../pipeline.ts";
@@ -61,20 +62,8 @@ function useDrag(uid: string, kind: "story" | "rule", accepts: (kind: string) =>
 }
 const DROP: Record<Exclude<Drop, null>, string> = { before: "border-t-2 border-t-primary", after: "border-b-2 border-b-primary", into: "outline-2 outline-dashed outline-primary" };
 
-const GLYPH: Record<RuleRole, { symbol: string; title: string; color: string }> = {
-  transition: { symbol: "→", title: "Transition", color: "text-primary" },
-  always: { symbol: "∀", title: "Invariant (always)", color: "text-info" },
-  step: { symbol: "⊢", title: "Step rule", color: "text-warn" },
-  sometimes: { symbol: "⚑", title: "Reachability goal (sometimes)", color: "text-ok" },
-  leadsTo: { symbol: "↝", title: "Liveness (leadsTo)", color: "text-warn" },
-  law: { symbol: "≡", title: "Law", color: "text-info" },
-  refines: { symbol: "≡", title: "Refinement", color: "text-info" },
-  domain: { symbol: "◇", title: "Domain definition", color: "text-muted-foreground" },
-  helper: { symbol: "◇", title: "Helper / view", color: "text-muted-foreground" },
-};
-
 const RuleGlyph = ({ role }: { role: RuleRole | undefined }) => {
-  const g = GLYPH[role ?? "domain"];
+  const g = ROLE_GLYPH_META[role ?? "domain"];
   return (
     <Tooltip label={g.title} align="left">
       <span aria-hidden className={cn("w-4 flex-none text-center font-mono text-xs font-semibold", g.color)}>{g.symbol}</span>
@@ -431,31 +420,26 @@ const RuleItem = memo(function RuleItem({ spec, was: _was, story, rule, r, byKey
   );
 });
 
-const blockKeys = new WeakMap<Item, number>();
-let blocks = 0;
-
 /** True in-place rule editor inside a single primary-accented card, with integrated Quint micro-toolbar. */
 function RuleEditor({ id, rule, role }: { id: string; rule: Rule; role: RuleRole | undefined }) {
-  const items = S.items.get(id) ?? (() => {
+  const fallback = useMemo<EditableItem[]>(() => {
     const parsed = itemsOf(rule.body);
-    const initial = parsed.length ? parsed : [{ quint: false, text: "" }];
-    S.items.set(id, initial);
-    return initial;
-  })();
-  const set = (next: Item[]) => { S.items.set(id, next); editRule(id, rule.title, next); redraw(); };
-  const keyOf = (item: Item) => { if (!blockKeys.has(item)) blockKeys.set(item, ++blocks); return blockKeys.get(item)!; };
+    return parsed.length ? parsed.map((item) => makeEditableItem(item.quint, item.text)) : [makeEditableItem(false, "")];
+  }, [rule.body]);
+  const items = S.items.get(id) ?? fallback;
+  const set = (next: EditableItem[]) => { S.items.set(id, next); editRule(id, rule.title, next); redraw(); };
   return (
     <div data-edit className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2">
         <RuleGlyph role={role} />
         <Input data-heading value={rule.title} aria-label="One checkable sentence" placeholder="One checkable sentence" invalid={!rule.title.trim()}
           className="h-8 flex-1 border-transparent bg-transparent px-1.5 text-sm font-semibold shadow-none focus-visible:border-input focus-visible:bg-background"
-          onChange={(e) => editRule(id, e.target.value)}
+          onChange={(e) => editRule(id, e.target.value, items)}
           onKeyDown={focusFirstTextarea} />
         <DoneButton id={id} />
       </div>
       {items.map((item, k) => (
-        <div key={keyOf(item)} className={item.quint ? "overflow-hidden rounded-md border border-border bg-muted" : "group relative flex flex-col gap-1"}>
+        <div key={item.key} className={item.quint ? "overflow-hidden rounded-md border border-border bg-muted" : "group relative flex flex-col gap-1"}>
           {item.quint ? (
             <div className="flex items-center justify-between border-b border-border px-2.5 py-0.5 text-xs text-muted-foreground">
               <span className="font-mono">Quint</span>
@@ -471,12 +455,12 @@ function RuleEditor({ id, rule, role }: { id: string; rule: Rule; role: RuleRole
             </div>
           )}
           <TextBox value={item.text} code={item.quint} label={item.quint ? "Quint" : "Prose"} placeholder={item.quint ? "pure def …" : "Prose (optional)"}
-            onChange={(v) => { item.text = v; set([...items]); }} />
+            onChange={(v) => set(items.map((x, i) => (i === k ? { ...x, text: v } : x)))} />
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-xs text-muted-foreground">
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => set([...items, { quint: false, text: "" }])}><Icon name="plus" className="size-3.5" />Prose</Button>
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { set([...items, { quint: true, text: "" }]); focusLater(`[data-uid="${id}"] textarea[aria-label="Quint"]:last-of-type`); }}><Icon name="plus" className="size-3.5" />Quint</Button>
+        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => set([...items, makeEditableItem(false, "")])}><Icon name="plus" className="size-3.5" />Prose</Button>
+        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { set([...items, makeEditableItem(true, "")]); focusLater(`[data-uid="${cssEscape(id)}"] textarea[aria-label="Quint"]:last-of-type`); }}><Icon name="plus" className="size-3.5" />Quint</Button>
         <MoveMenu id={id} kind="rule" />
         <span className="flex-1" />
         <IconButton name="trash" label="Delete rule" align="right" danger onClick={() => removeNode(id)} />
@@ -572,6 +556,23 @@ function Conflict({ spec }: { spec: Working }) {
 /** An `Alert` above the spec, with its actions at the end. */
 const BANNER = "mb-4 flex items-center gap-3";
 
+function HeadEditor({ headId, spec }: { headId: string; spec: Working }) {
+  const o = spec.outline;
+  const [draftBody, setDraftBody] = useState(() => o.body.trim());
+  return (
+    <div data-edit className="flex flex-col gap-2 rounded-lg border border-primary/40 border-l-4 border-l-primary bg-card p-3">
+      <div className="flex items-center gap-2">
+        <Input data-heading value={o.title} aria-label="Title" placeholder="Title" invalid={!o.title.trim()}
+          className="h-9 flex-1 border-transparent bg-transparent px-1.5 text-2xl font-semibold shadow-none focus-visible:border-input focus-visible:bg-background"
+          onChange={(e) => retitle(spec, e.target.value, draftBody)}
+          onKeyDown={focusFirstTextarea} />
+        <DoneButton id={headId} />
+      </div>
+      <TextBox value={draftBody} label="What the application is for" onChange={(v) => { setDraftBody(v); retitle(spec, o.title, v); }} />
+    </div>
+  );
+}
+
 export function Spec({ spec }: { spec: Working }) {
   const { byKey, bySpec } = failures();
   const o = spec.outline;
@@ -594,16 +595,7 @@ export function Spec({ spec }: { spec: Working }) {
 
           <div data-uid={headId} className="mb-4">
             {S.editing.has(headId) ? (
-              <div data-edit className="flex flex-col gap-2 rounded-lg border border-primary/40 border-l-4 border-l-primary bg-card p-3">
-                <div className="flex items-center gap-2">
-                  <Input data-heading value={o.title} aria-label="Title" placeholder="Title" invalid={!o.title.trim()}
-                    className="h-9 flex-1 border-transparent bg-transparent px-1.5 text-2xl font-semibold shadow-none focus-visible:border-input focus-visible:bg-background"
-                    onChange={(e) => retitle(spec, e.target.value, o.body)}
-                    onKeyDown={focusFirstTextarea} />
-                  <DoneButton id={headId} />
-                </div>
-                <TextBox value={o.body.trim()} label="What the application is for" onChange={(v) => retitle(spec, o.title, v)} />
-              </div>
+              <HeadEditor key={headId} headId={headId} spec={spec} />
             ) : (
               <>
                 <div className="mb-1.5 flex items-center justify-between gap-3">

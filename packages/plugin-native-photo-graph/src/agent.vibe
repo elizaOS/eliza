@@ -1,5 +1,5 @@
 // spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner"; spec/nativePhotoGraph/index.md, "Saved places and upcoming deadlines are offered to the owner alone, and only where the owner alone hears them"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
-import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import { photoGraphAsk, photoGraphDeadlines, photoGraphMemoryProvider, photoGraphSavedPlaces, photoGraphSearch } from "../gen/nativePhotoGraph.effect.vibe"
 import {
   PhotoGraph,
@@ -64,6 +64,8 @@ export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): P
 
 type Answered = Handled<readonly []> | Refused
 
+const answered = (text: string, data: NonNullable<ActionResult["data"]>): Handled<readonly []> => ({ text, data, filed: [] })
+
 function unavailable(actionName: string, error: unknown): Answered {
   return { refused: failureMessage(error), data: { actionName, code: error instanceof PhotoGraphRefused ? "PHOTO_GRAPH_REFUSED" : "PHOTO_GRAPH_UNAVAILABLE" } }
 }
@@ -92,11 +94,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
                 `Found ${result.records.length} indexed screenshot memor${result.records.length === 1 ? "y" : "ies"}:`,
                 ...result.records.map(formatRecordLine),
               ]
-          return {
-            text: lines.join("\n"),
-            data: { actionName: "PHOTO_GRAPH_SEARCH", readOnlyOperation: true, query, count: result.records.length, records: [...result.records] },
-            filed: [],
-          } as Answered
+          return answered(lines.join("\n"), { actionName: "PHOTO_GRAPH_SEARCH", readOnlyOperation: true, query, count: result.records.length, records: [...result.records] })
         }) catch (error) => unavailable("PHOTO_GRAPH_SEARCH", error)
       }),
     },
@@ -116,11 +114,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
           const lines = places.length === 0
             ? ["No geo-tagged places have been saved yet."]
             : [`Saved places (${places.length}):`, ...places.map(formatRecordLine)]
-          return {
-            text: lines.join("\n"),
-            data: { actionName: "PHOTO_GRAPH_SAVED_PLACES", readOnlyOperation: true, count: places.length, places: [...places] },
-            filed: [],
-          } as Answered
+          return answered(lines.join("\n"), { actionName: "PHOTO_GRAPH_SAVED_PLACES", readOnlyOperation: true, count: places.length, places: [...places] })
         }) catch (error) => unavailable("PHOTO_GRAPH_SAVED_PLACES", error)
       }),
     },
@@ -140,11 +134,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
           const lines = result.deadlines.length === 0
             ? [`No deadlines found in the next ${withinDays} days.`]
             : [`Upcoming deadlines within ${withinDays} days (${result.deadlines.length}):`, ...result.deadlines.map(formatRecordLine)]
-          return {
-            text: lines.join("\n"),
-            data: { actionName: "PHOTO_GRAPH_UPCOMING_DEADLINES", readOnlyOperation: true, withinDays, count: result.deadlines.length, deadlines: [...result.deadlines] },
-            filed: [],
-          } as Answered
+          return answered(lines.join("\n"), { actionName: "PHOTO_GRAPH_UPCOMING_DEADLINES", readOnlyOperation: true, withinDays, count: result.deadlines.length, deadlines: [...result.deadlines] })
         }) catch (error) => unavailable("PHOTO_GRAPH_UPCOMING_DEADLINES", error)
       }),
     },
@@ -160,11 +150,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
       AskGraph: (asked) => runPromise(effect {
         return (effect {
           const answer = try askPhotoGraph(asked.question.trim(), port)
-          return {
-            text: answer.answer,
-            data: { actionName: "PHOTO_GRAPH_ASK", readOnlyOperation: true, engine: answer.engine, answer: answer.answer },
-            filed: [],
-          } as Answered
+          return answered(answer.answer, { actionName: "PHOTO_GRAPH_ASK", readOnlyOperation: true, engine: answer.engine, answer: answer.answer })
         }) catch (error) => unavailable("PHOTO_GRAPH_ASK", error)
       }),
     },

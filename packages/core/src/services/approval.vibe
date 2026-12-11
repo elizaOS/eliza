@@ -1,6 +1,7 @@
 // spec/core/approvals.md, "Claiming removes pending ownership before a callback starts"; spec/core/approvals.md, "Restart drops process-owned callbacks and service retirement drains a claimed callback"; spec/core/approvalService.md, "Successful registrations retain one name and failed registrations retain none"; spec/core/approvalService.md, "Admission and callback ownership compose under one service stop"; spec/core/approvalRetirement.md, "Stop closes admission and joins the original read and approval work"
 import { foreign, foreignSync, promised, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
 import { checkSenderRole } from "../roles.vibe"
 import { RuntimeRetirement } from "../runtime/retirement.vibe"
@@ -534,6 +535,12 @@ export class ApprovalService extends Service {
   }
 }
 
+const approvalServiceKey = serviceContractKey(
+  ServiceType.APPROVAL,
+  (found): found is ApprovalService =>
+    typeof found === "object" && found !== null && "requestApproval" in found && typeof found.requestApproval === "function",
+)
+
 effect function requestConfirmation(
   runtime: IAgentRuntime,
   params: {
@@ -545,7 +552,7 @@ effect function requestConfirmation(
     onCancel?: (task: Task, runtime: IAgentRuntime) => Promise<void>
   },
 ) {
-  const service = try foreignSync(() => runtime.getService(ServiceType.APPROVAL) as ApprovalService | null)
+  const service = try foreignSync(() => serviceOf(runtime, approvalServiceKey))
   if (!service) {
     logger.warn("ApprovalService not available, auto-denying")
     return false

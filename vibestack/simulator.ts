@@ -21,6 +21,8 @@ export type Said = { ready: true } | { stream: "stdout" | "stderr"; chunk: strin
 const RUNNABLE_ACTION = /^(?:(?:init|step|probe)$|eval_witnessStep_|eval_.+__[12]$)/;
 const TABLE_CACHE_MAX_ENTRIES = 8;
 const TABLE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const MAX_EVALUATOR_STDOUT_BYTES = 256 * 1024 * 1024;
+const MAX_EVALUATOR_STDERR_BYTES = 64 * 1024;
 const NEEDS_JSON_BIG = /(?:^|[:[,\s])-?\d{16,}|"(?:constructor|__proto__)"\s*:/;
 const UNSERIALIZABLE = Symbol("unserializable");
 
@@ -269,13 +271,36 @@ async function run(input: string, o: { main: string; step: string; invariant: st
   evaluator.stdin!.write(tableBuf);
   evaluator.stdin!.end(suffix);
   const stdoutChunks: Buffer[] = [];
-  evaluator.stdout!.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-  evaluator.stderr!.resume();
+  let stdoutBytes = 0;
+  let stdoutOverflow = false;
+  evaluator.stdout!.on("data", (chunk: Buffer) => {
+    stdoutBytes += chunk.length;
+    if (stdoutBytes > MAX_EVALUATOR_STDOUT_BYTES) {
+      if (!stdoutOverflow) {
+        stdoutOverflow = true;
+        evaluator.kill("SIGKILL");
+      }
+      return;
+    }
+    stdoutChunks.push(chunk);
+  });
+  const stderrChunks: Buffer[] = [];
+  let stderrBytes = 0;
+  evaluator.stderr!.on("data", (chunk: Buffer) => {
+    if (stderrBytes >= MAX_EVALUATOR_STDERR_BYTES) return;
+    const keep = chunk.subarray(0, MAX_EVALUATOR_STDERR_BYTES - stderrBytes);
+    stderrChunks.push(keep);
+    stderrBytes += keep.length;
+  });
   const [code, killed] = await new Promise<[number | null, NodeJS.Signals | null]>((settle) => {
     evaluator.once("error", () => settle([null, null]));
     evaluator.once("close", (exit, by) => settle([exit, by]));
   });
   evaluating = undefined;
+  if (stdoutOverflow) {
+    console.error(`error: Quint evaluator output exceeded ${MAX_EVALUATOR_STDOUT_BYTES} bytes`);
+    return 2;
+  }
   let answer = "";
   const fullStdout = stdoutChunks.length === 1 ? stdoutChunks[0].toString("utf8") : Buffer.concat(stdoutChunks).toString("utf8");
   for (let start = 0; start < fullStdout.length;) {
@@ -292,7 +317,10 @@ async function run(input: string, o: { main: string; step: string; invariant: st
     if (nl < 0) break;
     start = nl + 1;
   }
-  if (code !== 0 || killed) return 2;
+  if (code !== 0 || killed) {
+    if (stderrChunks.length) console.error(Buffer.concat(stderrChunks).toString("utf8").trimEnd());
+    return 2;
+  }
   const result = NEEDS_JSON_BIG.test(answer) ? (await loadJsonBig())(answer) : JSON.parse(answer);
   const bestTraces = result.bestTraces as { result: boolean; states: { states: Record<string, unknown>[] } }[];
   const first = bestTraces[0]?.states.states[0];
@@ -304,6 +332,8 @@ async function run(input: string, o: { main: string; step: string; invariant: st
       const cwd = process.cwd();
       const description = `Created by Quint on ${new Date().toString()}`;
       const timestamp = Date.now();
+      const bundleMode = o.itf.endsWith("bundle.itf.json");
+      const bundledPayloads: unknown[] = [];
       for (let index = 0; index < bestTraces.length; index++) {
         const trace = bestTraces[index];
         const rawStates = trace.states.states;
@@ -319,7 +349,6 @@ async function run(input: string, o: { main: string; step: string; invariant: st
           states.push({ "#meta": { index: i }, ...(norm as Record<string, unknown>) });
         }
         if (!ok) continue;
-        const filename = expandOutItf(o.itf, index, o.traces > 1);
         const payload = {
           "#meta": {
             format: "ITF",
@@ -332,7 +361,15 @@ async function run(input: string, o: { main: string; step: string; invariant: st
           vars,
           states,
         };
-        fs.writeFileSync(path.resolve(cwd, filename), JSON.stringify(payload));
+        if (bundleMode) {
+          bundledPayloads.push(payload);
+        } else {
+          const filename = expandOutItf(o.itf, index, o.traces > 1);
+          fs.writeFileSync(path.resolve(cwd, filename), JSON.stringify(payload));
+        }
+      }
+      if (bundleMode && bundledPayloads.length > 0) {
+        fs.writeFileSync(path.resolve(cwd, o.itf), JSON.stringify(bundledPayloads));
       }
     }
   }

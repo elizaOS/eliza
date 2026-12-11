@@ -5,7 +5,7 @@ import { type Client, machine, view } from "../gen/client.effect.vibe"
 import { type Event, Machine, initial, snapshotRoute } from "../gen/server.effect.vibe"
 import type { Op } from "../gen/todo.ts"
 import { NotAStateFile } from "../src/server.vibe"
-import { type SyncOptions, type Tab, newId, open } from "../src/web/sync.vibe"
+import { type SyncOptions, type Tab, newId, open, parseSseFrameData } from "../src/web/sync.vibe"
 import { Served, dropConnections, post, send, served, stallNextEvent } from "./served.vibe"
 
 const request = (client: string, seq: number, op: Op) => ({ type: "request", client, seq, op })
@@ -24,7 +24,11 @@ it.live("change the list over HTTP, and keep it across a restart", () => effect 
   provide NodeServices.layer {
     try scoped(effect {
       const path = try Path.Path
-      const file = path.join(try (try FileSystem.FileSystem).makeTempDirectoryScoped(), "todos.json")
+      const fs = try FileSystem.FileSystem
+      const file = path.join(try fs.makeTempDirectoryScoped(), "todos.json")
+      const unrelated = `${file}.unrelated`
+      try fs.writeFileString(unrelated, "keep")
+      try fs.symlink(unrelated, `${file}.tmp`)
       const milk = request("ann", 1, create("ann-1", "milk"))
       const forged = request("dan", 1, create("dan-x", "forged"))
 
@@ -61,15 +65,19 @@ it.live("change the list over HTTP, and keep it across a restart", () => effect 
         const notJson = try send("{not json")
         const { version } = try store.get()
         const notSentAsJson = try send(JSON.stringify(request("zed", 1, { tag: "Remove", id: "eve-1" })), "text/plain")
+        const jsonlRejected = try send(JSON.stringify(request("zed", 2, { tag: "Remove", id: "eve-1" })), "application/jsonl")
+        const upperJsonAccepted = try send(JSON.stringify(request("zed", 3, create("zed-3", "upper"))), "Application/JSON; charset=utf-8")
         const after = (try store.get()).version
 
-        const s = (try (try HttpClient.get(snapshotRoute.instance.path)).json) as { version: number; todos: unknown[] }
+        const snapshotRes = try HttpClient.get(snapshotRoute.instance.path)
+        const s = (try snapshotRes.json) as { version: number; todos: unknown[] }
 
         // The page names the script Vite built for it; nothing outside the build is served.
         const index = try (try HttpClient.get("/")).text
         const response = try HttpClient.get(/<script type="module"[^>]* src="([^"]+)"/.exec(index)?.[1] ?? "/")
         const js = try response.text
         const outside = try HttpClient.get("/src/../package.json")
+        const untouched = try fs.readFileString(unrelated)
 
         try Effect.try(() => assert.deepStrictEqual({
           first: [first.status, first.body.ok, first.body.version],
@@ -78,8 +86,22 @@ it.live("change the list over HTTP, and keep it across a restart", () => effect 
           removed: [removed.body.ok, recreate.body.ok, recreate.body.todos.map((t) => [t.id, t.deleted])],
           forged: [squatted.body.ok, real.body.ok, real.body.todos.some((t) => t.id === "dan-1"), retried.body.ok],
           refuse: [refuse.status, created.body.ok],
-          malformed: [fraction.status, unknown.status, notJson.status, notSentAsJson.status, after === version],
-          snapshot: [s.version === version, s.todos.length],
+          malformed: [
+            fraction.status,
+            unknown.status,
+            notJson.status,
+            notSentAsJson.status,
+            jsonlRejected.status,
+            upperJsonAccepted.status,
+            after === version + 1,
+          ],
+          headers: [
+            snapshotRes.headers["x-content-type-options"],
+            snapshotRes.headers["x-frame-options"],
+            untouched,
+            parseSseFrameData(": keepalive\nevent: push\ndata: {\"version\":1}\n"),
+          ],
+          snapshot: [s.version === after, s.todos.length],
           page: [response.status, /javascript/.test(response.headers["content-type"] ?? ""), js.length > 0, outside.status],
         }, {
           first: [200, true, 1],
@@ -88,8 +110,9 @@ it.live("change the list over HTTP, and keep it across a restart", () => effect 
           removed: [true, false, [["ann-1", true]]],
           forged: [true, false, false, true],
           refuse: [400, true],
-          malformed: [400, 400, 400, 415, true],
-          snapshot: [true, 3],
+          malformed: [400, 400, 400, 415, 415, 200, true],
+          headers: ["nosniff", "DENY", "keep", "{\"version\":1}"],
+          snapshot: [true, 4],
           page: [200, true, true, 404],
         }))
 
@@ -142,7 +165,6 @@ it.live("change the list over HTTP, and keep it across a restart", () => effect 
       }
 
       // A file that holds no state the server saved stops it from starting, naming the file: spec/server.md, "The server holds the list, its version and a log of every request it answered"
-      const fs = try FileSystem.FileSystem
       const notJson = `${file}.notjson`
       const notAState = `${file}.empty`
       try fs.writeFileString(notJson, "not json")
@@ -193,7 +215,7 @@ it.live("two tabs, one of them offline for a while, end up with the server's lis
       try b.refresh()
 
       // spec/client.md, "Story: Hear back from the server": b's stream drops, b reconnects
-      try sync(dropConnections)
+      try dropConnections()
       try a.edit({ tag: "SetDone", id: eggs, done: true })
       const { version, todos } = try server.get()
       try until(b, (c) => c.seen === version)
@@ -230,7 +252,7 @@ it.live("a lone user's queued edits reach the server in order, and none is refus
     try a.edit({ tag: "SetDone", id: milk, done: true })
     try a.edit({ tag: "Rename", id: milk, title: "oat milk" })
     // spec/system.md, "Story: Editing alone is never refused": a stalled response must not hold the queue forever.
-    try sync(stallNextEvent)
+    try stallNextEvent()
     try a.goOnline()
     const c = try a.get()
     try Effect.try(() => assert.deepStrictEqual(

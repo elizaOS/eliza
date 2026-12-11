@@ -7,18 +7,17 @@ import {
   toWellFormedUnicode,
   type Action,
   type ActionResult,
+  type IAgentRuntime,
   type ProviderDataRecord,
 } from "@elizaos/core"
-import { codingWebSearch, publicWebFetch, webFetch, type WebFetchInput } from "../../gen/codingTools__fileSession.effect.vibe"
+import { codingWebSearch, codingWebSearchOffered, publicWebFetch, webFetch, type WebFetchInput } from "../../gen/codingTools__fileSession.effect.vibe"
 import { mayFetchPublicWeb } from "../../gen/codingTools__webGuard.effect.vibe"
 import {
-  DEFAULT_OUTPUT_MAX_BYTES,
-  DEFAULT_OUTPUT_MAX_LINES,
   failureToActionResult,
   given,
   settled,
   successActionResult,
-  truncateHead,
+  truncateHeadWithFooter,
 } from "../lib/format.vibe"
 import { envVar } from "../lib/security.vibe"
 
@@ -271,6 +270,13 @@ async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag"
   } catch (err) {
     return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
   }
+  const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (!fetched.ok) {
+    return failureToActionResult(
+      { reason: "io_error", message: `WEB_FETCH returned HTTP ${fetched.status}` },
+      { url: fetched.url, status: fetched.status, contentType: mime },
+    )
+  }
   const sizeCheck = mayFetchPublicWeb({
     killSwitchOff: false,
     isHttps: true,
@@ -285,26 +291,24 @@ async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag"
   if (!sizeCheck) {
     return failureToActionResult({ reason: "invalid_param", message: "response exceeds safety byte ceiling" })
   }
-  const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
   const extractPath = given(page.extract)
   let rendered = fetched.text
-  if (mime === "application/json" || mime.endsWith("+json")) {
-    if (extractPath) {
-      try {
-        const parsed = JSON.parse(fetched.text)
-        const extracted = resolveJsonPath(parsed, extractPath)
-        if (extracted === undefined) {
-          return failureToActionResult({ reason: "no_match", message: `extract path not found: ${extractPath}` })
-        }
-        rendered = typeof extracted === "string" ? extracted : JSON.stringify(extracted, null, 2)
-      } catch {
-        return failureToActionResult({ reason: "invalid_param", message: "response body is not valid JSON" })
-      }
+  if (extractPath) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(fetched.text)
+    } catch {
+      return failureToActionResult({ reason: "invalid_param", message: "extract requires a JSON response" })
     }
+    const extracted = resolveJsonPath(parsed, extractPath)
+    if (extracted === undefined) {
+      return failureToActionResult({ reason: "no_match", message: `extract path not found: ${extractPath}` })
+    }
+    rendered = typeof extracted === "string" ? extracted : JSON.stringify(extracted, null, 2)
   } else if (mime.includes("html")) {
     rendered = htmlToReadableText(fetched.text)
   }
-  const bounded = truncateHead(rendered, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  const bounded = truncateHeadWithFooter(rendered)
   const data: ProviderDataRecord = {
     url: fetched.url,
     status: fetched.status,
@@ -395,6 +399,7 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
   }
 
   const collected: string[] = []
+  let sawSearchOutcome = false
   for (const frame of frames) {
     if (typeof frame !== "object" || frame === null) continue
     const envelope = frame as {
@@ -420,13 +425,18 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
     if (Array.isArray(result.content)) {
       for (const item of result.content) {
         if (typeof item === "object" && item !== null && typeof (item as { text?: unknown }).text === "string") {
+          sawSearchOutcome = true
           const piece = (item as { text: string }).text.trim()
           if (piece.length > 0 && !isEmptySearchPayload(piece)) collected.push(piece)
         }
       }
     }
   }
-  if (collected.length === 0) return { kind: "empty" }
+  if (collected.length === 0) {
+    return sawSearchOutcome
+      ? { kind: "empty" }
+      : { kind: "error", message: "Public web search returned a malformed response" }
+  }
   return { kind: "ok", text: collected.join("\n\n") }
 }
 
@@ -462,22 +472,35 @@ export async function runCodingKeylessWebSearch(query: string, signal?: AbortSig
   return { text: parsed.text, provider: "parallel" }
 }
 
-export const webSearchAction: Action = defineAction(codingWebSearch, {
-  ...WEB_TOOL,
-  similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
-  description: "Search the public web for external docs or current facts.",
-  descriptionCompressed: "Search public web by query.",
-  describe: {
-    query: "Query",
-  },
-  validate: async () => isCodingWebSearchEnabled(),
-  summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
-  handle: {
-    SearchWeb: async (search) => settled(await searchWeb(search.query)),
-  },
-})
+const WEB_SEARCH_PLUGIN_ACTION = "WEB_SEARCH"
 
-async function searchWeb(query: string): Promise<ActionResult> {
+export function codingWebSearchAvailable(runtime: IAgentRuntime): boolean {
+  return codingWebSearchOffered({
+    searchEnabled: isCodingWebSearchEnabled(),
+    webSearchRegistered: runtime.actions.some(({ name }) => name === WEB_SEARCH_PLUGIN_ACTION),
+  })
+}
+
+export function createWebSearchAction(searcher: typeof runCodingKeylessWebSearch = runCodingKeylessWebSearch): Action {
+  return defineAction(codingWebSearch, {
+    ...WEB_TOOL,
+    similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
+    description: "Search the public web for external docs or current facts.",
+    descriptionCompressed: "Search public web by query.",
+    describe: {
+      query: "Query",
+    },
+    validate: async (runtime) => codingWebSearchAvailable(runtime),
+    summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
+    handle: {
+      SearchWeb: async (search) => settled(await searchWeb(searcher, search.query)),
+    },
+  })
+}
+
+export const webSearchAction: Action = createWebSearchAction()
+
+async function searchWeb(searcher: typeof runCodingKeylessWebSearch, query: string): Promise<ActionResult> {
   const disabledBy = webSearchDisabledBy()
   if (disabledBy !== undefined) {
     return failureToActionResult({ reason: "disabled", message: `CODING_WEB_SEARCH disabled via ${disabledBy}` })
@@ -486,14 +509,14 @@ async function searchWeb(query: string): Promise<ActionResult> {
     return failureToActionResult({ reason: "missing_param", message: "query is required" })
   }
   try {
-    const result = await runCodingKeylessWebSearch(query.trim())
+    const result = await searcher(query.trim())
     if (!result) {
       return failureToActionResult(
         { reason: "no_match", message: "search returned no usable results" },
         { action: "CODING_WEB_SEARCH", provider: null },
       )
     }
-    const bounded = truncateHead(result.text, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+    const bounded = truncateHeadWithFooter(result.text)
     const data: ProviderDataRecord = {
       action: "CODING_WEB_SEARCH",
       provider: result.provider,

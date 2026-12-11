@@ -68,15 +68,17 @@ export const promptTriggersServiceType = "prompt-triggers"
 export interface PromptTriggersApi extends Service {
   list(): Promise<readonly SavedTrigger[]>
   create(draft: TriggerDraft): Promise<TriggerWrite>
+  edit(id: string, draft: TriggerDraft, expected: RevisionCheck): Promise<TriggerWrite>
   setEnabled(id: string, on: boolean, expected: RevisionCheck): Promise<TriggerWrite>
   remove(id: string, expected: RevisionCheck): Promise<TriggerRemoval>
   runNow(id: string): Promise<Fired>
+  runs(id: string): Promise<readonly TriggerRun[] | undefined>
 }
 
 function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!): ServiceClass {
   return class PromptTriggersModule extends Service implements PromptTriggersApi {
     static override serviceType = promptTriggersServiceType
-    override capabilityDescription = "List, save, switch, remove and start the owner's prompt triggers"
+    override capabilityDescription = "List, save, edit, switch, remove and start the owner's prompt triggers, and read their runs"
 
     static override async start(runtime: IAgentRuntime): Promise<Service> {
       return new PromptTriggersModule(runtime)
@@ -90,6 +92,10 @@ function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!)
       return runPromise(port.create(draft))
     }
 
+    edit(id: string, draft: TriggerDraft, expected: RevisionCheck): Promise<TriggerWrite> {
+      return runPromise(port.edit(id, draft, expected))
+    }
+
     setEnabled(id: string, on: boolean, expected: RevisionCheck): Promise<TriggerWrite> {
       return runPromise(port.setEnabled(id, on, expected))
     }
@@ -100,6 +106,10 @@ function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!)
 
     runNow(id: string): Promise<Fired> {
       return runPromise(startRun(id))
+    }
+
+    runs(id: string): Promise<readonly TriggerRun[] | undefined> {
+      return runPromise(port.runs(id))
     }
 
     override stop(): Promise<void> {

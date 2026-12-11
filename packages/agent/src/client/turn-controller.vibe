@@ -1,14 +1,18 @@
 // spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Story: Get the reply to my message even when the stream drops"; spec/agent/client/turns.md, "A message is posted only to the bound room, one turn at a time, and never while a Stop is waiting or uncertain"; spec/agent/client/turns.md, "Stop is posted once for the posted turn, and only a receipt for its room and reason confirms it"; spec/agent/client/turns.md, "An uncertain Stop refuses the next send once and unbinds only the stopped conversation"; spec/agent/client/turns.md, "Binding another conversation or resetting starts a new generation with no open or stopped turn"; spec/agent/client/turns.md, "A stream that drops before its terminal frame is resent once without streaming under the same clientMessageId"; spec/agent/client/turns.md, "A conversation the agent no longer has ends the turn as a conversation failure and unbinds it"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/client/runtimeClient.md, "A request carries only device headers and the client id, a bounded few"
+// spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written"
 import {
   Machine, boundConversation, boundRoom, enabled, heldConversation, machine, stopConfirmedBy, stopReason, stopTurn, turnId,
   type Attempt, type ClientCall, type ClientStep, type Event, type StopReceipt, type StreamEnd, type TurnClient,
 } from "../../gen/agent__client__turns.effect.vibe"
+import { mayNarrateHandoff } from "../../gen/agent__conversation__replyStream.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { RuntimeRequestHeaders, RuntimeStream } from "./index.vibe"
 import type { Presentation } from "../../gen/agent__tasks.ts"
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- the schema declarations below read these schemas as values
 import { ActionResultFrame, CloudFundsCode, PlanAction, ProviderWait } from "./reply-frame.schema.vibe"
-import { readReplyStream, RefusedRequest, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
+import { asksForQuietActions } from "../conversation/action-receipt.vibe"
+import type { ShownStep } from "./reply-frame.schema.vibe"
+import { actionIntent, readReplyStream, RefusedRequest, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
 import { newClientMessageId, type ClientMessageId } from "./stopped-turn.vibe"
 
 export type TaskPresentation = Omit<Extract<Presentation, { tag: "Presented" }>, "tag">
@@ -42,7 +46,11 @@ export interface TurnMessage {
   readonly task?: { readonly taskId: TaskPresentation["taskId"]; readonly expectedEpoch: TaskPresentation["epoch"] }
 }
 
-export interface TurnOptions { readonly stream?: ReplyStreamHooks; readonly headers?: RuntimeRequestHeaders }
+interface TurnStreamHooks extends ReplyStreamHooks {
+  readonly onNarration?: (text: string) => void
+}
+
+export interface TurnOptions { readonly stream?: TurnStreamHooks; readonly headers?: RuntimeRequestHeaders }
 
 export interface TurnTransport {
   request(path: string, body?: unknown, headers?: RuntimeRequestHeaders): Promise<unknown>
@@ -165,14 +173,32 @@ function settle(session: Session, step: Stepped | undefined): Promise<StopResult
   return waiting && session.stopping !== undefined ? session.stopping : Promise.resolve(idle)
 }
 
-function guarded(hooks: ReplyStreamHooks, signal: AbortSignal): ReplyStreamHooks {
+export function stepNarration(steps: readonly ShownStep[], previousCount: number, quiet: boolean, intent?: string): string | undefined {
+  const next = steps.at(-1)
+  const previous = steps.at(-2)
+  if (next === undefined || previous === undefined || !mayNarrateHandoff(quiet, previousCount, steps.map((step) => step.status === "running"))) return undefined
+  const outcome = previous.status === "not_done" ? "That step didn’t finish."
+    : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
+    : previous.label.startsWith("Using ") ? `I’ve finished that step in ${previous.label.slice(6)}.` : "I’ve finished that step."
+  return `${outcome} Next I’ll ${intent ?? actionIntent(next.name, next.label)}.`
+}
+
+function guarded(hooks: TurnStreamHooks, signal: AbortSignal, quiet: boolean): ReplyStreamHooks {
   const live = <A extends unknown[]>(hook: ((...args: A) => void) | undefined) =>
     hook === undefined ? undefined : (...args: A) => { if (!signal.aborted) hook(...args) }
   const preview = live(hooks.onPreview)
   const acknowledgment = live(hooks.onAcknowledgment)
   const status = live(hooks.onStatus)
   const tool = live(hooks.onTool)
-  const steps = live(hooks.onSteps)
+  const showSteps = live(hooks.onSteps)
+  const narrate = live(hooks.onNarration)
+  let lastStepCount = 0
+  const steps = narrate === undefined ? showSteps : (snapshot: readonly ShownStep[]) => {
+    showSteps?.(snapshot)
+    const words = stepNarration(snapshot, lastStepCount, quiet)
+    lastStepCount = snapshot.length
+    if (words !== undefined) narrate(words)
+  }
   const ready = live(hooks.onReady)
   return {
     ...(preview === undefined ? {} : { onPreview: preview }), ...(acknowledgment === undefined ? {} : { onAcknowledgment: acknowledgment }),
@@ -213,13 +239,13 @@ function failed(error: unknown): Posted {
   return why === "AccountChanged" ? { ending: "ConversationGone" } : unsent.has(why) ? { ending: "NotDispatched" } : { ending: "Dropped" }
 }
 
-async function post(session: Session, record: ConversationRecord, body: object, attempt: Attempt, options: TurnOptions, signal: AbortSignal): Promise<Posted> {
+async function post(session: Session, record: ConversationRecord, body: TurnMessage & { readonly clientMessageId: ClientMessageId }, attempt: Attempt, options: TurnOptions, signal: AbortSignal): Promise<Posted> {
   const path = `/api/conversations/${encodeURIComponent(record.id)}/messages`
   try {
     if (attempt !== "Streamed") return buffered(await session.transport.request(path, body, options.headers))
     const opened = await session.transport.stream(`${path}/stream`, body, signal, options.headers)
     if (opened.status < 200 || opened.status > 299) return refusal(opened.status, refusedStream, refusedStream)
-    return streamed(await readReplyStream(opened.body, guarded(options.stream ?? {}, signal), signal))
+    return streamed(await readReplyStream(opened.body, guarded(options.stream ?? {}, signal, asksForQuietActions(body.text)), signal))
   } catch (error) {
     return failed(error)
   }

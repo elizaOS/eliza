@@ -24,7 +24,8 @@ export interface BoxWant {
   readonly pinned: string | null;
 }
 
-export interface BoxStatus { readonly name: string; readonly state: string; readonly detail: string }
+/** `stoppedAt`: when the provider stopped it, for a stopped sandbox it can say so of. */
+export interface BoxStatus { readonly name: string; readonly state: string; readonly detail: string; readonly stoppedAt?: number }
 
 /** The box a worktree already has: reachable, stopped by its provider (`name`), or none yet. */
 export type Existing = { readonly kind: "box"; readonly box: Box } | { readonly kind: "stopped"; readonly name: string } | { readonly kind: "none" };
@@ -39,11 +40,13 @@ export interface Provider {
   recover(want: BoxWant, failed: Box): Promise<Box>;
   /** Called at run start and while a run lasts; providers that auto-stop extend their timer. */
   keepAlive(box: Box, want: BoxWant): Promise<void>;
-  /** How a box keeps itself on while it has work; null when this provider's boxes never stop. */
-  stayOn(): StayOn | null;
+  /** How `box` keeps itself on while it has work; null when this provider's boxes never stop. */
+  stayOn(box: Box): StayOn | null;
   list(): Promise<BoxStatus[]>;
   stop(name: string): Promise<void>;
   destroy(name: string): Promise<void>;
+  /** Deletes the box only if its provider still reports it stopped; says whether it did. */
+  destroyIfStopped?(name: string): Promise<boolean>;
   /** Null: this provider's boxes are always on and keep their own state, so none starts as a copy of another. */
   readonly images: ImageStore | null;
 }
@@ -102,13 +105,22 @@ export function sshRun(target: SshTarget, command: string, options: { input?: st
     child.stdin.on("error", () => undefined);
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-    const timer = options.timeoutMs ? setTimeout(() => child.kill("SIGTERM"), options.timeoutMs) : null;
+    let killTimer: NodeJS.Timeout | null = null;
     const finish = (result: { code: number; stdout: Buffer; stderr: string }) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       resolve(result);
     };
+    const timer = options.timeoutMs ? setTimeout(() => {
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        finish({ code: 124, stdout: Buffer.concat(out), stderr: stderr || `ssh timed out after ${options.timeoutMs}ms` });
+      }, 2000);
+      killTimer.unref();
+    }, options.timeoutMs) : null;
     child.on("error", (error) => finish({ code: 255, stdout: Buffer.alloc(0), stderr: error.message }));
     child.on("close", (code) => finish({ code: code ?? 255, stdout: Buffer.concat(out), stderr }));
     child.stdin.end(options.input ?? "");
