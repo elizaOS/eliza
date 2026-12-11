@@ -6,6 +6,7 @@ import {
   ModelType,
   MODEL_PROVIDER_ATTEMPTS,
   MODEL_USAGE_RESULT,
+  normalizeProviderUsage,
   providerRetryAfterMs,
   type GenerateTextParams,
   type GenerateTextResult,
@@ -247,13 +248,13 @@ import { assertLeaseBeforeAttemptSafe, checkOutputComplete, createLeaseGuardSafe
 function toTokenUsage(reported: typeof usageSchema.Type): TokenUsage {
   const cachedTokens = reported.prompt_tokens_details?.cached_tokens
   const reasoningTokens = reported.completion_tokens_details?.reasoning_tokens
-  return {
+  return normalizeProviderUsage({
     promptTokens: reported.prompt_tokens,
     completionTokens: reported.completion_tokens,
     totalTokens: reported.total_tokens,
     ...(typeof cachedTokens === "number" ? { cacheReadInputTokens: cachedTokens } : {}),
     ...(typeof reasoningTokens === "number" ? { reasoningTokens } : {}),
-  }
+  })
 }
 
 function observed<T>(promise: Promise<T>): Promise<T> {
