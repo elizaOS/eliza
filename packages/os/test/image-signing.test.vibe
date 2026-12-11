@@ -309,6 +309,24 @@ it.live("passes bounded default --threads for key-files and 1 for managed signin
     assert.strictEqual(threadsFlagValue(defaultKeyFiles.commands[0]?.args ?? []), String(expectedKeyFileThreads))
     assert.strictEqual(threadsFlagValue(defaultKeyFiles.commands[1]?.args ?? []), undefined)
 
+    const previous = { file: fixture.baseRequest.targetFiles, sha256: fixture.baseRequest.targetFilesSha256 }
+    const withAdditional = try signRelease(try signReleaseRequest({ ...fixture.baseRequest, additionalIncrementalSources: [previous] }, true))
+    assert.deepEqual(withAdditional.commands.slice(0, 2), defaultKeyFiles.commands)
+    assert.deepEqual(withAdditional.commands[2]?.args.slice(-4), [
+      "-i", path.resolve(previous.file), defaultKeyFiles.commands[1]?.args.at(-2),
+      path.join(fixture.baseRequest.out, `incremental-${previous.sha256}.zip`),
+    ])
+    for (const request of [
+      { additionalIncrementalSources: [previous, previous] },
+      { incrementalFrom: previous, additionalIncrementalSources: [previous] },
+      { additionalIncrementalSources: [{ ...previous, sha256: "0".repeat(64) }] },
+      { retainedIncremental: { source: previous, signedTarget: previous, unsignedTarget: previous, releaseRecord: previous } },
+    ]) {
+      const failure = (signRelease(try signReleaseRequest({ ...fixture.baseRequest, ...request }, true)) |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.isNotEmpty(failure)
+    }
+
     const defaultManaged = try signRelease(try signReleaseRequest({
       ...fixture.baseRequest,
       keysDir: fixture.managedKeysDir,
