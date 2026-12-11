@@ -42,7 +42,11 @@ A cancellation or recovery may finish a reserved entry, and the provider may fin
 
 ```quint
 pure def canMarkApplying(entry: Entry, attemptId: str): bool =
-  attemptId != "" and match entry { | Reserved(saved) => true | _ => false }
+  attemptId != "" and match entry {
+    | Reserved(saved) => true
+    | Applying(saved) => saved.attemptId == attemptId
+    | _ => false
+  }
 pure def markApplying(entry: Entry, attemptId: str): Entry = match entry {
   | Reserved(saved) => Applying({ reserved: { ownerScope: saved.ownerScope, proposalId: saved.proposalId, operationId: saved.operationId, operationHash: saved.operationHash, recordDigest: saved.recordDigest }, attemptId: attemptId })
   | _ => entry
