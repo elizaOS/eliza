@@ -481,6 +481,16 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         async () => await postRoute!.handler(makeRouteInput({ body: { meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "zoom" } })),
       )
       try Effect.try(() => assert.strictEqual((mismatchPost as { status: number }).status, 400))
+      for (const malformed of [
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", botName: 123 },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", language: {} },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", calendarEventId: [] },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", retainAudio: "false" },
+        { meetingUrl: "https://meet.google.com/abc-defg-hij", maxDurationMs: "60000" },
+      ]) {
+        const malformedPost = try Effect.tryPromise(async () => await postRoute!.handler(makeRouteInput({ body: malformed })))
+        try Effect.try(() => assert.strictEqual((malformedPost as { status: number }).status, 400))
+      }
       const getMissing = routes.find((r) => r.method === "GET" && r.path === "/api/meetings/{id}")
       const notFound = try Effect.tryPromise(async () => await getMissing!.handler(makeRouteInput({ params: { id: transcriptId } })))
       try Effect.try(() => assert.strictEqual((notFound as { status: number }).status, 404))
@@ -598,6 +608,44 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
 
         const cues = parseWebVtt(vttBody)
         try Effect.try(() => assert.strictEqual(cues.length, 2))
+        try Effect.try(() => assert.strictEqual(cues[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(cues[1]?.speakerLabel, "Bob"))
+        const voiceTagged = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "1",
+            "00:00:01.000 --> 00:00:03.500",
+            "<v Alice>Welcome to the sprint review.</v>",
+            "",
+            "2",
+            "00:00:04.000 --> 00:00:07.000",
+            "<v Bob>All formal proofs are green.",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(voiceTagged.length, 2))
+        try Effect.try(() => assert.strictEqual(voiceTagged[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(voiceTagged[0]?.text, "Welcome to the sprint review."))
+        try Effect.try(() => assert.strictEqual(voiceTagged[1]?.speakerLabel, "Bob"))
+        try Effect.try(() => assert.strictEqual(voiceTagged[1]?.text, "All formal proofs are green."))
+        const escapedVoice = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "1",
+            "00:00:01.000 --> 00:00:03.500",
+            "<v A &amp; B>Hello</v>",
+            "",
+            "2",
+            "00:00:04.000 --> 00:00:07.000",
+            "<v Alice>Alice: Hello again.</v>",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(escapedVoice.length, 2))
+        try Effect.try(() => assert.strictEqual(escapedVoice[0]?.speakerLabel, "A & B"))
+        try Effect.try(() => assert.strictEqual(escapedVoice[0]?.text, "Hello"))
+        try Effect.try(() => assert.strictEqual(escapedVoice[1]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(escapedVoice[1]?.text, "Hello again."))
         const botArtifact = try Effect.try(() =>
           buildZoomBotMeetingArtifact({
             artifactId: "zoom-bot:1",
@@ -609,6 +657,39 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }),
         )
         try Effect.try(() => assert.strictEqual(botArtifact.transcriptSpans.length, 1))
+        const collidingArtifact = try Effect.try(() =>
+          buildZoomBotMeetingArtifact({
+            artifactId: "zoom-bot:2",
+            meetingId: "123456789",
+            title: "Zoom Sync",
+            participants: [
+              { id: "u1", displayName: "李雷" },
+              { id: "u2", displayName: "韩梅梅" },
+              { id: "u3", displayName: "Ann Lee" },
+              { id: "u4", displayName: "Ann-Lee" },
+            ],
+            segments: [
+              { id: "seg-1", speakerLabel: "李雷", startMs: 0, endMs: 1000, text: "One", words: [] },
+              { id: "seg-2", speakerLabel: "韩梅梅", startMs: 1000, endMs: 2000, text: "Two", words: [] },
+              { id: "seg-3", speakerLabel: "Ann Lee", startMs: 2000, endMs: 3000, text: "Three", words: [] },
+              { id: "seg-4", speakerLabel: "Ann-Lee", startMs: 3000, endMs: 4000, text: "Four", words: [] },
+              { id: "seg-5", speakerLabel: "李雷", startMs: 4000, endMs: 5000, text: "Five", words: [] },
+            ],
+            audio: { id: "a".repeat(64), url: `/api/media/${"a".repeat(64)}.wav`, checksum: "a".repeat(64), mimeType: "audio/wav" },
+          }),
+        )
+        try Effect.try(() => {
+          assert.deepStrictEqual(
+            collidingArtifact.diarizedSpeakers.map((speaker) => speaker.name?.displayName),
+            ["李雷", "韩梅梅", "Ann Lee", "Ann-Lee"],
+          )
+          assert.strictEqual(new Set(collidingArtifact.transcriptSpans.map((span) => span.speakerId)).size, 4)
+          assert.strictEqual(collidingArtifact.transcriptSpans[4]?.speakerId, collidingArtifact.transcriptSpans[0]?.speakerId)
+          assert.deepStrictEqual(
+            collidingArtifact.diarizedSpeakers.map((speaker) => speaker.platformParticipantIds),
+            [["u1"], ["u2"], ["u3"], ["u4"]],
+          )
+        })
         try Effect.try(() => assert.strictEqual(classifyZoomImportError({ status: 401 })?.reason, "revoked_access"))
 
         const longSegments = Array.from({ length: 100 }, (_, i) => ({
@@ -828,6 +909,25 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const ownerSessions = (statusOwner as { data?: { sessions?: Array<{ transcriptId: string | null }> } }).data?.sessions ?? []
       try Effect.try(() => assert.strictEqual(ownerSessions[0]?.transcriptId, txId))
 
+      const manySessions = Array.from({ length: 16 }, (_, i) => ({
+        ...capDone,
+        id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}` as UUID,
+        requestedAt: 1000 + i,
+      }))
+      const statusService = new MeetingService(runtime)
+      Object.assign(statusService, { listSessions: () => manySessions })
+      registerService("meetings", statusService)
+      const statusMany = try Effect.tryPromise(async () =>
+        meetingsAction.handler(runtime, { content: { text: "status" } } as Memory, ownerState, { parameters: { op: "status" } }),
+      )
+      const manyText = (statusMany as { text?: string }).text ?? ""
+      const manyData = (statusMany as { data?: { sessions?: unknown[]; totalSessions?: number } }).data
+      try Effect.try(() => assert.strictEqual(manyText.split("\n")[0], "Meetings (16, showing first 15):"))
+      try Effect.try(() => assert.strictEqual(manyText.split("\n").length, 16))
+      try Effect.try(() => assert.strictEqual(manyData?.sessions?.length, 15))
+      try Effect.try(() => assert.strictEqual(manyData?.totalSessions, 16))
+      registerService("meetings", service)
+
       const routes = meetingsRoutes(() => service)
       const postJoin = routes.find((r) => r.method === "POST" && r.path === "/api/meetings")!
       const postImport = routes.find((r) => r.method === "POST" && r.path === "/api/meetings/import/zoom")!
@@ -920,6 +1020,73 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(audioFetchCount, 0))
       }
       try Effect.ensuring(zeroBudgetBody, Effect.ignore(Effect.promise(() => zeroBudgetServer.close())))
+    },
+  )
+
+  it.effect('Google roster records epoch join/leave times and re-announces a rejoined participant (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const joined: Array<{ id: string; displayName: string; joinedAtMs?: number }> = []
+      const left: Array<{ id: string; atMs: number }> = []
+      const startMs = 1_700_000_000_000
+      let nowMs = startMs
+      let domState: { names: string[]; speaking: string[] } = { names: [], speaking: [] }
+      const identity = new GoogleSpeakerIdentity(
+        {} as never,
+        {
+          pushSpeakerAudio: () => undefined,
+          setSpeakerName: () => undefined,
+          flushSpeaker: () => undefined,
+          participantJoined: (p) => joined.push({ id: p.id, displayName: p.displayName, joinedAtMs: p.joinedAtMs }),
+          participantLeft: (id, atMs) => left.push({ id, atMs }),
+        },
+        "Eliza Bot",
+        { readState: async () => domState, now: () => nowMs },
+      )
+      nowMs = startMs + 45_000
+      domState = { names: ["Priya"], speaking: ["Priya"] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.strictEqual(joined.length, 1))
+      try Effect.try(() => assert.strictEqual(joined[0]?.joinedAtMs, startMs + 45_000))
+      nowMs = startMs + 75_000
+      domState = { names: [], speaking: [] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.strictEqual(left.length, 1))
+      try Effect.try(() => assert.strictEqual(left[0]?.atMs, startMs + 75_000))
+      nowMs = startMs + 90_000
+      domState = { names: ["Priya"], speaking: ["Priya"] }
+      try Effect.tryPromise(() => identity.pollRoster())
+      try Effect.try(() => assert.strictEqual(joined.length, 2))
+      try Effect.try(() => assert.strictEqual(joined[1]?.joinedAtMs, startMs + 90_000))
+      identity.stop()
+    },
+  )
+
+  it.effect('A rejoined participant emits a meeting-status update with the participant present again (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const { runtime, broadcasts } = try makeRuntime()
+      const service = new MeetingService(runtime, {
+        adapters: new Map(),
+        createPipeline: () => undefined as never,
+      })
+      const session = {
+        id: "00000000-0000-4000-8000-000000000001",
+        platform: "google_meet",
+        status: "active",
+        participants: [],
+        pipeline: { participantJoined: () => undefined, participantLeft: () => undefined },
+      }
+      const sink = (service as unknown as { rosterTrackingSink: (session: unknown) => { participantJoined: (p: { id: string; displayName: string; joinedAtMs: number }) => void; participantLeft: (id: string, atMs: number) => void } }).rosterTrackingSink(session)
+      sink.participantJoined({ id: "p-1", displayName: "Priya", joinedAtMs: 100 })
+      sink.participantLeft("p-1", 200)
+      const statusCount = () => broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").length
+      const beforeRejoin = statusCount()
+      sink.participantJoined({ id: "p-1", displayName: "Priya", joinedAtMs: 300 })
+      const lastStatus = broadcasts.filter((b) => (b as { type?: string }).type === "meeting-status").at(-1) as { session: { participants: Array<{ id: string; leftAtMs?: number }> } } | undefined
+      try Effect.try(() => {
+        assert.strictEqual(statusCount(), beforeRejoin + 1)
+        assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
+      })
+      try Effect.tryPromise(() => service.stop())
     },
   )
 })

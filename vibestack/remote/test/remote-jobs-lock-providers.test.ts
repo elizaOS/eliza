@@ -7,6 +7,7 @@ import { addressOf, boatProvider, boatTypeFor, findKey, jsonValues } from "../bo
 import { judge, keepOn, openJournal, PREPARE_MS, replaces, stallCpuMs, type JobClock, type Lifetime, type Replacing } from "../job.ts";
 import { withLock, withLockBy } from "../lock.ts";
 import { findWorktree, normalizeOrigin, readState } from "../machine.ts";
+import { sandboxOf } from "../box.ts";
 import { providerFor } from "../provider.ts";
 import { decodeFromBox, type FromBox, type Numbered, type RunRecord } from "../wire.ts";
 import { dirs, fakeTools, git, registerCleanup, repo, write } from "./helpers.ts";
@@ -283,9 +284,14 @@ describe("providers", () => {
     dirs.push(cache);
     vi.stubEnv("XDG_CACHE_HOME", cache);
     try {
-      expect(boatProvider("boat", { kind: "boat" }).stayOn()).toEqual({ argv: ["boat", "extend", "self", "--ttl", "1800"], everyMs: 240_000, idleMs: 1_800_000 });
-      expect(boatProvider("boat", { kind: "boat", idleMinutes: 12 }).stayOn()).toEqual({ argv: ["boat", "extend", "self", "--ttl", "720"], everyMs: 240_000, idleMs: 720_000 });
-      expect(providerFor({ defaultProvider: "pool", providers: { pool: { kind: "ssh", boxes: [] } }, homeFiles: [], onUnavailable: "fail" }, null).stayOn()).toBeNull();
+      const box = { name: "bx_abc123" } as Parameters<ReturnType<typeof boatProvider>["stayOn"]>[0];
+      expect(boatProvider("boat", { kind: "boat" }).stayOn(box)).toEqual({ argv: ["boat", "extend", "bx_abc123", "--ttl", "1800"], everyMs: 240_000, idleMs: 1_800_000 });
+      expect(boatProvider("boat", { kind: "boat", idleMinutes: 12 }).stayOn(box)).toEqual({ argv: ["boat", "extend", "bx_abc123", "--ttl", "720"], everyMs: 240_000, idleMs: 720_000 });
+      expect(sandboxOf({ argv: ["boat", "extend", "bx_abc123", "--ttl", "720"], everyMs: 1, idleMs: 1 })).toBe("bx_abc123");
+      expect(sandboxOf({ argv: ["/usr/local/bin/boat", "extend", "bx_abc123"], everyMs: 1, idleMs: 1 })).toBe("bx_abc123");
+      expect(sandboxOf({ argv: ["boat", "extend", "self"], everyMs: 1, idleMs: 1 })).toBeUndefined();
+      expect(sandboxOf({ argv: ["other", "extend", "bx_abc123"], everyMs: 1, idleMs: 1 })).toBeUndefined();
+      expect(providerFor({ defaultProvider: "pool", providers: { pool: { kind: "ssh", boxes: [] } }, homeFiles: [], onUnavailable: "fail" }, null).stayOn(box)).toBeNull();
     } finally {
       vi.unstubAllEnvs();
     }

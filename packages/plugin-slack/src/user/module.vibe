@@ -138,9 +138,10 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       }.pipe(Effect.orElseSucceed(() => []))),
       resolveTargets: (query) => runPromise(effect {
         const wanted = query.trim().replace(/^[#@]/, "").toLowerCase()
-        const rooms = (try workspaces.recent(account.accountId, 1000)).filter((conversation) => conversation.name.toLowerCase().includes(wanted)).slice(0, 10)
+        const all = try workspaces.allConversations(account.accountId)
+        const rooms = all.filter((conversation) => conversation.name.toLowerCase().includes(wanted)).slice(0, 10)
         const people = try workspaces.users(account.accountId, wanted)
-        const directs = (try workspaces.recent(account.accountId, 1000)).filter((conversation) => conversation.kind === "direct")
+        const directs = all.filter((conversation) => conversation.kind === "direct")
         return [
           ...rooms.map((conversation): MessageConnectorTarget => ({ target: { source: "slack", accountId: account.accountId, channelId: conversation.id }, label: conversation.name, kind: "channel" })),
           ...people.slice(0, 10).flatMap((user): MessageConnectorTarget[] => {
