@@ -274,7 +274,7 @@ function fakeCloud() {
       }
       if (at === "/gmail/read") {
         const id = url.searchParams.get("messageId") ?? ""
-        return { message: wireCard(card(id)), bodyText: `Body of ${id}, see https://example.com/a). Host (https://[2001:db8::1].). Article https://example.com/wiki[Article]. Note https://example.com/note[1]]. Bare https://example.com/bare]. Page https://en.wikipedia.org/wiki/Foo_(bar).`, bodyHtml: null, bodyHtmlStatus: "none", attachments: [], authenticationResults: null }
+        return { message: wireCard(card(id)), bodyText: `Body of ${id}, see https://example.com/a). Host (https://[2001:db8::1].). Article https://example.com/wiki[Article]. Note https://example.com/note[1]]. Bare https://example.com/bare]. Page https://en.wikipedia.org/wiki/Foo_(bar). Template https://example.com/{id}. Note https://example.com/note{1}}. Bare https://example.com/brace}.`, bodyHtml: null, bodyHtmlStatus: "none", attachments: [], authenticationResults: null }
       }
       if (at === "/gmail/inbox-v1/capabilities") {
         return { version: 1, from: "ana@example.com", kinds: kindsOf(connection(url.searchParams.get("grantId") ?? "")?.capabilities ?? []), attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: state.attachmentMaxBytes } }
@@ -397,6 +397,9 @@ it.effect(`Page a folder once per message, notice a changed mailbox, and keep ca
     { href: "https://example.com/note[1]", text: "https://example.com/note[1]" },
     { href: "https://example.com/bare", text: "https://example.com/bare" },
     { href: "https://en.wikipedia.org/wiki/Foo_(bar)", text: "https://en.wikipedia.org/wiki/Foo_(bar)" },
+    { href: "https://example.com/%7Bid%7D", text: "https://example.com/{id}" },
+    { href: "https://example.com/note%7B1%7D", text: "https://example.com/note{1}" },
+    { href: "https://example.com/brace", text: "https://example.com/brace" },
   ])
   try caches.rememberBody({ key: "m1", account: "grant-a", at: now, body })
   assert.isTrue((try caches.body("m1", now + 1000))?.skipsRead)
