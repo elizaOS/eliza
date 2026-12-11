@@ -328,6 +328,37 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(searchRes.text, searchRes.text?.toWellFormed())
     })
   })
+
+  it.effect("Clips a search-result hit at 180 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const astralHit = "x".repeat(179) + "\u{1F600}"
+    const searchSvc = {
+      searchConnectorMessages: async () => [{ id: "msg-1", authorName: "Alice", content: astralHit }],
+      getAccountSettings: () => ({ dmPolicy: "DiscordDmPairing", groupMode: "DiscordGroupAllowlist", shouldRespondOnlyToMentions: false, shouldIgnoreBotMessages: false }),
+      voice: {},
+    }
+    const searchRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: searchSvc },
+    )
+    const searchReplies: string[] = []
+    const searchRes = try promise(() => handleSlashCommand("search", {
+      runtime: searchRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "USER",
+      options: { query: "x" },
+      reply: async (text) => { searchReplies.push(text) },
+    }))
+    try Effect.try(() => {
+      assert.isTrue(searchRes.handled)
+      assert.strictEqual(searchReplies.length, 1)
+      assert.strictEqual(searchReplies[0], `- **Alice** (msg-1): ${"x".repeat(179)}`)
+      assert.strictEqual(searchReplies[0]?.length, 200)
+      assert.strictEqual(searchReplies[0], searchReplies[0]?.toWellFormed())
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
