@@ -96,6 +96,7 @@ it.effect(`Sanitize inert mail previews, links, and headers without leaking HTML
   assert.isNull(safeMailLink({ href: "javascript:alert(1)", text: "click" }))
   assert.isNull(safeMailLink({ href: "https://example.com/\r\nX-Hdr: 1", text: "bad" }))
   assert.deepEqual(safeMailLink({ href: "https://example.com/path", text: "  " }), { href: "https://example.com/path", text: "example.com" })
+  assert.deepEqual(safeMailLink({ href: "https://example.com/path", text: `${"a".repeat(199)}\u{1F600}tail` }), { href: "https://example.com/path", text: `${"a".repeat(199)}\uFFFD` })
 
   const manyUrls = Array.from({ length: 55 }, (_, i) => `https://example.com/item/${i}`).join(" ")
   const extracted = extractMailLinks(manyUrls, 50)
