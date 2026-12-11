@@ -846,7 +846,6 @@ it(`A compaction checkpoint whose boundary is the first shown message still carr
     { id: "a3", fromUser: false, text: `Recent answer ${padding}` },
   ]
   const compacted = compactHistory(long, { compactThresholdTokens: 300, keepRecentTokens: 150 })
-  // The caller passes only the shown window, so the previous boundary is now index 0.
   const shownFromBoundary = long.slice(compacted.boundary)
   const carried = compactHistory(shownFromBoundary, {
     compactThresholdTokens: 650,
