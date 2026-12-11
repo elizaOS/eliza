@@ -592,6 +592,7 @@ export class MeetingService extends Service {
     if (existing) {
       existing.leftAtMs = undefined
       existing.displayName = participant.displayName
+      this.emitter.emitStatus(this.toDto(session))
       return existing
     }
     const entityId = createUniqueUuid(

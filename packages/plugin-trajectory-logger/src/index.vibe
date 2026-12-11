@@ -422,7 +422,7 @@ export class TrajectoryLoggerService extends Service {
       active.reward += reward
       return
     }
-    const completed = this.completedList.find((item) => item.trajectoryId === trajectoryId)
+    const completed = this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
     if (completed) completed.reward += reward
   }
 
@@ -461,7 +461,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
-    const found = this.activeMap.get(trajectoryId) ?? this.completedList.find((item) => item.trajectoryId === trajectoryId)
+    const found = this.activeMap.get(trajectoryId) ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
     return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
   }
 
@@ -575,7 +575,7 @@ export const trajectoryInspectorRoutes: readonly TrajectoryInspectorRoute[] = [
   },
   {
     method: "GET",
-    path: "/api/trajectories/:id",
+    path: "/api/trajectories/{id}",
     name: "trajectory-detail",
     handler: (service, req) => {
       const id = req.params?.id

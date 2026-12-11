@@ -955,6 +955,38 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     })
   }))
 
+  it.live("reads a direct message past the 1000 most recently active conversations (spec/slack/accounts.md, \"The Slack actions read a connected workspace for the owner\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
+    const { routes = [], actions = [], init } = built.plugin
+    try promise(() => Promise.resolve(init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = runAgent
+
+    try promise(async () => {
+      slack.addUser({ id: "UQUIET", name: "quiet.peer", real_name: "Quiet Peer" })
+      for (let index = 0; index < 1001; index++) {
+        slack.addChannel({ id: `CFILL${index}`, name: `filler-${index}`, kind: "channel", members: [slack.owner] })
+      }
+      slack.addChannel({
+        id: "DQUIET", name: "DQUIET", kind: "im", members: [slack.owner, "UQUIET"], peer: "UQUIET",
+        messages: [{ ts: "1700000070.000000", user: "UQUIET", text: "the quiet discussion" }],
+      })
+      const started = await run(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await run(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+
+      const read = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { person: "quiet.peer", limit: 10 })
+      assert.deepEqual([read?.success, read?.data?.channel], [true, "DQUIET"])
+      assert.include(read?.text ?? "", "the quiet discussion")
+
+      const targets = await host.connectors.get("T1")?.resolveTargets?.("quiet", { runtime: host.runtime })
+      assert.ok(targets?.some((target) => target.target.channelId === "DQUIET"))
+    })
+  }))
+
   it.effect("Upload photos and files to Slack channels and threads with strict payload, scope, and error checks (spec/slack/screen.md, \"Story: Browse my Slack workspaces from the device\"; spec/slack/accounts.md, \"Slack requests explain a missing connection and act only while a workspace is connected\")", () => effect {
     assert.include(slackUserScopes.split(","), "files:write")
     const slack = try promise(() => startFakeSlack())
