@@ -283,15 +283,16 @@ export class FormService extends Service {
   }
 
   unregisterSubmissionCallback(callbackId: string): boolean {
-    const existing = this.callbacks.get(callbackId)
+    const cleanId = callbackId.trim()
+    const existing = this.callbacks.get(cleanId)
     if (existing === undefined) return false
-    this.callbacks.set(callbackId, { ...existing, meta: { ...existing.meta, active: false } })
+    this.callbacks.set(cleanId, { ...existing, meta: { ...existing.meta, active: false } })
     return true
   }
 
   listSubmissionCallbacks(formId?: string): readonly SubmissionCallback[] {
     const all = [...this.callbacks.values()].map((entry) => entry.meta)
-    return formId === undefined ? all : all.filter((entry) => entry.formId === formId)
+    return formId === undefined ? all : all.filter((entry) => entry.formId === formId.trim())
   }
 
   effect readSessionEffect(ref: FormReference) {

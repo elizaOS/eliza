@@ -2334,6 +2334,31 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
   assert.strictEqual(cardSwapped.includes(visa19Grouped), false)
   assert.strictEqual(try Effect.try(() => cardSwap.restoreText(cardSwapped)), cardInput)
 
+  const slackLegacyToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+  const slackRefreshToken = ["xoxe-", "1-", "abcdefghij1234567890"].join("")
+  const slackBotToken = ["xoxb-", "123456789012-", "1234567890123-", "AbCdEfGhIjKlMnOpQrStUv"].join("")
+  assert.deepStrictEqual(
+    {
+      slackLegacy: detectPii(`Token ${slackLegacyToken} end`).map((m) => [m.kind, m.value]),
+      slackRefresh: detectPii(`Token ${slackRefreshToken} end`).map((m) => [m.kind, m.value]),
+      slackBot: detectPii(`Token ${slackBotToken} end`).map((m) => [m.kind, m.value]),
+      slackShort: detectPii("Token xoxe-1-abc end").map((m) => [m.kind, m.value]),
+      slackWord: detectPii("say xoxo to your friends").map((m) => [m.kind, m.value]),
+    },
+    {
+      slackLegacy: [["slack-token", slackLegacyToken]],
+      slackRefresh: [["slack-token", slackRefreshToken]],
+      slackBot: [["slack-token", slackBotToken]],
+      slackShort: [],
+      slackWord: [],
+    },
+  )
+  const slackSwap = new SecretSwapSession()
+  const slackInput = `Deploy with ${slackLegacyToken} today.`
+  const slackSwapped = try Effect.try(() => slackSwap.substituteText(slackInput))
+  assert.strictEqual(slackSwapped.includes(slackLegacyToken), false)
+  assert.strictEqual(try Effect.try(() => slackSwap.restoreText(slackSwapped)), slackInput)
+
   const emptyUserGitUrl = "https://:tok_secret_12345@github.com/org/repo.git"
   const emptyUserRedisUrl = "redis://:s3cr3tpass@redis-internal:6379/0"
   assert.deepStrictEqual(
@@ -5272,6 +5297,8 @@ it("Redact multi-word quoted values followed by characters outside the closing d
     ['admin_password="admin"', 'admin_password="***"'],
     ['{"password":"password"}', '{"password":"***"}'],
     ["api_token='token'", "api_token='***'"],
+    [["xox", "e-1-A0123456789-1234567890123-abcdefghij"].join(""), "xoxe-1…ghij"],
+    [["xox", "o-123456789012-123456789012-abcdefghij"].join(""), "xoxo-1…ghij"],
   ]
   for (const [input, expected] of quotedValueFollowers) {
     assert.deepStrictEqual(redactSensitiveText(input), expected)

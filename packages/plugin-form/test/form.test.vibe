@@ -190,6 +190,13 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       fired.push("inactive")
     })
     formService.unregisterSubmissionCallback("cb-inactive")
+    try formService.registerSubmissionCallbackEffect(" cb-spaced ", " intake ", () => {
+      fired.push("spaced")
+    })
+    try Effect.try(() => {
+      assert.strictEqual(formService.unregisterSubmissionCallback(" cb-spaced "), true)
+      assert.strictEqual(formService.listSubmissionCallbacks(" intake ").some((cb) => cb.callbackId === "cb-spaced" && !cb.active), true)
+    })
     try formService.registerSubmissionCallbackEffect("cb-other", "different-form", () => {
       fired.push("other")
     })

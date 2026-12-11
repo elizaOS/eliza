@@ -1,7 +1,8 @@
 // spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
-// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"; spec/telegram/agent.md, "The Telegram actions read for the owner and propose a send as the agent"; spec/telegram/agent.md, "Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it"
+// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"; spec/telegram/agent.md, "The Telegram actions read for the owner and propose a send as the agent"
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"; spec/telegram/agent.md, "Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it"
 import { readTurnContext, turnNotes } from "@elizaos/agent-host"
-import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type Memory, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type Memory, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import { DateTime } from "effect"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
 import { dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, telegramAccountProvider as telegramAccountInstance, telegramListChats, telegramReadDay, telegramReadMessages, telegramSearchMessages, telegramSendMessage, type Acted, type AgentTelegram, type Event as AgentEvent, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
@@ -222,9 +223,9 @@ function dayResult(found: DayHistory): Handled<readonly []> {
   let bodiesComplete = true
   for (const { title, message } of found.messages) {
     const shown = scrubbed(message)
-    const text = shown.text.slice(0, dayReadTextLimit)
+    const text = truncateWellFormed(shown.text, dayReadTextLimit)
     bodiesComplete &&= text.length === shown.text.length
-    const row = { chat: shown.chat, title: title.slice(0, 120), id: shown.id, from: (shown.fromName ?? shown.from ?? "").slice(0, 120),
+    const row = { chat: shown.chat, title: truncateWellFormed(title, 120), id: shown.id, from: truncateWellFormed(shown.fromName ?? shown.from ?? "", 120),
       out: shown.out, date: shown.date, text }
     chars += JSON.stringify(row).length + 1
     if (chars > dayReadOutputLimit) break
