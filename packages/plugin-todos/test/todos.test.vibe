@@ -193,3 +193,30 @@ it.effect(`Persist, reload, isolate owners, and reject corrupt data via makeData
     assert.include(invalidErr.reason, "schema validation")
   })
 })
+
+it.effect(`Keep both of two concurrent database creates for one owner (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once")`, effect () => {
+  const storeMap = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const snapshot = keys.reduce((acc, k) => {
+        if (storeMap.has(k)) acc.set(k, storeMap.get(k) as T)
+        return acc
+      }, new Map<string, T>())
+      await Promise.resolve()
+      return snapshot
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) storeMap.set(item.key, item.value)
+      return true
+    },
+  }
+  const service = new TodosService(undefined, makeDatabaseTodoStore(adapter, "todos:race:"))
+  try tryPromise(() => Promise.all([
+    service.create("alice", "race-1", "First concurrent task"),
+    service.create("alice", "race-2", "Second concurrent task"),
+  ]))
+  const rows = try tryPromise(() => service.list("alice"))
+  try Effect.try(() => {
+    assert.deepStrictEqual(rows.map((row) => row.value.content).sort(), ["First concurrent task", "Second concurrent task"])
+  })
+})
