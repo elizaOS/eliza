@@ -54,6 +54,7 @@ import {
   redactMeetingUrl,
   resolveMeetingRuntimeSupport,
   s16leToFloat32,
+  scrapeGoogleMeetState,
   selectSessionForViewer,
   SpeakerStreamManager,
   TeamsCaptionRouter,
@@ -74,6 +75,7 @@ import {
   removeTempDir,
   startLoopbackZoomServer,
 } from "./support/zoom-server.ts"
+import { fakeMeetStatePage } from "./support/fake-meet-state-page.ts"
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
@@ -1032,6 +1034,53 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(audioFetchCount, 0))
       }
       try Effect.ensuring(zeroBudgetBody, Effect.ignore(Effect.promise(() => zeroBudgetServer.close())))
+    },
+  )
+
+  it.effect('Keep a participant whose name is part of the bot name in the Google Meet roster and speaker list (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const state = try Effect.tryPromise(() =>
+        scrapeGoogleMeetState(
+          fakeMeetStatePage([
+            { name: "Eliza", speaking: true },
+            { name: "Liza", speaking: false },
+            { name: "Eli", speaking: false },
+            { name: "Bob", speaking: false },
+            { name: "Eliza Notetaker", speaking: false },
+          ]) as never,
+          "Eliza Notetaker",
+          ["span.notranslate"],
+          ["[data-audio-level]"],
+        ),
+      )
+      try Effect.try(() => assert.deepStrictEqual(state?.names, ["Eliza", "Liza", "Eli", "Bob"]))
+      try Effect.try(() => assert.deepStrictEqual(state?.speaking, ["Eliza"]))
+      const suffixedSelf = try Effect.tryPromise(() =>
+        scrapeGoogleMeetState(
+          fakeMeetStatePage([
+            { name: "Eliza Notetaker (Guest)", speaking: false },
+            { name: "Bob", speaking: false },
+          ]) as never,
+          "Eliza Notetaker",
+          ["span.notranslate"],
+          ["[data-audio-level]"],
+        ),
+      )
+      try Effect.try(() => assert.deepStrictEqual(suffixedSelf?.names, ["Bob"]))
+      const parenthesisedBotName = try Effect.tryPromise(() =>
+        scrapeGoogleMeetState(
+          fakeMeetStatePage([
+            { name: "Eliza Notetaker (Ops)", speaking: true },
+            { name: "Eliza", speaking: false },
+            { name: "Bob", speaking: false },
+          ]) as never,
+          "Eliza Notetaker (Ops)",
+          ["span.notranslate"],
+          ["[data-audio-level]"],
+        ),
+      )
+      try Effect.try(() => assert.deepStrictEqual(parenthesisedBotName?.names, ["Eliza", "Bob"]))
+      try Effect.try(() => assert.deepStrictEqual(parenthesisedBotName?.speaking, []))
     },
   )
 
