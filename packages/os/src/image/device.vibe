@@ -332,10 +332,10 @@ export effect function androidPackage(value: string) {
   return value as AndroidPackage
 }
 
-export effect function captureCommand(binary: string, args: readonly string[], timeoutMs: number) {
+export effect function captureCommand(binary: string, args: readonly string[], timeoutMs: number, cwd?: string) {
   const spawner = try ChildProcessSpawner
   const run = scoped(effect {
-    const child = try spawner.spawn(ChildProcess.make(binary, [...args], { stdin: "ignore", extendEnv: true }))
+    const child = try spawner.spawn(ChildProcess.make(binary, [...args], { stdin: "ignore", extendEnv: true, ...(cwd === undefined ? {} : { cwd }) }))
     const [stdout, stderr] = try.all [Stream.mkUint8Array(child.stdout), Stream.mkString(Stream.decodeText(child.stderr))]
     const code: number = try child.exitCode
     return { stdout, stderr, code }
