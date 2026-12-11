@@ -5,7 +5,9 @@ import { AgentRuntime, attestAuthenticatedApiDeliveryAudience, canActionRun, dis
 import {
   calendarAction, calendarAsk, calendarHost, calendarPlugin, calendarProvider, calendarRoutes, CalendarService, calendarServiceType, CalendarWriteNotAccepted, runCalendarAction,
   type CalendarAccount, type CalendarApprovalRow, type CalendarCache, type CalendarEvent, type CalendarProviderPort, type CalendarRouteInput,
+  cacheKeyValueStore,
 } from "../src/index.vibe"
+import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
 
 function memoryCache(rows = new Map<string, unknown>(), refused = new Set<string>()): CalendarCache {
   return {
@@ -1355,4 +1357,27 @@ describe("A failed managed Google calendar load keeps the resident calendar read
       assert.deepEqual(facts, [])
     })
   })
+})
+
+it.effect(`The managed Google calendar is changed only for its owner account (spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars")`, effect () => {
+  const row = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary", accountEmail: owner.accountId, summary: "Primary", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true, googleAccountId: "google-1" } as const
+  let writes = 0
+  const event = { id: "g-1", externalId: "g-1", agentId: "agent", provider: "google", side: "owner", calendarId: "primary", title: "Secret", description: "", location: "", status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "v1" }, recurrence: null, recurringEventId: null, syncedAt: "", updatedAt: "", grantId: "grant", connectorAccountId: owner.accountId } as const
+  const broker = {
+    acceptsGrant: () => true,
+    sources: effect () => [row],
+    feed: effect () => { throw new CalendarWriteNotAccepted({ failure: { code: "unused", message: "unused", retryable: false } }) },
+    event: effect () => event,
+    create: effect () => { writes += 1; return event },
+    change: effect () => { writes += 1; return event },
+  }
+  const store = try cacheKeyValueStore(memoryCache())
+  const managed = try Effect.scoped(managedGoogleCalendar({ broker: broker as never, owner, store }))
+  const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary" } as const
+  const fields = { title: "Secret", description: "", location: "", startAt: event.startAt, endAt: event.endAt, isAllDay: false, timeZone: "UTC" }
+  const foreignCreate = try Effect.result(managed.create(stranger, source, fields, null, "foreign-1"))
+  const foreignUpdate = try Effect.result(managed.update(stranger, source, "grant:primary:g-1", "instance", fields, "v1", "foreign-2", false))
+  assert.deepStrictEqual([foreignCreate._tag, foreignUpdate._tag, writes], ["Failure", "Failure", 0])
+  try managed.create(owner, source, fields, null, "owner-1")
+  assert.strictEqual(writes, 1)
 })
