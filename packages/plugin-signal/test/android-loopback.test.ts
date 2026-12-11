@@ -68,6 +68,13 @@ function mockSearchPayload(query: string): Record<string, unknown> {
   return { ok: true, query: q, results: results.slice(0, reqLimit) }
 }
 
+function bridgeFillerChats(count: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, index) => {
+    const id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`
+    return { id, type: "direct", title: `Bridge ${index + 1}`, number: "+15550101", aci: id, lastMessage: "See attached", lastMessageAt: 1700000005000, unreadCount: 2 }
+  })
+}
+
 async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1): Promise<MockBridgeServer> {
   const requests: MockBridgeServer["requests"] = []
   const state: MockBridgeServer["state"] = {
@@ -146,16 +153,16 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
       if (req.method === "GET" && path === "/chats") {
         sendJson(200, {
           ok: true,
-          chats: Array.from({ length: chatCount }, (_, index) => ({
-            id: index === 0 ? PEER_UUID : `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+          chats: [...bridgeFillerChats(chatCount - 1), {
+            id: PEER_UUID,
             type: "direct",
-            title: index === 0 ? "Alice" : `Bridge ${index}`,
+            title: "Alice",
             number: "+15550101",
-            aci: index === 0 ? PEER_UUID : `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+            aci: PEER_UUID,
             lastMessage: "See attached",
             lastMessageAt: 1700000005000,
             unreadCount: 2,
-          })),
+          }],
         })
         return
       }
@@ -526,6 +533,45 @@ describe("Android loopback Signal bridge adapter", () => {
     }
   })
 
+  it('keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+    const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 30)
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-local-chat-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+      const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "local-chat-session.json"))
+      const ready = await callRoute("GET", "/api/signal/account/status")
+      assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+      const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat", new AbortController().signal)
+      assert.strictEqual(localChat.chat, "aci:77777777-8888-4999-8111-222222222222")
+      const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual(chatsReply.status, 200)
+      const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string }> }
+      assert.strictEqual(chatsBody.chats.length, 25)
+      assert.ok(chatsBody.chats.some((chat) => chat.chat === localChat.chat))
+      let newestLocalChat = localChat
+      for (let i = 2; i <= 26; i++) {
+        const uuid = "77777777-8888-4999-8111-" + String(i).padStart(12, "0")
+        newestLocalChat = await api.createChat(
+          "aci:" + uuid,
+          "Local Loopback Chat " + i,
+          new AbortController().signal,
+        )
+      }
+      const fullChatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+      assert.strictEqual(fullChatsReply.status, 200)
+      const fullChatsBody = fullChatsReply.body as { chats: Array<{ chat: string; title: string }> }
+      assert.strictEqual(fullChatsBody.chats.length, 25)
+      assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
+      assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
   it('enforces attachment limits, preserves staged media on incomplete send, rejects reply, normalizes uppercase UUIDs, and over-fetches scoped search (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
     const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
     const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-edge-"))
@@ -621,57 +667,4 @@ describe("Android loopback Signal bridge adapter", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
-  it('keeps a locally created loopback chat visible when the bridge list is full (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
-    const fourMiB = randomBytes(4 * 1024 * 1024)
-    const largePayloadB64 = fourMiB.toString("base64")
-    const bridge = await startMockAlphaSignalBridge(largePayloadB64, 30)
-    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-loopback-"))
-    const sessionFile = join(tempDir, "account-session.json")
-    try {
-      const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, sessionFile)
-      const startQrReply = await callRoute("POST", "/api/signal/account/sign-in/qr", { body: { deviceName: "Alpha Pixel" } })
-      assert.strictEqual(startQrReply.status, 200)
-      const qrStatus = startQrReply.body as { auth: { stage: string }; qrUri?: string }
-      assert.strictEqual(qrStatus.auth.stage, "LinkSecondaryNaming")
-      assert.strictEqual(qrStatus.qrUri, "sgnl://linkdevice?uuid=prov-1&pub_key=pub-1")
-      const pendingStatusReply = await callRoute("GET", "/api/signal/account/status")
-      assert.strictEqual((pendingStatusReply.body as { auth: { stage: string } }).auth.stage, "LinkSecondaryNaming")
-      bridge.state.linking = false
-      bridge.state.connected = true
-      bridge.state.aci = OWNER_UUID
-      bridge.state.deviceId = 2
-      bridge.state.deviceName = "Alpha Pixel"
-      const linkedStatusReply = await callRoute("GET", "/api/signal/account/status")
-      const linkedBody = linkedStatusReply.body as { auth: { stage: string; mode: string; deviceId: number } }
-      assert.strictEqual(linkedBody.auth.stage, "Authenticated")
-      assert.strictEqual(linkedBody.auth.mode, "LinkedDevice")
-      assert.strictEqual(linkedBody.auth.deviceId, 2)
-      const localChat = await api.createChat("aci:77777777-8888-4999-8111-222222222222", "Local Loopback Chat", new AbortController().signal)
-      assert.strictEqual(localChat.chat, "aci:77777777-8888-4999-8111-222222222222")
-      const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
-      assert.strictEqual(chatsReply.status, 200)
-      const chatsBody = chatsReply.body as { chats: Array<{ chat: string; title: string }> }
-      assert.strictEqual(chatsBody.chats.length, 25)
-      assert.ok(chatsBody.chats.some((chat) => chat.chat === localChat.chat))
-      let newestLocalChat = localChat
-      for (let i = 2; i <= 26; i++) {
-        const uuid = "77777777-8888-4999-8111-" + String(i).padStart(12, "0")
-        newestLocalChat = await api.createChat(
-          "aci:" + uuid,
-          "Local Loopback Chat " + i,
-          new AbortController().signal,
-        )
-      }
-      const fullChatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
-      assert.strictEqual(fullChatsReply.status, 200)
-      const fullChatsBody = fullChatsReply.body as { chats: Array<{ chat: string; title: string }> }
-      assert.strictEqual(fullChatsBody.chats.length, 25)
-      assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
-      assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
-    } finally {
-      await bridge.close()
-      rmSync(tempDir, { recursive: true, force: true })
-    }
-  })
 })
-
