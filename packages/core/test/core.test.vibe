@@ -6561,6 +6561,7 @@ it.live('A header value carrying any control character except tab fails as a typ
   try validateHeaderSafeString("a\tb", "x-test", "test.method")
   try validateHeaderSafeString("text/plain; charset=utf-8", "x-test", "test.method")
   try validateHeaderRecord({ "x-a": "ok" }, "headers", "test.method")
+})
 
 it.effect('A later send handler keeps the message connector it shares a source with (spec/core/concurrentConnectors.md, "Shared descriptors expose distinct capabilities to independent calls")', effect () => {
   const runtime = try kernel({})
