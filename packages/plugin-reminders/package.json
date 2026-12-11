@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-reminders",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "The owner's Reminders app on the agent: lists, reminders, smart views, one scheduled task per dated reminder, its routes, and the assistant's reminder delivery records.",
   "license": "MIT",

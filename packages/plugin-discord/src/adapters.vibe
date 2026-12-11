@@ -90,9 +90,10 @@ export function createDiscordConnectorAccountProvider(
       }
     },
     async startOAuth(): Promise<ConnectorOAuthStartResult> {
-      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")
+      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "").trim()
+      if (!appId) throw new Error("DISCORD_APPLICATION_ID is not set.")
       return {
-        authUrl: generateInviteUrl(appId || "0", PERMISSIONS_BASIC),
+        authUrl: generateInviteUrl(appId, PERMISSIONS_BASIC),
         metadata: {
           note: "Install the Discord bot to your server, then run /eliza-pair in Discord to link ownership.",
         },

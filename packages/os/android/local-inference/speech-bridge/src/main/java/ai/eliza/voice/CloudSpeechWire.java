@@ -108,7 +108,7 @@ final class CloudSpeechWire {
     return out;
   }
 
-  /** The reply's text in phrases of at most 1024 characters, split at spaces. */
+  /** The reply's text in phrases of at most 1024 characters, split at whitespace. */
   static List<String> phrases(String text) {
     if (text == null || text.trim().isEmpty() || text.length() > MAX_TEXT) throw new IllegalArgumentException("Invalid speech text");
     ArrayList<String> parts = new ArrayList<>();
@@ -116,7 +116,8 @@ final class CloudSpeechWire {
     while (start < text.length()) {
       int end = Math.min(text.length(), start + MAX_PHRASE);
       if (end < text.length()) {
-        int space = text.lastIndexOf(' ', end - 1);
+        int space = end - 1;
+        while (space >= start && !Character.isWhitespace(text.charAt(space))) space--;
         if (space < start) throw new IllegalArgumentException("Speech word is too long");
         end = space + 1;
       }

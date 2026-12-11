@@ -1,6 +1,6 @@
 // spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/entitlements.md, "Included Maps uses deployment funding for every readable plan"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
-import { accountServiceLane, effectivePolicy, mapsFundingLane, serviceFundingLane, type HeldGrant, type MapsFunding, type PlanSource as SpecPlanSource, type Policy, type PolicyRead } from "../../gen/cloud__billing__entitlements.effect.vibe"
-import type { EnvironmentProfile } from "@elizaos/cloud"
+import { accountServiceLane, deploymentPolicy, effectivePolicy, includesUsage, mapsFundingLane, serviceFundingLane, type HeldGrant, type MapsFunding, type PlanSource as SpecPlanSource, type Policy, type PolicyRead } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { Deployment, type EnvironmentProfile } from "@elizaos/cloud"
 import { initial as unopenedPeriod, type Period } from "../../gen/cloud__billing__allowance.effect.vibe"
 import type { FundingLane } from "../../gen/cloud__shared__metering.effect.vibe"
 import type { MeteredService } from "../../gen/cloud__shared__types.ts"
@@ -57,10 +57,21 @@ export effect function readPolicyRead(tx: Tx, organizationId: string): PolicyRea
   return subscription === undefined || grants === undefined ? { tag: "PolicyUnreadable" } : { tag: "PolicyReadable", subscription, grants }
 }
 
+export effect function usageEnabled(): boolean!! {
+  const deployment = try Effect.serviceOption(Deployment)
+  return Option.isSome(deployment) && deployment.value.settings.billing?.planIncludesUsage === true
+}
+
 export effect function readPolicy(tx: Tx, organizationId: string, now: number): Policy!(StoreFailure | PolicyUnreadable) {
-  const answer = effectivePolicy(try readPolicyRead(tx, organizationId), now)
+  const answer = deploymentPolicy(try readPolicyRead(tx, organizationId), try usageEnabled(), now)
   if (answer.tag === "PolicyUnavailable") throw new PolicyUnreadable({ organizationId, problem: "subscription or grant row" })
   return answer.policy
+}
+
+export effect function hasSubscriptionLimits(tx: Tx, organizationId: string, now: number): boolean!(StoreFailure | PolicyUnreadable) {
+  const answer = effectivePolicy(try readPolicyRead(tx, organizationId), now)
+  if (answer.tag === "PolicyUnavailable") throw new PolicyUnreadable({ organizationId, problem: "subscription or grant row" })
+  return answer.policy.source === "FromSubscription"
 }
 
 export effect function hasAccountCompute(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number): boolean!StoreFailure {
@@ -71,15 +82,26 @@ export effect function hasAccountCompute(tx: Tx, caller: { readonly userId: stri
   return active !== undefined
 }
 
+export effect function computeIncludedFor(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number): boolean!StoreFailure {
+  const enabled = try usageEnabled()
+  if (enabled) {
+    const choice = deploymentPolicy(try readPolicyRead(tx, caller.organizationId), enabled, now)
+    if (choice.tag === "PolicyOf" && includesUsage(enabled, choice.policy, now)) return true
+  }
+  return try hasAccountCompute(tx, caller, now)
+}
+
 export function mapsFundingOf(maps: EnvironmentProfile["maps"]): MapsFunding {
   return maps !== undefined && maps.provider !== "none" && maps.funding === "included" ? "MapsIncluded" : "MapsFromAccount"
 }
 
 export effect function laneFor(tx: Tx, organizationId: string, serviceKind: MeteredService, now: number, userId?: string, mapsFunding: MapsFunding = "MapsFromAccount"): FundingLane!StoreFailure {
-  const choice = effectivePolicy(try readPolicyRead(tx, organizationId), now)
-  if (serviceKind === "MeteredMaps") return mapsFundingLane(choice, mapsFunding)
+  const enabled = try usageEnabled()
+  const choice = deploymentPolicy(try readPolicyRead(tx, organizationId), enabled, now)
+  const included = choice.tag === "PolicyOf" && includesUsage(enabled, choice.policy, now)
+  if (serviceKind === "MeteredMaps") return mapsFundingLane(choice, included ? "MapsIncluded" : mapsFunding)
   if (choice.tag === "PolicyOf" && userId !== undefined) {
-    return accountServiceLane(choice.policy, serviceKind, try hasAccountCompute(tx, { organizationId, userId }, now))
+    return accountServiceLane(choice.policy, serviceKind, included || (try hasAccountCompute(tx, { organizationId, userId }, now)))
   }
   return serviceFundingLane(choice, serviceKind)
 }

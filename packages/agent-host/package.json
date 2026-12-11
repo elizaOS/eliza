@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/agent-host",
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "The Node.js on-device agent host process, PGlite storage, model binding, plugins, bundle builder, tasks and local API.",
   "license": "MIT",
