@@ -1,4 +1,4 @@
-// spec/core/models.md, "A failure is eligible only as a refused connection, a busy or failing provider or a spent retry budget"
+// spec/core/models.md, "Eligible text failures advance only to registrations with remaining budget"
 import { assert, describe, it } from "@effect/vitest"
 import { ModelType, type ModelHandler } from "../src/types/model.vibe"
 import { resolveChain, type ActionModelRoutingStrategy } from "../src/runtime/action-model-routing.vibe"
