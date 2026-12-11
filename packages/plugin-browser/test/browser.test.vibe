@@ -1133,6 +1133,18 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
   const completed = try coordinator.completeTask("task-42", "owner-1", activeTask, true, false)
   const completedTask = completed.nextTask!
   const taskMap = new Map([["task-42", completedTask]])
+  for (let index = 0; index < 24; index += 1) {
+    try coordinator.saveResult({
+      ownerId: "owner-2",
+      taskId: `foreign-${index}`,
+      task: activeTask,
+      answer: produced!.answer,
+      revision: 3,
+      epoch: 2,
+      observedAt: baseClock,
+      clock: baseClock + 50,
+    })
+  }
   const boardBeforeExpiry = try coordinator.listBoard("owner-1", taskMap, new Set(), baseClock + 100)
   const boardHidden = try coordinator.listBoard("owner-1", taskMap, new Set(["task-42"]), baseClock + 100)
   const clientValidated = validateBoardAnswerList(boardBeforeExpiry, 2, 2, [])
