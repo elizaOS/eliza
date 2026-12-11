@@ -1159,3 +1159,11 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect(`Refuse a dateRange bound on a day that does not exist (spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it")`, effect () => {
+  const notes = notesOver(fixture())
+  assert.equal(try code(notes.list({ dateRange: { field: "createdAt", start: "2026-02-30T00:00:00Z" } })), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.list({ dateRange: { field: "updatedAt", end: "2026-04-31T00:00:00+07:00" } })), "NOTES_VALIDATION_FAILED")
+  const leap = try notes.list({ dateRange: { field: "createdAt", start: "2024-02-29T00:00:00Z", end: "2024-03-01T00:00:00Z" } })
+  assert.deepEqual(leap.notes, [])
+})
