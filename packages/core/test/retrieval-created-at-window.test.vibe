@@ -1,0 +1,18 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { withinCreatedAtWindow } from "../src/retrieval.vibe"
+
+it('withinCreatedAtWindow excludes a NaN timestamp and fails closed on NaN bounds instead of admitting every message (spec/core/retrieval.md, "Story: Ranked retrieval")', () => {
+  assert.strictEqual(withinCreatedAtWindow(150, 100, 200), true)
+  assert.strictEqual(withinCreatedAtWindow(50, 100, 200), false)
+  assert.strictEqual(withinCreatedAtWindow(250, 100, 200), false)
+  assert.strictEqual(withinCreatedAtWindow(undefined), true)
+  assert.strictEqual(withinCreatedAtWindow(undefined, 100), false)
+  assert.strictEqual(withinCreatedAtWindow(Number.NaN, 100, 200), false)
+  assert.strictEqual(withinCreatedAtWindow(150, Number.NaN, 200), false)
+  assert.strictEqual(withinCreatedAtWindow(150, 100, Number.NaN), false)
+  assert.strictEqual(
+    withinCreatedAtWindow(150, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY),
+    true,
+  )
+})
