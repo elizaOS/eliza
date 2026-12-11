@@ -855,6 +855,25 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
     ["shared", [true, undefined, undefined], ["PUBLIC_CONTEXT"]],
   ]))
 
+  // spec/core/stateComposition.md, "A composition includes exactly the providers whose gate admits the caller"
+  const narrowMessage = say("j02-narrow-providers", dm, "Which context can I use?")
+  const wideCompose = try host(() => runtime.composeState(narrowMessage, ["PUBLIC_CONTEXT", "NOTES_CONTEXT"], true, false))
+  const narrowCompose = try host(() => runtime.composeState(narrowMessage, ["NOTES_CONTEXT"], true, false))
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      Object.keys(wideCompose.data.providers ?? {}).sort(),
+      [wideCompose.values.shared, wideCompose.values.notes],
+      Object.keys(narrowCompose.data.providers ?? {}).sort(),
+      [narrowCompose.values.shared, narrowCompose.values.notes],
+    ],
+    [
+      ["NOTES_CONTEXT", "PUBLIC_CONTEXT"],
+      [true, undefined],
+      ["NOTES_CONTEXT"],
+      [undefined, undefined],
+    ],
+  ))
+
   // spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/execution.md, "Every callback from a finished source reaches delivery settlement"; spec/core/context.md, "Story: Select relevant history while retaining complete evidence"
   const lookupMessage = say("j02-m2", dm, "what is on my list? #LOOKUP")
   try host(() => store(lookupMessage))
