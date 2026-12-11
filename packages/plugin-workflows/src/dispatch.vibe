@@ -59,7 +59,7 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
 
 function dispatchSubmissionId(idempotencyKey: string): string {
   const plain = `dispatch:${idempotencyKey}`
-  return plain.length <= 128 ? plain : `dispatch:${sha256Hex(idempotencyKey)}`
+  return plain.length <= 128 ? plain : `dispatch-sha256:${sha256Hex(idempotencyKey)}`
 }
 
 function dispatchFailure(error: unknown): WorkflowDispatchResult {
