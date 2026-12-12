@@ -554,12 +554,13 @@ export function directBrowserSiteSearch(text: string, assistantName: string = DE
 }
 
 export function browserSearchQueryMatches(query: string, direct: string | undefined): boolean {
-  return direct !== undefined && unquoted(query.trim()).toLowerCase() === direct.toLowerCase()
+  const fold = (value: string) => unquoted(value.trim().replace(/\s+/g, " ")).normalize("NFC").toLowerCase()
+  return direct !== undefined && fold(query) === fold(direct)
 }
 
 function typedSpelling(userText: string, proposedQuery: string): string | undefined {
-  const text = userText.trim().replace(/\s+/g, " ")
-  const query = proposedQuery.trim().replace(/\s+/g, " ")
+  const text = userText.trim().replace(/\s+/g, " ").normalize("NFC")
+  const query = proposedQuery.trim().replace(/\s+/g, " ").normalize("NFC")
   if (query === "" || query.length > BROWSER_SEARCH_QUERY_MAX) return undefined
   const lower = text.toLowerCase()
   const sameLength = lower.length === text.length && query.toLowerCase().length === query.length
