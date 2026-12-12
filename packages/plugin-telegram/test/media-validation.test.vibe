@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
-import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+import { detectImageMediaMime, sanitizeUploadFileName, validMediaPayloadBytes } from "../src/account/media-validation.vibe"
 
 it.effect("upload file names with control or bidi format characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
@@ -21,4 +21,14 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName("dir/file.pdf"))
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
+})
+
+it.effect("only GIF87a and GIF89a headers are GIF media (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  const gif = (header: string) => new TextEncoder().encode(header)
+  assert.isTrue(validMediaPayloadBytes("image/gif", gif("GIF87a")))
+  assert.isTrue(validMediaPayloadBytes("image/gif", gif("GIF89a")))
+  assert.isFalse(validMediaPayloadBytes("image/gif", gif("GIF8xx")))
+  assert.isFalse(validMediaPayloadBytes("image/gif", gif("GIF88a")))
+  assert.strictEqual(detectImageMediaMime(gif("GIF89a")), "image/gif")
+  assert.isUndefined(detectImageMediaMime(gif("GIF8\0\0")))
 })
