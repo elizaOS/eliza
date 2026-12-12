@@ -185,6 +185,38 @@ it.layer(NodeServices.layer)("release OTA manifests, channel doctor, and device 
         Effect.ignore(tryPromise(() => server.close())),
       )
 
+      const noRangeServer = try startLocalOtaServer({
+        ignoreRange: true,
+        apk: {
+          schema: "grace-update/v1",
+          variant: "tablet",
+          versionCode: 43,
+          versionName: "2.0.1",
+          signerSha256: SIGNER,
+          bytes: apkBytes,
+        },
+      })
+      try Effect.ensuring(
+        effect {
+          const noRange = try verifyApkChannel({
+            manifestUrl: noRangeServer.apkManifestUrl!,
+            verifyArtifact: true,
+            checkRange: true,
+            policy: {
+              allowedHosts: [noRangeServer.host],
+              pinnedSignerSha256: SIGNER,
+              expectedSchema: "grace-update/v1",
+              expectedVariant: "tablet",
+              allowLoopbackHttp: true,
+            },
+          })
+          assert.isFalse(noRange.ok)
+          assert.strictEqual(noRange.rangeSupported, false)
+          assert.deepStrictEqual(noRange.problems, ["artifact endpoint did not honor Range bytes=0-0"])
+        },
+        Effect.ignore(tryPromise(() => noRangeServer.close())),
+      )
+
       const corruptServer = try startLocalOtaServer({
         os: {
           product: "grace_tangorpro",
