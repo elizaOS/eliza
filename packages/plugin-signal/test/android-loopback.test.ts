@@ -154,6 +154,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
         return
       }
       if (req.method === "GET" && path === "/chats") {
+        const chatsLimit = Number(new URLSearchParams(query).get("limit") ?? "0")
         sendJson(200, {
           ok: true,
           chats: [...bridgeFillerChats(chatCount - 1), {
@@ -165,7 +166,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
             lastMessage: "See attached",
             lastMessageAt: 1700000005000,
             unreadCount: state.chatUnread,
-          }],
+          }].slice(0, chatsLimit > 0 ? chatsLimit : undefined),
         })
         return
       }
@@ -391,6 +392,33 @@ it('keeps a locally created loopback chat visible when the bridge list is full (
     assert.strictEqual(fullChatsBody.chats.length, 25)
     assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
     assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+it('only locally created chats are prepended to the loopback chat list (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 60)
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-cached-chats-"))
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    const { api, callRoute } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "cached-chats-session.json"))
+    const ready = await callRoute("GET", "/api/signal/account/status")
+    assert.strictEqual((ready.body as { auth: { stage: string } }).auth.stage, "Authenticated")
+    const syncedChat = await api.createChat("aci:00000000-0000-4000-8000-000000000055", "Synced Local Chat", new AbortController().signal)
+    await api.chat("aci:" + PEER_UUID, new AbortController().signal)
+    const fullList = await api.chats({ filter: "all", query: "", cursor: "", limit: 200 }, new AbortController().signal)
+    assert.ok(fullList.chats.some((chat) => chat.chat === syncedChat.chat && chat.title === "Bridge 55"))
+    const chatsReply = await callRoute("GET", "/api/signal/account/chats", { query: [["limit", "25"]] })
+    assert.strictEqual(chatsReply.status, 200)
+    assert.deepStrictEqual(
+      (chatsReply.body as { chats: Array<{ title: string }> }).chats.map((chat) => chat.title),
+      Array.from({ length: 25 }, (_, index) => "Bridge " + String(index + 1)),
+    )
   } finally {
     await bridge.close()
     rmSync(tempDir, { recursive: true, force: true })

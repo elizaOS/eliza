@@ -83,6 +83,7 @@ interface LoopbackState {
   bridgeDisconnected: boolean
   linkedDevices: SignalDevice[]
   chats: Map<string, SignalChat>
+  localChatIds: Set<string>
   bridgeChatIds: Map<string, string>
   chatOverlays: Map<string, LoopbackChatOverlay>
   messages: Map<string, SignalMessage[]>
@@ -640,6 +641,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
     state.profile = undefined
     state.linkedDevices = []
     state.chats.clear()
+    state.localChatIds.clear()
     state.bridgeChatIds.clear()
     state.chatOverlays.clear()
     state.messages.clear()
@@ -851,8 +853,10 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
         }
       }
       const localOnly: SignalChat[] = []
-      for (const [wireId, localChat] of state.chats.entries()) {
-        if (!seen.has(wireId)) localOnly.push(localChat)
+      for (const wireId of state.localChatIds) {
+        const localChat = state.chats.get(wireId)
+        if (seen.has(wireId) || localChat === undefined) state.localChatIds.delete(wireId)
+        else localOnly.push(localChat)
       }
       return filterChatsPage([...[...localOnly].reverse(), ...decoded], query)
     },
@@ -891,6 +895,7 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
         adminOnly: false,
       }
       state.chats.set(wireId, created)
+      state.localChatIds.add(wireId)
       emit({ kind: "changed", chat: wireId })
       return Promise.resolve(created)
     },
@@ -956,6 +961,7 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
       try { await bridgeJson("DELETE", `/chats/${encodeURIComponent(bridgeChat)}`, undefined, signal) } catch (err) { if (!isBridgeNotFound(err)) throw err }
       state.chats.delete(wire)
+      state.localChatIds.delete(wire)
       state.messages.delete(wire)
       state.chatOverlays.delete(wire)
       await persistOverlays()
@@ -994,6 +1000,7 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
       } else {
         try { await bridgeJson("DELETE", `/chats/${encodeURIComponent(bridgeChat)}`, undefined, signal) } catch (err) { if (!isBridgeNotFound(err)) throw err }
         state.chats.delete(wire)
+        state.localChatIds.delete(wire)
         state.messages.delete(wire)
       }
       await persistOverlays()
@@ -1624,6 +1631,7 @@ export function createAndroidLoopbackSignalApi(
     bridgeDisconnected: false,
     linkedDevices: [],
     chats: new Map(),
+    localChatIds: new Set(),
     bridgeChatIds: new Map(),
     chatOverlays: new Map(),
     messages: new Map(),
