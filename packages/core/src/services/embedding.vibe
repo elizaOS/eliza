@@ -40,6 +40,12 @@ interface Embedding {
   readonly onModelRegistered: (payload: ModelRegisteredEventPayload) => Promise<void>
 }
 
+export function isFiniteEmbeddingVector(vector: unknown): vector is number[] {
+  return Array.isArray(vector)
+    && vector.length > 0
+    && vector.every((entry) => typeof entry === "number" && Number.isFinite(entry))
+}
+
 function thrownBy(failure: unknown): unknown {
   if (failure instanceof EmptyEmbedding) return new Error(failure.message)
   return thrownValue(failure)
@@ -292,9 +298,9 @@ effect function persistEmbedding(embedding: Embedding, item: EmbeddingQueueItem,
   const { memory } = item
   const id = memory.id
   if (!id) return
-  if (!Array.isArray(vector) || vector.length === 0) {
+  if (!isFiniteEmbeddingVector(vector)) {
     throw new EmptyEmbedding({
-      message: `[EmbeddingGenerationService] refusing to persist an empty embedding for memory ${id}; the embedding model returned no vector`,
+      message: `[EmbeddingGenerationService] refusing to persist an empty or non-finite embedding for memory ${id}; the embedding model returned no usable vector`,
     })
   }
   const written = try foreign(() =>
