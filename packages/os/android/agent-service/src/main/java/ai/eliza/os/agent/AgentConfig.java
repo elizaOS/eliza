@@ -48,7 +48,9 @@ public final class AgentConfig {
   public record Notification(Words status, Words failure) {}
 
   /** What the owner allowed the agent to change in Google, as the service subclass keeps it for the next launch. */
-  public record GoogleConsent(boolean gmailChanges, boolean calendarEdits) {}
+  public record GoogleConsent(boolean gmailChanges, boolean calendarEdits, boolean driveChanges) {
+    public GoogleConsent(boolean gmailChanges, boolean calendarEdits) { this(gmailChanges, calendarEdits, false); }
+  }
 
   public record WorkflowWorker(String runtimeDir, String executable, String sha256) {
     public WorkflowWorker {
@@ -120,7 +122,7 @@ public final class AgentConfig {
     for (Map.Entry<String, Object> entry : launch.entrySet()) if (!entry.getKey().equals("model")) document.put(entry.getKey(), entry.getValue());
     String deviceZone = ZoneId.systemDefault().getId();
     if (!launch.containsKey("timeZone") && namedZone(deviceZone)) document.put("timeZone", deviceZone);
-    if (consent != null) document.put("google", ordered("gmailChanges", consent.gmailChanges(), "calendarEdits", consent.calendarEdits()));
+    if (consent != null) document.put("google", ordered("gmailChanges", consent.gmailChanges(), "calendarEdits", consent.calendarEdits(), "driveChanges", consent.driveChanges()));
     if (workflowWorker != null)
       document.put("workflowWorker", ordered("runtimeDir", workflowWorker.runtimeDir(), "executable", workflowWorker.executable(), "sha256", workflowWorker.sha256()));
     return json(document);
@@ -237,7 +239,7 @@ public final class AgentConfig {
     }
     if (host.containsKey("hostContextRevision")) launch.put("hostContextRevision", positiveInteger(host.get("hostContextRevision"), "hostContextRevision"));
     if (host.containsKey("privacy")) launch.put("privacy", switches(host.get("privacy"), "secretSwap", "piiSwap"));
-    if (host.containsKey("google")) launch.put("google", switches(host.get("google"), "gmailChanges", "calendarEdits"));
+    if (host.containsKey("google")) launch.put("google", googleSwitches(host.get("google")));
     if (host.containsKey("retention")) launch.put("retention", retention(host.get("retention")));
     if (host.containsKey("environment")) launch.put("environment", environment(host.get("environment")));
     return launch;
@@ -339,6 +341,18 @@ public final class AgentConfig {
     Map<String, Object> switches = exact(value, Set.of(first, second), first + " and " + second);
     if (!(switches.get(first) instanceof Boolean) || !(switches.get(second) instanceof Boolean)) throw new Refused("The agent " + first + " and " + second + " are true or false");
     return ordered(first, switches.get(first), second, switches.get(second));
+  }
+
+  private static Map<String, Object> googleSwitches(Object value) throws Refused {
+    Map<String, Object> switches = exactOptional(value, Set.of("gmailChanges", "calendarEdits", "driveChanges"), "google");
+    if (!(switches.get("gmailChanges") instanceof Boolean) || !(switches.get("calendarEdits") instanceof Boolean))
+      throw new Refused("The agent gmailChanges and calendarEdits are true or false");
+    Map<String, Object> out = ordered("gmailChanges", switches.get("gmailChanges"), "calendarEdits", switches.get("calendarEdits"));
+    if (switches.containsKey("driveChanges")) {
+      if (!(switches.get("driveChanges") instanceof Boolean)) throw new Refused("The agent driveChanges is true or false");
+      out.put("driveChanges", switches.get("driveChanges"));
+    }
+    return out;
   }
 
   private static Map<String, Object> retention(Object value) throws Refused {
