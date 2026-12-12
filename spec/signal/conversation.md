@@ -15,7 +15,7 @@ type Actor = Owner | Agent | Service | Outsider
 type ChatKind = DirectChat | GroupV2 | NoteToSelf
 type RequestState = Accepted | PendingRequest | Blocked
 type SafetyState = Unverified | Verified | Changed
-type GroupAction = RenameGroup | AddMember | RemoveMember | SetAdmin | LeaveGroup
+type GroupAction = RenameGroup | AddMember | RemoveMember | SetAdmin | DemoteAdmin | SetAdminOnly | LeaveGroup
 type Change =
   | NoChange
   | SendMsg
@@ -36,13 +36,13 @@ type Conversation = {
   front: bool, newestLoaded: bool, unread: int,
   read: O::Read, further: bool, pages: int, cursor: str, spent: Set[str],
   replyTo: int, pendingDelete: int, deleteReview: O::Review,
-  op: O::Attempt, opKind: Change,
+  op: O::Attempt, opKind: Change, pendingTimer: int, pendingLeave: bool,
 }
 
 type Effect =
   | ReadMessages({ ticket: int, chat: str, cursor: str })
   | MarkRead({ chat: str, upTo: int })
-  | SendMessage({ id: int, chat: str, text: str, replyTo: int })
+  | SendMessage({ id: int, chat: str, text: str, replyTo: int, attachmentIds: List[str] })
   | ReactMessage({ id: int, chat: str, msg: int, emoji: str })
   | EditMessage({ id: int, chat: str, msg: int, text: str })
   | DeleteLocal({ id: int, chat: str, msg: int })
@@ -67,7 +67,7 @@ pure val initial: Conversation = {
   front: false, newestLoaded: false, unread: 0,
   read: O::unread, further: false, pages: 0, cursor: "", spent: Set(),
   replyTo: 0, pendingDelete: 0, deleteReview: O::unreviewed,
-  op: O::plan(0), opKind: NoChange,
+  op: O::plan(0), opKind: NoChange, pendingTimer: 0, pendingLeave: false,
 }
 
 pure val openingValues = Set(
@@ -91,6 +91,7 @@ pure val upToValues = Set(0, 2)
 pure val unreadValues = Set(0, 2)
 pure val followingValues = Set("", "p1", "p2")
 pure val textValues = Set("", "hello")
+pure val attachmentIdsValues = Set(List(), List("att-1"))
 pure val emojiValues = Set("", "👍")
 pure val weight_pageRead = 5
 pure val weight_changeAnswered = 5
@@ -141,6 +142,7 @@ pure def openChat(c: Conversation, opening: ChatOpening, by: Actor): Moved =
     disappearingSeconds: opening.seconds,
     front: opening.front, newestLoaded: false, unread: 0, further: false, pages: 0, cursor: "", spent: Set(),
     replyTo: 0, pendingDelete: 0, deleteReview: O::dismiss(c.deleteReview),
+    pendingTimer: 0, pendingLeave: false,
   })
 
 pure def canCloseChat(c: Conversation, by: Actor): bool = (by == Owner or by == Agent) and c.chat != "" and c.op.outcome != O::Sent
@@ -149,6 +151,7 @@ pure def closeChat(c: Conversation, by: Actor): Conversation = {
   ...c,
   chat: "", front: false, newestLoaded: false, unread: 0, read: O::drop(c.read), further: false,
   pages: 0, cursor: "", spent: Set(), replyTo: 0, pendingDelete: 0, deleteReview: O::dismiss(c.deleteReview),
+  pendingTimer: 0, pendingLeave: false,
 }
 ```
 
@@ -187,7 +190,7 @@ pure def alwaysCursorUsedOnce(c: Conversation): bool =
   c.cursor != "" implies (not(c.spent.contains(c.cursor)) and c.pages > 0)
 ```
 
-### Safety number changes block sends until the Owner explicitly verifies; replies, sends, reactions, bounded edits, timers, deletes and Group V2 mutations run one attempt at a time
+### Safety number changes block sends until the Owner's verification is confirmed; replies, sends (including captionless attachments), reactions, bounded edits, timers, deletes and Group V2 mutations run one attempt at a time and commit state changes only on confirmed answers
 
 ```quint
 pure def free(c: Conversation): bool = c.signedIn and c.chat != "" and c.op.outcome != O::Sent
@@ -206,7 +209,7 @@ pure def canVerifySafetyNumber(c: Conversation, by: Actor): bool =
 
 pure def verifySafetyNumber(c: Conversation, by: Actor): Moved =
   val changed = changing(VerifySafety, c)
-  { state: { ...changed, safetyState: Verified }, out: List(VerifySafetyNumber({ id: changed.op.id, chat: c.chat })) }
+  { state: changed, out: List(VerifySafetyNumber({ id: changed.op.id, chat: c.chat })) }
 
 pure def canSetReply(c: Conversation, msg: int, by: Actor): bool =
   (by == Owner or by == Agent) and composable(c) and msg > 0 and msg != c.replyTo
@@ -218,13 +221,13 @@ pure def canClearReply(c: Conversation, by: Actor): bool = (by == Owner or by ==
 
 pure def clearReply(c: Conversation, by: Actor): Conversation = { ...c, replyTo: 0 }
 
-pure def canSend(c: Conversation, text: str, by: Actor): bool =
-  (by == Owner or by == Agent) and composable(c) and free(c) and text != ""
+pure def canSend(c: Conversation, text: str, attachmentIds: List[str], by: Actor): bool =
+  (by == Owner or by == Agent) and composable(c) and free(c) and (text != "" or attachmentIds.length() > 0)
 
-pure def send(c: Conversation, text: str, by: Actor): Moved =
+pure def send(c: Conversation, text: str, attachmentIds: List[str], by: Actor): Moved =
   val kind = if (c.replyTo > 0) ReplyMsg else SendMsg
   val changed = changing(kind, c)
-  { state: { ...changed, replyTo: 0 }, out: List(SendMessage({ id: changed.op.id, chat: c.chat, text: text, replyTo: c.replyTo })) }
+  { state: { ...changed, replyTo: 0 }, out: List(SendMessage({ id: changed.op.id, chat: c.chat, text: text, replyTo: c.replyTo, attachmentIds: attachmentIds })) }
 
 pure def canReact(c: Conversation, msg: int, emoji: str, by: Actor): bool =
   (by == Owner or by == Agent) and composable(c) and free(c) and msg > 0
@@ -274,7 +277,7 @@ pure def canSetTimer(c: Conversation, seconds: int, by: Actor): bool =
 
 pure def setTimer(c: Conversation, seconds: int, by: Actor): Moved =
   val changed = changing(SetTimer, c)
-  { state: { ...changed, disappearingSeconds: seconds }, out: List(SetDisappearingTimer({ id: changed.op.id, chat: c.chat, seconds: seconds })) }
+  { state: { ...changed, pendingTimer: seconds }, out: List(SetDisappearingTimer({ id: changed.op.id, chat: c.chat, seconds: seconds })) }
 
 pure def canMutateGroup(c: Conversation, op: GroupAction, target: str, by: Actor): bool =
   composable(c) and free(c) and c.kind == GroupV2
@@ -283,14 +286,27 @@ pure def canMutateGroup(c: Conversation, op: GroupAction, target: str, by: Actor
 pure def mutateGroup(c: Conversation, op: GroupAction, target: str, by: Actor): Moved =
   val changed = changing(GroupMutation, c)
   {
-    state: if (op == LeaveGroup) { ...changed, isMember: false, replyTo: 0 } else changed,
+    state: { ...changed, pendingLeave: op == LeaveGroup },
     out: List(MutateGroupV2({ id: changed.op.id, chat: c.chat, op: op, target: target })),
   }
 
 pure def canChangeAnswered(c: Conversation, id: int, by: Actor): bool = by == Service and O::canConclude(c.op, id)
 
 pure def changeAnswered(c: Conversation, id: int, ok: bool, known: bool, by: Actor): Conversation =
-  { ...c, op: O::conclude(c.op, ok, known) }
+  val applied = ok and known
+  val nextSafety = if (applied and c.opKind == VerifySafety) Verified else c.safetyState
+  val nextTimer = if (applied and c.opKind == SetTimer) c.pendingTimer else c.disappearingSeconds
+  val left = applied and c.opKind == GroupMutation and c.pendingLeave
+  {
+    ...c,
+    op: O::conclude(c.op, ok, known),
+    safetyState: nextSafety,
+    disappearingSeconds: nextTimer,
+    isMember: if (left) false else c.isMember,
+    replyTo: if (left) 0 else c.replyTo,
+    pendingTimer: 0,
+    pendingLeave: false,
+  }
 ```
 
 ### Conversation invariants enforce safety number blocking, request gating, edit bounds, owner-reviewed delete-for-everyone and valid timers
@@ -299,11 +315,16 @@ pure def changeAnswered(c: Conversation, id: int, ok: bool, known: bool, by: Act
 pure def alwaysConversationConsistent(c: Conversation): bool = and {
   c.pages >= 0 and c.unread >= 0 and c.replyTo >= 0 and c.pendingDelete >= 0,
   validTimerSeconds(c.disappearingSeconds),
+  validTimerSeconds(c.pendingTimer),
   not(c.signedIn) implies (c.chat == "" and c.read.status != O::Loading and not(c.deleteReview.showing)),
   c.chat == "" implies (not(c.front) and not(c.newestLoaded) and c.pages == 0 and c.replyTo == 0 and not(c.deleteReview.showing)),
   c.replyTo > 0 implies composable(c),
   c.deleteReview.showing implies c.pendingDelete > 0,
 }
+
+pure def stepFailedVerifyNeverUnlocksSends(before: Conversation, via: str, after: Conversation): bool =
+  (via == "changeAnswered" and before.opKind == VerifySafety and before.safetyState == Changed and after.op.outcome != O::Confirmed)
+    implies after.safetyState == Changed
 
 pure def stepMarkedReadOnlyWhenAcceptedAndShown(before: Conversation, via: str, after: Conversation, out: List[Effect]): bool =
   out.every(e => match e {
@@ -315,7 +336,7 @@ pure def stepMarkedReadOnlyWhenAcceptedAndShown(before: Conversation, via: str, 
 
 pure def stepOutboundGuardedBySafetyAndReview(before: Conversation, via: str, after: Conversation, out: List[Effect]): bool =
   out.every(e => match e {
-    | SendMessage(m) => composable(before) and before.safetyState != Changed and m.chat == before.chat and m.text != ""
+    | SendMessage(m) => composable(before) and before.safetyState != Changed and m.chat == before.chat and (m.text != "" or m.attachmentIds.length() > 0)
     | ReactMessage(r) => composable(before) and before.safetyState != Changed and r.chat == before.chat
     | EditMessage(m) => composable(before) and before.safetyState != Changed and m.chat == before.chat and m.text != ""
     | DeleteEveryone(d) => via == "confirmDeleteForEveryone" and composable(before) and O::canConfirm(before.deleteReview) and d.msg == before.pendingDelete and not(after.deleteReview.showing)
