@@ -1,0 +1,9 @@
+// spec/core/media.md, "Story: Infer media type with the established precedence"
+import { assert, it } from "@effect/vitest"
+import { getFileExtension } from "../src/media/mime.vibe"
+
+it("a file extension ends at trailing space or a parameter separator (spec/core/media.md, \"Story: Infer media type with the established precedence\")", () => {
+  assert.strictEqual(getFileExtension("/uploads/photo.jpg "), ".jpg")
+  assert.strictEqual(getFileExtension("photo.jpg;foo"), ".jpg")
+  assert.strictEqual(getFileExtension("/uploads/photo.jpg"), ".jpg")
+})
