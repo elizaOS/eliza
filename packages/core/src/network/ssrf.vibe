@@ -118,7 +118,7 @@ export function parseIpv4(address: string): number[] | null {
   return numbers
 }
 
-function parseIpv4Loose(address: string): number[] | null {
+export function parseIpv4Loose(address: string): number[] | null {
   const parts = address.split(".")
   if (parts.length < 1 || parts.length > 4) {
     return null
