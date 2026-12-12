@@ -1,0 +1,48 @@
+// spec/core/approvals.md, "Claiming removes pending ownership before a callback starts"
+import { assert, it } from "@effect/vitest"
+import { ApprovalService } from "../src/services/approval.vibe"
+import { stringToUuidOrThrow as stringToUuid } from "../src/utils/string-to-uuid.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Task } from "../src/types/task.vibe"
+
+it("an approval selection outside the offered options is rejected without claiming the pending approval (spec/core/approvals.md, \"Claiming removes pending ownership before a callback starts\")", async () => {
+  const taskId = stringToUuid("approval-invalid-option-task")
+  const roomId = stringToUuid("approval-invalid-option-room")
+  let stored: Task | undefined
+  const selected: string[] = []
+  const runtime = {
+    agentId: stringToUuid("approval-invalid-option-agent"),
+    registerTaskWorker: () => {},
+    createTask: async (task: Task) => {
+      stored = { ...task, id: taskId }
+      return taskId
+    },
+    getTask: async () => stored,
+    deleteTask: async () => {},
+    reportError: () => {},
+  } as unknown as IAgentRuntime
+  const approvals = new ApprovalService(runtime)
+  await approvals.requestApprovalAsync({
+    name: "DEPLOY",
+    description: "Deploy?",
+    roomId,
+    options: [{ name: "approve" }, { name: "deny", isCancel: true }],
+    onSelect: async (option) => {
+      selected.push(option)
+    },
+  })
+
+  let rejected = false
+  try {
+    await approvals.handleSelection(taskId, "launch-anyway")
+  } catch {
+    rejected = true
+  }
+  assert.strictEqual(rejected, true)
+  assert.deepStrictEqual(selected, [])
+  assert.strictEqual(approvals.listPendingUserActions().length, 1)
+
+  await approvals.handleSelection(taskId, "approve")
+  assert.deepStrictEqual(selected, ["approve"])
+  assert.strictEqual(approvals.listPendingUserActions().length, 0)
+})
