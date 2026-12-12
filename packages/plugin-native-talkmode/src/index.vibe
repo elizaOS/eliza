@@ -32,24 +32,29 @@ import { native } from capacitor
 
 export const TalkMode = native
 
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+const FrameIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const FrameInstant = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+const Rms = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+
 schema AudioFrame {
   readonly pcm16: string
-  readonly sampleRate: Schema.Int
+  readonly sampleRate: PositiveInt
   readonly channels: 1
-  readonly samples: Schema.Int
-  readonly rms: number
-  readonly timestamp: number
-  readonly frameIndex: Schema.Int
+  readonly samples: PositiveInt
+  readonly rms: Rms
+  readonly timestamp: FrameInstant
+  readonly frameIndex: FrameIndex
 }
 
 schema PlaybackFrame {
   readonly provider: "elevenlabs" | "local-inference" | "system"
   readonly pcm16: string
-  readonly sampleRate: Schema.Int
-  readonly channels: Schema.Int
-  readonly samples: Schema.Int
-  readonly timestamp: number
-  readonly frameIndex: Schema.Int
+  readonly sampleRate: PositiveInt
+  readonly channels: PositiveInt
+  readonly samples: PositiveInt
+  readonly timestamp: FrameInstant
+  readonly frameIndex: FrameIndex
 }
 
 schema TalkTranscriptPayload {
