@@ -125,6 +125,13 @@ it.effect('Wake listener consumes scheduled slots, enforces APNs opt-in for remo
         observed.push(wake.kind)
       }, { remotePushEnabled: true }, port)
       emitWake({
+        kind: "processing",
+        identifier: "ai.eliza.tasks.refresh",
+        deadlineSec: 25,
+        firedAtMs: dueAt,
+        payload: {},
+      })
+      emitWake({
         kind: "refresh",
         identifier: "ai.eliza.tasks.refresh",
         deadlineSec: 25,
