@@ -145,6 +145,7 @@ describe("The agent's change cards", () => {
     expect([restoredCreate?.id, restoredCreate?.fields, restoredCreate?.state, restoredCreate !== undefined && changeRequestComplete(restoredCreate, lunch)])
       .toEqual(["create", fields, "RequestPending", false])
     expect([decodeChangeRequest("not-json"), decodeChangeRequest(JSON.stringify({ filing: "bad" }))]).toEqual([undefined, undefined])
+    expect([decodeChangeRequest(JSON.stringify({ ...matching, filing: -1.5 })), decodeChangeRequest(JSON.stringify({ ...matching, changes: -2 })), decodeChangeRequest(JSON.stringify({ ...matching, id: "   " }))]).toEqual([undefined, undefined, undefined])
   })
 })
 
