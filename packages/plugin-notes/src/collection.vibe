@@ -479,12 +479,16 @@ export effect function acknowledgeIn(document: NotesDocument, receipt: NotesTras
   }
 }
 
-const offsetInstant = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
+const offsetInstant = /^(\d{4})-(\d\d)-(\d\d)T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
 
 effect function bound(value: string | undefined): (number | undefined)!NotesRefused {
   if (value === undefined) return undefined
+  const parts = offsetInstant.exec(value)
   const ms = Date.parse(value)
-  if (!offsetInstant.test(value) || !Number.isFinite(ms)) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
+  // Date.parse rolls an impossible day (Feb 30, Apr 31) into the next month
+  // instead of failing, so the written day must exist in its month.
+  const daysInMonth = parts === null ? 0 : new Date(Date.UTC(Number(parts[1]), Number(parts[2]), 0)).getUTCDate()
+  if (parts === null || !Number.isFinite(ms) || Number(parts[3]) < 1 || Number(parts[3]) > daysInMonth) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
   return ms
 }
 
