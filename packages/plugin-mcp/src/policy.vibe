@@ -78,10 +78,21 @@ export function normalizeMcpCommand(command: string): string {
   return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
 }
 
+function commandPath(command: string): string {
+  return command.trim().replace(/\\/g, "/")
+}
+
 export function isAllowedStdioCommand(command: string, allowedCommands: readonly string[] = DEFAULT_ALLOWED_STDIO_COMMANDS): boolean {
   const normalized = normalizeMcpCommand(command)
   if (normalized === "") return false
-  return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
+  return allowedCommands.some((allowed) => {
+    const allowedPath = commandPath(allowed)
+    // A path-qualified allowlist entry names one specific binary; matching it
+    // by basename would also admit any other binary with the same file name.
+    return allowedPath.includes("/")
+      ? allowedPath === commandPath(command)
+      : normalizeMcpCommand(allowed) === normalized
+  })
 }
 
 function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
