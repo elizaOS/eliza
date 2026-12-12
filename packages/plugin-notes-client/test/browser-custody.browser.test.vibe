@@ -101,3 +101,11 @@ describe("Browser Notes custody", () => {
       { blob: fragment([1, 2, 3]), durationMs: 1000 }, "")).rejects.toMatchObject({ reason: "binding" })
   })
 })
+
+describe("Browser recording journal start", () => {
+  it("refuses a browser recording that started before the epoch", () => {
+    const journal = createBrowserRecordingJournal("capture-" + unique())
+    expect(() => journal.start({ ownerDigest: "a".repeat(64), recordingId: unique(), folderId: null, startedAt: -1, mimeType: "audio/webm" }))
+      .toThrow(RecordingJournalRefused)
+  })
+})
