@@ -1,0 +1,13 @@
+// spec/assistant/reminders.md, "The written reminder keeps the planned clock"
+import { assert, it } from "@effect/vitest"
+import { hhmm, minuteOf } from "../src/time.vibe"
+
+it('Keep a minute of day inside the clock day when spelling it (spec/assistant/reminders.md, planned clock)', () => {
+  assert.strictEqual(hhmm(0), "00:00")
+  assert.strictEqual(hhmm(90), "01:30")
+  assert.strictEqual(hhmm(1440), "00:00")
+  assert.strictEqual(hhmm(-1), "23:59")
+  assert.strictEqual(hhmm(90.5), "01:30")
+  assert.strictEqual(hhmm(Number.NaN), "00:00")
+  assert.strictEqual(minuteOf(hhmm(1439)), 1439)
+})
