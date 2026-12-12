@@ -90,3 +90,27 @@ it.effect('observeActivity rejects unsupported platform or empty binary and surf
     try equal({ unsupported, emptyPath, failedExit }, { unsupported: "unavailable", emptyPath: "empty", failedExit: 7 })
   }
 })
+
+it.effect('Ignore collector lines from before the epoch, with negative idle time, or activating no app (spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation")', effect () => {
+  provide activityCollectorMachine() {
+    const gen = try startActivityCollector("MacCollector", true)
+    const beforeEpoch = try parseCollectorLine('{"ts":-1,"event":"activate","bundleId":"a","appName":"A"}', gen.generation)
+    const negativeIdle = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":-2}', gen.generation)
+    const blankApp = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"","appName":""}', gen.generation)
+    const validIdle = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":0}', gen.generation)
+    const blankDeactivate = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"","appName":""}', gen.generation)
+    try equal({
+      beforeEpochIgnored: Option.isNone(beforeEpoch),
+      negativeIdleIgnored: Option.isNone(negativeIdle),
+      blankAppIgnored: Option.isNone(blankApp),
+      validIdleKept: Option.isSome(validIdle),
+      blankDeactivateKept: Option.isSome(blankDeactivate),
+    }, {
+      beforeEpochIgnored: true,
+      negativeIdleIgnored: true,
+      blankAppIgnored: true,
+      validIdleKept: true,
+      blankDeactivateKept: true,
+    })
+  }
+})
