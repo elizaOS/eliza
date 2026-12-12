@@ -213,12 +213,15 @@ function buildSegmentCacheControls(
     ? (anthropicOptions.cacheBreakpoints as unknown[]).filter(isRecord) as AnthropicCacheBreakpoint[]
     : undefined
   if (planned) {
-    const usable = planned.filter((bp) =>
-      Number.isSafeInteger(bp.segmentIndex) && bp.segmentIndex >= 0 && bp.segmentIndex < segments.length)
     const bySegment = new Map<number, AnthropicCacheBreakpoint>()
-    for (const bp of usable) bySegment.set(bp.segmentIndex, bp)
-    for (const bp of [...bySegment.values()].slice(-budget)) {
-      controls.set(bp.segmentIndex, normalizeBreakpointCacheControl(bp, fallbackCacheControl))
+    for (const bp of planned) {
+      const segmentIndex = bp.segmentIndex
+      if (segmentIndex !== undefined && Number.isSafeInteger(segmentIndex) && segmentIndex >= 0 && segmentIndex < segments.length) {
+        bySegment.set(segmentIndex, bp)
+      }
+    }
+    for (const [segmentIndex, bp] of [...bySegment.entries()].slice(-budget)) {
+      controls.set(segmentIndex, normalizeBreakpointCacheControl(bp, fallbackCacheControl))
     }
     return controls
   }
