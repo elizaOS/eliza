@@ -197,8 +197,9 @@ export effect function fetchInboxItems(args: {
           return !Number.isFinite(ts) || ts >= sinceMs
         })
       : [...fetched]
-    const wasCapped = args.limit !== undefined && filtered.length > args.limit
-    const items = wasCapped && args.limit !== undefined ? filtered.slice(0, args.limit) : filtered
+    const ordered = [...filtered].sort(compareInboxItemsByReceivedAt)
+    const wasCapped = args.limit !== undefined && ordered.length > args.limit
+    const items = wasCapped && args.limit !== undefined ? ordered.slice(0, args.limit) : ordered
     return { platform, ok: true as const, items, wasCapped }
   }, { concurrency: "unbounded" })
 
