@@ -324,7 +324,28 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     )
     const historyRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: " 800000000000000001 " } }))
     const searchRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "x" } }))
+    const seenMessageIds: string[] = []
+    stubService.editConnectorMessage = async (_channelId: string, messageId: string) => { seenMessageIds.push(messageId); return true }
+    stubService.deleteConnectorMessage = async (_channelId: string, messageId: string) => { seenMessageIds.push(messageId); return true }
+    stubService.reactConnectorMessage = async (_channelId: string, messageId: string) => { seenMessageIds.push(messageId); return true }
+    stubService.pinConnectorMessage = async (_channelId: string, messageId: string) => { seenMessageIds.push(messageId); return true }
+    stubService.createConnectorThread = async (params: { messageId?: string }) => { seenMessageIds.push(params.messageId ?? ""); return { id: "900000000000000009", name: "thread" } }
+    const editRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("edit"), {} as State, { parameters: { op: "edit", channelId: "800000000000000001", messageId: " 800000000000000002 ", text: "hi" } }))
+    const deleteRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("delete"), {} as State, { parameters: { op: "delete", channelId: "800000000000000001", messageId: " 800000000000000003 " } }))
+    const reactRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("react"), {} as State, { parameters: { op: "react", channelId: "800000000000000001", messageId: " 800000000000000004 ", emoji: "👍" } }))
+    const pinRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("pin"), {} as State, { parameters: { op: "pin", channelId: "800000000000000001", messageId: " 800000000000000005 " } }))
+    const threadRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("thread"), {} as State, { parameters: { op: "create_thread", channelId: "800000000000000001", name: "thread", messageId: " 800000000000000006 " } }))
+    const badEditRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("bad-edit"), {} as State, { parameters: { op: "edit", channelId: "800000000000000001", messageId: "not-a-snowflake", text: "hi" } }))
+    const badThreadRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("bad-thread"), {} as State, { parameters: { op: "create_thread", channelId: "800000000000000001", name: "thread", messageId: "not-a-snowflake" } }))
     try Effect.try(() => {
+      assert.isTrue(editRes.success)
+      assert.isTrue(deleteRes.success)
+      assert.isTrue(reactRes.success)
+      assert.isTrue(pinRes.success)
+      assert.isTrue(threadRes.success)
+      assert.isFalse(badEditRes.success)
+      assert.isFalse(badThreadRes.success)
+      assert.deepStrictEqual(seenMessageIds, ["800000000000000002", "800000000000000003", "800000000000000004", "800000000000000005", "800000000000000006"])
       assert.isTrue(historyRes.success)
       assert.isTrue(searchRes.success)
       assert.deepStrictEqual(seenChannelIds, ["800000000000000001", "800000000000000001"])

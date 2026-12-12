@@ -100,7 +100,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     Edit: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       const channelId = normalizeSnowflake(input.channelId)
       if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = normalizeSnowflake(input.messageId)
       const text = nonEmpty(input.text)
       if (!messageId || !text) return { refused: "edit requires messageId and text." }
       const ok = await service.editConnectorMessage(channelId, messageId, text, accountId)
@@ -109,7 +109,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     Delete: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       const channelId = normalizeSnowflake(input.channelId)
       if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = normalizeSnowflake(input.messageId)
       if (!messageId) return { refused: "delete requires messageId." }
       const ok = await service.deleteConnectorMessage(channelId, messageId, accountId)
       return ok ? { text: `Deleted message ${messageId}.`, filed: [] } : { refused: "Failed to delete message." }
@@ -117,7 +117,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     React: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       const channelId = normalizeSnowflake(input.channelId)
       if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = normalizeSnowflake(input.messageId)
       const emoji = nonEmpty(input.emoji)
       if (!messageId || !emoji) return { refused: "react requires messageId and emoji." }
       const ok = await service.reactConnectorMessage(channelId, messageId, emoji, accountId)
@@ -126,7 +126,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     Pin: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       const channelId = normalizeSnowflake(input.channelId)
       if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = normalizeSnowflake(input.messageId)
       if (!messageId) return { refused: "pin requires messageId." }
       const ok = await service.pinConnectorMessage(channelId, messageId, accountId)
       return ok ? { text: `Pinned message ${messageId}.`, filed: [] } : { refused: "Failed to pin message." }
@@ -154,7 +154,10 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const name = nonEmpty(input.name)
       if (!name) return { refused: "create_thread requires name." }
-      const created = await service.createConnectorThread({ channelId, name, messageId: maybeText(input.messageId), accountId })
+      const rawMessageId = maybeText(input.messageId)
+      const messageId = rawMessageId === undefined ? undefined : normalizeSnowflake(rawMessageId)
+      if (rawMessageId !== undefined && !messageId) return { refused: "create_thread requires a valid snowflake messageId." }
+      const created = await service.createConnectorThread({ channelId, name, messageId, accountId })
       return created
         ? { text: `Created thread "${created.name}" (${created.id}).`, data: { id: created.id, name: created.name }, filed: [] }
         : { refused: "Failed to create thread." }
