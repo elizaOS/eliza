@@ -3,13 +3,14 @@ import type { CalendarEvent, CalendarEventFields, CalendarSourceKey } from "../m
 import { RecurrenceRecord, WriteScopeRecord } from "../series/rows.schema.vibe"
 
 const Text = Schema.String.check(Schema.isMaxLength(16_000))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const SourceKeyRecord = Schema.Struct({
   provider: Schema.Literals(["eliza", "google", "microsoft", "apple_calendar", "ics", "device"]),
   side: Schema.Literals(["owner", "agent"]),
   grantId: Schema.String.check(Schema.isMaxLength(512)),
   connectorAccountId: Schema.String.check(Schema.isMaxLength(512)),
-  calendarId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  calendarId: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(1024)),
 })
 
 const Attendee = Schema.Struct({
@@ -22,12 +23,12 @@ const Attendee = Schema.Struct({
 })
 
 export const EventRecord = Schema.Struct({
-  id: Schema.String.check(Schema.isMinLength(1)),
+  id: NonBlank,
   externalId: Schema.String,
   agentId: Schema.String,
   provider: SourceKeyRecord.fields.provider,
   side: SourceKeyRecord.fields.side,
-  calendarId: Schema.String,
+  calendarId: NonBlank,
   title: Schema.String.check(Schema.isMaxLength(500)),
   description: Text,
   location: Schema.String.check(Schema.isMaxLength(2_000)),
@@ -70,10 +71,10 @@ const Target = Schema.Struct({
 })
 
 export const PayloadRecord = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("schedule_event"), account: Schema.String, source: SourceKeyRecord, fields: FieldsRecord, recurrence: Schema.NullOr(RecurrenceRecord) }),
-  Schema.Struct({ action: Schema.Literal("modify_event"), account: Schema.String, target: Target, scope: WriteScopeRecord, fields: FieldsRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
-  Schema.Struct({ action: Schema.Literal("cancel_event"), account: Schema.String, target: Target, scope: WriteScopeRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
-  Schema.Struct({ action: Schema.Literal("respond_invitation"), account: Schema.String, target: Target, scope: Schema.Literals(["instance", "series"]),
+  Schema.Struct({ action: Schema.Literal("schedule_event"), account: NonBlank, source: SourceKeyRecord, fields: FieldsRecord, recurrence: Schema.NullOr(RecurrenceRecord) }),
+  Schema.Struct({ action: Schema.Literal("modify_event"), account: NonBlank, target: Target, scope: WriteScopeRecord, fields: FieldsRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ action: Schema.Literal("cancel_event"), account: NonBlank, target: Target, scope: WriteScopeRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ action: Schema.Literal("respond_invitation"), account: NonBlank, target: Target, scope: Schema.Literals(["instance", "series"]),
     response: Schema.Literals(["accepted", "tentative", "declined"]), notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
 ])
 
