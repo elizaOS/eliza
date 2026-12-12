@@ -100,6 +100,8 @@ pure def routesAdmitted(d: AgentData): bool = Routes::validList(rendererRoutes(d
 
 ### The character, policy and launch settings are admitted exactly as the agent admits them
 
+The build and the service preserve both required privacy switches and the
+optional `localPiiRedaction` boolean in the agent's launch format.
 The service applies the agent's own checks, so a file it admits is never
 refused by the agent as a configuration error (exit 78). The backend's shape
 is checked here, as the agent would judge it with some named account signed
@@ -172,8 +174,8 @@ pure def lawLaunchNamesOnlyTheActiveKeysAccount(d: AgentData, cred: C::DeviceCre
 
 ### A launch carries the Google consent the owner saved, else the host file's
 
-The host file's `google` is what the agent may change in the owner's Gmail
-and Calendar until the owner chooses. A service subclass that keeps the
+The host file's `google` is what the agent may change in the owner's Gmail,
+Calendar and Drive until the owner chooses. A service subclass that keeps the
 owner's own choice gives it once per launch, after the launch hook, and that
 launch carries it whole in place of the host file's; the rest of the
 document is unchanged. A subclass that keeps none leaves the host file's.
