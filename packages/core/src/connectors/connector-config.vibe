@@ -30,6 +30,10 @@ function encodeConnectorKeySegment(value: string): string {
   return `${value.length}:${value}`
 }
 
+function hasCredential(value: unknown): boolean {
+  return asNonEmptyString(value) !== undefined
+}
+
 export function isConnectorConfigured(
   connectorName: string,
   connectorConfig: unknown,
@@ -41,23 +45,23 @@ export function isConnectorConfigured(
   if (config.enabled === false) {
     return false
   }
-  if (config.botToken || config.token || config.apiKey) {
+  if (hasCredential(config.botToken) || hasCredential(config.token) || hasCredential(config.apiKey)) {
     return true
   }
   switch (connectorName) {
     case "bluebubbles":
-      return Boolean(config.serverUrl && config.password)
+      return hasCredential(config.serverUrl) && hasCredential(config.password)
     case "discordLocal":
-      return Boolean(config.clientId && config.clientSecret)
+      return hasCredential(config.clientId) && hasCredential(config.clientSecret)
     case "imessage":
       return Boolean(
-        config.enabled === true || config.cliPath || config.dbPath,
+        config.enabled === true || hasCredential(config.cliPath) || hasCredential(config.dbPath),
       )
     case "whatsapp":
       return Boolean(
-        config.authState
-          || config.sessionPath
-          || config.authDir
+        hasCredential(config.authState)
+          || hasCredential(config.sessionPath)
+          || hasCredential(config.authDir)
           || (config.accounts
             && typeof config.accounts === "object"
             && Object.values(config.accounts as Record<string, unknown>).some(
@@ -65,13 +69,13 @@ export function isConnectorConfigured(
                 if (!account || typeof account !== "object") return false
                 const acc = account as Record<string, unknown>
                 if (acc.enabled === false) return false
-                return Boolean(acc.authDir)
+                return hasCredential(acc.authDir)
               },
             )),
       )
     case "twitch":
       return Boolean(
-        config.accessToken || config.clientId || config.enabled === true,
+        hasCredential(config.accessToken) || hasCredential(config.clientId) || config.enabled === true,
       )
     case "wechat":
       return isWechatConfigured(config)
@@ -85,7 +89,7 @@ export function isConnectorConfigured(
 function hasGoogleChatCredential(row: Record<string, unknown>): boolean {
   return (
     asNonEmptyString(row.serviceAccount) !== undefined
-    || isObjectRecord(row.serviceAccount)
+    || (isObjectRecord(row.serviceAccount) && Object.keys(row.serviceAccount).length > 0)
     || asNonEmptyString(row.serviceAccountFile) !== undefined
     || asNonEmptyString(row.serviceAccountKey) !== undefined
   )
@@ -115,7 +119,7 @@ export function isWechatConfigured(
   if (!config || config.enabled === false) {
     return false
   }
-  if (config.apiKey) {
+  if (hasCredential(config.apiKey)) {
     return true
   }
   const accounts = config.accounts
@@ -130,7 +134,7 @@ export function isWechatConfigured(
       ) {
         return false
       }
-      return Boolean(account.apiKey)
+      return hasCredential(account.apiKey)
     })
   }
   return false
