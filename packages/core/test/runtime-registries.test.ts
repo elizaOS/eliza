@@ -1,0 +1,106 @@
+import { expect, it } from "vitest";
+import { AgentRuntime } from "../src/runtime.vibe";
+import { ContextRegistry } from "../src/runtime/context-registry.vibe";
+import { Environment } from "../src/utils/environment.vibe";
+import { UnionFind } from "../src/utils/union-find.vibe";
+import { RuntimeCapabilityService } from "../src/services/runtime-capability-service.vibe";
+import { UnavailableCapabilityRouter } from "../src/capabilities/router.vibe";
+import { createSensitiveRequestDispatchRegistry, type SensitiveRequestDeliveryAdapter } from "../src/sensitive-request-dispatch.vibe";
+
+// spec/core/anonymousIdentity.md, "Story: Construct anonymous agents with distinct generated names"
+// spec/core/runtimeRunContext.md, "Story: Keep runtime run context explicit"
+it("keeps generated agent names and active runs independent", () => {
+  const first = new AgentRuntime({});
+  const named = new AgentRuntime({ character: { name: "Host", bio: ["local"] } });
+  const second = new AgentRuntime({});
+  expect(named.character.name).toBe("Host");
+  expect(first.character.name).toMatch(/^Agent-[0-9]+$/);
+  expect(second.character.name).toBe("Agent-" + (Number(first.character.name?.slice(6)) + 1));
+  const run = first.startRun();
+  const other = second.startRun();
+  expect(first.getCurrentRunId()).toBe(run);
+  expect(other).not.toBe(run);
+  first.endRun();
+  expect(second.getCurrentRunId()).toBe(other);
+  second.endRun();
+});
+
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+it("rejects a dangling context without replacing the live graph", () => {
+  const registry = new ContextRegistry([{ id: "inbox" }]);
+  expect(() => registry.registerMany([{ id: "draft", parents: ["absent"] }])).toThrow(/unknown context/);
+  expect(registry.list().map(({ id }) => id)).toEqual(["inbox"]);
+  const updated = registry.tryRegisterMany([{ id: "inbox" }, { id: "draft", parents: ["inbox"] }]);
+  expect(updated.added).toEqual(["draft"]);
+  expect(updated.skipped).toEqual(["inbox"]);
+});
+
+// spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"
+it("preserves all members when two identity groups join", () => {
+  const identities = new UnionFind(["alice", "a", "bob", "b", "carol"]);
+  identities.union("alice", "a");
+  identities.union("bob", "b");
+  identities.union("a", "b");
+  expect(identities.componentOf("alice").sort()).toEqual(["a", "alice", "b", "bob"]);
+  expect(identities.connected("alice", "carol")).toBe(false);
+  expect(identities.groups().size).toBe(2);
+});
+
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+it("retains a cached absence but uses each caller's fallback until invalidation", () => {
+  const key = "ELIZA_TEST_RUNTIME_REGISTRY_VALUE";
+  const before = process.env[key];
+  const environment = new Environment();
+  try {
+    delete process.env[key];
+    expect(environment.get(key, "first")).toBe("first");
+    process.env[key] = "external";
+    expect(environment.get(key, "second")).toBe("second");
+    environment.clearCache();
+    expect(environment.get(key)).toBe("external");
+    environment.set(key, 12);
+    expect(environment.get(key)).toBe("12");
+  } finally {
+    if (before === undefined) delete process.env[key];
+    else process.env[key] = before;
+  }
+});
+
+// spec/core/capabilityStrategies.md, "Story: Select the first available implementation of each capability"
+it("selects capabilities in order and retains fallback availability", async () => {
+  const runtime = new AgentRuntime({});
+  const desktop = new UnavailableCapabilityRouter("desktop", "offline");
+  const mobile = new UnavailableCapabilityRouter("mobile", "missing");
+  const service = new RuntimeCapabilityService(runtime, {
+    fallback: mobile,
+    strategies: [
+      { id: "desktop", environment: "desktop", fs: desktop.fs, availability: () => desktop.availability() },
+      { id: "mobile", environment: "mobile", fs: mobile.fs, git: mobile.git, availability: () => mobile.availability() },
+    ],
+  });
+  expect(service.fs).toBe(desktop.fs);
+  expect(service.git).toBe(mobile.git);
+  expect(await service.availability()).toEqual(await mobile.availability());
+  service.setStrategies([]);
+  expect(service.fs).toBe(mobile.fs);
+});
+
+// spec/core/sensitiveRequestAdapters.md, "Story: Resolve the correct connector while retaining registration order"
+it("keeps the oldest matching channel adapter ahead of its fallback", () => {
+  const registry = createSensitiveRequestDispatchRegistry();
+  const channel: SensitiveRequestDeliveryAdapter = {
+    target: "dm", supportsChannel: (id) => id === "inbox",
+    deliver: async () => ({ delivered: true, target: "dm" }),
+  };
+  const fallback: SensitiveRequestDeliveryAdapter = {
+    target: "dm", deliver: async () => ({ delivered: true, target: "dm" }),
+  };
+  registry.register(channel);
+  registry.register(fallback);
+  registry.register(channel);
+  expect(registry.list()).toEqual([channel, fallback]);
+  expect(registry.resolve?.("dm", "inbox", undefined)).toBe(channel);
+  expect(registry.resolve?.("dm", "elsewhere", undefined)).toBe(fallback);
+  registry.unregister("dm");
+  expect(registry.list()).toEqual([]);
+});

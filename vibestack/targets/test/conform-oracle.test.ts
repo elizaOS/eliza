@@ -7,7 +7,9 @@ import { conformance, resolveExternalDrivers, shelled, type Machine } from "../.
 import { generate } from "../../gen.ts";
 import { parseIrJson } from "../../gen/types.ts";
 import { publishGen } from "../../units.ts";
-import { getTarget, tsTarget, vibelangTarget } from "../index.ts";
+import { ensureTargetsLoaded, getTarget } from "../index.ts";
+import { collectTargetFastStamps } from "../stamps.ts";
+import { tsTarget, vibelangTarget } from "../ts.ts";
 import type { Model } from "../../gen.ts";
 import type { Spec } from "../../parse.ts";
 
@@ -191,6 +193,24 @@ for await (const line of rl) {
     const third = await conformance(root, machines, {}, remember, wrote, "normal", { owner: uncachedOwner, inputFingerprint: fp });
     expect(third[0][0]).toBe(true);
     expect(fs.readFileSync(runsFile, "utf8").trim().split("\n")).toHaveLength(2);
+    const unavailable = makeMemoryRemember();
+    let calls = 0;
+    const unkeyed = await conformance(root, machines, {}, unavailable.remember, wrote, "normal", {
+      owner, inputFingerprint: () => { calls++; return undefined; },
+    });
+    expect(unkeyed[0][0]).toBe(true);
+    expect(calls).toBe(1);
+    expect(unavailable.store.size).toBe(0);
+    const changed = await conformance(root, machines, {}, unavailable.remember, wrote, "normal", {
+      owner, inputFingerprint: () => {
+        if (++calls === 2) return "readable";
+        throw new Error("the driver removed an input");
+      },
+    });
+    expect(changed[0][0]).toBe(true);
+    expect(calls).toBe(3);
+    expect(unavailable.store.size).toBe(0);
+    expect(fs.readFileSync(runsFile, "utf8").trim().split("\n")).toHaveLength(4);
   });
 
   it("shrinks failing external driver traces, saves counterexamples, and replays them first", async () => {
@@ -377,34 +397,166 @@ export function parseEvent(event) {
     expect(replayed).toEqual([[false, "traces", expect.any(String), expect.stringContaining("replayed, 1 events"), "test/drivers/counter.ts"]]);
   });
 
-  it("shelled() detects apply imports across .effect.vibe, .effect.ts, and .store.ts", () => {
+  it("shelled() detects apply imports across .effect.vibe, .effect.ts, .store.ts, and Cargo workspace crates/*/src", () => {
     const root = makeTempDir("vibestack-shelled-");
     writeTree(root, {
       "src/a.vibe": `import { apply, Machine } from "../gen/alpha.effect.vibe"\n`,
       "src/b.ts": `import { apply as runApply } from "../gen/beta.effect.ts";\n`,
       "src/c.ts": `import { createMachine, apply } from "../gen/gamma.store.ts";\n`,
       "src/d.ts": `import { Machine, machine } from "../gen/delta.effect.ts";\nimport { createMachine } from "../gen/epsilon.store.ts";\n`,
+      "Cargo.toml": '[workspace]\nmembers = ["gen", "crates/*"]\n',
+      "gen/Cargo.toml": '[package]\nname = "demo_gen"\nversion = "0.1.0"\n',
+      "crates/game/Cargo.toml": '[package]\nname = "game"\nversion = "0.1.0"\n',
+      "crates/game/src/engine.rs": [
+        "use demo_gen::vault_machine::Machine;",
+        "use demo_gen::{ledger::{initial, step}, dungeon_machine::Machine as Dungeon};",
+        "use demo_gen as model;",
+        "fn enter() { model::entrance::enter(); }",
+        'const EXAMPLE: &str = r#"use demo_gen::fake::step;"#;',
+        "/* outer /* inner */ use demo_gen::ghost_machine::Machine; */",
+      ].join("\n"),
+      "crates/game/src/bin/driver_alt/main.rs": "use demo_gen::ignored_alt_machine::Machine;",
+      "crates/game/src/bin/driver.rs": "use demo_gen::ignored_machine::Machine;\n",
     });
     const found = shelled(root);
-    expect([...found].sort()).toEqual(["alpha", "beta", "gamma"]);
+    expect([...found].sort()).toEqual(["alpha", "beta", "dungeon", "entrance", "gamma", "ledger", "vault"]);
+  });
+
+  it("runs seeded random walks and auto-probes JSONL v2 string drivers while respecting explicit probeRaw: false", async () => {
+    const root = makeTempDir("vibestack-conform-walks-");
+    const logFile = path.join(root, "walk.log");
+    const driverScript = `
+import fs from "node:fs";
+import readline from "node:readline";
+let count = 0;
+const rl = readline.createInterface({ input: process.stdin });
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(logFile)}, line + "\\n");
+  if (req.reset || Object.keys(req).length === 0) {
+    count = 0;
+    process.stdout.write(JSON.stringify({ state: { count } }) + "\\n");
+    continue;
+  }
+  if (Object.hasOwn(req, "raw")) {
+    process.stdout.write(JSON.stringify({ state: { count }, outcome: "refused" }) + "\\n");
+    continue;
+  }
+  const ev = req.event;
+  if (ev?.type === "inc" && typeof ev.n === "number" && ev.n > 0 && count + ev.n <= 5) {
+    count += ev.n;
+    process.stdout.write(JSON.stringify({ state: { count }, outcome: "accepted" }) + "\\n");
+  } else if (ev?.type === "dec" && count > 0) {
+    count -= 1;
+    process.stdout.write(JSON.stringify({ state: { count }, outcome: "accepted" }) + "\\n");
+  } else {
+    process.stdout.write(JSON.stringify({ state: { count }, outcome: "refused" }) + "\\n");
+  }
+}
+`;
+    writeTree(root, {
+      "package.json": JSON.stringify({ name: "walk-test", type: "module" }),
+      "driver.mjs": driverScript,
+      "vibestack.json": JSON.stringify({
+        drivers: {
+          counter: `${JSON.stringify(process.execPath)} driver.mjs`,
+        },
+      }),
+    });
+
+    const owner = ownerConfigFor(root, "");
+    const machines = new Map([["counter", makeCounterMachine()]]);
+    const { remember } = makeMemoryRemember();
+    const res = await conformance(root, machines, {}, remember, new Map(), "normal", { owner });
+    expect(res[0][0]).toBe(true);
+    const logged = fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(logged.length).toBeGreaterThan(200);
+    expect(logged.some((r) => Object.hasOwn(r, "raw"))).toBe(true);
+
+    fs.writeFileSync(logFile, "");
+    writeTree(root, {
+      "vibestack.json": JSON.stringify({
+        drivers: {
+          counter: { command: `${JSON.stringify(process.execPath)} driver.mjs`, probeRaw: false, cache: false },
+        },
+      }),
+    });
+    const noRawOwner = ownerConfigFor(root, "");
+    const resNoRaw = await conformance(root, machines, {}, makeMemoryRemember().remember, new Map(), "normal", { owner: noRawOwner });
+    expect(resNoRaw[0][0]).toBe(true);
+    const loggedNoRaw = fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(loggedNoRaw.some((r) => Object.hasOwn(r, "raw"))).toBe(false);
+  });
+
+  it("stamps Rust/Python config files and binaries and excludes gen/ ctime across Web3 and Native targets", () => {
+    const rustDir = makeTempDir("vibestack-stamps-rust-");
+    writeTree(rustDir, {
+      "Cargo.toml": '[package]\nname = "demo"\n',
+      "clippy.toml": "too-many-lines-threshold = 250\n",
+      "rustfmt.toml": "max_width = 100\n",
+      "deny.toml": "[advisories]\n",
+      "rust-toolchain.toml": '[toolchain]\nchannel = "stable"\n',
+      ".cargo/config.toml": "[build]\n",
+      "src/lib.rs": "pub fn ok() {}\n",
+    });
+    const rustStamps = new Map(collectTargetFastStamps("rust", rustDir, rustDir));
+    for (const rel of ["Cargo.toml", "clippy.toml", "rustfmt.toml", "deny.toml", "rust-toolchain.toml", ".cargo/config.toml", "src/lib.rs"]) {
+      expect(rustStamps.has(rel)).toBe(true);
+    }
+
+    const pyDir = makeTempDir("vibestack-stamps-py-");
+    writeTree(pyDir, {
+      "pyproject.toml": '[project]\nname = "demo"\n',
+      "mypy.ini": "[mypy]\nstrict = True\n",
+      "ty.toml": "[rules]\n",
+      "conftest.py": "",
+      "src/app.py": "x = 1\n",
+    });
+    const pyStamps = new Map(collectTargetFastStamps("python", pyDir, pyDir));
+    for (const rel of ["pyproject.toml", "mypy.ini", "ty.toml", "conftest.py", "src/app.py"]) {
+      expect(pyStamps.has(rel)).toBe(true);
+    }
+
+    const solDir = makeTempDir("vibestack-stamps-sol-");
+    writeTree(solDir, {
+      "foundry.toml": '[profile.default]\n',
+      "src/gen/Vault.sol": "contract Gen {}\n",
+    });
+    const clock = { maxCtimeMs: 0 };
+    collectTargetFastStamps("solidity", solDir, solDir, clock);
+    expect(clock.maxCtimeMs).toBeGreaterThan(0);
+    const onlyGenDir = makeTempDir("vibestack-stamps-sol-gen-");
+    writeTree(onlyGenDir, {
+      "src/gen/Vault.sol": "contract Gen {}\n",
+    });
+    const genOnlyClock = { maxCtimeMs: 0 };
+    collectTargetFastStamps("solidity", onlyGenDir, onlyGenDir, genOnlyClock);
+    expect(genOnlyClock.maxCtimeMs).toBe(0);
   });
 });
 
 describe("Ephemeral .spec-cache/oracle/", () => {
-  it("publishes the oracle core and removes stale modules", () => {
-    const root = makeTempDir("vibestack-oracle-studio-");
-    writeTree(root, {
-      "package.json": JSON.stringify({ name: "oracle-test", type: "module" }),
-      "vibestack.json": JSON.stringify({
-        cacheDir: ".custom-cache",
-        }),
-    });
-
-    const staged = new Map<string, string>([
+  const makeOracleStaged = (root: string, entries: readonly [string, string][]) =>
+    new Map<string, string>([
       [path.join(root, "gen/package.json"), '{"type":"module"}\n'],
       [path.join(root, "gen/_machine.ts"), "export const machine = true;\n"],
-      [path.join(root, "gen/vault.ts"), "export const initial = { balance: 1n };\n"],
-      [path.join(root, "gen/vault.effect.ts"), "// face should not go to oracle\n"],
+      ...entries.map(([rel, text]): [string, string] => [path.join(root, rel), text]),
+    ]);
+
+  it("publishes the oracle core for non-TS projects and removes stale modules", () => {
+    const root = makeTempDir("vibestack-oracle-studio-");
+    writeTree(root, {
+      "Cargo.toml": '[package]\nname = "oracle-test"\nversion = "0.1.0"\n',
+      "vibestack.json": JSON.stringify({
+        defaults: { lang: "rust" },
+        cacheDir: ".custom-cache",
+      }),
+    });
+
+    const staged = makeOracleStaged(root, [
+      ["gen/vault.ts", "export const initial = { balance: 1n };\n"],
+      ["gen/vault.effect.ts", "// face should not go to oracle\n"],
     ]);
     publishGen(root, staged, false);
 
@@ -415,19 +567,28 @@ describe("Ephemeral .spec-cache/oracle/", () => {
     expect(fs.existsSync(path.join(oracleDir, "vault.effect.ts"))).toBe(false);
 
     // Stale oracle files are swept when a module is removed.
-    const stagedNext = new Map<string, string>([
-      [path.join(root, "gen/package.json"), '{"type":"module"}\n'],
-      [path.join(root, "gen/_machine.ts"), "export const machine = true;\n"],
-      [path.join(root, "gen/fresh.ts"), "export const x = 1;\n"],
-    ]);
+    const stagedNext = makeOracleStaged(root, [["gen/fresh.ts", "export const x = 1;\n"]]);
     publishGen(root, stagedNext, false);
     expect(fs.existsSync(path.join(oracleDir, "fresh.ts"))).toBe(true);
     expect(fs.existsSync(path.join(oracleDir, "vault.ts"))).toBe(false);
   });
+
+  it("does not duplicate gen/*.ts into .spec-cache/oracle/ for pure TS/VibeLang projects", () => {
+    const root = makeTempDir("vibestack-oracle-ts-");
+    writeTree(root, {
+      "package.json": JSON.stringify({ name: "pure-ts", type: "module" }),
+      "vibestack.json": JSON.stringify({ cacheDir: ".custom-cache" }),
+    });
+    publishGen(root, makeOracleStaged(root, [["gen/vault.ts", "export const initial = { balance: 1n };\n"]]), false);
+
+    expect(fs.existsSync(path.join(root, "gen/vault.ts"))).toBe(true);
+    expect(fs.existsSync(path.join(root, ".custom-cache", "oracle"))).toBe(false);
+  });
 });
 
 describe("TargetBackend registry (vibelang, ts) and Model.ir", () => {
-  it("registers vibelang and ts backends and emits Option B faces without TS5056 collisions", () => {
+  it("registers vibelang and ts backends and emits Option B faces without TS5056 collisions", async () => {
+    await ensureTargetsLoaded(["vibelang", "ts"]);
     expect(getTarget("vibelang")).toBe(vibelangTarget);
     expect(getTarget("ts")).toBe(tsTarget);
 

@@ -688,6 +688,7 @@ public final class NotificationMirror {
     }
   }
   /** Retained post/remove events for still-selected apps: label, time and state only. */
+  // spec/os/android/notificationMirror.md, "Story: Keep a short private history only while I allow it"
   public JSONArray history(Context c) throws Exception {
     synchronized (lock) {
       requireOwner(c);

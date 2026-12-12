@@ -1102,6 +1102,7 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
 
   // spec/core/responseEvaluation.md, "Story: Apply response evaluator decisions in priority order"; spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
   const classifierError = new Error("classifier offline")
+  // spec/core/responseEvaluation.md, "Story: Register each named response evaluator once"
   runtime.registerResponseHandlerEvaluator({ name: "z-patch", priority: 20, shouldRun: async () => true, evaluate: async () => ({ reply: "patched reply" }) })
   runtime.registerResponseHandlerEvaluator({ name: "m-broken", priority: 10, shouldRun: async () => true, evaluate: async () => {
     throw classifierError
@@ -5011,6 +5012,7 @@ it.live("Connect a connector account through OAuth and send through it (spec/cor
   }
   const facade = manager.getStorage()
   // spec/core/accountValues.md, "Normalization preserves explicit values and applies only documented defaults"
+  // spec/core/connectorStorage.md, "Story: Connector account lifecycle"
   const team = try host(() => manager.upsertAccount("slack", { label: "", role: "SERVICE", purpose: ["messaging", " "] }, " team-bot "))
   // spec/core/oauth/index.md, "Persistence precedes provider initiation and failed cleanup retains both errors"
   const work = try host(() => manager.startOAuth("google", { accountId: "user-1", label: "Work", scopes: ["gmail.send"], redirectUri: "https://agent.test/oauth/callback" }))

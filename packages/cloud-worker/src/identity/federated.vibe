@@ -381,6 +381,7 @@ export effect function spendNativeBackupChallenge(tx: Tx, attempt: NativeBackupA
     nonceMatches: sameText(tokenDigest(attempt.nonce), toText(row.nonce_digest) ?? "")
   }
   const presenter: NativeBackupPresenter = { binding: attempt.binding, deviceCurrent: true, confirmed: true }
+  // spec/cloud/identity/federatedSignIn.md, "Story: Confirm a shared password backup with the device’s Google account"
   if (nativeBackupVerdict(before.native, before.now, proof, presenter) !== "NativeAccepted") return false
   const next = try step(tx, attempt.challengeId, { type: "presentNativeBackup", proof, presenter }, now)
   return next.state.native.tag === "ChallengeUsed" && next.state.native.usedAs === "GoogleProofYield"

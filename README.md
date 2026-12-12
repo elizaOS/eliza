@@ -15,8 +15,7 @@ The source baseline is Eliza commit
 repository; its toolchain is merged from lalalune/vibestack commit
 `45cc5c35d58b8dc18b0a57b116fde2386eef5528`.
 
-The vendored Vibestack toolchain incorporates upstream changes through
-[Vibestack `b7f1827`](https://github.com/lalalune/vibestack/commit/b7f1827be748d4a97aee094d9961371d553012a7). Eliza retains its [repository lint and verification policies](CONTRIBUTING.md).
+The vendored Vibestack toolchain incorporates upstream changes through [VibeStack 0.4.4](https://github.com/SlopDotCash/vibestack/releases/tag/v0.4.4). Eliza retains its [repository lint and verification policies](CONTRIBUTING.md).
 
 ## Setup and verification
 

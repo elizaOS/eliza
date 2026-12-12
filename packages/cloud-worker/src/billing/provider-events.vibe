@@ -127,6 +127,7 @@ export effect function advanceProviderEvent(tx: Tx, state: ProviderEvent, event:
 
 export effect function appendProviderEvent(tx: Tx, event: Extract<Event, { readonly type: "receive" }>,
   envelope: { readonly type: string; readonly payload: string; readonly now: number }) {
+  // spec/cloud/billing/providerEvents.md, "Story: Keep an event that cannot be applied until the provider sends it again"
   const received = try apply(providerEventAt(initial, envelope.now), event)
   const inserted = try tx.query(
     `INSERT INTO provider_events (id, type, livemode, payload, payload_digest, state, attempts, next_attempt_at, claim, created_at, updated_at)

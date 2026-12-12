@@ -1,6 +1,8 @@
 // spec/os/android/camera.md, "A preview binds its photo stream only at an aspect ratio the device lists"; spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"; spec/os/android/notificationProjection.md, "A new-mail count counts the notices still unread, a notice the shade cap withdrew included"; spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim"; spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/os/android/notificationProjection.md, "Story: Show the agent's notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"; spec/os/appUpdate/health.md, "Story: Accept an update only after the app proves healthy"; spec/os/voice/liveCapture.md, "Story: Talk to my agent on the device without the renderer hearing my audio"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
 import { ANDROID_CALENDAR_CREATION_METHODS, ANDROID_CALENDAR_METHODS } from "@elizaos/os-bridges"
+import { scratch } from "./support/scratch.vibe"
 
 module node {
   import { execFileSync } from "node:child_process"
@@ -38,11 +40,17 @@ module node {
     return execFileSync(java, ["-cp", await orgJsonAdapterClasspath(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
   }
 
+  export async function preparedRecovery(directory: string): Promise<string> {
+    const main = "ai.eliza.plugins.agent.updater.PreparedRecoveryTest"
+    const classes = await orgJsonAdapterClasspath(main, ["android/app-update/src/main/java", "android/app-update/src/androidTest/java"])
+    return execFileSync(java, ["-cp", classes, main, directory], { encoding: "utf8", timeout: 120_000 }).trim()
+  }
+
   export function pureJvmJourney(main: "ai.eliza.plugins.agent.health.HealthWorkJourney" | "ai.eliza.voice.LiveCaptureJourney"): string {
     return execFileSync(java, ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
   }
 }
-import { aspectRatioChecks, calendarDeletion, calendarSelectedReceipt, hostChecks, pureJvmJourney, storageBrowsing } from node
+import { aspectRatioChecks, calendarDeletion, calendarSelectedReceipt, hostChecks, preparedRecovery, pureJvmJourney, storageBrowsing } from node
 
 it.effect("A preview binds its photo stream only at an aspect ratio the device lists (spec/os/android/camera.md, \"A preview binds its photo stream only at an aspect ratio the device lists\")", () => effect {
   const answer = try Effect.try(() => aspectRatioChecks())
@@ -82,6 +90,14 @@ it.effect(`App update health evidence admits only timely supervisor requests and
 it.effect(`Live voice capture opens segments only after a speech run, closes after its hangover and paces barge-in words-so-far asks (spec/os/voice/liveCapture.md, "Story: Talk to my agent on the device without the renderer hearing my audio"; spec/os/voice/liveCapture.md, "Only a speech segment and its short pre-roll leave the capture, and nothing is stored"; spec/os/voice/liveCapture.md, "Over a playing reply, sustained voice asks the owner's agent for the words heard so far, and only those words are reported")`, () => effect {
   const answer = try Effect.try(() => pureJvmJourney("ai.eliza.voice.LiveCaptureJourney"))
   try Effect.try(() => assert.match(answer, /^LiveCaptureJourney checks: \d+$/))
+}, 180_000)
+
+it.effect('Reopen only the same staged app update while its recovery remains current (spec/os/appUpdate/install.md, "Story: Install an app update without running the agent mid-install"; spec/os/appUpdate/install.md, "Story: Recover from an unhealthy update once"; spec/os/appUpdate/admission.md, "Recovery loads only an unrevoked recovery artifact at the current security floor")', effect () => {
+  provide NodeServices.layer {
+    const directory = try scratch("prepared-recovery")
+    const answer = try tryPromise(() => preparedRecovery(directory))
+    assert.strictEqual(answer, "PreparedRecovery: 32 assertions passed")
+  }
 }, 180_000)
 
 const HOUR = 3_600_000

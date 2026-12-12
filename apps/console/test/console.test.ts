@@ -5,12 +5,14 @@ import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { serveConsole } from "../src/dev/environment.vibe";
 
 const consoleRoot = fileURLToPath(new URL("..", import.meta.url));
 const fixtureName = "console-fixture";
+const consoleStory = `[data-story='spec/console/index.md, "Story: See each saved change reach my running agent"']`;
+const changes = (page: Page) => page.getByRole("list", { name: "Changes", exact: true }).and(page.locator(`${consoleStory}[data-quint="logged"]`));
 
 interface HmrMessage {
   readonly type: string;
@@ -127,13 +129,17 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const [cookie] = await page.context().cookies();
     const session = { cookie: `${cookie.name}=${cookie.value}`, "sec-fetch-site": "same-origin" };
     const write = { ...session, origin: `http://localhost:${port}`, "content-type": "application/json" };
-    await page.getByRole("button", { name: fixtureName }).click();
+    const plugins = page.getByRole("navigation", { name: "Plugins", exact: true }).and(page.locator(`${consoleStory}[data-quint="servedPlugins"]`));
+    const plugin = plugins.getByRole("button", { name: fixtureName, exact: true }).and(page.locator(`${consoleStory}[data-quint="focusOn"]`));
+    expect(await plugin.getAttribute("aria-pressed")).toBe("false");
+    await plugin.click();
+    await expect.poll(() => plugin.getAttribute("aria-pressed")).toBe("true");
     await page.getByLabel("Filter").fill("fixture");
     await page.evaluate(() => Object.assign(window, { consoleLoaded: "first" }));
     const kept = async () => ({
       loaded: await page.evaluate(() => Reflect.get(window, "consoleLoaded") as string | undefined),
       filter: await page.getByLabel("Filter").inputValue(),
-      focused: await page.getByRole("button", { name: fixtureName }).getAttribute("aria-pressed"),
+      focused: await plugin.getAttribute("aria-pressed"),
     });
 
     const conversation = await call(port, "/agent/api/conversations", write, "POST", { title: "Kept across swaps" });
@@ -173,7 +179,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const swapped = hmr.next(hmr.agent("swapDone"));
     writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(2));
     const v2 = verdictOf((await swapped).data);
-    await page.getByRole("list", { name: "Changes" }).getByText(/generation 2/).waitFor({ timeout: 60_000 });
+    await changes(page).getByText(/generation 2/).waitFor({ timeout: 60_000 });
     const after = {
       ping: (await call(port, "/agent/api/fixture/ping", session)).json,
       instance: ((await call(port, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
@@ -183,6 +189,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const unloaded = hmr.next(hmr.agent("notLoaded"));
     writeFileSync(join(scratch, "fixture/index.js"), "export default {");
     const broken = (await unloaded).data;
+    await changes(page).getByRole("img", { name: "NotLoaded", exact: true }).first().waitFor();
     const claimed = hmr.next(hmr.agent("swapDone"));
     writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(3, "/api/conversations/fixture"));
     const claim = verdictOf((await claimed).data);
@@ -190,7 +197,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
 
     const returning = await browser.newPage();
     await returning.goto(url);
-    const history = returning.getByRole("list", { name: "Changes" });
+    const history = changes(returning);
     await history.getByText("RouteClaimed").waitFor();
     expect(await history.getByText(/generation 2/).count()).toBe(1);
     await returning.reload();
@@ -265,7 +272,8 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
     await returning.reload();
     for (const tab of [fresh, returning]) {
       await tab.getByRole("heading", { name: "Down" }).waitFor({ timeout: 15_000 });
-      expect(await tab.getByRole("list", { name: "Changes" }).getByRole("listitem").count()).toBe(5);
+      expect(await changes(tab).getByRole("listitem").count()).toBe(5);
+      expect(await tab.getByRole("navigation", { name: "Plugins", exact: true }).count()).toBe(0);
     }
   } finally {
     hmr.close();

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach } from "vitest";
+import { afterAll } from "vitest";
 import { agentDigest, agentFiles } from "../agent.ts";
 import { digest } from "../machine.ts";
 import { requirementsFor } from "../project.ts";
@@ -11,7 +11,7 @@ import { decodeFromBox, encode, isJobKey, lineReader, type FromBox, type JobKey,
 
 export const dirs: string[] = [];
 export function registerCleanup() {
-  afterEach(() => {
+  afterAll(() => {
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 }

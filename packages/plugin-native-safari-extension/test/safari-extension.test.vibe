@@ -26,13 +26,14 @@ module node {
   import { createHash, webcrypto } from "node:crypto"
   import { readFileSync } from "node:fs"
   import { runInNewContext } from "node:vm"
+  import { Window } from "happy-dom"
 
   const url = "https://page.test/document"
   const domain = "page.test"
   const status = (allowed: boolean, forDomain = domain) => ({ ok: true, overlayPillEnabled: false, pageCapture: { domain: forDomain, purpose: "passive", allowed } })
 
   type ManualControl = "bsBtn" | "saveBtn" | "popup"
-  type PopupScripts = { readonly background: string; readonly popup: string }
+  type PopupScripts = { readonly background: string; readonly popup: string; readonly html: string; readonly control: "bsBtn" | "saveBtn" | "askBtn" }
 
   async function runCapture(
     source: string,
@@ -49,7 +50,8 @@ module node {
     let bodyReads = 0
     let selectionReads = 0
     let onHide: (() => void) | undefined
-    type Message = { readonly type: string; readonly url?: string }
+    type Message = { readonly type: string; readonly url?: string; readonly question?: string }
+    const forwarded: string[] = []
     type Listener = (message: Message, sender: object, reply: (value: unknown) => void) => true | undefined
     const dispatch = (listener: Listener | undefined, message: Message) => {
       const response = Promise.withResolvers<unknown>()
@@ -101,7 +103,16 @@ module node {
       let queries = 0
       runInNewContext(popupScripts.background, {
         browser: {
-          runtime: { onMessage: { addListener(value: Listener) { listener = value } } },
+          runtime: {
+            onMessage: { addListener(value: Listener) { listener = value } },
+            async sendNativeMessage(_id: string, message: Message) {
+              if (message.type !== "get_status") {
+                messages.push(message.url ?? "")
+                forwarded.push(message.type, message.url ?? "", message.question ?? "")
+              }
+              return { ok: true }
+            },
+          },
           tabs: {
             async query() {
               const id = ++queries > 1 && afterCheck === "tab" ? 2 : 1
@@ -114,23 +125,32 @@ module node {
           },
         },
       })
-      handlers.clear()
-      runInNewContext(popupScripts.popup, {
-        browser: { runtime: { async sendMessage(message: Message) {
-          if (message.type === "get_active_tab_context") {
-            context = await dispatch(listener, message)
-            return context
-          }
-          if (message.type === "bs_check_page") messages.push(message.url ?? "")
-          return { ok: true }
-        } } },
-        document: { getElementById: (id: string) => ({ addEventListener(_event: string, handler: () => unknown) { handlers.set(id, handler) } }) },
-      })
-      await handlers.get("bsBtn")?.()
+      const page = new Window({ settings: { disableJavaScriptFileLoading: true } })
+      try {
+        const { document } = page
+        document.write(popupScripts.html)
+        if (!document.querySelector('script[type="module"][src="popup.js"]')) throw new Error("Missing Safari popup script")
+        runInNewContext(popupScripts.popup, {
+          browser: { runtime: { async sendMessage(message: Message) {
+            const response = await dispatch(listener, message)
+            if (message.type === "get_active_tab_context") context = response
+            return response
+          } } },
+          document,
+        })
+        const button = document.querySelector(`button#${popupScripts.control}[data-story='spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"'][data-quint="mayCaptureSafariPage"]`)
+        const question = document.querySelector("input")
+        if (!button || !question) throw new Error("Missing Safari capture control")
+        if (popupScripts.control === "askBtn") question.value = "What is on this page?"
+        button.click()
+        await page.happyDOM.waitUntilComplete()
+      } finally {
+        await page.happyDOM.close()
+      }
     } else if (manual) {
       await handlers.get(manual)?.()
     }
-    return { bodyReads, selectionReads, messages, requested, context, titleReads }
+    return { bodyReads, selectionReads, messages, requested, context, titleReads, forwarded }
   }
 
   export async function passiveReads(testUrl: string) {
@@ -151,9 +171,11 @@ module node {
 
   export async function explicitReads(testUrl: string) {
     const source = readFileSync(new URL("../extension/content.js", testUrl), "utf8")
-    const popupScripts = {
+    const popupScripts: PopupScripts = {
       background: readFileSync(new URL("../extension/background.js", testUrl), "utf8"),
       popup: readFileSync(new URL("../extension/popup.js", testUrl), "utf8"),
+      html: readFileSync(new URL("../extension/popup.html", testUrl), "utf8"),
+      control: "bsBtn",
     }
     const permission = (allowed: boolean) => ({ ok: true, pageCapture: { domain, purpose: "manual", allowed } })
     const observations = await Promise.all([
@@ -163,14 +185,18 @@ module node {
       runCapture(source, permission(true), "location", "saveBtn"),
       runCapture(source, permission(false), undefined, "popup", popupScripts),
       runCapture(source, permission(true), undefined, "popup", popupScripts, true),
+      runCapture(source, permission(false), undefined, "popup", { ...popupScripts, control: "saveBtn" }),
+      runCapture(source, permission(false), undefined, "popup", { ...popupScripts, control: "askBtn" }),
       runCapture(source, permission(true), undefined, "bsBtn"),
       runCapture(source, permission(true), undefined, "saveBtn"),
       runCapture(source, permission(true), "tab", "popup", popupScripts),
       runCapture(source, permission(true), undefined, "popup", popupScripts),
+      runCapture(source, permission(true), undefined, "popup", { ...popupScripts, control: "saveBtn" }),
+      runCapture(source, permission(true), undefined, "popup", { ...popupScripts, control: "askBtn" }),
     ])
-    return observations.map(({ bodyReads, selectionReads, messages, context, titleReads }) => [
+    return observations.map(({ bodyReads, selectionReads, messages, context, titleReads, forwarded }) => [
       bodyReads, selectionReads, messages.length, titleReads,
-      typeof context === "object" && context !== null && "snapshot" in context,
+      typeof context === "object" && context !== null && "snapshot" in context, forwarded,
     ])
   }
 
@@ -382,11 +408,13 @@ function createFakeSafariPort(overrides: Partial<SafariExtensionStatus> = {}) {
 
 it.effect('Privacy-blocked domains are never captured or allowed even when also allowlisted (spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
   try equal(try tryPromise(() => explicitReads(import.meta.url)), [
-    ...Array.from({ length: 6 }, () => [0, 0, 0, 0, false]),
-    [1, 1, 1, 0, false],
-    [1, 1, 1, 0, false],
-    [1, 1, 0, 0, false],
-    [1, 1, 1, 0, true],
+    ...Array.from({ length: 8 }, () => [0, 0, 0, 0, false, []]),
+    [1, 1, 1, 0, false, []],
+    [1, 1, 1, 0, false, []],
+    [1, 1, 0, 0, false, []],
+    [1, 1, 1, 0, true, ["bs_check_page", "https://page.test/document", ""]],
+    [1, 1, 1, 0, true, ["capture_page", "https://page.test/document", ""]],
+    [1, 1, 1, 0, true, ["ask_page", "https://page.test/document", "What is on this page?"]],
   ])
   const requested = JSON.stringify({ type: "get_status", pageCapture: { domain: "page.test", purpose: "passive" } })
   const withheld = [0, 0, [], requested]

@@ -59,6 +59,7 @@ function reportDetail(report: DevReport): string {
   }
 }
 
+/** @model spec/console/index.md */
 export function Console({ runtime }: ConsoleProps) {
   const { state, cause, can, send } = useMachine(runtime);
   const [filter, setFilter] = useState("");
@@ -75,15 +76,19 @@ export function Console({ runtime }: ConsoleProps) {
         {link.tag === "Serving" && <span className="font-mono text-sm text-muted-foreground">{link.instance.slice(0, 8)}</span>}
       </header>
       {link.tag === "Serving" && (
-        <nav aria-label="Plugins" className="flex flex-wrap gap-2">
+        <nav aria-label="Plugins" className="flex flex-wrap gap-2"
+          data-story='spec/console/index.md, "Story: See each saved change reach my running agent"' data-quint="servedPlugins">
           {link.plugins.map((name) => (
-            <Button key={name} size="sm" aria-pressed={focus === name} variant={focus === name ? "primary" : "outline"} disabled={!can({ type: "focusOn", name })} onClick={() => void send({ type: "focusOn", name })}>{name}</Button>
+            <Button key={name} size="sm" aria-pressed={focus === name} variant={focus === name ? "primary" : "outline"}
+              data-story='spec/console/index.md, "Story: See each saved change reach my running agent"' data-quint="focusOn"
+              disabled={!can({ type: "focusOn", name })} onClick={() => void send({ type: "focusOn", name })}>{name}</Button>
           ))}
         </nav>
       )}
       <Input aria-label="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
       {shown.length === 0 ? <EmptyState title="No changes yet" /> : (
-        <ol aria-label="Changes" className="flex flex-col gap-2">
+        <ol aria-label="Changes" className="flex flex-col gap-2"
+          data-story='spec/console/index.md, "Story: See each saved change reach my running agent"' data-quint="logged">
           {shown.map(({ report, key }) => (
             <li key={key} className="flex items-center gap-3 rounded-md border border-border bg-card p-3">
               <span role="img" aria-label={report.tag} className={cn("size-2 rounded-full", reportTone(report))} />

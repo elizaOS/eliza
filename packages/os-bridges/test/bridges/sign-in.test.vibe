@@ -130,7 +130,7 @@ effect function failure(call: () => Promise<unknown>) {
   return cause
 }
 
-it.live('The native bridges report and start the one-time mail sign-in separately (spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/signIn/credential.md, "A mail lease upgrade can only replace the active key for the same account")', () => effect {
+it.live('The native bridges report and start the one-time mail sign-in separately (spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/signIn/credential.md, "A mail lease upgrade can only replace the active key for the same account"; spec/os/signIn/browserReturn.md, "Story: Reconnect a signed-in device for mail and calendar")', () => effect {
   const phone = device()
   const cloud = cloudClient(androidCloud(phone))
   const path = "/api/v1/eliza/google/calendar/feed" as CloudPath
@@ -183,6 +183,20 @@ it.live("Sign in with a code, Google or a second factor (spec/os/signIn/flow.md,
   announce(phone, "signInSettled", { request: 7, attempt: 3, verdict: "signed-in-as", credentialId: "key-1", google: "held" })
   try sleep("10 millis")
   assert.strictEqual(settled.length, 6)
+})
+
+it.live('Report Google consent separately from a successful sign-in (spec/os/signIn/flow.md, "A Google refusal never fails the sign-in, and a scoped picker sign-in always says what became of Google")', () => effect {
+  const phone = device()
+  const client = signInClient(androidSignIn(phone))
+  const outcomes: unknown[] = []
+  try promise(() => client.addListener("signInSettled", (event) => { outcomes.push(event.verdict) }))
+  announce(phone, "signInSettled", { request: 1, attempt: 1, verdict: "signed-in-as", credentialId: "key-1", google: "refused" })
+  announce(phone, "signInSettled", { request: 2, attempt: 2, verdict: "signed-in-as", credentialId: "key-2", google: "connected" })
+  try sleep("10 millis")
+  assert.deepStrictEqual(outcomes, [
+    { kind: "SignedInAs", credentialId: "key-1", google: "GoogleRefused" },
+    { kind: "SignedInAs", credentialId: "key-2", google: "GoogleConnected" },
+  ])
 })
 
 it.live("Re-authenticate the signed-in account (spec/os/signIn/flow.md, \"Story: Re-authenticate the signed-in account\")", () => effect {

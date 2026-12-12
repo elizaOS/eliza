@@ -726,6 +726,8 @@ function StoryButtons({
         <button
           key={s.id}
           type="button"
+          data-story='spec/components.md, "Story: Inspect a component and its stories"'
+          data-quint="chooseStory"
           aria-pressed={s === activeStory}
           disabled={!canChoose(at)}
           onClick={() => onChoose(at)}
@@ -1021,6 +1023,8 @@ export function Components({ index }: { index: ComponentIndex }) {
                 <button
                   key={c.id}
                   type="button"
+                  data-story='spec/components.md, "Story: Inspect a component and its stories"'
+                  data-quint="chooseComponent"
                   aria-current={isCurrent || undefined}
                   disabled={!can({ type: "chooseComponent", at })}
                   onClick={() => choose({ type: "chooseComponent", at })}
