@@ -464,6 +464,90 @@ it.live(`Redacting a private message invalidates any persisted compaction checkp
   }))
 }, 120_000)
 
+it.live(`Redacting a multi-line message that a turn compacted removes it from the checkpoint the next turn sends to the model (spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"; ${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", load: [], allowed: ["REPLY", "IGNORE", "NONE"] },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+  })
+  const { id, roomId } = try openConversation(agent)
+  const secret = "My wallet recovery words:\nwombat quartz lantern\nmaple orbit fennel"
+  const note = (n: number, words: number) => `Note ${n}: ${"lorem ipsum dolor sit amet ".repeat(words).trim()}`
+  for (const said of [note(1, 1100), note(2, 1100), secret, note(3, 740), note(4, 740), "And one more thing."]) try sendMessage(agent, id, said)
+  const checkpointKey = compactionCheckpointCacheKey(String(roomId))
+  const compacted = try host("read checkpoint before redact", () => agent.agent.runtime.getCache<unknown>(checkpointKey))
+  const listed = answerOf(try call(agent, { method: "GET", path: `/api/conversations/${id}/messages` }))
+  const rows = (listed.body as { readonly messages: readonly { readonly id: string; readonly text: string }[] }).messages
+  const secretRow = rows.find((row) => row.text === secret)
+  const laterRow = rows.find((row) => row.text === "And one more thing.")
+  const unrelated = answerOf(try call(agent, {
+    method: "POST", path: `/api/conversations/${id}/messages/${laterRow?.id ?? ""}/redact`, body: { expectedText: "And one more thing." },
+  }))
+  const keptAfterUnrelated = try host("read checkpoint after unrelated redact", () => agent.agent.runtime.getCache<unknown>(checkpointKey))
+  const redacted = answerOf(try call(agent, {
+    method: "POST", path: `/api/conversations/${id}/messages/${secretRow?.id ?? ""}/redact`, body: { expectedText: secret },
+  }))
+  const kept = try host("read checkpoint after redact", () => agent.agent.runtime.getCache<unknown>(checkpointKey))
+  const sentBefore = completionsOf(cloud).length
+  try sendMessage(agent, id, "What did we talk about?")
+  const sentAfter = completionsOf(cloud).slice(sentBefore).map((body) => JSON.stringify(body))
+
+  try Effect.try(() => assert.deepStrictEqual({
+    compactedHeldSecret: JSON.stringify(compacted ?? null).includes("maple orbit fennel"),
+    unrelatedRedactKeepsCheckpoint: [unrelated.status, JSON.stringify(keptAfterUnrelated ?? null) === JSON.stringify(compacted ?? null)],
+    redactStatus: redacted.status,
+    checkpointAfterRedact: kept ?? null,
+    nextTurnSent: sentAfter.length > 0,
+    nextTurnCarriesSecret: sentAfter.some((body) => body.includes("maple orbit fennel")),
+  }, {
+    compactedHeldSecret: true,
+    unrelatedRedactKeepsCheckpoint: [200, true],
+    redactStatus: 200,
+    checkpointAfterRedact: null,
+    nextTurnSent: true,
+    nextTurnCarriesSecret: false,
+  }))
+}, 180_000)
+
+it.live(`Redacting a later copy of a compacted message whose highlight aged out still drops the checkpoint that kept a form of it (spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"; ${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", load: [], allowed: ["REPLY", "IGNORE", "NONE"] },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+  })
+  const { id, roomId } = try openConversation(agent)
+  const secret = "[t=now | speaker=Private Name | role=OWNER | id=private-id] my door code is 4417"
+  const note = (n: number, words: number) => `Note ${n}: ${"lorem ipsum dolor sit amet ".repeat(words).trim()}`
+  for (const said of [secret, "Note 0.", note(1, 1100), note(2, 1100), note(3, 740), note(4, 740), "And one more thing.", secret]) try sendMessage(agent, id, said)
+  const checkpointKey = compactionCheckpointCacheKey(String(roomId))
+  const compacted = JSON.stringify(try host("read checkpoint before redact", () => agent.agent.runtime.getCache<unknown>(checkpointKey)) ?? null)
+  const listed = answerOf(try call(agent, { method: "GET", path: `/api/conversations/${id}/messages` }))
+  const laterCopy = (listed.body as { readonly messages: readonly { readonly id: string; readonly text: string }[] }).messages.findLast((row) => row.text === secret)
+  const redacted = answerOf(try call(agent, {
+    method: "POST", path: `/api/conversations/${id}/messages/${laterCopy?.id ?? ""}/redact`, body: { expectedText: secret },
+  }))
+  const kept = try host("read checkpoint after redact", () => agent.agent.runtime.getCache<unknown>(checkpointKey))
+  const sentBefore = completionsOf(cloud).length
+  try sendMessage(agent, id, "What did we talk about?")
+  const sentAfter = completionsOf(cloud).slice(sentBefore).map((body) => JSON.stringify(body))
+
+  try Effect.try(() => assert.deepStrictEqual({
+    compactedHeldOnlyTheBinding: [compacted.includes("Private Name (role=OWNER, id=private-id)"), compacted.includes("door code is 4417")],
+    redactStatus: redacted.status,
+    checkpointAfterRedact: kept ?? null,
+    nextTurnSent: sentAfter.length > 0,
+    nextTurnCarriesTheBinding: sentAfter.some((body) => body.includes("Private Name")),
+  }, {
+    compactedHeldOnlyTheBinding: [true, false],
+    redactStatus: 200,
+    checkpointAfterRedact: null,
+    nextTurnSent: true,
+    nextTurnCarriesTheBinding: false,
+  }))
+}, 180_000)
+
 it.live(`Path E freezes canonical PROPOSE_DEVICE_ACTION across warm-up and turns independent of viewClientId, validates rare device operations against ProposalForm schemas, and auto-routes bare device_op names through run_action (${planning}, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; ${planning}, "Every offered action's parameters name the fields the action reads")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const testFamily: DeviceProposalFamily = {
