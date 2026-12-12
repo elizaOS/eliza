@@ -6,11 +6,18 @@ import { decodeState as decodeTimers, type Timers } from "../gen/clock__timers.e
 import { decodeState as decodeWorld, type WorldClock } from "../gen/clock__world.effect.vibe"
 
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
+const Hour = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 }))
+const Minute = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 }))
+const DaysMask = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 127 }))
+const SnoozeMinutes = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 }))
+const DurationMs = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400_000 }))
+const AddedMs = Schema.Int.check(Schema.isGreaterThan(0))
+const Zone = Schema.String.check(Schema.isPattern(/\S/))
 const hasControl = (text: string) => [...text].some((character) => { const code = character.charCodeAt(0); return code < 32 || code === 127 })
 export const ClockLabel = Schema.String.check(Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, hasControl(label))))
 
 const wall = {
-  hour: Schema.Int, minute: Schema.Int, daysMask: Schema.Int, snoozeMinutes: Schema.Int,
+  hour: Hour, minute: Minute, daysMask: DaysMask, snoozeMinutes: SnoozeMinutes,
   vibrate: Schema.Boolean, label: ClockLabel, sound: Schemas.Sound,
 }
 const target = { id: Id }
@@ -25,8 +32,8 @@ export const AlarmIntent = Schema.Union([
 export type AlarmIntent = typeof AlarmIntent.Type
 
 export const TimerIntent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("create"), durationMs: Schema.Int, autoStart: Schema.Boolean, label: ClockLabel }),
-  Schema.Struct({ type: Schema.Literal("addTime"), ...target, deltaMs: Schema.Int }),
+  Schema.Struct({ type: Schema.Literal("create"), durationMs: DurationMs, autoStart: Schema.Boolean, label: ClockLabel }),
+  Schema.Struct({ type: Schema.Literal("addTime"), ...target, deltaMs: AddedMs }),
   Schema.Struct({ type: Schema.Literals(["start", "pause", "resume", "dismiss", "reset", "remove"]), ...target }),
 ])
 export type TimerIntent = typeof TimerIntent.Type
@@ -46,8 +53,8 @@ export interface ClockSnapshot {
 }
 
 schema SnapshotFrame {
-  readonly now: Schema.Int
-  readonly zone: string
+  readonly now: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  readonly zone: Zone
   readonly alarms: Schema.Unknown
   readonly timers: Schema.Unknown
   readonly world: Schema.Unknown

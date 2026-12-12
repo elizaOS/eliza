@@ -1,0 +1,26 @@
+// spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints"
+import { assert, it } from "@effect/vitest"
+import { AlarmIntent, AlarmsMachine, TimerIntent, TimersMachine, WorldMachine, decodeSnapshot } from "../src/index.vibe"
+
+it.effect('Refuse a clock intent with no real wall time, repeat mask, snooze, or timer length (spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases")', effect () => {
+  const alarm = { type: "create", hour: 7, minute: 30, daysMask: 62, snoozeMinutes: 10, vibrate: true, label: "Wake", sound: "Radar" }
+  const timer = { type: "create", durationMs: 60_000, autoStart: true, label: "Tea" }
+  const snapshot = { now: Date.UTC(2026, 11, 1, 7, 0), zone: "UTC", alarms: AlarmsMachine.initial, timers: TimersMachine.initial, world: WorldMachine.initial }
+  const blankZone = try Effect.flip(decodeSnapshot({ ...snapshot, zone: " " }))
+  const beforeEpoch = try Effect.flip(decodeSnapshot({ ...snapshot, now: -1 }))
+  const good = try decodeSnapshot(snapshot)
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(AlarmIntent)(alarm)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, hour: 24 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, minute: 60 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, daysMask: 128 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, snoozeMinutes: 0 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AlarmIntent)({ ...alarm, snoozeMinutes: 61 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TimerIntent)(timer)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(TimerIntent)({ ...timer, durationMs: 0 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TimerIntent)({ type: "addTime", id: 1, deltaMs: -60_000 })._tag, "None")
+    assert.equal(good.zone, "UTC")
+    assert.equal(blankZone.reason, "frame")
+    assert.equal(beforeEpoch.reason, "frame")
+  })
+})
