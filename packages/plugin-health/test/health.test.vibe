@@ -349,6 +349,21 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Reads a local day in a year under 100 instead of refusing the day localDayOfInstant names (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const window = localDayWindow("0099-01-15", "UTC")
+    const yearEnd = localDayWindow("0099-12-31", "UTC")
+    try Effect.try(() => {
+      assert.ok(window !== undefined)
+      assert.strictEqual(window.fromMs, -59_041_785_600_000)
+      assert.strictEqual(window.untilMs - window.fromMs, 24 * 3_600_000)
+      assert.strictEqual(localDayOfInstant(window.fromMs + 3_600_000, "UTC"), "0099-01-15")
+      assert.ok(yearEnd !== undefined)
+      assert.strictEqual(yearEnd.untilMs - yearEnd.fromMs, 24 * 3_600_000)
+      assert.strictEqual(localDayOfInstant(yearEnd.untilMs, "UTC"), "0100-01-01")
+      assert.strictEqual(localDayWindow("0099-02-30", "UTC"), undefined)
+    })
+  })
+
   it.effect("Runs HEALTH_SUMMARY action, health-summary provider, and HTTP routes end-to-end (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\"; spec/health/index.md, \"The owner's recent health summary is offered in the health and screen-time contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createHealthPlugin()
