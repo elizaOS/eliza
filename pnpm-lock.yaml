@@ -167,6 +167,9 @@ patchedDependencies:
   '@alchemy.run/cloudflare@2.0.0-beta.85':
     hash: ffd6689f8ab6915498b0a9de85094fb1d05245104613c4d63109bb1acd9e5c0f
     path: vibestack/patches/@alchemy.run__cloudflare@2.0.0-beta.85.patch
+  vibelang-vite@0.0.13:
+    hash: ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd
+    path: vibestack/patches/vibelang-vite@0.0.13.patch
   vibelang@0.0.13:
     hash: 84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8
     path: vibestack/patches/vibelang@0.0.13.patch
@@ -188,11 +191,17 @@ importers:
         specifier: 4.1.1
         version: 4.1.1
       lemmascript:
-        specifier: 0.6.9
-        version: 0.6.9(zod@4.6.7)
+        specifier: 0.6.18
+        version: 0.6.18(zod@4.6.7)
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
       playwright:
         specifier: 'catalog:'
         version: 1.65.0
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -283,7 +292,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vite:
         specifier: 8.3.5
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -353,7 +362,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -390,7 +399,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -452,7 +461,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -484,7 +493,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -568,6 +577,9 @@ importers:
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
+      happy-dom:
+        specifier: 'catalog:'
+        version: 21.0.4(bufferutil@4.2.0)(utf-8-validate@6.1.0)
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -585,7 +597,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -644,7 +656,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -747,6 +759,12 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
     devDependencies:
+      '@capacitor/android':
+        specifier: 8.5.2
+        version: 8.5.2(@capacitor/core@8.5.2)
+      '@capacitor/core':
+        specifier: 8.5.2
+        version: 8.5.2
       '@effect/vitest':
         specifier: 4.1.1
         version: 4.1.1(effect@4.1.1)(vitest@5.1.0)
@@ -773,7 +791,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -1583,7 +1601,7 @@ importers:
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: workspace:*
         version: link:../..
@@ -2687,6 +2705,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
+      happy-dom:
+        specifier: 'catalog:'
+        version: 21.0.4(bufferutil@4.2.0)(utf-8-validate@6.1.0)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -4133,7 +4154,7 @@ importers:
         version: 0.0.13(@effect/platform-node@4.1.1(bufferutil@4.2.0)(effect@4.1.1)(redis@6.3.1(@opentelemetry/api@1.10.0))(utf-8-validate@6.1.0))(effect@4.1.1)
       vibelang-vite:
         specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -4544,6 +4565,11 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
+
+  '@capacitor/android@8.5.2':
+    resolution: {integrity: sha512-rtiaz78egCcS+vs29wkWCL3C+RhazKMSygXcjutwWP8NmO6r5UBxOvGf3Wjz5+ahobyQ723tn9gCePwRwcNDZQ==}
+    peerDependencies:
+      '@capacitor/core': ^8.5.0
 
   '@capacitor/core@8.5.2':
     resolution: {integrity: sha512-agnQbGdhGw/KZFuLf7H9SY2o+oE7upkr/WPQsYaokXP6f9chaE8iVmbKkfN6SVl4w3pmz7oZ3Ur1hbkmy1hx+w==}
@@ -9238,8 +9264,8 @@ packages:
     peerDependencies:
       lemmascript: '>=0.6.0 <0.7.0'
 
-  lemmascript@0.6.9:
-    resolution: {integrity: sha512-xllecETK8UjRV7Y9gyI/WFMUixOSTlcChkYwbj9EYGntzb4qOddOM8CFBaYp7HVgibyGJt9E93zHKyYsBYDo8Q==}
+  lemmascript@0.6.18:
+    resolution: {integrity: sha512-OlL8C4C2QopO5QJssQBW2aDdhuHfHtGCu2rpvc81R3FlnbkkGn6verLBlooSrZ8kEpN3D9aRLdMrwhhyyR4dGA==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -11596,6 +11622,10 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
+
+  '@capacitor/android@8.5.2(@capacitor/core@8.5.2)':
+    dependencies:
+      '@capacitor/core': 8.5.2
 
   '@capacitor/core@8.5.2':
     dependencies:
@@ -16222,26 +16252,26 @@ snapshots:
 
   kuler@2.0.0: {}
 
-  lemmascript-claimcheck@0.2.1(lemmascript@0.6.9(zod@4.6.7))(zod@4.6.7):
+  lemmascript-claimcheck@0.2.1(lemmascript@0.6.18(zod@4.6.7))(zod@4.6.7):
     dependencies:
       claimcheck: 0.6.1(zod@4.6.7)
-      lemmascript: 0.6.9(zod@4.6.7)
+      lemmascript: 0.6.18(zod@4.6.7)
     transitivePeerDependencies:
       - supports-color
       - zod
 
-  lemmascript-guard@0.1.0(lemmascript@0.6.9(zod@4.6.7)):
+  lemmascript-guard@0.1.0(lemmascript@0.6.18(zod@4.6.7)):
     dependencies:
-      lemmascript: 0.6.9(zod@4.6.7)
+      lemmascript: 0.6.18(zod@4.6.7)
       ts-morph: 25.0.1
     optional: true
 
-  lemmascript@0.6.9(zod@4.6.7):
+  lemmascript@0.6.18(zod@4.6.7):
     dependencies:
-      lemmascript-claimcheck: 0.2.1(lemmascript@0.6.9(zod@4.6.7))(zod@4.6.7)
+      lemmascript-claimcheck: 0.2.1(lemmascript@0.6.18(zod@4.6.7))(zod@4.6.7)
       ts-morph: 25.0.1
     optionalDependencies:
-      lemmascript-guard: 0.1.0(lemmascript@0.6.9(zod@4.6.7))
+      lemmascript-guard: 0.1.0(lemmascript@0.6.18(zod@4.6.7))
     transitivePeerDependencies:
       - supports-color
       - zod
@@ -17785,7 +17815,7 @@ snapshots:
     optionalDependencies:
       '@effect/platform-node': 4.1.1(bufferutil@4.2.0)(effect@4.1.1)(redis@6.3.1(@opentelemetry/api@1.10.0))(utf-8-validate@6.1.0)
 
-  vibelang-vite@0.0.13(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)):
+  vibelang-vite@0.0.13(patch_hash=ef515db9dbc2b4f64fb8ec484db36640d24ad44a352f14c503fc17d640f21dcd)(vibelang@0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       magic-string: 1.4.3

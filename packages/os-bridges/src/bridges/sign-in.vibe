@@ -1,4 +1,5 @@
 // spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"; spec/os/signIn/flow.md, "Story: Re-authenticate the signed-in account"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"; spec/os/signIn/readiness.md, "Story: Read the service's own terms"
+// spec/os/signIn/browserReturn.md, "Story: Reconnect a signed-in device for mail and calendar"; spec/os/signIn/flow.md, "A Google refusal never fails the sign-in, and a scoped picker sign-in always says what became of Google"
 import type { PluginListenerHandle } from "@capacitor/core"
 import { MalformedReply, NativeRejection, nativeCall, settled } from "./bridge.vibe"
 import type {

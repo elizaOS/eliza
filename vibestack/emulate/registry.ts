@@ -20,7 +20,7 @@ import {
 /** Default manifest location relative to project root. */
 export const DEFAULT_MANIFEST_PATH = "emulators/manifest.json";
 
-export type EmulatorKind = "http" | "ws" | "llm" | "voice" | "image" | "maps" | "custom";
+export type EmulatorKind = "http" | "ws" | "grpc" | "llm" | "voice" | "image" | "maps" | "custom";
 export type EmulatorProvider = "emulate-builtin" | "vibestack-custom" | "local-model" | "canned-fixture";
 export type EmulatorVerificationStatus = "verified" | "unverified" | "stale";
 
@@ -38,6 +38,9 @@ export interface EmulatorEntry {
   readonly verifiedEndpoints?: readonly string[];
   readonly capturesDir?: string;
   readonly notes?: string;
+  readonly startCommand?: string;
+  readonly port?: number;
+  readonly healthPath?: string;
 }
 
 /** Root manifest schema persisted at `emulators/manifest.json`. */
@@ -71,7 +74,7 @@ export interface ResolvedManifestStatus {
   };
 }
 
-const VALID_KINDS = new Set<string>(["http", "ws", "llm", "voice", "image", "maps", "custom"]);
+const VALID_KINDS = new Set<string>(["http", "ws", "grpc", "llm", "voice", "image", "maps", "custom"]);
 const VALID_PROVIDERS = new Set<string>(["emulate-builtin", "vibestack-custom", "local-model", "canned-fixture"]);
 const VALID_STATUSES = new Set<string>(["verified", "unverified", "stale"]);
 
@@ -108,6 +111,28 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   const verifiedEndpoints = Array.isArray(rec.verifiedEndpoints)
     ? rec.verifiedEndpoints.filter((ep): ep is string => typeof ep === "string")
     : undefined;
+  let startCommand: string | undefined;
+  if (rec.startCommand !== undefined) {
+    if (typeof rec.startCommand !== "string" || !rec.startCommand.trim()) {
+      throw new Error(`${source}: entries[${index}].startCommand must be a non-empty string`);
+    }
+    startCommand = rec.startCommand.trim();
+  }
+  let port: number | undefined;
+  if (rec.port !== undefined) {
+    if (typeof rec.port !== "number" || !Number.isInteger(rec.port) || rec.port < 1 || rec.port > 65535) {
+      throw new Error(`${source}: entries[${index}].port must be an integer between 1 and 65535`);
+    }
+    port = rec.port;
+  }
+  let healthPath: string | undefined;
+  if (rec.healthPath !== undefined) {
+    if (typeof rec.healthPath !== "string" || !rec.healthPath.trim()) {
+      throw new Error(`${source}: entries[${index}].healthPath must be a non-empty string`);
+    }
+    const trimmedHealth = rec.healthPath.trim();
+    healthPath = trimmedHealth.startsWith("/") ? trimmedHealth : `/${trimmedHealth}`;
+  }
 
   return {
     service: rec.service.trim(),
@@ -122,6 +147,9 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     ...(verifiedEndpoints ? { verifiedEndpoints } : {}),
     ...(typeof rec.capturesDir === "string" ? { capturesDir: normalizeRelPosix(rec.capturesDir) } : {}),
     ...(typeof rec.notes === "string" ? { notes: rec.notes } : {}),
+    ...(startCommand ? { startCommand } : {}),
+    ...(port !== undefined ? { port } : {}),
+    ...(healthPath ? { healthPath } : {}),
   };
 }
 
@@ -412,6 +440,7 @@ const KNOWN_HOST_TO_SERVICE: readonly [RegExp, string][] = [
   [/cartesia\.ai$/i, "cartesia"],
   [/maps\.googleapis\.com$/i, "google-maps"],
   [/maps\.google\.com$/i, "google-maps"],
+  [/connectivitycheck\.gstatic\.com$/i, "connectivity-check"],
   [/googleapis\.com$/i, "google"],
   [/twilio\.com$/i, "twilio"],
   [/resend\.com$/i, "resend"],
@@ -427,6 +456,7 @@ const IGNORED_URL_HOSTS = new Set([
   "127.0.0.1",
   "0.0.0.0",
   "::1",
+  "[::1]",
   "example.com",
   "example.org",
   "example.net",
@@ -465,7 +495,7 @@ const SKIP_DIR_NAMES = new Set([
 ]);
 const SOURCE_FILE_RE = /\.(?:[mc]?ts|tsx|[mc]?jsx?|vibex?|rs|py|sol|swift|kt)$/;
 const IMPORT_SPECIFIER_RE = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']([^"']+)["']/g;
-const URL_LITERAL_RE = /["'`]((?:https|wss):\/\/[^\s"'`<>)]+)["'`]/g;
+const URL_LITERAL_RE = /["'`]((?:https?|wss?|grpcs?):\/\/[^\s"'`<>)]+)["'`]/g;
 const ENV_PATTERN_RE = /\b([A-Z][A-Z0-9_]{1,40}_(?:API_KEY|BASE_URL|API_URL|SECRET_KEY|WEBHOOK_SECRET|ACCESS_TOKEN|BOT_TOKEN))\b/g;
 const BASE_URL_ENV_RE = /_(?:BASE_URL|API_URL)$/;
 
@@ -508,7 +538,15 @@ const KOTLIN_SDK_PREFIX_TO_SERVICE: readonly [string, string][] = [
 ];
 
 const RUST_HTTP_CLIENTS = new Set(["reqwest", "ureq", "hyper", "hyper_util", "tonic", "tokio_tungstenite", "isahc", "surf"]);
-const PYTHON_HTTP_CLIENTS = new Set(["httpx", "aiohttp", "requests"]);
+const PYTHON_HTTP_CLIENTS = new Set(["httpx", "aiohttp", "requests", "urllib3", "websockets", "grpc", "grpcio"]);
+
+function inferPythonOutboundClient(modPath: string, imported?: string): string | undefined {
+  if (modPath === "urllib.request" || modPath.startsWith("urllib.request.")) return "urllib.request";
+  if (modPath === "urllib" && imported && /\brequest\b/.test(imported)) return "urllib.request";
+  const top = modPath.split(".")[0]!;
+  if (PYTHON_HTTP_CLIENTS.has(top)) return top;
+  return undefined;
+}
 
 const RUST_USE_OR_EXTERN_RE = /\b(?:use|extern\s+crate)\s+([A-Za-z_][A-Za-z0-9_]*)/g;
 const RUST_QUALIFIED_HTTP_RE = /\b(reqwest|ureq|hyper|hyper_util|tonic|tokio_tungstenite|isahc|surf)::/g;
@@ -626,10 +664,12 @@ function inferServiceFromHost(hostname: string, pathname: string, ignoreHosts: r
 }
 
 function inferServiceFromEnv(envVar: string): string {
-  const stripped = envVar.replace(
-    /_(?:API_KEY|BASE_URL|API_URL|SECRET_KEY|WEBHOOK_SECRET|ACCESS_TOKEN|BOT_TOKEN)$/,
-    "",
-  );
+  const stripped = envVar
+    .replace(/^(?:VITE|NEXT_PUBLIC|PUBLIC)_/, "")
+    .replace(
+      /_(?:API_KEY|BASE_URL|API_URL|SECRET_KEY|WEBHOOK_SECRET|ACCESS_TOKEN|BOT_TOKEN)$/,
+      "",
+    );
   return normalizeServiceSlug(stripped);
 }
 
@@ -780,6 +820,20 @@ function discoverSrcDirs(root: string, ignoreDirs: readonly string[]): string[] 
     candidate(`${prefix}src/main/java`);
     candidate(`${prefix}src/main`);
 
+    if (fs.existsSync(path.join(absBase, "Cargo.toml"))) {
+      try {
+        const cargoText = fs.readFileSync(path.join(absBase, "Cargo.toml"), "utf8");
+        const members = parseTomlStringArray(cargoText, /^\[workspace\]$/i, "members");
+        for (const pat of members) {
+          for (const memberDir of expandWorkspacePattern(absBase, pat)) {
+            const relMember = `${prefix}${memberDir}`;
+            if (isIgnoredDir(relMember, ignoreDirs)) continue;
+            candidate(`${relMember}/src`);
+          }
+        }
+      } catch { /* ignore */ }
+    }
+
     if (fs.existsSync(path.join(absBase, "pyproject.toml"))) {
       try {
         const pyText = fs.readFileSync(path.join(absBase, "pyproject.toml"), "utf8");
@@ -815,20 +869,6 @@ function discoverSrcDirs(root: string, ignoreDirs: readonly string[]): string[] 
       addPolyglotDirCandidates(ownerDir);
     }
   } catch { /* ignore invalid vibestack.json during audit */ }
-
-  const cargoPath = path.join(root, "Cargo.toml");
-  if (fs.existsSync(cargoPath)) {
-    try {
-      const cargoText = fs.readFileSync(cargoPath, "utf8");
-      const members = parseTomlStringArray(cargoText, /^\[workspace\]$/i, "members");
-      for (const pat of members) {
-        for (const memberDir of expandWorkspacePattern(root, pat)) {
-          if (isIgnoredDir(memberDir, ignoreDirs)) continue;
-          candidate(`${memberDir}/src`);
-        }
-      }
-    } catch { /* ignore */ }
-  }
 
   for (const gradleMod of parseGradleIncludedModules(root)) {
     candidate(`${gradleMod}/src/main`);
@@ -1450,27 +1490,43 @@ export function auditExternalServices(root: string, options?: AuditExternalServi
           }
         }
       } else if (ext === ".py") {
-        const fromMatch = PY_FROM_IMPORT_RE.exec(line);
+        let effectiveLine = line;
+        if (/^\s*(?:from\s+[A-Za-z0-9_.]+\s+import\b|import\s+)/.test(line)) {
+          let openParens = (line.match(/\(/g)?.length ?? 0) - (line.match(/\)/g)?.length ?? 0);
+          let needsContinuation = openParens > 0 || line.trimEnd().endsWith("\\");
+          let nextIdx = i;
+          const joinedParts = [line.trimEnd().replace(/\\$/, "")];
+          while (needsContinuation && nextIdx + 1 < lines.length) {
+            nextIdx += 1;
+            const cont = lines[nextIdx]!;
+            openParens += (cont.match(/\(/g)?.length ?? 0) - (cont.match(/\)/g)?.length ?? 0);
+            joinedParts.push(cont.trim().replace(/\\$/, ""));
+            needsContinuation = openParens > 0 || cont.trimEnd().endsWith("\\");
+          }
+          effectiveLine = joinedParts.join(" ").replace(/[()]/g, " ");
+          i = nextIdx;
+        }
+        const fromMatch = PY_FROM_IMPORT_RE.exec(effectiveLine);
         if (fromMatch) {
           const modPath = fromMatch[1]!;
           const imported = fromMatch[2]!;
-          const top = modPath.split(".")[0]!;
           let service = inferServiceFromPythonModule(modPath);
           if (!service && modPath === "google" && /\bgenai\b/.test(imported)) {
             service = "google-ai";
           }
           if (service) record({ kind: "sdk", service, value: modPath, file: relFile, line: lineNo });
-          if (PYTHON_HTTP_CLIENTS.has(top)) recordHttpClient(top, modPath, relFile, lineNo);
+          const pyClient = inferPythonOutboundClient(modPath, imported);
+          if (pyClient) recordHttpClient(pyClient, modPath, relFile, lineNo);
         } else {
-          const impMatch = PY_IMPORT_RE.exec(line);
+          const impMatch = PY_IMPORT_RE.exec(effectiveLine);
           if (impMatch) {
             for (const rawPart of impMatch[1]!.split(",")) {
               const modPath = rawPart.trim().split(/\s+as\s+/i, 1)[0]?.trim();
               if (!modPath) continue;
-              const top = modPath.split(".")[0]!;
               const service = inferServiceFromPythonModule(modPath);
               if (service) record({ kind: "sdk", service, value: modPath, file: relFile, line: lineNo });
-              if (PYTHON_HTTP_CLIENTS.has(top)) recordHttpClient(top, modPath, relFile, lineNo);
+              const pyClient = inferPythonOutboundClient(modPath);
+              if (pyClient) recordHttpClient(pyClient, modPath, relFile, lineNo);
             }
           }
         }
@@ -1518,12 +1574,11 @@ export function auditExternalServices(root: string, options?: AuditExternalServi
         URL_LITERAL_RE.lastIndex = 0;
         for (const match of line.matchAll(URL_LITERAL_RE)) {
           const rawUrl = match[1]!;
-          if (rawUrl.includes("${")) {
-            const prefix = rawUrl.split("${")[0]!;
-            if (!/^https?:\/\/[^/]+/.test(prefix) && !/^wss?:\/\/[^/]+/.test(prefix)) continue;
-          }
+          const schemeEnd = rawUrl.indexOf("://");
+          const authority = schemeEnd >= 0 ? rawUrl.slice(schemeEnd + 3).split(/[/?#]/, 1)[0] ?? "" : "";
+          if (!authority || /[{}$\\]/.test(authority)) continue;
           try {
-            const parsed = new URL(rawUrl.replace(/\$\{[^}]+\}/g, "placeholder"));
+            const parsed = new URL(rawUrl.replace(/\$\{[^}]+\}|\{[^}]*\}/g, "placeholder"));
             const service = inferServiceFromHost(parsed.hostname, parsed.pathname, ignoreHosts);
             if (service) {
               record({ kind: "url", service, value: rawUrl, file: relFile, line: lineNo });

@@ -13,6 +13,6 @@ const view = (s: BrowserReturns) => ({
 
 type Observed = ReturnType<typeof view>;
 
-export const driver: Driver<Observed> = jvmDriver("ai.eliza.plugins.signin.BrowserReturnReplay");
+export const driver: Driver<Observed> & AsyncDisposable = jvmDriver("ai.eliza.plugins.signin.BrowserReturnReplay");
 
 export const options: Options<Observed> = { keys: ["device"], view };

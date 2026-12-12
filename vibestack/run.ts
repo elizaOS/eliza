@@ -5,7 +5,7 @@ import fs from "node:fs";
 import type { Socket } from "node:net";
 import os, { availableParallelism } from "node:os";
 import path from "node:path";
-import { isPidAlive, lease, programKey, tryLock, writeWhole, type Lease } from "./memory.ts";
+import { isPidAlive, requestMemory, programKey, tryLock, writeWhole, type Lease } from "./memory.ts";
 import type { Job, Said } from "./simulator.ts";
 
 export { isPidAlive, tryLock, writeWhole };
@@ -65,24 +65,24 @@ export function relativeTo(root: string, text: string): string {
   return text.replace(pattern, (at) => /[\\/]$/.test(at) ? "" : ".");
 }
 /** Format stat fields that change whenever a file or link is written again. */
-export const formatStamp = (s: fs.BigIntStats) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+export const formatStamp = (s: fs.BigIntStats) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode & 0o700n}`;
 
 /** Installed files as they are: a reinstall writes them again, at a new inode, size or modification or change time, which a copy or an archive cannot set back. */
 export const stamp = (files: string[]) => files.map((f) => formatStamp(fs.statSync(f, { bigint: true }))).join(" ");
 
 /** An executable from the toolchain's dependencies, wherever npm put it: beside the tools, or in the project. */
 export function findBin(cmd: string, root: string): string | undefined {
+  return localBin(cmd, path.join(import.meta.dirname, "..")) ?? localBin(cmd, root);
+}
+
+export function localBin(cmd: string, root: string): string | undefined {
   // On Windows pnpm installs a `.cmd` shim beside the extensionless shell script, and only the shim runs there.
   const name = WINDOWS ? `${cmd}.cmd` : cmd;
-  for (let dir of [path.join(import.meta.dirname, ".."), root]) {
-    for (;;) {
-      const candidate = path.join(dir, "node_modules/.bin", name);
-      if (fs.existsSync(candidate)) return candidate;
-      if (dir === path.dirname(dir)) break;
-      dir = path.dirname(dir);
-    }
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, "node_modules/.bin", name);
+    if (fs.existsSync(candidate)) return candidate;
+    if (dir === path.dirname(dir)) return undefined;
   }
-  return undefined;
 }
 export function bin(cmd: string, root: string): string {
   const exe = findBin(cmd, root);
@@ -300,16 +300,33 @@ function endsWithTheCheck(child: ChildProcess, name: NodeJS.Signals) {
   for (const over of ["close", "error"] as const) child.once(over, () => ending.delete(child));
 }
 
-export function startAttached(exe: string, args: string[], cwd: string, stdio: StdioOptions = "inherit", env?: NodeJS.ProcessEnv) {
+export function startAttached(exe: string, args: string[], cwd: string, stdio: StdioOptions = "inherit", env?: NodeJS.ProcessEnv, endSignal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
   const child = spawn(exe, args, { cwd, env, stdio, detached: !WINDOWS });
-  endsWithTheCheck(child, "SIGTERM");
+  endsWithTheCheck(child, endSignal);
   return child;
+}
+
+export function stopAttached(child: ChildProcess): void {
+  if (!ending.has(child) || !child.pid) return;
+  const table = processes();
+  if (child.exitCode !== null || child.signalCode !== null) {
+    signal(child, "SIGKILL", table);
+    return;
+  }
+  const finish = () => {
+    clearTimeout(timer);
+    child.off("exit", finish);
+    signal(child, "SIGKILL", table);
+  };
+  const timer = setTimeout(finish, 5_000);
+  child.once("exit", finish);
+  signal(child, "SIGTERM", table);
 }
 
 /** How many programs run at once; the others wait for one to end, higher priority first. */
 type Priority = 0 | 1 | 2;
 export interface SlotOptions { global?: boolean; slots?: number; memoryKey?: string }
-interface SlotWaiter { global: boolean; want: number; grant: (owned: { count: number; slots: number[] }) => void }
+interface SlotWaiter { global: boolean; want: number; ready: () => boolean; grant: (owned: { count: number; slots: number[] }) => void }
 const SLOTS = availableParallelism();
 const LEAF_TOOLS = new Set(["dafny", "quint", "lsc", "vibelang", "tsc", "bombadil"]);
 let busy = 0;
@@ -587,7 +604,7 @@ export const registerActivePeer = () => globalSlots.registerActive();
 export const activePeerCount = () => globalSlots.activeCount();
 
 function hasGlobalWaiter(): boolean {
-  for (const queue of waiting) for (const w of queue) if (w.global) return true;
+  for (const queue of waiting) for (const w of queue) if (w.global && w.ready()) return true;
   return false;
 }
 
@@ -595,13 +612,15 @@ function totalWaiting(): number {
   return waiting[0].size + waiting[1].size + waiting[2].size;
 }
 
-function waitForSlot(signal: AbortSignal | undefined, priority: Priority, global: boolean, want: number): Promise<{ count: number; slots: number[] } | undefined> {
+function waitForSlot(signal: AbortSignal | undefined, priority: Priority, global: boolean, want: number, ready: () => boolean, claim: () => void): Promise<{ count: number; slots: number[] } | undefined> {
   const queue = waiting[priority];
   return new Promise((settle) => {
     const waiter: SlotWaiter = {
       global,
       want,
+      ready,
       grant: (owned) => {
+        claim();
         subscription?.[Symbol.dispose]();
         settle(owned);
       },
@@ -613,7 +632,7 @@ function waitForSlot(signal: AbortSignal | undefined, priority: Priority, global
       }
     });
     queue.add(waiter);
-    if (global) globalSlots.updateWaiting(true);
+    if (global) globalSlots.updateWaiting(hasGlobalWaiter());
   });
 }
 
@@ -623,6 +642,7 @@ function pumpWaiters() {
   outer: while (busy < limit) {
     for (const queue of waiting) {
       for (const next of queue) {
+        if (!next.ready()) continue;
         if (next.global) {
           if (globalFull) continue;
           const first = globalSlots.tryAcquireOne();
@@ -664,6 +684,7 @@ function releaseSlot(count: number, ownedSlots: number[]) {
     outer: while (busy < limit) {
       for (const queue of waiting) {
         for (const next of queue) {
+          if (!next.ready()) continue;
           if (next.global) continue;
           queue.delete(next);
           busy++;
@@ -682,6 +703,7 @@ function releaseSlot(count: number, ownedSlots: number[]) {
   outer: while (remaining > 0) {
     for (const queue of waiting) {
       for (const next of queue) {
+        if (!next.ready()) continue;
         if (next.global) {
           if (ownedSlots.length > 0) {
             queue.delete(next);
@@ -743,15 +765,17 @@ function releaseSlot(count: number, ownedSlots: number[]) {
 export interface Outcome { status: number; stdout: string; stderr: string; stopped?: string }
 
 /** Do `work` once fewer than SLOTS programs are running, unless `cancellation` comes first. */
-async function inSlot(cancellation: AbortSignal | undefined, priority: Priority, work: (granted: number) => Promise<Outcome>, options?: SlotOptions): Promise<Outcome> {
+async function inSlot(cancellation: AbortSignal | undefined, priority: Priority, work: (granted: number) => Promise<Outcome | undefined>, options: SlotOptions, heavy: string | undefined, park: () => void): Promise<Outcome | undefined> {
   const canceled = { status: -1, stdout: "", stderr: "", stopped: "proof work was canceled after simulation failed" };
   if (cancellation?.aborted) return canceled;
   const limit = Math.max(1, SLOTS);
   const want = Math.max(1, Math.min(limit, options?.slots ?? 1));
   const wantGlobal = options?.global ?? false;
+  const ready = () => heavy === undefined || (heavyJobs.get(heavy) ?? 0) < maxHeavy;
+  const claim = () => { if (heavy !== undefined) heavyJobs.set(heavy, (heavyJobs.get(heavy) ?? 0) + 1); };
   let count = 0;
   let slots: number[] = [];
-  if (busy < limit) {
+  if (busy < limit && ready()) {
     if (!wantGlobal) {
       count = 1;
       busy++;
@@ -774,8 +798,10 @@ async function inSlot(cancellation: AbortSignal | undefined, priority: Priority,
       }
     }
   }
-  if (count === 0) {
-    const acquired = await waitForSlot(cancellation, priority, wantGlobal, want);
+  if (count > 0) claim();
+  else {
+    park();
+    const acquired = await waitForSlot(cancellation, priority, wantGlobal, want, ready, claim);
     if (!acquired) return canceled;
     count = acquired.count;
     slots = acquired.slots;
@@ -783,6 +809,11 @@ async function inSlot(cancellation: AbortSignal | undefined, priority: Priority,
   try {
     return cancellation?.aborted ? canceled : await work(count);
   } finally {
+    if (heavy !== undefined) {
+      const active = heavyJobs.get(heavy)! - 1;
+      if (active === 0) heavyJobs.delete(heavy);
+      else heavyJobs.set(heavy, active);
+    }
     releaseSlot(count, slots);
   }
 }
@@ -878,7 +909,7 @@ export function exec(exe: string, args: string[] | ((slots: number) => string[])
   const leaf = LEAF_TOOLS.has(path.basename(exe).replace(/\.(?:cmd|exe)$/i, "").toLowerCase());
   const options: SlotOptions = { global: slotOptions?.global ?? leaf, slots: slotOptions?.slots };
   const memKey = slotOptions?.memoryKey ?? memoryKey(exe, args);
-  return leaseFor(memKey, cancellation, (held) => inSlot(cancellation, priority, (granted) => new Promise((resolve, reject) => {
+  return withProgramCapacity(memKey, cancellation, priority, options, undefined, (held, granted) => new Promise((resolve, reject) => {
     const resolvedArgs = typeof args === "function" ? args(granted) : args;
     // On Windows anything but an .exe (an npm .cmd shim, or a name on the PATH) needs a shell, which reads each argument quoted for cmd.exe.
     const shell = WINDOWS && !/\.exe$/i.test(exe);
@@ -899,13 +930,22 @@ export function exec(exe: string, args: string[] | ((slots: number) => string[])
     child.once("close", (code, by) => resolve(run.outcome(code ?? -1, by)));
     // A tool may exit before reading its input; its exit status still reports the failure.
     if (input !== undefined) { child.stdin.on("error", () => {}); child.stdin.end(input); }
-  }), options));
+  }));
 }
 
-/** Runs `body` once memory admits the program known as `key` (memory.ts), and releases its lease whatever happens. */
-async function leaseFor<T>(key: string, cancellation: AbortSignal | undefined, body: (held: Lease) => Promise<T>): Promise<T> {
-  const held = await lease(key, cancellation);
-  try { return await body(held); } finally { held.release(); }
+async function withProgramCapacity(key: string, cancellation: AbortSignal | undefined, priority: Priority, slots: SlotOptions, heavy: string | undefined, start: (held: Lease, count: number) => Promise<Outcome>): Promise<Outcome> {
+  const memory = requestMemory(key);
+  try {
+    for (;;) {
+      const outcome = await inSlot(cancellation, priority, async (count) => {
+        const held = memory.tryAcquire();
+        if (!held) return undefined;
+        try { return await start(held, count); } finally { held.release(); }
+      }, slots, heavy, memory.park);
+      if (outcome) return outcome;
+      await memory.retry(cancellation);
+    }
+  } finally { memory.park(); }
 }
 
 /** What a program's memory is learned under: the project it runs for, the program and what it was asked to do. */
@@ -1015,42 +1055,8 @@ function startWorker(owner: object, key: string, script: string, flags: string[]
   return worker;
 }
 
-const heavyPools = new Map<string, { active: number; waiters: Set<(ok: boolean) => void> }>();
-
-async function acquireHeavyPermit(poolKey: string, cancellation?: AbortSignal): Promise<(() => void) | undefined> {
-  const maxHeavy = Math.min(SLOTS, Math.max(2, Math.min(4, Math.ceil(SLOTS / 2))));
-  let pool = heavyPools.get(poolKey);
-  if (!pool) heavyPools.set(poolKey, pool = { active: 0, waiters: new Set() });
-  if (pool.active >= maxHeavy) {
-    if (cancellation?.aborted) return undefined;
-    const granted = await new Promise<boolean>((resolve) => {
-      const waiter = (ok: boolean) => {
-        subscription?.[Symbol.dispose]();
-        resolve(ok);
-      };
-      const subscription = cancellation && addAbortListener(cancellation, () => {
-        if (pool!.waiters.delete(waiter)) resolve(false);
-      });
-      pool!.waiters.add(waiter);
-    });
-    if (!granted) return undefined;
-  } else {
-    pool.active++;
-  }
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const next = pool!.waiters.values().next().value;
-    if (next) {
-      pool!.waiters.delete(next);
-      next(true);
-    } else {
-      pool!.active--;
-      if (pool!.active === 0 && pool!.waiters.size === 0) heavyPools.delete(poolKey);
-    }
-  };
-}
+const maxHeavy = Math.min(SLOTS, Math.max(2, Math.min(4, Math.ceil(SLOTS / 2))));
+const heavyJobs = new Map<string, number>();
 
 /**
  * Run `job` on a worker started from `script` for `owner`, once fewer than SLOTS programs are running, and return what it
@@ -1061,53 +1067,42 @@ export async function serve(owner: object, script: string, flags: string[], env:
   const key = `${JSON.stringify([process.execPath, script, scriptStamp ?? stamp([script]), flags])}\0${envKeyFor(env)}`;
   const wantsHeavy = job.args[0] !== "run";
   const workerMemKey = memKey ?? programKey(path.basename(script, path.extname(script)), job.args[0] ?? "");
-  // Memory first: a job waiting for memory holds no permit or slot that a running job's task needs to go on.
-  return leaseFor(workerMemKey, cancellation, async (held) => {
-    const releaseHeavy = wantsHeavy ? await acquireHeavyPermit(key, cancellation) : undefined;
-    if (wantsHeavy && !releaseHeavy) {
-      return { status: -1, stdout: "", stderr: "", stopped: "proof work was canceled after simulation failed" };
+  return withProgramCapacity(workerMemKey, cancellation, priority, { global: true, slots: 1 }, wantsHeavy ? key : undefined, (held) => new Promise<Outcome>((resolve, reject) => {
+    let matched: Worker | undefined;
+    for (const w of workers) {
+      if (w.job || !w.child.connected || w.owner !== owner || w.key !== key) continue;
+      if (w.heavy === wantsHeavy) {
+        if (!matched || matched.heavy !== wantsHeavy || w.idleSince > matched.idleSince) matched = w;
+      } else if (!matched || (matched.heavy !== wantsHeavy && w.idleSince > matched.idleSince)) {
+        matched = w;
+      }
     }
-    try {
-      return await inSlot(cancellation, priority, () => new Promise<Outcome>((resolve, reject) => {
-        let matched: Worker | undefined;
-        for (const w of workers) {
-          if (w.job || !w.child.connected || w.owner !== owner || w.key !== key) continue;
-          if (w.heavy === wantsHeavy) {
-            if (!matched || matched.heavy !== wantsHeavy || w.idleSince > matched.idleSince) matched = w;
-          } else if (!matched || (matched.heavy !== wantsHeavy && w.idleSince > matched.idleSince)) {
-            matched = w;
-          }
-        }
-        const worker = matched ?? startWorker(owner, key, script, flags, env, wantsHeavy);
-        if (wantsHeavy) worker.heavy = true;
-        held.track(worker.child.pid);
-        const run = supervise(worker.child, path.basename(script, path.extname(script)), cancellation, () => {
-          workers.delete(worker);
-          worker.child.stdout?.destroy();
-          worker.child.stderr?.destroy();
-        }, true);
-        const settle = () => {
-          worker.job = undefined;
-          worker.idleSince = performance.now();
-          hold(worker, false);
-          trimming ??= setTimeout(trimIdle, IDLE_GRACE).unref();
-        };
-        worker.job = {
-          take: run.take,
-          end: (status, by, ended) => { settle(); resolve(run.outcome(status, by, ended)); },
-          fail: (error) => { settle(); run.close(); reject(error); },
-        };
-        hold(worker, true);
-        if (worker.ready) {
-          try { worker.child.send(job); } catch (error) { worker.job?.fail(error as Error); }
-        } else {
-          worker.queued = job;
-        }
-      }), { global: true, slots: 1 });
-    } finally {
-      releaseHeavy?.();
+    const worker = matched ?? startWorker(owner, key, script, flags, env, wantsHeavy);
+    if (wantsHeavy) worker.heavy = true;
+    held.track(worker.child.pid);
+    const run = supervise(worker.child, path.basename(script, path.extname(script)), cancellation, () => {
+      workers.delete(worker);
+      worker.child.stdout?.destroy();
+      worker.child.stderr?.destroy();
+    }, true);
+    const settle = () => {
+      worker.job = undefined;
+      worker.idleSince = performance.now();
+      hold(worker, false);
+      trimming ??= setTimeout(trimIdle, IDLE_GRACE).unref();
+    };
+    worker.job = {
+      take: run.take,
+      end: (status, by, ended) => { settle(); resolve(run.outcome(status, by, ended)); },
+      fail: (error) => { settle(); run.close(); reject(error); },
+    };
+    hold(worker, true);
+    if (worker.ready) {
+      try { worker.child.send(job); } catch (error) { worker.job?.fail(error as Error); }
+    } else {
+      worker.queued = job;
     }
-  });
+  }));
 }
 
 /** A shell command in a process group of its own, so that stopping it stops what it started too; `stop` waits until it has closed. */
@@ -1134,4 +1129,69 @@ export async function run(cmd: string, args: string[], cwd: string, input?: stri
     throw new Error(`${cmd} could not be run (${exe}): ${e.message}${cmd === "dafny" ? `; ${NEEDS_DAFNY}` : "; run pnpm install"}`);
   });
   return { ok: r.status === 0 && !r.stopped, out: `${r.stdout}${r.stderr}${r.stopped ? `\n${r.stopped}\n` : ""}`, status: r.status, stderr: r.stderr };
+}
+
+export interface ParsedCommand {
+  readonly command: string;
+  readonly args: string[];
+  readonly env: Record<string, string>;
+}
+
+const LEADING_ENV_ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+
+/** Split a configured command string into `{ command, args, env }`, extracting leading `KEY=VALUE` assignments without invoking a shell. */
+export function parseCommandString(command: string): ParsedCommand | undefined {
+  const tokens: Array<{ readonly value: string; readonly quotedBeforeEq: boolean }> = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let inToken = false;
+  let sawEq = false;
+  let quotedBeforeEq = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i];
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+    } else if (ch === "'" || ch === '"') {
+      if (!sawEq) quotedBeforeEq = true;
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push({ value: current, quotedBeforeEq });
+        current = "";
+        inToken = false;
+        sawEq = false;
+        quotedBeforeEq = false;
+      }
+    } else {
+      if (ch === "=") sawEq = true;
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) tokens.push({ value: current, quotedBeforeEq });
+  if (tokens.length === 0) return undefined;
+
+  const env: Record<string, string> = {};
+  let idx = 0;
+  while (idx < tokens.length) {
+    const tok = tokens[idx]!;
+    if (tok.quotedBeforeEq) break;
+    const match = LEADING_ENV_ASSIGN_RE.exec(tok.value);
+    if (!match) break;
+    env[match[1]!] = match[2]!;
+    idx += 1;
+  }
+  if (idx >= tokens.length) return undefined;
+  return {
+    command: tokens[idx]!.value,
+    args: tokens.slice(idx + 1).map((t) => t.value),
+    env,
+  };
 }

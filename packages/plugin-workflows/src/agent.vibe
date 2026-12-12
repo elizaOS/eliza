@@ -266,6 +266,7 @@ effect function consumeConfirmation(ask: Asking): boolean!! {
 
 effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange, matches?: readonly WorkflowMatch[]): (ActionResult | undefined)!! {
   const answer = confirmationAnswer(ask.words, target.name)
+  // spec/workflow/index.md, "Story: Change only the workflow I named in chat"
   if (ownerConfirmed(true, matches === undefined && answer !== "declined" && namedInWords(target.name, ask.words), false)) return undefined
   const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
   const answersQuestion = answer === "yes" || (answer === "none" && (replyName === "exact" || replyName === "bare"))

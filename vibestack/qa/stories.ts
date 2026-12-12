@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig } from "../config.ts";
+import { parse as parseToml } from "smol-toml";
+import { configuredPolyglotDrivers, polyglotTestCitationLines, rustInlineCitationLines, typeScriptTestCitations } from "../testing/check.ts";
+import { isPrototype, readStoryMarkup, type StoryBinding, type StoryMarkup } from "./markup.ts";
+import { isRecord, loadConfig, ownerConfigFor } from "../config.ts";
 import { readPnpmWorkspaceDirs } from "../emulate/registry.ts";
 import { heading, isKind, isStd, readSpecs, specFiles, type Rule, type Spec } from "../parse.ts";
-import { citations, codeDirOf, codeDirs, isTestFile, owner, parseTomlStringArray, UNREAD, workspacePackages, type Citation } from "../util.ts";
+import { citations, citationTargets, codeDirOf, codeDirs, companions, isTestFile, jvmSource, owner, parseTomlStringArray, scanRustTestFns, UNREAD, workspacePackages, type Citation } from "../util.ts";
 
 export { readPnpmWorkspaceDirs };
 
@@ -33,24 +36,30 @@ export interface QaStory {
   importedSpecs: string[];
   /** Citing implementation source files (POSIX paths relative to root). */
   srcFiles: string[];
-  /** Citing test files runnable by Vitest (POSIX paths relative to root). */
+  /** Citing test files discoverable by a runner (POSIX paths relative to root). */
   testFiles: string[];
   /** Citing QA/E2E/flow files (POSIX paths relative to root). */
   qaFiles: string[];
-  /** Whether the story has at least one citing test or QA flow. */
+  citationHeadings: string[];
+  bindings: StoryBinding[];
+  prototypeFiles: string[];
+  uiFiles: string[];
+  journeyFiles: string[];
+  supportFiles: string[];
+  driverFiles: string[];
+  traceFiles: string[];
   coverage: StoryCoverage;
 }
 
 const STORY_HEADING = /^Story:\s*/i;
 const QA_FILE_PATTERN = /(?:^|\/)(?:qa|e2e|capture)\/|(?:\.qa(?:\.test)?|\.flow)\.[^/.]+$/;
-const JS_TEST_FILE_PATTERN = /\.(?:test|spec)\.[^/.]+$/;
 const RUST_TEST_FILE_PATTERN = /(?:^|\/)tests\/.*\.rs$|_test\.rs$/;
-const RUST_DRIVER_FILE_PATTERN = /(?:^|\/)driver_[^/]+\.rs$/;
+const DRIVER_FILE_PATTERN = /(?:^|\/)driver_[^/]+\.(?:rs|py)$/;
 const PYTHON_TEST_FILE_PATTERN = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/;
 const SOLIDITY_TEST_FILE_PATTERN = /\.t\.sol$/;
 const SOLIDITY_GENERATED_BASE_PATTERN = /(?:^|\/)test\/gen\/[^/]*ConformanceBase\.t\.sol$/;
 const SWIFT_TEST_FILE_PATTERN = /Tests?\.swift$/;
-const KOTLIN_TEST_FILE_PATTERN = /Tests?\.kt$/;
+const JVM_TEST_FILE_PATTERN = /Tests?\.(?:kt|java)$/;
 const POLYGLOT_PROJECT_MANIFESTS = [
   "Cargo.toml",
   "pyproject.toml",
@@ -97,7 +106,7 @@ function isQaPath(file: string): boolean {
 function rustFileHasInlineTests(absPath: string): boolean {
   try {
     const text = fs.readFileSync(absPath, "utf8");
-    return /#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.test(text) && /#\[(?:\s*[a-zA-Z0-9_]+::)*test\b/.test(text);
+    return scanRustTestFns(text.split(/\r?\n/)).length > 0;
   } catch {
     return false;
   }
@@ -105,18 +114,17 @@ function rustFileHasInlineTests(absPath: string): boolean {
 
 export function isRunnableTestPath(file: string, dirs?: readonly string[], root?: string): boolean {
   const normalized = file.replaceAll("\\", "/").replace(/^\.\//, "");
-  if (/(?:^|\/)test\/drivers\//.test(normalized)) return false;
-  if (RUST_DRIVER_FILE_PATTERN.test(normalized)) return false;
+  if (/(?:^|\/)(?:tests?\/drivers|generated\/stories|src\/bin\/driver[^/]*)\//.test(normalized)) return false;
+  if (DRIVER_FILE_PATTERN.test(normalized)) return false;
   if (SOLIDITY_GENERATED_BASE_PATTERN.test(normalized)) return false;
 
   const local = stripLeadingCodeDir(normalized, dirs);
+  if (JVM_TEST_FILE_PATTERN.test(local)) return root ? !!gradleTarget(root, normalized) : /(?:^|\/)src\/test\//.test(normalized);
   if (isTestFile(local)) return true;
-  if (JS_TEST_FILE_PATTERN.test(local)) return true;
   if (RUST_TEST_FILE_PATTERN.test(local)) return true;
   if (PYTHON_TEST_FILE_PATTERN.test(local)) return true;
   if (SOLIDITY_TEST_FILE_PATTERN.test(local)) return true;
   if (SWIFT_TEST_FILE_PATTERN.test(local)) return true;
-  if (KOTLIN_TEST_FILE_PATTERN.test(local)) return true;
   if (local.endsWith(".rs") && root && rustFileHasInlineTests(path.join(root, normalized))) return true;
   return false;
 }
@@ -146,16 +154,68 @@ function parseGradleModules(root: string): string[] {
     if (!fs.existsSync(file)) continue;
     try {
       const text = fs.readFileSync(file, "utf8");
-      for (const callMatch of text.matchAll(/\binclude\s*(?:\(([^)]*)\)|([^\r\n]+))/g)) {
-        const argList = callMatch[1] ?? callMatch[2] ?? "";
+      for (const callMatch of text.matchAll(/^\s*include\s*(?:\(([^)]*)\)|([^\r\n]+))/gm)) {
+        const argList = (callMatch[1] ?? callMatch[2] ?? "").replace(/\/\/[^\n]*/g, "");
         for (const strMatch of argList.matchAll(/["']([^"']+)["']/g)) {
           const raw = strMatch[1]!.trim().replace(/^:+/, "").replaceAll(":", "/");
-          if (raw && !raw.startsWith("..")) modules.push(raw);
+          if (raw.split("/").every((part) => /^[\w-][\w.-]*$/.test(part))) modules.push(raw);
         }
       }
     } catch { /* ignore */ }
   }
   return modules;
+}
+
+function gradlePluginIds(root: string, catalog: string) {
+  const ids = new Map<string, string>();
+  try {
+    const file = fs.realpathSync(catalog);
+    const rel = path.relative(fs.realpathSync(root), file);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return ids;
+    const { plugins } = parseToml(fs.readFileSync(file, "utf8"));
+    if (!isRecord(plugins)) return ids;
+    for (const [alias, value] of Object.entries(plugins)) {
+      const id = typeof value === "string" ? value.split(":")[0] : isRecord(value) ? value.id : undefined;
+      if (typeof id === "string" && id) ids.set("libs.plugins." + alias.replace(/[_.-]/g, "."), id);
+    }
+  } catch { return ids; }
+  return ids;
+}
+
+export function gradleTarget(root: string, file: string) {
+  const match = /^(?:(.*)\/)?src\/test\/(?:java|kotlin)\/.*Tests?\.(?:java|kt)$/.exec(file);
+  if (!match) return;
+  const moduleDir = path.resolve(root, match[1] ?? "");
+  if (path.relative(root, moduleDir).startsWith("..")) return;
+  const has = (dir: string, name: string) => fs.existsSync(path.join(dir, name));
+  const build = ["build.gradle.kts", "build.gradle"].find((name) => has(moduleDir, name));
+  if (!build) return;
+  for (let dir = moduleDir;; dir = path.dirname(dir)) {
+    const module = path.relative(dir, moduleDir).split(path.sep).join("/");
+    const settings = has(dir, "settings.gradle") || has(dir, "settings.gradle.kts");
+    if (settings || (!module && (dir === root || has(dir, "gradlew") || has(dir, "gradlew.bat")))) {
+      if (module && !parseGradleModules(dir).includes(module)) return;
+      const script = fs.readFileSync(path.join(moduleDir, build), "utf8");
+      const { code } = jvmSource(script);
+      const applied = (index: number) => code[index] !== " " && !/^[^\n;}]*\bapply\b\s*\(?\s*false\b/.test(code.slice(index));
+      let android = [...script.matchAll(/\b(?:id\s*\(?|apply\s*\(?\s*plugin\s*[:=])\s*["']com\.android\.(?:application|library)["']/g)]
+        .some(({ index }) => applied(index));
+      const catalog = path.join(dir, "gradle", "libs.versions.toml");
+      let ids: Map<string, string> | undefined;
+      let unresolvedAlias = false;
+      for (const alias of code.matchAll(/\balias(?:\s*\(([^)]*)\)|[ \t]+([\w.]+))/g)) {
+        if (!applied(alias.index)) continue;
+        ids ??= gradlePluginIds(root, catalog);
+        const id = ids.get((alias[1] ?? alias[2]!).trim());
+        if (!id) unresolvedAlias = true;
+        if (id === "com.android.application" || id === "com.android.library") android = true;
+      }
+      const name = android ? "testDebugUnitTest" : "test";
+      const task = (module ? ":" + module.replaceAll("/", ":") : "") + ":" + name;
+      return { dir, moduleDir, task, catalog, unresolvedAlias, reportDir: path.join(moduleDir, "build", "test-results", name) };
+    }
+    if (dir === root || dir === path.dirname(dir)) return;
+  }
 }
 
 /** Collect root + spec-owner directories + workspace & polyglot project dirs inside `root` without their own spec tree. */
@@ -218,10 +278,6 @@ export function discoverCodeDirs(root: string): string[] {
     } catch { /* ignore */ }
   }
 
-  for (const mod of parseGradleModules(resolvedRoot)) {
-    tryAdd(mod);
-  }
-
   try {
     for (const entry of fs.readdirSync(resolvedRoot, { withFileTypes: true })) {
       if (!entry.isDirectory() || UNREAD.test(entry.name) || SKIP_DISCOVERY_ROOT_DIRS.has(entry.name) || entry.name === specDir) {
@@ -234,6 +290,10 @@ export function discoverCodeDirs(root: string): string[] {
     }
   } catch { /* ignore */ }
 
+  for (const dir of new Set(["", ...dirs])) {
+    const project = path.join(resolvedRoot, dir);
+    for (const mod of parseGradleModules(project)) tryAdd(path.join(project, mod));
+  }
   return [...dirs].sort();
 }
 
@@ -274,10 +334,11 @@ export interface DiscoverStoriesOptions {
   specs?: readonly Spec[];
   /** Optional pre-scanned citations to avoid re-reading code files twice. */
   citations?: readonly Citation[];
+  markup?: StoryMarkup;
 }
 
 /** Spec-only story metadata (before joining with citing `src/`, `test/`, and `qa/` files). */
-export type QaStorySpecBase = Omit<QaStory, "srcFiles" | "testFiles" | "qaFiles" | "coverage">;
+export type QaStorySpecBase = Omit<QaStory, "srcFiles" | "testFiles" | "qaFiles" | "coverage" | "bindings" | "prototypeFiles" | "uiFiles" | "journeyFiles" | "supportFiles" | "driverFiles" | "traceFiles">;
 
 /** Extract deterministic spec-only story records from parsed specs (sorted by `spec.file` before slug disambiguation). */
 export function extractStoriesFromSpecs(root: string, specs: readonly Spec[]): QaStorySpecBase[] {
@@ -285,6 +346,7 @@ export function extractStoriesFromSpecs(root: string, specs: readonly Spec[]): Q
   if (!specs.length) return [];
   const orderedSpecs = [...specs].sort((a, b) => a.file.localeCompare(b.file));
   const byName = new Map(orderedSpecs.map((spec) => [spec.name, spec]));
+  const targets = citationTargets(specs);
   const emittedSlugs = new Set<string>();
   const stories: QaStorySpecBase[] = [];
 
@@ -316,6 +378,8 @@ export function extractStoriesFromSpecs(root: string, specs: readonly Spec[]): Q
         line: story.line,
         prose: story.prose,
         rules: storyRules,
+        citationHeadings: [story.title, ...storyRules.flatMap((rule) => [heading(rule), rule.key])]
+          .filter((title) => targets.get(spec.file + "\0" + title)?.length === 1),
         importedSpecs,
       });
     }
@@ -324,43 +388,178 @@ export function extractStoriesFromSpecs(root: string, specs: readonly Spec[]): Q
   return stories.sort((a, b) => a.spec.localeCompare(b.spec) || a.line - b.line);
 }
 
+function conformanceFiles(root: string | undefined, stories: readonly QaStorySpecBase[]) {
+  const byModule = new Map<string, { driverFiles: string[]; traceFiles: string[] }>();
+  const drivers = new Set<string>();
+  if (root) for (const { specName, owner, spec } of stories) {
+    if (byModule.has(specName)) continue;
+    const driverFiles: string[] = [];
+    const traceFiles: string[] = [];
+    for (const location of [owner ?? "", ...companions(root, spec)]) {
+      const dir = location ? location + "/" : "";
+      const base = path.join(root, dir);
+      const cfg = ownerConfigFor(root, dir);
+      const command = cfg.drivers[specName];
+      if (command) for (const file of configuredPolyglotDrivers(base, { ...cfg, drivers: { [specName]: command } })) {
+        driverFiles.push(dir + file);
+      }
+      const local = "test/drivers/" + specName + ".ts";
+      if (fs.statSync(path.join(base, local), { throwIfNoEntry: false })?.isFile()) driverFiles.push(dir + local);
+      const traces = path.join(base, "test/traces");
+      if (fs.existsSync(traces)) for (const file of fs.readdirSync(traces)) {
+        if (file.startsWith(specName + ".") && file.endsWith(".jsonl")) traceFiles.push(dir + "test/traces/" + file);
+      }
+    }
+    for (const file of driverFiles) drivers.add(file);
+    byModule.set(specName, { driverFiles: driverFiles.sort(), traceFiles: traceFiles.sort() });
+  }
+  return { byModule, drivers };
+}
+
+export function classifyCitations(rows: readonly Citation[], dirs?: readonly string[], root?: string, drivers: ReadonlySet<string> = new Set()) {
+  const specDir = root ? loadConfig(root).spec.dir : "spec";
+  const matches = new Map<string, (row: Citation, line: number) => boolean>();
+  const inline = new Map<string, ReadonlySet<number>>();
+  const test = new Map<string, boolean>();
+  const active: Citation[] = [];
+  const source: Citation[] = [];
+  const cases: Citation[] = [];
+  const support: Citation[] = [];
+  const flows: Citation[] = [];
+  for (const row of rows) {
+    const at = row.at.lastIndexOf(":");
+    const file = row.at.slice(0, at);
+    const line = Number(row.at.slice(at + 1));
+    if (drivers.has(file)) { support.push(row); continue; }
+    const local = stripLeadingCodeDir(file, dirs);
+    if (!test.has(file)) test.set(file, isRunnableTestPath(file, dirs, JVM_TEST_FILE_PATTERN.test(file) ? root : undefined));
+    const qa = isQaPath(file);
+    if (qa) flows.push(row);
+    if (root && file.endsWith(".rs") && !isTestFile(local) && !isSupportFile(file)) {
+      let spans = inline.get(file);
+      if (!spans) {
+        spans = rustInlineCitationLines(path.join(root, file), local, specDir);
+        inline.set(file, spans);
+      }
+      if (!spans.has(line)) {
+        if (!qa) source.push(row);
+        continue;
+      }
+    } else if (!test.get(file)) {
+      if (!qa) (isSupportFile(file) ? support : source).push(row);
+      continue;
+    }
+    cases.push(row);
+    if (!root || !/\.(?:rs|py|kt|java|[cm]?[jt]sx?|vibex?)$/.test(file)) {
+      active.push(row);
+      continue;
+    }
+    let matchesTest = matches.get(file);
+    if (!matchesTest) {
+      const absolute = path.join(root, file);
+      if (/\.(rs|py|kt|java)$/.test(file)) {
+        const evidence = polyglotTestCitationLines(absolute, local, specDir);
+        matchesTest = (_, line) => evidence.has(line);
+      } else {
+        const key = (c: Citation) => c.at.slice(c.at.lastIndexOf(":")) + "\0" + c.spec + "\0" + c.heading;
+        const evidence = new Set(typeScriptTestCitations(absolute, local, specDir).map(key));
+        matchesTest = (row) => evidence.has(key(row));
+      }
+      matches.set(file, matchesTest);
+    }
+    if (matchesTest(row, line)) active.push(row);
+  }
+  return { source, cases, active, flows, support };
+}
+
 /** Join spec-only story metadata with scanned citations into full `QaStory` records. */
 export function attachCitationsToStories(
   baseStories: readonly QaStorySpecBase[],
   rows: readonly Citation[],
   dirs?: readonly string[],
   root?: string,
+  markup = root ? readStoryMarkup(root, dirs ?? discoverCodeDirs(root)) : { bindings: [], errors: [] },
 ): QaStory[] {
-  const citedByTarget = indexCitations(rows);
+  const { byModule, drivers } = conformanceFiles(root, baseStories);
+  const { source, cases, active, flows, support } = classifyCitations(rows, dirs, root, drivers);
+  const indices = [source, cases, active, flows, support].map(indexCitations);
+  const links = new Map<string, StoryBinding[]>();
+  for (const mark of markup.bindings) {
+    const list = links.get(mark.id) ?? [];
+    list.push(mark);
+    links.set(mark.id, list);
+  }
   return baseStories.map((story) => {
-    const citingFiles = new Set<string>();
-    const collect = (targetHeading: string) => {
-      const files = citedByTarget.get(`${story.spec}\0${targetHeading}`);
-      if (files) for (const file of files) citingFiles.add(file);
-    };
-    collect(story.title);
-    for (const rule of story.rules) collect(heading(rule));
-
-    const srcFiles: string[] = [];
-    const testFiles: string[] = [];
-    const qaFiles: string[] = [];
-
-    for (const file of [...citingFiles].sort()) {
-      const qa = isQaPath(file);
-      const test = isRunnableTestPath(file, dirs, root);
-      if (qa) qaFiles.push(file);
-      if (test) testFiles.push(file);
-      if (!qa && !test) srcFiles.push(file);
-    }
-
+    const targets = story.citationHeadings.map((name) => story.spec + "\0" + name);
+    const [srcFiles, testFiles, journeyFiles, qaFiles, supportFiles] = indices.map((index) => {
+      const files = new Set<string>();
+      for (const key of targets) for (const file of index.get(key) ?? []) files.add(file);
+      return [...files].sort();
+    });
+    const bindings = links.get(story.id) ?? [];
+    const files = [...new Set(bindings.map((mark) => mark.file))].sort();
     return {
       ...story,
-      srcFiles,
-      testFiles,
-      qaFiles,
-      coverage: testFiles.length > 0 || qaFiles.length > 0 ? "covered" : "uncovered",
+      bindings,
+      ...byModule.get(story.specName) ?? { driverFiles: [], traceFiles: [] },
+      prototypeFiles: files.filter(isPrototype),
+      uiFiles: files.filter((file) => !isPrototype(file)),
+      srcFiles, testFiles, journeyFiles, qaFiles, supportFiles,
+      coverage: journeyFiles.length ? "covered" : "uncovered",
     };
   });
+}
+
+function isSupportFile(file: string) {
+  return /(?:^|\/)(?:src\/bin\/driver[^/]*|tests?|androidTest|__tests__|emulators|fixtures|prototype|drivers|generated|gen)\/|(?:^|\/)(?:driver(?:_[^/]+)?|bombadil)\.[^/]+$/.test(file);
+}
+
+export function storyLinkProblems(root: string, stories: readonly QaStory[], markup: StoryMarkup, auditAll = false, invalid = new Set<string>()): string[] {
+  const problems = [...markup.errors];
+  const report = (id: string, message: string) => {
+    invalid.add(id);
+    problems.push(message);
+  };
+  const byId = new Map(stories.map((story) => [story.id, story]));
+  for (const { file, line, id, quint } of markup.bindings) {
+    const story = byId.get(id);
+    const at = file + ":" + line;
+    if (!story) {
+      problems.push(at + " data-story must name one exact Story heading. Unknown link " + JSON.stringify(id));
+      continue;
+    }
+    if (quint !== undefined && !story.rules.some((rule) => rule.defs.includes(quint))) {
+      report(id, at + " data-quint " + JSON.stringify(quint) + " is not defined under " + id + ". Choose " + story.rules.flatMap((rule) => rule.defs).join(", "));
+    }
+  }
+  for (const story of stories) {
+    if (story.bindings.length === 0 && (!auditAll || (!story.srcFiles.length && !story.testFiles.length))) continue;
+    const at = story.spec + ":" + story.line + " " + story.title;
+    if (story.rules.length === 0 || story.rules.some((rule) => !rule.code.trim())) report(story.id, at + " needs rules with Quint");
+    const cfg = ownerConfigFor(root, story.owner ? story.owner + "/" : "");
+    if (cfg.lang === "specs-only") continue;
+    if (!story.srcFiles.length) report(story.id, at + " cite " + story.id + " in the implementation");
+    if (!story.journeyFiles.length) report(story.id, at + " exercise the shell in an active test citing " + story.id);
+    const prototype = new Set<string>();
+    const ui = new Set<string>();
+    for (const mark of story.bindings) {
+      if (mark.quint) (isPrototype(mark.file) ? prototype : ui).add(mark.quint);
+    }
+    const needsUi = cfg.explore?.page || markup.hiddenUi?.has(story.id) || story.srcFiles.some((file) => /\.(?:[jt]sx|vibex)$/.test(file));
+    for (const { file, line, quint } of story.bindings) {
+      const location = file + ":" + line;
+      if (isPrototype(file)) {
+        if (!story.uiFiles.length && needsUi) {
+          report(story.id, location + " add matching data-story" + (quint ? " and data-quint" : "") + " to the rendered interface for " + story.id);
+        } else if (story.uiFiles.length && quint && !ui.has(quint)) {
+          report(story.id, location + " match data-quint " + quint + " in " + story.uiFiles.join(", "));
+        }
+      } else if (story.prototypeFiles.length && quint && !prototype.has(quint)) {
+        report(story.id, location + " match data-quint " + quint + " in the prototype for " + story.id + " (" + story.prototypeFiles.join(", ") + ")");
+      }
+    }
+  }
+  return problems;
 }
 
 /**
@@ -374,7 +573,7 @@ export function discoverStories(root: string, options: DiscoverStoriesOptions = 
   const baseStories = extractStoriesFromSpecs(resolvedRoot, specs);
   const dirs = discoverCodeDirs(resolvedRoot);
   const rows = options.citations ?? citations(resolvedRoot, dirs);
-  return attachCitationsToStories(baseStories, rows, dirs, resolvedRoot);
+  return attachCitationsToStories(baseStories, rows, dirs, resolvedRoot, options.markup);
 }
 
 /** Match stories by exact `id`, `slug`, `title`, or case-insensitive substring query. */

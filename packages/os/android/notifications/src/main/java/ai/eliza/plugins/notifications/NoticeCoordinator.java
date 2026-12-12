@@ -1,4 +1,5 @@
 // spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"
+// spec/os/android/notificationProjection.md, "A failed approval publication forgets its route only on a definite terminal receipt"
 package ai.eliza.plugins.notifications;
 
 import java.util.Objects;

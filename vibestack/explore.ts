@@ -12,6 +12,7 @@ import { currentCheckMemo } from "./installed.ts";
 import { exec, findBin, onPath, startGroup } from "./run.ts";
 import { vibestackCommand } from "./skill-links.ts";
 import { getTarget } from "./targets/index.ts";
+import { collectOwnerFiles, resolveDirectCargoCommand } from "./targets/shared.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 import { appScript, COLOUR, COUNTEREXAMPLES, dependencyFiles, DRIVERS, fileDigest, filesUnder, indent, isTestFile, lockSliceDigest, manifest, NAMES_PATHS, packageFiles, packageManager, quoteCommandBin, readFileWithDigest, servedAt, TRACES, tsApi, workspacePackages, type Remember, type Reported } from "./util.ts";
 
@@ -136,10 +137,19 @@ function makeWorkspaceLookup(realPath: (target: string) => string) {
 }
 
 /** The files a workspace package offers: what it exports, its entry points and its executables, or all it ships where it declares none. */
-function offered(dir: string): string[] {
+const RUNTIME_TOOL_RE = /(?:^|\/)(?:vite|device|run|memory|machine|conformance|design\/(?:generate|project|tokens))\.[cm]?[jt]s$/;
+
+function offered(dir: string, subpath?: string): string[] {
   const pkg = manifest(dir);
-  const leaves = (value: unknown): string[] => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(leaves) : [];
-  const entries = leaves([pkg.exports, pkg.main, pkg.module, pkg.browser, pkg.bin]);
+  const leaves = (value: unknown): string[] => typeof value === "string" ? [value]
+    : value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => subpath && k === "types" ? [] : leaves(v))
+    : [];
+  const matchedExport = subpath && pkg.exports && typeof pkg.exports === "object" && !Array.isArray(pkg.exports) && subpath in pkg.exports
+    ? (pkg.exports as Record<string, unknown>)[subpath]
+    : undefined;
+  const entries = matchedExport !== undefined
+    ? leaves(matchedExport)
+    : leaves([pkg.exports, pkg.main, pkg.module, pkg.browser, pkg.bin]);
   if (!entries.length) return dependencyFiles(dir, (file) => !file.startsWith("spec/")).map((file) => path.join(dir, file));
   return entries.flatMap((entry) => {
     const wildcard = entry.indexOf("*");
@@ -273,12 +283,18 @@ function pageInputsInfo(
       return rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel);
     });
   const found = new Map<string, string | undefined>();
-  const offer = (dir: string) => {
-    if (packages.has(dir)) return;
-    packages.add(dir);
-    indexAncestors(dir);
-    read(path.join(dir, "package.json"), false);
-    for (const file of offered(dir)) read(file, true);
+  const offeredKeys = new Set<string>();
+  const offer = (dir: string, subpath?: string) => {
+    const narrow = subpath && manifest(dir).name === "vibestack" ? subpath : undefined;
+    const key = narrow ? `${dir}\0${narrow}` : dir;
+    if (offeredKeys.has(key) || offeredKeys.has(dir)) return;
+    offeredKeys.add(key);
+    if (!packages.has(dir)) {
+      packages.add(dir);
+      indexAncestors(dir);
+      read(path.join(dir, "package.json"), false);
+    }
+    for (const file of offered(dir, narrow)) read(file, true);
   };
   let complete = true;
   const follow = (from: string, name: string, quoted?: RegExpMatchArray, allowBare = true) => {
@@ -340,7 +356,10 @@ function pageInputsInfo(
     const looked = `${fromDir}\0${pkg}`;
     if (!found.has(looked)) found.set(looked, workspacePackage(from, pkg));
     const dir = found.get(looked);
-    if (dir) offer(dir);
+    if (dir) {
+      const rest = name.slice(pkg.length);
+      offer(dir, rest.startsWith("/") ? `.${rest}` : undefined);
+    }
   };
   for (const file of packageFiles(base, (file) => !checkedOnly(file) && !file.startsWith("gen/"))) read(path.join(base, file), true);
   const own = manifest(base);
@@ -355,7 +374,8 @@ function pageInputsInfo(
   // The other build of the same tools is not followed as page code either; the page reads all of it (cache.ts).
   const other = otherToolBuild();
   const built = other?.scripts ?? new Set<string>();
-  const isTool = (file: string) => tools.has(file) || built.has(file);
+  const isRuntimeTool = (file: string) => RUNTIME_TOOL_RE.test(file.replaceAll("\\", "/"));
+  const isTool = (file: string) => (tools.has(file) || built.has(file)) && !isRuntimeTool(file);
   let next = 0;
   const walk = () => {
     for (; complete && next < queue.length; next++) {
@@ -382,13 +402,13 @@ function pageInputsInfo(
     if (memoKey) memo!.pageInputs.set(memoKey, undefined);
     return undefined;
   }
-  const runsBuilt = [...built].some((tool) => reads.has(tool));
+  const runsBuilt = [...built].some((tool) => !isRuntimeTool(tool) && reads.has(tool));
   const builtBytes = runsBuilt ? other!.digest() : undefined;
   if (runsBuilt && builtBytes === undefined) {
     if (memoKey) memo!.pageInputs.set(memoKey, undefined);
     return undefined;
   }
-  const runsTools = runsBuilt || [...tools].some((tool) => reads.has(tool));
+  const runsTools = runsBuilt || [...tools].some((tool) => !isRuntimeTool(tool) && reads.has(tool));
   const hash = createHash("sha256").update(JSON.stringify(["page-v2", process.versions.node, process.platform, process.arch, profile(mode), runsTools && toolsCode(), ...builtBytes ? [builtBytes] : []]));
   for (const [name, file] of [...reads.keys()].filter((file) => !isTool(file)).map((file) => [path.relative(base, file).split(path.sep).join("/"), file]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     hash.update(`${name}\0${readDigests.get(file) ?? fileDigest(file)}\0`);
@@ -414,7 +434,7 @@ export function explored(status: number, stdout: string, stderr: string, replay:
   const tail = lines.filter((l) => l.trim()).slice(-40).join("\n");
   const overlay = actions.filter((l) => /content: "[^"]*node_modules\/[^"]*:\d+:\d+"\)$/.test(l)).length;
   if (!replay && overlay > 0 && overlay * 2 >= actions.length) {
-    return { kind: "failed", why: "the page showed a build error, not the app: Bombadil clicked through the stack in Vite's error overlay. Run the app's dev script and open it to read the error; in a fresh checkout, build the workspace packages it imports first (`pnpm build`)", output: tail };
+    return { kind: "failed", why: "the page showed a build error, not the app: Bombadil clicked through the stack in Vite's error overlay. Run the app's dev script and open it to read the error; in a fresh checkout, build the workspace packages it imports first (`pnpm all build`)", output: tail };
   }
   if (status === 0 && (replay || actions.length)) return { kind: "held", actions: actions.length };
   if (status === 0) return { kind: "failed", why: "Bombadil took no action: Chrome took the whole time to start, or the page never settled between actions", output: tail };
@@ -496,39 +516,42 @@ export function resolveExplorePlan(
   };
 }
 
-function nonTsSourceDigest(ownerDir: string, backend: ReturnType<typeof getTarget>): string | undefined {
-  if (!backend) return undefined;
-  const ignoreDirs = new Set<string>([...backend.ignoreDirs, "test", "tests", ".git", "node_modules"]);
-  const found = new Set<string>();
-  for (const name of [...backend.manifestFiles, ...backend.lockFiles]) {
-    if (isFile(path.join(ownerDir, name))) found.add(name);
-  }
-  const stack = [""];
-  while (stack.length > 0) {
-    const relDir = stack.pop()!;
-    const absDir = relDir ? path.join(ownerDir, relDir) : ownerDir;
-    let dirents: fs.Dirent[];
-    try { dirents = fs.readdirSync(absDir, { withFileTypes: true }); } catch { continue; }
-    for (const entry of dirents) {
-      const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (!ignoreDirs.has(entry.name) && !entry.name.startsWith(".")) stack.push(childRel);
-      } else if (entry.isFile() && backend.extensions.some((ext) => entry.name.endsWith(ext))) {
-        found.add(childRel);
-      }
-    }
-  }
-  if (!found.size) return undefined;
-  const h = createHash("sha256").update(`non-ts-explore-src-v1:${backend.id}\0`);
-  for (const rel of [...found].sort()) {
-    h.update(`${rel}\0${fileDigest(path.join(ownerDir, rel))}\0`);
-  }
-  return h.digest("hex");
+const EXPLORE_SKIP_DIRS = new Set([
+  "node_modules", "dist", "build", "out", "coverage", "storybook-static",
+  "__traces__", "__screenshots__", ".git", ".spec-cache", ".cache", ".studio",
+  "target", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+  "cache", "broadcast", ".anchor", "test-ledger", ".build", ".gradle",
+]);
+
+const EXPLORE_MANIFEST_NAMES = new Set([
+  "Cargo.toml", "Cargo.lock", "pyproject.toml", "uv.lock",
+  "foundry.toml", "Anchor.toml", "package.json", "Package.swift",
+  "build.gradle", "build.gradle.kts",
+]);
+
+export function isExploreExcludedPath(relPosix: string): boolean {
+  const norm = relPosix.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+  return /(?:^|\/)tests\/.*\.rs$/.test(norm)
+    || /(?:^|\/)bin\/driver[^/]*\.rs$/.test(norm)
+    || /(?:^|\/)tests?\/(?:.*\/)?test_[^/]*\.py$/.test(norm)
+    || /(?:^|\/)tests?\/(?:.*\/)?[^/]+_test\.py$/.test(norm)
+    || /(?:^|\/)tests?\/drivers(?:\/|$)/.test(norm)
+    || /\.test\.[^/]+$/.test(norm)
+    || /(?:^|\/)conftest\.py$/.test(norm);
 }
 
-function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfile): string | undefined {
+export function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfile): string | undefined {
   const backend = getTarget(plan.owner.lang);
-  const backendFp = nonTsSourceDigest(ownerDir, backend) ?? backend?.inputFingerprint?.(ownerDir, "tests", mode);
+  const skipDirs = new Set<string>([...EXPLORE_SKIP_DIRS, ...(backend?.ignoreDirs ?? [])]);
+  const manifests = new Set<string>([
+    ...EXPLORE_MANIFEST_NAMES,
+    ...(backend?.manifestFiles ?? []),
+    ...(backend?.lockFiles ?? []),
+  ]);
+  const exts = new Set<string>([
+    ".rs", ".py", ".pyi", ".sol", ".swift", ".kt", ".html", ".htm", ".css", ".js", ".mjs", ".ts",
+    ...(backend?.extensions ?? []),
+  ]);
   const hash = createHash("sha256").update(JSON.stringify([
     "explore-polyglot-v2",
     plan.owner.lang,
@@ -540,23 +563,32 @@ function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfi
     plan.readyPath ?? "",
     plan.page,
     plan.specFile ?? "",
-    backendFp ?? "",
   ]));
-  const extraFiles = new Set<string>();
+  const files = new Set<string>();
+  const collected = collectOwnerFiles(
+    ownerDir,
+    skipDirs,
+    (name) => manifests.has(name) || exts.has(path.extname(name)),
+  );
+  for (const abs of collected) {
+    const rel = path.relative(ownerDir, abs).split(path.sep).join("/");
+    if (isExploreExcludedPath(rel)) continue;
+    files.add(abs);
+  }
   if (plan.specFile) {
     const absSpec = path.join(ownerDir, plan.specFile);
-    if (isFile(absSpec)) extraFiles.add(absSpec);
+    if (isFile(absSpec)) files.add(absSpec);
   }
   if (plan.page && !/^https?:\/\//.test(plan.page) && !plan.page.startsWith("/")) {
     const absPage = path.join(ownerDir, plan.page);
     if (isFile(absPage)) {
-      extraFiles.add(absPage);
+      files.add(absPage);
       const pageDir = path.dirname(absPage);
       const relPageDir = path.relative(ownerDir, pageDir).split(path.sep).join("/");
       if (relPageDir && relPageDir !== "." && !relPageDir.startsWith("..")) {
         for (const rel of filesUnder(ownerDir, relPageDir)) {
           const abs = path.join(ownerDir, rel);
-          if (isFile(abs)) extraFiles.add(abs);
+          if (isFile(abs)) files.add(abs);
         }
       }
     }
@@ -566,14 +598,14 @@ function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfi
     if (fs.statSync(subDir, { throwIfNoEntry: false })?.isDirectory()) {
       for (const rel of filesUnder(ownerDir, sub)) {
         const abs = path.join(ownerDir, rel);
-        if (isFile(abs)) extraFiles.add(abs);
+        if (isFile(abs)) files.add(abs);
       }
     }
   }
-  for (const file of [...extraFiles].sort()) {
+  if (!files.size) return undefined;
+  for (const file of [...files].sort()) {
     hash.update(`${path.relative(ownerDir, file).split(path.sep).join("/")}\0${fileDigest(file)}\0`);
   }
-  if (!backendFp && !extraFiles.size) return undefined;
   return hash.digest("hex");
 }
 
@@ -716,13 +748,31 @@ async function answering(origin: string, ended: Promise<unknown>, cancelled?: Ab
   finally { done.abort(); }
 }
 
-/** Run the package's app script until it prints its address, explore what it serves there once it answers, and stop it. */
-async function served<T>(root: string, launch: { command: string; script?: "start" | "dev"; url?: string; readyPath?: string }, checking: string, explore: (origin: string) => Promise<T>, onFailed: (failed: Extract<Explored, { kind: "failed" }>) => T, signal?: AbortSignal): Promise<T> {
+function resolveDirectPythonCommand(command: string, root: string): string | undefined {
+  const trimmed = command.trim();
+  if (/[;&|<>()$`\r\n"']/.test(trimmed)) return undefined;
+  const match = /^((?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)uv\s+run(?:\s+--no-sync)?\s+(python3?|uvicorn)\s+(.*)$/.exec(trimmed);
+  if (!match) return undefined;
+  const [, envPrefix, tool, rest] = match;
+  const binDir = path.join(root, ".venv", process.platform === "win32" ? "Scripts" : "bin");
+  const candidates = process.platform === "win32"
+    ? [`${tool}.exe`]
+    : tool === "python" ? ["python", "python3"] : [tool];
+  const exe = candidates.map((name) => path.join(binDir, name)).find((candidate) => fs.existsSync(candidate));
+  if (!exe) return undefined;
+  const quoted = quoteCommandBin(exe);
+  return quoted ? `${envPrefix}${quoted} ${rest}` : undefined;
+}
+
+/** Run the package's app script or configured explore command until it serves, explore it, and stop it. */
+export async function served<T>(root: string, launch: { command: string; script?: "start" | "dev"; url?: string; readyPath?: string }, checking: string, explore: (origin: string) => Promise<T>, onFailed: (failed: Extract<Explored, { kind: "failed" }>) => T, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) return onFailed({ kind: "failed", why: "aborted", output: "" });
   const command = launch.command;
-  const direct = launch.script ? resolveViteServeCommand(root, launch.script) : undefined;
-  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", BROWSER: "none", SPEC_TESTS: checking, ...(direct ? { PATH: nodeBinPath(root) } : {}) };
-  const app = startGroup(direct ?? launch.command, root, env);
+  const directVite = launch.script ? resolveViteServeCommand(root, launch.script) : undefined;
+  const directPython = !directVite ? resolveDirectPythonCommand(launch.command, root) : undefined;
+  const directCargo = !directVite && !directPython ? await resolveDirectCargoCommand(launch.command, root) : undefined;
+  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", BROWSER: "none", SPEC_TESTS: checking, ...(directVite ? { PATH: nodeBinPath(root) } : {}) };
+  const app = startGroup(directVite ?? directPython ?? directCargo ?? launch.command, root, env);
   app.child.stdin.end();
   const said: string[] = [];
   let error: Error | undefined;

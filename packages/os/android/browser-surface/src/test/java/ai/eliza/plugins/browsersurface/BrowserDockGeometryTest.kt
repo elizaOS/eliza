@@ -1,3 +1,4 @@
+// spec/os/browser/surface/dock.md, "Opening dispatches the owned browser at a panel width that fits, and refuses with a code the app can fall back from"
 package ai.eliza.plugins.browsersurface
 
 import org.junit.Assert.*

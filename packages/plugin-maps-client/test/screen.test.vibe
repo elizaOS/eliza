@@ -194,6 +194,8 @@ effect function checked<A>(actual: A, expected: A): void!! {
   try (Effect.try(() => assert.deepStrictEqual(actual, expected)) |> Effect.orDie(%))
 }
 
+// spec/maps/screen/index.md, "Story: Move between the screen's modes"
+// spec/maps/screen/navigation.md, "Story: Navigate"
 it.live(`Search for a place, get directions and navigate, and let the agent read the place I approved (spec/maps/screen/index.md, "Story: Search for a place"; spec/maps/screen/index.md, "Story: Get directions"; spec/maps/screen/index.md, "Story: Navigate"; spec/maps/screen/index.md, "Story: Let the agent help with Maps"; spec/maps/screen/index.md, "Only the newest search's answer is shown: results, none, or a failure"; spec/maps/screen/index.md, "Typing searches once the owner pauses for 350 milliseconds, and Enter searches at once"; spec/maps/screen/places.md, "A phone updated from the earlier Maps client keeps its saved places"; spec/maps/screen/index.md, "A saved list that cannot be read is never written over, and a change is told only once it reads back")`, effect () => {
   const phone = try phoneOf()
   const replies: Replies = (path, body) =>
@@ -430,6 +432,7 @@ it.live(`Connect through my cloud account: a wait Cloud names holds the coverage
   }
 })
 
+// spec/maps/screen/navigation.md, "Story: Keep guiding with the screen off"
 it.live(`Keep guiding away from Maps on a route the agent proposed, then come from a Calendar event, with a saved list that cannot be read (spec/maps/screen/index.md, "Story: Keep guiding away from Maps"; spec/maps/screen/index.md, "Story: Come from a Calendar event"; spec/maps/screen/index.md, "The agent may propose a route to a place from coordinates, another place or the phone, which is put to the owner when it arrives"; spec/maps/screen/index.md, "The agent may reroute the guidance the owner started, from a fix that can guide when the reroute is sent, or stop it"; spec/maps/screen/index.md, "Arriving with Maps away is told once on the phone"; spec/maps/screen/index.md, "Android confirms or loses the service of this journey"; spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A saved list that cannot be read is never written over, and a change is told only once it reads back")`, effect () => {
   const phone = try phoneOf()
   provide phoneLayer(phone, () => undefined) {
@@ -488,6 +491,7 @@ it.live(`Keep guiding away from Maps on a route the agent proposed, then come fr
   }
 })
 
+// spec/maps/observation.md, "Story: Locate me without an old locate getting in the way"
 it.live('Use my location: the owner is told why before the device asks, and a rough fix from the network stands in when no precise one comes (spec/maps/screen/connection.md, "Story: Use my location"; spec/maps/screen/index.md, "What Android reports about location is taken at once; guidance without it ends")', effect () => {
   const phone = try phoneOf()
   phone.grant = "prompt"

@@ -1016,7 +1016,7 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
     const root = withoutSignOff(copyOfProject("spec/index.md", (s) => s.replace("Every unit costs the same", "Each unit has one price")));
     const before = ledger(root);
     const frozen = await run(root, "frozen");
-    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
+    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm exec vibestack check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
       [["review"], before, false, true], frozen.text + frozen.next);
     const recorded = await run(root);
     assert.deepEqual(recorded.failed, [], recorded.text);
@@ -1451,10 +1451,13 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const index = () => readSpecs(root).find((spec) => spec.file === "spec/index.md")!;
     const shown = pending(root, index()).filter((p) => p.cited).map(showPending);
     const line = read("spec/index.md", root).split("\n").indexOf("### No more can be removed than the order holds") + 1;
-    const citedLine = read("test/app.test.vibe", root).split("\n").findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
-    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}: read them again against it`]);
+    const journey = read("test/app.test.vibe", root).split("\n");
+    const citedLine = journey.findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
+    const storyLine = journey.findIndex((entry) => entry.includes("Story: Change my mind")) + 1;
+    assert.ok(citedLine > 0 && storyLine > 0 && storyLine !== citedLine);
+    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}, test/app.test.vibe:${storyLine}: read them again against it`]);
     fs.writeFileSync(path.join(root, "test/app.test.vibe"), "\n" + read("test/app.test.vibe", root));
-    assert.deepEqual(pending(root, index()).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`]);
+    assert.deepEqual(pending(root, index()).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`, `test/app.test.vibe:${storyLine + 1}`]);
   });
 
   test("a shell written for a transition the spec has since renamed no longer fits the generated contract", async () => {
@@ -2083,7 +2086,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "f2ef1f57b03f3200da114e86ea3730d43ad58af01727c7651a6927f70a5066f8" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "8c0c115ccafaecb2932d70a02da302d08f749077c6c1574c8bb50a058b5dcdae" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -3396,7 +3399,7 @@ pure val amountValues = Set(0, 1)`;
     const before = await run(root);
     assert.deepEqual(before.failed, ["review"], before.text);
     assert.ok(before.said("review", /story changed/) && before.said("review", /src\/ledger\.ts\n\s+contract changed/), before.text);
-    assert.match(before.next, /pnpm accept/);
+    assert.match(before.next, /Run `pnpm exec vibestack accept` only if every change clearly matches an explicit user request/);
     await run(root, "reviews");
     const after = await run(root);
     assert.deepEqual(after.failed, [], after.text);
@@ -5804,12 +5807,67 @@ pure def left(a: int, b: int): int = a % b`);
     assert.equal(corruptViews.length, 1);
     const corruptExtra = path.join(corruptPrograms, corruptViews[0], "packages/1/index.js");
     fs.writeFileSync(corruptExtra, 'module.exports = "tampered";\n');
-    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("b")], corruptProj.root, corruptEnv);
+    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { installedProgram, recoverIsolatedProgram, verifyIsolatedProgram } from "./vibestack/cache.ts";
+      const pending = installedProgram(".", "quint");
+      ${corruptScript("b")}
+      const repaired = installedProgram(".", "quint");
+      assert.ok(repaired?.id && verifyIsolatedProgram(repaired));
+      assert.equal(verifyIsolatedProgram(pending), false);
+      const recovered = recoverIsolatedProgram(".", "quint", pending);
+      assert.equal(recovered?.id, repaired.id);
+      assert.ok(verifyIsolatedProgram(repaired), "a delayed recovery must keep the repaired program usable by the first caller");
+    `], corruptProj.root, corruptEnv);
     assert.equal(corruptSecond.status, 0, corruptSecond.stderr);
     assert.equal(JSON.parse(corruptSecond.stdout), "default", "corrupt isolated view must recover cleanly on direct act()");
     const corruptThird = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("c")], corruptProj.root, corruptEnv);
     assert.equal(corruptThird.status, 0, corruptThird.stderr);
     assert.equal(JSON.parse(corruptThird.stdout), "default", "subsequent direct act() after recovery must continue succeeding");
+
+    const simulatorRoot = toolchain(scratch({}));
+    stockQuint(simulatorRoot, "");
+    const simulatorEnv = { ...process.env, XDG_CACHE_HOME: scratch({}) };
+    for (const evict of [false, true]) {
+      const checked = await exec(process.execPath, ["--input-type=module", "--eval", `
+        import assert from "node:assert/strict";
+        import fs from "node:fs";
+        import path from "node:path";
+        import { act } from "./vibestack/action.ts";
+        import { installedProgram, steady, verifyIsolatedProgram } from "./vibestack/cache.ts";
+        await steady(async () => {
+          const program = installedProgram(".", "quint");
+          const view = program?.isolated?.dir;
+          const programs = path.join(process.env.XDG_CACHE_HOME, "vibestack", "programs");
+          assert.equal(view, path.join(programs, "1", program.id));
+          assert.ok(fs.existsSync(path.join(programs, ".leases", program.id + "." + process.pid)));
+          const typecheck = (again = false) => act({ root: ".", fresh: false, used: new Set() }, "simulator", ["typecheck", "--out", "ir.json", "sample.qnt"], "run",
+            { "sample.qnt": { text: "module sample { pure val a: int = 1 }", key: "sample" } }, { again });
+          if (${evict}) {
+            fs.renameSync(view, path.join(process.env.XDG_CACHE_HOME, "evicted"));
+            fs.writeFileSync("run/marker", "kept");
+            const recalled = await typecheck();
+            assert.equal(JSON.parse(recalled.files["ir.json"]).modules[0].name, "sample");
+            assert.equal(fs.readFileSync("run/marker", "utf8"), "kept");
+          }
+          const result = await typecheck(true);
+          assert.ok(!fs.existsSync("run/marker"));
+          assert.ok(result.ok, result.out);
+          assert.equal(JSON.parse(result.files["ir.json"]).modules[0].name, "sample");
+          const current = installedProgram(".", "quint");
+          assert.equal(current.id, program.id);
+          assert.ok(verifyIsolatedProgram(current));
+        });
+        if (${evict}) await assert.rejects(steady(async () => {
+          const current = installedProgram(".", "quint");
+          assert.ok(verifyIsolatedProgram(current));
+          fs.appendFileSync(current.isolated.script, "\\nthrow new Error('changed worker');\\n");
+          assert.equal(verifyIsolatedProgram(current), false);
+        }), /tool installation changed/);
+      `], simulatorRoot, simulatorEnv);
+      assert.equal(checked.status, 0, checked.stderr);
+      assert.equal(toolRuns(path.join(simulatorRoot, ".spec-cache")).length, 1);
+    }
   });
 
   test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones and those holding a nested repository's unpushed work stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
@@ -6726,6 +6784,9 @@ pure def left(a: int, b: int): int = a % b`);
     const root = scratch({
       "vibestack.json": JSON.stringify({ signOff: false }),
       "package.json": JSON.stringify({ name: "manifest-check", private: true, type: "module" }),
+      "pnpm-workspace.yaml": "packages:\n  - 'packages/ui/*'\n",
+      "packages/ui/shared/package.json": JSON.stringify({ name: "shared" }),
+      "packages/ui/shared/src/control.tsx": "export const Control = () => <button />;",
       "tsconfig.json": PACKAGE["tsconfig.json"],
       "spec/index.md": counterSpec,
     });
@@ -6769,6 +6830,27 @@ pure def left(a: int, b: int): int = a % b`);
     const afterWorktreeEdit = await runCli(specCli, root, "check", "--timings");
     assert.equal(afterWorktreeEdit.status, 0, afterWorktreeEdit.stdout + afterWorktreeEdit.stderr);
     assert.match(afterWorktreeEdit.stdout, /\n  manifest\s+/, "an edit inside a child worktree of an agent or of vibestack keeps the main checkout's fast path");
+
+    const member = path.join(root, "packages/ui");
+    const control = path.join(member, "shared/src/control.tsx");
+    const invalid = 'export const Control = () => <button data-story="missing" />;';
+    fs.writeFileSync(control, invalid);
+    const edited = await runCli(specCli, root, "check", "--timings");
+    assert.notEqual(edited.status, 0, edited.stdout + edited.stderr);
+    assert.match(edited.stdout, /✗ prototype/);
+    fs.writeFileSync(control, "export const Control = () => <button />;");
+    assert.equal((await runCli(specCli, root, "check")).status, 0);
+    await pause();
+    const restored = await runCli(specCli, root, "check", "--timings");
+    assert.match(restored.stdout, /\n  manifest\s+/);
+    fs.mkdirSync(path.join(member, "another/src"), { recursive: true });
+    fs.writeFileSync(path.join(member, "another/package.json"), JSON.stringify({ name: "another" }));
+    fs.writeFileSync(path.join(member, "another/src/control.tsx"), invalid);
+    const added = await runCli(specCli, root, "check", "--timings");
+    assert.notEqual(added.status, 0, added.stdout + added.stderr);
+    assert.match(added.stdout, /✗ prototype/);
+    fs.writeFileSync(path.join(member, "another/src/control.tsx"), "export const Control = () => <button />;");
+    assert.equal((await runCli(specCli, root, "check")).status, 0);
 
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
     fs.writeFileSync(path.join(root, "src/broken.ts"), 'export const bad: number = "nope";\n');
@@ -7320,7 +7402,9 @@ function eachCheck() {
       const checked = answer((await cli(parent, "check", "a project", "--json")).stdout);
       assert.deepEqual([...new Set(checked.results.filter((r: Result) => !r.ok).map((r: Result) => r.stage))], ["review"], JSON.stringify(checked, null, 2));
       for (const stage of ["model", "always", "sometimes", "replay", "proof"]) assert.ok(checked.results.some((r: Result) => r.stage === stage && r.ok), stage);
-      assert.match(checked.next, /pnpm accept/);
+      assert.match(checked.next, /Run `vibestack accept` only if every change clearly matches an explicit user request/);
+      assert.match(checked.next, /Run commands from "a project"/);
+      assert.doesNotMatch(checked.next, /pnpm accept/, "the bare project has no package scripts");
       assert.ok(fs.existsSync(path.join(root, "gen/tally.ts")));
       assert.ok(!fs.existsSync(path.join(parent, "gen")));
       const accepted = await cli(parent, "accept", root);
@@ -8465,7 +8549,7 @@ await win.close();
     assert.equal(exploreRes.status, 0, exploreRes.stdout + exploreRes.stderr);
   });
 
-  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, and invalidate cache", verifyEmulateAndQaCli);
+  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, run, and invalidate cache", () => verifyEmulateAndQaCli(scratchModules));
 }
 
 const LANES = process.env.CI ? Math.min(4, os.availableParallelism()) : Math.max(4, Math.min(8, os.availableParallelism()));

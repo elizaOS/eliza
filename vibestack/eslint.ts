@@ -1,10 +1,17 @@
-import { existsSync, globSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, globSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, matchesGlob, posix, relative, resolve, sep } from "node:path"
-import { loadConfig, workspaceGlobs, workspaceMemberDirs } from "./config.ts"
+import { CITED_SPEC_PATH, loadConfig, workspaceGlobs, workspaceMemberDirs } from "./config.ts"
 import { designSystem } from "./design/eslint.ts"
 import { parseTokens } from "./design/tokens.ts"
 import { IN_REPO_WORKTREES, TOOL_IGNORE_DIRS } from "./skill-links.ts"
+import {
+  classifyVersionDrift,
+  detectProjectVibestack,
+  formatVersionDiagnostic,
+  resolveLatestVersionSync,
+  type ProjectVibestackInfo,
+} from "./version-check.ts"
 
 interface SourcePos {
   readonly line: number
@@ -1022,6 +1029,14 @@ export interface VibestackEslintPlugins {
   tailwind?: unknown
 }
 
+export interface VibestackVersionCheckOptions {
+  readonly major?: "notice" | "warn" | "off"
+  readonly zeroVerMajor?: boolean
+  readonly allowMajor?: number
+  readonly cacheFile?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
 export interface VibestackConfigOptions {
   root: string
   plugins: VibestackEslintPlugins
@@ -1035,6 +1050,7 @@ export interface VibestackConfigOptions {
   scheduled?: Record<string, number>
   allowExports?: Record<string, readonly string[]>
   allowImports?: Record<string, readonly string[]>
+  versionCheck?: boolean | VibestackVersionCheckOptions
   extra?: readonly FlatConfig[]
 }
 
@@ -1063,10 +1079,10 @@ export const STACK_IMPORT_PATTERNS = [
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const citedReFor = (specDir: string) => {
-  const citation = `${escapeRegex(specDir)}\\/\\S+\\.md, "(?:[^"]|"(?=[^\\s"';),\`])[^"]*")+"`
+  const citation = `${escapeRegex(specDir)}\\/${CITED_SPEC_PATH}, "(?:[^"]|"(?=[^\\s"';),\`])[^"]*")+"`
   return new RegExp(String.raw`^\s*${citation}(?:; ${citation})*\s*$`)
 }
-const SUPPRESSIBLE_RE = String.raw`(?!code\/|barrel\/|machine\/|no-console\b)[\w@/-]+`
+const SUPPRESSIBLE_RE = String.raw`(?!code\/|barrel\/|machine\/|vibestack\/|no-console\b)[\w@/-]+`
 const SUPPRESSION_RE = new RegExp(String.raw`^ eslint-disable(?:-next-line|-line)? ${SUPPRESSIBLE_RE}(?:, ${SUPPRESSIBLE_RE})* -- \S`)
 const ALLOWED_INLINE_CONFIGS = [SUPPRESSION_RE, /^ eslint-enable\b/]
 const THROWS_TYPE_RE = String.raw`[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*`
@@ -1090,7 +1106,7 @@ function createGuardedParser(parser: EslintParser): EslintParser {
         ANY_INLINE_CONFIG_RE.test(comment.value) && !ALLOWED_INLINE_CONFIGS.some((form) => form.test(comment.value)))
       if (loose) {
         throw Object.assign(
-          new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/*, machine/* or no-console, and "eslint-enable" (${WRITING_REF}).`),
+          new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/*, machine/*, vibestack/* or no-console, and "eslint-enable" (${WRITING_REF}).`),
           { lineNumber: loose.loc.start.line, column: loose.loc.start.column + 1 },
         )
       }
@@ -1101,18 +1117,1143 @@ function createGuardedParser(parser: EslintParser): EslintParser {
   return wrapped
 }
 
-function createCodePlugin(root: string) {
+/** What the SQL check knows of a file: whether an expression is a number, whether a type checker said so, whether a value is fixed by the code or quoted by a driver, and what a `const` holds. */
+type SqlFile = { numeric: (v: any) => boolean; typed: boolean; fixed: (v: any) => boolean; quoted: (v: any) => boolean; resolve: (v: any) => any }
+/** An expression with a type assertion taken off: `x as T`, `x satisfies T`, `x!`. */
+const unwrapped = (n: any): any => /^TS(?:As|Satisfies|NonNull)Expression$/.test(n?.type ?? "") ? unwrapped(n.expression) : n
+/** The one definition of the name an identifier reads, if it has exactly one. */
+const definitionOf = (n: any, sourceCode: any): any => {
+  const defs = variableOf(sourceCode, n)?.defs
+  return defs?.length === 1 ? defs[0] : undefined
+}
+/** Methods that change the array they are called on. */
+const MUTATES = /^(?:push|unshift|splice|fill|copyWithin|reverse|sort|pop|shift)$/
+/** Whether a read of a name changes what it holds: an element or property assigned, updated or deleted, or a method that changes an array. */
+const mutates = (ref: any): boolean => {
+  const member = ref.identifier.parent
+  if (member?.type !== "MemberExpression" || member.object !== ref.identifier) return false
+  const up = member.parent
+  return (up?.type === "AssignmentExpression" && up.left === member) || up?.type === "UpdateExpression" || (up?.type === "UnaryExpression" && up.operator === "delete")
+    || (up?.type === "CallExpression" && up.callee === member && !member.computed && MUTATES.test(member.property?.name ?? ""))
+}
+/** What a `const` named by an identifier holds, followed through other such names, unless the code changes it after; any other expression is itself. */
+const constValue = (n: any, sourceCode: any, depth = 0): any => {
+  const variable = n?.type === "Identifier" && depth < 4 ? variableOf(sourceCode, n) : undefined
+  const def = variable?.defs.length === 1 ? variable.defs[0] : undefined
+  return def?.type === "Variable" && def.parent?.kind === "const" && def.node.id?.type === "Identifier" && def.node.init && !variable.references.some(mutates) ? constValue(unwrapped(def.node.init), sourceCode, depth + 1) : n
+}
+/** A type written for a name: its own annotation, or, for a name taken out of an annotated object pattern, `{ limit }: { limit: number }`, that property's. */
+const annotationOf = (name: any, sourceCode: any): any => {
+  if (name?.typeAnnotation) return name.typeAnnotation.typeAnnotation
+  const property = name?.parent?.type === "AssignmentPattern" && name.parent.left === name ? name.parent.parent : name?.parent
+  const pattern = property?.type === "Property" && !property.computed ? property.parent : undefined
+  return pattern?.type === "ObjectPattern" ? memberAnnotation(pattern.typeAnnotation?.typeAnnotation, property.key?.name ?? property.key?.value, sourceCode) : undefined
+}
+/** The type a type gives a property: a member of an object type, or of a type alias or interface the file declares where the reference can see it, in a module or namespace too, its merged declarations together. */
+const memberAnnotation = (type: any, key: string | undefined, sourceCode: any, depth = 0): any => {
+  if (!type || key === undefined || depth > 4) return undefined
+  if (type.type === "TSTypeReference" && type.typeName?.type === "Identifier") {
+    const scoped = (variableOf(sourceCode, type.typeName)?.defs ?? []).map((def: any) => def.node)
+    const declared = (scoped.length ? scoped : sourceCode.ast.body.map((s: any) => s.type === "ExportNamedDeclaration" ? s.declaration : s).filter((s: any) => s?.id?.name === type.typeName.name))
+      .filter((s: any) => /^TS(?:TypeAlias|Interface)Declaration$/.test(s?.type ?? ""))
+    const alias = declared.find((s: any) => s.type === "TSTypeAliasDeclaration")
+    return alias ? memberAnnotation(alias.typeAnnotation, key, sourceCode, depth + 1)
+      : declared.length ? memberAnnotation({ type: "TSTypeLiteral", members: declared.flatMap((s: any) => s.body.body) }, key, sourceCode, depth + 1) : undefined
+  }
+  const member = type.type === "TSTypeLiteral" ? type.members.find((m: any) => m.type === "TSPropertySignature" && !m.computed && (m.key?.name ?? m.key?.value) === key) : undefined
+  return member?.typeAnnotation?.typeAnnotation
+}
+/** The type written for what an expression reads: a name's annotation, or a property of an annotated object, `opts.limit`. */
+const writtenType = (n: any, sourceCode: any, depth = 0): any => {
+  if (depth > 4) return undefined
+  if (n?.type === "Identifier") {
+    const def = definitionOf(n, sourceCode)
+    return def?.type === "Variable" || def?.type === "Parameter" ? annotationOf(def.name, sourceCode) : undefined
+  }
+  return n?.type === "MemberExpression" && !n.computed ? memberAnnotation(writtenType(unwrapped(n.object), sourceCode, depth + 1), n.property?.name, sourceCode) : undefined
+}
+/** A type annotation of a number: `number`, `bigint`, a number literal, or a union of these with null or undefined. */
+const numberType = (type: any): boolean => /^TS(?:Number|BigInt)Keyword$/.test(type?.type ?? "")
+  || (type?.type === "TSLiteralType" && typeof type.literal?.value === "number")
+  || (type?.type === "TSUnionType" && type.types.some(numberType) && type.types.every((t: any) => numberType(t) || /^TS(?:Null|Undefined)Keyword$/.test(t.type)))
+/** Whether an expression is a number by how it is written, for a file without a type checker: a number literal, arithmetic, `.length`, `Number(…)`, `Math.…(…)`, `Date.now()`, `.push(…)`, a fallback between numbers, `opts.limit ?? 50`, a name or property annotated `number`, or a `const` holding one of these. */
+const numberBySyntax = (v: any, sourceCode: any, depth = 0): boolean => {
+  const n = unwrapped(v)
+  if (depth > 4 || !n) return false
+  if (n.type === "Literal") return typeof n.value === "number" || typeof n.value === "bigint"
+  if (n.type === "UnaryExpression") return /^[-+~]$/.test(n.operator)
+  if (n.type === "UpdateExpression") return true
+  if (n.type === "BinaryExpression") return n.operator !== "+" ? /^(?:[-*/%&|^]|\*\*|<<|>>>?)$/.test(n.operator) : numberBySyntax(n.left, sourceCode, depth + 1) && numberBySyntax(n.right, sourceCode, depth + 1)
+  if (n.type === "ChainExpression") return numberBySyntax(n.expression, sourceCode, depth + 1)
+  if (n.type === "LogicalExpression") return numberBySyntax(n.right, sourceCode, depth + 1) && (n.operator === "&&" || numberBySyntax(n.left, sourceCode, depth + 1))
+  if (n.type === "MemberExpression") return (!n.computed && n.property?.name === "length") || numberType(writtenType(n, sourceCode))
+  if (n.type === "CallExpression") {
+    const callee = n.callee
+    return (callee?.type === "Identifier" && /^(?:Number|parseInt|parseFloat)$/.test(callee.name))
+      || (callee?.type === "MemberExpression" && !callee.computed && ((callee.object?.type === "Identifier" && (callee.object.name === "Math" || (callee.object.name === "Date" && callee.property?.name === "now"))) || callee.property?.name === "push"))
+  }
+  if (n.type !== "Identifier") return false
+  const def = definitionOf(n, sourceCode)
+  if (def?.type !== "Variable" && def?.type !== "Parameter") return false
+  return numberType(annotationOf(def.name, sourceCode))
+    || (def.type === "Variable" && def.parent?.kind === "const" && def.node.id?.type === "Identifier" && numberBySyntax(def.node.init, sourceCode, depth + 1))
+}
+/** Calls that quote a value for SQL: a driver's escape, escapeLiteral or escapeId. */
+const QUOTES = /^(?:escape|escapeLiteral|escapeIdentifier|escapeId|quoteLiteral|quoteIdent(?:ifier)?)$/
+/** Names of a SQL driver, client, pool or connection: `conn`, `client`, `mysql`, `SqlString`, `pgClient`. */
+const DRIVER = /^(?:db|tx|trx|sql|pg|mysql|mysql2|knex|client|pool|conn|connection|database|sequelize|sqlstring|SqlString)$|(?:Db|DB|Sql|SQL|Client|Pool|Conn|Connection|Database)$/
+/** A value a driver quotes for SQL, `conn.escape(id)` or `client.escapeLiteral(id)`; an `escape` of anything else, such as an HTML or URL escape, quotes nothing. */
+const driverQuoted = (v: any): boolean => {
+  const callee = v?.type === "CallExpression" ? v.callee : undefined
+  const receiver = callee?.type === "MemberExpression" && !callee.computed && QUOTES.test(callee.property?.name ?? "") ? callee.object : undefined
+  return DRIVER.test(receiver?.type === "Identifier" ? receiver.name : receiver?.type === "MemberExpression" && !receiver.computed ? receiver.property?.name ?? "" : "")
+}
+const moduleCache = new Map<string, { file: string; text: string } | undefined>()
+/** The file and text of the module a relative import names, tried as written and with the extensions a project's sources take. */
+const importedModule = (from: string, source: string): { file: string; text: string } | undefined => {
+  const base = resolve(dirname(from), source)
+  if (moduleCache.has(base)) return moduleCache.get(base)
+  let found: { file: string; text: string } | undefined
+  for (const candidate of [base, ...[".vibe", ".ts", ".vibex", ".tsx", ".mts", ".js", ".mjs"].map((ext) => base + ext), ...["index.vibe", "index.ts"].map((name) => join(base, name))]) {
+    try { if (statSync(candidate).isFile()) { found = { file: candidate, text: readFileSync(candidate, "utf8") }; break } } catch { continue }
+  }
+  if (moduleCache.size > 1000) moduleCache.clear()
+  moduleCache.set(base, found)
+  return found
+}
+/** A key a JSON.stringify replacer may keep that names a secret, where no types say which keys hold one. */
+const SECRET_KEY = /secret|token|password|passwd|credential|api_?key|private/i
+/**
+ * Whether a name is imported from a module of the project's own that exports it as a `const` given a string with nothing
+ * spliced in, which a file linted without types cannot see: `T` of `import { T } from "./x.vibe"`, or `X.T` of `import * as X`.
+ */
+const importedLiteral = (v: any, context: any): boolean => {
+  const named = v?.type === "Identifier" ? definitionOf(v, context.sourceCode) : undefined
+  const space = v?.type === "MemberExpression" && v.object?.type === "Identifier" ? definitionOf(v.object, context.sourceCode) : undefined
+  const property = v?.computed ? (typeof v.property?.value === "string" ? v.property.value : undefined) : v?.property?.name
+  const [def, name] = named?.type === "ImportBinding" && named.node?.type === "ImportSpecifier" ? [named, named.node.imported?.name ?? named.node.imported?.value]
+    : space?.type === "ImportBinding" && space.node?.type === "ImportNamespaceSpecifier" ? [space, property] : [undefined, undefined]
+  const source = def?.parent?.source?.value
+  if (typeof source !== "string" || !/^\.\.?\//.test(source) || typeof name !== "string" || !/^[\w$]+$/.test(name)) return false
+  return exportsLiteral(importedModule(context.filename, source), name, 0)
+}
+/** Whether a module exports a name as a `const` given a plain string, itself or through `export { X as name } from` and `export * from` of a module of the project's own. */
+const exportsLiteral = (module: { file: string; text: string } | undefined, name: string, depth: number): boolean => {
+  if (!module || depth > 3) return false
+  const escaped = name.replaceAll("$", "\\$")
+  if (new RegExp(`^export\\s+const\\s+${escaped}\\s*(?::\\s*string\\s*)?=\\s*(?:"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|\`[^\`$\\\\]*\`)(?:\\s+as\\s+const)?\\s*;?\\s*$`, "m").test(module.text)) return true
+  for (const [, list = "", source = ""] of module.text.matchAll(/^export\s*\{([^}]*)\}\s*from\s*["'](\.\.?\/[^"']+)["']/gm)) {
+    const original = list.split(",").map((entry) => /^\s*(type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?\s*$/.exec(entry)).find((entry) => entry && !entry[1] && (entry[3] ?? entry[2]) === name)?.[2]
+    if (original) return exportsLiteral(importedModule(module.file, source), original, depth + 1)
+  }
+  if (new RegExp(`^export\\b[^\\n]*\\b${escaped}\\b`, "m").test(module.text)) return false
+  return [...module.text.matchAll(/^export\s*\*\s*from\s*["'](\.\.?\/[^"']+)["']/gm)].some(([, source = ""]) => exportsLiteral(importedModule(module.file, source), name, depth + 1))
+}
+/** The modules of SQL drivers that export their quoting functions by name: `import { escapeLiteral } from "pg"`. */
+const DRIVER_MODULE = /^(?:pg|postgres|mysql|mysql2(?:\/promise)?|sqlstring|pg-format)$/
+/** A value quoted by a quoting function imported from a driver's module under any local name; an `escape` from anywhere else quotes nothing. */
+const importQuoted = (v: any, sourceCode: any): boolean => {
+  const callee = unwrapped(v?.type === "CallExpression" ? v.callee : undefined)
+  const def = callee?.type === "Identifier" ? definitionOf(callee, sourceCode) : undefined
+  return def?.type === "ImportBinding" && def.node?.type === "ImportSpecifier" && DRIVER_MODULE.test(def.parent?.source?.value ?? "")
+    && QUOTES.test(def.node.imported?.name ?? def.node.imported?.value ?? "")
+}
+/** What the SQL check knows of the file a rule is linting. */
+const sqlFile = (context: any): SqlFile => {
+  const sourceCode = context.sourceCode
+  const services = sourceCode.parserServices
+  const checker = services?.program?.getTypeChecker()
+  const map = services?.esTreeNodeToTSNodeMap
+  const typeOf = (v: any) => checker && map?.has(v) ? checker.getTypeAtLocation(map.get(v)) : undefined
+  const scalars = checker ? [checker.getNumberType(), checker.getBigIntType(), checker.getBooleanType()] : []
+  const file: SqlFile = {
+    typed: Boolean(checker && map),
+    resolve: (v) => constValue(v, sourceCode),
+    quoted: (v) => driverQuoted(v) || importQuoted(v, sourceCode),
+    numeric: (v) => {
+      const type = typeOf(v)
+      return type ? checker.isTypeAssignableTo(type, checker.getNumberType()) && !checker.isTypeAssignableTo(checker.getStringType(), type) : numberBySyntax(v, sourceCode)
+    },
+    fixed: (v) => {
+      if (v?.type === "Literal") return v.regex === undefined
+      if (v?.type === "TemplateLiteral" && v.expressions.length === 0) return true
+      const type = typeOf(v)
+      if (type && !checker.isTypeAssignableTo(checker.getStringType(), type)
+        && (type.isUnion() ? type.types : [type]).every((member: any) => member.isStringLiteral() || scalars.some((scalar: any) => checker.isTypeAssignableTo(member, scalar)))) return true
+      if (v?.type === "ConditionalExpression") return file.fixed(v.consequent) && file.fixed(v.alternate)
+      if (v?.type === "LogicalExpression") return file.fixed(v.right) && (v.operator === "&&" || file.fixed(v.left))
+      if ((!type || (type.flags & checker.getAnyType().flags)) && importedLiteral(v, context)) return true
+      return !type && numberBySyntax(v, sourceCode)
+    },
+  }
+  return file
+}
+/** Whether an expression is a number: one made from the item's index, `i` or `i + 1`, or one the type checker calls a number, `offset + i`. */
+const fromIndex = (v: any, index: string | undefined, file: SqlFile): boolean => (v?.type === "Literal" && typeof v.value === "number")
+  || (v?.type === "Identifier" && index !== undefined && v.name === index)
+  || (v?.type === "BinaryExpression" && /^[-+*]$/.test(v.operator) && fromIndex(v.left, index, file) && fromIndex(v.right, index, file))
+  || file.numeric(v)
+/** A Postgres cast after a placeholder: `::uuid`, `::text[]`. */
+const CAST = /^::[A-Za-z_]\w*(?:\[\])?$/
+/** A `?` with, on one side at most, the comma that parts it from the next: `"?"`, `", ?"`, `"?, "`. */
+const LONE = /^(?:\s*,\s*\?|\?(?:\s*,\s*)?)$/
+/** A numbered placeholder's template: `` `?${i + 1}` `` or `` `$${i + 1}` ``, optionally cast, `` `$${i + 1}::uuid` ``, with the comma that parts it from the next before or after it, `` `, $${i + 3}` ``. */
+const numbered = (v: any, index: string | undefined, file: SqlFile): boolean => {
+  const first = v.quasis[0]?.value.cooked ?? "", last = v.quasis.at(-1)?.value.cooked ?? ""
+  if (v.expressions.length === 0) return LONE.test(first)
+  const lead = /^(\s*,\s*)?[?$]$/.exec(first), tail = /^(?:::[A-Za-z_]\w*(?:\[\])?)?(\s*,\s*)?$/.exec(last)
+  return Boolean(lead && tail && !(lead[1] && tail[1])) && v.quasis.slice(1, -1).every((quasi: any) => quasi.value.cooked === "") && v.expressions.every((e: any) => fromIndex(e, index, file))
+}
+/** A placeholder: `"?"`, or one numbered, `` `?${i + 1}` ``, `"?" + (i + 1)`, `` `$${i + 1}` `` or `"$" + (i + 1)`, optionally cast, `` `$${i + 1}::uuid` ``; a list item may carry the comma that parts it from the next, `` `, $${i + 3}` ``. */
+const question = (v: any, index: string | undefined, file: SqlFile): boolean => (v?.type === "Literal" && typeof v.value === "string" && LONE.test(v.value))
+  || (v?.type === "TemplateLiteral" && numbered(v, index, file))
+  || (v?.type === "BinaryExpression" && v.operator === "+" && (question(v.left, index, file) || (v.left?.type === "Literal" && v.left.value === "$")) && fromIndex(v.right, index, file))
+  || (v?.type === "BinaryExpression" && v.operator === "+" && question(v.left, index, file) && typeof v.right?.value === "string" && CAST.test(v.right.value))
+/** What a function returns: its body, or the argument of its one return statement. */
+const returned = (made: any): any => !/^(?:Arrow)?Function(?:Expression)?$/.test(made?.type ?? "") || made.body === undefined ? undefined
+  : made.body.type !== "BlockStatement" ? made.body
+  : made.body.body.length === 1 && made.body.body[0].type === "ReturnStatement" ? made.body.body[0].argument : undefined
+/** A function that makes a placeholder for each item, numbered, if at all, from its second parameter, the index: a number to the type checker, or, without one, a parameter not annotated as anything else. */
+const makesQuestion = (made: any, file: SqlFile) => {
+  const param = made?.params?.[1]
+  const counts = param?.type === "Identifier" && (file.typed ? file.numeric(param) : /^(?:TSNumberKeyword)?$/.test(param.typeAnnotation?.typeAnnotation?.type ?? ""))
+  return question(returned(made), counts ? param.name : undefined, file)
+}
+/** A separator that adds no SQL of its own: none, a string, or a template with no values. */
+const literalSeparator = (n: any) => n === undefined || (n.type === "Literal" && typeof n.value === "string") || (n.type === "TemplateLiteral" && n.expressions.length === 0)
+/** A string of `?` placeholders and commas that repeats into a list: `"?,"` or `", ?"`. */
+const REPEATED = /^(?:\?\s*,\s*)+$|^(?:\s*,\s*\?)+$/
+/** The method a call makes on an object, `slice` in `marks.slice(1)`. */
+const methodOf = (n: any): string | undefined => n?.type === "CallExpression" && n.callee?.type === "MemberExpression" && !n.callee.computed ? n.callee.property?.name : undefined
+/** A list of `?` placeholders: joined by a literal separator, `ids.map(() => "?").join(",")`, `Array.from({ length }, () => "?")`, `Array(n).fill("?")` or `["?", "?"]`; repeated, `"?,".repeat(n).slice(0, -1)`; or a `const` that holds one. */
+const placeholders = (v: any, file: SqlFile): boolean => {
+  const n = file.resolve(v)
+  const method = methodOf(n)
+  if (method !== undefined && /^(?:slice|substring|substr)$/.test(method)) return placeholders(n.callee.object, file)
+  if (method === "repeat") {
+    const unit = file.resolve(n.callee.object)
+    return unit?.type === "Literal" && typeof unit.value === "string" && REPEATED.test(unit.value)
+  }
+  if (method !== "join" || n.arguments.length > 1 || !literalSeparator(file.resolve(n.arguments[0]))) return false
+  const list = file.resolve(n.callee.object)
+  if (list?.type === "ArrayExpression") return list.elements.length > 0 && list.elements.every((element: any) => question(element, undefined, file))
+  if (list?.type !== "CallExpression") return false
+  const [first, second] = list.arguments ?? []
+  const made = methodOf(list)
+  if (made === "fill") return question(first, undefined, file)
+  if (made === "from" && list.callee.object?.name === "Array") return makesQuestion(second, file)
+  return made === "map" && makesQuestion(first, file)
+}
+/** An expression that starts a placeholder, `"?"`, `` `$${…}` `` or `"?" + …`, whatever numbers it. */
+const placeholderLike = (v: any): boolean => (v?.type === "Literal" && (v.value === "?" || v.value === "$"))
+  || (v?.type === "TemplateLiteral" && /^(?:\s*,\s*)?[?$]$/.test(v.quasis[0]?.value.cooked ?? ""))
+  || (v?.type === "BinaryExpression" && v.operator === "+" && placeholderLike(v.left))
+/** What to change in a joined list of placeholders that does not count as one: its separator, or what numbers them. */
+const listFault = (v: any, file: SqlFile): string | undefined => {
+  const n = file.resolve(v)
+  if (methodOf(n) !== "join") return undefined
+  const list = file.resolve(n.callee.object)
+  const made = methodOf(list)
+  const items = list?.type === "ArrayExpression" ? list.elements
+    : made === "fill" ? [list.arguments[0]] : made === "from" ? [returned(list.arguments[1])] : made === "map" ? [returned(list.arguments[0])] : []
+  if (!items.length || !items.every(placeholderLike)) return undefined
+  if (n.arguments.length > 1 || !literalSeparator(file.resolve(n.arguments[0]))) return "join the placeholders with a literal separator, such as \",\""
+  return file.typed ? "number the placeholders from the index or a number" : "number the placeholders from the index, a number literal or a name annotated as a number"
+}
+/** Stands for a value spliced into SQL text, so a real `?` reads apart from one. */
+const SPLICED = "\uE000"
+/** The text of a template or a `+` chain with its values standing as SPLICED, and each value with the SQL written before it; a `const` it names counts for what it holds. */
+const sqlParts = (node: any, file: SqlFile): { sql: string; parts: { sql: string; value: any }[] } | undefined => {
+  if (node?.type !== "TemplateLiteral" && (node?.type !== "BinaryExpression" || node.operator !== "+")) return undefined
+  const parts: { sql: string; value: any }[] = []
+  let sql = ""
+  const walk = (n: any, depth: number): void => {
+    const held = depth < 4 ? file.resolve(n) : n
+    if (held !== n && (held?.type === "TemplateLiteral" || (held?.type === "Literal" && typeof held.value === "string") || (held?.type === "BinaryExpression" && held.operator === "+"))) walk(held, depth + 1)
+    else if (n?.type === "BinaryExpression" && n.operator === "+" && !file.numeric(n)) { walk(n.left, depth); walk(n.right, depth) }
+    else if (n?.type === "TemplateLiteral") n.quasis.forEach((quasi: any, i: number) => { sql += quasi.value.cooked ?? ""; if (i < n.expressions.length) walk(n.expressions[i], depth) })
+    else if (n?.type === "Literal" && typeof n.value === "string") sql += n.value
+    else { parts.push({ sql, value: n }); sql += SPLICED }
+  }
+  walk(node, 0)
+  return { sql, parts }
+}
+/** Where an interpolated value lands as data: in quotes, after a comparison, LIKE, ILIKE, SIMILAR TO, a regular expression match, GLOB, MATCH, REGEXP, IS, BETWEEN, LIMIT, OFFSET or FETCH FIRST, or in an IN (…) or VALUES (…) list. A table or column name lands elsewhere. */
+const VALUE_POSITION = /(?:['%]|[=<>~]|~\*|\bI?LIKE|\bSIMILAR\s+TO|\bGLOB|\bMATCH|\bREGEXP|\bIS(?:\s+NOT)?(?:\s+DISTINCT\s+FROM)?|\bBETWEEN|\bBETWEEN\b(?:(?!\bAND\b)[\s\S])*\bAND|\bLIMIT|\bOFFSET|\bFETCH\s+(?:FIRST|NEXT)|\bLIMIT\s+(?:\uE000|\?\d*|\$\d+|\d+|[:@]\w+)\s*,|\bIN\s*\(|\bVALUES\s*\()\s*$/i
+/** Words that open parentheses of names, not data: a window, a subquery, a CTE, a view, an index or a table's columns. */
+const NAMES_BEFORE = /^(?:OVER|USING|AS|KEY|UNIQUE|TABLE|INTO|EXISTS|ON|REFERENCES|VIEW|INDEX|SELECT|FROM|JOIN|BY|WITH|SET|WHERE|AND|OR)$/i
+/** Functions whose later arguments are data: a JSON path, a needle, a substring's bounds or a replacement. */
+const DATA_ARGS = /^(?:json_(?:extract|set|insert|replace|remove|each|tree)|instr|substr|substring|replace)$/i
+/** A bound placeholder, `?`, `?1`, `$1`, `:name` or `@name`, followed by a comma. */
+const BOUND = /(?:^|[(,\s])(?:\?\d*|\$\d+|[:@][A-Za-z_]\w*)\s*,/
+/** Whether the parentheses that open after `before` hold data: VALUES (…), IN (…), another row, or a row or call in a value position. */
+const valueParen = (before: string): boolean => {
+  if (/(?:\bVALUES|\bIN|\)\s*,)\s*$/i.test(before) || VALUE_POSITION.test(before)) return true
+  const call = /([A-Za-z_]\w*)\s*$/.exec(before)
+  if (call && NAMES_BEFORE.test(call[1]!)) return false
+  const outer = call ? before.slice(0, call.index) : before
+  return VALUE_POSITION.test(outer) || (/\(\s*$/.test(outer) && valueParen(outer.replace(/\(\s*$/, ""))) || inValueList(outer)
+}
+/** Text with what sits in nested parentheses taken out. */
+const flat = (sql: string): string => {
+  let out = sql
+  for (let inner = out.replace(/\([^()]*\)/g, ""); inner !== out; inner = out.replace(/\([^()]*\)/g, "")) out = inner
+  return out
+}
+/** Whether a value after a comma is data: a later argument of a function that takes data there, a row that already binds a placeholder, or inside parentheses that hold data, not a select, order or column list. */
+const inValueList = (sql: string): boolean => {
+  if (!/,\s*$/.test(sql)) return false
+  for (let i = sql.length - 1, depth = 0; i >= 0; i--) {
+    if (sql[i] === ")") depth++
+    else if (sql[i] === "(" && depth-- === 0) {
+      const head = sql.slice(0, i)
+      if (/^\s*SELECT\b/i.test(sql.slice(i + 1))) return false
+      if (DATA_ARGS.test(/([A-Za-z_]\w*)\s*$/.exec(head)?.[1] ?? "")) return true
+      if (/(?:^|[(,]|\b(?:WHERE|AND|OR|NOT|WHEN|THEN|ELSE|HAVING))\s*$/i.test(head) && BOUND.test(flat(sql.slice(i + 1)))) return true
+      return valueParen(head)
+    }
+  }
+  return false
+}
+/** The quote a string or quoted name is open in at the end of SQL text, and where it opened; comments are skipped. */
+const openQuote = (sql: string): { quote: string; at: number } | undefined => {
+  let quote = ""
+  let at = -1
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i]
+    if (quote) {
+      if (c === quote) quote = ""
+    } else if (c === "'" || c === "\"") {
+      quote = c
+      at = i
+    } else if (sql.startsWith("--", i) || sql.startsWith("/*", i)) {
+      const end = sql.indexOf(c === "-" ? "\n" : "*/", i + 2)
+      if (end < 0) return undefined
+      i = end + (c === "-" ? 0 : 1)
+    }
+  }
+  return quote ? { quote, at } : undefined
+}
+/** Text written onto a value with no space, `user:` in `= user:${id}`, which makes one token with it. */
+const GLUED = /[\w.:-]+$/
+/** Whether a value lands as data, after the SQL written before it: anywhere in a quoted string; a value right after another, or after the `?` or `$` of a placeholder its type checker cannot number, lands where that one does, one written onto other text where that text does, and one in `"…"` where the quotes do. */
+const dataAt = (before: string, file: SqlFile): boolean => {
+  const open = openQuote(before)
+  if (open?.quote === "'") return true
+  const head = open ? before.slice(0, open.at) : before
+  const sql = head.replace(file.typed ? /(?:\uE000|[?$])+$/ : /\uE000+$/, "").replace(GLUED, "").replace(file.typed ? /(?:\uE000|[?$])+$/ : /\uE000+$/, "")
+  return VALUE_POSITION.test(sql) || inValueList(sql) || (/\(\s*$/.test(sql) && valueParen(sql.replace(/\(\s*$/, "")))
+}
+/** Whitespace and comments at the start of SQL text. */
+const LEADING = /^(?:\s+|--[^\n]*\n?|\/\*[\s\S]*?\*\/)*/
+/** SQL text that starts a statement, after any BEGIN; a keyword and what must follow it, so neither a URL's `with=`, a sentence that starts "Delete" nor a CSS selector, `select option`, reads as one. */
+const STATEMENT = /^\(?\s*(?:(?:BEGIN|START\s+TRANSACTION)\b[^;]*;\s*)?(?:SELECT(?=[\s*"(])(?=[\s\S]*\bFROM\b|[^;]*\w\s*\()|WITH\s+(?:RECURSIVE\s+)?\w+\s*(?:\(|AS\b)|INSERT\s+(?:OR\s+\w+\s+)?INTO[\s"`[]|REPLACE\s+INTO[\s"`[]|UPSERT\s|MERGE\s+INTO\s|UPDATE\s[^;]*?\bSET\s*(?:\(|[\w.$"`[\]\uE000]+\s*=)|DELETE\s+FROM[\s"`[]|VALUES\s*\(|PRAGMA\s|EXPLAIN\s|SET\s+(?:(?:LOCAL|SESSION|GLOBAL|PERSIST)\s+)?(?:TIME\s+ZONE\s|ROLE\s|SESSION\s+AUTHORIZATION\s|NAMES\s|SCHEMA\s|@{0,2}[\w.]+\s*(?::=|=|TO\s))|CALL\s+[\w.$"\uE000]+\s*\(|COPY\s+(?:\(|[\w.$"\uE000]+(?:\s*\([^)]*\))?\s+(?:FROM|TO)\s)|ATTACH\s+(?:DATABASE\s|['"\uE000?$:@])|DETACH\s+(?:DATABASE\s+)?["\w\uE000]|(?:CREATE|ALTER|DROP)\s+(?:OR\s+REPLACE\s+|TEMP(?:ORARY)?\s+|UNIQUE\s+|VIRTUAL\s+)*(?:TABLE|VIEW|INDEX|ROLE|USER|TRIGGER|FUNCTION|PROCEDURE|SCHEMA|DATABASE|EXTENSION|TYPE|SEQUENCE|POLICY|DOMAIN|MATERIALIZED)\s|(?:GRANT|REVOKE)\s|TRUNCATE\s|COMMENT\s+ON\s|NOTIFY\s|DO\s+\$)/i
+/** Methods that run SQL text when it starts a statement: a driver's query, run, all, get, unsafe or raw. */
+const RUNS_SQL = /^(?:exec|execute|query|run|all|get|one|many|any|none|oneOrNone|manyOrNone|unsafe|raw|\$queryRawUnsafe|\$executeRawUnsafe)$/
+/** Whether SQL text starts a statement, its first keyword written in one case: `SELECT` or `select`, not the `Select` of a sentence. */
+const startsStatement = (sql: string): boolean => {
+  const text = sql.replace(LEADING, "")
+  const word = /^\(?\s*([A-Za-z]+)/.exec(text)?.[1] ?? ""
+  return (word === word.toUpperCase() || word === word.toLowerCase()) && STATEMENT.test(text)
+}
+/** Whether a value spliced after the SQL written before it is safe there: fixed by the code, or quoted by a driver where it adds the quotes itself. */
+const safeAt = (before: string, value: any, file: SqlFile): boolean => file.fixed(value) || (file.quoted(value) && !openQuote(before))
+/** Statements that take no bindings, so a value cannot be passed as one. */
+const UNBOUND = /^(?:ALTER|CREATE|DROP|GRANT|REVOKE|COMMENT|DO|NOTIFY|TRUNCATE|COPY)\b/i
+/** What to write instead of a value spliced into SQL, after the SQL written before it. */
+const sqlAdvice = (before: string, value: any, file: SqlFile): string => {
+  const said = "SQL built by interpolation runs what the value says"
+  const list = listFault(value, file)
+  if (list) return `${said}: ${list}.`
+  const statement = before.slice(before.lastIndexOf(";") + 1).replace(LEADING, "").replace(/^\(\s*/, "")
+  if (/^SET\s+(?:\w+\s+)?@/i.test(statement)) return `${said}: MySQL's SET takes ? bindings, so write SET @name = ? and pass the value as a binding.`
+  if (/^SET\b/i.test(statement)) return `${said}: in Postgres SET takes no bindings, so run select set_config('name', $1, true) with the value as a binding (false in place of true for a session setting); in MySQL write SET name = ? and pass the value as a binding.`
+  if (/^PRAGMA\b/i.test(statement)) return `${said}, and PRAGMA takes no bindings: splice a number or a value from a fixed list of literals, or read it as a table-valued function, select * from pragma_table_info(?), which takes one.`
+  if (UNBOUND.test(statement)) return `${said}, and this statement takes no bindings: quote the value with the driver's escapeLiteral, or format('%L', $1) in Postgres, and splice what that returns in place of the quotes.`
+  return `${said}: write placeholders (? or $1) and pass the values as bindings.`
+}
+/** Reports, for a call that runs SQL text, the first value spliced into it where it lands as data: `prepare`, `exec` on a database, or a driver's query, run or unsafe given text that starts a statement. */
+const sqlCheck = (context: any) => {
+  const file = sqlFile(context)
+  const reported = new WeakSet<object>()
+  return (node: any, first: any) => {
+    const callee = node.callee
+    const method = callee.property?.name
+    const receiver = callee.object?.type === "Identifier" ? callee.object.name : callee.object?.property?.name
+    const parsed = sqlParts(file.resolve(first), file)
+    if (!parsed || !(method === "prepare" || (method === "exec" && /sql|db|database/i.test(receiver ?? "")) || (RUNS_SQL.test(method ?? "") && startsStatement(parsed.sql)))) return
+    const injected = parsed.parts.find(({ sql, value }) => !safeAt(sql, value, file) && dataAt(sql, file) && !placeholders(value, file))
+    if (!injected || reported.has(injected.value)) return
+    reported.add(injected.value)
+    context.report({ node: injected.value, message: sqlAdvice(injected.sql, injected.value, file) })
+  }
+}
+/** Calls that run a callback and throw away what it returns: an event listener, a timer, `forEach`. */
+const DISCARDS_RESULT = /^(?:addEventListener|forEach|setTimeout|setInterval|requestAnimationFrame|queueMicrotask|on|once)$/
+const FUNCTION = /^(?:Arrow)?Function(?:Expression|Declaration)$/
+/** Wrappers that change an expression's type, or skip it when nullish, but pass its value on. */
+const SEE_THROUGH = /^(?:ChainExpression|TSNonNullExpression|TSAsExpression|TSSatisfiesExpression|TSTypeAssertion)$/
+/** Hooks that hand back the function they are given. */
+const KEEPS_CALLBACK = /^(?:useCallback|useEvent|useEffectEvent)$/
+/** An expression without the type-only wrappers around it. */
+const unwrap = (node: any): any => SEE_THROUGH.test(node?.type ?? "") ? unwrap(node.expression) : node
+/** The name a call is made by: `f` in `f()` and `x.f()`. */
+const calleeName = (callee: any): string => (callee?.type === "MemberExpression" ? (callee.computed ? undefined : callee.property?.name) : callee?.name) ?? ""
+/** Whether `up` calls method `names` on `e`: `e.then(…)` for /^then$/. */
+const callsOn = (up: any, e: any, names: RegExp): boolean => up?.type === "MemberExpression" && up.object === e && !up.computed && names.test(up.property?.name ?? "")
+  && up.parent?.type === "CallExpression" && up.parent.callee === up
+/** A window property or a bare global, `top` or `window.top` for /^top$/; type-only wrappers are seen through. */
+const named = (node: any, names: RegExp): boolean => {
+  const at = unwrap(node)
+  const object = unwrap(at?.object)
+  return at?.type === "Identifier" ? names.test(at.name)
+    : at?.type === "MemberExpression" && !at.computed && object?.type === "Identifier" && /^(?:window|globalThis|self)$/.test(object.name) && names.test(at.property?.name)
+}
+/** The variable a name refers to where it stands, or undefined for a global that no file declares. */
+const variableAt = (sourceCode: any, id: any): any => {
+  for (let scope = sourceCode.getScope(id); scope; scope = scope.upper) {
+    const variable = scope.set.get(id.name)
+    if (variable) return variable.defs.length > 0 ? variable : undefined
+  }
+  return undefined
+}
+/** The string an expression always holds: a string, a template or `+` chain of them, or a `const` given one; with `loose`, a template's other values read as empty. */
+const known = (sourceCode: any, node: any, loose = false, depth = 0): string | undefined => {
+  const at = unwrap(node)
+  if (at?.type === "Literal") return typeof at.value === "string" ? at.value : undefined
+  if (at?.type === "TemplateLiteral") {
+    const values = at.expressions.map((value: any) => known(sourceCode, value, false, depth + 1) ?? (loose ? "" : undefined))
+    return values.includes(undefined) ? undefined : at.quasis.map((quasi: any, i: number) => (quasi.value.cooked ?? "") + (values[i] ?? "")).join("")
+  }
+  if (at?.type === "BinaryExpression" && at.operator === "+") {
+    const [left, right] = [known(sourceCode, at.left, false, depth + 1), known(sourceCode, at.right, false, depth + 1)]
+    return left === undefined || right === undefined ? undefined : left + right
+  }
+  if (at?.type !== "Identifier" || depth > 8) return undefined
+  const defs = variableAt(sourceCode, at)?.defs ?? []
+  const def = defs.length === 1 ? defs[0] : undefined
+  return def?.type === "Variable" && def.parent?.kind === "const" && def.node.id?.type === "Identifier" ? known(sourceCode, def.node.init, false, depth + 1) : undefined
+}
+/** Whether an argument is left out: missing, `undefined` or `void 0`. */
+const omitted = (sourceCode: any, node: any): boolean => node === undefined || (node.type === "Identifier" && node.name === "undefined" && !variableAt(sourceCode, node))
+  || (node.type === "UnaryExpression" && node.operator === "void" && node.argument?.type === "Literal")
+/** Where a name is read, when it is given its value once. */
+const readsOf = (sourceCode: any, declaration: any, id: any): any[] => {
+  const variable = sourceCode.getDeclaredVariables(declaration).find((v: any) => v.identifiers.includes(id))
+  if (!variable || variable.references.filter((r: any) => r.isWrite()).length > 1) return []
+  return variable.references.filter((r: any) => r.isRead() && r.identifier !== id).map((r: any) => r.identifier)
+}
+/** Where a function declared or kept in a `const`, directly or through `useCallback`, is read; undefined when it is exported or nowhere read, so its callers are unknown. */
+const functionReads = (sourceCode: any, fn: any): any[] | undefined => {
+  let held = fn
+  if (fn.type !== "FunctionDeclaration" && fn.parent?.type === "CallExpression" && fn.parent.arguments[0] === fn && KEEPS_CALLBACK.test(calleeName(fn.parent.callee))) held = fn.parent
+  const at = fn.type === "FunctionDeclaration" ? fn : held.parent
+  const id = at?.type === "FunctionDeclaration" ? at.id : at?.type === "VariableDeclarator" && at.init === held && at.id?.type === "Identifier" ? at.id : undefined
+  if (!id || /^Export/.test((at.type === "VariableDeclarator" ? at.parent?.parent : at.parent)?.type ?? "")) return undefined
+  const reads = readsOf(sourceCode, at, id)
+  return reads.length > 0 ? reads : undefined
+}
+/** Whether a value is tested: negated, compared, a condition, or the left side of `&&`, `||` or `??`. */
+const testedHere = (up: any, e: any): boolean => (up?.type === "UnaryExpression" && up.operator !== "void") || up?.type === "BinaryExpression" || (up?.type === "LogicalExpression" && up.left === e)
+  || (/^(?:(?:If|While|DoWhile|For)Statement|ConditionalExpression)$/.test(up?.type ?? "") && up.test === e)
+/** Whether a value has a method or property used on it, other than its opener cleared. */
+const usedHere = (up: any, e: any): boolean => up?.type === "MemberExpression" && up.object === e && !up.computed && !callsOn(up, e, /^(?:then|catch|finally)$/)
+  && !(up.property?.name === "opener" && up.parent?.type === "AssignmentExpression" && up.parent.left === up)
+
+/**
+ * Where a value goes once it is made: whether it is thrown away, and whether it reaches a test or a use. Both follow it through
+ * type-only wrappers, `await`, the value of `&&`, `||`, `??`, `?:` and `,`, promise steps, and the callers of a function
+ * that returns it, by name too.
+ */
+const valueFlow = (context: any) => {
+  const sourceCode = context.sourceCode
+  const services = sourceCode.parserServices
+  const checker = services?.program?.getTypeChecker()
+  const followed = new Set<any>()
+  const resolving = new Set<any>()
+  /** Whether an `on…` property is a handler: one the DOM declares, one typed to return nothing, or one the checker cannot see. */
+  const handlerProperty = (member: any): boolean => {
+    if (!checker || !services.esTreeNodeToTSNodeMap?.has(member)) return true
+    const at = services.esTreeNodeToTSNodeMap.get(member)
+    const symbol = checker.getSymbolAtLocation(at.name ?? at)
+    const declarations = symbol?.declarations ?? []
+    if (declarations.length === 0 || declarations.some((d: any) => services.program.isSourceFileDefaultLibrary(d.getSourceFile()))) return true
+    const signatures = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(symbol, at)).getCallSignatures()
+    return signatures.length > 0 && signatures.every((s: any) => checker.typeToString(checker.getReturnTypeOfSignature(s)) === "void")
+  }
+  /** Whether what a callback returns is thrown away where it is passed: a JSX `on…` prop, an `on…` handler, a listener or timer, `finally`, or a `then`, `catch` or `map` whose own value is. */
+  const slotDrops = (fn: any): boolean => {
+    const caller = fn.parent
+    if (caller?.type === "JSXExpressionContainer") {
+      const attribute = caller.parent?.type === "JSXAttribute" ? caller.parent.name : undefined
+      return /^on(?:[A-Za-z]|$)/.test(attribute?.type === "JSXNamespacedName" ? attribute.namespace?.name : attribute?.name ?? "")
+    }
+    if (caller?.type === "AssignmentExpression" && caller.right === fn && caller.left?.type === "MemberExpression" && /^on[a-z]+$/.test(caller.left.property?.name ?? "")) return handlerProperty(caller.left)
+    if (caller?.type !== "CallExpression" || !caller.arguments.includes(fn)) return false
+    const name = calleeName(caller.callee)
+    if (DISCARDS_RESULT.test(name)) return true
+    if (caller.callee?.type !== "MemberExpression") return false
+    if (name === "map" || name === "flatMap") return caller.arguments[0] === fn && dropped(caller, false)
+    return name === "finally" || ((name === "then" || name === "catch") && dropped(caller))
+  }
+  /** Whether every caller of a function throws away what it returns, where it passes or calls the function by name. */
+  const returnDropped = (fn: any): boolean => {
+    if (slotDrops(fn)) return true
+    const reads = functionReads(sourceCode, fn)
+    if (reads === undefined) return false
+    if (resolving.has(fn)) return true
+    resolving.add(fn)
+    try {
+      return reads.every((id) => slotDrops(id) || (id.parent?.type === "CallExpression" && id.parent.callee === id && dropped(id.parent)))
+    } finally {
+      resolving.delete(fn)
+    }
+  }
+  /**
+   * Whether an expression's value, or the value its promise settles to, is thrown away: a statement, `void`, a test or comparison,
+   * a property used on it, a function whose callers drop what it returns, or a promise chain that does. A later `then` whose callback
+   * takes a parameter keeps the value; `catch` and `finally` pass it on. A list of values is not thrown away by a property used on it.
+   */
+  const dropped = (e: any, one = true): boolean => {
+    const up = e.parent
+    if (up?.type === "ExpressionStatement") return true
+    if (up?.type === "UnaryExpression" || up?.type === "BinaryExpression" || ((up?.type === "IfStatement" || up?.type === "WhileStatement" || up?.type === "DoWhileStatement") && up.test === e)) return true
+    if (up?.type === "AwaitExpression" || SEE_THROUGH.test(up?.type ?? "")) return dropped(up, one)
+    if (up?.type === "LogicalExpression") return (up.operator === "&&" && up.left === e) || dropped(up, one)
+    if (up?.type === "ConditionalExpression") return up.test === e || dropped(up, one)
+    if (up?.type === "SequenceExpression") return up.expressions.at(-1) !== e || dropped(up, one)
+    if (up?.type === "ArrowFunctionExpression" && up.body === e) return returnDropped(up)
+    if (up?.type === "ReturnStatement") {
+      let fn = up.parent
+      while (fn && !FUNCTION.test(fn.type)) fn = fn.parent
+      return fn !== undefined && fn !== null && returnDropped(fn)
+    }
+    if (one && usedHere(up, e)) return true
+    if (callsOn(up, e, /^(?:catch|finally)$/)) return dropped(up.parent, one)
+    if (!callsOn(up, e, /^then$/)) return false
+    const [kept] = up.parent.arguments
+    if (kept === undefined || (kept.type === "Identifier" && kept.name === "undefined") || (kept.type === "Literal" && kept.value === null)) return dropped(up.parent, one)
+    return FUNCTION.test(kept.type) && kept.params.length === 0
+  }
+  /** Whether what a function returns reaches `end` where it is passed to `then` or `catch` or called, by name too. */
+  const returns = (fn: any, end: (up: any, e: any) => boolean): boolean => {
+    const caller = fn.parent
+    if (caller?.type === "CallExpression" && caller.arguments.includes(fn) && /^(?:then|catch)$/.test(calleeName(caller.callee)) && caller.callee.type === "MemberExpression") return reaches(caller, end)
+    if (!FUNCTION.test(fn.type) || followed.has(fn)) return false
+    followed.add(fn)
+    try {
+      return (functionReads(sourceCode, fn) ?? []).some((id) => returns(id, end) || (id.parent?.type === "CallExpression" && id.parent.callee === id && reaches(id.parent, end)))
+    } finally {
+      followed.delete(fn)
+    }
+  }
+  /** Whether an expression's value, or the value its promise settles to, reaches `end`, through what passes it on and the names that hold it. */
+  const reaches = (e: any, end: (up: any, e: any) => boolean): boolean => {
+    const up = e.parent
+    if (end(up, e)) return true
+    if (up?.type === "AwaitExpression" || SEE_THROUGH.test(up?.type ?? "")) return reaches(up, end)
+    if ((up?.type === "LogicalExpression" && up.right === e) || (up?.type === "ConditionalExpression" && up.test !== e) || (up?.type === "SequenceExpression" && up.expressions.at(-1) === e)) return reaches(up, end)
+    if (callsOn(up, e, /^(?:catch|finally)$/)) return reaches(up.parent, end)
+    if (callsOn(up, e, /^then$/)) {
+      const [next] = up.parent.arguments
+      if (next === undefined || (next.type === "Identifier" && next.name === "undefined") || (next.type === "Literal" && next.value === null)) return reaches(up.parent, end)
+      const param = FUNCTION.test(next.type) ? next.params[0] : undefined
+      return param?.type === "Identifier" && readsOf(sourceCode, next, param).some((id) => reaches(id, end))
+    }
+    if (up?.type === "ArrowFunctionExpression" && up.body === e) return returns(up, end)
+    if (up?.type === "ReturnStatement") {
+      let fn = up.parent
+      while (fn && !FUNCTION.test(fn.type)) fn = fn.parent
+      return Boolean(fn) && returns(fn, end)
+    }
+    return up?.type === "VariableDeclarator" && up.init === e && up.id?.type === "Identifier" && readsOf(sourceCode, up, up.id).some((id) => reaches(id, end))
+  }
+  return { dropped, reaches }
+}
+/** Whether a call is the browser's `window.open`: `open`, `window.open`, `self.open` or `globalThis.open`, none of them a name the file declares. */
+const opensWindow = (sourceCode: any, node: any): boolean => {
+  const callee = unwrap(node.callee)
+  if (callee?.type === "Identifier") return callee.name === "open" && !variableAt(sourceCode, callee)
+  if (callee?.type !== "MemberExpression" || callee.computed || callee.property?.name !== "open") return false
+  const object = unwrap(callee.object)
+  return object?.type === "Identifier" ? /^(?:window|globalThis|self)$/.test(object.name) && !variableAt(sourceCode, object) : named(object, /^window$/)
+}
+/** The features a `window.open` call passes; undefined when a part not known could be a feature, where a template's part not after `=` is not known. */
+const featuresOf = (sourceCode: any, node: any): string | undefined => {
+  const at = unwrap(node)
+  const whole = at?.type !== "TemplateLiteral" || at.expressions.every((value: any, i: number) => /=\s*$/.test(at.quasis[i].value.cooked ?? "") || known(sourceCode, value) !== undefined)
+  return whole ? known(sourceCode, node, true) : undefined
+}
+/** The `window.open` hazards: a window that can navigate this page thrown away, and noopener with a test or use of the window it makes null. */
+const checkWindowOpen = (context: any, flow: ReturnType<typeof valueFlow>, node: any) => {
+  const sourceCode = context.sourceCode
+  const args = node.arguments ?? []
+  if (!opensWindow(sourceCode, node) || args.slice(0, 3).some((a: any) => a.type === "SpreadElement")) return
+  const [url, target, given] = args
+  if (/^_(?:self|parent|top)$/.test(known(sourceCode, target, true) ?? "")) return
+  const third = omitted(sourceCode, given) ? undefined : given
+  const severed = /noopener|noreferrer/.test(third === undefined ? "" : known(sourceCode, third, true) ?? "")
+  const features = third === undefined ? "" : featuresOf(sourceCode, third)
+  const tested = flow.reaches(node, testedHere)
+  const used = flow.reaches(node, usedHere)
+  const blank = url === undefined || /^(?:about:blank)?$/.test(known(sourceCode, url) ?? "-")
+  if (blank && flow.reaches(node, (up, e) => usedHere(up, e) && up.property?.name === "document")) return
+  const keep = "keep the window it returns, test it, and set its opener to null unless the popup posts back to this page, as a sign-in popup does"
+  if (severed && (tested || used)) {
+    context.report({ node: third, message: tested
+      ? `window.open with "noopener" or "noreferrer" always returns null, so testing what it returns cannot tell a blocked popup: drop the option, ${keep}.`
+      : `window.open with "noopener" or "noreferrer" always returns null, so what this does with the window it returns never runs, or throws: drop the option, ${keep}.` })
+  } else if (features !== undefined && !severed && flow.dropped(node)) {
+    const add = third === undefined || features === "" ? "pass \"noopener,noreferrer\" as its third argument"
+      : third.type !== "Literal" ? "end its features with \",noopener,noreferrer\""
+      : `add noopener,noreferrer to its features: ${JSON.stringify(`${features},noopener,noreferrer`)}`
+    const callee = unwrap(node.callee)
+    context.report({ node: callee.type === "Identifier" ? callee : callee.property, message: tested
+      ? `window.open without "noopener" lets the opened page navigate this one, and with it window.open returns null, which this test would read as a blocked popup: ${keep}.`
+      : used ? `window.open without "noopener" lets the opened page navigate this one, and with it window.open returns null, so what this does with the window it returns would fail: ${keep}.`
+      : `window.open without "noopener" lets the opened page navigate this one: ${add}. A popup that posts back to this page, as a sign-in popup does, instead keeps the window it returns.` })
+  }
+}
+/** The expression a value is, or the one a `const` given it once holds. */
+const heldValue = (sourceCode: any, node: any): any => {
+  const at = unwrap(node)
+  if (at?.type !== "Identifier") return at
+  const defs = variableAt(sourceCode, at)?.defs ?? []
+  const def = defs.length === 1 ? defs[0] : undefined
+  return def?.type === "Variable" && def.parent?.kind === "const" && def.node.id?.type === "Identifier" && def.node.init ? unwrap(def.node.init) : at
+}
+/** The windows a frame or popup posts back to. */
+const FRAME_WINDOWS = /^(?:parent|opener|top)$/
+/** Whether an expression is the window of a frame's parent, opener or top: read off the global object, kept in a `const` or destructured from it under any name, or one of several tried in turn. */
+const frameWindow = (context: any, node: any, depth = 4): boolean => {
+  const at = unwrap(node)
+  if (at?.type === "LogicalExpression" && depth > 0) return frameWindow(context, at.left, depth - 1) || frameWindow(context, at.right, depth - 1)
+  if (at?.type === "MemberExpression" && !at.computed && FRAME_WINDOWS.test(at.property?.name ?? "")) return globalPart(context, at.object) === "global"
+  if (at?.type !== "Identifier") return false
+  const bound = depth > 0 && !isGlobal(context, at) ? constBinding(context, at) : undefined
+  if (bound && !bound.defaulted && bound.key === undefined && frameWindow(context, bound.init, depth - 1)) return true
+  if (bound && !bound.defaulted && bound.key !== undefined && FRAME_WINDOWS.test(bound.key) && globalPart(context, bound.init) === "global") return true
+  return named(at, FRAME_WINDOWS)
+}
+/** A message posted to `"*"` from a frame or popup, which any page that embeds or opened it reads; `"*"` as the fallback of `||` or `??` posts there whenever the first is missing. */
+const checkPostMessage = (context: any, node: any) => {
+  const callee = unwrap(node.callee)
+  if (callee?.type !== "MemberExpression" || callee.computed || callee.property?.name !== "postMessage" || !frameWindow(context, callee.object)) return
+  const tried = (value: any, depth = 0): any[] => {
+    const at = heldValue(context.sourceCode, value)
+    return at?.type === "LogicalExpression" && at.operator !== "&&" && depth < 4 ? [...tried(at.left, depth + 1), ...tried(at.right, depth + 1)] : [at]
+  }
+  const given = heldValue(context.sourceCode, node.arguments?.[1])
+  const origin = given?.type === "ObjectExpression"
+    ? given.properties.find((p: any) => p.type === "Property" && !p.computed && (p.key?.name ?? p.key?.value) === "targetOrigin")?.value
+    : given
+  const any = tried(origin).find((candidate) => known(context.sourceCode, candidate) === "*")
+  if (any) context.report({ node: any, message: "postMessage to \"*\" hands the message to whatever page embeds or opened this one: name its origin." })
+}
+/** Words that say a function is a stub. */
+const STUB = /\b(?:not (?:yet )?implemented|unimplemented)\b/i
+/** The text an argument spells out, its unknown parts read as empty. */
+const said = (sourceCode: any, node: any): string => node?.type === "BinaryExpression" && node.operator === "+"
+  ? said(sourceCode, node.left) + said(sourceCode, node.right) : known(sourceCode, node, true) ?? ""
+/** Whether a call or `new` makes an error: its callee is a constructor named for one, `Error`, `…Error` or `…Exception`, not a function such as `setError` that only takes one. */
+const makesError = (node: any): boolean => /^(?:NewExpression|CallExpression)$/.test(node?.type ?? "") && /^(?:[A-Z]\w*)?(?:Error|Exception)$/.test(calleeName(node.callee))
+/** Whether a `new` makes an error whose class's name says it is not implemented, whatever its message: `NotImplementedError`, `Unimplemented`. */
+const namedStub = (node: any): boolean => node?.type === "NewExpression" && /^(?:Not(?:Yet)?Implemented|Unimplemented)(?:Error|Exception)?$/.test(calleeName(node.callee))
+/** Whether a node fails as a stub: an error made with a message saying it is not implemented or of a class named for one, `Effect.die` or `Effect.fail` with one, or such a message thrown. */
+const stubbed = (sourceCode: any, node: any): boolean => {
+  if (node.type === "ThrowStatement") {
+    const thrown = unwrap(node.argument)
+    return !makesError(thrown) && !namedStub(thrown) && STUB.test(said(sourceCode, /^(?:NewExpression|CallExpression)$/.test(thrown?.type ?? "") ? thrown.arguments?.[0] : thrown))
+  }
+  const callee = node.callee
+  const effect = node.type === "CallExpression" && callee?.type === "MemberExpression" && !callee.computed && /^(?:Effect|Exit)$/.test(callee.object?.name ?? "") && /^(?:die|dieMessage|fail)$/.test(callee.property?.name ?? "")
+  return namedStub(node) || ((effect || makesError(node)) && STUB.test(said(sourceCode, node.arguments?.[0])))
+}
+/** Whether a member reads `eval` from the window, `window.eval` or `top["eval"]`, outside what no-eval sees. */
+const windowEval = (sourceCode: any, node: any): boolean => {
+  if ((node.computed ? node.property?.value : node.property?.name) !== "eval") return false
+  const object = unwrap(node.object)
+  const frames = /^(?:window|self|top|parent|frames)$/
+  return object?.type === "Identifier" ? frames.test(object.name) && !variableAt(sourceCode, object) : named(object, frames)
+}
+
+type Visitors = Record<string, (node: any) => void>
+/** Visitors joined: where two handle the same node, both run. */
+const mergeVisitors = (...all: Visitors[]): Visitors => {
+  const merged: Visitors = {}
+  for (const visitors of all) for (const [key, visit] of Object.entries(visitors)) {
+    const before = merged[key]
+    merged[key] = before ? (node) => { before(node); visit(node) } : visit
+  }
+  return merged
+}
+/** The variable a name reads, found from where it is read outward. */
+const variableOf = (sourceCode: any, name: any): any => {
+  let scope = sourceCode.getScope(name)
+  while (scope && !scope.set.has(name.name)) scope = scope.upper
+  return scope?.set.get(name.name)
+}
+/** Whether a name reads the global of that name: nothing in the file declares it. */
+const isGlobal = (context: any, name: any): boolean => {
+  const variable = variableOf(context.sourceCode, name)
+  return !variable || variable.defs.length === 0
+}
+/**
+ * The declaration a name is bound by, alone, a `const` or a `let` never assigned again but by `except`: its declarator and,
+ * when it is destructured, the key it is read from.
+ */
+const constBinding = (context: any, name: any, except?: any): { init: any; key?: string; defaulted?: boolean } | undefined => {
+  const variable = name?.type === "Identifier" ? variableOf(context.sourceCode, name) : undefined
+  const def = variable?.defs.length === 1 ? variable.defs[0] : undefined
+  if (def?.type !== "Variable" || !def.node.init) return undefined
+  if (def.parent?.kind !== "const" && variable.references.some((reference: any) => reference.isWrite() && !reference.init && reference.identifier !== except)) return undefined
+  if (def.node.id === def.name) return { init: def.node.init }
+  const property = def.node.id.type === "ObjectPattern" && def.node.id.properties.find((p: any) => p.type === "Property" && (p.value === def.name || p.value?.left === def.name))
+  const key = property && (property.computed ? extractStaticString(property.key) : property.key?.name ?? extractStaticString(property.key))
+  return key ? { init: def.node.init, key, defaulted: property.value?.type === "AssignmentPattern" } : undefined
+}
+/** An expression without what only the types see: `!`, `as`, `satisfies`, `?.`. */
+const bare = (node: any): any => /^(?:TSNonNullExpression|TSAsExpression|TSSatisfiesExpression|TSTypeAssertion|ChainExpression)$/.test(node?.type ?? "") ? bare(node.expression) : node
+
+const EFFECT_HOOK_MSG = `No effect hooks: shared state lives in the spec-backed Machine (${WRITING_REF}).`
+const TIMER_MSG = `No timers: wait with Effect in VibeLang, or let the Machine say when (${WRITING_REF}).`
+const BANNED_SCHEDULING = new Map<string, string>([
+  ...["useEffect", "useLayoutEffect", "useInsertionEffect"].map((name) => [name, EFFECT_HOOK_MSG] as const),
+  ...["setTimeout", "setInterval", "setImmediate", "queueMicrotask", "requestAnimationFrame", "requestIdleCallback"].map((name) => [name, TIMER_MSG] as const),
+])
+/** A class component's methods that run after it renders, as an effect hook does; an error boundary's are not among them. */
+const LIFECYCLE = /^(?:componentDidMount|componentDidUpdate|componentWillUnmount|getSnapshotBeforeUpdate|(?:UNSAFE_)?componentWill(?:Mount|Update|ReceiveProps))$/
+/** Timers reached other than by name: a computed or quoted key, `Reflect.get`, a class component's lifecycle, `scheduler.wait` of node:timers/promises however it is imported or destructured. */
+const schedulingVisitors = (found: any[]): Visitors => {
+  const schedulers = new Set<string>()
+  const modules = new Set<string>()
+  const banned = (key: any) => {
+    const message = BANNED_SCHEDULING.get(extractStaticString(key) ?? "")
+    if (message) found.push({ node: key, message })
+  }
+  return {
+    ImportDeclaration(node) {
+      if (!/^(?:node:)?timers\/promises$/.test(node.source?.value ?? "")) return
+      for (const specifier of node.specifiers ?? []) {
+        if (specifier.type !== "ImportSpecifier") modules.add(specifier.local.name)
+        else if ((specifier.imported?.name ?? specifier.imported?.value) === "scheduler") schedulers.add(specifier.local.name)
+      }
+    },
+    MemberExpression(node) {
+      if (node.computed) banned(node.property)
+      const object = node.object
+      if (memberPropName(node) === "wait" && ((object?.type === "Identifier" && schedulers.has(object.name))
+        || (object?.type === "MemberExpression" && memberPropName(object) === "scheduler" && object.object?.type === "Identifier" && modules.has(object.object.name)))) {
+        found.push({ node: node.property, message: TIMER_MSG })
+      }
+    },
+    CallExpression(node) {
+      const callee = node.callee
+      if (callee?.type === "MemberExpression" && callee.object?.type === "Identifier" && callee.object.name === "Reflect" && memberPropName(callee) === "get") banned(node.arguments?.[1])
+    },
+    "ObjectPattern > Property"(node: any) {
+      if (node.computed || node.key?.type !== "Identifier") banned(node.key)
+    },
+    VariableDeclarator(node) {
+      const init = node.init?.type === "AwaitExpression" ? node.init.argument : bare(node.init)
+      const timers = (init?.type === "ImportExpression" && /^(?:node:)?timers\/promises$/.test(extractStaticString(init.source) ?? "")) || (init?.type === "Identifier" && modules.has(init.name))
+      const scheduler = (init?.type === "Identifier" && schedulers.has(init.name)) || (init?.type === "MemberExpression" && memberPropName(init) === "scheduler" && init.object?.type === "Identifier" && modules.has(init.object.name))
+      if (node.id?.type === "Identifier" && timers) modules.add(node.id.name)
+      if (node.id?.type === "Identifier" && scheduler) schedulers.add(node.id.name)
+      if (node.id?.type !== "ObjectPattern" || !(timers || scheduler)) return
+      for (const property of node.id.properties) {
+        const key = property.type === "Property" ? (property.computed ? extractStaticString(property.key) : property.key?.name ?? property.key?.value) : undefined
+        if (timers && key === "scheduler" && property.value?.type === "Identifier") schedulers.add(property.value.name)
+        if (scheduler && key === "wait") found.push({ node: property.key, message: TIMER_MSG })
+      }
+    },
+    "MethodDefinition, PropertyDefinition"(node) {
+      const name = !node.computed && node.key?.type === "Identifier" ? node.key.name : extractStaticString(node.key)
+      if (!node.static && LIFECYCLE.test(name ?? "") && node.parent?.parent?.superClass) found.push({ node: node.key, message: EFFECT_HOOK_MSG })
+    },
+  }
+}
+
+const SNAPSHOT_MATCHERS = new Set(["toMatchSnapshot", "toMatchInlineSnapshot", "toMatchFileSnapshot", "toHaveScreenshot", "toMatchScreenshot", "toThrowErrorMatchingSnapshot", "toThrowErrorMatchingInlineSnapshot"])
+const TEST_LIBRARIES = /^(?:vitest|@effect\/vitest)$/
+const RUNNERS = /^(?:it|test|describe|suite)$/
+const MOCK_MSG = `No mocks of your own code: run it, and fake only a service at its network boundary (${TESTS_REF}).`
+const NODE_TEST_MSG = `Tests run on Vitest, not node:test (${STACK_REF}).`
+const SKIP_MSG = `A test is never skipped: fix what it finds, or say in your summary which test should go and why (${TESTS_REF}).`
+const TODO_MSG = `A todo placeholder is not a test: write the test that walks the story, or leave the story uncited (${TESTS_REF}).`
+const workspaceNamesCache = new Map<string, Set<string>>()
+/** The names of the packages of the workspace: what a test imports by one of them is the project's own code. */
+const workspaceNames = (root: string): Set<string> => {
+  let names = workspaceNamesCache.get(root)
+  if (!names) {
+    names = new Set()
+    for (const dir of workspaceMemberDirs(root)) {
+      try {
+        const name = (JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8")) as { name?: unknown }).name
+        if (typeof name === "string") names.add(name)
+      } catch { continue }
+    }
+    workspaceNamesCache.set(root, names)
+  }
+  return names
+}
+/** Whether a module a test names is the project's own: a path, a `#` import, or a package of the workspace. */
+const ownModule = (specifier: any, own: Set<string>): boolean => {
+  const source = bare(specifier?.type === "ImportExpression" ? specifier.source : specifier)
+  const named = extractStaticString(source) ?? extractDynamicPrefix(source) ?? ""
+  const pkg = named.startsWith("@") ? named.split("/").slice(0, 2).join("/") : named.split("/")[0]!
+  return /^(?:\.\.?)?\/|^#/.test(named) || own.has(pkg)
+}
+/** The properties of a call's callee, root first, through the calls that make it: `it.skip.each([…])` gives it, skip, each. */
+const calleeChain = (callee: any): { root: any; links: { name: string | undefined; args?: any[] }[] } => {
+  const links: { name: string | undefined; args?: any[] }[] = []
+  let at = bare(callee)
+  let args: any[] | undefined
+  for (;;) {
+    if (at?.type === "CallExpression") { args = at.arguments; at = bare(at.callee); continue }
+    if (at?.type !== "MemberExpression") break
+    links.unshift({ name: memberPropName(at), ...(args ? { args } : {}) })
+    args = undefined
+    at = bare(at.object)
+  }
+  return { root: at, links }
+}
+/** Whether a skip runs whatever happens: no argument, a note alone, or `true` first. */
+const unconditional = (args: any[]): boolean => {
+  const first = args[0] === undefined ? undefined : bare(args[0])
+  return first === undefined || (first.type === "Literal" && (first.value === true || typeof first.value === "string")) || (first.type === "TemplateLiteral" && args.length === 1)
+}
+/** Whether a call runs as soon as the function it is in does: its body, a statement of its body, or what that statement returns. */
+const atOnce = (node: any, fn: any): boolean => {
+  const statement = node.parent?.type === "ReturnStatement" || node.parent?.type === "ExpressionStatement" ? node.parent : undefined
+  return fn.body === node || (Boolean(statement) && statement.parent?.type === "BlockStatement" && statement.parent.parent === fn)
+}
+/** What a test file may not do: compare a snapshot, mock the project's own code, skip a test or leave one unwritten, run on node:test. */
+const testsVisitors = (context: any, root: string): Visitors => {
+  const vis = new Set(["vi", "vitest"])
+  const viSpaces = new Set<string>()
+  const runners = new Set<string>()
+  const layers = new Set<string>()
+  const ownImports = new Set<string>()
+  const own = workspaceNames(root)
+  const ownCode = (specifier: any) => ownModule(specifier, own) && !/(^|[\\/])test[\\/]/.test(relative(root, resolve(dirname(context.filename), extractStaticString(bare(specifier?.type === "ImportExpression" ? specifier.source : specifier)) ?? "")))
+  const runner = (node: any, depth = 3): boolean => {
+    const at = bare(node)
+    if (at?.type !== "Identifier") return false
+    if (RUNNERS.test(at.name) || runners.has(at.name)) return true
+    const def = variableOf(context.sourceCode, at)?.defs[0]
+    if (def?.type === "Parameter" && /Function/.test(def.node?.type) && def.node.params[0] === def.name) {
+      const call = def.node.parent
+      const chain = call?.type === "CallExpression" && call.arguments.includes(def.node) ? calleeChain(call.callee) : undefined
+      if (chain && ((chain.root?.type === "Identifier" && layers.has(chain.root.name)) || (runner(chain.root, depth - 1) && chain.links.some((link) => link.name === "layer")))) return true
+    }
+    const bound = depth > 0 ? constBinding(context, at) : undefined
+    return Boolean(bound) && bound!.key === undefined && runner(calleeChain(bare(bound!.init)?.type === "CallExpression" ? bare(bound!.init).callee : bound!.init).root, depth - 1)
+  }
+  const isVi = (node: any, depth = 3): boolean => {
+    const at = bare(node)
+    if (at?.type === "MemberExpression") return at.object?.type === "Identifier" && viSpaces.has(at.object.name) && /^(?:vi|vitest)$/.test(memberPropName(at) ?? "")
+    if (at?.type !== "Identifier") return false
+    const bound = vis.has(at.name) || depth <= 0 ? undefined : constBinding(context, at)
+    return vis.has(at.name) || (bound?.key === undefined && Boolean(bound) && isVi(bound!.init, depth - 1))
+  }
+  const viMethod = (callee: any): string | undefined => {
+    const at = bare(callee)
+    if (at?.type === "MemberExpression") return isVi(at.object) ? memberPropName(at) : undefined
+    const bound = at?.type === "Identifier" ? constBinding(context, at) : undefined
+    return bound?.key !== undefined && isVi(bound.init) ? bound.key : undefined
+  }
+  const ownValue = (node: any, depth = 3): boolean => {
+    const at = node?.type === "AwaitExpression" ? node.argument : bare(node)
+    switch (at?.type) {
+      case "ImportExpression": return ownCode(at)
+      case "MemberExpression": return ownValue(at.object, depth)
+      case "LogicalExpression": return ownValue(at.left, depth) || ownValue(at.right, depth)
+      case "ConditionalExpression": return ownValue(at.consequent, depth) || ownValue(at.alternate, depth)
+      case "Identifier": {
+        if (ownImports.has(at.name)) return true
+        const bound = depth > 0 ? constBinding(context, at) : undefined
+        return Boolean(bound) && ownValue(bound!.init, depth - 1)
+      }
+      default: return false
+    }
+  }
+  const skipsAtOnce = (node: any) => {
+    if (!unconditional(node.arguments ?? [])) return false
+    let fn = node.parent
+    while (fn && !FUNCTION.test(fn.type)) fn = fn.parent
+    if (!fn || !atOnce(node, fn)) return false
+    const param = fn.params?.[0]
+    const callee = bare(node.callee)
+    const named = callee?.type === "Identifier" ? callee.name === "skip" && param?.type === "ObjectPattern" && param.properties.some((p: any) => p.value?.type === "Identifier" && p.value.name === "skip" && (p.key?.name ?? p.key?.value) === "skip")
+      : callee?.type === "MemberExpression" && memberPropName(callee) === "skip" && callee.object?.type === "Identifier" && param?.type === "Identifier" && param.name === callee.object.name
+    return Boolean(named) && fn.parent?.type === "CallExpression" && fn.parent.arguments.includes(fn) && runner(calleeChain(fn.parent.callee).root)
+  }
+  return {
+    ImportDeclaration(node) {
+      const source = node.source?.value
+      if (source === "node:test") context.report({ node: node.source, message: NODE_TEST_MSG })
+      for (const specifier of node.specifiers ?? []) {
+        const imported = specifier.imported?.name ?? specifier.imported?.value
+        if (TEST_LIBRARIES.test(source ?? "") && specifier.type !== "ImportSpecifier") viSpaces.add(specifier.local.name)
+        if (TEST_LIBRARIES.test(source ?? "") && specifier.type === "ImportSpecifier") {
+          if (imported === "vi" || imported === "vitest") vis.add(specifier.local.name)
+          if (RUNNERS.test(imported ?? "")) runners.add(specifier.local.name)
+          if (imported === "layer") layers.add(specifier.local.name)
+        }
+        if (ownCode(node.source)) ownImports.add(specifier.local.name)
+      }
+    },
+    ImportExpression(node) {
+      if (extractStaticString(node.source) === "node:test") context.report({ node: node.source, message: NODE_TEST_MSG })
+    },
+    CallExpression(node) {
+      const callee = bare(node.callee)
+      const name = callee?.type === "MemberExpression" ? memberPropName(callee) : undefined
+      if (name && SNAPSHOT_MATCHERS.has(name)) {
+        context.report({ node: callee.property, message: `No snapshots or screenshots: assert what a user can observe (${TESTS_REF}).` })
+      }
+      const [first] = node.arguments ?? []
+      const method = viMethod(node.callee)
+      if (/^(?:mock|doMock|importMock)$/.test(method ?? "") && ownModule(first, own)) context.report({ node: first.type === "ImportExpression" ? first.source : first, message: MOCK_MSG })
+      if (method === "spyOn" && ownValue(first)) context.report({ node: first, message: MOCK_MSG })
+      if (skipsAtOnce(node)) context.report({ node, message: SKIP_MSG })
+      if (node.parent?.type === "CallExpression" && node.parent.callee === node) return
+      const chain = calleeChain(node.callee)
+      if (!runner(chain.root)) return
+      const constant = (link: { name: string | undefined; args?: any[] }, value: boolean) => link.args?.length === 1 && link.args[0].type === "Literal" && link.args[0].value === value
+      const skipped = chain.links.find((link) => link.name === "skip" || link.name === "todo" || (link.name === "skipIf" && constant(link, true)) || (link.name === "runIf" && constant(link, false)))
+      if (skipped) context.report({ node: node.callee, message: skipped.name === "todo" ? TODO_MSG : SKIP_MSG })
+      else if (node.arguments.length === 1 && extractStaticString(node.arguments[0]) !== undefined && !chain.links.some((link) => link.args || /^(?:extend|scoped|override|layer)$/.test(link.name ?? ""))) context.report({ node, message: TODO_MSG })
+    },
+  }
+}
+
+const VITE_SECRET_MSG = "A VITE_ variable is compiled into the page anyone can read: keep the secret in the server's environment."
+/** Methods that give back the string they are called on, or one made of it alone. */
+const SAME_TEXT = /^(?:trim|trimStart|trimEnd|toString|normalize|toLowerCase|toUpperCase)$/
+/** Whether an expression is no value: `undefined`, `void 0`, `null` or `""`. */
+const nothing = (node: any): boolean => {
+  const at = bare(node)
+  return (at?.type === "Identifier" && at.name === "undefined") || (at?.type === "Literal" && (at.value === null || at.value === "")) || (at?.type === "UnaryExpression" && at.operator === "void")
+}
+/** The stage a call is in a pipe of: what flows into it, `x` of `x.pipe(stage)` or of `pipe(x, stage)`. */
+const pipedInto = (call: any): any => {
+  const pipe = call.parent
+  if (pipe?.type !== "CallExpression" || !pipe.arguments.includes(call)) return undefined
+  const callee = bare(pipe.callee)
+  return callee?.type === "MemberExpression" && memberPropName(callee) === "pipe" ? callee.object : callee?.type === "Identifier" && callee.name === "pipe" && pipe.arguments[0] !== call ? pipe.arguments[0] : undefined
+}
+/** What a fallback function gives: `"dev"` of `() => Config.succeed("dev")`. */
+const succeeded = (context: any, fn: any): any => {
+  const body = /Function/.test(fn?.type ?? "") ? bare(fn.body) : undefined
+  return body?.type === "CallExpression" && /^(?:Config|Effect)\.succeed$/.test(dottedName(context, body.callee) ?? "") ? body.arguments[0] : undefined
+}
+/** A known default for a secret read from the environment, and a secret that `import.meta.env` would compile into the page. */
+const secretsVisitors = (context: any): Visitors => {
+  const inTest = /(^|[\\/])test[\\/]|\.(?:test|spec)\.[^\\/]+$|(?:^|[\\/])(?:vitest|test)\.setup\.[^\\/]+$/.test(relative(context.cwd, context.filename))
+  const keyOf = (member: any): string | undefined => member.computed ? extractStaticString(member.property) : member.property?.name
+  const keyName = (property: any): string | undefined => property.computed ? extractStaticString(property.key) : property.key?.type === "Identifier" ? property.key.name : property.key?.value
+  const metaPart = (node: any, depth = 3): "meta" | "env" | undefined => {
+    const at = bare(node)
+    if (at?.type === "MetaProperty") return "meta"
+    if (at?.type === "MemberExpression") return metaPart(at.object, depth) === "meta" && keyOf(at) === "env" ? "env" : undefined
+    if (at?.type === "ObjectExpression") return at.properties.some((property: any) => property.type === "SpreadElement" && metaPart(property.argument, depth) === "env") ? "env" : undefined
+    const bound = depth > 0 ? constBinding(context, at) : undefined
+    const base = bound && metaPart(bound.init, depth - 1)
+    return bound?.key === undefined ? base : base === "meta" && bound.key === "env" ? "env" : undefined
+  }
+  const patternPart = (pattern: any): "meta" | "env" | undefined => {
+    const parent = pattern.parent
+    if (parent?.type === "VariableDeclarator" && parent.id === pattern) return metaPart(parent.init)
+    if (parent?.type === "AssignmentPattern" && parent.left === pattern) return metaPart(parent.right) ?? patternPart(parent)
+    return parent?.type === "Property" && parent.value === pattern && parent.parent?.type === "ObjectPattern" && patternPart(parent.parent) === "meta" && keyName(parent) === "env" ? "env" : undefined
+  }
+  const envObject = (node: any, depth = 3): boolean => {
+    const at = bare(node)
+    if (at?.type === "MemberExpression") return keyOf(at) === "env"
+    if (at?.type !== "Identifier") return false
+    if (at.name === "env") return true
+    const bound = depth > 0 ? constBinding(context, at) : undefined
+    return Boolean(bound) && (bound!.key === undefined ? envObject(bound!.init, depth - 1) : bound!.key === "env")
+  }
+  const envSecret = (node: any, depth = 3, except?: any): string | undefined => {
+    const at = bare(node)
+    if (at?.type === "CallExpression" && at.arguments.length === 0 && at.callee?.type === "MemberExpression" && SAME_TEXT.test(memberPropName(at.callee) ?? "")) return envSecret(at.callee.object, depth)
+    if (at?.type === "LogicalExpression" && (at.operator === "??" || at.operator === "||")) return envSecret(at.left, depth) ?? envSecret(at.right, depth)
+    const name = at?.type === "MemberExpression" && envObject(at.object) ? keyOf(at) : undefined
+    if (name !== undefined) return SECRET_NAME.test(name) ? name : undefined
+    const def = at?.type === "Identifier" ? variableOf(context.sourceCode, at)?.defs[0] : undefined
+    if (def?.type === "Parameter" && def.name.parent?.type === "AssignmentPattern" && def.name.parent.left === def.name) return depth > 0 ? envSecret(def.name.parent.right, depth - 1) : undefined
+    const bound = depth > 0 ? constBinding(context, at, except) : undefined
+    if (!bound || bound.defaulted) return undefined
+    return bound.key === undefined ? envSecret(bound.init, depth - 1) : envObject(bound.init) && SECRET_NAME.test(bound.key) ? bound.key : undefined
+  }
+  const tested = (test: any, except?: any): { name: string; set: boolean } | undefined => {
+    const at = bare(test)
+    if (at?.type === "UnaryExpression" && at.operator === "!") {
+      const inner = tested(at.argument, except)
+      return inner && { name: inner.name, set: !inner.set }
+    }
+    if (at?.type === "BinaryExpression" && /^[!=]==?$/.test(at.operator)) {
+      const side = nothing(at.right) ? at.left : nothing(at.left) ? at.right : undefined
+      const name = side && envSecret(side, 3, except)
+      return name === undefined ? undefined : { name, set: at.operator.startsWith("!") }
+    }
+    const name = envSecret(at, 3, except)
+    return name === undefined ? undefined : { name, set: true }
+  }
+  const noDefault = (name: string | undefined, fallback: any) => {
+    if (inTest || name === undefined) return
+    let value = bare(fallback)
+    for (let depth = 0; depth < 4; depth++) {
+      if (value?.type === "Identifier") {
+        const bound = constBinding(context, value)
+        value = bound?.key === undefined ? bare(bound?.init) : undefined
+      } else if (value?.type === "CallExpression" && /^(?:Redacted\.make|Secret\.fromString|Config\.succeed|Effect\.succeed)$/.test(dottedName(context, value.callee) ?? "")) value = bare(value.arguments[0])
+      else break
+    }
+    if ((value?.type === "Literal" && typeof value.value === "string" && value.value !== "") || (value?.type === "TemplateLiteral" && value.quasis.some((q: any) => q.value.cooked))) {
+      context.report({ node: fallback, message: `No default for ${name}: a missing secret fails at startup instead of running with a known value.` })
+    }
+  }
+  const configSecret = (node: any): string | undefined => {
+    const at = bare(node)
+    const callee = at?.type === "CallExpression" ? bare(at.callee) : undefined
+    if (callee?.type === "MemberExpression" && memberPropName(callee) === "pipe") return configSecret(callee.object)
+    const name = /^Config\.\w+$/.test(dottedName(context, callee) ?? "") ? extractStaticString(at.arguments[0]) : undefined
+    return name !== undefined && SECRET_NAME.test(name) ? name : undefined
+  }
+  const vite = (name: unknown) => typeof name === "string" && /^VITE_/.test(name) && SECRET_NAME.test(name)
+  return {
+    MemberExpression(node) {
+      if (vite(keyOf(node)) && metaPart(node.object) === "env") context.report({ node: node.property, message: VITE_SECRET_MSG })
+    },
+    ObjectPattern(node) {
+      if (patternPart(node) === "env") for (const property of node.properties) if (property.type === "Property" && vite(keyName(property))) context.report({ node: property.key, message: VITE_SECRET_MSG })
+    },
+    LogicalExpression(node) {
+      if (node.operator === "??" || node.operator === "||") noDefault(envSecret(node.left), node.right)
+    },
+    AssignmentExpression(node) {
+      if (node.operator === "??=" || node.operator === "||=") noDefault(envSecret(node.left, 3, node.left), node.right)
+    },
+    IfStatement(node) {
+      const only = node.consequent?.type === "BlockStatement" && node.consequent.body.length === 1 ? node.consequent.body[0] : node.consequent
+      const assigned = only?.type === "ExpressionStatement" ? bare(only.expression) : undefined
+      if (assigned?.type !== "AssignmentExpression" || assigned.operator !== "=" || node.alternate) return
+      const test = tested(node.test, assigned.left)
+      if (test && !test.set && envSecret(assigned.left, 3, assigned.left) === test.name) noDefault(test.name, assigned.right)
+    },
+    ConditionalExpression(node) {
+      const test = tested(node.test)
+      if (test && envSecret(test.set ? node.consequent : node.alternate) === test.name) noDefault(test.name, test.set ? node.alternate : node.consequent)
+    },
+    CallExpression(node) {
+      const name = dottedName(context, node.callee)
+      if (name !== "Config.withDefault" && name !== "Config.orElse") return
+      const [first, second] = node.arguments
+      const fallback = second ?? first
+      noDefault(configSecret(second ? first : pipedInto(node)), name === "Config.orElse" ? succeeded(context, fallback) : fallback)
+    },
+    VariableDeclarator(node) {
+      if (node.id?.type !== "ObjectPattern" || !envObject(node.init)) return
+      for (const property of node.id.properties) {
+        const name = property.type === "Property" ? keyName(property) : undefined
+        if (property.value?.type === "AssignmentPattern" && typeof name === "string" && SECRET_NAME.test(name)) noDefault(name, property.value.right)
+      }
+    },
+  }
+}
+
+const CONSOLE_MSG = `No console: report through the Machine or Effect (${WRITING_REF}).`
+const GLOBAL_OBJECT = /^(?:globalThis|window|self)$/
+/** Whether a read of `console` emits no call to it: a member read, which no-console judges, a type, or a test's spy, which silences or watches it. */
+const quietConsoleRead = (read: any): boolean => {
+  let at = read
+  while (at.parent?.type === "TSQualifiedName" && at.parent.left === at) at = at.parent
+  const parent = at.parent
+  if (at !== read) return parent?.type === "TSTypeQuery" || parent?.type === "TSTypeReference"
+  return (parent?.type === "MemberExpression" && parent.object === read) || parent?.type === "TSTypeQuery" || (parent?.type === "UnaryExpression" && parent.operator === "typeof")
+    || (parent?.type === "CallExpression" && parent.arguments[0] === read && (bare(parent.callee)?.type === "Identifier" ? bare(parent.callee).name : bare(parent.callee)?.type === "MemberExpression" ? memberPropName(bare(parent.callee)) : undefined) === "spyOn")
+}
+/** What an expression is of the global object: the global itself, its console, or neither, through `const` aliases, destructuring, `as`, `!` and Reflect.get. */
+const globalPart = (context: any, node: any, depth = 4): "global" | "console" | undefined => {
+  const at = bare(node)
+  const part = (base: "global" | "console" | undefined, key: string | undefined) => base !== "global" ? undefined : key === "console" ? "console" : GLOBAL_OBJECT.test(key ?? "") ? "global" : undefined
+  if (at?.type === "Identifier") {
+    if (isGlobal(context, at)) return GLOBAL_OBJECT.test(at.name) ? "global" : at.name === "console" ? "console" : undefined
+    const bound = depth > 0 ? constBinding(context, at) : undefined
+    return !bound || bound.defaulted ? undefined : bound.key === undefined ? globalPart(context, bound.init, depth - 1) : part(globalPart(context, bound.init, depth - 1), bound.key)
+  }
+  if (at?.type === "MemberExpression") return part(globalPart(context, at.object, depth), memberPropName(at))
+  const reflect = at?.type === "CallExpression" && at.callee?.type === "MemberExpression" && at.callee.object?.type === "Identifier" && at.callee.object.name === "Reflect" && memberPropName(at.callee) === "get"
+  return reflect ? part(globalPart(context, at.arguments[0], depth), extractStaticString(at.arguments[1])) : undefined
+}
+/** The console reached other than as `console.<method>`, which no-console refuses: through the global object however it is reached, kept under another name, or imported from node:console. */
+const consoleRule = {
+  meta: { type: "problem" as const, schema: [] },
+  create(context: any) {
+    const consoleModule = (node: any, source: any) => {
+      if (/^(?:node:)?console$/.test(extractStaticString(source) ?? "")) context.report({ node: source, message: CONSOLE_MSG })
+    }
+    return {
+      "Program:exit"(program: any) {
+        const global = context.sourceCode.getScope(program)
+        const variable = global.set.get("console")
+        const reads = (variable && variable.defs.length === 0 ? variable.references : global.through.filter((reference: any) => reference.identifier.name === "console")).map((reference: any) => reference.identifier)
+        for (const read of reads) if (!quietConsoleRead(read)) context.report({ node: read, message: CONSOLE_MSG })
+      },
+      "MemberExpression, CallExpression"(node: any) {
+        if (globalPart(context, node) === "console") context.report({ node, message: CONSOLE_MSG })
+      },
+      VariableDeclarator(node: any) {
+        if (node.id?.type !== "ObjectPattern" || globalPart(context, node.init) !== "global") return
+        for (const property of node.id.properties) if (property.type === "Property" && (property.computed ? extractStaticString(property.key) : property.key?.name ?? property.key?.value) === "console") context.report({ node: property.key, message: CONSOLE_MSG })
+      },
+      ImportDeclaration: (node: any) => consoleModule(node, node.source),
+      ImportExpression: (node: any) => consoleModule(node, node.source),
+    }
+  },
+}
+/** A library outside the stack loaded with `import()`, which no-restricted-imports does not read. */
+const stackImport = (context: any, node: any) => {
+  const source = extractStaticString(node.source)
+  const outside = source === undefined ? undefined : STACK_IMPORT_PATTERNS.find((pattern) => new RegExp(pattern.regex).test(source))
+  if (outside) context.report({ node: node.source, message: outside.message })
+}
+
+/** The options vibestackConfig gives code/comments and code/effects, which the rules hold to whatever a later config entry passes them. */
+interface CodeSettings { commented: Record<string, number>; scheduled: Record<string, number>; uiPackage: string }
+
+/** Whether two ratchet maps allow the same counts for the same files. */
+const sameCounts = (a: Record<string, number> = {}, b: Record<string, number> = {}) =>
+  Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([file, count]) => Object.hasOwn(b, file) && b[file] === count)
+
+function createCodePlugin(root: string, settings: CodeSettings) {
   const canonicalRoot = canonicalPath(root)
   const specDir = (() => { try { return loadConfig(canonicalRoot).spec.dir } catch { return "spec" } })()
   const codeDirectives = directivesFor(specDir)
   const withinFunction = (node: AstNode | undefined): boolean =>
     Boolean(node) && (/Function/.test(String(node?.type ?? "")) || withinFunction(node?.parent as AstNode | undefined))
+  const documented = (context: any) => {
+    const rel = relativePosixPath(canonicalRoot, context.cwd, context.filename)
+    return Boolean(settings.uiPackage && rel?.startsWith(`${settings.uiPackage}/src/components/`) && !rel.endsWith(".meta.tsx"))
+  }
   const isDocComment = (context: any, comment: any) =>
-    Boolean(context.options[0]?.jsdoc) && comment.type === "Block" && String(comment.value).startsWith("*")
+    documented(context) && comment.type === "Block" && String(comment.value).startsWith("*")
     && !withinFunction(context.sourceCode.getNodeByRangeIndex(comment.range[0]))
   const leftSchema = { type: "object", additionalProperties: { type: "integer", minimum: 1 } }
+  const reportOptions = (context: any, node: AstNode, kind: "commented" | "scheduled") => {
+    const given = context.options[0] as { jsdoc?: boolean; left?: Record<string, number> } | undefined
+    if (!given) return
+    const jsdoc = kind === "commented" && Boolean(given.jsdoc) !== documented(context)
+    if (!jsdoc && sameCounts(given.left, settings[kind])) return
+    context.report({ node, message: `${context.id} takes its options from vibestackConfig's ${kind}${kind === "commented" ? " and uiPackage" : ""}, not from a later config entry: change them there, which only the user may do (${WRITING_REF}).` })
+  }
   const reportIfExcess = (context: any, node: AstNode, found: any[], kind: "commented" | "scheduled") => {
-    const limits = context.options[0]?.left as Record<string, number> | undefined
+    reportOptions(context, node, kind)
+    const limits = settings[kind]
     if (!limits || Object.keys(limits).length === 0) {
       for (const problem of found) context.report(problem)
       return
@@ -1143,26 +2284,13 @@ function createCodePlugin(root: string) {
       }
     },
   }
-  const effectHookMsg = `No effect hooks: shared state lives in the spec-backed Machine (${WRITING_REF}).`
-  const timerMsg = `No timers: wait with Effect in VibeLang, or let the Machine say when (${WRITING_REF}).`
-  const bannedScheduling = new Map<string, string>([
-    ["useEffect", effectHookMsg],
-    ["useLayoutEffect", effectHookMsg],
-    ["useInsertionEffect", effectHookMsg],
-    ["setTimeout", timerMsg],
-    ["setInterval", timerMsg],
-    ["setImmediate", timerMsg],
-    ["queueMicrotask", timerMsg],
-    ["requestAnimationFrame", timerMsg],
-    ["requestIdleCallback", timerMsg],
-  ])
   const effectsRule = {
     meta: { type: "problem" as const, schema: [{ type: "object", properties: { left: leftSchema }, additionalProperties: false }] },
     create(context: any) {
       const found: any[] = []
-      return {
+      return mergeVisitors(schedulingVisitors(found), {
         Identifier(node: any) {
-          const message = bannedScheduling.get(node.name)
+          const message = BANNED_SCHEDULING.get(node.name)
           if (!message) return
           const parent = node.parent
           if (parent?.type === "ImportSpecifier" && parent.local === node && parent.imported?.name === node.name) return
@@ -1170,129 +2298,58 @@ function createCodePlugin(root: string) {
           if ((parent?.type === "TSPropertySignature" || parent?.type === "TSMethodSignature") && parent.key === node && !parent.computed) return
           found.push({ node, message })
         },
-        MemberExpression(node: any) {
-          if (!node.computed || node.property?.type !== "Literal" || typeof node.property.value !== "string") return
-          const message = bannedScheduling.get(node.property.value)
-          if (message) found.push({ node: node.property, message })
-        },
         "Program:exit": (node: AstNode) => reportIfExcess(context, node, found, "scheduled"),
-      }
+      })
     },
   }
-  const snapshotMatchers = new Set(["toMatchSnapshot", "toMatchInlineSnapshot", "toMatchFileSnapshot", "toHaveScreenshot", "toMatchScreenshot"])
   const testsRule = {
     meta: { type: "problem" as const, schema: [] },
-    create(context: any) {
-      if (!/(^|[\\/])test[\\/]/.test(relative(root, context.filename))) return {}
-      return {
-        CallExpression(node: any) {
-          const callee = node.callee
-          if (callee?.type !== "MemberExpression" || callee.computed || callee.property?.type !== "Identifier") return
-          if (snapshotMatchers.has(callee.property.name)) {
-            context.report({ node: callee.property, message: `No snapshots or screenshots: assert what a user can observe (${TESTS_REF}).` })
-          }
-          const argument = node.arguments?.[0]
-          const specifier = argument?.type === "ImportExpression" ? argument.source : argument
-          if (callee.object?.type === "Identifier" && callee.object.name === "vi" && /^(?:mock|doMock)$/.test(callee.property.name)
-            && specifier?.type === "Literal" && typeof specifier.value === "string" && /^(?:\.\.?)?\//.test(specifier.value)) {
-            context.report({ node: specifier, message: `No mocks of your own code: run it, and fake only a service at its network boundary (${TESTS_REF}).` })
-          }
-        },
-        ImportDeclaration(node: any) {
-          if (node.source?.value === "node:test") context.report({ node: node.source, message: `Tests run on Vitest, not node:test (${STACK_REF}).` })
-        },
-      }
-    },
+    create: (context: any) => /(^|[\\/])test[\\/]/.test(relative(root, context.filename)) ? testsVisitors(context, root) : {},
   }
-  const isEnv = (node: any): boolean => node?.type === "MemberExpression" && !node.computed && node.property?.name === "env"
-  const envObject = (node: any): boolean => node?.type === "Identifier" ? node.name === "env" : isEnv(node)
-  const secretsRule = {
-    meta: { type: "problem" as const, schema: [] },
-    create(context: any) {
-      const noDefault = (name: string, fallback: any) => {
-        if ((fallback?.type === "Literal" && typeof fallback.value === "string" && fallback.value !== "") || (fallback?.type === "TemplateLiteral" && fallback.quasis.some((q: any) => q.value.cooked))) {
-          context.report({ node: fallback, message: `No default for ${name}: a missing secret fails at startup instead of running with a known value.` })
-        }
-      }
-      return {
-        MemberExpression(node: any) {
-          const name = node.computed ? (node.property?.type === "Literal" ? node.property.value : undefined) : node.property?.name
-          if (typeof name === "string" && /^VITE_/.test(name) && SECRET_NAME.test(name) && isEnv(node.object) && node.object.object?.type === "MetaProperty") {
-            context.report({ node: node.property, message: "A VITE_ variable is compiled into the page anyone can read: keep the secret in the server's environment." })
-          }
-        },
-        LogicalExpression(node: any) {
-          const left = node.left
-          const name = left?.type === "MemberExpression" && !left.computed ? left.property?.name : undefined
-          if ((node.operator === "??" || node.operator === "||") && typeof name === "string" && SECRET_NAME.test(name) && envObject(left.object)) noDefault(name, node.right)
-        },
-        VariableDeclarator(node: any) {
-          if (node.id?.type !== "ObjectPattern" || !envObject(node.init)) return
-          for (const property of node.id.properties) {
-            const name = property.key?.type === "Identifier" ? property.key.name : property.key?.value
-            if (property.value?.type === "AssignmentPattern" && typeof name === "string" && SECRET_NAME.test(name)) noDefault(name, property.value.right)
-          }
-        },
-      }
-    },
-  }
-  const named = (node: any, names: RegExp): boolean => node?.type === "Identifier" ? names.test(node.name)
-    : node?.type === "MemberExpression" && !node.computed && node.object?.type === "Identifier" && /^(?:window|globalThis|self)$/.test(node.object.name) && names.test(node.property?.name)
+  const secretsRule = { meta: { type: "problem" as const, schema: [] }, create: secretsVisitors }
   const text = (node: any): string | undefined => node?.type === "Literal" && typeof node.value === "string" ? node.value
     : node?.type === "TemplateLiteral" ? node.quasis.map((quasi: any) => quasi.value.cooked ?? "").join("") : undefined
-  /** The SQL pieces of a template or a `+` chain: each value, with the SQL text written just before it. */
-  const sqlParts = (node: any): { before: string; value: any }[] | undefined => {
-    if (node?.type === "TemplateLiteral") return node.expressions.map((value: any, i: number) => ({ before: node.quasis[i]?.value.cooked ?? "", value }))
-    if (node?.type !== "BinaryExpression" || node.operator !== "+") return undefined
-    const flat: any[] = []
-    const walk = (n: any): void => { if (n?.type === "BinaryExpression" && n.operator === "+") { walk(n.left); walk(n.right) } else flat.push(n) }
-    walk(node)
-    let before = ""
-    return flat.flatMap((n) => { const literal = text(n); if (literal !== undefined && n.type === "Literal") { before += literal; return [] } const part = { before, value: n }; before = ""; return [part] })
-  }
-  /** Where an interpolated value lands as data: in quotes, after a comparison, in IN (…), VALUES (…) or a list. A table or column name lands elsewhere. */
-  const VALUE_POSITION = /(?:['"%]|[=<>]|\bLIKE|\bIN\s*\(|\bVALUES\s*\(|,)\s*$/i
-  const placeholders = (n: any) => n?.type === "CallExpression" && n.callee?.property?.name === "join"
   const hazardsRule = {
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
       const inTest = /(^|[\\/])test[\\/]/.test(relative(root, context.filename))
+      const flow = valueFlow(context)
+      const stubMsg = "A stub is left: implement it, or remove what calls it."
       const appSource = /(^|[\\/])apps[\\/][^\\/]+[\\/]src[\\/]/.test(relative(root, context.filename))
+      const sql = sqlCheck(context)
       return {
         ImportExpression(node: any) {
+          stackImport(context, node)
           if (appSource && /^vibestack\/emulate(?:\/|$)/.test(text(node.source) ?? "")) {
             context.report({ node: node.source, message: `An emulator stands in for a service in tests and the project CLI; an application's src/ talks to the real service (${TESTS_REF}).` })
           }
         },
         CallExpression(node: any) {
+          checkWindowOpen(context, flow, node)
+          checkPostMessage(context, node)
+          if (!inTest && stubbed(context.sourceCode, node)) context.report({ node, message: stubMsg })
           const callee = node.callee
           if (callee?.type !== "MemberExpression" || callee.computed) return
-          const method = callee.property?.name
-          const [first, second, third] = node.arguments ?? []
-          if (method === "postMessage" && named(callee.object, /^(?:parent|opener|top)$/) && text(second) === "*") {
-            context.report({ node: second, message: "postMessage to \"*\" hands the message to whatever page embeds or opened this one: name its origin." })
-          }
-          if (method === "open" && named(callee.object, /^window$/) && node.parent?.type === "ExpressionStatement" && !/^_(?:self|parent|top)$/.test(text(second) ?? "") && (third === undefined || (text(third) !== undefined && !/noopener/.test(text(third)!)))) {
-            context.report({ node: callee.property, message: "window.open without \"noopener\" lets the opened page navigate this one: pass \"noopener,noreferrer\" as its third argument." })
-          }
-          const receiver = callee.object?.type === "Identifier" ? callee.object.name : callee.object?.property?.name
-          const sql = method === "prepare" || (method === "exec" && /sql|db|database/i.test(receiver ?? ""))
-          const injected = sql ? sqlParts(first)?.find(({ before, value }) => VALUE_POSITION.test(before) && !placeholders(value)) : undefined
-          if (injected) {
-            context.report({ node: injected.value, message: "SQL built by interpolation runs what the value says: write ? placeholders and pass the values as bindings." })
-          }
+          const [first] = node.arguments ?? []
+          sql(node, first)
         },
         ThrowStatement(node: any) {
-          if (inTest) return
-          const made = node.argument
-          if ((made?.type === "NewExpression" || made?.type === "CallExpression") && /\bnot (?:yet )?implemented\b/i.test(text(made.arguments?.[0]) ?? "")) {
-            context.report({ node, message: "A stub is left: implement it, or remove what calls it." })
-          }
+          if (!inTest && stubbed(context.sourceCode, node)) context.report({ node, message: stubMsg })
         },
+        NewExpression(node: any) {
+          if (!inTest && stubbed(context.sourceCode, node)) context.report({ node, message: stubMsg })
+        },
+        MemberExpression(node: any) {
+          if (windowEval(context.sourceCode, node)) context.report({ node, message: "eval runs a string as code: call a function instead." })
+        },
+        TSNonNullExpression(node: any) { if (!inTest) context.report({ node, message: NON_NULL_MESSAGE }) },
+        TSAsExpression(node: any) { if (!inTest) reportCast(context, node) },
+        TSTypeAssertion(node: any) { if (!inTest) reportCast(context, node) },
+        "PropertyDefinition[definite=true], VariableDeclarator[definite=true]"(node: any) { if (!inTest && writtenDefinite(context.sourceCode, node)) context.report({ node, message: DEFINITE_MESSAGE }) },
       }
     },
   }
-  return { rules: { comments: commentsRule, effects: effectsRule, tests: testsRule, secrets: secretsRule, hazards: hazardsRule } }
+  return { rules: { comments: commentsRule, effects: effectsRule, tests: testsRule, secrets: secretsRule, hazards: hazardsRule, console: consoleRule } }
 }
 
 /** Whether an import names a copy of the machine runtime, under any extension it resolves by: the rules hold every spelling to them. */
@@ -1307,8 +2364,12 @@ const CHECKS_REF = 'SPEC.md, "Checked values"'
 const CHECKED_TYPE = /^Valid[A-Z0-9_]/
 /** Whether an import is of a generated module, whose `Valid…` types are checks. */
 const isGenerated = (source: unknown): boolean => typeof source === "string" && /(?:^|\/)gen\/[^/]+$/.test(source)
-/** Where a value goes out as text: a log, or a string made of it. */
-const SPOKEN = /^(?:console|Console)\.\w+$|^Effect\.log\w*$|^String$/
+/** Where a value goes out as text: a log, a log's or a span's annotation, a defect, or a string made of it. */
+const SPOKEN = /^(?:console|Console)\.\w+$|^Effect\.(?:log\w*|annotate\w*|withSpan\w*|makeSpan\w*|useSpan|die\w*)$|^(?:Cause|Exit)\.die\w*$|^String$/
+/** The errors the platform prints with their message and cause; an error class of the program's own is a typed failure, as `Effect.fail` is. */
+const BUILTIN_ERRORS = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError)$/
+/** What speaks a value it is handed as a function: a spoken callee, or `Effect.orDie`, which makes a failure a defect. */
+const SINKS = new RegExp(`${SPOKEN.source}|^Effect\\.orDie$`)
 /** What makes text of a list or a record by its elements: a secret among them goes out with it. */
 const TEXT_OF = new Set(["join", "toString", "toLocaleString"])
 /** A declassify function that hands what a secret holds to one sink, which its name says: `declassifyToAuthorization`. */
@@ -1399,6 +2460,219 @@ function createRuntimeTypeMatcher(
   return inspect
 }
 
+/** What a `!` outside tests is told: it asserts a value is there without looking. */
+const NON_NULL_MESSAGE = "A `!` claims the value is there without checking: test for null or undefined and handle it or throw an error that says what was missing, or parse the value into a type that has it."
+
+/** TypeScript's SymbolFlags.Optional, which a field marked `?` or made by Partial carries. */
+const OPTIONAL_FIELD = 1 << 24
+
+/** What a `!` on a declaration outside tests is told: it asserts the value is assigned before anything reads it. */
+const DEFINITE_MESSAGE = "A `!` on a declaration claims it is assigned before it is read, without checking: assign it where it is declared or in the constructor, or type it with undefined and check it where it is read."
+
+/** Whether a declaration marked definite has the `!` written before its type, as a parser that marks a loop's binding definite, VibeLang's `for try`, does not. */
+const writtenDefinite = (sourceCode: any, node: any): boolean => {
+  const annotation = node.typeAnnotation ?? node.id?.typeAnnotation
+  return annotation !== undefined && annotation !== null && sourceCode.getTokenBefore(annotation)?.value === "!"
+}
+
+/** The types a cast compares nothing against: any and unknown. */
+const LOOSE_CAST = /^TS(?:Any|Unknown)Keyword$/
+
+/** The value under casts to unknown or any, which pass a value through to a type it does not fit. */
+function underLooseCasts(node: any): any {
+  let inner = node
+  while ((inner?.type === "TSAsExpression" || inner?.type === "TSTypeAssertion") && LOOSE_CAST.test(inner.typeAnnotation?.type ?? "")) inner = inner.expression
+  return inner
+}
+
+/** The required fields a cast of an object literal hides: those the closest member of the target type needs and the literal lacks. None when the literal fits a member, is empty, or either side is any, unknown or not an object. */
+function fieldsCastHides(checker: any, literal: any, target: any, spreads: readonly any[]): string[] {
+  if (literal.isUnion?.()) return [...new Set((literal.types as any[]).flatMap((part) => fieldsCastHides(checker, part, target, spreads)))]
+  const loose = checker.getAnyType().flags | checker.getUnknownType().flags
+  const nullish = checker.getNullType().flags | checker.getUndefinedType().flags
+  if ((literal.flags & loose) || spreads.some((spread) => (spread.flags & loose) || spread.isTypeParameter?.())) return []
+  const members = (target.isUnion?.() ? target.types : [target]).filter((member: any) => !(member.flags & nullish))
+  let fewest: string[] | undefined
+  for (const member of members) {
+    if ((member.flags & loose) || member.isTypeParameter?.()) return []
+    const missing = (checker.getPropertiesOfType(member) as any[])
+      .filter((field) => !(field.flags & OPTIONAL_FIELD) && !String(field.escapedName).startsWith("__") && !checker.getPropertyOfType(literal, field.getName()))
+      .map((field) => field.getName() as string)
+    if (missing.length === 0) return []
+    if (!fewest || missing.length < fewest.length) fewest = missing
+  }
+  return fewest ?? []
+}
+
+/** The required fields, by their path from the cast value, that an object literal, the literals of an array or the literals nested in one lack against the type each is cast to. */
+function hiddenFields(checker: any, map: any, node: any, target: any, prefix: string, depth: number): string[] {
+  const value = underLooseCasts(node)
+  const nullish = checker.getNullType().flags | checker.getUndefinedType().flags
+  const present = target.isUnion?.() ? (target.types as any[]).filter((member) => !(member.flags & nullish)) : [target]
+  const type = present.length === 1 ? present[0] : target
+  if (depth > 4) return []
+  if (value?.type === "ArrayExpression") {
+    const tuple = checker.isTupleType(type)
+    if (!tuple && !checker.isArrayType(type)) return []
+    const [element] = checker.getTypeArguments(type) as any[]
+    return [...new Set((value.elements as any[]).flatMap((item, index) => {
+      const of = tuple ? checker.getTypeArguments(type)[index] : element
+      return item && of ? hiddenFields(checker, map, item, of, prefix, depth + 1) : []
+    }))]
+  }
+  if (value?.type !== "ObjectExpression" || value.properties.length === 0 || !map.has(value)) return []
+  const spreads = value.properties.filter((p: any) => p.type === "SpreadElement" && map.has(p.argument)).map((p: any) => checker.getTypeAtLocation(map.get(p.argument)))
+  const missing = fieldsCastHides(checker, checker.getTypeAtLocation(map.get(value)), type, spreads)
+  if (missing.length > 0) return missing.map((field) => `${prefix}${field}`)
+  return (value.properties as any[]).flatMap((property) => {
+    const key = property.type !== "Property" || property.computed ? undefined : property.key.type === "Identifier" ? property.key.name : typeof property.key.value === "string" ? property.key.value : undefined
+    const field = key === undefined ? undefined : checker.getPropertyOfType(type, key)
+    return field ? hiddenFields(checker, map, property.value, checker.getTypeOfSymbol(field), `${prefix}${key}.`, depth + 1) : []
+  })
+}
+
+/**
+ * Whether a cast drops null or undefined from a value that may hold one, as a `!` does, without a check: the value, less
+ * null and undefined, already fits the target. A target that may itself hold undefined, a type parameter left open,
+ * passes only when `member` says the value is not a collection read or is one its collection was checked for.
+ */
+function dropsNullish(checker: any, from: any, target: any, member = false): boolean {
+  const loose = checker.getAnyType().flags | checker.getUnknownType().flags
+  const nullish = checker.getNullType().flags | checker.getUndefinedType().flags | checker.getVoidType().flags
+  const members = (type: any): any[] => type.isUnion?.() ? type.types : [type]
+  const open = (member: any) => {
+    if (!member.isTypeParameter?.() && !(member.objectType && member.indexType) && !(member.checkType && member.extendsType)) return false
+    const constraint = checker.getBaseConstraintOfType(member)
+    return !constraint || (constraint.flags & loose) !== 0 || members(constraint).some((part) => part.flags & nullish)
+  }
+  if ((from.flags & loose) || members(target).some((part) => (part.flags & (loose | nullish)) || (member && open(part)))) return false
+  const [absent, present] = [members(from).filter((member) => member.flags & nullish), members(from).filter((member) => !(member.flags & nullish))]
+  return absent.length > 0 && present.length > 0 && checker.isTypeAssignableTo(checker.getNonNullableType(from), target)
+}
+
+const COLLECTION_READS = new Set(["get", "at", "pop", "shift", "find", "findLast"])
+
+/** The callee of a value that reads one item from a collection, `c.get(k)`, `c.at(i)`, `c.pop()`, `c.shift()`, `c.find(f)` or `c.findLast(f)`. */
+function collectionRead(value: any): any {
+  const callee = value?.type === "CallExpression" ? value.callee : undefined
+  return callee?.type === "MemberExpression" && !callee.computed && COLLECTION_READS.has(callee.property?.name) ? callee : undefined
+}
+
+/**
+ * Whether a collection read is checked where it is made: `c.get(k)` where `c.has(k)` holds, or `c.pop()`, `c.shift()`,
+ * `c.at(0)` or `c.at(-1)` where `c.length` is above zero. It holds on the branch of an `if`, a `?:`, an `&&` or an `||`
+ * whose test implies it, in the body of a `while` or `for` whose test does, or after an earlier `if` whose test implies it does not and whose branch leaves with return,
+ * throw, continue or break, or fills the collection with `c.set(k, …)` or `c.push(…)`, when no code that runs between takes
+ * from that collection: a delete, clear, pop, shift or splice of it or a length set on it, there or in a function called
+ * there, and not in a string, a comment or a function only kept for later.
+ */
+function membershipChecked(sourceCode: any, node: any, value: any): boolean {
+  const callee = collectionRead(value)
+  const squash = (text: string) => text.replace(/\s+/g, "")
+  const [name, args] = [callee?.property.name, (value?.arguments ?? []).map((arg: any) => squash(sourceCode.getText(arg)))]
+  const keyed = name === "get" && args.length === 1
+  const end = (name === "pop" || name === "shift") && args.length === 0 || name === "at" && (args[0] === "0" || args[0] === "-1")
+  if (!keyed && !end) return false
+  const object = squash(sourceCode.getText(callee.object))
+  const same = (at: any) => squash(sourceCode.getText(at)) === object
+  const call = (at: any, method: RegExp) => at?.type === "CallExpression" && at.callee.type === "MemberExpression" && !at.callee.computed && method.test(at.callee.property.name) && same(at.callee.object)
+  const length = (at: any) => at?.type === "MemberExpression" && !at.computed && at.property.name === "length" && same(at.object)
+  const ZERO: Record<string, [number, boolean]> = { ">": [0, true], "!==": [0, true], "!=": [0, true], ">=": [1, true], "===": [0, false], "==": [0, false], "<": [1, false], "<=": [0, false] }
+  const polarity = (test: any): boolean | undefined => {
+    if (keyed) return call(test, /^has$/) && test.arguments.length === 1 && squash(sourceCode.getText(test.arguments[0])) === args[0] ? true : undefined
+    if (length(test)) return true
+    const [bound, above] = test.type === "BinaryExpression" && length(test.left) && test.right.type === "Literal" ? ZERO[test.operator] ?? [] : []
+    return bound !== undefined && test.right.value === bound ? above : undefined
+  }
+  const says = (test: any, outcome: boolean): boolean | undefined => {
+    if (test.type === "TSNonNullExpression" || test.type === "TSAsExpression" || test.type === "ChainExpression") return says(test.expression, outcome)
+    if (test.type === "UnaryExpression" && test.operator === "!") return says(test.argument, !outcome)
+    if (test.type === "LogicalExpression" && (test.operator === "&&" || test.operator === "||")) {
+      const [left, right] = [says(test.left, outcome), says(test.right, outcome)]
+      return outcome === (test.operator === "&&") ? left ?? right : left === right ? left : undefined
+    }
+    const literal = test.type === "BinaryExpression" && /^[!=]==?$/.test(test.operator) ? [test.left, test.right].findIndex((side) => side.type === "Literal" && typeof side.value === "boolean") : -1
+    if (literal >= 0) {
+      const [side, other] = literal === 0 ? [test.left, test.right] : [test.right, test.left]
+      return says(other, outcome === test.operator.startsWith("=") ? side.value : !side.value)
+    }
+    const at = polarity(test)
+    return at === undefined ? undefined : outcome === at
+  }
+  const takes = (from: number) => {
+    const to = node.range[0], methods = keyed ? /^(?:delete|clear)$/ : /^(?:pop|shift|splice)$/
+    const inside = (at: any) => at && typeof at.type === "string" && at.range[1] > from && at.range[0] < to
+    const children = (at: any): any[] => (sourceCode.visitorKeys[at.type] ?? []).flatMap((key: string) => [at[key]].flat()).filter(inside)
+    const called = new Set<string>()
+    const collect = (at: any): void => { if (at.type === "CallExpression" && at.callee.type === "Identifier" && at.range[0] >= from) called.add(at.callee.name); children(at).forEach(collect) }
+    collect(sourceCode.ast)
+    const runs = (fn: any) => fn.range[0] < from || ((fn.parent?.type === "CallExpression" || fn.parent?.type === "NewExpression") && (fn.parent.callee === fn || fn.parent.arguments.includes(fn)))
+      || called.has(fn.id?.name ?? (fn.parent?.type === "VariableDeclarator" && fn.parent.init === fn ? fn.parent.id.name : ""))
+    const visit = (at: any): boolean => {
+      if (/^(?:Arrow)?Function(?:Expression|Declaration)$/.test(at.type) && !runs(at)) return false
+      if (at.range[0] >= from && (call(at, methods) || (!keyed && (at.type === "AssignmentExpression" ? length(at.left) : at.type === "UpdateExpression" && length(at.argument))))) return true
+      return children(at).some(visit)
+    }
+    return visit(sourceCode.ast)
+  }
+  const fills = (statement: any): boolean => statement?.type === "BlockStatement" ? statement.body.some(fills)
+    : statement?.type === "ExpressionStatement" && (keyed ? call(statement.expression, /^set$/) && squash(sourceCode.getText(statement.expression.arguments[0] ?? statement)) === args[0] : call(statement.expression, /^(?:push|unshift)$/) && statement.expression.arguments.length > 0)
+  const leaves = (statement: any): boolean => /^(?:Return|Throw|Continue|Break)Statement$/.test(statement?.type ?? "") || (statement?.type === "BlockStatement" && leaves(statement.body.at(-1)))
+  for (let at = node, parent = node.parent; parent; at = parent, parent = parent.parent) {
+    const loop = (parent.type === "WhileStatement" || parent.type === "ForStatement") && at === parent.body
+    const test = loop ? parent.test : parent.type === "IfStatement" || parent.type === "ConditionalExpression" ? parent.test : parent.type === "LogicalExpression" && at === parent.right ? parent.left : undefined
+    const outcome = loop ? true : parent.type === "LogicalExpression" ? { "&&": true, "||": false }[parent.operator as string] : at === parent.consequent ? true : at === parent.alternate ? false : undefined
+    if (test && test !== at && outcome !== undefined && says(test, outcome) === true && !takes(test.range[1])) return true
+    if (/^(?:Arrow)?Function(?:Expression|Declaration)$/.test(parent.type)) return false
+    const body = parent.type === "BlockStatement" || parent.type === "Program" ? parent.body : parent.type === "SwitchCase" ? parent.consequent : undefined
+    if (body?.slice(0, body.indexOf(at)).some((statement: any) => statement.type === "IfStatement" && says(statement.test, false) === true && (leaves(statement.consequent) || fills(statement.consequent)) && !takes(statement.range[1]))) return true
+  }
+  return false
+}
+
+/** Whether a value cast inside a callback was checked by a condition around the callback: `if (x !== undefined) run(() => x as T)`. */
+function checkedOutside(sourceCode: any, node: any, value: any): boolean {
+  const text = sourceCode.getText(value)
+  const mentions = new RegExp(`(?:^|[^\\w$.])${text.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")}(?![\\w$])`)
+  let inner = false
+  for (let at = node.parent; at; at = at.parent) {
+    if (/^(?:Arrow)?Function(?:Expression|Declaration)$/.test(at.type)) { if (inner && at.type === "FunctionDeclaration") return false; inner = true; continue }
+    if (!inner) continue
+    const test = at.type === "IfStatement" || at.type === "ConditionalExpression" ? at.test : at.type === "LogicalExpression" && at.operator === "&&" ? at.left : undefined
+    if (test && mentions.test(sourceCode.getText(test))) return true
+  }
+  return false
+}
+
+/** Reports a cast that hides what a value lacks: null or undefined it may hold, dropped without a check, or a required field an object literal does not have. A cast to a proof, a checked value or a secret is machine/casts' to answer. */
+function reportCast(context: any, node: any): void {
+  const services = context.sourceCode.parserServices
+  const checker = services?.program?.getTypeChecker()
+  const map = services?.esTreeNodeToTSNodeMap
+  const target = node.typeAnnotation
+  if (!checker || !map?.has(target) || LOOSE_CAST.test(target.type)) return
+  const written = context.sourceCode.getText(target)
+  if (written === "const") return
+  const value = underLooseCasts(node.expression)
+  const targetType = checker.getTypeFromTypeNode(map.get(target))
+  const from = map.has(value) ? checker.getTypeAtLocation(map.get(value)) : undefined
+  if (from && dropsNullish(checker, from, targetType, !collectionRead(value) || membershipChecked(context.sourceCode, node, value))) {
+    const remedy = checkedOutside(context.sourceCode, node, value)
+      ? "the check around the callback does not reach into it, since what it checked may change before the callback runs: copy the checked value into a const before the callback and use that"
+      : dropsNullish(checker, from, targetType, true)
+        ? "test for null or undefined and handle it or throw an error that says what was missing, or parse the value into a type that has it"
+        : "the type parameter may itself hold undefined, so check the collection rather than the value: read it where has() or a length above zero holds, or after an if that returns, continues or fills it when they do not"
+    context.report({ node, message: `This cast to ${written} claims the value is there without checking: ${remedy}.` })
+    return
+  }
+  if (/\bSecret[A-Z0-9_]/.test(written) || [RUNTIME_BRAND_SYMBOLS, RUNTIME_CHECKED_SYMBOLS, RUNTIME_SECRET_SYMBOLS].some((symbols) => createRuntimeTypeMatcher(checker, symbols)(targetType, 3))) return
+  if (map.has(value) && checker.isTypeAssignableTo(checker.getTypeAtLocation(map.get(value)), targetType)) return
+  const missing = hiddenFields(checker, map, value, targetType, "", 0)
+  if (missing.length === 0) return
+  const named = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`
+  context.report({ node, message: `This cast to ${written} hides that the object has no ${named}: give it ${missing.length === 1 ? "that field" : "those fields"}, so the compiler checks the value whole.` })
+}
+
 function isRequireRuntime(node: any): boolean {
   return node?.type === "CallExpression"
     && !node.optional
@@ -1462,6 +2736,273 @@ function createMachineOnlyRule(
   }
 }
 
+/** What a name imported from Effect or node:console is called where it comes from: `import { log } from "effect/Effect"` makes `log` Effect.log, `import * as C from "node:console"` makes `C` console. */
+const importedName = (def: any): string | undefined => {
+  const source = def?.type === "ImportBinding" ? def.parent?.source?.value : undefined
+  const module = source === "effect" ? "" : /^(?:node:)?console$/.test(source ?? "") ? "console" : /^effect\/(\w+)$/.exec(source ?? "")?.[1]
+  if (module === undefined) return undefined
+  const imported = def.node.type === "ImportSpecifier" ? def.node.imported?.name ?? def.node.imported?.value : undefined
+  return imported === undefined ? module || undefined : module ? `${module}.${imported}` : imported
+}
+/** What a callee or a value is called where it comes from, through `const` aliases, destructuring and imports and without a leading globalThis, window or self: `const { log } = console` makes `log` console.log. */
+const dottedName = (context: any, node: any, seen = new Set<unknown>()): string | undefined => {
+  const at = bare(node)
+  if (at?.type === "Identifier") {
+    const def = variableOf(context.sourceCode, at)?.defs[0]
+    const imported = importedName(def)
+    if (imported) return imported
+    const declarator = def?.type === "Variable" && def.node.parent?.kind === "const" && def.node.init && !seen.has(def.node) ? def.node : undefined
+    if (!declarator) return at.name
+    seen.add(declarator)
+    if (declarator.id === def.name) return /^(?:Identifier|MemberExpression|ChainExpression)$/.test(declarator.init.type) ? dottedName(context, declarator.init, seen) : at.name
+    const bound = constBinding(context, at)
+    const object = bound?.key !== undefined && !bound.defaulted ? dottedName(context, bound.init, seen) : undefined
+    return object ? (/^(?:globalThis|window|self)$/.test(object) ? bound!.key : `${object}.${bound!.key}`) : at.name
+  }
+  const object = at?.type === "MemberExpression" ? dottedName(context, at.object, seen) : undefined
+  const property = object && memberPropName(at)
+  return property && (/^(?:globalThis|window|self)$/.test(object) ? property : `${object}.${property}`)
+}
+/** Whether a callee speaks what it is given: a log, an annotation, a defect, String, or an error the platform prints, called with or without `new`. */
+const speaks = (context: any, callee: any): boolean => {
+  const name = dottedName(context, callee) ?? ""
+  const at = bare(callee)
+  return SPOKEN.test(name) || (BUILTIN_ERRORS.test(name) && (at?.type !== "Identifier" || at.name !== name || isGlobal(context, at)))
+}
+/** What a generated module declares: its secret types, and the fields of each of its interfaces with the type each is written with. */
+type GenModule = { names: Set<string>; fields: Map<string, Map<string, string>> }
+const genModuleCache = new Map<string, { mtime: number; module: GenModule }>()
+/** The fields of a one-line interface body, `name: SecretName; sent: number`, split where no bracket is open. */
+const fieldsOf = (body: string): Map<string, string> => {
+  const fields = new Map<string, string>()
+  let depth = 0
+  let start = 0
+  for (let i = 0; i <= body.length; i++) {
+    const c = body[i]
+    if (c === "{" || c === "(" || c === "[" || c === "<") depth++
+    else if (c === "}" || c === ")" || c === "]" || c === ">") depth--
+    else if ((c === ";" && depth === 0) || i === body.length) {
+      const field = /^\s*(?:readonly\s+)?(\w+)\??\s*:\s*([\s\S]*?)\s*$/.exec(body.slice(start, i))
+      if (field) fields.set(field[1]!, field[2]!)
+      start = i + 1
+    }
+  }
+  return fields
+}
+/** What the generated module a file imports declares, read from its gen/<name>.ts; nothing when that cannot be read. */
+const genModule = (file: string, source: string): GenModule | undefined => {
+  const target = `${resolve(dirname(file), source).replace(/\.effect\.vibe$|\.[cm]?[jt]s$|\.vibe$/, "")}.ts`
+  try {
+    const mtime = statSync(target).mtimeMs
+    const cached = genModuleCache.get(target)
+    if (cached?.mtime === mtime) return cached.module
+    const text = readFileSync(target, "utf8")
+    const names = new Set([...text.matchAll(/^export type (\w+) = Secret</gm)].map((match) => match[1]!))
+    const fields = new Map([...text.matchAll(/^export interface (\w+) \{(.*)\}\s*$/gm)].map((match) => [match[1]!, fieldsOf(match[2]!)] as const))
+    const module = { names, fields }
+    genModuleCache.set(target, { mtime, module })
+    return module
+  } catch {
+    return undefined
+  }
+}
+/** Generic types whose arguments a value of them holds, so that one of secrets is spoken with them. */
+const HOLDERS = /^(?:Array|ReadonlyArray|Set|ReadonlySet|Map|ReadonlyMap|Record|Readonly|Partial|Required|Option|NonEmptyArray|NonEmptyReadonlyArray)$/
+/** Generic types whose first argument is each of their elements, and those that are the type they are given. */
+const LISTS = /^(?:Array|ReadonlyArray|Set|ReadonlySet|NonEmptyArray|NonEmptyReadonlyArray)$/
+const SAME_SHAPE = /^(?:Readonly|Partial|Required)$/
+/** What a step of a pipe does to the value it is given: `Effect.orDie`, a tap, a retry or a span leave it as it was. */
+const KEEPS_VALUE = /^Effect\.(?:orDie\w*|tap\w*|retry\w*|withSpan|withLogSpan|mapError|ensuring|timeout)$/
+/** The path of keys a part of a value is read by: a property's name, an element's index, or `...` for what a rest takes. */
+type KeyPath = (string | number)[]
+/** Where a name in a pattern is bound: the type written on it or on the pattern it is in, or, without one, the outermost pattern; and the keys it is read by from there. */
+const boundIn = (name: any): { type?: any; top: any; path: KeyPath } => {
+  const path: KeyPath = []
+  let at = name
+  for (;;) {
+    if (at.typeAnnotation) return { type: at.typeAnnotation, top: at, path }
+    const parent = at.parent
+    if (parent?.type === "AssignmentPattern" && parent.left === at) at = parent
+    else if (parent?.type === "RestElement") {
+      if (parent.parent?.type === "ObjectPattern" || parent.parent?.type === "ArrayPattern") path.unshift("...")
+      at = parent
+    } else if (parent?.type === "Property" && parent.value === at && parent.parent?.type === "ObjectPattern") {
+      const key = parent.computed ? extractStaticString(parent.key) : parent.key?.name ?? parent.key?.value
+      if (key === undefined) return { top: at, path: ["?"] }
+      path.unshift(String(key))
+      at = parent.parent
+    } else if (parent?.type === "ArrayPattern") {
+      path.unshift(parent.elements.indexOf(at))
+      at = parent
+    } else return { top: at, path }
+  }
+}
+/**
+ * Where a file has no types, as a `.vibe` file has not, what holds a secret by what it says: a name declared with a
+ * type its generated module declares secret, or a part of one read by its field or its index, a field of a state its
+ * generated module declares with one, a name bound to one by a declaration never assigned again, a value decoded
+ * through `Schemas.Secret…`, and a list or a record of one.
+ */
+const syntacticSecrets = (context: any) => {
+  const imports = new Map<string, { module: GenModule | undefined; name: string }>()
+  const spaces = new Map<string, GenModule | undefined>()
+  const schemas = new Map<string, GenModule | undefined>()
+  const aliases = new Map<string, any>()
+  const interfaces = new Map<string, any>()
+  const secret = (module: GenModule | undefined, name: string | undefined) => name !== undefined && (module ? module.names.has(name) : SECRET_TYPE.test(name))
+  const genText = (module: GenModule, text: string, path: KeyPath, depth: number): boolean => {
+    const list = /^(?:readonly\s+)?(\w+)\[\]$/.exec(text) ?? /^(?:Readonly)?Array<(\w+)>$/.exec(text)
+    if (list) return path.length === 0 || typeof path[0] === "number" ? genText(module, list[1]!, path.slice(1), depth) : path[0] === "..." && genText(module, text, path.slice(1), depth)
+    if (/^\w+$/.test(text)) return genAt(module, text, path, depth)
+    return path.length === 0 && [...module.names, ...module.fields.keys()].some((name) => new RegExp(`\\b${name}\\b`).test(text) && genAt(module, name, [], depth))
+  }
+  const genAt = (module: GenModule | undefined, name: string, path: KeyPath, depth = 4): boolean => {
+    if (secret(module, name)) return path.length === 0
+    const fields = module?.fields.get(name)
+    if (!fields || depth <= 0) return false
+    if (path.length === 0) return [...fields.values()].some((text) => genText(module!, text, [], depth - 1))
+    const text = typeof path[0] === "string" ? fields.get(path[0]) : undefined
+    return path[0] === "..." ? genAt(module, name, path.slice(1), depth) : text !== undefined && genText(module!, text, path.slice(1), depth - 1)
+  }
+  const members = (list: any[], path: KeyPath, depth: number): boolean => {
+    if (path.length === 0) return list.some((member) => member.type === "TSPropertySignature" && secretAt(member.typeAnnotation, [], depth))
+    if (path[0] === "...") return members(list, path.slice(1), depth)
+    const member = list.find((m) => m.type === "TSPropertySignature" && (m.key?.name ?? m.key?.value) === path[0])
+    return Boolean(member) && secretAt(member.typeAnnotation, path.slice(1), depth)
+  }
+  const element = (type: any, path: KeyPath, depth: number): boolean => path.length === 0 || typeof path[0] === "number" ? secretAt(type, path.slice(1), depth) : false
+  const secretAt = (type: any, path: KeyPath, depth = 4): boolean => {
+    if (depth < 0) return false
+    switch (type?.type) {
+      case "TSTypeAnnotation": case "TSTypeOperator": case "TSOptionalType": case "TSNamedTupleMember": return secretAt(type.typeAnnotation ?? type.elementType, path, depth)
+      case "TSRestType": return secretAt(type.typeAnnotation, path[0] === "..." ? path.slice(1) : path, depth)
+      case "TSUnionType": case "TSIntersectionType": return type.types.some((member: any) => secretAt(member, path, depth))
+      case "TSArrayType": return path[0] === "..." ? secretAt(type, path.slice(1), depth) : element(type.elementType, path, depth)
+      case "TSTupleType": {
+        if (path.length === 0 || path[0] === "...") return type.elementTypes.some((member: any) => secretAt(member, path.slice(1), depth))
+        const at = typeof path[0] === "number" ? type.elementTypes[path[0]] ?? type.elementTypes.at(-1) : undefined
+        return Boolean(at) && secretAt(at?.type === "TSRestType" ? at.typeAnnotation : at, at?.type === "TSRestType" ? path : path.slice(1), depth)
+      }
+      case "TSTypeLiteral": return members(type.members, path, depth)
+      case "TSTypeReference": {
+        const name = type.typeName
+        const args = (type.typeArguments ?? type.typeParameters)?.params ?? []
+        if (name?.type === "TSQualifiedName" && name.left?.type === "Identifier" && spaces.has(name.left.name)) return genAt(spaces.get(name.left.name), name.right?.name, path)
+        const local = name?.type === "Identifier" ? name.name : undefined
+        if (local !== undefined && imports.has(local)) return genAt(imports.get(local)!.module, imports.get(local)!.name, path)
+        if (local !== undefined && aliases.has(local)) return secretAt(aliases.get(local), path, depth - 1)
+        if (local !== undefined && interfaces.has(local)) return members(interfaces.get(local), path, depth - 1)
+        const last = name?.type === "TSQualifiedName" ? name.right?.name : local
+        if (!HOLDERS.test(last ?? "")) return false
+        if (path.length === 0) return args.some((arg: any) => secretAt(arg, [], depth))
+        if (SAME_SHAPE.test(last)) return secretAt(args[0], path, depth)
+        if (LISTS.test(last)) return path[0] === "..." ? secretAt(type, path.slice(1), depth) : element(args[0], path, depth)
+        return last === "Record" && typeof path[0] === "string" && secretAt(args[1], path.slice(1), depth)
+      }
+      default: return false
+    }
+  }
+  const schemaOf = (node: any): boolean => {
+    if (node?.type !== "MemberExpression") return false
+    const object = node.object
+    if (object?.type === "Identifier" && schemas.has(object.name)) return secret(schemas.get(object.name), memberPropName(node))
+    return object?.type === "MemberExpression" && memberPropName(object) === "Schemas" && object.object?.type === "Identifier" && spaces.has(object.object.name) && secret(spaces.get(object.object.name), memberPropName(node))
+  }
+  const decoder = (call: any): boolean => call?.type === "CallExpression" && call.callee?.type === "MemberExpression" && /^(?:decode|validate)/.test(memberPropName(call.callee) ?? "") && schemaOf(call.arguments?.[0])
+  const unwrapped = (node: any): any => node?.type === "AwaitExpression" || (node?.type === "YieldExpression" && node.delegate) ? unwrapped(node.argument)
+    : node?.type === "ChainExpression" || node?.type === "TSNonNullExpression" ? unwrapped(node.expression) : node
+  const decoded = (init: any, depth = 3): boolean => {
+    const at = bare(unwrapped(init))
+    if (at?.type !== "CallExpression" || depth <= 0) return false
+    const callee = bare(at.callee)
+    const keeps = (stage: any) => KEEPS_VALUE.test(dottedName(context, stage?.type === "CallExpression" ? stage.callee : stage) ?? "")
+    if (callee?.type === "MemberExpression" && memberPropName(callee) === "pipe") return at.arguments.every(keeps) && decoded(callee.object, depth - 1)
+    if (KEEPS_VALUE.test(dottedName(context, callee) ?? "")) return decoded(at.arguments[0], depth - 1)
+    const inner = callee?.type === "CallExpression" ? callee : at
+    if (decoder(inner)) return inner !== at || at.arguments.length > 1
+    const bound = callee?.type === "Identifier" ? constBinding(context, callee) : undefined
+    return bound?.key === undefined && decoder(bare(bound?.init))
+  }
+  const valueAt = (node: any, path: KeyPath, depth: number): boolean => {
+    const at = unwrapped(node)
+    switch (at?.type) {
+      case "Identifier": {
+        const variable = variableOf(context.sourceCode, at)
+        const def = variable?.defs[0]
+        if (!def || (def.type !== "Parameter" && def.type !== "Variable")) return false
+        const bound = boundIn(def.name)
+        const full = [...bound.path, ...path]
+        if (bound.type) return secretAt(bound.type, full)
+        const declarator = def.type === "Variable" && def.node.id === bound.top ? def.node : undefined
+        if (!declarator?.init || depth <= 0 || full.includes("?")) return false
+        if (def.parent?.kind !== "const" && variable.references.some((reference: any) => reference.isWrite() && !reference.init)) return false
+        return (full.length === 0 && decoded(declarator.init)) || valueAt(declarator.init, full, depth - 1)
+      }
+      case "MemberExpression": {
+        const key = at.computed ? (at.property?.type === "Literal" && typeof at.property.value === "number" ? at.property.value : extractStaticString(at.property)) : at.property?.name
+        return key !== undefined && valueAt(at.object, [key, ...path], depth)
+      }
+      case "ArrayExpression":
+        return path.length === 0 ? at.elements.some((item: any) => valueAt(item, [], depth)) : typeof path[0] === "number" && valueAt(at.elements[path[0]], path.slice(1), depth)
+      case "ObjectExpression": return at.properties.some((property: any) => property.type === "SpreadElement" ? valueAt(property.argument, path, depth)
+        : path.length === 0 ? valueAt(property.value, [], depth) : (property.computed ? extractStaticString(property.key) : property.key?.name ?? property.key?.value) === path[0] && valueAt(property.value, path.slice(1), depth))
+      case "Property": return valueAt(at.value, path, depth)
+      case "SpreadElement": return valueAt(at.argument, path, depth)
+      case "ConditionalExpression": return valueAt(at.consequent, path, depth) || valueAt(at.alternate, path, depth)
+      case "LogicalExpression": return valueAt(at.left, path, depth) || valueAt(at.right, path, depth)
+      default: return false
+    }
+  }
+  const holds = (node: any): boolean => valueAt(node, [], 3)
+  const holdsAt = (node: any, path: KeyPath): boolean => valueAt(node, path, 3)
+  const declare = (node: any) => {
+    const declared = node?.type === "ExportNamedDeclaration" ? node.declaration : node
+    if (declared?.type === "TSTypeAliasDeclaration") aliases.set(declared.id.name, declared.typeAnnotation)
+    if (declared?.type === "TSInterfaceDeclaration") interfaces.set(declared.id.name, declared.body.body)
+    if (declared?.type !== "ImportDeclaration" || !isGenerated(declared.source?.value)) return
+    const module = genModule(context.filename, declared.source.value)
+    for (const specifier of declared.specifiers ?? []) {
+      const imported = specifier.imported?.name ?? specifier.imported?.value
+      if (specifier.type === "ImportNamespaceSpecifier") spaces.set(specifier.local.name, module)
+      else if (specifier.type === "ImportSpecifier" && imported === "Schemas") schemas.set(specifier.local.name, module)
+      else if (specifier.type === "ImportSpecifier") imports.set(specifier.local.name, { module, name: imported })
+    }
+  }
+  const visitors: Visitors = {
+    Program(node) {
+      for (const statement of node.body ?? []) declare(statement)
+    },
+  }
+  return { holds, holdsAt, visitors }
+}
+
+/** The type arguments of a generic type, `[A, E, R]` of an `Effect<A, E, R>`; none of another type. */
+const typeArgumentsOf = (checker: any, type: any): any[] => checker.getTypeArguments && type?.objectFlags & 4 ? [...checker.getTypeArguments(type)] : []
+/** The types of the parameters of the functions a contextual type allows, as `sink` sees them. */
+const parameterTypes = (checker: any, type: any, at: any): any[] => (type ? (type.isUnion?.() ? type.types : [type]) : [])
+  .flatMap((member: any) => checker.getSignaturesOfType(checker.getNonNullableType(member), 0))
+  .flatMap((signature: any) => signature.parameters.map((parameter: any) => checker.getTypeOfSymbolAtLocation(parameter, at)))
+/** Whether a call is a stage of a pipe, `x.pipe(stage)` or `pipe(x, stage)`. */
+const pipeStage = (call: any): boolean => {
+  const pipe = call.parent
+  return pipe?.type === "CallExpression" && pipe.arguments.includes(call) && /^(?:pipe|.*\.pipe)$/.test(pipe.callee?.type === "Identifier" ? pipe.callee.name : `.${memberPropName(pipe.callee) ?? ""}`)
+}
+/**
+ * Whether a function given as a value, a log or String, is called with a secret: what the call it is given to passes it, or,
+ * in a pipe, the value that flows into its stage, the `A` of an `Effect<A, E, R>` and never the failure or the services it needs.
+ * `Effect.orDie` speaks the failure, the `E`, as a defect.
+ */
+const sinkTakesSecret = (checker: any, services: any, secretIn: (type: any, depth: number) => boolean, call: any, sink: any, name: string): boolean => {
+  const at = services.esTreeNodeToTSNodeMap.get(sink)
+  const given = parameterTypes(checker, checker.getContextualType(at), at)
+  if (name === "Effect.orDie") return given.some((type: any) => secretIn(typeArgumentsOf(checker, type)[1], 3))
+  if (given.some((type: any) => secretIn(type, 3))) return true
+  if (!pipeStage(call) || !given.every((type: any) => type.flags & 3)) return false
+  return parameterTypes(checker, checker.getContextualType(services.esTreeNodeToTSNodeMap.get(call)), at)
+    .flatMap((type: any) => [type, ...typeArgumentsOf(checker, type).slice(0, 1)])
+    .some((type: any) => secretIn(type, 3))
+}
+
 /**
  * What only the types cannot hold the machine runtime to, which each package imports from its own gen/_machine.ts
  * (units.ts). A proof is made by generated code alone, and a sender by a module named `*.auth.*` alone; neither a
@@ -1500,7 +3041,37 @@ function createMachinePlugin(root?: string) {
       const checkedIn = checker ? createRuntimeTypeMatcher(checker, RUNTIME_CHECKED_SYMBOLS) : undefined
       const brandedIn = checker ? createRuntimeTypeMatcher(checker, RUNTIME_BRAND_SYMBOLS) : undefined
       const typed = (node: any) => Boolean(checker && services.esTreeNodeToTSNodeMap?.has(node))
-      const holds = (node: any) => Boolean(secretIn && typed(node) && secretIn(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node)), 3))
+      const syntax = checker ? undefined : syntacticSecrets(context)
+      const holds = (node: any) => syntax ? syntax.holds(node) : Boolean(secretIn && typed(node) && secretIn(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node)), 3))
+      const keptSecret = (type: any, keys: Set<string>, depth: number): boolean => {
+        if (!type || depth > 3) return false
+        if (secretIn?.(type, 0)) return true
+        return (type.isUnion?.() || type.isIntersection?.() ? type.types as any[] : [type]).some((part) => keptSecret(part.getNumberIndexType?.(), keys, depth + 1)
+          || [...keys].some((key) => { const property = checker.getPropertyOfType(part, key); return keptSecret(property ? checker.getTypeOfSymbol(property) : part.getStringIndexType?.(), keys, depth + 1) }))
+      }
+      const literalKeys = (replacer: any): string[] | undefined => {
+        if (replacer?.type === "ArrayExpression") {
+          const keys = (replacer.elements as any[]).map((element) => element?.type === "Literal" && (typeof element.value === "string" || typeof element.value === "number") ? [String(element.value)] : element?.type === "SpreadElement" ? literalKeys(element.argument) : undefined)
+          return keys.every(Boolean) ? keys.flat() as string[] : undefined
+        }
+        if (typed(replacer)) {
+          const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(replacer))
+          const elements: any[] | undefined = checker.isTupleType(type) ? checker.getTypeArguments(type) : checker.isArrayType(type) ? checker.getTypeArguments(type).slice(0, 1) : undefined
+          const parts = elements?.flatMap((element) => element.isUnion?.() ? element.types : [element])
+          return parts?.every((part) => part.isStringLiteral?.() || part.isNumberLiteral?.()) ? parts.map((part) => String(part.value)) : undefined
+        }
+        const bound = replacer?.type === "Identifier" ? constBinding(context, replacer) : undefined
+        const fixed = bound?.key === undefined && bound?.init ? bound.init : replacer
+        return fixed?.type === "TSAsExpression" && fixed.typeAnnotation?.typeName?.name === "const" && fixed.expression?.type === "ArrayExpression" ? literalKeys(fixed.expression) : undefined
+      }
+      const leftOut = (value: any, replacer: any) => {
+        const listed = literalKeys(replacer)
+        if (!listed) return false
+        const keys = new Set<string>(listed)
+        return typed(value) ? !keptSecret(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(value)), keys, 0)
+          : ![...keys].some((key) => SECRET_KEY.test(key) || syntax?.holdsAt(value, [key]) || syntax?.holdsAt(value, [0, key]))
+      }
+      const heard = (node: any) => holds(node) || (node?.type === "CallExpression" && dottedName(context, node.callee) === "JSON.stringify" && node.arguments.length > 0 && holds(node.arguments[0]) && !leftOut(node.arguments[0], node.arguments[1]))
       const holdsType = (type: any) => Boolean(secretIn && typed(type) && secretIn(checker.getTypeFromTypeNode(services.esTreeNodeToTSNodeMap.get(type)), 3))
       const brandedTo = (type: any) => branded(type) || Boolean(brandedIn && typed(type) && brandedIn(checker.getTypeFromTypeNode(services.esTreeNodeToTSNodeMap.get(type)), 3))
       const checkNames = new Set<string>()
@@ -1519,7 +3090,7 @@ function createMachinePlugin(root?: string) {
         else if (secretType(node.typeAnnotation) || holds(node.expression) || holdsType(node.typeAnnotation)) context.report({ node, message: secretMessage })
       }
       const spoken = (node: any) => context.report({ node, message: secretMessage })
-      return {
+      return mergeVisitors(syntax?.visitors ?? {}, {
         ImportDeclaration(node: any) {
           for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && SECRET_TYPE.test(specifier.imported?.name ?? specifier.imported?.value ?? "")) secretNames.add(specifier.local.name)
           if (isGenerated(node.source?.value)) for (const specifier of node.specifiers ?? []) {
@@ -1545,16 +3116,21 @@ function createMachinePlugin(root?: string) {
           else if (target && checkedTo(target)) context.report({ node, message: checkMessage })
         },
         CallExpression(node: any) {
-          if (checker && SPOKEN.test(context.sourceCode.getText(node.callee))) for (const argument of node.arguments) if (holds(argument)) spoken(argument)
+          if (speaks(context, node.callee)) for (const argument of node.arguments) if (heard(argument)) spoken(argument)
           if (node.callee?.type === "MemberExpression" && TEXT_OF.has(memberPropName(node.callee) ?? "") && holds(node.callee.object)) spoken(node.callee)
+          if (secretIn) for (const argument of node.arguments) if (/^(?:Identifier|MemberExpression|ChainExpression)$/.test(argument.type) && typed(argument) && SINKS.test(dottedName(context, argument) ?? "") && sinkTakesSecret(checker, services, secretIn, node, argument, dottedName(context, argument)!)) spoken(argument)
+          if (secretIn && dottedName(context, node.callee) === "Effect.orDie" && typed(node.arguments[0]) && secretIn(typeArgumentsOf(checker, checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node.arguments[0])))[1], 3)) spoken(node.arguments[0])
+        },
+        NewExpression(node: any) {
+          if (speaks(context, node.callee)) for (const argument of node.arguments) if (heard(argument)) spoken(argument)
         },
         TemplateLiteral(node: any) {
-          for (const expression of node.expressions) if (holds(expression)) spoken(expression)
+          for (const expression of node.expressions) if (heard(expression)) spoken(expression)
         },
         BinaryExpression(node: any) {
-          if (node.operator === "+") for (const side of [node.left, node.right]) if (holds(side)) spoken(side)
+          if (node.operator === "+") for (const side of [node.left, node.right]) if (heard(side)) spoken(side)
         },
-      }
+      })
     },
   }
   const requestsRule = {
@@ -1602,14 +3178,7 @@ function createMachinePlugin(root?: string) {
         const def = scope?.set.get(name.name).defs[0]
         return def?.type === "FunctionName" ? def.node : def?.node.parent?.kind === "const" && def.node.id.type === "Identifier" ? def.node.init : undefined
       }
-      const dotted = (node: any, seen = new Set<unknown>()): string | undefined => {
-        const at = node?.type === "ChainExpression" ? node.expression : node
-        const alias = at?.type === "Identifier" ? definition(at) : undefined
-        if (at?.type === "Identifier") return /^(?:Identifier|MemberExpression|ChainExpression)$/.test(alias?.type) && !seen.has(alias) ? dotted(alias, seen.add(alias)) : at.name
-        const object = at?.type === "MemberExpression" ? dotted(at.object, seen) : undefined
-        const property = object && memberPropName(at)
-        return property && (/^(?:globalThis|window|self)$/.test(object) ? property : `${object}.${property}`)
-      }
+      const dotted = (node: any) => dottedName(context, node)
       const says = (node: any): boolean => UNSAID.test(dotted(node) ?? "") || (node?.type === "CallExpression" && unsaid(node))
       const unsaid = (call: any) => (call.type === "CallExpression" || call.type === "NewExpression") && (says(call.callee) || call.arguments.some((argument: any) => says(argument) && !/Error$/.test(dotted(argument) ?? "")))
       const helper = (call: any, at: any) => {
@@ -1756,6 +3325,132 @@ function createReactEntries(react: any, reactHooks: any, ignores: string[] = [])
   return scopeEntries(combined, ["**/*.tsx"], { ...(ignores.length ? { ignores } : {}), rules: deduped })
 }
 
+const ESLINT_CONFIG_FILES = ["eslint.config.{js,mjs,cjs,ts,mts,cts}"]
+const emittedMajorNotices = new Set<string>()
+
+const VERSION_RULE_SCHEMA = [{
+  type: "object",
+  properties: {
+    current: { type: "string" },
+    latest: { type: "string" },
+    mode: { type: "string" },
+    movingLatestUrl: { type: "boolean" },
+    zeroVerMajor: { type: "boolean" },
+    allowMajor: { type: "integer", minimum: 0 },
+    major: { type: "string", enum: ["notice", "warn", "off"] },
+  },
+  additionalProperties: false,
+}]
+
+function createVibestackVersionPlugin() {
+  const evaluate = (context: any) => {
+    const raw = (context.options?.[0] ?? {}) as {
+      current?: string
+      latest?: string
+      mode?: ProjectVibestackInfo["mode"]
+      movingLatestUrl?: boolean
+      zeroVerMajor?: boolean
+      allowMajor?: number
+      major?: "notice" | "warn" | "off"
+    }
+    if (!raw.current || !raw.latest) return undefined
+    const info: ProjectVibestackInfo = {
+      mode: raw.mode ?? "installed",
+      version: raw.current,
+      isLocalLink: false,
+      movingLatestUrl: Boolean(raw.movingLatestUrl),
+    }
+    const drift = classifyVersionDrift(raw.current, raw.latest, {
+      movingLatestUrl: raw.movingLatestUrl,
+      zeroVerMajor: raw.zeroVerMajor,
+      allowMajor: raw.allowMajor,
+    })
+    return { raw, info, drift, latest: raw.latest }
+  }
+  const reportAtTop = (context: any, node: AstNode, message: string) => {
+    context.report({ node, loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } }, message })
+  }
+  const versionRule = {
+    meta: { type: "problem" as const, schema: VERSION_RULE_SCHEMA },
+    create(context: any) {
+      return {
+        Program(node: AstNode) {
+          const checked = evaluate(context)
+          if (!checked) return
+          if (checked.drift === "minor-or-patch" || checked.drift === "moving-latest-url") {
+            reportAtTop(context, node, formatVersionDiagnostic(checked.drift, checked.info, checked.latest))
+            return
+          }
+          if (checked.drift === "major" && (checked.raw.major ?? "notice") === "notice") {
+            const key = `${checked.raw.current}->${checked.latest}`
+            if (!emittedMajorNotices.has(key)) {
+              emittedMajorNotices.add(key)
+              process.stderr.write(`warning [vibestack/version]: ${formatVersionDiagnostic("major", checked.info, checked.latest)}\n`)
+            }
+          }
+        },
+      }
+    },
+  }
+  const majorVersionRule = {
+    meta: { type: "suggestion" as const, schema: VERSION_RULE_SCHEMA },
+    create(context: any) {
+      return {
+        Program(node: AstNode) {
+          const checked = evaluate(context)
+          if (checked?.drift === "major") {
+            reportAtTop(context, node, formatVersionDiagnostic("major", checked.info, checked.latest))
+          }
+        },
+      }
+    },
+  }
+  return { rules: { version: versionRule, "major-version": majorVersionRule } }
+}
+
+function createVersionEntries(
+  root: string,
+  versionCheck: boolean | VibestackVersionCheckOptions | undefined,
+  tsPlugin: any,
+): FlatConfig[] {
+  if (versionCheck === false) return []
+  const info = detectProjectVibestack(root)
+  if (info.mode === "authoring" || info.mode === "none" || !info.version) return []
+  const opts: VibestackVersionCheckOptions = typeof versionCheck === "object" ? versionCheck : {}
+  const env = opts.env ?? process.env
+  if (info.isLocalLink && env.VIBESTACK_CHECK_VERSION !== "1" && !env.VIBESTACK_LATEST_VERSION) {
+    return []
+  }
+  const majorMode = opts.major ?? "notice"
+  const latest = resolveLatestVersionSync({ ...(opts.cacheFile ? { cacheFile: opts.cacheFile } : {}), env })
+  const ruleOptions: Record<string, unknown> = {
+    current: info.version,
+    latest: latest ?? "",
+    mode: info.mode,
+    movingLatestUrl: info.movingLatestUrl,
+    zeroVerMajor: Boolean(opts.zeroVerMajor),
+    major: majorMode,
+    ...(opts.allowMajor !== undefined ? { allowMajor: opts.allowMajor } : {}),
+  }
+  const rules: Record<string, unknown> = {
+    "vibestack/version": ["error", ruleOptions],
+    ...(majorMode === "warn" ? { "vibestack/major-version": ["warn", ruleOptions] } : {}),
+  }
+  const entry: FlatConfig = {
+    name: "vibestack/version",
+    files: ESLINT_CONFIG_FILES,
+    plugins: { vibestack: createVibestackVersionPlugin() },
+    rules,
+  }
+  if (tsPlugin?.parser && isEslintParser(tsPlugin.parser)) {
+    entry.languageOptions = {
+      parser: createGuardedParser(tsPlugin.parser),
+      parserOptions: { projectService: false, project: false, program: null, tsconfigRootDir: root },
+    }
+  }
+  return [entry]
+}
+
 const CODE_FILES = ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,vibe,vibex}"]
 const TS_FILES = ["**/*.{ts,tsx,mts,cts}"]
 const TAILWIND_IGNORES = ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"]
@@ -1773,6 +3468,84 @@ function scopeToTsx(patterns: readonly string[]): string[] {
   return [...new Set(out)]
 }
 
+/** An image with no alt or aria-hidden. */
+const IMAGE_ALT = {
+  selector: "JSXOpeningElement[name.name='img']:not(:has(JSXAttribute[name.name=/^(alt|aria-hidden)$/])):not(:has(JSXSpreadAttribute))",
+  message: "Give an img alt text that says what it shows, or alt=\"\" when it only decorates.",
+}
+
+/** Modules whose components draw only an icon, hidden from screen readers, so that it names no button or link. */
+const ICON_MODULES = /^(?:lucide-react|@radix-ui\/react-icons|react-icons|@heroicons\/react|@tabler\/icons-react|@phosphor-icons\/react|react-feather|@mui\/icons-material)(?:\/|$)/
+/** Attributes that give an element a name, or may: a label, a title, children passed as a prop, raw HTML. */
+const NAMING_ATTRIBUTES = new Set(["aria-label", "aria-labelledby", "title", "children", "dangerouslySetInnerHTML"])
+
+/** The name of a JSX element or attribute as written: `a`, `Popover.Trigger`, `aria-label`. */
+function jsxName(name: any): string {
+  if (name?.type === "JSXMemberExpression") return `${jsxName(name.object)}.${name.property.name}`
+  if (name?.type === "JSXNamespacedName") return `${name.namespace.name}:${name.name.name}`
+  return name?.type === "JSXIdentifier" ? name.name : ""
+}
+
+/** The attribute of a JSX element with this name. */
+function jsxAttribute(element: any, name: string): any {
+  return element.openingElement.attributes.find((attribute: any) => attribute.type === "JSXAttribute" && jsxName(attribute.name) === name)
+}
+
+/** Whether JSX children give a screen reader something to say: text, an expression, an image with alt text, a labelled element, or a component that may render text and is no icon. Nothing under aria-hidden counts. */
+function namesControl(children: readonly any[], icons: ReadonlySet<string>): boolean {
+  return children.some((child) => {
+    if (child.type === "JSXText") return /\S/.test(child.value)
+    if (child.type === "JSXExpressionContainer") return child.expression.type !== "JSXEmptyExpression"
+    if (child.type === "JSXFragment") return namesControl(child.children, icons)
+    if (child.type !== "JSXElement") return true
+    if (jsxAttribute(child, "aria-hidden")) return false
+    if (child.openingElement.attributes.some((attribute: any) => attribute.type === "JSXSpreadAttribute" || NAMING_ATTRIBUTES.has(jsxName(attribute.name)))) return true
+    const name = jsxName(child.openingElement.name)
+    const alt = name === "img" ? jsxAttribute(child, "alt")?.value : undefined
+    if (name === "img") return alt?.type === "JSXExpressionContainer" || /\S/.test(alt?.value ?? "")
+    if (/^[a-z]/.test(name) || name.endsWith("Icon") || icons.has(name.split(".")[0]!)) return namesControl(child.children, icons)
+    return true
+  })
+}
+
+/** Whether a button or link takes its name from elsewhere: as the slot child of asChild, as children passed as a prop, or as an element passed in a prop, which the component fills with its own children or a translation. */
+function namedElsewhere(element: any): boolean {
+  const parent = element.parent
+  if (parent?.type === "JSXElement" && jsxAttribute(parent, "asChild")) return true
+  if (parent?.type === "Property" && parent.value === element && !parent.computed && (parent.key.name ?? parent.key.value) === "children") return true
+  for (let up = parent; up; up = up.parent) {
+    if (up.type === "JSXAttribute") return true
+    if (!["JSXExpressionContainer", "ObjectExpression", "ArrayExpression", "Property"].includes(up.type)) return false
+  }
+  return false
+}
+
+/** Refuses a button, Button or link with nothing a screen reader can say: no text, expression, image with alt text, label, or component other than an icon, counting a component imported from an icon library as an icon. */
+const namesRule = {
+  meta: { type: "problem" as const, schema: [] },
+  create(context: any) {
+    const icons = new Set<string>()
+    const controls: any[] = []
+    return {
+      ImportDeclaration(node: any) {
+        if (ICON_MODULES.test(String(node.source.value))) for (const specifier of node.specifiers) icons.add(specifier.local.name)
+      },
+      JSXElement(node: any) {
+        const name = jsxName(node.openingElement.name)
+        if ((name === "a" && jsxAttribute(node, "href")) || name === "button" || name === "Button") controls.push(node)
+      },
+      "Program:exit"() {
+        for (const control of controls) {
+          const attributes = control.openingElement.attributes as any[]
+          if (attributes.some((attribute) => attribute.type === "JSXSpreadAttribute" || NAMING_ATTRIBUTES.has(jsxName(attribute.name)) || jsxName(attribute.name) === "aria-hidden")) continue
+          if (namedElsewhere(control) || namesControl(control.children, icons)) continue
+          context.report({ node: control.openingElement, message: "A button or link with no text has no name a screen reader can say: give it an aria-label, or text in a visually hidden span." })
+        }
+      },
+    }
+  },
+}
+
 function scopeToCn(patterns: readonly string[]): string[] {
   const out: string[] = []
   for (const pattern of patterns) {
@@ -1784,6 +3557,24 @@ function scopeToCn(patterns: readonly string[]): string[] {
   return [...new Set(out)]
 }
 
+/** The `.vibe` and `.vibex` files beside what an `own` pattern names. */
+const vibePattern = (pattern: string): string => pattern.endsWith("/**") ? `${pattern}/*.{vibe,vibex}`
+  : pattern.endsWith("/**/*") ? `${pattern}.{vibe,vibex}`
+  : /\.\{[^}]*\}$/.test(pattern) ? pattern.replace(/\.\{[^}]*\}$/, ".{vibe,vibex}")
+  : /\.[a-z]+$/i.test(pattern) ? pattern.replace(/\.[a-z]+$/i, ".{vibe,vibex}")
+  : `${pattern.replace(/\/+$/, "")}/**/*.{vibe,vibex}`
+/** The rules an entry of `extra` may not turn down: vibestackConfig applies them after it, so it can neither turn them off nor change their options. */
+const UNWEAKENED = /^(?:code|machine|barrel)\/|^no-console$/
+/** Refuses an `extra` entry that sets one of those rules to anything but an error. */
+const refuseWeakened = (extra: readonly FlatConfig[]) => {
+  for (const entry of extra) for (const [rule, setting] of Object.entries((entry?.rules ?? {}) as Record<string, unknown>)) {
+    const severity = Array.isArray(setting) ? setting[0] : setting
+    if (UNWEAKENED.test(rule) && severity !== "error" && severity !== 2) {
+      throw new Error(`vibestackConfig: extra sets ${rule} to ${JSON.stringify(severity)}. code/*, machine/*, barrel/* and no-console stay errors (${WRITING_REF}): fix what they report, or change the commented or scheduled ratchet only when the user asks.`)
+    }
+  }
+}
+
 /**
  * Reusable ESLint flat-config preset for Vibestack repositories. Consumers pass the ESLint plugins
  * installed in their own project, keeping `eslint.config.js` concise while enforcing stack rules,
@@ -1791,6 +3582,7 @@ function scopeToCn(patterns: readonly string[]): string[] {
  */
 export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
   const { root, plugins, design, extra = [] } = options
+  refuseWeakened(extra)
   const tsx = options.tsx ?? ["packages/ui/**/*.{ts,tsx}", "apps/**/*.{ts,tsx}"]
   const own = options.own ?? ["apps/**", "packages/**"]
   const uiPackage = options.uiPackage ?? "packages/ui"
@@ -1903,36 +3695,31 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     entries.push({
       files: tsx,
       ignores: [`${uiPackage}/**`],
+      plugins: { a11y: { rules: { names: namesRule } } },
       rules: {
-        "no-restricted-globals": ["error", ...["alert", "confirm", "prompt"].map((name) => ({ name, message: "Use Dialog or Alert from @repo/ui." }))],
-        "no-restricted-syntax": ["error", { selector: "JSXOpeningElement[name.name=/^(input|textarea)$/]", message: "Use Input, Textarea or Checkbox from @repo/ui." }],
+        "no-restricted-globals": ["error", ...["alert", "confirm", "prompt"].map((name) => ({ name, message: "Use Dialog or Alert from the workspace UI package." }))],
+        "no-restricted-syntax": ["error", { selector: "JSXOpeningElement[name.name=/^(input|textarea)$/]", message: "Use Input, Textarea or Checkbox from the workspace UI package." }, IMAGE_ALT],
+        "a11y/names": "error",
       },
     })
   }
 
+  entries.push(...extra)
   entries.push(machineRules([...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])], root))
 
   if (own.length) {
-    const codePlugin = createCodePlugin(root)
+    const codePlugin = createCodePlugin(root, { commented, scheduled, uiPackage })
+    const ownVibe = vibeParser ? own.map(vibePattern) : []
     if (tsPlugin?.parser && isEslintParser(tsPlugin.parser)) {
       entries.push({ files: own, ignores: ["**/*.{vibe,vibex}"], languageOptions: { parser: createGuardedParser(tsPlugin.parser) } })
     }
-    if (vibeParser) {
-      const ownVibe = own.map((pattern) =>
-        pattern.endsWith("/**") ? `${pattern}/*.{vibe,vibex}`
-          : pattern.endsWith("/**/*") ? `${pattern}.{vibe,vibex}`
-          : /\.\{[^}]*\}$/.test(pattern) ? pattern.replace(/\.\{[^}]*\}$/, ".{vibe,vibex}")
-          : /\.[a-z]+$/i.test(pattern) ? pattern.replace(/\.[a-z]+$/i, ".{vibe,vibex}")
-          : `${pattern.replace(/\/+$/, "")}/**/*.{vibe,vibex}`,
-      )
-      entries.push({ files: ownVibe, languageOptions: { parser: createGuardedParser(vibeParser) } })
-    }
-    entries.push({ files: own, plugins: { code: codePlugin }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/tests": "error", "code/secrets": "error", "code/hazards": "error" } })
+    if (vibeParser) entries.push({ files: ownVibe, languageOptions: { parser: createGuardedParser(vibeParser) } })
+    entries.push({ files: [...new Set([...own, ...ownVibe])], plugins: { code: codePlugin }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/tests": "error", "code/secrets": "error", "code/hazards": "error", "code/console": "error" } })
     if (uiPackage) {
       entries.push({ files: [`${uiPackage}/src/components/**`], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } })
     }
   }
 
-  entries.push(...extra)
+  entries.push(...createVersionEntries(root, options.versionCheck, tsPlugin))
   return withWorkspaceBarrels(entries, { root, allowExports: options.allowExports, allowImports: options.allowImports })
 }

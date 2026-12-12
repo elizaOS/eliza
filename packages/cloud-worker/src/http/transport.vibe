@@ -75,6 +75,7 @@ effect function readPlanLimitIn(tx: Tx, route: Route, caller: Caller, now: numbe
     if (checkAssignments) try activateSponsoredAssignments(tx, caller, now, { processGrantCodes: billing })
     const policy = try readPolicy(tx, caller.organizationId, now)
     const approved = compute && (try hasAccountCompute(tx, caller, now))
+    // spec/cloud/billing/plans.md, "Story: Limit requests by plan"
     return organizationRateApplies(approved, compute) ? planRpm(policy.planKey, rateClass) : null
   } catch () => "unavailable" as const
 }

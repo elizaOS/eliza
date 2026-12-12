@@ -230,6 +230,9 @@ describe("WP0 Foundation", () => {
   const withoutLoopback: ProfileEdit = (profile) => ({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, mail: profile.environments.production.mail, sms: { kind: "none" } } } })
 
   it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
+    let quotaTime: number | undefined
+    const clock = try sync(() => shiftedClock(() => quotaTime ?? Date.now()))
+    provide Clock.Clock = clock.clock {
     const cloud = try testCloud()
     const redis = try acquireRelease(promise(() => serveInferenceCache()), (served) => promise(() => served.close()))
     const caller = try signedCaller(cloud, "speech-cache")
@@ -300,6 +303,7 @@ describe("WP0 Foundation", () => {
     try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('google', $1, $2)", ["sponsored-speech", sponsored.userId])
     const granted = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", sponsored.userId]))
     try check(() => assert.ok(Exit.isSuccess(granted.exit), granted.err.join("\n")))
+    quotaTime = try Clock.currentTimeMillis
     for (const account of [sponsored, ordinary]) {
       try cloud.inside(admit({ subject: account.organizationId, scope: "plan-StandardRequests", limit: 10000, widthMs: minute }))
       try sql(cloud, "UPDATE rate_windows SET state = jsonb_set(state, '{count}', state->'ceiling') WHERE key = $1", [`plan-StandardRequests|${account.organizationId}`])
@@ -307,6 +311,7 @@ describe("WP0 Foundation", () => {
     const standalone = try cloud.call(path + "session", { headers: sponsored.headers, json: standaloneNonce })
     const cappedOrganization = try cloud.call(path + "consent", { headers: ordinary.headers, json: {} })
     const unrelatedRoute = try cloud.call("/api/v1/billing/limits", { headers: sponsored.headers })
+    quotaTime = undefined
     try check(() => assert.deepStrictEqual([standalone.status, cappedOrganization.status, unrelatedRoute.status], [200, 429, 429]))
     const standaloneTicket = try session(standalone.body)
     try cloud.inside(relaySession.openSocket(standaloneTicket.sessionId))
@@ -409,6 +414,7 @@ describe("WP0 Foundation", () => {
     try check(() => assert.deepStrictEqual([sponsoredUse, Number(sponsorDay[0]?.used_ms), approvedReceipt],
       [[{ outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "unknown", sponsored: true }],
         realtimeSpeechPerDay + 2 * windowLength, [{ complimentary: true, phase: "released" }]]))
+    }
   }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {
@@ -469,8 +475,15 @@ describe("WP2 Native clients and pages: return pages (spec/cloud/returnPages.md)
     const connect = try cloud.call("/apps/fixture/connect", { headers: web })
     const billingPage = String((try cloud.call("/apps/fixture/billing", { headers: web })).body)
     const billingReturn = "https://www.staging.example.com/apps/fixture/billing"
-    const forwarded = [`${billingReturn}?session_id=cs_test_a1&result=success`, `${billingReturn}?result=cancel`, `${billingReturn}?result=elsewhere&cancelled=1`]
-      .map((address) => forwardedHref(forwardScript, billingPage, address))
+    const state = "s".repeat(43)
+    const connectReturn = "https://www.staging.example.com/apps/fixture/connect"
+    const handoffs = try sync(() => [
+      forwardedHref(forwardScript, html, `https://www.staging.example.com/apps/fixture/sign-in?code=private-code&state=${state}`),
+      forwardedHref(forwardScript, String(connect.body), `${connectReturn}#state=${state}&result=connected&connectionId=test_id`),
+      forwardedHref(forwardScript, String(connect.body), `${connectReturn}#state=${state}&result=connected`),
+    ])
+    const forwarded = try sync(() => [`${billingReturn}?session_id=cs_test_a1&result=success`, `${billingReturn}?result=cancel`, `${billingReturn}?result=elsewhere&cancelled=1`]
+      .map((address) => forwardedHref(forwardScript, billingPage, address)))
     const elsewhere = try cloud.call("/apps/fixture/elsewhere", { headers: web })
     const onApi = try cloud.call("/apps/fixture/sign-in")
     const paid = try cloud.call("/api/v1/subscriptions/checkout/payer?outcome=paid")
@@ -487,9 +500,11 @@ describe("WP2 Native clients and pages: return pages (spec/cloud/returnPages.md)
         script: /script-src '(sha256-[^']+)'/.exec(signIn.headers["content-security-policy"] ?? "")?.[1],
         framing: /frame-ancestors 'none'/.test(signIn.headers["content-security-policy"] ?? ""),
         connect: [connect.status, /data-purpose="([^"]*)"/.exec(String(connect.body))?.[1]],
+        handoffs,
         forwarded,
         missing: [elsewhere.status, (elsewhere.body as { readonly error?: string }).error, onApi.status, payerOnWeb.status],
         payer: [paid.status, String(paid.body).includes("Check the subscription"), other.status, String(other.body).includes("Checkout closed")],
+        readOnly: [paid, other].map((response) => readOnlyOutcome(String(response.body), "payerOutcome")),
         payerScript: [/script-src/.test(paid.headers["content-security-policy"] ?? ""), /<script/.test(String(paid.body)), paid.headers["cache-control"]],
         unfilled: [html, String(connect.body), billingPage, String(paid.body), String(other.body)].filter((page) => page.includes("{{")).length
       },
@@ -503,6 +518,11 @@ describe("WP2 Native clients and pages: return pages (spec/cloud/returnPages.md)
         script: forwardScriptHash,
         framing: true,
         connect: [200, "ConnectPurpose"],
+        handoffs: [
+          `intent://www.staging.example.com/apps/fixture/sign-in?error=app_link_unverified&state=${state}#Intent;scheme=https;package=com.example.fixture;end`,
+          `intent://www.staging.example.com/apps/fixture/connect#state=${state}&result=connected&connectionId=test_id#Intent;scheme=https;package=com.example.fixture;end`,
+          "intent://www.staging.example.com/apps/fixture/connect#Intent;scheme=https;package=com.example.fixture;end"
+        ],
         forwarded: [
           "intent://www.staging.example.com/apps/fixture/billing?session_id=cs_test_a1&result=success#Intent;scheme=https;package=com.example.fixture;end",
           "intent://www.staging.example.com/apps/fixture/billing?result=cancel#Intent;scheme=https;package=com.example.fixture;end",
@@ -510,6 +530,7 @@ describe("WP2 Native clients and pages: return pages (spec/cloud/returnPages.md)
         ],
         missing: [404, "not_found", 404, 404],
         payer: [200, true, 200, true],
+        readOnly: [true, true],
         payerScript: [false, false, "no-store"],
         unfilled: 0
       }
@@ -1370,7 +1391,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
     }))
   }), 120_000)
 
-  it.live("Connect Google in the browser and return once to the registered app (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\")", () => scoped(effect {
+  it.live("Connect Google in the browser and return once to the registered app (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\"; spec/cloud/returnPages.md, \"Story: Bring me back to the app when its link did not open\")", () => scoped(effect {
     const clock = try sync(() => manualClock())
     const start = Date.now()
     try sync(() => clock.set(start))
@@ -1428,6 +1449,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const noReturn = try initialize({ capabilities: requested.capabilities })
       const returned = try visitLocal(issued(noReturn).authUrl)
       const webPage = try visitLocal(try sync(() => returnToCloud(returned.location)))
+      try check(() => assert.isTrue(readOnlyOutcome(webPage.body, "connectedOnCloud")))
       try sync(() => google.denyNext())
       const deniedStart = try initialize(requested)
       const deniedReturn = try visitLocal(issued(deniedStart).authUrl)
@@ -1875,6 +1897,7 @@ describe("WP3 Provider events (spec/cloud/billing/providerEvents.md, \"Story: Ap
     for (let hour = 2; hour <= 26; hour += 2) {
       try cloud.inside(drainProviderEvents(started + hour * 3_600_000))
     }
+    // spec/cloud/billing/providerEvents.md, "Story: Keep an event that cannot be applied until the provider sends it again"
     const deadLettered = try eventRow(cloud, failing.id)
     const revived = try deliver(cloud, failing)
     const pending = try eventRow(cloud, failing.id)
@@ -2116,6 +2139,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     ]))
   }), 60_000)
 
+  // spec/cloud/index.md, "Story: Use a cloud speech session"
   it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\"; spec/cloud/services/speechSession.md, \"A window is admitted only when the day has room for it and both its holds are funded\")", () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "talker")
@@ -5524,6 +5548,8 @@ module node {
   import { Effect, Schema } from "effect"
   import { SecureRandom } from "effect/crypto"
   import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
+  import { runInNewContext } from "node:vm"
+  import { Window } from "happy-dom"
   import { exportJWK, generateKeyPair, SignJWT } from "jose"
   import { CLEF_DECISIONS_PATH, createClefDecisionsClient, type ClefDecisionRequest, CloudError, createCloudClient } from "@elizaos/cloud"
   import { signInWithProof } from "../src/identity-store.vibe"
@@ -5537,15 +5563,36 @@ module node {
   import { registerClients, workerBindings } from "./support/worker.ts"
   import { clefWorker } from "./support/clef.ts"
 
+  const returnStory = `[data-story='spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"']`
+  const payerStory = `[data-story='spec/cloud/returnPages.md, "Story: Tell a payer the checkout ended"']`
+
   export function forwardedHref(script: string, html: string, address: string): string {
-    const attributes: Record<string, string> = {
-      "data-purpose": /data-purpose="([^"]*)"/.exec(html)?.[1] ?? "",
-      href: (/href="(intent:[^"]*)"/.exec(html)?.[1] ?? "").replaceAll("&amp;", "&")
+    const page = new Window({ url: address, settings: { disableJavaScriptFileLoading: true } })
+    try {
+      const { document, location, history } = page
+      document.write(html)
+      if (document.scripts.length !== 1 || document.scripts[0]?.textContent !== script) throw new Error("Expected the pinned return script")
+      runInNewContext(script, { document, location, history })
+      if (location.href !== new URL(location.pathname, address).href) throw new Error("Return parameters remain in the address")
+      const links = document.querySelectorAll("a[href], area[href]")
+      const link = document.querySelector(`a[href]${returnStory}[data-quint="pageOffers"]`)
+      if (links.length !== 1 || links[0] !== link) throw new Error("Expected exactly one registered app link")
+      return link?.getAttribute("href") ?? ""
+    } finally {
+      page.close()
     }
-    const link = { getAttribute: (name: string) => attributes[name] ?? null, setAttribute: (name: string, value: string) => { attributes[name] = value } }
-    const at = new URL(address)
-    new Function("document", "location", "history", script)({ getElementById: () => link }, { hash: at.hash, search: at.search, pathname: at.pathname }, { replaceState: () => undefined })
-    return attributes.href ?? ""
+  }
+
+  export function readOnlyOutcome(html: string, outcome: "connectedOnCloud" | "payerOutcome"): boolean {
+    const page = new Window({ settings: { disableJavaScriptFileLoading: true } })
+    try {
+      const document = new page.DOMParser().parseFromString(html, "text/html")
+      const story = outcome === "connectedOnCloud" ? returnStory : payerStory
+      return document.querySelectorAll(`main ${story}[data-quint="${outcome}"]`).length === 1 &&
+        !document.querySelector("a[href], area[href], form, button, input")
+    } finally {
+      page.close()
+    }
   }
 
   export async function readMailThroughClient(baseUrl: string, token: string, messageId: string) {
@@ -6406,7 +6453,7 @@ module node {
   }
 
 }
-import { decideForSignedInAccount, forwardedHref, nativeGoogleFixture, openGraceGoogleConnector, readMailThroughClient, readSelectedAttachment } from node
+import { decideForSignedInAccount, forwardedHref, nativeGoogleFixture, openGraceGoogleConnector, readMailThroughClient, readOnlyOutcome, readSelectedAttachment } from node
 
 it.live('A reviewed link decision stays within the current account and candidates (spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page")', () => effect {
   const result = try tryPromise(() => decideForSignedInAccount())
