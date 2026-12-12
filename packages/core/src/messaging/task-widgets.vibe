@@ -136,9 +136,17 @@ effect function admitTaskChoiceResponse(
   }
   const detached = try Effect.try({ try: (): unknown[] => structuredClone(values), catch: invalidResponse })
   const admitted: TaskChoiceWidget[] = []
+  const seenCallbacks = new Set<string>()
+  const seenBlocks = new Set<string>()
   for (const widget of detached) {
     try validateTaskChoiceWidget(widget)
     const valid = widget as TaskChoiceWidget
+    // One callback or block names one widget, however often it is repeated.
+    if (seenCallbacks.has(valid.callbackData) || seenBlocks.has(valid.block.id)) {
+      throw invalidResponse()
+    }
+    seenCallbacks.add(valid.callbackData)
+    seenBlocks.add(valid.block.id)
     if (!task || valid.taskId !== task.taskId || valid.epoch !== task.epoch) {
       throw new ElizaError("Task choice response does not match its request", {
         code: "TASK_CHOICES_MISMATCH",

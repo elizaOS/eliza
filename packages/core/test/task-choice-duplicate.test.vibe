@@ -1,0 +1,12 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { admitTaskChoiceResponseOrThrow } from "../src/messaging/task-widgets.vibe"
+
+it.effect("a repeated task choice widget is refused (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const widget = { schemaVersion: 1, taskId: "task-1", epoch: 1, contextKey: "a".repeat(64), callbackData: `is1:${"b".repeat(32)}`, expiresAt: "2030-01-01T00:00:00.000Z", state: "pending", block: { kind: "choice", id: "block-1", scope: "task", options: [{ value: "yes", label: "Yes" }] } }
+    assert.strictEqual(admitTaskChoiceResponseOrThrow([widget], { taskId: "task-1", epoch: 1 }, 5).length, 1)
+    let refused = false
+    try { admitTaskChoiceResponseOrThrow([widget, widget], { taskId: "task-1", epoch: 1 }, 5) } catch { refused = true }
+    assert.isTrue(refused)
+  })
