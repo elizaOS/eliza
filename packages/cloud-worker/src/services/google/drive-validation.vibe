@@ -226,9 +226,10 @@ export effect function buildDriveQuery(filters: StructuredListFilters): string!R
 export effect function admitListPage(rawPageSize: string | null, rawPageToken: string | null): { readonly pageSize: number; readonly pageToken: string | undefined }!Refused {
   const pageSizeGiven = rawPageSize !== null
   const parsedSize = pageSizeGiven ? Number(rawPageSize) : 0
-  if (pageSizeGiven && (!Number.isSafeInteger(parsedSize) || rawPageSize.trim() === "")) throw refused("InvalidRequest")
+  if (pageSizeGiven && (!/^\d+$/.test(rawPageSize) || !Number.isSafeInteger(parsedSize))) throw refused("InvalidRequest")
   const hasPageToken = rawPageToken !== null
   const token = rawPageToken ?? ""
+  if (hasPageToken && token.trim() === "") throw refused("InvalidRequest")
   const outcome = driveListAdmission({
     pageSizeGiven,
     pageSize: parsedSize,
@@ -256,6 +257,7 @@ export effect function assertOrderBy(raw: string | null): (string | undefined)!R
 }
 
 export effect function assertCorpora(raw: string | null, driveId: string | undefined): (string | undefined)!Refused {
+  if (driveId !== undefined && driveId.trim() === "") throw refused("InvalidRequest")
   if (raw === null) return driveId === undefined ? undefined : "drive"
   if (!allowedCorpora.has(raw)) throw refused("InvalidRequest")
   if (raw === "drive" && driveId === undefined) throw refused("InvalidRequest")

@@ -1,0 +1,15 @@
+// spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import { admitListPage, assertCorpora } from "../src/services/google/drive-validation.vibe"
+
+it.effect("blank list tokens, sizes, and drive ids are refused (spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds")", () =>
+  effect {
+    const ok = try admitListPage("10", null)
+    assert.strictEqual(ok.pageToken, undefined)
+    const blankToken = admitListPage("10", "") catch (failure) => failure.refusal.code
+    assert.strictEqual(blankToken, "InvalidRequest")
+    const hexSize = admitListPage("0x10", null) catch (failure) => failure.refusal.code
+    assert.strictEqual(hexSize, "InvalidRequest")
+    const blankDrive = assertCorpora("drive", "") catch (failure) => failure.refusal.code
+    assert.strictEqual(blankDrive, "InvalidRequest")
+  })
