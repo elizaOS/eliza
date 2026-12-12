@@ -242,7 +242,7 @@ export function runtimeRateLimitCooldowns(
 export function isModelCoolingDown(models: Map<string, number>, modelName: string): boolean {
   const until = models.get(modelName)
   if (until === undefined) return false
-  if (until <= Date.now()) {
+  if (!Number.isFinite(until) || until <= Date.now()) {
     models.delete(modelName)
     return false
   }
@@ -254,11 +254,12 @@ export function cooldownErrorForModel(models: Map<string, number>, modelName: st
   if (until === undefined) return undefined
   const now = Date.now()
   const remaining = until - now
-  if (remaining <= 0) {
+  if (!Number.isFinite(remaining) || remaining <= 0) {
     models.delete(modelName)
     return undefined
   }
-  const resetAt = providerWindowResets.get(models)?.get(modelName) ?? until
+  const storedResetAt = providerWindowResets.get(models)?.get(modelName) ?? until
+  const resetAt = Number.isFinite(storedResetAt) ? storedResetAt : until
   return new ProviderRateLimitCooldownError({
     modelName,
     retryAfterMs: Math.max(remaining, resetAt - now),

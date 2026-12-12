@@ -1,0 +1,13 @@
+// spec/openai/index.md, "A cooling route does not resend before the provider's reset"
+import { assert, it } from "@effect/vitest"
+import { cooldownErrorForModel, isModelCoolingDown } from "../src/errors.vibe"
+
+it('Let a model cool down only until a real reset instant (spec/openai/index.md, "A cooling route does not resend before the provider's reset")', () => {
+  const models = new Map<string, number>([["m", Number.NaN]])
+  assert.strictEqual(isModelCoolingDown(models, "m"), false)
+  assert.strictEqual(models.has("m"), false)
+  models.set("m", Number.POSITIVE_INFINITY)
+  assert.strictEqual(cooldownErrorForModel(models, "m"), undefined)
+  models.set("m", Date.now() + 60_000)
+  assert.strictEqual(isModelCoolingDown(models, "m"), true)
+})
