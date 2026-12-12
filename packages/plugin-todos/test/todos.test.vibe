@@ -195,6 +195,39 @@ it.effect(`Persist, reload, isolate owners, and reject corrupt data via makeData
   })
 })
 
+it.effect(`Concurrent creates on the database store both persist with distinct ids (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once")`, effect () => {
+  const storeMap = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return keys.reduce((acc, k) => {
+        if (storeMap.has(k)) acc.set(k, storeMap.get(k) as T)
+        return acc
+      }, new Map<string, T>())
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) storeMap.set(item.key, item.value)
+      return true
+    },
+  }
+
+  provide makeDatabaseTodoStoreLayer(adapter, "todos:db:") {
+    const created = try Effect.all(
+      [
+        createTodoItem("alice", "db-race-1", "Ship release"),
+        createTodoItem("alice", "db-race-2", "Buy oat milk"),
+      ],
+      { concurrency: 2 },
+    )
+    const rows = try listTodos("alice", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.strictEqual(created[0]?.lastOutcome, "Applied")
+      assert.strictEqual(created[1]?.lastOutcome, "Applied")
+      assert.strictEqual(rows.length, 2)
+      assert.deepStrictEqual(rows.map((row) => row.value.todoId).sort(), [1, 2])
+    })
+  }
+})
+
 it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos.md, "A change by text applies only when exactly one item matches")`, effect () => {
   try Effect.try(() => {
     assert.strictEqual(normalizeTodoText("Learn C"), "learn c")
