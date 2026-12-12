@@ -148,26 +148,18 @@ interface MutableTrajectory {
 }
 
 
-function copyStep(step: TrajectoryStepRecord): TrajectoryStepRecord {
-  return {
-    ...step,
-    ...(step.llmCalls === undefined ? {} : { llmCalls: step.llmCalls.map((call) => ({ ...call })) }),
-    ...(step.providerAccesses === undefined ? {} : { providerAccesses: step.providerAccesses.map((access) => ({ ...access })) }),
-    ...(step.childSteps === undefined ? {} : { childSteps: [...step.childSteps] }),
-    ...(step.usedSkills === undefined ? {} : { usedSkills: [...step.usedSkills] }),
-    ...(step.skillInvocations === undefined ? {} : { skillInvocations: step.skillInvocations.map((invocation) => ({ ...invocation })) }),
-    ...(step.semanticStages === undefined ? {} : { semanticStages: step.semanticStages.map((stage) => ({ ...stage })) }),
-    ...(step.action === undefined ? {} : { action: { ...step.action, parameters: { ...step.action.parameters } } }),
+function copyValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyValue)
+  if (value !== null && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, copyValue(entry)]))
   }
+  return value
 }
 
 function copyTrajectory(item: MutableTrajectory): CapturedTrajectory {
-  return {
-    ...item,
-    records: item.records.map((record) => ({ ...record, ...(record.details === undefined ? {} : { details: { ...record.details } }) })),
-    steps: item.steps.map(copyStep),
-    metadata: { ...item.metadata },
-  }
+  return copyValue(item) as CapturedTrajectory
 }
 
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
