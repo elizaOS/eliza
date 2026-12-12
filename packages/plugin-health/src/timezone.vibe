@@ -20,9 +20,10 @@ module intl {
 
   /** @throws {never} */
   export function validZone(timeZone: string): boolean {
-    if (timeZone.trim() === "") return false
+    const zone = timeZone.trim()
+    if (zone === "") return false
     try {
-      new Intl.DateTimeFormat("en-US", { timeZone }).format(0)
+      new Intl.DateTimeFormat("en-US", { timeZone: zone }).format(0)
       return true
     } catch {
       return false
@@ -34,7 +35,7 @@ module intl {
     try {
       const formatter = new Intl.DateTimeFormat("en-US", {
         hourCycle: "h23",
-        timeZone,
+        timeZone: timeZone.trim(),
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
@@ -135,13 +136,14 @@ export function localDayWindow(day: string, timeZone: string): HealthWindow | un
 }
 
 export function splitObservationByLocalDay(observation: HealthObservation, timeZone: string): readonly LocalDaySlice[] {
-  if (!validHealthWindow(observation.span) || !validZone(timeZone)) return []
+  const zone = timeZone.trim()
+  if (!validHealthWindow(observation.span) || !validZone(zone)) return []
   const slices: LocalDaySlice[] = []
   let cursor = observation.span.fromMs
   while (cursor < observation.span.untilMs) {
-    const day = localDayOfInstant(cursor, timeZone)
+    const day = localDayOfInstant(cursor, zone)
     if (day === undefined) break
-    const dayWindow = localDayWindow(day, timeZone)
+    const dayWindow = localDayWindow(day, zone)
     if (dayWindow === undefined) break
     const fromMs = laterInstant(cursor, dayWindow.fromMs)
     const untilMs = earlierInstant(observation.span.untilMs, dayWindow.untilMs)
@@ -149,7 +151,7 @@ export function splitObservationByLocalDay(observation: HealthObservation, timeZ
     if (validHealthWindow(clamped)) {
       slices.push({
         day,
-        timeZone,
+        timeZone: zone,
         window: dayWindow,
         observation: { ...observation, span: clamped },
       })
