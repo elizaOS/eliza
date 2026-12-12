@@ -12,11 +12,12 @@ import {
   type SignalAccountTransport,
 } from "../src/index.vibe"
 
-it.effect("Signal client decodes routes and drives chat list and conversation screens", effect () => {
-  const calls: string[] = []
+it.effect("Signal client decodes routes and drives chat list and conversation screens including attachments, mutations, and failed safety verify", effect () => {
+  const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+  let failVerify = true
   const transport: SignalAccountTransport = {
-    request: (method, path) => {
-      calls.push(`${method} ${path}`)
+    request: (method, path, body) => {
+      calls.push({ method, path, body })
       if (path.startsWith("/api/signal/account/chats?")) {
         return Effect.succeed<SignalAccountReply>({
           status: 200,
@@ -36,6 +37,16 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
               isMember: true,
               isAdmin: false,
               adminOnly: false,
+              lastMessage: {
+                id: 42,
+                chat: "aci:alice",
+                senderId: "aci:alice",
+                senderName: "Alice",
+                timestamp: 1000,
+                text: "Latest msg",
+                out: false,
+                reactions: [],
+              },
             }],
             cursor: "",
             found: 1,
@@ -50,7 +61,7 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
           status: 200,
           body: {
             messages: [{
-              id: 1,
+              id: 42,
               chat: "aci:alice",
               senderId: "aci:alice",
               senderName: "Alice",
@@ -61,40 +72,60 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
             }],
             cursor: "",
             unread: 1,
-            readUpTo: 1,
+            readUpTo: 42,
           },
         })
       }
       if (path === "/api/signal/account/read") {
-        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice", unread: 0, readUpTo: 1 } })
+        const req = body as { readonly chat?: string; readonly upTo?: number }
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: req.chat ?? "aci:alice", unread: 0, readUpTo: req.upTo ?? 1 } })
       }
       if (path === "/api/signal/account/front") {
         return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice" } })
       }
       if (path === "/api/signal/account/send") {
+        const req = body as { readonly text?: string; readonly attachmentIds?: readonly string[] }
         return Effect.succeed<SignalAccountReply>({
           status: 200,
           body: {
             outcome: "delivered",
             message: {
-              id: 2,
+              id: 43,
               chat: "aci:alice",
               senderId: "aci:self",
               timestamp: 1001,
-              text: "Hi Alice",
+              text: req.text ?? "",
               out: true,
               reactions: [],
+              ...(req.attachmentIds !== undefined && req.attachmentIds.length > 0
+                ? { attachments: req.attachmentIds.map((id) => ({ id, mime: "image/png" as const, size: 128 })) }
+                : {}),
             },
           },
         })
       }
-      return Effect.succeed<SignalAccountReply>({ status: 200, body: { ok: true } })
+      if (path === "/api/signal/account/delete") {
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { outcome: "delivered" } })
+      }
+      if (path.endsWith("/pin")) {
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { outcome: "delivered" } })
+      }
+      if (path.endsWith("/verify")) {
+        if (failVerify) {
+          return Effect.succeed<SignalAccountReply>({ status: 502, body: { error: { code: "UNREACHABLE", message: "offline" } } })
+        }
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: "aci:alice", digits60: "0".repeat(60), fingerprint: "fp", state: "Verified" } })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { outcome: "delivered" } })
     },
   }
   const client = signalAccountClient(transport)
   const list = try signalChatListScreen(client)
   const opened = try list.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  try list.send({ type: "mutateChat", kind: "PinChat", chat: "aci:alice", flag: true })
+  try list.send({ type: "mutateChat", kind: "MarkChatRead", chat: "aci:alice", flag: true })
   const listView = try list.view()
+
   const thread = try signalConversationScreen(client)
   try thread.send({ type: "sessionChanged", signedIn: true })
   try thread.send({
@@ -111,19 +142,38 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
       front: true,
     },
   })
-  const sent = try thread.send({ type: "send", text: "Hi Alice" })
-  const threadView = try thread.view()
-  const parsedEvent = readSignalAccountEvent({ stream: signalAccountEvent, payload: { kind: "chats" } })
+  const sent = try thread.send({ type: "send", text: "", attachmentIds: ["att-1"] })
+  const afterSend = try thread.view()
+  try thread.send({ type: "deleteForMe", msg: 43 })
+  const afterDelete = try thread.view()
+
+  try thread.send({ type: "safetyNumberChanged" })
+  try thread.send({ type: "verifySafetyNumber" })
+  const afterFailedVerify = try thread.view()
+  const blockedSend = try thread.send({ type: "send", text: "Blocked", attachmentIds: [] })
+  failVerify = false
+  try thread.send({ type: "verifySafetyNumber" })
+  const afterOkVerify = try thread.view()
+
+  const parsedEvent = readSignalAccountEvent({ stream: signalAccountEvent, payload: { kind: "typing", chat: "aci:alice", typing: true } })
+  const markReadCalls = calls.filter((c) => c.method === "POST" && c.path === "/api/signal/account/read")
+
   try Effect.try(() => {
     assert.strictEqual(opened, true)
     assert.strictEqual(listView.chats.length, 1)
-    assert.strictEqual(listView.attention.unread, 1)
+    assert.strictEqual(listView.chats[0]?.pinned, true)
+    assert.strictEqual(listView.chats[0]?.unread, 0)
+    assert.strictEqual((markReadCalls[0]?.body as { upTo?: number } | undefined)?.upTo, 42)
     assert.strictEqual(sent, true)
-    assert.strictEqual(threadView.messages.length, 2)
-    assert.deepStrictEqual(parsedEvent, { kind: "chats" })
+    assert.strictEqual(afterSend.messages.length, 2)
+    assert.strictEqual(afterSend.messages[0]?.attachments?.[0]?.id, "att-1")
+    assert.strictEqual(afterDelete.messages.length, 1)
+    assert.strictEqual(afterFailedVerify.state.safetyState, "Changed")
+    assert.strictEqual(blockedSend, false)
+    assert.strictEqual(afterOkVerify.state.safetyState, "Verified")
+    assert.deepStrictEqual(parsedEvent, { kind: "typing", chat: "aci:alice", typing: true })
     assert.strictEqual(signalChatDeepLink("aci:alice"), "/signal/chats/aci%3Aalice")
     assert.strictEqual(signalProposalDeepLink(7), "/signal/proposals/7")
-    assert.ok(calls.some((entry) => entry === "POST /api/signal/account/read"))
   })
 })
 

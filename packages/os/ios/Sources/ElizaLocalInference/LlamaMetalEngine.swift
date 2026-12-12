@@ -298,10 +298,17 @@ public actor LlamaMetalEngine: LocalInferenceBackend {
         ctxParams.n_ubatch = UInt32(batchSize)
         ctxParams.n_threads = Int32(threadCount)
         ctxParams.n_threads_batch = Int32(threadCount)
-        ctxParams.embeddings = (role == .embedding)
+        let isEncoderRole = (role == .embedding || role == .piiRouter || role == .piiDetector)
+        ctxParams.embeddings = isEncoderRole
         if role == .embedding {
             ctxParams.pooling_type = LLAMA_POOLING_TYPE_UNSPECIFIED
             ctxParams.attention_type = LLAMA_ATTENTION_TYPE_UNSPECIFIED
+        } else if role == .piiRouter {
+            ctxParams.pooling_type = LLAMA_POOLING_TYPE_RANK
+            ctxParams.attention_type = LLAMA_ATTENTION_TYPE_NON_CAUSAL
+        } else if role == .piiDetector {
+            ctxParams.pooling_type = LLAMA_POOLING_TYPE_NONE
+            ctxParams.attention_type = LLAMA_ATTENTION_TYPE_NON_CAUSAL
         }
         ctxParams.offload_kqv = (effectiveGpuLayers != 0)
         ctxParams.no_perf = true

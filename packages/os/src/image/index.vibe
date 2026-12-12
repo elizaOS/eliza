@@ -93,6 +93,7 @@ export {
   qualificationGateProblems,
   releaseDescriptorProblems,
   releaseRecordProblems,
+  packageRetainedIncremental,
   signRelease,
   signReleaseRequest,
   writeReleaseRecord,
