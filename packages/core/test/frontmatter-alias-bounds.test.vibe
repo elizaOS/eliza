@@ -7,8 +7,17 @@ it("frontmatter alias cycles and alias-expanded nesting hit the nest bound (spec
   assert.strictEqual(cyclic.kind, "invalid")
   if (cyclic.kind === "invalid") assert.strictEqual(cyclic.code, "nest-bound")
 
-  const lines = ["a0: &a0 { v: 1 }"]
-  for (let i = 1; i <= 40; i++) lines.push(`a${i}: &a${i} { v: *a${i - 1} }`)
+  // A 20-deep anchored map referenced at depth 20: each source path stays
+  // within the preflight bound, but the expanded value nests 43 deep.
+  // (A one-alias-per-level chain cannot show this: yaml's maxAliasCount
+  // accounting re-counts anchored aliases per reference, so such a chain
+  // is refused as invalid-yaml long before depth 32.)
+  const lines = ["inner: &inner"]
+  for (let i = 1; i <= 20; i++) lines.push(`${" ".repeat(i)}l${i}:`)
+  lines.push(`${" ".repeat(21)}leaf: 1`)
+  lines.push("outer:")
+  for (let i = 1; i <= 20; i++) lines.push(`${" ".repeat(i)}m${i}:`)
+  lines.push(`${" ".repeat(21)}ref: *inner`)
   const chained = parseFrontmatterDocument(`---\n${lines.join("\n")}\n---\nbody\n`)
   assert.strictEqual(chained.kind, "invalid")
   if (chained.kind === "invalid") assert.strictEqual(chained.code, "nest-bound")
