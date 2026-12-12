@@ -357,3 +357,14 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Form session identity (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Refuses a whitespace-only owner or session identity (spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    const blankOwner = try exit(readForm({ ownerId: "   ", sessionId: "s-1" }))
+    const blankSession = try exit(readForm({ ownerId: "owner-1", sessionId: "\t" }))
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(blankOwner), true)
+      assert.strictEqual(Exit.isFailure(blankSession), true)
+    })
+  })
+})
