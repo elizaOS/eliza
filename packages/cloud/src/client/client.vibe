@@ -31,23 +31,24 @@ export interface CloudTransport {
 }
 
 const cents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const named = Schema.String.check(Schema.isPattern(/\S/))
 const optionalText = Schema.NullOr(Schema.String)
 const paidPlanKey = Schema.Literals(["plus_monthly", "pro_monthly"])
 
 const accountSchema = Schema.Struct({
   success: Schema.Literal(true),
   data: Schema.Struct({
-    id: Schema.String,
+    id: named,
     email: Schema.optionalKey(Schema.String),
     phone: Schema.optionalKey(Schema.String),
     name: Schema.optionalKey(Schema.String),
-    organization_id: Schema.String,
-    organization: Schema.Struct({ id: Schema.String, name: Schema.String })
+    organization_id: named,
+    organization: Schema.Struct({ id: named, name: named })
   })
 })
 export type Account = typeof accountSchema.Type["data"]
 
-const referralSchema = Schema.Struct({ code: Schema.String, total_referrals: Schema.Int, is_active: Schema.Boolean })
+const referralSchema = Schema.Struct({ code: named, total_referrals: Schema.Int, is_active: Schema.Boolean })
 export type Referral = typeof referralSchema.Type
 
 schema Applied { success: true }
@@ -55,7 +56,7 @@ schema Applied { success: true }
 const Plans = Schema.Struct({
   plans: Schema.Array(Schema.Struct({
     key: paidPlanKey,
-    name: Schema.String,
+    name: named,
     amountCents: cents,
     currency: Schema.Literal("usd"),
     interval: Schema.Literal("month"),
@@ -69,7 +70,7 @@ schema EntitlementToken { entitlement: string }
 
 const Models = Schema.Struct({
   object: Schema.Literal("list"),
-  data: Schema.Array(Schema.Struct({ id: Schema.String, object: Schema.Literal("model"), owned_by: Schema.String }))
+  data: Schema.Array(Schema.Struct({ id: named, object: Schema.Literal("model"), owned_by: named }))
 })
 export type ModelList = typeof Models.Type
 export type CloudModel = ModelList["data"][number]
@@ -79,10 +80,10 @@ schema Usage { prompt_tokens: number; completion_tokens: number; total_tokens: n
 const ToolCalls = Schema.optionalKey(Schema.Array(Schema.Unknown))
 
 const chatChunkSchema = Schema.Struct({
-  id: Schema.String,
+  id: named,
   object: Schema.Literal("chat.completion.chunk"),
   created: Schema.Int,
-  model: Schema.String,
+  model: named,
   choices: Schema.Array(Schema.Struct({
     index: Schema.Int,
     delta: Schema.Struct({ role: Schema.optionalKey(Schema.String), content: Schema.optionalKey(optionalText), tool_calls: ToolCalls }),
