@@ -18,20 +18,29 @@ export schema TranscriptShareModeValue = "FullShare" | "RedactedShare"
 export schema TranscriptRequesterValue = "OwnerRequester" | "AdminRequester" | "OtherRequester"
 export schema TranscriptVariantValue = "NoVariant" | "TextVariant" | "AudioVariant"
 
-export schema TranscriptGrantView {
-  readonly grantee: string
-  readonly mode: TranscriptShareModeValue
-  readonly grantedByAdmin: boolean
-}
+const TranscriptGrantee = Schema.String.check(Schema.isPattern(/\S/))
 
-export schema TranscriptPrivacyView {
-  readonly consent: TranscriptConsentValue
-  readonly originalRevision: number
-  readonly hasAudio: boolean
-  readonly variant: TranscriptVariantValue
-  readonly grants: readonly TranscriptGrantView[]
-  readonly sharingAllowed: boolean
-}
+export const TranscriptGrantView = Schema.Struct({
+  grantee: TranscriptGrantee,
+  mode: TranscriptShareModeValue,
+  grantedByAdmin: Schema.Boolean,
+}).check(Schema.makeFilter((grant: { readonly mode: string; readonly grantedByAdmin: boolean }) =>
+  grant.mode !== "FullShare" || grant.grantedByAdmin))
+export type TranscriptGrantView = typeof TranscriptGrantView.Type
+
+export const TranscriptPrivacyView = Schema.Struct({
+  consent: TranscriptConsentValue,
+  originalRevision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  hasAudio: Schema.Boolean,
+  variant: TranscriptVariantValue,
+  grants: Schema.Array(TranscriptGrantView).check(Schema.makeFilter((grants: ReadonlyArray<{ readonly grantee: string; readonly mode: string }>) =>
+    new Set(grants.map((grant) => `${grant.grantee}:${grant.mode}`)).size === grants.length)),
+  sharingAllowed: Schema.Boolean,
+}).check(Schema.makeFilter((view: { readonly consent: string; readonly hasAudio: boolean; readonly variant: string; readonly grants: ReadonlyArray<unknown>; readonly sharingAllowed: boolean }) =>
+  view.sharingAllowed === (view.consent === "ConsentGranted" || view.consent === "ConsentNotRequired") &&
+  (view.sharingAllowed || view.grants.length === 0) &&
+  (view.variant !== "AudioVariant" || view.hasAudio)))
+export type TranscriptPrivacyView = typeof TranscriptPrivacyView.Type
 
 export interface RedactionEvidence {
   readonly detailsFound: boolean

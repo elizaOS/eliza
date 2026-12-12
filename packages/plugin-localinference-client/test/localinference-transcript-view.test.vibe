@@ -1,0 +1,16 @@
+// spec/localInference/transcriptPrivacy.md, "A transcript is shared only when its capture consent was granted or not required"
+import { assert, it } from "@effect/vitest"
+import { TranscriptPrivacyView } from "../src/transcript-privacy.vibe"
+
+it.effect('Refuse a transcript view whose consent, variant, or grants disagree with themselves (spec/localInference/transcriptPrivacy.md, "A transcript is shared only when its capture consent was granted or not required")', effect () => {
+  const view = { consent: "ConsentGranted", originalRevision: 1, hasAudio: true, variant: "TextVariant", grants: [{ grantee: "sam", mode: "RedactedShare", grantedByAdmin: false }], sharingAllowed: true }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)(view)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)({ ...view, consent: "ConsentDenied" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)({ ...view, consent: "ConsentDenied", sharingAllowed: false })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)({ ...view, hasAudio: false, variant: "AudioVariant" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)({ ...view, grants: [{ grantee: "sam", mode: "FullShare", grantedByAdmin: false }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)({ ...view, grants: [view.grants[0], view.grants[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TranscriptPrivacyView)({ ...view, originalRevision: -1 })._tag, "None")
+  })
+})
