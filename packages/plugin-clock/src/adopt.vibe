@@ -44,7 +44,12 @@ const whole = (value: number | null | undefined, low: number, high: number, fall
   value === undefined || value === null ? fallback : Math.max(low, Math.min(high, Math.trunc(value)))
 const sounds: readonly Sound[] = ["Radar", "Chime", "Pulse", "Gentle", "Classic"]
 const soundOf = (name = "") => sounds.find((sound) => sound.toLowerCase() === name.toLowerCase()) ?? "Radar"
-const labelOf = (text = "") => [...text.trim()].filter((character) => { const code = character.charCodeAt(0); return code >= 32 && code !== 127 }).slice(0, 200).join("")
+const labelOf = (text = "") => {
+  const kept = [...text.trim()].filter((character) => { const code = character.charCodeAt(0); return code >= 32 && code !== 127 }).join("")
+  const cut = kept.slice(0, 200)
+  const last = cut.charCodeAt(cut.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+}
 
 function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) => Option.Option<A>): A[] {
   return (rows ?? []).flatMap((row) => Option.toArray(read(row)))
