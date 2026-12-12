@@ -785,7 +785,7 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
 
     h.fake.ptys[0].emitData("delta-only")
     const secondRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
-      parameters: { action: "read", sessionId: info.sessionId, cursor },
+      parameters: { action: "read", sessionId: ` ${info.sessionId} `, cursor },
     })
     expect(secondRead.text).toBe("delta-only")
     const afterDelta = (secondRead.promptData as { cursor: number }).cursor
