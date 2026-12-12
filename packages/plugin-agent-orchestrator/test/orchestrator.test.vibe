@@ -1033,6 +1033,9 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
   const malformedDeps = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
     parameters: { action: "create", agents: "Build packages/k/src/a.ts | Build packages/l/src/b.ts", dependencies: { "lane-2": 5 }, maxParallel: 1, workdir },
   }))
+  const stringDeps = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
+    parameters: { action: "create", agents: "Build packages/k/src/a.ts | Build packages/l/src/b.ts", dependencies: "lane-2", maxParallel: 1, workdir },
+  }))
   const fractionalCap = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
     parameters: { action: "create", agents: "Build packages/m/src/c.ts and get cut off | Build packages/n/src/d.ts", maxParallel: 1.5, workdir },
   }))
