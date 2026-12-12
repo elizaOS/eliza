@@ -1,0 +1,16 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"
+import { assert, it } from "@effect/vitest"
+import { clockClient } from "../src/index.vibe"
+
+it.effect('Refuse a clock refusal naming no code or message, so the fallback answer stands (spec/clock/index.md, "Story: Move between Clock tabs and sheets")', effect () => {
+  const named = clockClient({ request: () => Effect.succeed({ status: 409, body: { error: { code: "CLOCK_REFUSED", message: "Refused" } } }) })
+  const blank = clockClient({ request: () => Effect.succeed({ status: 500, body: { error: { code: " ", message: "" } } }) })
+  const namedErr = try Effect.flip(named.snapshot())
+  const blankErr = try Effect.flip(blank.snapshot())
+  try Effect.try(() => {
+    assert.equal(namedErr.code, "CLOCK_REFUSED")
+    assert.equal(namedErr.message, "Refused")
+    assert.equal(blankErr.code, "CLOCK_UNAVAILABLE")
+    assert.equal(blankErr.message, "Clock did not answer.")
+  })
+})

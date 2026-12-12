@@ -18,7 +18,8 @@ export error ClockInvalid { path: string }
 
 export type ClockFailure = ClockUnreachable | ClockRefused | ClockInvalid
 
-schema RefusalReason { readonly code: string; readonly message: string }
+const AnswerText = Schema.String.check(Schema.isPattern(/\S/))
+schema RefusalReason { readonly code: AnswerText; readonly message: AnswerText }
 schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
