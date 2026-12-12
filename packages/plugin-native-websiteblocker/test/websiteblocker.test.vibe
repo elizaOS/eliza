@@ -122,6 +122,10 @@ it.effect('Domain matching enforces exact vs subdomain scope and explicit allow 
   const idnSame = matchesDomain("m\u00fcnchen.de", "xn--mnchen-3ya.de", "ExactDomain")
   const leadingDotSame = matchesDomain(".example.com", "example.com", "ExactDomain")
   const emptyLabel = matchesDomain("example..com", "example..com", "ExactDomain")
+  const underscoreLabel = matchesDomain("exa_mple.com", "exa_mple.com", "ExactDomain")
+  const wildcardLabel = matchesDomain("*.example.com", "*.example.com", "ExactDomain")
+  const hyphenEdgeLabel = matchesDomain("-example.com", "-example.com", "ExactDomain")
+  const overlongLabel = matchesDomain(`${"a".repeat(64)}.com`, `${"a".repeat(64)}.com`, "ExactDomain")
 
   const rootBlocked = try blockWebsite("example.com", port)
   const subBlocked = try blockWebsite("news.example.com", port)
@@ -137,6 +141,10 @@ it.effect('Domain matching enforces exact vs subdomain scope and explicit allow 
     idnSame,
     leadingDotSame,
     emptyLabel,
+    underscoreLabel,
+    wildcardLabel,
+    hyphenEdgeLabel,
+    overlongLabel,
     rootBlocked,
     subBlocked,
     allowedNotBlocked,
@@ -150,6 +158,10 @@ it.effect('Domain matching enforces exact vs subdomain scope and explicit allow 
     idnSame: true,
     leadingDotSame: true,
     emptyLabel: false,
+    underscoreLabel: false,
+    wildcardLabel: false,
+    hyphenEdgeLabel: false,
+    overlongLabel: false,
     rootBlocked: true,
     subBlocked: true,
     allowedNotBlocked: false,
@@ -177,6 +189,7 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
 
   const idnStarted = try applyWebsiteBlock({ domains: ["m\u00fcnchen.de", "example\u3002com"] }, port)
   const emptyLabelRefused = applyWebsiteBlock({ domains: ["example..com"] }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const invalidLabelRefused = applyWebsiteBlock({ domains: ["*.example.com"] }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
 
   try equal({
     startedSuccess: started.success,
@@ -191,6 +204,7 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     idnStartedSuccess: idnStarted.success,
     idnStartedNormalized: calls.includes("startBlock:xn--mnchen-3ya.de,example.com:indefinite"),
     emptyLabelRefused,
+    invalidLabelRefused,
     startedNormalized: calls.includes("startBlock:social.example:10"),
   }, {
     startedSuccess: true,
@@ -205,6 +219,7 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     idnStartedSuccess: true,
     idnStartedNormalized: true,
     emptyLabelRefused: "refused",
+    invalidLabelRefused: "refused",
     startedNormalized: true,
   })
 })
