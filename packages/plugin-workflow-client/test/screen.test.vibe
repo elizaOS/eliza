@@ -931,3 +931,9 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.minute, 30)
   }
 })
+
+it.effect('refuses a prompt whose revision never counted up or whose identity is blank (spec/workflow/screen/automations.md, "Story: See my automations")', effect () => {
+  assert.isTrue(Schema.decodeUnknownOption(PromptSchema)(promptRecord)._tag === "Some")
+  assert.isTrue(Schema.decodeUnknownOption(PromptSchema)({ ...promptRecord, revision: 0 })._tag === "None")
+  assert.isTrue(Schema.decodeUnknownOption(PromptSchema)({ ...promptRecord, id: "   " })._tag === "None")
+})
