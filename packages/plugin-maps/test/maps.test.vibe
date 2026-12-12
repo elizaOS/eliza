@@ -688,6 +688,7 @@ function linkFake(offered: unknown = offer) {
           if (query === "Union Station, Washington, DC" || query === "Union Station, 50 Massachusetts Ave NE, Washington, DC") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [chicagoUnion, washingtonUnion] } }
           if (query === "Union Square") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("union-nyc", "Union Square", { latitude: 40.7359, longitude: -73.9911 }, "New York, NY 10003, USA"), place("union-sf", "Union Square", { latitude: 37.788, longitude: -122.4075 }, "San Francisco, CA 94108, USA")] } }
           if (query === "Union Station in Washington") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [chicagoUnion] } }
+          if (query === "Central Library, Columbia, MD") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("library-baltimore", "Central Library", here, "123 Columbia Ave, Baltimore, MD")] } }
           if (query === "Hole in the Wall") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("hole", "Hole in the Wall Austin", { latitude: 30.2917, longitude: -97.7417 }, "2538 Guadalupe St, Austin, TX 78705, USA")] } }
           if (query === "Central Plaza") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("plaza-sf", "Central Plaza", ferry, "San Francisco, CA, USA"), place("plaza-seattle", "Central Plaza Hotel", { latitude: 47.6062, longitude: -122.3321 }, "Seattle, WA, USA")] } }
           if (query === "Roastery") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("reserve-roastery", "Starbucks Reserve Roastery", ferry, "1 Market St, San Francisco, CA, USA"), place("roastery-bar", "Roastery", tower, "1 Telegraph Hill Blvd, San Francisco, CA, USA")] } }
@@ -778,6 +779,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const toLocality = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Union Station, Washington, DC", travelMode: "walk" })
   const namesake = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Union Station in Washington", travelMode: "walk" })
   const toFullAddress = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Union Station, 50 Massachusetts Ave NE, Washington, DC", travelMode: "walk" })
+  const streetNamesake = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Central Library, Columbia, MD", travelMode: "walk" })
   const anchored = try act("MAPS_PLACE", old, { query: "pharmacy", near: "Ferry Building", useCurrentLocation: true })
   const aroundStart = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Union Square", travelMode: "walk" })
   const anywhere = try act("MAPS_SELECT", recent, { query: "Union Square" })
@@ -834,6 +836,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
       [toLocality.success, (toLocality.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
       [namesake.success, (namesake.data as { readonly choice?: string }).choice],
       [toFullAddress.success, (toFullAddress.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
+      [streetNamesake.success, (streetNamesake.data as { readonly choice?: string }).choice],
     ],
     anchored: [anchored.success, (anchored.text ?? "").startsWith("Near Ferry Building:"), searchedNear("pharmacy")[1], nearPlace(anchored)],
     aroundStart: [aroundStart.success, (aroundStart.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId, searchedNear("Union Square")[0]],
@@ -877,7 +880,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     fromHereNeedsAMeasuredPosition: [false, ["route-origin", undefined, "Coit Tower", undefined], false, ["route-origin", undefined, "Coit Tower", undefined]],
     landmark: [true, false, "destination"],
     handoff: "handoff",
-    localities: [[true, "union-dc"], [false, "destination"], [true, "union-dc"]],
+    localities: [[true, "union-dc"], [false, "destination"], [true, "union-dc"], [false, "destination"]],
     anchored: [true, true, ferry, "Ferry Building"],
     aroundStart: [true, "union-sf", ferry],
     anywhere: [false, "place"],
