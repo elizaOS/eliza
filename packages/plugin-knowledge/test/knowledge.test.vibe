@@ -436,6 +436,12 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       query: new Map([["indexedOnly", "1"]]),
       body: undefined,
     }))
+    const onList = try promise(() => listRoute!.handler({
+      principalId: teammateId,
+      parameters: new Map(),
+      query: new Map([["indexedOnly", "on"]]),
+      body: undefined,
+    }))
     const allList = try promise(() => listRoute!.handler({
       principalId: teammateId,
       parameters: new Map(),
@@ -447,6 +453,7 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       assert.strictEqual(JSON.stringify(indexedList.body).includes("handbook"), true)
       assert.strictEqual(JSON.stringify(indexedList.body).includes("blank-doc"), false)
       assert.strictEqual(JSON.stringify(allList.body).includes("blank-doc"), true)
+      assert.strictEqual(JSON.stringify(onList.body).includes("blank-doc"), false)
     })
 
     const removed = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
