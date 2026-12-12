@@ -968,11 +968,17 @@ module node {
     return page
       .evaluate((bot: string) => {
         const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        const selfLower = bot.trim().toLowerCase()
+        const isSelf = (name: string): boolean => {
+          const lower = name.toLowerCase()
+          return lower === selfLower || lower.replace(/\s+\([^)]*\)$/, "").trim() === selfLower
+            || lower.startsWith(`${selfLower},`) || lower.startsWith(`${selfLower} (`)
+        }
         const found = new Set<string>()
         for (const item of items) {
           if (!item.querySelector("img") && !item.querySelector('[role="img"]')) continue
           const name = item.getAttribute("aria-label")?.trim() || (item.textContent || "").trim()
-          if (name && !name.toLowerCase().includes(bot.toLowerCase())) found.add(name)
+          if (name && !isSelf(name)) found.add(name)
         }
         return Array.from(found)
       }, botName)
