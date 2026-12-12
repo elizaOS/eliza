@@ -16,7 +16,7 @@ export { planAdmission }
 const millis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const micros = Schema.Int
 const revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/\S/))
 
 const wirePlanKeySchema = Schema.Literals(["free", "plus_monthly", "pro_monthly"])
 const paidWirePlanKeySchema = Schema.Literals(["plus_monthly", "pro_monthly"])
