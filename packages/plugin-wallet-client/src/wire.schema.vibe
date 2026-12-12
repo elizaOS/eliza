@@ -1,4 +1,7 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -147,25 +150,25 @@ export schema WalletReview {
   readonly feeSymbol: string
   readonly feeDecimals: number
   readonly requestId: number
-  readonly intentId: string
-  readonly commitment: string
+  readonly intentId: NonBlank
+  readonly commitment: NonBlank
   readonly expiresAt: number
 }
 
 export schema WalletDecision {
   readonly decision: "approve" | "decline"
-  readonly intentId?: string
-  readonly commitment?: string
+  readonly intentId?: NonBlank
+  readonly commitment?: NonBlank
 }
 
 export schema WalletSwitch {
   readonly on: boolean
 }
 
-export schema WalletDecided = { readonly status: "declined" } | { readonly status: "submitted" | "unresolved"; readonly operationRef: string }
+export schema WalletDecided = { readonly status: "declined" } | { readonly status: "submitted" | "unresolved"; readonly operationRef: NonBlank }
 
 export schema WalletOperation {
-  readonly intentId: string
+  readonly intentId: NonBlank
   readonly family: WalletFamilyName
   readonly account?: string
   readonly chainId: string
@@ -200,7 +203,7 @@ export schema WalletSpendRoom {
   readonly spentToday: string
   readonly reservedToday: string
   readonly remaining: WalletSpendLimits
-  readonly autonomousTradesToday: number
+  readonly autonomousTradesToday: Count
 }
 
 export schema WalletOperationKind =
@@ -249,8 +252,8 @@ export schema WalletOperationPreviewRequest {
 }
 
 export schema WalletOperationPreviewResponse {
-  readonly intentId: string
-  readonly commitment: string
+  readonly intentId: NonBlank
+  readonly commitment: NonBlank
   readonly family: WalletFamilyName
   readonly chainId: string
   readonly backend: WalletBackendKind
