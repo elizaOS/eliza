@@ -171,7 +171,13 @@ export function formatSize(bytes: number): string {
     value /= 1024
     unit++
   }
-  return `${value >= 100 ? Math.round(value) : Math.round(value * 10) / 10} ${units[unit]}`
+  let shown = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10
+  if (shown >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+    shown = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10
+  }
+  return `${shown} ${units[unit]}`
 }
 
 export function formatFree(volume: Pick<StorageVolume, "free" | "total" | "usage">): string {
