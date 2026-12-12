@@ -1,5 +1,5 @@
-// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
-import { sha256Hex, type ActionResult, type Asked, type Memory, type Refused, type State } from "@elizaos/core"
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { sha256Hex, truncateWellFormed, type ActionResult, type Asked, type Memory, type Refused, type State } from "@elizaos/core"
 import {
   DRIVE_AGENT_TEXT_MAX_BYTES, classifyDriveError,
   type DriveClientFailureKind, type DriveFailure,
@@ -19,12 +19,6 @@ export function utf8ByteLength(text: string): number {
   return encoder.encode(text).length
 }
 
-function dropTrailingHighSurrogate(text: string): string {
-  if (text.length === 0) return text
-  const last = text.charCodeAt(text.length - 1)
-  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text
-}
-
 export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
   if (maxBytes <= 0) return { text: "", truncated: text.length > 0 }
   const bytes = encoder.encode(text)
@@ -36,13 +30,13 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
     if (encoder.encode(text.slice(0, mid)).length <= maxBytes) low = mid
     else high = mid - 1
   }
-  return { text: dropTrailingHighSurrogate(text.slice(0, low)), truncated: true }
+  return { text: truncateWellFormed(text, low), truncated: true }
 }
 
 export function sanitizeDriveLabel(value: string, maxChars = 160): string {
   const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
   if (maxChars <= 0) return ""
-  return cleaned.length <= maxChars ? cleaned : `${dropTrailingHighSurrogate(cleaned.slice(0, maxChars - 1))}…`
+  return cleaned.length <= maxChars ? cleaned : `${truncateWellFormed(cleaned, maxChars - 1)}…`
 }
 
 export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
