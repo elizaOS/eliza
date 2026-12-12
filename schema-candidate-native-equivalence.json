@@ -1,0 +1,25 @@
+{
+  "rev": "591bba9f913583e2880b0c2fdeef69309a528404",
+  "sourceSha256": "3ffaf2cb5a41e126a7b6be7316906b2496c7fb655a8cdfac3be438bff2541971",
+  "source": "packages/agent-host/test/action-parameter-schemas.test.vibe",
+  "registered": 6,
+  "compiled": 258,
+  "native": 258,
+  "unique": 181,
+  "missingFromNative": [],
+  "missingFromCompiled": [],
+  "sameAudit": true,
+  "schemasCompiled": 258,
+  "schemasNative": 258,
+  "shaCompiled": "6afb0c919dfa695f7f3a1ade5045bbfc116e36b2392744d536ffd6a5f464e6ed",
+  "shaNative": "6afb0c919dfa695f7f3a1ade5045bbfc116e36b2392744d536ffd6a5f464e6ed",
+  "changedSchemas": [],
+  "enrolledInitially": false,
+  "registeredOnce": true,
+  "errors": [
+    0,
+    0,
+    0
+  ],
+  "elapsedMs": 165617
+}

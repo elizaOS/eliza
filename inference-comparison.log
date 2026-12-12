@@ -1,0 +1,37 @@
+Synthetic inputs only. Eliza develop f8a592697f with the new cases, followed by the scoped revisions named below.
+Before and after core 5ad0d6cc65 and plugin 66f54d602f
+pii-core-red
+AssertionError: expected true to be false
+AssertionError: expected 1 to equal +0
+      Tests  2 failed | 2 passed (4)
+pii-final-core
+      Tests  4 passed (4)
+pii-os-red
+      Tests  1 failed | 1 passed (2)
+pii-os-green
+      Tests  2 passed (2)
+pli-red4
+AssertionError: expected { status: 202, body: { …(4) } } to deeply equal { status: 409, …(1) }
+AssertionError: expected { status: 202, body: { …(4) } } to deeply equal { status: 409, …(1) }
+AssertionError: expected 'true' to equal 'false'
+      Tests  3 failed | 7 skipped (10)
+pli-embedding-red
+AssertionError: expected { model: { id: 'model2', …(4) }, …(2) } to equal undefined
+      Tests  1 failed | 9 skipped (10)
+pli-package-final
+      Tests  160 passed (160)
+PseudonymSession synthetic name, salt case23. Before then after.
+person Patient Nadia Zielinski arrived. restored true
+person Patient Vera Larsson arrived. restored true
+Launch at 66f54d602f and after 3053db0b18
+privacy-host-launch-red
+AssertionError: expected '{"model":"small","stream":false,"mess…' to not include '742 Evergreen Terrace'
+      Tests  1 failed | 1 passed | 14 skipped (16)
+privacy-host-launch-green
+      Tests  2 passed | 14 skipped (16)
+pii-os-launch-red
+  answer: '{"reason":"The agent secretSwap and piiSwap has an unknown field localPiiRedaction","cause":"Config","kind":"refused"}',
+  answer: '{"reason":"The agent secretSwap and piiSwap has an unknown field localPiiRedaction","cause":"Config","kind":"refused"}',
+      Tests  1 failed | 9 skipped (10)
+pii-os-launch-green
+      Tests  1 passed | 9 skipped (10)
