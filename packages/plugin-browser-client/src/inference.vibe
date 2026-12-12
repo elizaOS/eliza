@@ -82,7 +82,12 @@ function walkStructured(value: unknown, context: RedactionContext, seen: Set<obj
       seen.delete(value)
       return next
     }
-    recordOut[key] = next.value
+    const cleanKey = redactTextValue(key, context)
+    if (Object.hasOwn(recordOut, cleanKey)) {
+      seen.delete(value)
+      return { ok: false, reason: "Redacted keys collide and cannot be walked for redaction" }
+    }
+    recordOut[cleanKey] = next.value
   }
   seen.delete(value)
   return { ok: true, value: recordOut }
