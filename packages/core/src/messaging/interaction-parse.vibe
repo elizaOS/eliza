@@ -338,7 +338,10 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
       const attrs = space < 0 ? "" : header.slice(space + 1)
       if (!scope || !/^[\w-]+$/.test(scope)) continue
       const bodyLines = raw.body.split("\n")
-      const promptIndex = bodyLines.findIndex((line) => line.trimStart().startsWith("? "))
+      const firstLineIndex = bodyLines.findIndex((line) => line.trim().length > 0)
+      const promptIndex = firstLineIndex >= 0 && bodyLines[firstLineIndex].trimStart().startsWith("? ")
+        ? firstLineIndex
+        : -1
       const prompt = promptIndex < 0 ? undefined : bodyLines[promptIndex].trimStart().slice(2).trim()
       const options = parseOptionLines(bodyLines.filter((_, index) => index !== promptIndex).join("\n"))
       if (options.length === 0) continue
