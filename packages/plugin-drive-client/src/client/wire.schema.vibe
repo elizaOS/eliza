@@ -1,6 +1,7 @@
 // spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
 
 const Text = Schema.String
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 const Texts = Schema.Array(Schema.String)
 const OptNullText = Schema.optionalKey(Schema.NullOr(Text))
 const OptBool = Schema.optionalKey(Schema.Boolean)
@@ -47,14 +48,14 @@ export const DriveFileCapabilitiesWire = Schema.Struct({
 })
 
 export const DriveShortcutDetailsWire = Schema.Struct({
-  targetId: Text,
+  targetId: NonBlank,
   targetMimeType: OptNullText,
 })
 
 export const DriveFileWire = Schema.Struct({
-  id: Text,
-  name: Text,
-  mimeType: Text,
+  id: NonBlank,
+  name: NonBlank,
+  mimeType: NonBlank,
   size: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
   parents: Schema.optionalKey(Texts),
   driveId: OptNullText,
@@ -105,8 +106,8 @@ export const DriveSharedDriveCapabilitiesWire = Schema.Struct({
 })
 
 export const DriveSharedDriveWire = Schema.Struct({
-  id: Text,
-  name: Text,
+  id: NonBlank,
+  name: NonBlank,
   colorRgb: OptNullText,
   createdTime: OptNullText,
   hidden: OptBool,
