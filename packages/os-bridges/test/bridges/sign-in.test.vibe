@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { MalformedReply } from "../../src/bridges/bridge.vibe"
 import { CloudRefused, cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
 import { SignInRefused, signInClient, signInCode } from "../../src/bridges/sign-in.vibe"
+import { Receipt } from "../../src/bridges/sign-in.schema.vibe"
 import type { CredentialId, EnvironmentName, SignInAttempt, SignInRequest } from "../../src/bridges/definitions/sign-in.ts"
 
 module android {
@@ -222,4 +223,13 @@ it.live("Show only the methods the cloud is ready for (spec/os/signIn/readiness.
   assert.deepStrictEqual(unknown, { kind: "ServiceUnknownEnvironment", environment: "staging" as EnvironmentName })
   const broken = try failure(() => client.serviceDocument({ environment: "broken" as EnvironmentName }))
   assert.instanceOf(broken, MalformedReply)
+})
+
+it.effect("Refuse a factor-asked receipt naming no factor or one twice (spec/os/signIn/flow.md, \"Story: Sign in with a code, Google or a second factor\")", () => effect {
+  const asked = (factors: string[]) => ({ request: 1, attempt: 1, verdict: "factor-asked", factors, expiresAt: 1 })
+  const decode = (value: unknown) => Schema.decodeUnknownOption(Receipt)(value)._tag
+  assert.deepStrictEqual(
+    [decode(asked([])), decode(asked(["totp", "totp"])), decode(asked(["totp", "sms"]))],
+    ["None", "None", "Some"],
+  )
 })
