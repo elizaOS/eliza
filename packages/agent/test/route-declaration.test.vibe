@@ -1,0 +1,14 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, it } from "@effect/vitest"
+import { RouteList } from "../src/access/routes.vibe"
+it.effect("A route naming one path parameter or query key twice is refused (spec/agent/access/routes.md, \"Story: Admit only the routes a product lists\")", effect () => {
+  const read = Schema.decodeUnknownOption(RouteList, { onExcessProperty: "error" })
+  const route = (fields: Record<string, unknown>) => [{ method: "GET", path: "/api/records/{id}", ...fields }]
+  try Effect.try(() => assert.deepStrictEqual([
+    read(route({}))._tag,
+    read(route({ path: "/api/{id}/{id}" }))._tag,
+    read(route({ query: [{ key: "limit", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }] }))._tag,
+    read(route({ query: [{ key: " ", accepts: { kind: "any" } }] }))._tag,
+    read(route({ query: [{ key: "limit", accepts: { kind: "any" } }, { key: "offset", accepts: { kind: "any" } }] }))._tag,
+  ], ["Some", "None", "None", "None", "Some"]))
+})
