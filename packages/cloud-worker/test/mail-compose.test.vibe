@@ -55,6 +55,8 @@ describe("Mail composition", () => {
     const ambiguous = try run(Effect.flip(composeMessage({ kind: "send", mode: "reply", subject: "Re: Plan", bodyText: "ok", replyMessageId: "msg-two" }, context)))
     const badType = try run(Effect.flip(composeMessage({ ...proposal, attachments: [{ name: "a.png", mimeType: "image/png", dataBase64: pdf }] }, context)))
     const protoType = try run(Effect.flip(composeMessage({ ...proposal, attachments: [{ name: "a.pdf", mimeType: "toString", dataBase64: pdf }] }, context)))
+    const badRecipients = try Effect.forEach([".ada@example.org", "ada.@example.org", "a..da@example.org", "ada@example..org", "ada@-example.org", "ada@example-.org"], (to) =>
+      run(Effect.flip(composeMessage({ kind: "send", mode: "compose", to: [to], subject: "Plan", bodyText: "ok" }, context))).pipe(Effect.map((failure) => failure.refusal.code)))
     const decodedSubject = /Subject: ((?:.|\r\n )*)\r\n/.exec(mime)?.[1]?.split("\r\n ").map((word) => decodedText(Base64.decode(word.slice(10, -2)))).join("")
     try Effect.try(() => assert.deepStrictEqual(
       {
@@ -65,7 +67,8 @@ describe("Mail composition", () => {
         reply: [reply.threadId, reply.review.to, reply.review.cc, replyMime.includes("In-Reply-To: <p1@example.org>"), replyMime.includes("References: <p0@example.org>\r\n <p1@example.org>")],
         ambiguous: [ambiguous._tag, ambiguous.refusal.code],
         badType: badType.refusal.code,
-        protoType: protoType.refusal.code
+        protoType: protoType.refusal.code,
+        badRecipients
       },
       {
         same: [true, true],
@@ -75,7 +78,8 @@ describe("Mail composition", () => {
         reply: ["thread-msg-one", ["ada@example.org"], ["grace@example.org", "lin@example.org"], true, true],
         ambiguous: ["Refused", "PreconditionFailed"],
         badType: "InvalidRequest",
-        protoType: "InvalidRequest"
+        protoType: "InvalidRequest",
+        badRecipients: ["InvalidRequest", "InvalidRequest", "InvalidRequest", "InvalidRequest", "InvalidRequest", "InvalidRequest"]
       }
     ))
   }), 30_000)
