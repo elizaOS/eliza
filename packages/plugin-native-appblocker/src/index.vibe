@@ -43,6 +43,8 @@ schema BlockCapabilities {
   readonly requiresOverlay: boolean
 }
 
+const BlockedCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 schema BlockStatus {
   readonly status: "active" | "inactive" | "unavailable"
   readonly available: boolean
@@ -50,7 +52,7 @@ schema BlockStatus {
   readonly platform: string
   readonly engine: "family-controls" | "usage-stats-overlay" | "none"
   readonly capabilities: BlockCapabilities
-  readonly blockedCount: Schema.Int
+  readonly blockedCount: BlockedCount
   readonly blockedPackageNames: readonly string[]
   readonly endsAt: string | null
   readonly permissionStatus: "granted" | "denied" | "not-determined" | "not-applicable"
@@ -65,7 +67,7 @@ schema BlockResult {
   readonly expiresAt?: string
   readonly endsAt: string | null
   readonly error?: string
-  readonly blockedCount: Schema.Int
+  readonly blockedCount: BlockedCount
 }
 
 schema UnblockResult {
