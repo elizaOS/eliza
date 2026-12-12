@@ -157,7 +157,7 @@ module node {
   }
 
   async function file(path: string): Promise<string | undefined> {
-    for (const candidate of [path, `${path}.js`, join(path, "index.js")]) {
+    for (const candidate of [path, `${path}.js`, `${path}.json`, join(path, "index.js"), join(path, "index.json")]) {
       try {
         if ((await lstat(candidate)).isFile()) return await realpath(candidate)
       } catch {
