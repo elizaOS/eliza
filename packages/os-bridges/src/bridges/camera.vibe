@@ -80,7 +80,13 @@ export const RECORDING_CONTROLS = ["zoom", "torch"] as const satisfies readonly 
 
 const RECORDING_CONTROL_KIND: Readonly<Record<CameraRecordingControl, RecordingControlKind>> = { zoom: "ZoomControl", torch: "TorchControl" }
 
-schema Resolution { width: number; height: number }
+const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
+const Measure = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value >= 0))
+const ByteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const FrameRate = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0))
+const FrameRates = Schema.mutable(Schema.Array(FrameRate))
+const ZoomRatio = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value >= 1))
+schema Resolution { width: Dimension; height: Dimension }
 schema CaptureAspect = "4:3" | "16:9"
 schema Device {
   deviceId: string
@@ -88,21 +94,21 @@ schema Device {
   direction: "front" | "back" | "external"
   hasFlash: boolean
   hasZoom: boolean
-  maxZoom: number
+  maxZoom: ZoomRatio
   supportedResolutions: Resolution[]
-  supportedFrameRates: number[]
+  supportedFrameRates: FrameRates
   supportedCaptureAspectRatios?: CaptureAspect[]
 }
 schema Devices { devices: Device[] }
 schema Preview {
-  width: number
-  height: number
+  width: Dimension
+  height: Dimension
   deviceId: string
   previewSize?: Resolution
   captureSize?: Resolution
-  minZoom: number
-  maxZoom: number
-  zoom: number
+  minZoom: ZoomRatio
+  maxZoom: ZoomRatio
+  zoom: ZoomRatio
   hasFlash: boolean
   flash: "on" | "off"
 }
@@ -110,14 +116,14 @@ schema Photo {
   base64?: string
   thumbnail?: string
   format: string
-  width: number
-  height: number
+  width: Dimension
+  height: Dimension
   path?: string
   libraryId?: string
   exif?: Record<string, string | number>
 }
-schema Video { path: string; duration: number; width: number; height: number; fileSize: number; mimeType: string }
-schema RecordingState { isRecording: boolean; duration: number; fileSize: number }
+schema Video { path: string; duration: Measure; width: Dimension; height: Dimension; fileSize: ByteCount; mimeType: string }
+schema RecordingState { isRecording: boolean; duration: Measure; fileSize: ByteCount }
 schema Settings {
   settings: {
     flash: "auto" | "on" | "off" | "torch"
