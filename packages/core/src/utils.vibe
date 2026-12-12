@@ -36,7 +36,7 @@ export const formatPosts = ({
 }) => {
   const entityById = new Map(entities.map((entity) => [entity.id, entity]))
 
-  const groupedMessages: { [roomId: string]: Memory[] } = {}
+  const groupedMessages: { [roomId: string]: Memory[] } = Object.create(null)
   messages.forEach((message) => {
     if (message.roomId) {
       if (!groupedMessages[message.roomId]) {

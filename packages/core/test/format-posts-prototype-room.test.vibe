@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatPosts } from "../src/utils.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+it('formatPosts groups messages whose room id is a prototype name instead of throwing (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const message = (roomId: string, text: string): Memory => ({
+    id: "00000000-0000-4000-8000-000000000001" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000002" as UUID,
+    roomId: roomId as UUID,
+    createdAt: 1,
+    content: { text, source: "test" },
+  })
+  const formatted = formatPosts({
+    messages: [message("__proto__", "proto room text"), message("constructor", "ctor room text")],
+    entities: [],
+  })
+  assert.include(formatted, "proto room text")
+  assert.include(formatted, "ctor room text")
+})
