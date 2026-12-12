@@ -191,15 +191,25 @@ it.live("Warm and scan PII over UDS with UTF-8 byte-to-UTF-16 offset conversion 
       const engine = try AndroidInferenceEngine
       const warmed = try outcome(engine.warmPii({ detector }))
       const scanned = try outcome(engine.scanPii({ detector, text, nerThreshold: 0.35, mode: "recall_first" }))
+      const span = { kind: "GIVEN_NAME", value: "🚀", startByte: 0, endByte: 4, score: 0.92 }
+      running.reply = () => ({ ok: true, routed: true, spans: [span, { ...span, startByte: 1 }] })
+      const partial = try outcome(engine.scanPii({ detector, text }))
+      running.reply = () => ({ ok: true, routed: true, spans: [{ ...span, value: "wrong" }] })
+      const mismatched = try outcome(engine.scanPii({ detector, text }))
+      running.reply = undefined
       try engine.unloadPii()
       const unpinned = try outcome(engine.scanPii({ detector: bundled, text }))
-      return { warmed, scanned, unpinned, ops: running.requests.map((request) => request.op) }
+      return { warmed, scanned, partial, mismatched, unpinned, ops: running.requests.map((request) => request.op) }
     }
   }, promise(() => running.close()))
 
   try Effect.try(() => {
     assert.deepStrictEqual(result.warmed, { value: undefined })
-    assert.deepStrictEqual(result.ops, ["warmPii", "scanPii", "unloadPii"])
+    assert.deepStrictEqual(result.ops, ["warmPii", "scanPii", "scanPii", "scanPii", "unloadPii"])
+    for (const invalid of [result.partial, result.mismatched]) {
+      assert.strictEqual(invalid.value, undefined)
+      assert.strictEqual(invalid.failed?.split(":")[0], "EngineFailed")
+    }
     assert.strictEqual(result.unpinned.failed, "EngineUnavailable: eliza-1-2b has no pinned digest")
     const value = result.scanned.value!
     assert.strictEqual(value.routed, true)

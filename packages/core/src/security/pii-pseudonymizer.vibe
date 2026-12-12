@@ -708,6 +708,7 @@ module edge {
   import { runDetached, runDetachedSync } from "../edge.vibe"
   import type { ElizaError } from "../errors.vibe"
   import { BufferUtils } from "../utils/buffer.vibe"
+  import { hashStringToUint32 } from "../utils/deterministic.vibe"
   import type { EntitySpan, PiiEntityRecognizer } from "./entity-recognizer.vibe"
   import {
     compileReplacer,
@@ -831,7 +832,7 @@ module edge {
     }
 
     private isSwappable(value: string, kind: string): boolean {
-      if (value.length < this.minValueLength) return false
+      if (!value || value.length < this.minValueLength) return false
       if (this.disabledKinds.has(kind)) return false
       if (this.blocklist.has(value.toLowerCase())) return false
       return true
@@ -931,7 +932,7 @@ module edge {
     }
 
     private isCandidateAvailable(candidateLower: string, valueLower: string): boolean {
-      if (!candidateLower || candidateLower === valueLower) return false
+      if (!candidateLower || candidateLower.includes(valueLower)) return false
       if (this.usedSurrogatesLower.has(candidateLower)) return false
       if (this.retiredSurrogatesLower.has(candidateLower)) return false
       if (this.knownValuesLower.has(candidateLower)) return false
@@ -949,13 +950,9 @@ module edge {
         }
       }
 
-      const base = mintSurrogate(this.salt, kind, value, 0)
-      for (let tag = 2; ; tag += 1) {
-        const candidate = kind === "email"
-          ? base.replace("@", `+${tag}@`)
-          : kind === "phone"
-          ? `${base} ext ${tag}`
-          : `${base} ${tag}`
+      const id = hashStringToUint32(`${this.salt}\0${kind}\0${value}`).toString(16)
+      for (let tag = 1; ; tag += 1) {
+        const candidate = `ref${id}-${tag}`.replaceAll(valueLower.charAt(0), "x")
         if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
           return candidate
         }
