@@ -1,0 +1,12 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+import { assert, it } from "@effect/vitest"
+import { getEnv, hasEnv, setEnv } from "../src/utils/environment.vibe"
+
+it.effect("a blank environment value falls back to the caller default (spec/core/environment.md, "Story: Cache environment reads with explicit invalidation")", () =>
+  effect {
+    setEnv("ELIZA_RUN260_BLANK", "   ")
+    assert.strictEqual(getEnv("ELIZA_RUN260_BLANK", "fallback"), "fallback")
+    assert.strictEqual(hasEnv("ELIZA_RUN260_BLANK"), false)
+    setEnv("ELIZA_RUN260_BLANK", "set")
+    assert.strictEqual(getEnv("ELIZA_RUN260_BLANK", "fallback"), "set")
+  })
