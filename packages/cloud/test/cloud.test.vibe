@@ -54,6 +54,7 @@ import {
   type ChatChunk,
   type EntitlementKey,
 } from "../src/index.vibe"
+import { ProviderUrl, RealtimeUrl } from "../src/profile/profile.schema.ts"
 
 module node {
   import { vi } from "vitest"
@@ -687,4 +688,26 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
   })
+})
+
+it.effect('A provider URL is HTTPS to a real host, plaintext only on loopback (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const read = Schema.decodeUnknownOption(ProviderUrl)
+  const urls = [
+    "https://api.example.com/v1",
+    "https://api.example.com:8443/v1",
+    "http://127.0.0.1:8787/llm",
+    "http://localhost:8787/llm",
+    "http://api.example.com/v1",
+    "https://user:pass@api.example.com/v1",
+    "https://api..example.com/v1",
+    "https://-api.example.com/v1",
+    "https://api.example.com:99999/v1",
+    "https://999.999.999.999/v1",
+  ]
+  assert.deepStrictEqual(urls.map((url) => Option.isSome(read(url))), [true, true, true, true, false, false, false, false, false, false])
+  const realtime = Schema.decodeUnknownOption(RealtimeUrl)
+  assert.deepStrictEqual(
+    ["wss://speech.example.com/realtime", "ws://127.0.0.1:8787/realtime", "ws://speech.example.com/realtime"].map((url) => Option.isSome(realtime(url))),
+    [true, true, false]
+  )
 })

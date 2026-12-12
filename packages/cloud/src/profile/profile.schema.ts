@@ -20,7 +20,13 @@ function text(maximum: number) {
 export const HttpsOrigin = pattern(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/);
 export const FirstPartyOrigin = pattern(/^(?:https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[1-9]\d{0,4})?|http:\/\/(?:localhost|127\.0\.0\.1)(?::[1-9]\d{0,4})?)$/);
 export const HttpsUrl = pattern(/^https:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
-export const ProviderUrl = pattern(/^https?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
+const hostLabel = String.raw`[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?`;
+const providerHost = String.raw`(?:${hostLabel}(?:\.${hostLabel})*\.[a-z]{2,63}|localhost|127\.0\.0\.1|\[::1\])`;
+const providerPort = String.raw`(?::(?:[1-9]\d{0,3}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5]))?`;
+const providerPath = String.raw`(?:/[^\s?#\\\u0000-\u001f\u007f]*)?`;
+const loopbackHost = String.raw`(?:localhost|127\.0\.0\.1|\[::1\])`;
+export const ProviderUrl = pattern(new RegExp(String.raw`^(?:https://${providerHost}${providerPort}${providerPath}|http://${loopbackHost}${providerPort}${providerPath})$`));
+export const RealtimeUrl = pattern(new RegExp(String.raw`^(?:wss://${providerHost}${providerPort}${providerPath}|ws://${loopbackHost}${providerPort}${providerPath})$`));
 export const SecretName = pattern(/^[A-Z][A-Z0-9_]{1,63}$/);
 export const Digest = pattern(/^[0-9a-f]{64}$/);
 export const MailAddress = pattern(/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/);
@@ -98,7 +104,7 @@ export const SpeechSettings = Schema.Struct({
   operations: Schema.optionalKey(SpeechOperations),
   provider: Identifier,
   baseUrl: ProviderUrl,
-  realtimeUrl: pattern(/^wss?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/),
+  realtimeUrl: RealtimeUrl,
   apiKeyEnv: SecretName,
   tts: Schema.Struct({
     defaultVoiceId: Identifier,
