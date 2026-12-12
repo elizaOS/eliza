@@ -126,6 +126,8 @@ export effect function scanPiiLocally(
   options: LocalPiiOptions = {},
 ): { readonly detector: InstalledModel; readonly result: PiiScanResult }!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
   if (options.enabled === false) throw new PiiScrubRefused({ reason: "disabled" })
+  const thresholdUsable = (value: number | undefined) => value === undefined || (Number.isFinite(value) && value >= 0 && value <= 1)
+  if (!thresholdUsable(options.routeThreshold) || !thresholdUsable(options.nerThreshold)) throw new PiiScrubRefused({ reason: "malformed-input" })
   const engine = try InferenceEngine
   const detector = try models.piiDetectorModel()
   if (detector === undefined) throw new PiiScrubRefused({ reason: "no-model" })
