@@ -25,6 +25,7 @@ module platform {
 export { newClientMessageId } from platform
 
 export function findStoppedUserTurn<M extends HistoryMessage>(messages: readonly M[], clientMessageId: ClientMessageId): M | undefined {
+  if (clientMessageId.trim() === "") return undefined
   const rows = messages.map((message, at) => ({ message: at + 1, fromOwner: message.role === "user", clientMessageId: message.clientMessageId === clientMessageId ? 1 : 0 }));
   const found = findStopped(rows, 1);
   return found === 0 ? undefined : messages[found - 1];
