@@ -15,6 +15,7 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
   const short = compactStepOutput("hello world", 500)
   const longText = "START:" + "a".repeat(2000) + ":END"
   const compacted = compactStepOutput(longText, 180)
+  const emojiCompacted = compactStepOutput("x" + "😀".repeat(1000), 180)
   const steps: PhoneStep[] = [
     { id: "r1", kind: "Read", operation: "supplied_text", text: "a" },
     { id: "r2", kind: "Read", operation: "supplied_text", text: "b" },
@@ -34,6 +35,7 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
   try Effect.try(() => assert.deepStrictEqual({
     short: [short.compacted, short.text],
     compacted: [compacted.compacted, compacted.retainedChars <= 180, compacted.text.startsWith("START:"), compacted.text.endsWith(":END")],
+    emojiCompacted: [emojiCompacted.text === emojiCompacted.text.toWellFormed(), emojiCompacted.retainedChars === emojiCompacted.text.length, emojiCompacted.retainedChars <= 180],
     waves: [wave1, wave2, wave3, wave4],
     tiers: [selectWorkflowModelTier("DraftWorkflowCode", 100), selectWorkflowModelTier("FastEvaluation", 10000), selectWorkflowModelTier("ModelDraftStep", 500), selectWorkflowModelTier("ModelDraftStep", 5000)],
     tokens: [estimateWorkflowTokens(0), estimateWorkflowTokens(350), estimateWorkflowCostMicros(100, "FastEvalTier") < estimateWorkflowCostMicros(100, "LargeDraftTier")],
@@ -41,6 +43,7 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
   }, {
     short: [false, "hello world"],
     compacted: [true, true, true, true],
+    emojiCompacted: [true, true, true],
     waves: [[0, 1], [2, 3], [4], [5]],
     tiers: ["LargeDraftTier", "FastEvalTier", "FastEvalTier", "LargeDraftTier"],
     tokens: [0, 100, true],

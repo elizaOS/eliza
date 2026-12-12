@@ -35,14 +35,22 @@ export function compactStepOutput(text: string, maxChars: number = defaultContex
   if (target <= 0) return { text: "", compacted: text.length > 0, originalChars: text.length, retainedChars: 0 }
   if (text.length <= target) return { text, compacted: false, originalChars: text.length, retainedChars: text.length }
   const marker = `\n...[compacted ${text.length - target} chars of ${text.length}]...\n`
+  const headOf = (chars: number) => {
+    const head = text.slice(0, chars)
+    const last = head.charCodeAt(head.length - 1)
+    return last >= 0xd800 && last <= 0xdbff ? head.slice(0, -1) : head
+  }
   if (marker.length >= target) {
-    const sliced = text.slice(0, target)
+    const sliced = headOf(target)
     return { text: sliced, compacted: true, originalChars: text.length, retainedChars: sliced.length }
   }
   const budget = target - marker.length
   const headChars = Math.ceil(budget * 0.6)
   const tailChars = budget - headChars
-  const combined = tailChars > 0 ? text.slice(0, headChars) + marker + text.slice(text.length - tailChars) : text.slice(0, headChars) + marker
+  const tail = text.slice(text.length - tailChars)
+  const first = tail.charCodeAt(0)
+  const wholeTail = first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail
+  const combined = tailChars > 0 ? headOf(headChars) + marker + wholeTail : headOf(headChars) + marker
   const bounded = combined.length > target ? combined.slice(0, target) : combined
   return { text: bounded, compacted: true, originalChars: text.length, retainedChars: bounded.length }
 }
