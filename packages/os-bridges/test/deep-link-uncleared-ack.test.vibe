@@ -1,0 +1,29 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+effect function settle(check: () => boolean) {
+  for (let round = 0; round < 200 && !check(); round += 1) try sleep("5 millis")
+  return check()
+}
+
+it.live("an acknowledgement that did not clear keeps the link pending (spec/os/android/deepLinks.md, \"Story: Open the link I followed exactly once, even across a cold start\")", () => effect {
+  let pending = true
+  let acks = 0
+  const opened: string[] = []
+  const plugin = {
+    pending: async () => ({ link: pending ? { receipt: 1, url: "https://links.example.test/open/one" } : null }),
+    acknowledge: async () => { acks += 1; if (acks < 2) return { cleared: false }; pending = false; return { cleared: true } },
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  const links = deepLinksClient(async (url: string) => { opened.push(url); return "LinkApplied" as never }, plugin as never)
+  try promise(() => links.start())
+  try promise(() => links.ready())
+  assert.isTrue(try settle(() => acks === 1))
+  assert.deepStrictEqual(opened, ["https://links.example.test/open/one"])
+  assert.deepStrictEqual((try promise(() => links.state())).acks, [1])
+  try promise(() => links.poll())
+  assert.isTrue(try settle(() => acks === 2))
+  assert.strictEqual(pending, false)
+  try promise(() => links.stop())
+})
