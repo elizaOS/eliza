@@ -1,0 +1,13 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { getBooleanSetting } from "../src/config.vibe"
+
+it('Read on/off boolean settings and keep the default for an unreadable one (spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count")', () => {
+  const settings: Record<string, string> = { A: "on", B: "off", C: "maybe", D: "  " }
+  const runtime = { getSetting: (key: string) => settings[key] ?? null } as unknown as IAgentRuntime
+  assert.strictEqual(getBooleanSetting(runtime, "A", false), true)
+  assert.strictEqual(getBooleanSetting(runtime, "B", true), false)
+  assert.strictEqual(getBooleanSetting(runtime, "C", true), true)
+  assert.strictEqual(getBooleanSetting(runtime, "D", true), true)
+})
