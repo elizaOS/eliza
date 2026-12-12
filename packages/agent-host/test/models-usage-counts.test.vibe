@@ -1,0 +1,42 @@
+// spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, ModelType, MODEL_USAGE_RESULT } from "@elizaos/core"
+import { cachedText, type CloudFake } from "./support/cloud-fake.ts"
+import { parseLaunch } from "../src/host/launch.vibe"
+import { bindModels } from "../src/models/binding.vibe"
+import { registerCloudModels } from "../src/models/cloud-provider.vibe"
+import { openDeviceStorage } from "../src/storage/index.vibe"
+import { cloudFake, deviceKey, host, scratch } from "./support/kernel.vibe"
+import { launchDocument, launchFrame, type Backend } from "./support/scratch.ts"
+
+effect function bound(backend: Backend, key: string) {
+  const parsed = try parseLaunch(JSON.stringify(launchDocument({ backend })), JSON.stringify(launchFrame({ credential: { version: 1, value: key } })))
+  const binding = try bindModels(parsed.launch, parsed.authority)
+  const state = try scratch("models-usage-counts")
+  const store = try acquireRelease(host("device storage", () => openDeviceStorage({ stateDirectory: state.path, persistMemory: false, account: null, embeddingDimensions: 0 })),
+    (opened) => orDie(host("device storage close", () => opened.adapter.close())))
+  const runtime = try Effect.try(() => new AgentRuntime({ agentId: store.agentId, character: { name: "Eliza", bio: [] } }))
+  try Effect.try(() => runtime.registerDatabaseAdapter(store.adapter))
+  return { binding, runtime }
+}
+
+effect function cloudAgent(cloud: CloudFake) {
+  const made = try bound({ kind: "cloud", origin: cloud.origin, imageModel: "vision" }, deviceKey)
+  registerCloudModels(made.runtime, made.binding, { baseUrl: cloud.origin, small: "small", large: "large", image: "vision" })
+  return made
+}
+
+it.effect('Token use counting below zero or in fractions is not served to the caller (spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const { runtime } = try cloudAgent(cloud)
+  try Effect.sync(() => cloud.script(cachedText(-5, "Four."), cachedText(1.5, "Half."), cachedText(4, "Good.")))
+  const negative = try host("negative usage call", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt: "Hi.", [MODEL_USAGE_RESULT]: true }))
+  const fractional = try host("fractional usage call", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt: "Hi.", [MODEL_USAGE_RESULT]: true }))
+  const counted = try host("counted usage call", () => runtime.useModel(ModelType.TEXT_SMALL, { prompt: "Hi.", [MODEL_USAGE_RESULT]: true }))
+  assert.deepStrictEqual<unknown>(negative, { text: "Four.", toolCalls: [], finishReason: "stop" })
+  assert.deepStrictEqual<unknown>(fractional, { text: "Half.", toolCalls: [], finishReason: "stop" })
+  assert.deepStrictEqual<unknown>(counted, {
+    text: "Good.", toolCalls: [], finishReason: "stop",
+    usage: { promptTokens: 5, completionTokens: 2, totalTokens: 7, cacheReadInputTokens: 4 },
+  })
+})
