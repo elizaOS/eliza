@@ -214,6 +214,11 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       query: new Map([["filter", "archived"]]),
       body: undefined,
     }))
+    const routeArchivedCapitalized = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "Archived"]]),
+      body: undefined,
+    }))
     const routeBadFilter = try tryPromise(() => listRoute!.handler({
       parameters: new Map(),
       query: new Map([["filter", "invalid"]]),
@@ -241,6 +246,7 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeConflict.status, 409)
       assert.strictEqual(routeBadBody.status, 400)
       assert.strictEqual(routeArchived.status, 200)
+      assert.deepStrictEqual([routeArchivedCapitalized.status, routeArchivedCapitalized.body], [200, routeArchived.body])
       assert.strictEqual(routeBadFilter.status, 400)
       assert.strictEqual(routeHistory.status, 200)
     })
