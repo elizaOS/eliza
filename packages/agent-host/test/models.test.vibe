@@ -150,10 +150,13 @@ it.live('Keep the account state honest: a refused key blocks until a newer push,
   assert.strictEqual(completions(cloud), spent + 1)
 }, 300_000)
 
-it.live(`Give plugins the owner's cloud link: a managed Gmail change needs the owner's consent, a read always reaches the cloud (spec/agent/models/binding.md, "Story: Give plugins the owner's cloud link")`, effect () => {
+it.live(`Give plugins the owner's cloud link: a managed Gmail, calendar or Drive change needs the owner's consent, a read always reaches the cloud (spec/agent/models/binding.md, "Story: Give plugins the owner's cloud link")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   try Effect.sync(() => {
     cloud.route("POST", `${google}/gmail/inbox-v1/operations`, answerJson({ done: true }))
+    cloud.route("POST", `${google}/drive/files`, answerJson({ file: { id: "folder_1" } }))
+    cloud.route("GET", `${google}/drive/files`, answerJson({ files: [], nextPageToken: null, incompleteSearch: false }))
+    cloud.route("POST", `${google}/drive/files/file_1/download`, answerJson({ fileId: "file_1", size: 4 }))
     cloud.route("GET", `${google}/gmail/triage`, answerJson({ threads: [] }))
     cloud.route("GET", `${google}/gmail/inbox-v1/arrival`, answerJson({ cursor: "fixture", arrived: false }))
   })
@@ -163,15 +166,26 @@ it.live(`Give plugins the owner's cloud link: a managed Gmail change needs the o
   assert.deepStrictEqual(off, {
     gmailChange: { kind: "changes-off", operation: "gmail_change" },
     calendarEdit: { kind: "changes-off", operation: "calendar_edit" },
+    driveChange: { kind: "changes-off", operation: "drive_change" },
+    driveRead: { kind: "answered", status: 200, body: { files: [], nextPageToken: null, incompleteSearch: false } },
+    driveDownload: { kind: "answered", status: 200, body: { fileId: "file_1", size: 4 } },
+    driveDownloadDelete: { kind: "changes-off", operation: "drive_change" },
     read: { kind: "answered", status: 200, body: { threads: [] } },
     privateInboxArrival: { kind: "refused", status: 403, body: null },
   })
-  assert.deepStrictEqual(cloud.calls.map((made) => [made.method, made.path]), [["GET", `${google}/gmail/triage`]])
+  assert.deepStrictEqual(cloud.calls.map((made) => [made.method, made.path]), [
+    ["GET", `${google}/drive/files`],
+    ["POST", `${google}/drive/files/file_1/download`],
+    ["GET", `${google}/gmail/triage`],
+  ])
 
-  const consented = try cloudAgent(cloud, { ...product, google: { gmailChanges: true, calendarEdits: false } })
+  const consented = try cloudAgent(cloud, { ...product, google: { gmailChanges: true, calendarEdits: false, driveChanges: true } })
   const on = try tryGoogle(consented.agent.runtime)
   assert.deepStrictEqual(on.gmailChange, { kind: "answered", status: 200, body: { done: true } })
   assert.deepStrictEqual(on.calendarEdit, { kind: "changes-off", operation: "calendar_edit" })
+  assert.deepStrictEqual(on.driveChange, { kind: "answered", status: 200, body: { file: { id: "folder_1" } } })
   const gmail = cloud.calls.find((made) => made.method === "POST" && made.path === `${google}/gmail/inbox-v1/operations`)
   assert.deepStrictEqual([gmail?.authorization, gmail?.body], [`Bearer ${deviceKey}`, { kind: "archive", threadId: "thread-1" }])
+  const drive = cloud.calls.find((made) => made.method === "POST" && made.path === `${google}/drive/files`)
+  assert.deepStrictEqual([drive?.authorization, drive?.body], [`Bearer ${deviceKey}`, { name: "Notes", mimeType: "application/vnd.google-apps.folder" }])
 }, 300_000)
