@@ -11,7 +11,7 @@ module browser {
     ownerDigest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
     recordingId: Schema.NonEmptyString,
     folderId: Schema.NullOr(Schema.String.check(Schema.isPattern(/^f-[A-Za-z0-9_-]{1,64}$/))),
-    startedAt: Schema.Int,
+    startedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     durationMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     mimeType: Schema.String,
