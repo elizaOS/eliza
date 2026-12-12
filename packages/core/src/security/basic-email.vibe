@@ -4,7 +4,7 @@ function isValidEmailDomain(domain: string): boolean {
   const labels = domain.split(".")
   if (labels.length < 2) return false
   for (const label of labels) {
-    if (label.length === 0 || label.startsWith("-") || label.endsWith("-")) return false
+    if (label.length === 0 || label.length > 63 || label.startsWith("-") || label.endsWith("-")) return false
     for (let i = 0; i < label.length; i += 1) {
       const code = label.charCodeAt(i)
       if (!isDomainChar(code) || code === 46) return false
@@ -18,7 +18,10 @@ export function basicEmailValid(value: string): boolean {
   if (at <= 0 || at !== value.lastIndexOf("@")) return false
   if (containsAsciiWhitespace(value)) return false
   const local = value.slice(0, at)
-  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
+  if (local.length > 64 || local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
+  for (let i = 0; i < local.length; i += 1) {
+    if (!isEmailAtomChar(local.charCodeAt(i))) return false
+  }
   const domain = value.slice(at + 1)
   return isValidEmailDomain(domain)
 }
