@@ -50,6 +50,7 @@ import {
   validateMailContext,
   type GmailReadStateClient,
 } from "../src/index.vibe"
+import { DraftWire, DraftsWire } from "../src/client/wire.schema.vibe"
 
 const story = {
   display: 'spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"',
@@ -361,4 +362,14 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect('Refuse an inbox draft naming no draft or message, or carrying a provider digest that is not a sha256 (spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it")', effect () => {
+  const draft = { version: 1, id: "d1", messageId: "m1", providerDigest: "a".repeat(64), content: { to: [], cc: [], bcc: [], subject: "Hi", bodyText: "Body", plainText: true, threaded: false, attachmentCount: 0 } }
+  assert.equal(Schema.decodeUnknownOption(DraftWire)(draft)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DraftWire)({ ...draft, id: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DraftWire)({ ...draft, providerDigest: "abc" })._tag, "None")
+  const drafts = { version: 1, drafts: [{ draftId: "d1", messageId: "m1", subject: "Hi", to: [], snippet: "Body", updatedAt: null }], nextPageToken: null }
+  assert.equal(Schema.decodeUnknownOption(DraftsWire)(drafts)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DraftsWire)({ ...drafts, drafts: [{ ...drafts.drafts[0], messageId: "" }] })._tag, "None")
 })
