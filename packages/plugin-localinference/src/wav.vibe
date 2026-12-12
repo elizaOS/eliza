@@ -14,12 +14,18 @@ module pure {
   export function decodeWav(bytes: Uint8Array): Pcm | undefined {
     if (bytes.byteLength < 44 || !ascii(bytes, 0, "RIFF") || !ascii(bytes, 8, "WAVE")) return undefined
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    // The RIFF chunk size bounds the chunks that belong to this file:
+    // a data chunk past the declared end is trailing bytes, not audio.
+    // Zero / 0xffffffff are the streaming placeholders writers leave
+    // when the final size is unknown, so those scan the whole buffer.
+    const riffSize = view.getUint32(4, true)
+    const riffEnd = riffSize === 0 || riffSize === 0xffffffff ? bytes.byteLength : Math.min(bytes.byteLength, 8 + riffSize)
     let at = 12
     let format: { sampleRate: number; channels: number; bits: number; encoding: number } | undefined
-    while (at + 8 <= bytes.byteLength) {
+    while (at + 8 <= riffEnd) {
       const size = view.getUint32(at + 4, true)
       const body = at + 8
-      if (body + size > bytes.byteLength) return undefined
+      if (body + size > riffEnd) return undefined
       if (ascii(bytes, at, "fmt ") && size >= 16) {
         format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
