@@ -237,7 +237,7 @@ export function packageRunsFormalTools(root: string, stage: "tests" | "traces"):
   for (const { directory } of workspacePackages(root)) {
     const depPkg = directory === root ? pkg : manifest(directory);
     if (depPkg.dependencies && FORMAL_DEP_NAMES.some((dep) => dep in depPkg.dependencies)) return true;
-    for (const file of packageCode(directory)) {
+    for (const file of packageFiles(directory, isCodeFile)) {
       if (fileMayRunFormalTools(path.join(directory, file))) return true;
     }
   }
@@ -1523,7 +1523,11 @@ export function packageFiles(root: string, keep: (file: string) => boolean,
   return out.sort();
 }
 export const CODE_EXT = /\.(?:[cm]?[jt]sx?|vibex?|rs|py|sol|swift|kt|java)$/;
-export const packageCode = (root: string) => packageFiles(root, (file) => CODE_EXT.test(file) && !SIDECAR.test(file) && !/(?:^|\/)generated\/stories\//.test(file));
+const isCodeFile = (file: string) => CODE_EXT.test(file) && !SIDECAR.test(file) && !/(?:^|\/)generated\/stories\//.test(file);
+export function packageCode(root: string): string[] {
+  const tools = path.relative(fs.realpathSync.native(root), import.meta.dirname).split(path.sep).join("/");
+  return packageFiles(root, isCodeFile, { enters: (dir) => dir !== tools });
+}
 
 export function findGitTopLevel(root: string): string | undefined {
   let dir: string;
