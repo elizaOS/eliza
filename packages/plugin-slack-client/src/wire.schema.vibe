@@ -1,5 +1,6 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
+const onePerKey = (key: string) => Schema.makeFilter((entries: ReadonlyArray<Record<string, string>>) => new Set(entries.map((entry) => entry[key])).size === entries.length)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
@@ -112,13 +113,17 @@ export const SlackFileWire = Schema.Struct({
 })
 export const SlackMessageWire = Schema.Struct({
   ts: Text, user: Text, userName: Text, userImage: Schema.optionalKey(Text), text: Text, threadTs: Schema.optionalKey(Text), replyCount: Count, latestReply: Schema.optionalKey(Text),
-  reactions: Schema.Array(SlackReactionWire), edited: Schema.Boolean, own: Schema.Boolean,
+  reactions: Schema.Array(SlackReactionWire).check(onePerKey("name")), edited: Schema.Boolean, own: Schema.Boolean,
   permalink: Schema.optionalKey(Text),
-  blocks: Schema.optionalKey(Schema.Array(SlackBlockWire)),
+  blocks: Schema.optionalKey(Schema.Array(SlackBlockWire).check(Schema.makeFilter((blocks: ReadonlyArray<{ readonly blockId?: string }>) => {
+    const ids = blocks.flatMap((block) => block.blockId === undefined ? [] : [block.blockId])
+    return new Set(ids).size === ids.length
+  }))),
   attachments: Schema.optionalKey(Schema.Array(SlackAttachmentWire)),
-  files: Schema.optionalKey(Schema.Array(SlackFileWire)),
-})
-export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
+  files: Schema.optionalKey(Schema.Array(SlackFileWire).check(onePerKey("id"))),
+}).check(Schema.makeFilter((message: { readonly replyCount: number; readonly latestReply?: string }) =>
+  message.replyCount > 0 || message.latestReply === undefined))
+export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire).check(onePerKey("ts")), nextCursor: Schema.optionalKey(Text) })
 export const SlackUserWire = Schema.Struct({
   id: Text,
   name: Text,
@@ -134,7 +139,9 @@ export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire)
 export const SlackSearchWire = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),
   total: Count,
-})
+}).check(Schema.makeFilter((page: { readonly matches: ReadonlyArray<{ readonly channel: string; readonly ts: string }>; readonly total: number }) =>
+  page.total >= page.matches.length &&
+  new Set(page.matches.map((match) => JSON.stringify([match.channel, match.ts]))).size === page.matches.length))
 
 export const SlackSendWire = Schema.Struct({ channel: Text, text: Text, threadTs: Schema.optionalKey(Text), broadcast: Schema.optionalKey(Schema.Boolean) })
 export const SlackUploadFileWire = Schema.Struct({
@@ -185,6 +192,9 @@ export const SlackActivityWire = Schema.Struct({
   channel: Schema.optionalKey(Text), ts: Schema.optionalKey(Text), notice: Schema.optionalKey(Schema.Literals(["direct", "mention", "thread"])),
 })
 export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
+  .check(Schema.makeFilter((page: { readonly events: ReadonlyArray<{ readonly sequence: number }>; readonly sequence: number }) =>
+    new Set(page.events.map((event) => event.sequence)).size === page.events.length &&
+    page.events.every((event) => event.sequence <= page.sequence)))
 
 export const SlackCommandName = Schema.Literals(["me", "shrug", "topic", "leave", "mute", "unmute"])
 export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: Text, description: Text })

@@ -1,0 +1,21 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackActivityPageWire, SlackMessageWire, SlackSearchWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Slack message naming one reaction or file twice, or a search counting matches it does not hold (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+  const message = { ts: "1700000000.000100", user: "U1", userName: "owner", text: "hi", replyCount: 0, reactions: [{ name: "+1", count: 1, mine: false }], edited: false, own: false, files: [{ id: "F1", name: "a.txt" }] }
+  const match = { channel: "C1", channelName: "general", ts: message.ts, user: "U1", userName: "owner", text: "hi", permalink: "https://example.com/p1" }
+  const activity = { events: [{ sequence: 1, kind: "message", accountId: "a1" }], sequence: 1 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(SlackMessageWire)(message)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackMessageWire)({ ...message, reactions: [message.reactions[0], message.reactions[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackMessageWire)({ ...message, files: [message.files[0], message.files[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackMessageWire)({ ...message, latestReply: "1700000001.000100" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackSearchWire)({ matches: [match], total: 1 })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackSearchWire)({ matches: [match, { ...match, ts: "1700000002.000100" }], total: 1 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackSearchWire)({ matches: [match, match], total: 2 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackActivityPageWire)(activity)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [activity.events[0], activity.events[0]], sequence: 1 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackActivityPageWire)({ ...activity, sequence: 0 })._tag, "None")
+  })
+})
