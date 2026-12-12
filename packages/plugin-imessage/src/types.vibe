@@ -171,6 +171,8 @@ export function isEmail(input: string): boolean {
   if (at <= 0 || at !== input.lastIndexOf("@")) return false
   const dot = input.indexOf(".", at + 2)
   if (dot < 0 || dot === input.length - 1) return false
+  const domain = input.slice(at + 1)
+  if (domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return false
   for (let index = 0; index < input.length; index += 1) {
     const character = input[index]
     if (character === "@") continue
@@ -191,7 +193,7 @@ export function isValidIMessageTarget(target: string): boolean {
 export function normalizeIMessageTarget(target: string): string | null {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return null
-  if (trimmed.startsWith("chat_id:")) return trimmed
+  if (trimmed.startsWith("chat_id:")) return trimmed.slice("chat_id:".length).trim() === "" ? null : trimmed
   if (trimmed.toLowerCase().startsWith("imessage:")) {
     const rest = trimmed.slice(9).trim()
     return rest || null
