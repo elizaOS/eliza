@@ -85,7 +85,9 @@ export function publishFileReadReference(input: {
 }): string {
   const digest = sha256Hex(`${input.conversationId}\0${input.filePath}\0${input.revision}`)
   const token = `file:${digest}`
-  if (fileReadRefs.size >= MAX_FILE_READ_REFS) {
+  if (fileReadRefs.has(token)) {
+    fileReadRefs.delete(token)
+  } else if (fileReadRefs.size >= MAX_FILE_READ_REFS) {
     const oldest = fileReadRefs.keys().next().value
     if (typeof oldest === "string") fileReadRefs.delete(oldest)
   }

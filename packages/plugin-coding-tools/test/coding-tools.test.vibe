@@ -38,7 +38,9 @@ import {
   isCodingWebSearchEnabled,
   isForbiddenCommand,
   parseKeylessSearchResponse,
+  publishFileReadReference,
   readAction,
+  resolveFileReadReference,
   redactShellText,
   shellAction,
   shellHistoryProvider,
@@ -1783,6 +1785,15 @@ it.effect('FILE grep reports no protected or blocked file whatever glob the sear
 })
 
 it.effect('A batch READ records as read only the files whose content it showed and says where each file stopped (spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference")', effect () => {
+  try check(() => {
+    const conversationId = "room-file-ref-refresh"
+    const publish = (index: number) => publishFileReadReference({ conversationId, filePath: `/refs/${index}.txt`, revision: "r1" })
+    const tokens = Array.from({ length: 600 }, (_, index) => publish(index))
+    publish(89)
+    for (let index = 600; index < 1111; index += 1) publish(index)
+    assert.isDefined(resolveFileReadReference({ conversationId, token: tokens[89] }))
+    assert.isUndefined(resolveFileReadReference({ conversationId, token: tokens[90] }))
+  })
   const root = try tryPromise(() => makeTempWorkspace("ct-batch-"))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
   const msg = makeMessage("room-batch")
