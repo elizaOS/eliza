@@ -105,14 +105,15 @@ function newestFirst<T extends { createdAt: Date; id: PairingRequest["id"] }>(it
   })
 }
 
-function localPage<T extends { createdAt: Date; id: PairingRequest["id"] }>(
+function adapterPage<T extends { createdAt: Date; id: PairingRequest["id"] }>(
   items: T[],
   limit: number,
   offset: number,
+  adapterHasMore = false,
 ): PairingPage<T> {
-  const page = newestFirst(items).slice(offset, offset + limit + 1)
-  const hasMore = page.length > limit
-  return { items: page.slice(0, limit), limit, offset, hasMore, nextOffset: hasMore ? offset + limit : null }
+  const sorted = newestFirst(items)
+  const hasMore = sorted.length > limit || adapterHasMore
+  return { items: sorted.slice(0, limit), limit, offset, hasMore, nextOffset: hasMore ? offset + limit : null }
 }
 
 effect function listPendingRequests(runtime: IAgentRuntime, pairing: Pairing, channel: PairingChannel) {
@@ -133,15 +134,14 @@ effect function listPendingRequestsPage(
     runtime.getPairingRequests([{
       channel,
       agentId: runtime.agentId,
-      limit,
+      limit: limit + 1,
       offset,
       order: "newest",
       createdAfter: new Date(now - pairing.config.requestTtlMs),
     }])
   )
   const validRequests = (result?.requests ?? []).filter((request) => !isExpiredAt(pairing, request, now))
-  if (result?.pageInfo) return { items: newestFirst(validRequests), ...result.pageInfo }
-  return localPage(validRequests, limit, offset)
+  return adapterPage(validRequests, limit, offset, result?.pageInfo?.hasMore)
 }
 
 effect function upsertRequestSerial(runtime: IAgentRuntime, pairing: Pairing, params: UpsertPairingRequestParams) {
@@ -212,10 +212,9 @@ effect function getAllowlist(runtime: IAgentRuntime, channel: PairingChannel) {
 effect function getAllowlistPage(runtime: IAgentRuntime, channel: PairingChannel, options: PairingPageOptions) {
   const { limit, offset } = try normalizePairingPageOptions(options)
   const [result] = try foreign(() =>
-    runtime.getPairingAllowlists([{ channel, agentId: runtime.agentId, limit, offset, order: "newest" }])
+    runtime.getPairingAllowlists([{ channel, agentId: runtime.agentId, limit: limit + 1, offset, order: "newest" }])
   )
-  if (result?.pageInfo) return { items: newestFirst(result.entries), ...result.pageInfo }
-  return localPage(result?.entries ?? [], limit, offset)
+  return adapterPage(result?.entries ?? [], limit, offset, result?.pageInfo?.hasMore)
 }
 
 effect function isAllowed(runtime: IAgentRuntime, channel: PairingChannel, senderId: string) {
