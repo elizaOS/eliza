@@ -268,8 +268,10 @@ function inNamedLocality(query: string, places: readonly Place[]): readonly Plac
     const name = placeKey(place.name)
     const address = place.address ?? ""
     const locality = placeKey(address.replace(/^\s*\d[^,]*,\s*/u, ""))
+    const streetSegment = (part: string) => /^\d/u.test(part)
+      || /\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|hwy|highway|pkwy|parkway)\b/u.test(part)
     return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name)
-      && qualifier.parts.every((part, index) => holds(index === qualifier.parts.length - 1 ? locality : placeKey(address), part)))
+      && qualifier.parts.every((part) => holds(streetSegment(part) ? placeKey(address) : locality, part)))
   })
 }
 
