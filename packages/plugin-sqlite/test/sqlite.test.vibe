@@ -104,6 +104,11 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
             data: { visits: 1, tags: ["eng"] },
           }])
           await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "increment", path: "visits", value: 2 }, { op: "push", path: "tags", value: "math" }] }])
+          await adapter.patchComponents([{ componentId: COMP_1, ops: [
+            { op: "set", path: "__proto__.pollutedByPatch", value: "yes" },
+            { op: "set", path: "constructor.prototype.pollutedByPatch", value: "yes" },
+          ] }])
+          assert.isUndefined(Reflect.get({}, "pollutedByPatch"))
           const [comp] = await adapter.getComponentsByIds([COMP_1])
           assert.deepStrictEqual(comp?.data, { visits: 3, tags: ["eng", "math"] })
 
