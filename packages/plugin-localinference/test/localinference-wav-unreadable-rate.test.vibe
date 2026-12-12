@@ -1,0 +1,11 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, it } from "@effect/vitest"
+import { decodeWav, encodeWav } from "../src/wav.vibe"
+
+it('Encode a wav header a decoder can read back under an unreadable sample rate (spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route")', () => {
+  const decoded = decodeWav(encodeWav({ sampleRate: Number.NaN, samples: new Float32Array([Number.NaN, 1, -1]) }))
+  assert.strictEqual(decoded?.sampleRate, 16000)
+  assert.strictEqual(decoded?.samples[0], 0)
+  assert.ok((decoded?.samples[1] ?? 0) > 0.99)
+  assert.ok((decoded?.samples[2] ?? 0) < -0.99)
+})
