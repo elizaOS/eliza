@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { createItem, createList, emptyReminders, updateItem } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -776,4 +776,13 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
+})
+
+it.effect("A patched due date is stored trimmed like a created one (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const created = createItem(emptyReminders(start), start, { id: "rem-trim", title: "Trim me", dueDate: " 2026-12-01 " })
+  const patched = updateItem(created.next ?? emptyReminders(start), start, "rem-trim", { dueDate: " 2026-12-12 " })
+  try Effect.try(() => {
+    assert.strictEqual(created.value.dueDate, "2026-12-01")
+    assert.strictEqual(patched.value?.dueDate, "2026-12-12")
+  })
 })
