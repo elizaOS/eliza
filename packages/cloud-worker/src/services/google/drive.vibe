@@ -1,0 +1,1224 @@
+// spec/cloud/services/google/drive.md, "Story: Authorize Drive access through the owner's Google connection"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"; spec/cloud/services/google/drive.md, "Story: Upload files reliably via multipart or 256 KiB-aligned resumable chunks"; spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"; spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"
+import {
+  mebibyte,
+  rangeChunkMaxBytes,
+  resumableChunkMax,
+  resumableChunkQuantum,
+  sheetPayloadMaxBytes,
+  slideThumbTtlMs,
+  workspaceExportMaxBytes
+} from "../../../gen/cloud__services__google__drive.effect.vibe"
+import { refused } from "../../http/refusal.vibe"
+import { json, jsonBody, owner as ownerOf, type Route, type RouteContext } from "../../http/routes.vibe"
+import { seal, unseal } from "../../shared/sealing.vibe"
+import {
+  bytesDigest,
+  decodeBase64Strict,
+  driveBinary,
+  driveFetchTrustedBytes,
+  driveJson,
+  driveMultipartUpload,
+  driveResumablePut,
+  driveResumableStart
+} from "./drive-http.vibe"
+import {
+  assertAbusePolicy,
+  assertBatchRequestsSafe,
+  assertBoundedA1Range,
+  assertCorpora,
+  assertDriveId,
+  assertExportPair,
+  assertFolderColor,
+  assertListPageReply,
+  assertMultipartUploadSize,
+  assertOrderBy,
+  assertParentId,
+  assertPermissionAsk,
+  assertPreviewBytes,
+  assertResumableChunk,
+  assertResumableUploadSize,
+  assertRevisionCheckedEdit,
+  assertSheetWriteBytes,
+  assertTrashRequest,
+  assertValidMimeType,
+  admitListPage,
+  buildDriveQuery,
+  isExternalPermissionTarget,
+  parseByteRange,
+  previewLimitFor,
+  workspaceMimeStrings
+} from "./drive-validation.vibe"
+import { requireActiveDriveGrant, useGrant } from "./grant-access.vibe"
+
+const drivePath = "/api/v1/eliza/google/drive"
+const maxBinaryDownloadBytes = 25 * mebibyte
+const maxThumbnailBytes = 10 * mebibyte
+const maxMultipartBodyBytes = 8 * mebibyte
+const maxResumableChunkBodyBytes = 12 * mebibyte
+const maxSheetWriteBodyBytes = 3 * mebibyte
+const uploadSessionTtlMs = 24 * 60 * 60 * 1000
+const downloadPollDelaysMs: ReadonlyArray<number> = [250, 500, 1000, 2000, 2000, 4000]
+
+const fileFields =
+  "id,name,mimeType,description,starred,trashed,explicitlyTrashed,parents,driveId,spaces,size,quotaBytesUsed,version,headRevisionId," +
+  "createdTime,modifiedTime,modifiedByMeTime,viewedByMeTime,sharedWithMeTime,shared,ownedByMe," +
+  "owners(displayName,emailAddress,photoLink,me),lastModifyingUser(displayName,emailAddress,photoLink,me),sharingUser(displayName,emailAddress,photoLink,me)," +
+  "webViewLink,webContentLink,iconLink,hasThumbnail,thumbnailLink,folderColorRgb,capabilities,shortcutDetails,exportLinks," +
+  "imageMediaMetadata,videoMediaMetadata,permissions(id,type,role,emailAddress,domain,displayName,photoLink,expirationTime,deleted,pendingOwner)"
+
+const listFields =
+  "nextPageToken,incompleteSearch,files(id,name,mimeType,description,starred,trashed,parents,driveId,size,quotaBytesUsed,headRevisionId," +
+  "createdTime,modifiedTime,modifiedByMeTime,viewedByMeTime,sharedWithMeTime,shared,ownedByMe," +
+  "owners(displayName,emailAddress,photoLink,me),lastModifyingUser(displayName,emailAddress,photoLink,me),sharingUser(displayName,emailAddress,photoLink,me)," +
+  "webViewLink,iconLink,hasThumbnail,thumbnailLink,folderColorRgb,capabilities,shortcutDetails,imageMediaMetadata,videoMediaMetadata)"
+
+const aboutFields = "user(displayName,emailAddress,photoLink,me),storageQuota(limit,usage,usageInDrive,usageInDriveTrash),canCreateDrives,folderColorPalette,exportFormats,importFormats"
+const drivesFields = "nextPageToken,drives(id,name,colorRgb,backgroundImageLink,createdTime,hidden,capabilities(canAddChildren,canCopy,canDeleteChildren,canDeleteDrive,canDownload,canEdit,canListChildren,canManageMembers,canReadRevisions,canRename,canShare,canTrashChildren))"
+const permissionFields = "id,type,role,emailAddress,domain,displayName,photoLink,expirationTime,deleted,pendingOwner,allowFileDiscovery"
+const commentFields = "id,content,htmlContent,createdTime,modifiedTime,resolved,deleted,anchor,quotedFileContent,author(displayName,emailAddress,photoLink,me),replies(id,content,htmlContent,createdTime,modifiedTime,deleted,action,author(displayName,emailAddress,photoLink,me))"
+const replyFields = "id,content,htmlContent,createdTime,modifiedTime,deleted,action,author(displayName,emailAddress,photoLink,me)"
+const revisionFields = "id,mimeType,modifiedTime,keepForever,published,size,originalFilename,md5Checksum,exportLinks,lastModifyingUser(displayName,emailAddress,photoLink,me)"
+
+const grantBodyFields = {
+  grantId: Schema.optionalKey(Schema.String),
+  expectedAccountId: Schema.optionalKey(Schema.String),
+  side: Schema.optionalKey(Schema.Literal("owner"))
+}
+
+const createFileBody = Schema.Struct({
+  ...grantBodyFields,
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  mimeType: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  parents: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(10))),
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10000))),
+  folderColorRgb: Schema.optionalKey(Schema.String),
+  shortcutDetails: Schema.optionalKey(Schema.Struct({
+    targetId: Schema.String,
+    targetMimeType: Schema.optionalKey(Schema.String)
+  }))
+})
+
+const uploadFileBody = Schema.Struct({
+  ...grantBodyFields,
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  mimeType: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  parents: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(10))),
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10000))),
+  dataBase64: Schema.String.check(Schema.isMinLength(1))
+})
+
+const startUploadSessionBody = Schema.Struct({
+  ...grantBodyFields,
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  mimeType: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  totalBytes: Schema.Int.check(Schema.isGreaterThan(0)),
+  parents: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(10))),
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10000))),
+  fileId: Schema.optionalKey(Schema.String)
+})
+
+const uploadChunkBody = Schema.Struct({
+  ...grantBodyFields,
+  sessionToken: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
+  offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  dataBase64: Schema.optionalKey(Schema.String),
+  probe: Schema.optionalKey(Schema.Boolean)
+})
+
+const updateFileBody = Schema.Struct({
+  ...grantBodyFields,
+  name: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
+  starred: Schema.optionalKey(Schema.Boolean),
+  trashed: Schema.optionalKey(Schema.Boolean),
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10000))),
+  folderColorRgb: Schema.optionalKey(Schema.String),
+  addParents: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(10))),
+  removeParents: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(10)))
+})
+
+const updateContentBody = Schema.Struct({
+  ...grantBodyFields,
+  mimeType: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  dataBase64: Schema.String.check(Schema.isMinLength(1)),
+  expectedHeadRevisionId: Schema.optionalKey(Schema.String)
+})
+
+const copyFileBody = Schema.Struct({
+  ...grantBodyFields,
+  name: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
+  parents: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(10))),
+  mimeType: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)))
+})
+
+const downloadLroBody = Schema.Struct({
+  ...grantBodyFields,
+  mimeType: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
+  revisionId: Schema.optionalKey(Schema.String)
+})
+
+const createPermissionBody = Schema.Struct({
+  ...grantBodyFields,
+  type: Schema.Literals(["user", "group", "domain", "anyone"]),
+  role: Schema.Literals(["reader", "commenter", "writer", "fileOrganizer", "organizer", "owner"]),
+  emailAddress: Schema.optionalKey(Schema.String),
+  domain: Schema.optionalKey(Schema.String),
+  sendNotificationEmail: Schema.optionalKey(Schema.Boolean),
+  emailMessage: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  externalRecipient: Schema.optionalKey(Schema.Boolean),
+  ownerConfirmed: Schema.optionalKey(Schema.Boolean)
+})
+
+const updatePermissionBody = Schema.Struct({
+  ...grantBodyFields,
+  role: Schema.Literals(["reader", "commenter", "writer", "fileOrganizer", "organizer", "owner"]),
+  type: Schema.optionalKey(Schema.Literals(["user", "group", "domain", "anyone"])),
+  emailAddress: Schema.optionalKey(Schema.String),
+  domain: Schema.optionalKey(Schema.String),
+  externalRecipient: Schema.optionalKey(Schema.Boolean),
+  ownerConfirmed: Schema.optionalKey(Schema.Boolean)
+})
+
+const resolveProposalBody = Schema.Struct({
+  ...grantBodyFields,
+  action: Schema.Literals(["ACCEPT", "DENY"]),
+  role: Schema.optionalKey(Schema.Literals(["reader", "commenter", "writer"])),
+  sendNotification: Schema.optionalKey(Schema.Boolean),
+  ownerConfirmed: Schema.optionalKey(Schema.Boolean)
+})
+
+const createCommentBody = Schema.Struct({
+  ...grantBodyFields,
+  content: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10000)),
+  anchor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  quotedFileContent: Schema.optionalKey(Schema.Struct({
+    mimeType: Schema.String.check(Schema.isMaxLength(128)),
+    value: Schema.String.check(Schema.isMaxLength(2000))
+  }))
+})
+
+const updateCommentBody = Schema.Struct({
+  ...grantBodyFields,
+  content: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10000))),
+  resolved: Schema.optionalKey(Schema.Boolean)
+})
+
+const createReplyBody = Schema.Struct({
+  ...grantBodyFields,
+  content: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10000)),
+  action: Schema.optionalKey(Schema.Literals(["resolve", "reopen"]))
+})
+
+const updateReplyBody = Schema.Struct({
+  ...grantBodyFields,
+  content: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10000))
+})
+
+const revisionBatchUpdateBody = Schema.Struct({
+  ...grantBodyFields,
+  requiredRevisionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+  requests: Schema.Array(Schema.Unknown).check(Schema.isMinLength(1), Schema.isMaxLength(200))
+})
+
+const sheetValuesWriteBody = Schema.Struct({
+  ...grantBodyFields,
+  range: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  values: Schema.Array(Schema.Array(Schema.Unknown)).check(Schema.isMaxLength(500)),
+  valueInputOption: Schema.optionalKey(Schema.Literals(["USER_ENTERED", "RAW"])),
+  majorDimension: Schema.optionalKey(Schema.Literals(["ROWS", "COLUMNS"])),
+  insertDataOption: Schema.optionalKey(Schema.Literals(["OVERWRITE", "INSERT_ROWS"]))
+})
+
+const sheetValuesClearBody = Schema.Struct({
+  ...grantBodyFields,
+  range: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
+})
+
+const sheetBatchUpdateBody = Schema.Struct({
+  ...grantBodyFields,
+  requests: Schema.Array(Schema.Unknown).check(Schema.isMinLength(1), Schema.isMaxLength(200))
+})
+
+const sealedSessionSchema = Schema.fromJsonString(Schema.Struct({
+  sessionUri: Schema.String,
+  totalBytes: Schema.Int,
+  grantId: Schema.String,
+  userId: Schema.String,
+  organizationId: Schema.String,
+  mimeType: Schema.String,
+  expiresAt: Schema.Int
+}))
+
+function queryString(query: URLSearchParams, name: string): string | undefined {
+  const value = query.get(name)
+  return value === null || value.trim() === "" ? undefined : value.trim()
+}
+
+effect function queryBool(query: URLSearchParams, name: string) {
+  const value = query.get(name)
+  if (value === null) return undefined
+  if (value === "true") return true
+  if (value === "false") return false
+  throw refused("InvalidRequest")
+}
+
+effect function checkSide(side: string | null | undefined) {
+  if (side !== null && side !== undefined && side !== "owner") throw refused("InvalidRequest")
+}
+
+effect function asRecord(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw refused("ProviderInvalidResponse")
+  return value as Readonly<Record<string, unknown>>
+}
+
+effect function asArray(value: unknown) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw refused("ProviderInvalidResponse")
+  return value
+}
+
+function parseContentRangeTotal(contentRange: string | undefined, fallback: number): { readonly start: number; readonly end: number; readonly total: number } {
+  if (contentRange !== undefined) {
+    const matched = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(contentRange.trim())
+    if (matched !== null) {
+      const start = Number(matched[1])
+      const end = Number(matched[2])
+      const total = matched[3] === "*" ? end + 1 : Number(matched[3])
+      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && Number.isSafeInteger(total)) {
+        return { start, end, total }
+      }
+    }
+  }
+  return { start: 0, end: Math.max(0, fallback - 1), total: fallback }
+}
+
+effect function resolveGrant(
+  context: RouteContext,
+  capability: "google.drive.read" | "google.drive.write",
+  source?: { readonly grantId?: string; readonly expectedAccountId?: string; readonly side?: string | null }
+) {
+  const caller = ownerOf(context.caller)
+  if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  const side = source !== undefined ? source.side : context.query.get("side")
+  try checkSide(side)
+  const grantId = source !== undefined ? source.grantId?.trim() || undefined : queryString(context.query, "grantId")
+  const expectedAccountId = source !== undefined ? source.expectedAccountId?.trim() || undefined : queryString(context.query, "expectedAccountId")
+  const grant = try useGrant(caller, grantId, capability, expectedAccountId)
+  return { caller, grant }
+}
+
+effect function aboutRoute(context: RouteContext) {
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/about?${new URLSearchParams({ fields: aboutFields })}`))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({
+    user: raw.user ?? null,
+    storageQuota: raw.storageQuota ?? null,
+    canCreateDrives: raw.canCreateDrives === true,
+    folderColorPalette: Array.isArray(raw.folderColorPalette) ? raw.folderColorPalette : [],
+    exportFormats: typeof raw.exportFormats === "object" && raw.exportFormats !== null ? raw.exportFormats : {},
+    importFormats: typeof raw.importFormats === "object" && raw.importFormats !== null ? raw.importFormats : {}
+  })
+}
+
+effect function drivesRoute(context: RouteContext) {
+  const { pageSize, pageToken } = try admitListPage(context.query.get("pageSize"), context.query.get("pageToken"))
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ pageSize: String(pageSize), fields: drivesFields })
+  if (pageToken !== undefined) params.set("pageToken", pageToken)
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/drives?${params}`))
+  const drives = try asArray(raw.drives)
+  const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, drives.length, pageSize)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ drives, nextPageToken })
+}
+
+effect function listFilesRoute(context: RouteContext) {
+  if (context.query.has("q")) throw refused("InvalidRequest")
+  const { pageSize, pageToken } = try admitListPage(context.query.get("pageSize"), context.query.get("pageToken"))
+  const rawDriveId = queryString(context.query, "driveId")
+  const driveId = rawDriveId === undefined ? undefined : try assertDriveId(rawDriveId)
+  const corpora = try assertCorpora(context.query.get("corpora"), driveId)
+  const orderBy = try assertOrderBy(context.query.get("orderBy"))
+  const q = try buildDriveQuery({
+    parentId: queryString(context.query, "parentId"),
+    nameContains: queryString(context.query, "nameContains"),
+    fullTextContains: queryString(context.query, "fullTextContains"),
+    mimeType: queryString(context.query, "mimeType"),
+    excludeFolders: try queryBool(context.query, "excludeFolders"),
+    trashed: try queryBool(context.query, "trashed"),
+    starred: try queryBool(context.query, "starred"),
+    sharedWithMe: try queryBool(context.query, "sharedWithMe"),
+    modifiedAfter: queryString(context.query, "modifiedAfter"),
+    modifiedBefore: queryString(context.query, "modifiedBefore"),
+    ownerEmail: queryString(context.query, "ownerEmail"),
+    writerEmail: queryString(context.query, "writerEmail"),
+    readerEmail: queryString(context.query, "readerEmail")
+  })
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({
+    q,
+    pageSize: String(pageSize),
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+    fields: listFields
+  })
+  if (pageToken !== undefined) params.set("pageToken", pageToken)
+  if (orderBy !== undefined) params.set("orderBy", orderBy)
+  if (corpora !== undefined) params.set("corpora", corpora)
+  if (driveId !== undefined) params.set("driveId", driveId)
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files?${params}`))
+  const files = try asArray(raw.files)
+  const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, files.length, pageSize)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ files, nextPageToken, incompleteSearch: raw.incompleteSearch === true })
+}
+
+effect function getFileRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
+  const file = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${params}`))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ file })
+}
+
+effect function contentRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const acknowledgeAbuse = (try queryBool(context.query, "acknowledgeAbuse")) ?? false
+  const actor = context.caller.kind === "session" ? "ActorOwnerDirect" : "ActorAutonomousAgent"
+  try assertAbusePolicy(false, acknowledgeAbuse, actor)
+  const range = try parseByteRange(context.request.headers["range"], context.query.get("rangeStart"), context.query.get("rangeEnd"))
+  const previewKind = context.query.get("previewKind")
+  const previewCap = try previewLimitFor(previewKind)
+  const maxBytes = range !== undefined
+    ? Math.min(rangeChunkMaxBytes, previewCap ?? rangeChunkMaxBytes)
+    : Math.min(maxBinaryDownloadBytes, previewCap ?? maxBinaryDownloadBytes)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ alt: "media", supportsAllDrives: "true" })
+  if (acknowledgeAbuse) params.set("acknowledgeAbuse", "true")
+  const downloaded = try driveBinary(grant.accessToken, `/drive/v3/files/${fileId}?${params}`, { maxBytes, range })
+  try assertPreviewBytes(previewKind, downloaded.bytes.byteLength)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  const digest = bytesDigest(downloaded.bytes)
+  const partial = downloaded.status === 206 || range !== undefined
+  const bounds = parseContentRangeTotal(downloaded.contentRange, digest.size)
+  const headers: Record<string, string> = downloaded.contentRange !== undefined ? { "content-range": downloaded.contentRange } : {}
+  return json({
+    fileId,
+    mimeType: downloaded.contentType.split(";")[0]?.trim() || "application/octet-stream",
+    size: digest.size,
+    totalBytes: bounds.total,
+    rangeStart: bounds.start,
+    rangeEnd: bounds.end,
+    partial,
+    dataBase64: digest.dataBase64,
+    sha256: digest.sha256
+  }, { status: partial ? 206 : 200, headers })
+}
+
+effect function exportRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const rawTargetMime = queryString(context.query, "mimeType")
+  if (rawTargetMime === undefined) throw refused("InvalidRequest")
+  const targetMime = try assertValidMimeType(rawTargetMime)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType" })}`))
+  const sourceMime = typeof meta.mimeType === "string" ? meta.mimeType : ""
+  try assertExportPair(sourceMime, targetMime, 0)
+  const params = new URLSearchParams({ mimeType: targetMime })
+  const exported = try driveBinary(grant.accessToken, `/drive/v3/files/${fileId}/export?${params}`, { maxBytes: workspaceExportMaxBytes })
+  try assertExportPair(sourceMime, targetMime, exported.bytes.byteLength)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  const digest = bytesDigest(exported.bytes)
+  return json({
+    fileId,
+    sourceMimeType: sourceMime,
+    mimeType: targetMime,
+    size: digest.size,
+    dataBase64: digest.dataBase64,
+    sha256: digest.sha256
+  })
+}
+
+effect function downloadLroRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, downloadLroBody)
+  const targetMime = body.mimeType === undefined ? undefined : try assertValidMimeType(body.mimeType)
+  const revisionId = body.revisionId === undefined ? undefined : try assertDriveId(body.revisionId)
+  const { grant } = try resolveGrant(context, "google.drive.read", body)
+  const params = new URLSearchParams()
+  if (targetMime !== undefined) params.set("mimeType", targetMime)
+  if (revisionId !== undefined) params.set("revisionId", revisionId)
+  const query = params.toString() === "" ? "" : `?${params}`
+  let operation = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/download${query}`, { body: {}, idempotentOrRead: true }))
+  for (const delayMs of downloadPollDelaysMs) {
+    if (operation.done === true || typeof operation.name !== "string") break
+    try sleep(delayMs)
+    const opName = operation.name.startsWith("operations/") ? operation.name.slice("operations/".length) : operation.name
+    const safeOp = try assertDriveId(opName)
+    operation = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/operations/${safeOp}`))
+  }
+  if (operation.done !== true) throw refused("ProviderUnavailable")
+  if (operation.error !== undefined && operation.error !== null) {
+    const errRecord = typeof operation.error === "object" ? operation.error as Readonly<Record<string, unknown>> : {}
+    const code = typeof errRecord.code === "number" ? errRecord.code : 500
+    if (code === 404 || code === 5) throw refused("NotFound")
+    if (code === 403 || code === 7) throw refused("AccessDenied")
+    if (code === 400 || code === 3) throw refused("InvalidRequest")
+    throw refused("ProviderUnavailable")
+  }
+  const responseObj = typeof operation.response === "object" && operation.response !== null ? operation.response as Readonly<Record<string, unknown>> : operation
+  const downloadUri = typeof responseObj.downloadUri === "string" ? responseObj.downloadUri : undefined
+  if (downloadUri === undefined || downloadUri === "") throw refused("ProviderInvalidResponse")
+  const fetched = try driveFetchTrustedBytes(downloadUri, { maxBytes: maxBinaryDownloadBytes, accessToken: grant.accessToken })
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  const digest = bytesDigest(fetched.bytes)
+  return json({
+    fileId,
+    mimeType: targetMime ?? (fetched.contentType.split(";")[0]?.trim() || "application/octet-stream"),
+    size: digest.size,
+    dataBase64: digest.dataBase64,
+    sha256: digest.sha256
+  })
+}
+
+effect function createFileRoute(context: RouteContext) {
+  const body = try jsonBody(context, createFileBody)
+  const mimeType = try assertValidMimeType(body.mimeType)
+  const parents = body.parents === undefined ? undefined : try Effect.forEach(body.parents, (id) => assertParentId(id))
+  const folderColorRgb = body.folderColorRgb === undefined ? undefined : try assertFolderColor(body.folderColorRgb)
+  const shortcutDetails = body.shortcutDetails === undefined
+    ? undefined
+    : {
+        targetId: try assertDriveId(body.shortcutDetails.targetId),
+        ...(body.shortcutDetails.targetMimeType === undefined ? {} : { targetMimeType: try assertValidMimeType(body.shortcutDetails.targetMimeType) })
+      }
+  if (mimeType === workspaceMimeStrings.shortcut && shortcutDetails === undefined) throw refused("InvalidRequest")
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const payload = {
+    name: body.name,
+    mimeType,
+    ...(parents === undefined ? {} : { parents }),
+    ...(body.description === undefined ? {} : { description: body.description }),
+    ...(folderColorRgb === undefined ? {} : { folderColorRgb }),
+    ...(shortcutDetails === undefined ? {} : { shortcutDetails })
+  }
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
+  const file = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ file })
+}
+
+effect function uploadFileRoute(context: RouteContext) {
+  const body = try jsonBody(context, uploadFileBody)
+  const mimeType = try assertValidMimeType(body.mimeType)
+  const bytes = decodeBase64Strict(body.dataBase64)
+  if (bytes === undefined) throw refused("InvalidRequest")
+  try assertMultipartUploadSize(bytes.byteLength)
+  const parents = body.parents === undefined ? undefined : try Effect.forEach(body.parents, (id) => assertParentId(id))
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const metadata = {
+    name: body.name,
+    mimeType,
+    ...(parents === undefined ? {} : { parents }),
+    ...(body.description === undefined ? {} : { description: body.description })
+  }
+  const params = new URLSearchParams({ uploadType: "multipart", supportsAllDrives: "true", fields: fileFields })
+  const file = try asRecord(try driveMultipartUpload(grant.accessToken, "POST", `/upload/drive/v3/files?${params}`, metadata, mimeType, bytes, false))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ file })
+}
+
+effect function startUploadSessionRoute(context: RouteContext) {
+  const body = try jsonBody(context, startUploadSessionBody)
+  const mimeType = try assertValidMimeType(body.mimeType)
+  try assertResumableUploadSize(body.totalBytes)
+  const targetFileId = body.fileId === undefined ? undefined : try assertDriveId(body.fileId)
+  const parents = body.parents === undefined ? undefined : try Effect.forEach(body.parents, (id) => assertParentId(id))
+  const { caller, grant } = try resolveGrant(context, "google.drive.write", body)
+  const metadata = targetFileId !== undefined
+    ? { name: body.name, mimeType, ...(body.description === undefined ? {} : { description: body.description }) }
+    : { name: body.name, mimeType, ...(parents === undefined ? {} : { parents }), ...(body.description === undefined ? {} : { description: body.description }) }
+  const params = new URLSearchParams({ uploadType: "resumable", supportsAllDrives: "true", fields: fileFields })
+  const uploadPath = targetFileId !== undefined ? `/upload/drive/v3/files/${targetFileId}?${params}` : `/upload/drive/v3/files?${params}`
+  const method = targetFileId !== undefined ? "PATCH" : "POST"
+  const sessionUri = try driveResumableStart(grant.accessToken, method, uploadPath, metadata, mimeType, body.totalBytes)
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  const sessionToken = seal("provider-secret", JSON.stringify({
+    sessionUri,
+    totalBytes: body.totalBytes,
+    grantId: grant.connectionId,
+    userId: caller.userId,
+    organizationId: caller.organizationId,
+    mimeType,
+    expiresAt: context.now + uploadSessionTtlMs
+  })) catch effect () => { throw refused("ServiceUnavailable") }
+  return json({
+    sessionToken,
+    totalBytes: body.totalBytes,
+    chunkQuantum: resumableChunkQuantum,
+    maxChunkBytes: resumableChunkMax
+  })
+}
+
+effect function uploadChunkRoute(context: RouteContext) {
+  const body = try jsonBody(context, uploadChunkBody)
+  const { caller, grant } = try resolveGrant(context, "google.drive.write", body)
+  const opened = unseal("provider-secret", body.sessionToken) catch effect () => { throw refused("InvalidRequest") }
+  const session = Option.getOrUndefined(Schema.decodeUnknownOption(sealedSessionSchema)(opened))
+  if (session === undefined || session.userId !== caller.userId || session.organizationId !== caller.organizationId || session.grantId !== grant.connectionId) {
+    throw refused("AccessDenied")
+  }
+  if (session.expiresAt <= context.now) throw refused("SessionClosed")
+  const probe = body.probe === true
+  let chunk: Uint8Array | undefined = undefined
+  if (!probe) {
+    if (body.dataBase64 === undefined) throw refused("InvalidRequest")
+    chunk = decodeBase64Strict(body.dataBase64)
+    if (chunk === undefined) throw refused("InvalidRequest")
+    try assertResumableChunk(body.offset, chunk.byteLength, session.totalBytes)
+  }
+  const reply = try driveResumablePut(grant.accessToken, session.sessionUri, {
+    mimeType: session.mimeType,
+    totalBytes: session.totalBytes,
+    offset: body.offset,
+    chunk,
+    probe
+  })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  if (reply.complete) return json({ complete: true, uploadedBytes: session.totalBytes, file: reply.file })
+  return json({ complete: false, uploadedBytes: reply.uploadedBytes })
+}
+
+effect function updateFileRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, updateFileBody)
+  const folderColorRgb = body.folderColorRgb === undefined ? undefined : try assertFolderColor(body.folderColorRgb)
+  const addParents = body.addParents === undefined ? undefined : try Effect.forEach(body.addParents, (id) => assertParentId(id))
+  const removeParents = body.removeParents === undefined ? undefined : try Effect.forEach(body.removeParents, (id) => assertParentId(id))
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
+  if (addParents !== undefined && addParents.length > 0) params.set("addParents", addParents.join(","))
+  if (removeParents !== undefined && removeParents.length > 0) params.set("removeParents", removeParents.join(","))
+  const payload = {
+    ...(body.name === undefined ? {} : { name: body.name }),
+    ...(body.starred === undefined ? {} : { starred: body.starred }),
+    ...(body.trashed === undefined ? {} : { trashed: body.trashed }),
+    ...(body.description === undefined ? {} : { description: body.description }),
+    ...(folderColorRgb === undefined ? {} : { folderColorRgb })
+  }
+  const file = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ file })
+}
+
+effect function updateFileContentRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, updateContentBody)
+  const mimeType = try assertValidMimeType(body.mimeType)
+  const bytes = decodeBase64Strict(body.dataBase64)
+  if (bytes === undefined) throw refused("InvalidRequest")
+  try assertMultipartUploadSize(bytes.byteLength)
+  const expectedRevision = body.expectedHeadRevisionId?.trim() || context.request.headers["if-match"]?.trim() || undefined
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  if (expectedRevision !== undefined) {
+    const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,headRevisionId" })}`))
+    const currentRevision = typeof meta.headRevisionId === "string" ? meta.headRevisionId : ""
+    if (currentRevision !== expectedRevision) throw refused("PreconditionFailed")
+  }
+  const params = new URLSearchParams({ uploadType: "multipart", supportsAllDrives: "true", fields: fileFields })
+  const file = try asRecord(try driveMultipartUpload(grant.accessToken, "PATCH", `/upload/drive/v3/files/${fileId}?${params}`, { mimeType }, mimeType, bytes, expectedRevision !== undefined))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ file })
+}
+
+effect function copyFileRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, copyFileBody)
+  const mimeType = body.mimeType === undefined ? undefined : try assertValidMimeType(body.mimeType)
+  const parents = body.parents === undefined ? undefined : try Effect.forEach(body.parents, (id) => assertParentId(id))
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const payload = {
+    ...(body.name === undefined ? {} : { name: body.name }),
+    ...(parents === undefined ? {} : { parents }),
+    ...(mimeType === undefined ? {} : { mimeType })
+  }
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: fileFields })
+  const file = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/copy?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ file })
+}
+
+effect function deleteFileRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const ownerConfirmed = (try queryBool(context.query, "ownerConfirmed")) ?? false
+  const requestedDriveId = queryString(context.query, "driveId")
+  if (requestedDriveId !== undefined) try assertDriveId(requestedDriveId)
+  try assertTrashRequest({ isSharedDrive: false, op: "OpDeleteFilePermanently", canDeleteChildren: true, ownerConfirmed })
+  const { grant } = try resolveGrant(context, "google.drive.write")
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,driveId,capabilities" })}`))
+  const driveId = typeof meta.driveId === "string" && meta.driveId !== "" ? meta.driveId : requestedDriveId
+  const caps = typeof meta.capabilities === "object" && meta.capabilities !== null ? meta.capabilities as Readonly<Record<string, unknown>> : {}
+  try assertTrashRequest({
+    isSharedDrive: driveId !== undefined,
+    op: "OpDeleteFilePermanently",
+    canDeleteChildren: caps.canDelete === true || caps.canDeleteChildren === true,
+    ownerConfirmed
+  })
+  try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}?supportsAllDrives=true`, { idempotentOrRead: true })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ ok: true, fileId })
+}
+
+effect function emptyTrashRoute(context: RouteContext) {
+  const ownerConfirmed = (try queryBool(context.query, "ownerConfirmed")) ?? false
+  const rawDriveId = queryString(context.query, "driveId")
+  const driveId = rawDriveId === undefined ? undefined : try assertDriveId(rawDriveId)
+  try assertTrashRequest({ isSharedDrive: false, op: "OpEmptyTrash", canDeleteChildren: true, ownerConfirmed })
+  const { grant } = try resolveGrant(context, "google.drive.write")
+  if (driveId !== undefined) {
+    const drive = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/drives/${driveId}?${new URLSearchParams({ fields: "id,capabilities" })}`))
+    const caps = typeof drive.capabilities === "object" && drive.capabilities !== null ? drive.capabilities as Readonly<Record<string, unknown>> : {}
+    try assertTrashRequest({
+      isSharedDrive: true,
+      op: "OpEmptyTrash",
+      canDeleteChildren: caps.canDeleteChildren === true,
+      ownerConfirmed
+    })
+  }
+  const params = new URLSearchParams()
+  if (driveId !== undefined) params.set("driveId", driveId)
+  const query = params.toString() === "" ? "" : `?${params}`
+  try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/trash${query}`, { idempotentOrRead: true })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ ok: true, driveId: driveId ?? null })
+}
+
+effect function listPermissionsRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { pageSize, pageToken } = try admitListPage(context.query.get("pageSize"), context.query.get("pageToken"))
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({
+    supportsAllDrives: "true",
+    pageSize: String(pageSize),
+    fields: `nextPageToken,permissions(${permissionFields})`
+  })
+  if (pageToken !== undefined) params.set("pageToken", pageToken)
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/permissions?${params}`))
+  const permissions = try asArray(raw.permissions)
+  const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, permissions.length, pageSize)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ permissions, nextPageToken })
+}
+
+effect function createPermissionRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, createPermissionBody)
+  if (body.role === "owner") throw refused("InvalidRequest")
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const serverExternal = isExternalPermissionTarget(grant.email, body.type, body.emailAddress, body.domain)
+  try assertPermissionAsk({
+    type: body.type,
+    role: body.role,
+    emailAddress: body.emailAddress,
+    domain: body.domain,
+    externalRecipient: serverExternal || body.externalRecipient === true,
+    ownerConfirmed: body.ownerConfirmed
+  })
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: permissionFields })
+  if (body.sendNotificationEmail !== undefined) params.set("sendNotificationEmail", String(body.sendNotificationEmail))
+  if (body.emailMessage !== undefined) params.set("emailMessage", body.emailMessage)
+  const payload = {
+    type: body.type,
+    role: body.role,
+    ...(body.emailAddress === undefined ? {} : { emailAddress: body.emailAddress }),
+    ...(body.domain === undefined ? {} : { domain: body.domain })
+  }
+  const permission = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/permissions?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ permission })
+}
+
+effect function updatePermissionRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const permissionId = try assertDriveId(context.params.permissionId)
+  const body = try jsonBody(context, updatePermissionBody)
+  if (body.role === "owner") throw refused("InvalidRequest")
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: permissionFields })
+  const existing = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/permissions/${permissionId}?${params}`))
+  const realType = typeof existing.type === "string" ? existing.type : ""
+  const realEmail = typeof existing.emailAddress === "string" ? existing.emailAddress : undefined
+  const realDomain = typeof existing.domain === "string" ? existing.domain : undefined
+  const serverExternal = isExternalPermissionTarget(grant.email, realType, realEmail, realDomain)
+  try assertPermissionAsk({
+    type: realType,
+    role: body.role,
+    emailAddress: realEmail,
+    domain: realDomain,
+    externalRecipient: serverExternal || body.externalRecipient === true,
+    ownerConfirmed: body.ownerConfirmed
+  })
+  const permission = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}/permissions/${permissionId}?${params}`, { body: { role: body.role }, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ permission })
+}
+
+effect function deletePermissionRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const permissionId = try assertDriveId(context.params.permissionId)
+  const { grant } = try resolveGrant(context, "google.drive.write")
+  try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}/permissions/${permissionId}?supportsAllDrives=true`, { idempotentOrRead: true })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ ok: true, permissionId })
+}
+
+effect function listAccessProposalsRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { pageSize, pageToken } = try admitListPage(context.query.get("pageSize"), context.query.get("pageToken"))
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ pageSize: String(pageSize) })
+  if (pageToken !== undefined) params.set("pageToken", pageToken)
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/accessproposals?${params}`))
+  const accessProposals = try asArray(raw.accessProposals)
+  const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, accessProposals.length, pageSize)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ accessProposals, nextPageToken })
+}
+
+effect function resolveAccessProposalRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const proposalId = try assertDriveId(context.params.proposalId)
+  const body = try jsonBody(context, resolveProposalBody)
+  if (body.action === "ACCEPT" && (body.ownerConfirmed !== true || body.role === undefined)) {
+    throw refused(body.role === undefined ? "InvalidRequest" : "AccessDenied")
+  }
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const payload = {
+    action: body.action,
+    ...(body.role === undefined ? {} : { role: [body.role] }),
+    ...(body.sendNotification === undefined ? {} : { sendNotification: body.sendNotification })
+  }
+  try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/accessproposals/${proposalId}:resolve`, { body: payload, idempotentOrRead: false })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ ok: true, proposalId, action: body.action })
+}
+
+effect function listCommentsRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { pageSize, pageToken } = try admitListPage(context.query.get("pageSize"), context.query.get("pageToken"))
+  const includeDeleted = try queryBool(context.query, "includeDeleted")
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ pageSize: String(pageSize), fields: `nextPageToken,comments(${commentFields})` })
+  if (pageToken !== undefined) params.set("pageToken", pageToken)
+  if (includeDeleted !== undefined) params.set("includeDeleted", String(includeDeleted))
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/comments?${params}`))
+  const comments = try asArray(raw.comments)
+  const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, comments.length, pageSize)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ comments, nextPageToken })
+}
+
+effect function createCommentRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, createCommentBody)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const payload = {
+    content: body.content,
+    ...(body.anchor === undefined ? {} : { anchor: body.anchor }),
+    ...(body.quotedFileContent === undefined ? {} : { quotedFileContent: body.quotedFileContent })
+  }
+  const params = new URLSearchParams({ fields: commentFields })
+  const comment = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/comments?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ comment })
+}
+
+effect function updateCommentRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const commentId = try assertDriveId(context.params.commentId)
+  const body = try jsonBody(context, updateCommentBody)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const payload = {
+    ...(body.content === undefined ? {} : { content: body.content }),
+    ...(body.resolved === undefined ? {} : { resolved: body.resolved })
+  }
+  const params = new URLSearchParams({ fields: commentFields })
+  const comment = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}/comments/${commentId}?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ comment })
+}
+
+effect function deleteCommentRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const commentId = try assertDriveId(context.params.commentId)
+  const { grant } = try resolveGrant(context, "google.drive.write")
+  try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}/comments/${commentId}`, { idempotentOrRead: true })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ ok: true, commentId })
+}
+
+effect function createReplyRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const commentId = try assertDriveId(context.params.commentId)
+  const body = try jsonBody(context, createReplyBody)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const payload = {
+    content: body.content,
+    ...(body.action === undefined ? {} : { action: body.action })
+  }
+  const params = new URLSearchParams({ fields: replyFields })
+  const reply = try asRecord(try driveJson(grant.accessToken, "POST", `/drive/v3/files/${fileId}/comments/${commentId}/replies?${params}`, { body: payload, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ reply })
+}
+
+effect function updateReplyRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const commentId = try assertDriveId(context.params.commentId)
+  const replyId = try assertDriveId(context.params.replyId)
+  const body = try jsonBody(context, updateReplyBody)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const params = new URLSearchParams({ fields: replyFields })
+  const reply = try asRecord(try driveJson(grant.accessToken, "PATCH", `/drive/v3/files/${fileId}/comments/${commentId}/replies/${replyId}?${params}`, { body: { content: body.content }, idempotentOrRead: false }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ reply })
+}
+
+effect function deleteReplyRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const commentId = try assertDriveId(context.params.commentId)
+  const replyId = try assertDriveId(context.params.replyId)
+  const { grant } = try resolveGrant(context, "google.drive.write")
+  try driveJson(grant.accessToken, "DELETE", `/drive/v3/files/${fileId}/comments/${commentId}/replies/${replyId}`, { idempotentOrRead: true })
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({ ok: true, replyId })
+}
+
+effect function listRevisionsRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { pageSize, pageToken } = try admitListPage(context.query.get("pageSize"), context.query.get("pageToken"))
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ pageSize: String(pageSize), fields: `nextPageToken,revisions(${revisionFields})` })
+  if (pageToken !== undefined) params.set("pageToken", pageToken)
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/revisions?${params}`))
+  const revisions = try asArray(raw.revisions)
+  const nextPageToken = try assertListPageReply(pageToken, typeof raw.nextPageToken === "string" ? raw.nextPageToken : undefined, revisions.length, pageSize)
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ revisions, nextPageToken })
+}
+
+effect function getRevisionRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const revisionId = try assertDriveId(context.params.revisionId)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ fields: revisionFields })
+  const revision = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}/revisions/${revisionId}?${params}`))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ revision })
+}
+
+effect function getDocRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const document = try asRecord(try driveJson(grant.accessToken, "GET", `/v1/documents/${fileId}?includeTabsContent=true`, { service: "docs" }))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ document })
+}
+
+effect function batchUpdateDocRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, revisionBatchUpdateBody)
+  try assertBatchRequestsSafe(body.requests)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType" })}`))
+  const mime = typeof meta.mimeType === "string" ? meta.mimeType : ""
+  try assertRevisionCheckedEdit(mime, body.requiredRevisionId)
+  if (mime !== workspaceMimeStrings.document) throw refused("InvalidRequest")
+  const reply = try asRecord(try driveJson(grant.accessToken, "POST", `/v1/documents/${fileId}:batchUpdate`, {
+    service: "docs",
+    body: {
+      requests: body.requests,
+      writeControl: { requiredRevisionId: body.requiredRevisionId }
+    },
+    idempotentOrRead: true
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({
+    documentId: typeof reply.documentId === "string" ? reply.documentId : fileId,
+    writeControl: reply.writeControl ?? null,
+    replies: try asArray(reply.replies)
+  })
+}
+
+effect function getSheetRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const includeGridData = (try queryBool(context.query, "includeGridData")) ?? false
+  const ranges = context.query.getAll("ranges").map((part) => part.trim()).filter((part) => part !== "")
+  if (includeGridData && ranges.length === 0) throw refused("InvalidRequest")
+  if (ranges.length > 20) throw refused("InvalidRequest")
+  for (const range of ranges) try assertBoundedA1Range(range, 0)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ includeGridData: String(includeGridData) })
+  for (const range of ranges) params.append("ranges", range)
+  const spreadsheet = try asRecord(try driveJson(grant.accessToken, "GET", `/v4/spreadsheets/${fileId}?${params}`, {
+    service: "sheets",
+    maxBytes: sheetPayloadMaxBytes
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ spreadsheet })
+}
+
+effect function getSheetValuesRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const singleRange = queryString(context.query, "range")
+  const multiRanges = context.query.getAll("ranges").map((value) => value.trim()).filter((value) => value !== "")
+  const valueRenderOption = queryString(context.query, "valueRenderOption")
+  if (valueRenderOption !== undefined && valueRenderOption !== "FORMATTED_VALUE" && valueRenderOption !== "UNFORMATTED_VALUE" && valueRenderOption !== "FORMULA") {
+    throw refused("InvalidRequest")
+  }
+  const majorDimension = queryString(context.query, "majorDimension")
+  if (majorDimension !== undefined && majorDimension !== "ROWS" && majorDimension !== "COLUMNS") {
+    throw refused("InvalidRequest")
+  }
+  if (singleRange === undefined && multiRanges.length === 0) throw refused("InvalidRequest")
+  if (multiRanges.length > 20) throw refused("InvalidRequest")
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  if (multiRanges.length > 0) {
+    for (const range of multiRanges) try assertBoundedA1Range(range, 0)
+    const params = new URLSearchParams()
+    for (const range of multiRanges) params.append("ranges", range)
+    if (valueRenderOption !== undefined) params.set("valueRenderOption", valueRenderOption)
+    if (majorDimension !== undefined) params.set("majorDimension", majorDimension)
+    const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/v4/spreadsheets/${fileId}/values:batchGet?${params}`, {
+      service: "sheets",
+      maxBytes: sheetPayloadMaxBytes
+    }))
+    try requireActiveDriveGrant(grant, "google.drive.read")
+    return json({
+      spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
+      valueRanges: try asArray(raw.valueRanges)
+    })
+  }
+  const range = singleRange ?? ""
+  try assertBoundedA1Range(range, 0)
+  const params = new URLSearchParams()
+  if (valueRenderOption !== undefined) params.set("valueRenderOption", valueRenderOption)
+  if (majorDimension !== undefined) params.set("majorDimension", majorDimension)
+  const query = params.toString() === "" ? "" : `?${params}`
+  const raw = try asRecord(try driveJson(grant.accessToken, "GET", `/v4/spreadsheets/${fileId}/values/${encodeURIComponent(range)}${query}`, {
+    service: "sheets",
+    maxBytes: sheetPayloadMaxBytes
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  const values = try asArray(raw.values)
+  const normalizedRange = typeof raw.range === "string" ? raw.range : range
+  return json({
+    spreadsheetId: fileId,
+    range: normalizedRange,
+    values,
+    valueRanges: [{ range: normalizedRange, majorDimension: typeof raw.majorDimension === "string" ? raw.majorDimension : "ROWS", values }]
+  })
+}
+
+effect function updateSheetValuesRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, sheetValuesWriteBody)
+  try assertBoundedA1Range(body.range, 0)
+  const payload = {
+    range: body.range,
+    majorDimension: body.majorDimension ?? "ROWS",
+    values: body.values
+  }
+  try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const params = new URLSearchParams({ valueInputOption: body.valueInputOption ?? "USER_ENTERED" })
+  const raw = try asRecord(try driveJson(grant.accessToken, "PUT", `/v4/spreadsheets/${fileId}/values/${encodeURIComponent(body.range)}?${params}`, {
+    service: "sheets",
+    body: payload,
+    maxBytes: sheetPayloadMaxBytes,
+    idempotentOrRead: true
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({
+    spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
+    updatedRange: typeof raw.updatedRange === "string" ? raw.updatedRange : body.range,
+    updatedRows: typeof raw.updatedRows === "number" ? raw.updatedRows : 0,
+    updatedColumns: typeof raw.updatedColumns === "number" ? raw.updatedColumns : 0,
+    updatedCells: typeof raw.updatedCells === "number" ? raw.updatedCells : 0
+  })
+}
+
+effect function appendSheetValuesRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, sheetValuesWriteBody)
+  try assertBoundedA1Range(body.range, 0)
+  const payload = {
+    range: body.range,
+    majorDimension: body.majorDimension ?? "ROWS",
+    values: body.values
+  }
+  try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const params = new URLSearchParams({
+    valueInputOption: body.valueInputOption ?? "USER_ENTERED",
+    insertDataOption: body.insertDataOption ?? "INSERT_ROWS"
+  })
+  const raw = try asRecord(try driveJson(grant.accessToken, "POST", `/v4/spreadsheets/${fileId}/values/${encodeURIComponent(body.range)}:append?${params}`, {
+    service: "sheets",
+    body: payload,
+    maxBytes: sheetPayloadMaxBytes,
+    idempotentOrRead: false
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({
+    spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
+    tableRange: typeof raw.tableRange === "string" ? raw.tableRange : body.range,
+    updates: raw.updates ?? null
+  })
+}
+
+effect function clearSheetValuesRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, sheetValuesClearBody)
+  try assertBoundedA1Range(body.range, 0)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const raw = try asRecord(try driveJson(grant.accessToken, "POST", `/v4/spreadsheets/${fileId}/values/${encodeURIComponent(body.range)}:clear`, {
+    service: "sheets",
+    body: {},
+    maxBytes: sheetPayloadMaxBytes,
+    idempotentOrRead: true
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({
+    spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
+    clearedRange: typeof raw.clearedRange === "string" ? raw.clearedRange : body.range
+  })
+}
+
+effect function batchUpdateSheetRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, sheetBatchUpdateBody)
+  const payload = { requests: body.requests }
+  try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const raw = try asRecord(try driveJson(grant.accessToken, "POST", `/v4/spreadsheets/${fileId}:batchUpdate`, {
+    service: "sheets",
+    body: payload,
+    maxBytes: sheetPayloadMaxBytes,
+    idempotentOrRead: false
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({
+    spreadsheetId: typeof raw.spreadsheetId === "string" ? raw.spreadsheetId : fileId,
+    replies: try asArray(raw.replies)
+  })
+}
+
+effect function getSlideRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const presentation = try asRecord(try driveJson(grant.accessToken, "GET", `/v1/presentations/${fileId}`, { service: "slides" }))
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  return json({ presentation })
+}
+
+effect function slideThumbnailRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const pageObjectId = try assertDriveId(context.params.pageObjectId)
+  const requestedSize = queryString(context.query, "size") ?? "MEDIUM"
+  if (requestedSize !== "SMALL" && requestedSize !== "MEDIUM" && requestedSize !== "LARGE") {
+    throw refused("InvalidRequest")
+  }
+  const { grant } = try resolveGrant(context, "google.drive.read")
+  const params = new URLSearchParams({ "thumbnailProperties.thumbnailSize": requestedSize })
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/v1/presentations/${fileId}/pages/${pageObjectId}/thumbnail?${params}`, { service: "slides" }))
+  const contentUrl = typeof meta.contentUrl === "string" ? meta.contentUrl : ""
+  if (contentUrl === "") throw refused("ProviderInvalidResponse")
+  const fetched = try driveFetchTrustedBytes(contentUrl, { maxBytes: maxThumbnailBytes })
+  try requireActiveDriveGrant(grant, "google.drive.read")
+  const digest = bytesDigest(fetched.bytes)
+  const issuedAt = context.now
+  return json({
+    fileId,
+    pageObjectId,
+    size: digest.size,
+    mimeType: fetched.contentType.split(";")[0]?.trim() || "image/png",
+    width: typeof meta.width === "number" ? meta.width : 0,
+    height: typeof meta.height === "number" ? meta.height : 0,
+    dataBase64: digest.dataBase64,
+    sha256: digest.sha256,
+    issuedAt,
+    expiresAt: issuedAt + slideThumbTtlMs
+  })
+}
+
+effect function batchUpdateSlideRoute(context: RouteContext) {
+  const fileId = try assertDriveId(context.params.fileId)
+  const body = try jsonBody(context, revisionBatchUpdateBody)
+  try assertBatchRequestsSafe(body.requests)
+  const { grant } = try resolveGrant(context, "google.drive.write", body)
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType" })}`))
+  const mime = typeof meta.mimeType === "string" ? meta.mimeType : ""
+  try assertRevisionCheckedEdit(mime, body.requiredRevisionId)
+  if (mime !== workspaceMimeStrings.presentation) throw refused("InvalidRequest")
+  const reply = try asRecord(try driveJson(grant.accessToken, "POST", `/v1/presentations/${fileId}:batchUpdate`, {
+    service: "slides",
+    body: {
+      requests: body.requests,
+      writeControl: { requiredRevisionId: body.requiredRevisionId }
+    },
+    idempotentOrRead: true
+  }))
+  try requireActiveDriveGrant(grant, "google.drive.write")
+  return json({
+    presentationId: typeof reply.presentationId === "string" ? reply.presentationId : fileId,
+    writeControl: reply.writeControl ?? null,
+    replies: try asArray(reply.replies)
+  })
+}
+
+export const driveRoutes: ReadonlyArray<Route> = [
+  { method: "GET", path: `${drivePath}/about`, auth: "MailAccess", area: "GoogleRoutes", handler: aboutRoute },
+  { method: "GET", path: `${drivePath}/drives`, auth: "MailAccess", area: "GoogleRoutes", handler: drivesRoute },
+  { method: "GET", path: `${drivePath}/files`, auth: "MailAccess", area: "GoogleRoutes", handler: listFilesRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId`, auth: "MailAccess", area: "GoogleRoutes", handler: getFileRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/content`, auth: "MailAccess", area: "GoogleRoutes", handler: contentRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/export`, auth: "MailAccess", area: "GoogleRoutes", handler: exportRoute },
+  { method: "POST", path: `${drivePath}/files/:fileId/download`, auth: "MailAccess", area: "GoogleRoutes", handler: downloadLroRoute },
+  { method: "POST", path: `${drivePath}/files`, auth: "SignedSession", area: "GoogleRoutes", handler: createFileRoute },
+  { method: "POST", path: `${drivePath}/files/upload`, auth: "SignedSession", area: "GoogleRoutes", maxBodyBytes: maxMultipartBodyBytes, handler: uploadFileRoute },
+  { method: "POST", path: `${drivePath}/uploads/sessions`, auth: "SignedSession", area: "GoogleRoutes", handler: startUploadSessionRoute },
+  { method: "POST", path: `${drivePath}/uploads/chunks`, auth: "SignedSession", area: "GoogleRoutes", maxBodyBytes: maxResumableChunkBodyBytes, handler: uploadChunkRoute },
+  { method: "PATCH", path: `${drivePath}/files/:fileId`, auth: "SignedSession", area: "GoogleRoutes", handler: updateFileRoute },
+  { method: "PATCH", path: `${drivePath}/files/:fileId/content`, auth: "SignedSession", area: "GoogleRoutes", maxBodyBytes: maxMultipartBodyBytes, handler: updateFileContentRoute },
+  { method: "POST", path: `${drivePath}/files/:fileId/copy`, auth: "SignedSession", area: "GoogleRoutes", handler: copyFileRoute },
+  { method: "DELETE", path: `${drivePath}/files/:fileId`, auth: "SignedSession", area: "GoogleRoutes", handler: deleteFileRoute },
+  { method: "DELETE", path: `${drivePath}/trash`, auth: "SignedSession", area: "GoogleRoutes", handler: emptyTrashRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/permissions`, auth: "MailAccess", area: "GoogleRoutes", handler: listPermissionsRoute },
+  { method: "POST", path: `${drivePath}/files/:fileId/permissions`, auth: "SignedSession", area: "GoogleRoutes", handler: createPermissionRoute },
+  { method: "PATCH", path: `${drivePath}/files/:fileId/permissions/:permissionId`, auth: "SignedSession", area: "GoogleRoutes", handler: updatePermissionRoute },
+  { method: "DELETE", path: `${drivePath}/files/:fileId/permissions/:permissionId`, auth: "SignedSession", area: "GoogleRoutes", handler: deletePermissionRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/access-proposals`, auth: "MailAccess", area: "GoogleRoutes", handler: listAccessProposalsRoute },
+  { method: "POST", path: `${drivePath}/files/:fileId/access-proposals/:proposalId/resolve`, auth: "SignedSession", area: "GoogleRoutes", handler: resolveAccessProposalRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/comments`, auth: "MailAccess", area: "GoogleRoutes", handler: listCommentsRoute },
+  { method: "POST", path: `${drivePath}/files/:fileId/comments`, auth: "SignedSession", area: "GoogleRoutes", handler: createCommentRoute },
+  { method: "PATCH", path: `${drivePath}/files/:fileId/comments/:commentId`, auth: "SignedSession", area: "GoogleRoutes", handler: updateCommentRoute },
+  { method: "DELETE", path: `${drivePath}/files/:fileId/comments/:commentId`, auth: "SignedSession", area: "GoogleRoutes", handler: deleteCommentRoute },
+  { method: "POST", path: `${drivePath}/files/:fileId/comments/:commentId/replies`, auth: "SignedSession", area: "GoogleRoutes", handler: createReplyRoute },
+  { method: "PATCH", path: `${drivePath}/files/:fileId/comments/:commentId/replies/:replyId`, auth: "SignedSession", area: "GoogleRoutes", handler: updateReplyRoute },
+  { method: "DELETE", path: `${drivePath}/files/:fileId/comments/:commentId/replies/:replyId`, auth: "SignedSession", area: "GoogleRoutes", handler: deleteReplyRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/revisions`, auth: "MailAccess", area: "GoogleRoutes", handler: listRevisionsRoute },
+  { method: "GET", path: `${drivePath}/files/:fileId/revisions/:revisionId`, auth: "MailAccess", area: "GoogleRoutes", handler: getRevisionRoute },
+  { method: "GET", path: `${drivePath}/docs/:fileId`, auth: "MailAccess", area: "GoogleRoutes", handler: getDocRoute },
+  { method: "POST", path: `${drivePath}/docs/:fileId/batch-update`, auth: "SignedSession", area: "GoogleRoutes", handler: batchUpdateDocRoute },
+  { method: "GET", path: `${drivePath}/sheets/:fileId`, auth: "MailAccess", area: "GoogleRoutes", handler: getSheetRoute },
+  { method: "GET", path: `${drivePath}/sheets/:fileId/values`, auth: "MailAccess", area: "GoogleRoutes", handler: getSheetValuesRoute },
+  { method: "POST", path: `${drivePath}/sheets/:fileId/values/update`, auth: "SignedSession", area: "GoogleRoutes", maxBodyBytes: maxSheetWriteBodyBytes, handler: updateSheetValuesRoute },
+  { method: "POST", path: `${drivePath}/sheets/:fileId/values/append`, auth: "SignedSession", area: "GoogleRoutes", maxBodyBytes: maxSheetWriteBodyBytes, handler: appendSheetValuesRoute },
+  { method: "POST", path: `${drivePath}/sheets/:fileId/values/clear`, auth: "SignedSession", area: "GoogleRoutes", handler: clearSheetValuesRoute },
+  { method: "POST", path: `${drivePath}/sheets/:fileId/batch-update`, auth: "SignedSession", area: "GoogleRoutes", maxBodyBytes: maxSheetWriteBodyBytes, handler: batchUpdateSheetRoute },
+  { method: "GET", path: `${drivePath}/slides/:fileId`, auth: "MailAccess", area: "GoogleRoutes", handler: getSlideRoute },
+  { method: "GET", path: `${drivePath}/slides/:fileId/pages/:pageObjectId/thumbnail`, auth: "MailAccess", area: "GoogleRoutes", handler: slideThumbnailRoute },
+  { method: "POST", path: `${drivePath}/slides/:fileId/batch-update`, auth: "SignedSession", area: "GoogleRoutes", handler: batchUpdateSlideRoute }
+]

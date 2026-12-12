@@ -1,0 +1,196 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
+import { sha256Hex, type ActionResult, type Asked, type Memory, type Refused, type State } from "@elizaos/core"
+import {
+  DRIVE_AGENT_TEXT_MAX_BYTES, classifyDriveError,
+  type DriveClientFailureKind, type DriveFailure,
+} from "@elizaos/plugin-drive-client"
+import {
+  driveAgentDecision, driveRecentContextMaxItems,
+  type DriveAgentPolicy, type DriveAgentVerdict, type DriveOpClass,
+} from "../../gen/drive.effect.vibe"
+
+export const DRIVE_MAX_LIST_ITEMS = 50
+export const DRIVE_MAX_TEXT_BYTES = DRIVE_AGENT_TEXT_MAX_BYTES
+export const DRIVE_RECENT_MAX_ITEMS = driveRecentContextMaxItems
+
+const encoder = new TextEncoder()
+
+export function utf8ByteLength(text: string): number {
+  return encoder.encode(text).length
+}
+
+export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
+  if (maxBytes <= 0) return { text: "", truncated: text.length > 0 }
+  const bytes = encoder.encode(text)
+  if (bytes.length <= maxBytes) return { text, truncated: false }
+  let low = 0
+  let high = text.length
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (encoder.encode(text.slice(0, mid)).length <= maxBytes) low = mid
+    else high = mid - 1
+  }
+  return { text: text.slice(0, low), truncated: true }
+}
+
+export function sanitizeDriveLabel(value: string, maxChars = 160): string {
+  const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 1)}…`
+}
+
+export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
+  const safeSource = sanitizeDriveLabel(source, 80).replaceAll('"', "'")
+  const neutralized = content.replaceAll("<<<END_UNTRUSTED_DRIVE_DATA>>>", "[end-marker-escaped]")
+  const bounded = truncateUtf8(neutralized, maxBytes)
+  const suffix = bounded.truncated ? "\n[truncated to 64 KiB cap]" : ""
+  return {
+    text: `<<<UNTRUSTED_DRIVE_DATA source="${safeSource}">>>\n${bounded.text}${suffix}\n<<<END_UNTRUSTED_DRIVE_DATA>>>`,
+    truncated: bounded.truncated,
+  }
+}
+
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>) : null
+}
+
+export interface DriveApprovalBinding {
+  readonly operation: string
+  readonly fileId?: string
+  readonly targetLabel?: string
+  readonly role?: string
+  readonly publicBadge?: boolean
+  readonly externalRecipient?: boolean
+  readonly driveId?: string
+  readonly range?: string
+}
+
+export function canonicalDriveApprovalDigest(binding: DriveApprovalBinding): string {
+  return sha256Hex(JSON.stringify({
+    operation: binding.operation,
+    fileId: binding.fileId ?? "",
+    targetLabel: binding.targetLabel ?? "",
+    role: binding.role ?? "",
+    publicBadge: binding.publicBadge === true,
+    externalRecipient: binding.externalRecipient === true,
+    driveId: binding.driveId ?? "",
+    range: binding.range ?? "",
+  }))
+}
+
+function matchesBoundApproval(record: Readonly<Record<string, unknown>> | null, expectedDigest: string): boolean {
+  if (record === null || record.verified !== true || record.approved !== true) return false
+  return typeof record.approvalDigest === "string" && record.approvalDigest === expectedDigest
+}
+
+export function isHostOwnerConfirmed(message: Memory, state: State | undefined, expectedDigest: string): boolean {
+  if (expectedDigest === "") return false
+  const metadata = asRecord(message.metadata)
+  if (matchesBoundApproval(asRecord(metadata?.ownerApproval), expectedDigest)) return true
+  if (matchesBoundApproval(asRecord(metadata?.hostApproval), expectedDigest)) return true
+  const stateData = asRecord(state?.data)
+  if (matchesBoundApproval(asRecord(stateData?.ownerApproval), expectedDigest)) return true
+  if (matchesBoundApproval(asRecord(stateData?.hostApproval), expectedDigest)) return true
+  return false
+}
+
+export function isOwnerAloneTurn(message: Memory, state: State | undefined): boolean {
+  const metadata = asRecord(message.metadata)
+  if (metadata?.sharedAudience === true || metadata?.ownerAlone === false) return false
+  const stateData = asRecord(state?.data)
+  if (stateData?.sharedAudience === true || stateData?.ownerAlone === false) return false
+  return true
+}
+
+export function evaluateDrivePolicy(opClass: DriveOpClass, policy: DriveAgentPolicy): DriveAgentVerdict {
+  return driveAgentDecision(opClass, policy)
+}
+
+export function toldOwner(text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> {
+  return { userFacingText: text, verifiedUserFacing: true }
+}
+
+const failureMessages: Readonly<Record<DriveClientFailureKind, string>> = {
+  offline: "Google Drive could not be reached right now. Try again when online.",
+  "reauth-required": "Google Drive access expired or was revoked. Reconnect Google Drive in Settings.",
+  "account-changed": "The connected Google account changed. Check your active account and try again.",
+  "capability-missing": "Google Drive does not have the required read or write permission for this action.",
+  "revision-conflict": "This file was modified elsewhere since it was last read. Refresh the file to get the latest revision before editing.",
+  "export-too-large": "This Workspace file exceeds Google's 10 MiB export limit.",
+  "abuse-warning": "Google flagged this file for abuse/malware. Autonomous downloads never bypass abuse warnings; open it directly in Drive if you trust it.",
+  "rate-limited": "Google Drive rate limit reached. Try again shortly.",
+  "changes-off": "Google Drive edits and changes are turned off in Agent Access settings.",
+  rejected: "Google Drive refused this request. Verify the file ID, permissions, and parameters.",
+}
+
+export function refusedFromFailure(error: DriveFailure): Refused {
+  const kind = classifyDriveError(error)
+  const text = failureMessages[kind]
+  return {
+    refused: text,
+    ...(kind === "rejected" ? {} : toldOwner(text)),
+    data: { failure: kind },
+  }
+}
+
+export function refusedFromGrantReason(reason: "not-connected" | "write-not-granted" | "account-not-found" | "grant-revoked", accounts?: readonly string[]): Refused {
+  const baseText: Readonly<Record<typeof reason, string>> = {
+    "not-connected": "Google Drive is not connected with read access. Connect Google Drive in Settings first.",
+    "write-not-granted": "Google Drive is connected read-only. Grant Drive write access in Settings to make changes.",
+    "account-not-found": "That Google Drive account is not connected with access on this device.",
+    "grant-revoked": "Google Drive access changed or was revoked while completing the request, so no data was returned.",
+  }
+  const suffix = reason === "account-not-found" && accounts && accounts.length > 0 ? ` Connected accounts: ${accounts.join(", ")}.` : ""
+  const text = `${baseText[reason]}${suffix}`
+  return {
+    refused: text,
+    ...(reason === "account-not-found" ? {} : toldOwner(text)),
+    data: { refusal: reason, ...(accounts ? { accounts } : {}) },
+  }
+}
+
+export interface DriveApprovalRequest extends DriveApprovalBinding {
+  readonly highRisk: boolean
+  readonly summary: string
+  readonly fileName?: string
+  readonly details?: Readonly<Record<string, unknown>>
+}
+
+export function buildDriveApprovalCard(request: DriveApprovalRequest): Asked {
+  const approvalDigest = canonicalDriveApprovalDigest(request)
+  const lines = [
+    request.highRisk ? `Owner confirmation required (HIGH RISK): ${request.summary}` : `Owner confirmation required: ${request.summary}`,
+  ]
+  if (request.fileName || request.fileId) {
+    lines.push(`File: ${sanitizeDriveLabel(request.fileName ?? "(unknown)")}${request.fileId ? ` [${request.fileId}]` : ""}`)
+  }
+  if (request.publicBadge) lines.push("Audience: [PUBLIC LINK - ANYONE WITH THE LINK]")
+  else if (request.targetLabel) lines.push(`Target: ${sanitizeDriveLabel(request.targetLabel)}`)
+  if (request.role) lines.push(`Role: ${request.role}`)
+  const text = lines.join("\n")
+  return {
+    asked: text,
+    userFacingText: text,
+    data: {
+      approvalRequired: true,
+      approvalDigest,
+      highRisk: request.highRisk,
+      operation: request.operation,
+      ...(request.fileId ? { fileId: request.fileId } : {}),
+      ...(request.fileName ? { fileName: sanitizeDriveLabel(request.fileName) } : {}),
+      ...(request.targetLabel ? { targetLabel: request.targetLabel } : {}),
+      ...(request.publicBadge ? { publicBadge: true } : {}),
+      ...(request.externalRecipient ? { externalRecipient: true } : {}),
+      ...(request.driveId ? { driveId: request.driveId } : {}),
+      ...(request.range ? { range: request.range } : {}),
+      ...(request.role ? { role: request.role } : {}),
+      ...(request.details ? { details: request.details } : {}),
+    },
+  }
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
