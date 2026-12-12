@@ -1,0 +1,27 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"
+import { assert, it } from "@effect/vitest"
+import { AccountsWire, AttachmentWire, MessageWire, ReceiptWire, ThreadWire } from "../src/client/wire.schema.vibe"
+
+it.effect('Refuse inbox accounts naming one connection twice, a thread counting fewer messages than it holds, or an attachment whose size disagrees with its bytes (spec/inbox/reads.md, "Pages keep their first read\\'s identity and expose mailbox shifts")', effect () => {
+  const connection = { configured: true, connected: true, reason: "", identity: { email: "a@example.com" }, grantedCapabilities: ["read"], connectionId: "conn-1" }
+  const card = { id: "m1", threadId: "t1", subject: "Hi", from: "a@example.com", to: ["b@example.com"], cc: [], snippet: "Hi", receivedAt: "2026-12-01T00:00:00Z", labels: ["INBOX"], isUnread: true, metadata: { historyId: "h1" } }
+  const message = { message: card, bodyText: "Hi", bodyHtml: "<p>Hi</p>", bodyHtmlStatus: "available", attachments: [] }
+  const thread = { version: 1, threadId: "t1", historyId: "h1", total: 2, offset: 0, nextOffset: 1, messages: [{ ...message, historyId: "h1" }] }
+  const attachment = { version: 1, messageId: "m1", partId: "p1", historyId: "h1", name: "a.txt", mimeType: "text/plain", size: 2, dataBase64: "aGk=", sha256: "a".repeat(64), supported: true }
+  const receipt = { requestId: "r1", kind: "archive", reviewDigest: "d1", state: "succeeded", providerResult: null, rejectionCode: null }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(AccountsWire)([connection])._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(AccountsWire)([connection, connection])._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AccountsWire)([connection, { ...connection, connectionId: "conn-2" }])._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ThreadWire)(thread)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ThreadWire)({ ...thread, total: 0 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ThreadWire)({ ...thread, nextOffset: 3 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)(message)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)({ ...message, bodyHtml: null })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)({ ...message, bodyHtmlStatus: "none" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AttachmentWire)(attachment)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(AttachmentWire)({ ...attachment, size: 99 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReceiptWire)(receipt)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReceiptWire)({ ...receipt, rejectionCode: "NOPE" })._tag, "None")
+  })
+})
