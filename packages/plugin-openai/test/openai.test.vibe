@@ -20,6 +20,7 @@ import {
   CEREBRAS_SCHEMA_UNBOUNDED,
   detectAudioMimeType,
   factorResponseSchema,
+  getBooleanSetting,
   getFilenameForMimeType,
   handleImageDescription,
   handleImageGeneration,
@@ -1197,4 +1198,15 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
   } finally {
     await srv.stop()
   }
+})
+
+it.effect("Read on/off boolean settings and keep the default for unrecognized values (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", () => effect {
+  const runtimeWith = (value: string | undefined) => ({ getSetting: () => value }) as never
+  try Effect.try(() => {
+    assert.isTrue(getBooleanSetting(runtimeWith("on"), "FLAG", false))
+    assert.isFalse(getBooleanSetting(runtimeWith("off"), "FLAG", true))
+    assert.isTrue(getBooleanSetting(runtimeWith("garbage"), "FLAG", true))
+    assert.isFalse(getBooleanSetting(runtimeWith(""), "FLAG", false))
+    assert.isTrue(getBooleanSetting(runtimeWith(undefined), "FLAG", true))
+  })
 })
