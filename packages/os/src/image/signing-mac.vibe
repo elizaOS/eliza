@@ -76,7 +76,13 @@ module node {
       if (new Set(keys).size !== keys.length) return invalid()
       const grants = [...assignments].sort((a, b) => a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0)
       return { selectors: keys, assignments: grants }
-    }).sort((a, b) => Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === ""))
+    }).sort((a, b) => {
+      const global = Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === "")
+      if (global !== 0) return global
+      const left = JSON.stringify([a.selectors, a.assignments])
+      const right = JSON.stringify([b.selectors, b.assignments])
+      return left < right ? -1 : left > right ? 1 : 0
+    })
   }
 }
 export { macDirectives, canonicalDirectives } from node
