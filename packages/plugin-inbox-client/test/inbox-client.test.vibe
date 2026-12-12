@@ -50,6 +50,7 @@ import {
   validateMailContext,
   type GmailReadStateClient,
 } from "../src/index.vibe"
+import { MailCardWire, ReceiptWire } from "../src/client/wire.schema.vibe"
 
 const story = {
   display: 'spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"',
@@ -361,4 +362,15 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect('Refuse an inbox card or receipt naming no message, instant, or review (spec/inbox/reads.md, "Pages keep their first read\'s identity and expose mailbox shifts")', effect () => {
+  const card = { id: "m1", threadId: "t1", subject: "Hi", from: "a@example.com", to: [], cc: [], snippet: "Hi", receivedAt: "2026-12-01T00:00:00Z", labels: [], isUnread: false, metadata: { historyId: null } }
+  assert.equal(Schema.decodeUnknownOption(MailCardWire)(card)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(MailCardWire)({ ...card, id: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(MailCardWire)({ ...card, receivedAt: "" })._tag, "None")
+  const receipt = { requestId: "r1", kind: "mark-read", reviewDigest: "a".repeat(64), state: "prepared", providerResult: null, rejectionCode: null }
+  assert.equal(Schema.decodeUnknownOption(ReceiptWire)(receipt)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ReceiptWire)({ ...receipt, reviewDigest: "xyz" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReceiptWire)({ ...receipt, requestId: " " })._tag, "None")
 })
