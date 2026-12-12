@@ -62,6 +62,10 @@ interface StoredAgentState {
 
 const MAX_STORED_ENTRIES = 2000
 
+function sourceKeyOf(source: string, sourceMessageId: string): string {
+  return JSON.stringify(["source", source, sourceMessageId])
+}
+
 const agentStores = new Map<string, StoredAgentState>()
 
 function storeFor(agentId: string): StoredAgentState {
@@ -91,7 +95,7 @@ export class InboxRepository {
   }
 
   private queueKey(entry: { readonly id: string; readonly source: string; readonly sourceMessageId: string | null }): string {
-    return entry.sourceMessageId ? `${entry.source}:${entry.sourceMessageId}` : `id:${entry.id}`
+    return entry.sourceMessageId ? sourceKeyOf(entry.source, entry.sourceMessageId) : JSON.stringify(["entry", entry.id])
   }
 
   private rebuildSession(): void {
@@ -128,7 +132,7 @@ export class InboxRepository {
     readonly triageReasoning?: string
     readonly suggestedResponse?: string
   }): TriageEntry {
-    const sourceKey = opts.sourceMessageId ? `${opts.source}:${opts.sourceMessageId}` : null
+    const sourceKey = opts.sourceMessageId ? sourceKeyOf(opts.source, opts.sourceMessageId) : null
     if (sourceKey !== null) {
       const existingId = this.store.sourceIndex.get(sourceKey)
       const existing = existingId ? this.store.entries.get(existingId) : undefined
@@ -137,7 +141,7 @@ export class InboxRepository {
     this.store.counter += 1
     const id = `triage-${this.store.counter}`
     const now = new Date().toISOString()
-    const key = sourceKey ?? `id:${id}`
+    const key = sourceKey ?? JSON.stringify(["entry", id])
     const added = Effect.runSync(this.store.session.step({ type: "addEntry", key }))
     if (added === undefined) {
       this.rebuildSession()
@@ -184,7 +188,7 @@ export class InboxRepository {
       if (evictedId !== null) {
         const evicted = this.store.entries.get(evictedId)
         this.store.entries.delete(evictedId)
-        if (evicted?.sourceMessageId) this.store.sourceIndex.delete(`${evicted.source}:${evicted.sourceMessageId}`)
+        if (evicted?.sourceMessageId) this.store.sourceIndex.delete(sourceKeyOf(evicted.source, evicted.sourceMessageId))
         this.rebuildSession()
       }
     }
@@ -196,14 +200,14 @@ export class InboxRepository {
   }
 
   getBySourceMessageId(source: string, sourceMessageId: string): TriageEntry | null {
-    const id = this.store.sourceIndex.get(`${source}:${sourceMessageId}`)
+    const id = this.store.sourceIndex.get(sourceKeyOf(source, sourceMessageId))
     return id ? this.store.entries.get(id) ?? null : null
   }
 
   getBySourceMessageIds(source: string, ids: readonly string[]): Set<string> {
     const found = new Set<string>()
     for (const msgId of ids) {
-      if (this.store.sourceIndex.has(`${source}:${msgId}`)) found.add(msgId)
+      if (this.store.sourceIndex.has(sourceKeyOf(source, msgId))) found.add(msgId)
     }
     return found
   }
@@ -362,7 +366,7 @@ export class InboxRepository {
     for (const [id, entry] of this.store.entries) {
       if (entry.resolved && entry.updatedAt < olderThanIso) {
         this.store.entries.delete(id)
-        if (entry.sourceMessageId) this.store.sourceIndex.delete(`${entry.source}:${entry.sourceMessageId}`)
+        if (entry.sourceMessageId) this.store.sourceIndex.delete(sourceKeyOf(entry.source, entry.sourceMessageId))
         removed += 1
       }
     }
