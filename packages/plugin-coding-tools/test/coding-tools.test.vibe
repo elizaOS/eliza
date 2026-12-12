@@ -957,7 +957,7 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }))
       const bgSignal = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
-        command: "kill -SEGV $$",
+        command: "kill -USR1 $$",
       }))
       const signalHandle = String((bgSignal.data as Record<string, unknown>).handle)
       let signalPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: signalHandle, stdout_offset: 0 }))
@@ -1063,8 +1063,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.match(bgKill.text ?? "", /already exited/)
         assert.equal((bgKill.text ?? "").includes("Terminated"), false)
         assert.equal(signalPollData.status, "exited")
-        assert.match(signalPoll.text ?? "", /signal=SIGSEGV/)
-        assert.equal((signalPoll.promptData as Record<string, unknown>).signal, "SIGSEGV")
+        assert.match(signalPoll.text ?? "", /signal=SIGUSR1/)
+        assert.equal((signalPoll.promptData as Record<string, unknown>).signal, "SIGUSR1")
         assert.equal(specifiedRelative.success, true)
         assert.match(specifiedRelative.text ?? "", /in-sub/)
         assert.equal((specifiedRelative.data as Record<string, unknown>).cwd, subDir)

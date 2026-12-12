@@ -1,5 +1,5 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"
-import type { ChatMessage as CloudChatMessage, ChatRequest } from "@elizaos/cloud"
+import type { ChatMessage as CloudChatMessage, ChatRequest, ContentPart } from "@elizaos/cloud"
 import type {
   GenerateTextParams,
   IAgentRuntime,
@@ -82,6 +82,22 @@ effect function requireCloudAccess(runtime: IAgentRuntime, keyOverride?: Redacte
   return { origin: validated.origin, key, fetchFn: svc?.getFetch() }
 }
 
+function imageUrlOf(part: { readonly type: string }): string | undefined {
+  if (part.type !== "image" || !("image" in part)) return undefined
+  const image: unknown = part.image
+  if (typeof image === "string") {
+    return /^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(image) ? image : undefined
+  }
+  if (image instanceof Uint8Array) {
+    const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
+    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${bytesToBase64(image)}` : undefined
+  }
+  if (typeof image === "object" && image !== null && "href" in image && typeof image.href === "string") {
+    return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
+  }
+  return undefined
+}
+
 function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   const messages: CloudChatMessage[] = []
   if (params.system !== undefined && params.system.trim() !== "") {
@@ -90,14 +106,29 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   if (params.messages !== undefined && params.messages.length > 0) {
     for (const msg of params.messages) {
       const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
-      const content = typeof msg.content === "string"
-        ? msg.content
-        : Array.isArray(msg.content)
-          ? msg.content.map((part) => ("text" in part && typeof part.text === "string" ? part.text : "")).filter((text) => text !== "").join("\n")
-          : ""
-      if (content !== "") {
-        messages.push({ role, content })
+      if (typeof msg.content === "string") {
+        if (msg.content !== "") messages.push({ role, content: msg.content })
+        continue
       }
+      if (!Array.isArray(msg.content)) continue
+      const parts: ContentPart[] = []
+      for (const part of msg.content) {
+        if (part.type === "text" && "text" in part && typeof part.text === "string" && part.text !== "") {
+          parts.push({ type: "text", text: part.text })
+        } else {
+          const url = imageUrlOf(part)
+          if (url !== undefined) parts.push({ type: "image_url", image_url: { url } })
+        }
+      }
+      const [firstPart, ...restParts] = parts
+      if (firstPart === undefined) continue
+      const textOnly = parts.every((part) => part.type === "text")
+      messages.push({
+        role,
+        content: textOnly
+          ? parts.map((part) => part.type === "text" ? part.text : "").join("\n")
+          : [firstPart, ...restParts],
+      })
     }
   }
   if (params.prompt !== undefined && params.prompt.trim() !== "") {
@@ -114,6 +145,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
   const [firstStop, ...restStop] = params.stopSequences ?? []
+  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
@@ -121,6 +153,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
     ...(params.topP === undefined ? {} : { top_p: params.topP }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
+    ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
   }
   const stream = try tryPromise({
     try: () => client.chatCompletionStream(request, { signal: params.signal }),

@@ -33,7 +33,6 @@ export interface PlannerProfile {
   readonly coreTools?: readonly string[]
   readonly directDeviceOps?: readonly string[]
   readonly appGuideSections?: readonly AppGuideSection[]
-  readonly deferredProviders?: readonly string[]
   readonly liveContextScopes?: readonly LiveContextScope[]
 }
 
@@ -41,7 +40,6 @@ interface MutableProfile {
   coreTools?: readonly string[]
   directDeviceOps?: readonly string[]
   appGuideSections: AppGuideSection[]
-  deferredProviders?: readonly string[]
   liveContextScopes: Map<string, LiveContextScope>
 }
 
@@ -66,7 +64,6 @@ export function configurePlannerProfile(runtime: IAgentRuntime, profile: Planner
   const current = ensureProfile(runtime)
   if (profile.coreTools !== undefined) current.coreTools = [...new Set(profile.coreTools.map((name) => name.trim()).filter(Boolean))]
   if (profile.directDeviceOps !== undefined) current.directDeviceOps = [...new Set(profile.directDeviceOps.map((name) => name.trim()).filter(Boolean))]
-  if (profile.deferredProviders !== undefined) current.deferredProviders = [...new Set(profile.deferredProviders.map((name) => name.trim()).filter(Boolean))]
   if (profile.appGuideSections !== undefined) {
     current.appGuideSections = [...profile.appGuideSections]
   }
@@ -92,11 +89,9 @@ export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
   const stored = profiles.get(runtime)
   const coreTools = stored?.coreTools ?? csvSetting(runtime, "ELIZA_CORE_TOOLS")
   const directDeviceOps = stored?.directDeviceOps ?? csvSetting(runtime, "ELIZA_DIRECT_DEVICE_OPS")
-  const deferredProviders = stored?.deferredProviders ?? csvSetting(runtime, "ELIZA_DEFERRED_PROVIDERS")
   return {
     ...(coreTools === undefined ? {} : { coreTools }),
     ...(directDeviceOps === undefined ? {} : { directDeviceOps }),
-    ...(deferredProviders === undefined ? {} : { deferredProviders }),
     ...(stored === undefined || stored.appGuideSections.length === 0 ? {} : { appGuideSections: stored.appGuideSections }),
     ...(stored === undefined || stored.liveContextScopes.size === 0 ? {} : { liveContextScopes: [...stored.liveContextScopes.values()] }),
   }
