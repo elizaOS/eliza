@@ -1,0 +1,24 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+effect function refused(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { status: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.delivery()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+const delivery = (importance: unknown) => ({
+  appEnabled: true, permissionGranted: true, interruption: "all", scope: "s1",
+  channels: [{ id: "alerts", name: "Alerts", importance, blocked: false, groupBlocked: false }],
+})
+
+it.live("A delivery channel importance is one Android can report (spec/os/android/notificationMirror.md, \"Story: Mirror only the notifications I allowed\")", () => effect {
+  assert.strictEqual(try refused(delivery(9)), "malformed")
+  assert.strictEqual(try refused(delivery(-1)), "malformed")
+  assert.strictEqual(try refused(delivery(2.5)), "malformed")
+  const client = noticesClient({ name: "TestNotices", plugin: { status: async () => delivery(4) } as never })
+  assert.strictEqual((try promise(() => client.delivery())).channels[0]?.importance, 4)
+})
+
