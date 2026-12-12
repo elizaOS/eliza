@@ -1,0 +1,1297 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Eliza coding-agent rule review</title><style>:root{color-scheme:light dark;--accent:light-dark(#4b40cc,#b7afff);--line:light-dark(#dcdee9,#393a46)}body{max-width:56rem;margin:4rem auto;padding:0 1rem;font:16px/1.55 system-ui;overflow-wrap:anywhere}a,small{color:var(--accent)}h1,h2{line-height:1.18;letter-spacing:-.035em}h2{margin-top:2rem}details{padding:1rem 0;border-bottom:1px solid var(--line)}summary{cursor:pointer}pre{white-space:pre-wrap;border-left:2px solid var(--accent);padding-left:1rem;font-size:14px}p.story{white-space:pre-line}code{font-size:.96em}input{font:inherit;width:100%;padding:.6rem;box-sizing:border-box}@media print{details{break-inside:avoid}}</style><a href="eliza-code-agent-review.html">Back to findings</a><h1>Review Eliza’s coding rules</h1><p>Studio listed 57 review items in these 21 changed files on December 11, 2026. The project had 280 items in total and requires explicit sign-off. Each entry below reproduces its recorded prose and Quint for inspection. An item here indicates a change awaiting review. This index does not attest to a proof or record acceptance.</p><input aria-label="Filter rules" type="search" placeholder="Find a rule or function"><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/actionPlanning.md">spec/core/actionPlanning.md</a></h2><details><summary>Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot<br><small>model changed</small></summary><p class="story">A set allowlist that is empty, does not parse as a list of nonempty names,
+or names an action no plugin registered when boot finishes stops the boot,
+so a broken setting or an action renamed upstream never leaves the product
+with everything or without what it promised.</p><pre>type AllowlistSetting = { present: bool, blank: bool, parses: bool, names: Set[str] }
+type AllowlistBoot = AllowlistAbsent | AllowlistAdmitted | AllowlistRefused
+pure def allowlistBoot(setting: AllowlistSetting, registeredNames: Set[str]): AllowlistBoot =
+  if (not(setting.present)) AllowlistAbsent
+  else if (setting.blank or not(setting.parses) or setting.names.size() == 0) AllowlistRefused
+  else if (not(setting.names.subseteq(registeredNames))) AllowlistRefused
+  else AllowlistAdmitted
+pure val settingValues = Set(
+  { present: false, blank: false, parses: false, names: Set() },
+  { present: true, blank: true, parses: false, names: Set() },
+  { present: true, blank: false, parses: false, names: Set() },
+  { present: true, blank: false, parses: true, names: Set() },
+  { present: true, blank: false, parses: true, names: Set(&quot;reply&quot;) },
+  { present: true, blank: false, parses: true, names: Set(&quot;reply&quot;, &quot;renamed&quot;) }
+)
+pure val registeredNamesValues = Set(Set(&quot;reply&quot;), Set(&quot;reply&quot;, &quot;manage&quot;))
+pure def lawBrokenOrStaleAllowlistStopsBoot(setting: AllowlistSetting, registeredNames: Set[str]): bool =
+  (setting.present and (setting.blank or not(setting.parses) or setting.names.size() == 0 or not(setting.names.subseteq(registeredNames)))) implies
+    allowlistBoot(setting, registeredNames) == AllowlistRefused
+pure def lawAdmittedAllowlistNamesOnlyRegisteredActions(setting: AllowlistSetting, registeredNames: Set[str]): bool =
+  allowlistBoot(setting, registeredNames) == AllowlistAdmitted implies (setting.names.size() &gt; 0 and setting.names.subseteq(registeredNames))</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/models.md">spec/core/models.md</a></h2><details><summary>Story: Dispatch a complete admitted request / Eligible text failures advance only to registrations with remaining budget<br><small>prose changed</small></summary><p class="story">Funding, policy, request errors, speech and cancellation terminate dispatch. Exhausted provider identities remove all of that provider's remaining registrations. An action's model class orders the candidates within one dispatch. Switching from a small to a large model retains the same cancellation, output, cost and retry history. A provider pin or any emitted output prevents fallback. A local-only action must use a local registration even if a remote registration has the same provider name. Automatic response validation follows the registration that answered.
+
+Configuration has no prior attempts. Every active
+registration has a distinct identity and has yet to be attempted. This makes
+the replacement provider chain disjoint from the attempt history.</p><pre>pure def uniqueRegistrations(registrations: List[Registration]): bool = registrations.every(r =&gt; registrations.select(other =&gt; other.id == r.id).length() == 1)
+pure def tryRegistration(registrations: List[Registration], exhausted: Set[int]): List[Registration] = registrations.removeAt(0).select(r =&gt; not(exhausted.contains(r.provider)))
+pure def retryable(resultKind: Outcome): bool = resultKind == RefusedConnection or resultKind == RetryEnvelope or resultKind == ExhaustedBudget
+pure def canObserveOutcome(s: Dispatch, resultKind: Outcome): bool = s.phase == Invoking and s.remaining.length() &gt; 0 and not(aborted(s))
+pure def observeOutcome(s: Dispatch, resultKind: Outcome): Dispatch = {
+  val registration = s.remaining.nthOr(0, {id: -1, provider: -1})
+  val exhausted = if (resultKind == ExhaustedBudget) s.exhausted.union(Set(registration.provider)) else s.exhausted
+  val following = tryRegistration(s.remaining, exhausted)
+  val retry = retryable(resultKind) and not(s.speech) and not(s.pinned) and not(s.emitted) and following.length() &gt; 0
+  { ...s, attempts: s.attempts.append({ registration: registration, resultKind: resultKind }), exhausted: exhausted,
+    remaining: if (retry) following else s.remaining,
+    providerAborted: resultKind == ProviderAbort or resultKind == CallerAbort,
+    phase: if (resultKind == Answer) Answered else if (resultKind == ProviderAbort or resultKind == CallerAbort) Cancelled else if (retry) Admitted else DispatchFailed,
+    answerRegistration: if (resultKind == Answer) registration.id else -1 }
+}
+pure def canEmitToken(s: Dispatch): bool = s.phase == Invoking and not(aborted(s))
+pure def emitToken(s: Dispatch): Dispatch = { ...s, emitted: true }
+pure def alwaysExhaustedProvidersSkipped(s: Dispatch): bool = (s.phase == Configured or s.phase == Admitted or s.phase == Invoking) implies s.remaining.every(r =&gt; not(s.exhausted.contains(r.provider)))
+pure def alwaysConfiguredHasNoAttempts(s: Dispatch): bool = (s.phase == Unconfigured or s.phase == Configured) implies s.attempts.length() == 0 and s.exhausted.size() == 0
+pure def alwaysRemainingRegistrationsFresh(s: Dispatch): bool = (s.phase == Configured or s.phase == Admitted or s.phase == Invoking) implies (uniqueRegistrations(s.remaining) and s.remaining.every(r =&gt; not(s.attempts.some(a =&gt; a.registration.id == r.id))))
+pure def alwaysRegistrationAttemptedOnce(s: Dispatch): bool = s.attempts.every(a =&gt; s.attempts.select(b =&gt; a.registration.id == b.registration.id).length() == 1)
+pure def alwaysTerminalOutcomeEndsChain(s: Dispatch): bool = s.phase == Admitted and s.attempts.length() &gt; 0 implies retryable(s.attempts.nthOr(s.attempts.length() - 1, missingAttempt).resultKind) and not(s.pinned) and not(s.speech) and not(s.emitted)
+pure def alwaysAnswerNamesProvider(s: Dispatch): bool = s.phase == Answered implies (s.attempts.length() &gt; 0 and s.attempts.nthOr(s.attempts.length() - 1, missingAttempt).resultKind == Answer and s.answerRegistration == s.attempts.nthOr(s.attempts.length() - 1, missingAttempt).registration.id)
+pure def sometimesConnectionFailureFallsBack(s: Dispatch): bool = s.phase == Admitted and s.attempts.length() == 1 and s.attempts.nthOr(0, missingAttempt).resultKind == RefusedConnection
+pure def sometimesProviderBudgetSkipsSibling(s: Dispatch): bool = s.phase == Admitted and s.exhausted.contains(1) and s.remaining.nthOr(0, {id: -1, provider: -1}).provider == 2
+pure def sometimesPinnedProviderFailureIsTerminal(s: Dispatch): bool = s.phase == DispatchFailed and s.pinned and s.attempts.length() &gt; 0 and s.attempts.nthOr(0, missingAttempt).resultKind == RefusedConnection
+pure def sometimesVisibleOutputPreventsRetry(s: Dispatch): bool = s.phase == DispatchFailed and s.emitted and s.attempts.length() &gt; 0</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agent/conversation/planning.md">spec/agent/conversation/planning.md</a></h2><details><summary>Story: Ask the agent to do something and hear what happened / Only a private device turn of the launch owner may use coding tools<br><small>new</small></summary><p class="story">A tool declaring the code context without general is allowed only when the
+launch grants it to its owner, the private device message belongs to that
+owner and world, and the resolved caller is still the owner. A promoted
+operation also needs its parent grant. A private coding parent is never
+itself a callable tool. Message text, claimed roles and
+requested contexts confer no authority. Only those admitted tools execute
+in code context. Their plugins' public static code providers supply quoted
+reference material for this turn alone. On-demand code providers need the
+same admission and their own role and disclosure checks. A direct coding
+profile offers `get_live_context` only for those on-demand names. A deferred
+profile also honors its explicit provider list. A tool call whose arguments
+cannot be decoded as an object never runs, including a call to a promoted
+operation. Notes and tool forms are resolved only for permitted actions.
+A command that needs approval remains refused. The host adds the bound
+confirmation prompt directly to the private owner's settled reply. Its
+one-use token never goes to a model, including on a later turn when the
+owner replies or the agent reads history. Only the original incoming
+message can provide that token to a tool. A coding action's instructions
+to resume a confirmed operation apply only to that message. They stay out
+of the stored transcript. Quoted text hides tokens before shortening.</p><pre>pure def admitsCodingTurn(owner: bool, deviceTurn: bool, group: bool): bool =
+  owner and deviceTurn and not(group)
+
+pure def lawCodingNeedsPrivateOwner(owner: bool, deviceTurn: bool, group: bool): bool =
+  (not(owner) or not(deviceTurn) or group) implies not(admitsCodingTurn(owner, deviceTurn, group))
+pure def lawPrivateOwnerCanUseGrantedTools(group: bool): bool =
+  admitsCodingTurn(true, true, group) == not(group)</pre></details><details><summary>Story: Ask the agent to do something and hear what happened / The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything<br><small>model changed through a definition it relies on</small></summary><p class="story">`REPLY` takes what to say and sends it to the person who started the
+conversation, `IGNORE` closes the turn without a reply, and `NONE` asks for
+nothing. Each is offered in the general context to any speaker (including a
+guest in a group room) and files nothing: a reply is the turn's own answer, not
+an effect on a resource.</p><pre>import agent.* from &quot;../../kinds/agent&quot;
+type ReplyActionInput = | SendReply({ text: str })
+type IgnoreActionInput = | CloseTurn
+type NoneActionInput = | RequestNothing
+pure val replyAction: Action = { name: &quot;REPLY&quot;, contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: &quot;IGNORE&quot;, contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: &quot;NONE&quot;, contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }</pre></details><details><summary>Story: Ask the agent to do something and hear what happened / An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended<br><small>prose and model both changed</small></summary><p class="story">The history keeps what was said, and to the model a reply that says a
+screen opened or a note was saved reads the same whether a tool did it or
+not. Copying such an earlier reply, the model said a screen had changed
+without calling the tool, and nothing changed. So when a reply is stored,
+the steps of its turn (above) are stored with it, for the model only: each
+step's action, the `cue` the model wrote in its call (empty when it wrote
+none), its arguments in the order the model wrote them, and how it ended.
+The cue comes first, as the model writes it, so an earlier call reads as a
+call the model makes now: every offered tool requires a `cue`, and a
+history of calls without one taught the model to leave it out, so later
+turns of a long chat went silent before their work. In the history the model
+reads, a reply whose turn ran at least one step comes after that record,
+written as the model writes a turn's work: when the stored record carries the
+verbatim wire tool exchange (`transcript`) from that turn, it replays those
+exact assistant tool-call and tool-result messages byte-for-byte until
+compaction so the prompt prefix stays cached across turns. The transcript
+is kept only if the entire JSON array fits in 16,384 UTF-8 bytes, including
+arguments. Tool results substitute the tool's prompt data when it requests
+replacement, keep verification evidence and mark shortened JSON results
+as truncated. For large exchanges and legacy records
+without a verbatim transcript, it replays one assistant message calling each
+recorded step's tool with its arguments, under ids that are the reply's own
+(`history_&lt;reply id&gt;_&lt;index&gt;`), then one tool message for each call that says
+how it ended, then the reply's words. Redacting a message scrubs both the
+compact step record and any stored verbatim transcript. The model reads its
+earlier work as it reads the work of the turn it is in, so an earlier
+reply is never the only evidence of what was done, and it never takes the
+record for words of a reply: a text mark before or after a reply was
+written again by the model, with no tool called, as if it were part of its
+answer. A tool message says `done` when the step applied a change, or
+succeeded with no receipt; `no change` when each of its receipts changed
+nothing; `proposed to the person (not applied by this call)` when it
+left a change for the person to confirm, which the record never updates,
+so it never says the person agreed; `failed` when it failed; `partly failed` when part of it
+applied or was proposed and part failed; and `refused, did not run` when it
+was refused before it ran. A step that failed or never ran is never
+recorded as done. The record names at most six steps, in the order they
+ran, and the last tool message says how many more calls followed; it keeps
+a step's cue cut to 120 characters, the longest a spoken cue can be, and the
+first six arguments of the step besides it, each text value cut to 40
+characters, so a record stays a few kilobytes at most. An argument the
+model wrote as an object, or as the text of one, is kept as an object of
+its first six fields that are text, a number or yes/no, each text cut the
+same way, and a list as its first six such items: an earlier call reads with
+the shape its tool takes. Kept as cut text instead, the object was copied
+by the model as written, cut mark and all, into the next call, which was
+refused, and the change it asked for never ran. The model reads its own call again
+as it made it: the order of a call's arguments changes how it reads its
+earlier work, so a record never reorders them (a record stored before records
+kept that order gives them by name). A reply whose turn ran no step, a
+reply stored before replies kept a record, and a redacted reply carry none.
+Redacting a message ([conversations](./conversations.md)) puts the notice
+in place of each copy of its text in every other reply's record, in a text
+argument or in the JSON form of a number or yes/no argument, which is then
+kept as text, so no later turn sends the text to the model again.
+The record is read only from what was stored with the reply, so the
+history stays the same bytes from turn to turn. It reaches the model only:
+it is never part of the reply's text, so it is never delivered, streamed,
+spoken or stored as words, and no conversation route shows it.
+Nothing in the person's words is matched: the model reads the record and
+decides.</p><pre>type RecordedOutcome = RecordedDone | RecordedUnchanged | RecordedProposed | RecordedFailed | RecordedPartly | RecordedRefused
+pure val maxTranscriptBytes = 16384
+pure val maxRecordedSteps = 6
+pure val maxRecordedValueChars = 40
+pure val maxRecordedArguments = 6
+pure def recordedOutcome(stepOutcomes: List[StepOutcome], receipted: bool): RecordedOutcome =
+  if (nothingRan(stepOutcomes)) RecordedRefused
+  else if (stepOutcomes.some(o =&gt; o == Failed)) { if (stepOutcomes.some(o =&gt; o == Applied or o == Proposed)) RecordedPartly else RecordedFailed }
+  else if (stepOutcomes.some(o =&gt; o == Proposed)) RecordedProposed
+  else if (stepOutcomes.some(o =&gt; o == Applied) or not(receipted)) RecordedDone
+  else RecordedUnchanged
+pure def recordedSteps(ranSteps: int): int = if (ranSteps &gt; maxRecordedSteps) maxRecordedSteps else if (ranSteps &lt; 0) 0 else ranSteps
+pure def carriesARecord(fromAgent: bool, redacted: bool, ranSteps: int): bool = fromAgent and not(redacted) and ranSteps &gt; 0
+pure val stepOutcomesValues = Set(List(), List(Rejected), List(Applied), List(NoEffect), List(Proposed), List(Failed), List(Applied, Failed), List(Proposed, Failed), List(Rejected, Failed))
+pure val ranStepsValues = Set(-1, 0, 1, 6, 7, 20)
+pure def lawAStepThatNeverRanIsRecordedRefused(stepOutcomes: List[StepOutcome], receipted: bool): bool =
+  nothingRan(stepOutcomes) implies recordedOutcome(stepOutcomes, receipted) == RecordedRefused
+pure def lawAFailureIsNeverRecordedDone(stepOutcomes: List[StepOutcome], receipted: bool): bool =
+  stepOutcomes.some(o =&gt; o == Failed) implies (recordedOutcome(stepOutcomes, receipted) == RecordedFailed or recordedOutcome(stepOutcomes, receipted) == RecordedPartly)
+pure def lawOnlyARunStepIsRecordedDone(stepOutcomes: List[StepOutcome], receipted: bool): bool =
+  recordedOutcome(stepOutcomes, receipted) == RecordedDone implies (not(nothingRan(stepOutcomes)) and not(stepOutcomes.some(o =&gt; o == Failed or o == Proposed)))
+pure def lawAnAppliedChangeIsRecordedDone(stepOutcomes: List[StepOutcome], receipted: bool): bool =
+  (stepOutcomes.some(o =&gt; o == Applied) and not(stepOutcomes.some(o =&gt; o == Failed or o == Proposed or o == Rejected))) implies recordedOutcome(stepOutcomes, receipted) == RecordedDone
+pure def lawTheRecordIsCapped(ranSteps: int): bool = recordedSteps(ranSteps) &lt;= maxRecordedSteps and recordedSteps(ranSteps) &gt;= 0
+pure def lawTheRecordKeepsEveryStepUpToTheCap(ranSteps: int): bool = (ranSteps &gt;= 0 and ranSteps &lt;= maxRecordedSteps) implies recordedSteps(ranSteps) == ranSteps
+pure def lawOnlyAnAgentReplyThatRanAStepCarriesARecord(fromAgent: bool, redacted: bool, ranSteps: int): bool =
+  carriesARecord(fromAgent, redacted, ranSteps) implies (fromAgent and ranSteps &gt; 0)
+pure def lawARedactedReplyCarriesNoRecord(fromAgent: bool, ranSteps: int): bool = not(carriesARecord(fromAgent, true, ranSteps))
+pure def lawAReplyThatRanAStepCarriesItsRecord(ranSteps: int): bool = ranSteps &gt; 0 implies carriesARecord(true, false, ranSteps)</pre></details><details><summary>Story: Ask the agent to do something and hear what happened / An identical call runs at most once per model response, and a settled effect is never repeated in the turn<br><small>prose changed</small></summary><p class="story">Direct calls and calls through `run_action` use the resolved tool name
+and its arguments. Two calls with the same tool name and canonical arguments in one response
+are one operation even when the model gave them different ids. The second
+receives a tool result saying that it did not run. A later response can
+repeat an observation without effect-capable tags when it declares itself
+read-only, or an observation whose receipts were all fresh no-ops or previews.
+It cannot repeat an identical
+operation that succeeded, applied an effect, or has a non-retryable
+failure from its provenance, typed data or effect receipts. A receipt
+with unknown acceptance also prevents repeating the operation. A different operation or
+corrected arguments still go through the usual admission checks.</p><pre>type ToolSettlement = ToolOpen | ToolSucceeded | ToolNonretryable
+type ToolDispatch = FreshCall | DuplicateInBatch | AlreadySettled | RetryRefused
+pure def toolDispatch(seen: bool, previousSettlement: ToolSettlement): ToolDispatch =
+  if (seen) DuplicateInBatch else match previousSettlement {
+    | ToolSucceeded =&gt; AlreadySettled
+    | ToolNonretryable =&gt; RetryRefused
+    | ToolOpen =&gt; FreshCall
+  }
+pure val previousSettlementValues = Set(ToolOpen, ToolSucceeded, ToolNonretryable)
+pure def lawNoSecondCallInOneResponse(previousSettlement: ToolSettlement): bool =
+  toolDispatch(true, previousSettlement) == DuplicateInBatch
+pure def lawOnlyOpenCallsRunAcrossResponses(previousSettlement: ToolSettlement): bool =
+  (toolDispatch(false, previousSettlement) == FreshCall) == (previousSettlement == ToolOpen)</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agent/host/process.md">spec/agent/host/process.md</a></h2><details><summary>Story: Boot from a launch and serve only when ready / Boot moves through its phases in order, each only from the one before<br><small>prose and model both changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">A failed phase keeps the phase it failed in and names one cause; no later
+phase runs. `LoadPlugins` fails as a configuration error when the load list
+names a plugin the bundle lacks or the action allowlist does not match what
+the plugins register; opening or migrating the store fails as a storage
+error (locked, blocked migration, corrupt or another account's store).
+
+When a launch loads the coding orchestrator as a listed plugin or as the
+product plugin, the host keeps its task store
+and audit log inside the private device state directory, separate for each
+agent, caller role, organization and user. Launch environment overrides
+cannot redirect those files into another account's store. The host never
+imports tasks from a shared home directory. Unless the launch specifies a
+workspace root, the orchestrator works only in this account's workspaces
+subdirectory, subject to any stricter operator limits. In that case the
+host creates the private workspace and gives the same directory to the
+coding tools if loaded with the orchestrator. A linked or non-private
+directory or a path that would split into multiple roots fails migration.
+The host releases the open store before another launch may retry.
+
+A launch that loads coding tools or the orchestrator waits for that
+plugin's services in InitializeRuntime. If a required service cannot
+start, initialization fails before the socket or HTTP endpoint opens.
+This includes the bundle load smoke, so an immediate first request sees
+the same workspace policy as a later request.</p><pre>import runtime as R from &quot;../../core/runtime&quot;
+import resources as RS from &quot;./resources&quot;
+import launch as L from &quot;./launch&quot;
+type BootPhase = ReadLaunch | OpenStore | Migrate | LoadPlugins | InitializeRuntime | BindTransport | Ready
+type BootResult = NoFailure | FailedWith({ cause: L::BootFailure })
+type ProcessExit = StillRunning | ExitedWith({ code: int })
+type AgentProcess = { phase: BootPhase, failure: BootResult, epoch: int, backend: L::Backend, plugins: List[str],
+  stopRequests: int, runtime: R::Runtime, resources: RS::Resources, outcome: ProcessExit }
+pure val initial: AgentProcess = { phase: ReadLaunch, failure: NoFailure, epoch: 0, backend: L::NoBackend, plugins: List(),
+  stopRequests: 0, runtime: R::initial, resources: RS::initial, outcome: StillRunning }
+pure def phaseOrder(b: BootPhase): int = match b {
+  | ReadLaunch =&gt; 0 | OpenStore =&gt; 1 | Migrate =&gt; 2 | LoadPlugins =&gt; 3 | InitializeRuntime =&gt; 4 | BindTransport =&gt; 5 | Ready =&gt; 6
+}
+pure def booting(s: AgentProcess): bool = s.failure == NoFailure and s.runtime.stopPhase == R::Open
+pure def failedWith(cause: L::BootFailure, s: AgentProcess): AgentProcess = { ...s, failure: FailedWith({ cause: cause }) }
+pure def canOpenStore(s: AgentProcess, ok: bool): bool = booting(s) and s.phase == OpenStore
+pure def openStore(s: AgentProcess, ok: bool): AgentProcess =
+  if (ok) { ...s, phase: Migrate, resources: RS::acquire(s.resources, &quot;store&quot;) } else failedWith(L::Storage, s)
+pure def canMigrate(s: AgentProcess, ok: bool): bool = booting(s) and s.phase == Migrate
+pure def migrate(s: AgentProcess, ok: bool): AgentProcess = if (ok) { ...s, phase: LoadPlugins } else failedWith(L::Storage, s)
+pure def canLoadPlugins(s: AgentProcess, ok: bool): bool = booting(s) and s.phase == LoadPlugins
+pure def loadPlugins(s: AgentProcess, ok: bool): AgentProcess = if (ok) { ...s, phase: InitializeRuntime } else failedWith(L::Config, s)
+pure def canBindTransport(s: AgentProcess, ok: bool): bool = booting(s) and s.phase == BindTransport
+pure def bindTransport(s: AgentProcess, ok: bool): AgentProcess =
+  if (ok) { ...s, phase: Ready, resources: RS::acquire(s.resources, &quot;transport&quot;) } else failedWith(L::Agent, s)
+pure def stepBootAdvancesOnePhaseAtATime(before: AgentProcess, after: AgentProcess): bool =
+  phaseOrder(after.phase) == phaseOrder(before.phase) or phaseOrder(after.phase) == phaseOrder(before.phase) + 1
+pure def stepFailureIsFinal(before: AgentProcess, after: AgentProcess): bool =
+  before.failure != NoFailure implies (after.failure == before.failure and after.phase == before.phase)
+pure def sometimesReady(s: AgentProcess): bool = s.phase == Ready and booting(s)
+pure def sometimesStorageFailed(s: AgentProcess): bool = s.failure == FailedWith({ cause: L::Storage })
+pure val weight_readLaunch = 4
+pure val weight_openStore = 4
+pure val weight_migrate = 4
+pure val weight_loadPlugins = 4
+pure val weight_bindTransport = 4</pre></details><details><summary>Story: Boot from a launch and serve only when ready / A refused launch fails before the store opens, as a configuration or credential error<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">The launch's own verdict decides: a refused document or frame is a
+configuration error, and a cloud or own-key launch without a credential in
+the frame, or an own-key launch whose key is longer than its slot takes, is a
+credential error. An admitted launch fixes the epoch the
+health answer echoes, the backend and the plugin load list.</p><pre>pure def canReadLaunch(s: AgentProcess, doc: L::LaunchDocument, f: L::LaunchFrame): bool = booting(s) and s.phase == ReadLaunch
+pure def refusalCause(v: L::LaunchVerdict): L::BootFailure = match v { | LaunchRefused(r) =&gt; r.cause | _ =&gt; L::Config }
+pure def readLaunch(s: AgentProcess, doc: L::LaunchDocument, f: L::LaunchFrame): AgentProcess = {
+  val verdict = L::launchVerdict(doc, f)
+  if (verdict == L::LaunchAdmitted) { ...s, phase: OpenStore, epoch: f.epoch, backend: doc.backend, plugins: doc.policy.pluginsLoad }
+  else failedWith(refusalCause(verdict), s)
+}
+pure def alwaysLaunchRefusalHoldsNothing(s: AgentProcess): bool =
+  (s.failure == FailedWith({ cause: L::Credential }) implies s.phase == ReadLaunch)
+    and (s.phase == ReadLaunch implies (s.resources.held.length() == 0 and s.epoch == 0))
+    and (s.phase != ReadLaunch implies s.epoch &gt;= 1)
+pure def sometimesCredentialRefused(s: AgentProcess): bool = s.failure == FailedWith({ cause: L::Credential })
+pure def sometimesConfigRefused(s: AgentProcess): bool = s.failure == FailedWith({ cause: L::Config }) and s.phase == ReadLaunch</pre></details><details><summary>Story: Boot from a launch and serve only when ready / Runtime initialization is core's, and admission is open exactly while the transport is bound or binding and no stop began<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">`InitializeRuntime` runs core's initialization. A failed one is an agent
+error (exit 70, the name the os supervisor uses). Core opens admission only on
+success and closes it for good on stop.</p><pre>pure def canBeginInitialization(s: AgentProcess): bool = booting(s) and s.phase == InitializeRuntime and R::canBeginInitialization(s.runtime)
+pure def beginInitialization(s: AgentProcess): AgentProcess =
+  { ...s, runtime: R::beginInitialization(s.runtime), resources: RS::acquire(s.resources, &quot;runtime&quot;) }
+pure def canCompleteInitialization(s: AgentProcess, ok: bool): bool = R::canCompleteInitialization(s.runtime, ok)
+pure def completeInitialization(s: AgentProcess, ok: bool): AgentProcess = {
+  val started = { ...s, runtime: R::completeInitialization(s.runtime, ok) }
+  if (not(ok)) failedWith(L::Agent, started)
+  else if (s.runtime.stopPhase != R::Open) { ...started, resources: RS::acquire(s.resources, &quot;plugins&quot;) }
+  else { ...started, phase: BindTransport, resources: RS::acquire(s.resources, &quot;plugins&quot;) }
+}
+pure def refinesR(s: AgentProcess): R::Runtime = s.runtime
+pure def admitting(s: AgentProcess): bool = (s.phase == BindTransport or s.phase == Ready) and s.runtime.stopPhase == R::Open
+pure def alwaysAdmissionFollowsBoot(s: AgentProcess): bool = s.runtime.admissionOpen == admitting(s)
+  and (phaseOrder(s.phase) &lt;= 3 implies s.runtime.initPhase == R::Cold) and (phaseOrder(s.phase) &gt;= 5 implies s.runtime.initPhase == R::Ready)
+  and (s.runtime.initPhase == R::Initializing implies (s.phase == InitializeRuntime and s.failure == NoFailure))
+  and (s.runtime.initPhase == R::InitFailed implies s.failure == FailedWith({ cause: L::Agent }))
+pure def sometimesInitializationFailed(s: AgentProcess): bool = s.failure == FailedWith({ cause: L::Agent }) and s.phase == InitializeRuntime</pre></details><details><summary>Story: Boot from a launch and serve only when ready / A cloud launch becomes ready with no plugin loaded<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">A cloud backend needs only its base URL, model names and credential: no
+plugin, native module or managed-Google host is a precondition of
+`LoadPlugins` or `Ready`.</p><pre>pure def isCloudBackend(b: L::Backend): bool = match b { | CloudBackend(_) =&gt; true | _ =&gt; false }
+pure def sometimesCloudReadyWithoutPlugins(s: AgentProcess): bool = s.phase == Ready and booting(s) and isCloudBackend(s.backend) and s.plugins.length() == 0</pre></details><details><summary>Story: Boot from a launch and serve only when ready / What boot acquired is held in boot order: store, runtime, plugins, transport<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">The store opens first and the transport binds last, so a stop releases the
+transport first and the store last.</p><pre>pure def heldIf(c: bool, resource: str): List[str] = if (c) List(resource) else List()
+pure def bootHeld(s: AgentProcess): List[str] =
+  heldIf(phaseOrder(s.phase) &gt;= 2, &quot;store&quot;).concat(heldIf(s.runtime.initPhase != R::Cold, &quot;runtime&quot;))
+    .concat(heldIf(s.runtime.initPhase == R::Ready, &quot;plugins&quot;)).concat(heldIf(s.phase == Ready, &quot;transport&quot;))
+pure def alwaysHeldFollowsBoot(s: AgentProcess): bool = s.resources.held == bootHeld(s)</pre></details><details><summary>Story: Tell the host whether the agent can answer / Health is 200 only when boot is done and no stop began, and it echoes this launch's epoch<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">`GET /api/health` (public, read-only, no provider call) answers 200
+`{ready: true, runtime: &quot;ok&quot;, agentState: &quot;running&quot;, epoch}` when healthy,
+else 503 `{ready: false, phase}`, where `phase` is the boot phase or
+`stopping`. The epoch is the launch frame's, which is not secret.</p><pre>type HealthReply = HealthReady({ epoch: int }) | HealthUnavailable({ phase: str })
+pure def healthy(s: AgentProcess): bool = s.phase == Ready and booting(s)
+pure def phaseName(b: BootPhase): str = match b {
+  | ReadLaunch =&gt; &quot;readLaunch&quot; | OpenStore =&gt; &quot;openStore&quot; | Migrate =&gt; &quot;migrate&quot; | LoadPlugins =&gt; &quot;loadPlugins&quot;
+  | InitializeRuntime =&gt; &quot;initializeRuntime&quot; | BindTransport =&gt; &quot;bindTransport&quot; | Ready =&gt; &quot;ready&quot;
+}
+pure def healthReply(s: AgentProcess): HealthReply =
+  if (healthy(s)) HealthReady({ epoch: s.epoch }) else HealthUnavailable({ phase: if (booting(s)) phaseName(s.phase) else &quot;stopping&quot; })
+pure def healthStatus(r: HealthReply): int = match r { | HealthReady(_) =&gt; 200 | HealthUnavailable(_) =&gt; 503 }
+pure def alwaysHealthyMeansServing(s: AgentProcess): bool = healthy(s) implies
+  (s.runtime.admissionOpen and s.epoch &gt;= 1 and s.resources.held == List(&quot;store&quot;, &quot;runtime&quot;, &quot;plugins&quot;, &quot;transport&quot;))</pre></details><details><summary>Story: Tell the host whether the agent can answer / Status says running only when health says ready, and the agent can respond only with a text backend and an unblocked account<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">`GET /api/status` (Root) answers `{state, canRespond, blocked,
+lastCloudFailure?, serverInstanceId, backend, embeddings, requestBodyLimit}`:
+`state` is `starting`, `running` or `stopping`, read from core's lifecycle;
+`blocked` and `lastCloudFailure` are the binding's. `GET /api/agents` lists
+exactly the one agent, `running` exactly when status says so.</p><pre>import binding as B from &quot;../models/binding&quot;
+type AgentRunState = Starting | Running | Stopping
+pure def agentStateOf(s: AgentProcess): AgentRunState =
+  if (s.runtime.stopPhase != R::Open or s.failure != NoFailure) Stopping else if (s.runtime.admissionOpen and s.phase == Ready) Running else Starting
+pure def alwaysRunningIffHealthy(s: AgentProcess): bool = (agentStateOf(s) == Running) iff healthy(s)
+pure def mayRespond(running: bool, backend: L::Backend, st: B::AccountState, t: int): bool =
+  running and B::servedByBackend(backend, B::TextLarge) and not(B::blocked(st, t))
+pure val backendValues = B::backendValues
+pure val stValues = B::stValues
+pure val tValues = B::tValues
+pure def lawNoTextBackendNeverResponds(running: bool, st: B::AccountState, t: int): bool = not(mayRespond(running, L::NoBackend, st, t))
+pure def lawBlockedAccountNeverResponds(running: bool, backend: L::Backend, st: B::AccountState, t: int): bool =
+  B::blocked(st, t) implies not(mayRespond(running, backend, st, t))</pre></details><details><summary>Story: Stop on a signal and exit with an honest code / The first signal stops the runtime at once, and a repeated signal joins that stop<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">The first SIGTERM or SIGINT, or a boot failure, requests core's stop: core
+aborts admitted turns with no drain window. A later signal changes nothing
+but the count (core's stop attempt is joined, never restarted), and no
+transition returns a stopping process to a boot phase.</p><pre>pure def canRequestStop(s: AgentProcess, fast: bool): bool = fast and s.outcome == StillRunning
+pure def requestStop(s: AgentProcess, fast: bool): AgentProcess =
+  if (R::canRequestStop(s.runtime, fast)) { ...s, stopRequests: s.stopRequests + 1, runtime: R::requestStop(s.runtime, fast) }
+  else { ...s, stopRequests: s.stopRequests + 1 }
+pure def stepRepeatedSignalJoinsTheStop(before: AgentProcess, via: str, after: AgentProcess): bool =
+  (via == &quot;requestStop&quot; and before.stopRequests &gt;= 1) implies after == { ...before, stopRequests: before.stopRequests + 1 }
+pure def stepNoReboot(before: AgentProcess, after: AgentProcess): bool = not(booting(before)) implies after.phase == before.phase
+pure def alwaysStopFollowsRequests(s: AgentProcess): bool = s.stopRequests &gt;= 0 and ((s.stopRequests == 0) iff (s.runtime.stopPhase == R::Open))
+pure def sometimesSignalledTwice(s: AgentProcess): bool = s.stopRequests &gt;= 2 and s.outcome == StillRunning
+pure def sometimesStoppedDuringBoot(s: AgentProcess): bool = s.runtime.stopPhase != R::Open and s.failure == NoFailure and s.phase != Ready</pre></details><details><summary>Story: Stop on a signal and exit with an honest code / Stop releases everything boot acquired, newest first, and the store last as core's adapter close<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">Once core has stopped (after any initialization in progress settles), the
+held resources are released through `RS`; a failed release is recorded and
+the rest still run. The store's release is core's `closeAdapter`.</p><pre>pure def canFinishStop(s: AgentProcess): bool = R::canFinishStop(s.runtime) and s.runtime.initPhase != R::Initializing
+pure def finishStop(s: AgentProcess): AgentProcess = { ...s, runtime: R::finishStop(s.runtime), resources: RS::close(s.resources) }
+pure def canReleaseNext(s: AgentProcess, ok: bool): bool = RS::canReleaseNext(s.resources) and s.resources.pending != List(&quot;store&quot;)
+pure def releaseNext(s: AgentProcess, ok: bool): AgentProcess = { ...s, resources: RS::releaseNext(s.resources, ok) }
+pure def canCloseAdapter(s: AgentProcess, ok: bool): bool = s.resources.pending == List(&quot;store&quot;) and RS::canReleaseNext(s.resources) and R::canCloseAdapter(s.runtime)
+pure def closeAdapter(s: AgentProcess, ok: bool): AgentProcess = { ...s, runtime: R::closeAdapter(s.runtime), resources: RS::releaseNext(s.resources, ok) }
+pure def alwaysReleaseFollowsCoreStop(s: AgentProcess): bool =
+  ((s.resources.phase == RS::Open) iff (s.runtime.stopPhase == R::Open or s.runtime.stopPhase == R::Stopping))
+    and ((s.runtime.stopPhase == R::Closed) iff s.resources.released.includes(&quot;store&quot;))
+    and (s.resources.phase != RS::Open implies s.runtime.initPhase != R::Initializing)
+    and RS::alwaysReleasedNewestFirst(s.resources)
+pure def sometimesAdapterClosed(s: AgentProcess): bool = s.runtime.adapterClosed and s.resources.phase == RS::Closed</pre></details><details><summary>Story: Stop on a signal and exit with an honest code / The exit code is the boot failure's code, else 0 after a clean release and 1 after a failed one<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">The process exits only after every release ran. Every code it exits with is
+in the launch's exit table, so the supervisor never reads an exit of this
+process as a crash. `exitClass` is the launch's table, offered here for the
+os agent service.</p><pre>pure def exitClass(code: int): L::ExitClass = L::exitClass(code)
+pure def exitCodeFor(s: AgentProcess): int = {
+  val failure = s.failure
+  match failure { | FailedWith(x) =&gt; L::exitCode(x.cause) | NoFailure =&gt; if (RS::closedCleanly(s.resources)) 0 else 1 }
+}
+pure def canExitProcess(s: AgentProcess): bool = s.outcome == StillRunning and s.resources.phase == RS::Closed
+pure def exitProcess(s: AgentProcess): AgentProcess = { ...s, outcome: ExitedWith({ code: exitCodeFor(s) }) }
+pure def exitedCode(e: ProcessExit): int = match e { | ExitedWith(x) =&gt; x.code | StillRunning =&gt; -1 }
+pure def alwaysExitCodeHonest(s: AgentProcess): bool = s.outcome != StillRunning implies
+  (s.resources.phase == RS::Closed and exitedCode(s.outcome) == exitCodeFor(s) and exitClass(exitedCode(s.outcome)) != L::Crash)
+pure def sometimesExitedClean(s: AgentProcess): bool = s.outcome == ExitedWith({ code: 0 }) and s.epoch &gt;= 1 and s.runtime.adapterClosed
+pure def sometimesExitedAfterReleaseFailure(s: AgentProcess): bool = s.outcome == ExitedWith({ code: 1 })
+pure def sometimesExitedAsStorageFailure(s: AgentProcess): bool = s.outcome == ExitedWith({ code: 74 })
+pure def sometimesExitedAsCredentialFailure(s: AgentProcess): bool = s.outcome == ExitedWith({ code: 77 })</pre></details><details><summary>Story: Stop on a signal and exit with an honest code / A requested stop ends in an exit<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">Initialization, core's stop, each release and the exit are the process's own
+steps, so a stop under way always finishes.</p><pre>pure val fair_completeInitialization = &quot;weak&quot;
+pure val fair_finishStop = &quot;weak&quot;
+pure val fair_releaseNext = &quot;weak&quot;
+pure val fair_closeAdapter = &quot;weak&quot;
+pure val fair_exitProcess = &quot;weak&quot;
+pure val weight_beginInitialization = 4
+pure val weight_completeInitialization = 4
+pure val weight_finishStop = 4
+pure val weight_releaseNext = 4
+pure val weight_closeAdapter = 4
+pure val weight_exitProcess = 4
+pure def leadsToExit(s: AgentProcess, later: AgentProcess): bool = s.runtime.stopPhase != R::Open implies later.outcome != StillRunning</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agent/plugins/bundle.md">spec/agent/plugins/bundle.md</a></h2><details><summary>Story: Ship one agent bundle whose contents and actions are known / A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">The source root (`sourceRoot`, default the working directory) is the
+consumer's checkout, which holds the vendored agent tree and the product
+plugin's package. Each bundler input that emitted bytes belongs to one
+package whose resolved path lies inside that root and whose `package.json`
+names it with a version; the package's row carries that `package.json`'s
+SHA-256. An input that emitted nothing contributes nothing. An import left
+outside the bundle that is not a `node:` built-in refuses the build, since
+the device has no `node_modules`. The listed plugins name each plugin once,
+never the product plugin (as the launch requires). `buildVerdict` checks the
+rules in order; only `Built` replaces `outDir`, whole, by core
+[atomic publication](../../core/atomicPublication.md), and any other verdict
+leaves `outDir` as it was.</p><pre>import launch.* from &quot;../host/launch&quot;
+type ExternalImport = NodeBuiltin | Unbundled({ specifier: str })
+type Build = { plugins: List[str], productPlugin: ProductPlugin, inputs: List[BundleInput], externals: List[ExternalImport], files: List[PayloadFile], smoke: LoadSmoke, workflowWorker: WorkerDigest, schemaVersion: int, snapshotSchemaVersion: int }
+type BuildVerdict = Built | InputsMalformed | InputRefused | NoPackage | ExcludedPackage | ForbiddenFile | AssetMissing | SmokeFailed | PluginMissing | WorkerMissing | ActionsMalformed | SnapshotMismatch
+pure def buildVerdict(b: Build): BuildVerdict =
+  if (not(pluginsWellFormed(b.plugins, b.productPlugin))) InputsMalformed
+  else if (b.inputs.some(i =&gt; inputDisposition(i) == RefusesBuild) or b.externals.some(e =&gt; e != NodeBuiltin)) InputRefused
+  else if (packageRows(b).length() == 0) NoPackage
+  else if (contributesExcluded(b)) ExcludedPackage
+  else if (not(b.files.every(f =&gt; fileAdmitted(carriesLocalInference(b), f)))) ForbiddenFile
+  else if (not(requiredFilesPresent(b))) AssetMissing
+  else if (b.smoke == DidNotBoot) SmokeFailed
+  else if (not(pluginsShipped(b))) PluginMissing
+  else if (b.plugins.includes(workflowPlugin) != workerPinned(b.workflowWorker)) WorkerMissing
+  else if (not(actionsWellFormed(registeredActions(b)))) ActionsMalformed
+  else if (not(snapshotCurrent(b))) SnapshotMismatch
+  else Built
+type PackageIdentity = Unreadable | Identified({ name: str, version: str, manifestSha256: str })
+type BundleInput = { emittedBytes: int, insideSource: bool, identity: PackageIdentity }
+type PackageRow = { name: str, version: str, sha256: str }
+type InputDisposition = Ignored | Contributes | RefusesBuild
+pure def pluginsWellFormed(plugins: List[str], product: ProductPlugin): bool =
+  not(plugins.includes(&quot;&quot;)) and plugins.every(n =&gt; plugins.select(m =&gt; m == n).length() == 1) and productPluginAdmitted(product, plugins)
+pure def namedIdentity(identity: PackageIdentity): bool =
+  match identity { | Identified(p) =&gt; p.name != &quot;&quot; and p.version != &quot;&quot; and p.manifestSha256 != &quot;&quot; | Unreadable =&gt; false }
+pure def inputDisposition(i: BundleInput): InputDisposition =
+  if (i.emittedBytes &lt;= 0) Ignored
+  else if (not(i.insideSource) or not(namedIdentity(i.identity))) RefusesBuild
+  else Contributes
+pure def rowOf(i: BundleInput): PackageRow = { val identity = i.identity
+  match identity { | Identified(p) =&gt; { name: p.name, version: p.version, sha256: p.manifestSha256 } | Unreadable =&gt; { name: &quot;&quot;, version: &quot;&quot;, sha256: &quot;&quot; } } }
+pure def packageRows(b: Build): List[PackageRow] =
+  b.inputs.foldl(List(), (rows, i) =&gt; if (inputDisposition(i) == Contributes and not(rows.includes(rowOf(i)))) rows.append(rowOf(i)) else rows)
+pure val bValues = {
+  val core = { emittedBytes: 8, insideSource: true, identity: Identified({ name: &quot;core&quot;, version: &quot;1&quot;, manifestSha256: &quot;h1&quot; }) }
+  val product = { emittedBytes: 4, insideSource: true, identity: Identified({ name: &quot;product&quot;, version: &quot;1&quot;, manifestSha256: &quot;h2&quot; }) }
+  val local = { emittedBytes: 6, insideSource: true, identity: Identified({ name: &quot;@elizaos/plugin-local-inference&quot;, version: &quot;1&quot;, manifestSha256: &quot;h4&quot; }) }
+  val workflow = { emittedBytes: 6, insideSource: true, identity: Identified({ name: &quot;@elizaos/plugin-workflow&quot;, version: &quot;1&quot;, manifestSha256: &quot;h5&quot; }) }
+  val assets = List({ name: &quot;agent.mjs&quot;, extension: &quot;mjs&quot;, directories: List() }, { name: &quot;pglite.wasm&quot;, extension: &quot;wasm&quot;, directories: List() }, { name: &quot;initdb.wasm&quot;, extension: &quot;wasm&quot;, directories: List() }, { name: &quot;pglite.data&quot;, extension: &quot;data&quot;, directories: List() }, { name: &quot;pglite-migrated.bin&quot;, extension: &quot;bin&quot;, directories: List() })
+  val localAssets = assets.append({ name: &quot;vector.tar.gz&quot;, extension: &quot;gz&quot;, directories: List() }).append({ name: &quot;libggml.so.1&quot;, extension: &quot;so&quot;, directories: List(&quot;lib&quot;) })
+  val manage = { name: &quot;MANAGE&quot;, origin: TopLevel }
+  val ok: Build = { plugins: List(), productPlugin: NamedProductPlugin({ name: &quot;product&quot; }), inputs: List(core, product), externals: List(NodeBuiltin), files: assets, smoke: Booted({ loaded: List(&quot;product&quot;), registered: List(manage, { name: &quot;MANAGE_CREATE&quot;, origin: PromotedFrom({ umbrella: &quot;MANAGE&quot; }) }) }), workflowWorker: NoWorker, schemaVersion: 2, snapshotSchemaVersion: 2 }
+  val localOk: Build = { ...ok, plugins: List(&quot;@elizaos/plugin-local-inference&quot;), inputs: List(core, product, local), files: localAssets, smoke: Booted({ loaded: List(&quot;@elizaos/plugin-local-inference&quot;, &quot;product&quot;), registered: List(manage) }) }
+  val workflowSmoke = Booted({ loaded: List(&quot;@elizaos/plugin-workflow&quot;, &quot;product&quot;), registered: List(manage) })
+  Set(ok, localOk,
+    { ...ok, plugins: List(&quot;@elizaos/plugin-workflow&quot;), inputs: List(core, product, workflow), smoke: workflowSmoke, workflowWorker: WorkerSha256({ sha256: &quot;w1&quot; }) },
+    { ...ok, inputs: List(core, product, { emittedBytes: 0, insideSource: false, identity: Unreadable }) },
+    { ...ok, plugins: List(&quot;product&quot;) },
+    { ...ok, inputs: List(core, product, { ...core, insideSource: false }) },
+    { ...ok, externals: List(NodeBuiltin, Unbundled({ specifier: &quot;sharp&quot; })) },
+    { ...ok, inputs: List() },
+    { ...ok, inputs: List(core, product, { ...core, identity: Identified({ name: &quot;canvas&quot;, version: &quot;2&quot;, manifestSha256: &quot;h6&quot; }) }) },
+    { ...ok, files: assets.append({ name: &quot;llama-kernel-diagnostic.mjs&quot;, extension: &quot;mjs&quot;, directories: List() }) },
+    { ...localOk, files: localAssets.append({ name: &quot;embed.gguf&quot;, extension: &quot;gguf&quot;, directories: List(&quot;models&quot;) }) },
+    { ...localOk, files: assets },
+    { ...ok, smoke: DidNotBoot },
+    { ...ok, smoke: Booted({ loaded: List(), registered: List(manage) }) },
+    { ...ok, plugins: List(&quot;@elizaos/plugin-workflow&quot;), inputs: List(core, product, workflow), smoke: workflowSmoke },
+    { ...ok, workflowWorker: WorkerSha256({ sha256: &quot;w1&quot; }) },
+    { ...ok, smoke: Booted({ loaded: List(&quot;product&quot;), registered: List({ name: &quot;MANAGE_CREATE&quot;, origin: PromotedFrom({ umbrella: &quot;MANAGE&quot; }) }) }) },
+    { ...ok, snapshotSchemaVersion: 1 })
+}</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships<br><small>prose and model both changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot)</small></summary><p class="story">The build stubs packages that need a native addon or a desktop host. When
+one of them still emitted bytes, the build fails, so no package row names it.
+The builder's own bundler, Vite, is one of them: agent-host's root exports
+this builder, so every plugin that imports that root reaches it, and the
+device bundle carries a Vite whose `build` and `parseAst` refuse to run.
+The VibeLang compiler plugin `vibelang-vite` follows the same restriction.
+A product bundling coding tools from compiled packages needs neither a
+compiler installation nor a compiler in its device payload.
+So is `encoding`, the optional peer `node-fetch` 2 loads inside a guard
+and uses only to convert a legacy charset: Telegram's Bot API transport,
+telegraf, reaches `node-fetch`, and without the stub the absent peer
+becomes an unreadable input that refuses every build carrying
+`@elizaos/plugin-telegram`.</p><pre>pure val excludedPackages = Set(&quot;canvas&quot;, &quot;sharp&quot;, &quot;node-llama-cpp&quot;, &quot;@node-llama-cpp/linux-arm64&quot;, &quot;@node-llama-cpp/linux-x64&quot;, &quot;llama-cpp-capacitor&quot;, &quot;pty-manager&quot;, &quot;@node-rs/argon2&quot;, &quot;fsevents&quot;, &quot;zlib-sync&quot;, &quot;@napi-rs/keyring&quot;, &quot;@snazzah/davey&quot;, &quot;puppeteer-core&quot;, &quot;vite&quot;, &quot;vibelang-vite&quot;, &quot;encoding&quot;)
+pure val nameValues = Set(&quot;canvas&quot;, &quot;core&quot;)
+pure def contributesExcluded(b: Build): bool =
+  b.inputs.some(i =&gt; inputDisposition(i) == Contributes and excludedPackages.contains(rowOf(i).name))
+pure def lawExcludedPackageNeverShips(b: Build, name: str): bool =
+  (buildVerdict(b) == Built and excludedPackages.contains(name)) implies not(packageRows(b).some(r =&gt; r.name == name))</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / A bundle without the local inference plugin carries only its required files and manifest, all at its root<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">Local inference reaches a bundle only through
+`@elizaos/plugin-local-inference` in `plugins`, and the manifest's
+`localInference` says which. A cloud-only bundle's payload is closed: every
+file is a required file or `manifest.json`, at the root, and none is a
+shared library; so it has no local-inference script or program and nothing
+under a `tts`, `asr`, `model` or `models` directory. A local-inference
+bundle may also carry the plugin's libraries, programs and voice data.</p><pre>pure val localInferencePlugin = &quot;@elizaos/plugin-local-inference&quot;
+pure val manifestFile = &quot;manifest.json&quot;
+pure val sharedLibraryExtension = &quot;so&quot;
+pure val localInferenceDirectories = Set(&quot;tts&quot;, &quot;asr&quot;, &quot;model&quot;, &quot;models&quot;)
+pure val localInferencePrograms = Set(&quot;llama-server&quot;, &quot;llama-omnivoice-server&quot;)
+pure def carriesLocalInference(b: Build): bool = b.plugins.includes(localInferencePlugin)
+pure def fileAdmitted(localInference: bool, f: PayloadFile): bool =
+  payloadFileAllowed(f) and (localInference or
+    (f.directories == List() and f.extension != sharedLibraryExtension and requiredFiles(false).union(Set(manifestFile)).contains(f.name)))
+pure def lawCloudOnlyBundleCarriesNoLocalInference(b: Build): bool =
+  (buildVerdict(b) == Built and not(carriesLocalInference(b))) implies b.files.every(f =&gt;
+    f.extension != sharedLibraryExtension and not(localInferencePrograms.contains(f.name)) and not(f.directories.some(d =&gt; localInferenceDirectories.contains(d))))</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / A built bundle carries its entry file, the PGlite assets, the migrated snapshot and, with local inference, the vector extension<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">pgvector loads only with local embeddings, which come only through the
+local inference plugin, so only that bundle needs `vector.tar.gz`.</p><pre>pure val baseFiles = Set(&quot;agent.mjs&quot;, &quot;pglite.wasm&quot;, &quot;initdb.wasm&quot;, &quot;pglite.data&quot;, &quot;pglite-migrated.bin&quot;)
+pure def requiredFiles(localInference: bool): Set[str] = if (localInference) baseFiles.union(Set(&quot;vector.tar.gz&quot;)) else baseFiles
+pure def requiredFilesPresent(b: Build): bool =
+  requiredFiles(carriesLocalInference(b)).forall(n =&gt; b.files.some(f =&gt; f.name == n and f.directories == List()))</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">The load smoke boots the finished bundle in memory with model backend
+`none` and loads every listed plugin, the agent's own modules and the
+product plugin, so its registry holds every action a launch can register.
+The smoke supplies the device launcher's base environment. It takes
+`PATH` from the host and sets `HOME` and `TMPDIR` to its scratch state
+directory. It exercises this baseline before the device supplies its
+own deployment settings.</p><pre>pure def bundledPlugins(b: Build): List[str] = { val product = b.productPlugin
+  match product { | NamedProductPlugin(p) =&gt; b.plugins.append(p.name) | NoProductPlugin =&gt; b.plugins } }
+pure def loadedPlugins(b: Build): List[str] = { val smoke = b.smoke
+  match smoke { | Booted(x) =&gt; x.loaded | DidNotBoot =&gt; List() } }
+pure def pluginsShipped(b: Build): bool =
+  bundledPlugins(b).every(n =&gt; packageRows(b).some(r =&gt; r.name == n) and loadedPlugins(b).includes(n))</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / A bundle is built only when its load smoke registered each action once under a non-empty name, each promoted action under a listed top-level umbrella<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">The smoke reads the runtime's action registry in its own process call (not
+`/api/status`): each registered action, and each subaction an umbrella
+promotes with that umbrella's name. These are the manifest's `actions`.</p><pre>type ActionOrigin = TopLevel | PromotedFrom({ umbrella: str })
+type ListedAction = { name: str, origin: ActionOrigin }
+type LoadSmoke = DidNotBoot | Booted({ loaded: List[str], registered: List[ListedAction] })
+pure def registeredActions(b: Build): List[ListedAction] = { val smoke = b.smoke
+  match smoke { | Booted(x) =&gt; x.registered | DidNotBoot =&gt; List() } }
+pure def umbrellaListed(actions: List[ListedAction], a: ListedAction): bool = { val origin = a.origin
+  match origin { | PromotedFrom(p) =&gt; actions.some(u =&gt; u.name == p.umbrella and u.origin == TopLevel) | TopLevel =&gt; true } }
+pure def actionsWellFormed(actions: List[ListedAction]): bool =
+  actions.every(a =&gt; a.name != &quot;&quot; and actions.select(o =&gt; o.name == a.name).length() == 1 and umbrellaListed(actions, a))</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / A bundle is built only when its snapshot is migrated to the bundle's positive schema version<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">`storage/database.md` seeds an empty data directory from the snapshot only
+at the same schema version.</p><pre>pure def snapshotCurrent(b: Build): bool = b.schemaVersion &gt; 0 and b.snapshotSchemaVersion == b.schemaVersion</pre></details><details><summary>Story: Ship one agent bundle whose contents and actions are known / A manifest is read only for its own bundle bytes and only when it is one a build could write<br><small>model changed through AP::AllowlistSetting, AP::allowlistBoot, AP::AllowlistAdmitted (spec/core/actionPlanning.md: Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot); contributesExcluded (Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships)</small></summary><p class="story">`readBundleManifest` reads `manifest.json` and accepts schema 1 for Node 26
+with a source commit and a positive schema version, whose `bundleSha256`
+equals the digest of the `agent.mjs` beside it, which lists at least one
+package and no row twice, whose plugins are well formed, whose
+`localInference` holds exactly when it lists the local inference plugin,
+which pins a worker exactly when it lists the workflow plugin, and whose
+actions are well formed. A changed bundle needs a new manifest. The schema
+decides digest and commit shapes. The build writes the manifest from the
+build, so every built bundle's manifest is readable.</p><pre>type BundleManifest = { schema: int, bundleSha256: str, sourceCommit: str, node: str, schemaVersion: int, packages: List[PackageRow], plugins: List[str], productPlugin: ProductPlugin, localInference: bool, workflowWorker: WorkerDigest, actions: List[ListedAction] }
+pure def manifestOf(b: Build, bundleSha256: str, sourceCommit: str): BundleManifest =
+  { schema: 1, bundleSha256: bundleSha256, sourceCommit: sourceCommit, node: &quot;26&quot;, schemaVersion: b.schemaVersion, packages: packageRows(b), plugins: b.plugins, productPlugin: b.productPlugin, localInference: carriesLocalInference(b), workflowWorker: b.workflowWorker, actions: registeredActions(b) }
+pure def manifestReadable(m: BundleManifest, bundleBytesSha256: str): bool =
+  m.schema == 1 and m.node == &quot;26&quot; and m.sourceCommit != &quot;&quot; and m.schemaVersion &gt; 0 and m.bundleSha256 != &quot;&quot; and m.bundleSha256 == bundleBytesSha256 and
+  m.packages.length() &gt; 0 and m.packages.every(r =&gt; m.packages.select(o =&gt; o == r).length() == 1) and pluginsWellFormed(m.plugins, m.productPlugin) and
+  m.localInference == m.plugins.includes(localInferencePlugin) and workerPinned(m.workflowWorker) == m.plugins.includes(workflowPlugin) and actionsWellFormed(m.actions)
+pure def lawBuiltBundleManifestIsReadable(b: Build, bundleSha256: str, sourceCommit: str): bool =
+  (buildVerdict(b) == Built and bundleSha256 != &quot;&quot; and sourceCommit != &quot;&quot;) implies manifestReadable(manifestOf(b, bundleSha256, sourceCommit), bundleSha256)</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/actionInput.md">spec/core/actionInput.md</a></h2><details><summary>Story: Leave out what an action does not need / An optional field of an action's input is absent or holds a value<br><small>prose changed</small></summary><p class="story">A field the model may omit is a `Maybe…`, never required of it. A default the
+spec states for one is a `pure val` of the spec that reads it. A list the
+model may leave out is a `MaybeTexts`, so that leaving it out and giving an
+empty list stay two answers. An action may tell the adapter to preserve a
+provided empty or invalid text value as present so its own validation can
+refuse it. Leaving that field out still produces `NoText`. An action that
+accepts empty text as a value can instead declare `allowEmptyText`. Its
+adapter preserves the empty string and rejects a supplied null or non-string
+before the action runs. This lets an edit remove matched text without
+interpreting a malformed replacement as a deletion.</p><pre>type MaybeInt = NoInt | SomeInt({ given: int })
+type MaybeText = NoText | SomeText({ given: str })
+type MaybeFlag = NoFlag | SomeFlag({ given: bool })
+type MaybeTexts = NoTexts | SomeTexts({ given: List[str] })</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agentOrchestrator/index.md">spec/agentOrchestrator/index.md</a></h2><details><summary>Story: Direct an authorized task to the intended subagent and evaluate its result / A named target receives the directive without affecting other subagents<br><small>prose changed</small></summary><p class="story">The shell selects the already-authorized workspace, adapter and child session. It resolves the labels and @-mentions in the message to the child identities of the room's subagents and submits the routing decision with the current child state. A message names one or more subagents, or none. A message that names no subagent reaches a subagent only when it is alone in its room. A stop request can end an active targeted turn, and a subagent the message does not name is left untouched whatever it asks. A stop or cancellation uses a single explicit selector or the message's implicit target. Conflicting or malformed selectors leave queued and active sessions untouched. ACP accepts a text prompt only. Raw keystrokes are refused without sending a prompt.</p><pre>type PeerDirective = AmbientMessage | DirectMessage | StopTurn
+type PeerAddress = Unaddressed | NamedChildren({ namedIds: Set[str] }) | MentionedChildren({ mentionedIds: Set[str] }) | UnmappedMention
+type PeerDisposition = NoPeerAction | DeliverDirective | CancelTurn
+pure def peerDirected(address: PeerAddress, childId: str, peerCount: int): bool = match address {
+  | NamedChildren(peer) =&gt; peer.namedIds.contains(childId)
+  | MentionedChildren(peer) =&gt; peer.mentionedIds.contains(childId)
+  | UnmappedMention =&gt; true
+  | Unaddressed =&gt; peerCount == 1
+}
+pure def routeDirective(address: PeerAddress, directive: PeerDirective, childId: str, peerCount: int, running: bool): PeerDisposition =
+  if (not(peerDirected(address, childId, peerCount)) or directive == AmbientMessage) NoPeerAction
+  else if (directive == StopTurn) (if (running) CancelTurn else NoPeerAction)
+  else DeliverDirective
+pure def lawNamedDirectiveLeavesOtherChildrenUntouched(namedIds: Set[str], childId: str, directive: PeerDirective, peerCount: int, running: bool): bool =
+  not(namedIds.contains(childId)) implies routeDirective(NamedChildren({ namedIds: namedIds }), directive, childId, peerCount, running) == NoPeerAction
+pure def lawNamedStopCancelsOnlyRunningChild(namedIds: Set[str], childId: str, peerCount: int, running: bool): bool =
+  namedIds.contains(childId) implies (routeDirective(NamedChildren({ namedIds: namedIds }), StopTurn, childId, peerCount, running) == CancelTurn) == running
+pure val namedIdsValues = Set(Set(), Set(&quot;ada&quot;), Set(&quot;ada&quot;, &quot;bob&quot;))
+pure val childIdValues = Set(&quot;ada&quot;, &quot;bob&quot;, &quot;cy&quot;)</pre></details><details><summary>Story: Direct an authorized task to the intended subagent and evaluate its result / The orchestrator's catalogs, live digests and the latest change set are offered in the coding contexts<br><small>prose and model both changed</small></summary><p class="story">The coding adapter catalog is available in the code and automation contexts.
+Only the owner sees the live digest of subagents in the general, tasks, code
+and automation contexts. Active workspaces and the latest change set are
+also restricted to the owner, in the code, tasks and agent-internal contexts.
+The live digest, reusable sessions and change set stay in the current room.
+Administrators can see delegation examples in the code and agent-internal contexts.</p><pre>import agent.* from &quot;../kinds/agent&quot;
+pure val availableAgentsProvider: Provider = { name: &quot;AVAILABLE_AGENTS&quot;, contexts: Set(C::Code, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val activeSubAgentsProvider: Provider = { name: &quot;ACTIVE_SUB_AGENTS&quot;, contexts: Set(C::General, C::Tasks, C::Code, C::Automation), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+pure val activeWorkspaceContextProvider: Provider = { name: &quot;ACTIVE_WORKSPACE_CONTEXT&quot;, contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+pure val codingAgentExamplesProvider: Provider = { name: &quot;CODING_AGENT_EXAMPLES&quot;, contexts: Set(C::Code, C::AgentInternal), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val codingSessionChangesProvider: Provider = { name: &quot;CODING_SESSION_CHANGES&quot;, contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Owner, ownerOnly: true }</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agentOrchestrator/lanesAndRouting.md">spec/agentOrchestrator/lanesAndRouting.md</a></h2><details><summary>Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget / Backend routing follows strict precedence while honoring operator allow-lists<br><small>prose changed</small></summary><p class="story">Explicit user selection, character policy, environment policy, pinned adapter, and planner guess are evaluated in precedence order. An operator allow-list applies even when character preferences are configured. If both supply allow-lists, the selected candidate must be in both.</p><pre>type BackendId = BackendNone | BackendElizaOs | BackendPiAgent | BackendClaude | BackendCodex | BackendKimi | BackendGrok
+pure def allowedBackend(candidate: BackendId, allowConfigured: bool, allowSet: Set[BackendId]): BackendId =
+  if (candidate == BackendNone) BackendNone
+  else if (allowConfigured and not(allowSet.contains(candidate))) BackendNone
+  else candidate
+pure def resolveBackendPrecedence(
+  explicitChoice: BackendId,
+  policyTag: BackendId,
+  policyDefault: BackendId,
+  pinned: BackendId,
+  plannerGuess: BackendId,
+  allowConfigured: bool,
+  allowSet: Set[BackendId]
+): BackendId = {
+  val e = allowedBackend(explicitChoice, allowConfigured, allowSet)
+  val t = allowedBackend(policyTag, allowConfigured, allowSet)
+  val d = allowedBackend(policyDefault, allowConfigured, allowSet)
+  val p = allowedBackend(pinned, allowConfigured, allowSet)
+  val g = allowedBackend(plannerGuess, allowConfigured, allowSet)
+  if (e != BackendNone) e
+  else if (t != BackendNone) t
+  else if (d != BackendNone) d
+  else if (p != BackendNone) p
+  else g
+}
+pure def lawAllowListNeverEscaped(
+  explicitChoice: BackendId,
+  policyTag: BackendId,
+  policyDefault: BackendId,
+  pinned: BackendId,
+  plannerGuess: BackendId,
+  allowSet: Set[BackendId]
+): bool = {
+  val chosen = resolveBackendPrecedence(explicitChoice, policyTag, policyDefault, pinned, plannerGuess, true, allowSet)
+  chosen == BackendNone or allowSet.contains(chosen)
+}
+pure def lawExplicitWinsWhenAllowed(
+  explicitChoice: BackendId,
+  policyTag: BackendId,
+  policyDefault: BackendId,
+  pinned: BackendId,
+  plannerGuess: BackendId
+): bool =
+  (explicitChoice != BackendNone) implies
+    resolveBackendPrecedence(explicitChoice, policyTag, policyDefault, pinned, plannerGuess, false, Set()) == explicitChoice
+pure val allowSetValues = Set(Set(), Set(BackendPiAgent), Set(BackendElizaOs, BackendPiAgent, BackendClaude))</pre></details><details><summary>Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget / Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps<br><small>prose and model both changed</small></summary><p class="story">A wave tracks active lanes, completed lanes, spent budget, and budget ceiling. The plan sets the lane count and concurrency limit independently from one through eight. The initial four-lane plan with three slots is one valid example. No wave can exceed twenty cents of estimated lane cost. A lane is ready only when all its dependencies are satisfied and its file scope does not collide with another active lane. A launched lane counts as satisfied only once its agent ended its turn itself; a lane that was queued, refused or cut off stays active for scope checks, and the lanes waiting on it are reported as not launched. Launching a lane requires available concurrency headroom and remaining budget; every lane a create launches goes through the wave supervisor, whose budget is the owner's `budgetCents` when given and otherwise the plan's estimated cost, and a lane that would exceed it is reported as refused, not launched. A lane whose session could not be started fails and gives its concurrency slot back; it is not completed, so the lanes waiting on it are not launched. A lane that waits for a free concurrency slot is reported as held by the wave's concurrency cap. A wave lives only as long as the create that opened it: once that create has reported every lane, the wave supervisor forgets the wave.</p><pre>type LaneReadyState = LaneReady | LaneWaitingDeps | LaneScopeCollision | LaneDoneState
+type WaveState = {
+  activeLanes: int,
+  maxParallel: int,
+  completedLanes: int,
+  failedLanes: int,
+  totalLanes: int,
+  spentCents: int,
+  budgetCapCents: int
+}
+pure def newWave(parallelism: int, lanes: int, budget: int): WaveState = {
+  activeLanes: 0,
+  maxParallel: parallelism,
+  completedLanes: 0,
+  failedLanes: 0,
+  totalLanes: lanes,
+  spentCents: 0,
+  budgetCapCents: if (budget &gt; 20) 20 else budget
+}
+pure val initial: WaveState = newWave(3, 4, 10)
+pure def evaluateLaneReadiness(done: bool, depsSatisfied: bool, scopeOverlaps: bool): LaneReadyState =
+  if (done) LaneDoneState
+  else if (not(depsSatisfied)) LaneWaitingDeps
+  else if (scopeOverlaps) LaneScopeCollision
+  else LaneReady
+pure def canLaunchLane(w: WaveState, laneCost: int): bool =
+  laneCost &gt;= 0 and w.activeLanes &lt; w.maxParallel and w.activeLanes + w.completedLanes + w.failedLanes &lt; w.totalLanes and w.spentCents + laneCost &lt;= w.budgetCapCents
+pure def launchLane(w: WaveState, laneCost: int): WaveState =
+  { ...w, activeLanes: w.activeLanes + 1, spentCents: w.spentCents + laneCost }
+pure def canCompleteLane(w: WaveState): bool =
+  w.activeLanes &gt; 0
+pure def completeLane(w: WaveState): WaveState =
+  { ...w, activeLanes: w.activeLanes - 1, completedLanes: w.completedLanes + 1 }
+pure def canFailLane(w: WaveState): bool =
+  w.activeLanes &gt; 0
+pure def failLane(w: WaveState): WaveState =
+  { ...w, activeLanes: w.activeLanes - 1, failedLanes: w.failedLanes + 1 }
+pure def canApproveBudget(w: WaveState, extraCents: int): bool =
+  extraCents &gt; 0 and w.budgetCapCents + extraCents &lt;= 20
+pure def approveBudget(w: WaveState, extraCents: int): WaveState =
+  { ...w, budgetCapCents: w.budgetCapCents + extraCents }
+pure def alwaysWaveBoundsHold(w: WaveState): bool =
+  w.activeLanes &gt;= 0 and w.activeLanes &lt;= w.maxParallel and w.maxParallel &gt;= 1 and w.maxParallel &lt;= 8 and w.completedLanes &gt;= 0 and w.failedLanes &gt;= 0 and w.activeLanes + w.completedLanes + w.failedLanes &lt;= w.totalLanes and w.totalLanes &gt;= 1 and w.totalLanes &lt;= 8 and w.spentCents &gt;= 0 and w.spentCents &lt;= w.budgetCapCents and w.budgetCapCents &lt;= 20
+pure def lawPlannedWaveStartsInBounds(parallelism: int, lanes: int, budget: int): bool =
+  (parallelism &gt;= 1 and parallelism &lt;= 8 and lanes &gt;= 1 and lanes &lt;= 8 and budget &gt;= 0)
+    implies alwaysWaveBoundsHold(newWave(parallelism, lanes, budget))
+pure def lawOverlappingScopeNeverReady(depsSatisfied: bool): bool =
+  evaluateLaneReadiness(false, depsSatisfied, true) != LaneReady
+pure def sometimesParallelLanesRunning(w: WaveState): bool =
+  w.activeLanes &gt;= 2
+pure val eval_witness_sometimesParallelLanesRunning = ((&quot;launchLane&quot;, 1), (&quot;launchLane&quot;, 1))
+pure def sometimesWaveCompleted(w: WaveState): bool =
+  w.completedLanes == w.totalLanes
+pure val eval_witness_sometimesWaveCompleted = ((&quot;launchLane&quot;, 1), &quot;completeLane&quot;, (&quot;launchLane&quot;, 1), &quot;completeLane&quot;, (&quot;launchLane&quot;, 1), &quot;completeLane&quot;, (&quot;launchLane&quot;, 1), &quot;completeLane&quot;)
+pure def sometimesFailedLaneReleasedItsSlot(w: WaveState): bool =
+  w.failedLanes &gt; 0 and w.activeLanes &lt; w.maxParallel
+pure val eval_witness_sometimesFailedLaneReleasedItsSlot = ((&quot;launchLane&quot;, 1), &quot;failLane&quot;)
+pure def stepFailedLaneNeverCompletes(before: WaveState, via: str, after: WaveState): bool =
+  via == &quot;failLane&quot; implies (after.completedLanes == before.completedLanes and after.activeLanes == before.activeLanes - 1)
+pure val laneCostValues = Set(0, 1, 2, 3)
+pure val extraCentsValues = Set(1, 2, 5)</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agentOrchestrator/sessionAdmission.md">spec/agentOrchestrator/sessionAdmission.md</a></h2><details><summary>Story: Admit coding agent sessions within concurrency and disk limits / Active workers and queued admissions stay within configured bounds<br><small>prose and model both changed</small></summary><p class="story">Worker slots never exceed `maxWorkers` and the admission queue never exceeds `maxQueue`. When all worker slots are occupied, new requests enter the queue until capacity frees and promotes the next waiter. Releasing an active worker frees a slot immediately or promotes one queued task. A queued native worker can start only in the original directory admitted for it. If the canonical path or directory identity changes while it waits, the queue rejects that worker and makes the slot available to the next waiter. When disk pressure clears, waiting tasks take any free slots before new work. A session accepts one prompt at a time so its output belongs to one turn. Shutdown cancels queued work before releasing workers.</p><pre>type SessionSlotStatus = SlotRunning | SlotReady | SlotBusy | SlotBlocked | SlotAuthenticating | SlotToolRunning | SlotCompleted | SlotStopped | SlotErrored | SlotCancelled
+type PriorityLevel = PriorityLow | PriorityNormal | PriorityHigh | PriorityUrgent
+type AdmissionPool = {
+  activeWorkers: int,
+  maxWorkers: int,
+  queuedCount: int,
+  maxQueue: int,
+  admittedTotal: int,
+  releasedTotal: int,
+  diskBlocked: bool
+}
+pure val initial: AdmissionPool = {
+  activeWorkers: 0,
+  maxWorkers: 2,
+  queuedCount: 0,
+  maxQueue: 4,
+  admittedTotal: 0,
+  releasedTotal: 0,
+  diskBlocked: false
+}
+pure def isTerminalSessionSlot(st: SessionSlotStatus): bool =
+  st == SlotCompleted or st == SlotStopped or st == SlotErrored or st == SlotCancelled
+pure def isPromptableSessionSlot(st: SessionSlotStatus): bool =
+  st == SlotRunning or st == SlotReady or st == SlotBlocked
+pure def priorityBandValue(p: PriorityLevel): int = match p {
+  | PriorityUrgent =&gt; 3
+  | PriorityHigh =&gt; 2
+  | PriorityNormal =&gt; 1
+  | PriorityLow =&gt; 0
+}
+pure def effectivePriorityBand(p: PriorityLevel, waitedSteps: int, agingInterval: int): int =
+  if (agingInterval &lt;= 0 or waitedSteps &lt;= 0) priorityBandValue(p)
+  else priorityBandValue(p) + (waitedSteps / agingInterval)
+pure def canSpawnWorker(pool: AdmissionPool): bool =
+  not(pool.diskBlocked) and pool.activeWorkers &lt; pool.maxWorkers
+pure def spawnWorker(pool: AdmissionPool): AdmissionPool =
+  { ...pool, activeWorkers: pool.activeWorkers + 1, admittedTotal: pool.admittedTotal + 1 }
+pure def canEnqueueWorker(pool: AdmissionPool): bool =
+  not(pool.diskBlocked) and pool.activeWorkers &gt;= pool.maxWorkers and pool.queuedCount &lt; pool.maxQueue
+pure def enqueueWorker(pool: AdmissionPool): AdmissionPool =
+  { ...pool, queuedCount: pool.queuedCount + 1 }
+pure def canReleaseWorker(pool: AdmissionPool): bool =
+  pool.activeWorkers &gt; 0
+pure def releaseWorker(pool: AdmissionPool): AdmissionPool =
+  if (pool.queuedCount &gt; 0 and not(pool.diskBlocked))
+    { ...pool, queuedCount: pool.queuedCount - 1, admittedTotal: pool.admittedTotal + 1, releasedTotal: pool.releasedTotal + 1 }
+  else
+    { ...pool, activeWorkers: pool.activeWorkers - 1, releasedTotal: pool.releasedTotal + 1 }
+pure def canPromoteQueued(pool: AdmissionPool): bool =
+  pool.queuedCount &gt; 0 and canSpawnWorker(pool)
+pure def promoteQueued(pool: AdmissionPool): AdmissionPool =
+  { ...pool, queuedCount: pool.queuedCount - 1, activeWorkers: pool.activeWorkers + 1, admittedTotal: pool.admittedTotal + 1 }
+pure val eval_witness_canPromoteQueued = (&quot;spawnWorker&quot;, &quot;spawnWorker&quot;, &quot;enqueueWorker&quot;, (&quot;setDiskBackpressure&quot;, true), &quot;releaseWorker&quot;, (&quot;setDiskBackpressure&quot;, false), &quot;promoteQueued&quot;)
+pure def canCancelQueued(pool: AdmissionPool): bool =
+  pool.queuedCount &gt; 0
+pure def cancelQueued(pool: AdmissionPool): AdmissionPool =
+  { ...pool, queuedCount: pool.queuedCount - 1 }
+pure def setDiskBackpressure(pool: AdmissionPool, blocked: bool): AdmissionPool =
+  { ...pool, diskBlocked: blocked }
+pure def alwaysCapacityRespected(pool: AdmissionPool): bool =
+  pool.activeWorkers &gt;= 0 and pool.activeWorkers &lt;= pool.maxWorkers and pool.maxWorkers == 2 and pool.queuedCount &gt;= 0 and pool.queuedCount &lt;= pool.maxQueue and pool.maxQueue == 4
+pure def alwaysConservationOfWorkers(pool: AdmissionPool): bool =
+  pool.admittedTotal &gt;= pool.releasedTotal and pool.activeWorkers == pool.admittedTotal - pool.releasedTotal
+pure def lawTerminalSessionNeverPromptable(st: SessionSlotStatus): bool =
+  isTerminalSessionSlot(st) implies not(isPromptableSessionSlot(st))
+pure def lawNoOverlappingTurns(st: SessionSlotStatus): bool =
+  (st == SlotBusy or st == SlotToolRunning) implies not(isPromptableSessionSlot(st))
+pure def sometimesPoolFullAndQueued(pool: AdmissionPool): bool =
+  pool.activeWorkers == pool.maxWorkers and pool.queuedCount &gt; 0
+pure val eval_witness_sometimesPoolFullAndQueued = (&quot;spawnWorker&quot;, &quot;spawnWorker&quot;, &quot;enqueueWorker&quot;)
+pure def sometimesDiskBackpressure(pool: AdmissionPool): bool =
+  pool.diskBlocked
+pure val eval_witness_sometimesDiskBackpressure = (&quot;spawnWorker&quot;, (&quot;setDiskBackpressure&quot;, true))</pre></details><details><summary>Story: Admit coding agent sessions within concurrency and disk limits / Disk budget and subscription attendance fail closed<br><small>model changed</small></summary><p class="story">Workspace provisioning is admitted only when projected usage stays within the disk cap and free space remains at or above the minimum threshold. Subscription-only adapters require an unexpired user-attended authorization window matching the fixed TTL.</p><pre>type BudgetVerdict = BudgetAllowed | BudgetDenied
+pure def evaluateDiskBudget(usedBytes: int, capBytes: int, freeBytes: int, minFreeBytes: int): BudgetVerdict =
+  if (usedBytes &lt; 0 or capBytes &lt;= 0 or minFreeBytes &lt; 0 or usedBytes &gt; capBytes or freeBytes &lt; minFreeBytes) BudgetDenied
+  else BudgetAllowed
+pure def isAttendanceAuthValid(issuedAt: int, expiresAt: int, nowAt: int, expectedTtl: int): bool =
+  expectedTtl &gt; 0 and expiresAt - issuedAt == expectedTtl and nowAt &gt;= issuedAt and nowAt &lt; expiresAt
+pure def lawLowDiskAlwaysDenied(usedBytes: int, capBytes: int, freeBytes: int, minFreeBytes: int): bool =
+  (freeBytes &lt; minFreeBytes) implies evaluateDiskBudget(usedBytes, capBytes, freeBytes, minFreeBytes) == BudgetDenied
+pure def lawExpiredAttendanceRejected(issuedAt: int, expiresAt: int, nowAt: int, expectedTtl: int): bool =
+  (nowAt &gt;= expiresAt) implies not(isAttendanceAuthValid(issuedAt, expiresAt, nowAt, expectedTtl))</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agentOrchestrator/taskLifecycle.md">spec/agentOrchestrator/taskLifecycle.md</a></h2><details><summary>Story: Track an orchestrated coding task from creation through verified completion / Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity<br><small>prose and model both changed</small></summary><p class="story">Validation passes move a `TaskValidating` task to `TaskDone`. Validation failure either returns the task to `TaskActive` while under `maxAutoVerify` or transitions to `TaskFailed` once the budget is exhausted. A human override with evidence may pass or fail validation explicitly. Crash retries increment `retryCount` up to `maxRetries` before transitioning to `TaskFailed`. Archiving moves any non-archived task to `TaskArchived`; reopening or restarting increments the task generation and clears terminal validation so stale evidence cannot apply. Reopening clears the coordinator election. A late review cannot change a later generation or verification attempt, and validation cannot use the evidence of a failed review.</p><pre>pure def canPassValidation(t: TaskLifecycle): bool =
+  t.status == TaskValidating
+pure def passValidation(t: TaskLifecycle): TaskLifecycle =
+  { ...t, status: TaskDone, validated: true, paused: false }
+pure def canFailValidation(t: TaskLifecycle): bool =
+  t.status == TaskValidating
+pure def failValidation(t: TaskLifecycle): TaskLifecycle =
+  if (t.autoVerifyAttempts &lt; t.maxAutoVerify)
+    { ...t, status: TaskActive, autoVerifyAttempts: t.autoVerifyAttempts + 1, validated: false, paused: false }
+  else
+    { ...t, status: TaskFailed, validated: false, paused: false }
+pure def canHumanOverrideValidation(t: TaskLifecycle, passed: bool, hasEvidence: bool): bool =
+  t.status == TaskValidating and hasEvidence
+pure def humanOverrideValidation(t: TaskLifecycle, passed: bool, hasEvidence: bool): TaskLifecycle =
+  if (passed) { ...t, status: TaskDone, validated: true, paused: false }
+  else { ...t, status: TaskFailed, validated: false, paused: false }
+pure def canRecordCrashRetry(t: TaskLifecycle): bool =
+  t.status == TaskActive or t.status == TaskBlocked or t.status == TaskInterrupted
+pure def recordCrashRetry(t: TaskLifecycle): TaskLifecycle =
+  if (t.retryCount &lt; t.maxRetries)
+    { ...t, status: TaskActive, retryCount: t.retryCount + 1, paused: false, hasCoordinator: true }
+  else
+    { ...t, status: TaskFailed, paused: false }
+pure def canArchiveTask(t: TaskLifecycle): bool =
+  not(t.archived)
+pure def archiveTask(t: TaskLifecycle): TaskLifecycle =
+  { ...t, status: TaskArchived, archived: true, paused: false }
+pure def canReopenTask(t: TaskLifecycle): bool =
+  isTerminalTaskStatus(t.status)
+pure def reopenTask(t: TaskLifecycle): TaskLifecycle =
+  { ...t, status: TaskOpen, archived: false, paused: false, hasCoordinator: false, validated: false, retryCount: 0, autoVerifyAttempts: 0, generation: t.generation + 1 }
+pure def canRestartTask(t: TaskLifecycle): bool =
+  t.status != TaskArchived
+pure def restartTask(t: TaskLifecycle): TaskLifecycle =
+  { ...t, status: TaskActive, archived: false, paused: false, validated: false, retryCount: 0, autoVerifyAttempts: 0, hasCoordinator: true, generation: t.generation + 1 }
+pure def stepReopenRequiresNewCoordinator(before: TaskLifecycle, via: str, after: TaskLifecycle): bool =
+  via == &quot;reopenTask&quot; implies not(after.hasCoordinator)
+pure def stepGenerationNeverDecreases(before: TaskLifecycle, after: TaskLifecycle): bool =
+  after.generation &gt;= before.generation
+pure def lawContributorNeverEntersValidation(t: TaskLifecycle): bool =
+  not(canReportCompletion(t, ContributorRole))
+pure def lawHumanOverrideRequiresEvidence(t: TaskLifecycle, passed: bool): bool =
+  not(canHumanOverrideValidation(t, passed, false))
+pure def sometimesTaskDone(t: TaskLifecycle): bool =
+  t.status == TaskDone
+pure val eval_witness_sometimesTaskDone = (&quot;activateTask&quot;, (&quot;reportCompletion&quot;, CoordinatorRole), &quot;passValidation&quot;)
+pure def sometimesTaskFailed(t: TaskLifecycle): bool =
+  t.status == TaskFailed
+pure val eval_witness_sometimesTaskFailed = (&quot;activateTask&quot;, (&quot;reportCompletion&quot;, CoordinatorRole), (&quot;humanOverrideValidation&quot;, false, true))
+pure def sometimesTaskArchived(t: TaskLifecycle): bool =
+  t.status == TaskArchived
+pure val eval_witness_sometimesTaskArchived = (&quot;activateTask&quot;, &quot;archiveTask&quot;)
+pure def sometimesTaskReopened(t: TaskLifecycle): bool =
+  t.status == TaskOpen and t.generation &gt; 1
+pure val eval_witness_sometimesTaskReopened = (&quot;activateTask&quot;, &quot;archiveTask&quot;, &quot;reopenTask&quot;)</pre></details><details><summary>Story: Track an orchestrated coding task from creation through verified completion / The TASKS action is offered in coding and connector contexts to the owner alone<br><small>model changed through a definition it relies on</small></summary><p class="story"></p><pre>import agent.* from &quot;../kinds/agent&quot;
+type TasksActionInput = | RunTasks
+pure val tasksAction: Action = {
+  name: &quot;TASKS&quot;,
+  contexts: Set(C::Code, C::Automation, C::AgentInternal, C::Connectors),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: List(),
+}</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/agentOrchestrator/verification.md">spec/agentOrchestrator/verification.md</a></h2><details><summary>Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly / Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor<br><small>prose changed</small></summary><p class="story">Verification measures tracked and untracked changes relative to the assigned workspace, including a subdirectory of a larger repository. The baseline, changed paths and diff all use that same scope. Before a workspace commit, any secret-leak finding, critical diff finding, or oversized diff (`overSizeLimit`) in the staged diff blocks the commit, so nothing reaches a push or pull request. Refined acceptance criteria drop invented unnamed-file checks and maintain a floor of at least three concrete criteria.</p><pre>type GateOutcome = GatePass | GateBlock
+pure def evaluateDiffReviewGate(secretFindings: int, criticalFindings: int, overSizeLimit: bool): GateOutcome =
+  if (secretFindings &gt; 0 or criticalFindings &gt; 0 or overSizeLimit) GateBlock else GatePass
+pure def refinedCriteriaCount(keptTemplate: int, goalChecks: int, fallbackFloor: int): int =
+  if (keptTemplate + goalChecks &gt;= fallbackFloor) keptTemplate + goalChecks else fallbackFloor
+pure def lawDiffSecretAlwaysBlocks(secretFindings: int, criticalFindings: int, overSizeLimit: bool): bool =
+  (secretFindings &gt; 0) implies evaluateDiffReviewGate(secretFindings, criticalFindings, overSizeLimit) == GateBlock
+pure def lawRefinedCriteriaMeetsFloor(keptTemplate: int, goalChecks: int): bool =
+  refinedCriteriaCount(keptTemplate, goalChecks, 3) &gt;= 3</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/codingTools/fileSession.md">spec/codingTools/fileSession.md</a></h2><details><summary>Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / Reading a file records its current revision and binds a resumable reference<br><small>prose changed</small></summary><p class="story">A file session tracks the current file revision, whether the conversation has read the file, the last read revision, whether the file exists, and whether an opaque read reference is bound to a revision. A file counts as read only when some of its content reached the model. A batch read shares one output limit across its files: each file's header names the range actually shown, a file cut short says the line or byte where it stopped with a reference to resume from there, and a file whose content did not fit at all is listed as not shown and is not recorded as read.
+
+Byte ranges count the original UTF-8 bytes, including any byte-order mark. Reads mask recognized credentials before selecting a page, preserving byte offsets and line breaks. A page ends on a character boundary. A starting offset inside a character or a limit too small for the first character is refused. Later reads and polls in the same turn can observe changed content.</p><pre>type FileSession = {
+  currentRev: int,
+  lastReadRev: int,
+  hasRead: bool,
+  fileExists: bool,
+  refBound: bool,
+  refRev: int,
+  editsApplied: int,
+  writesApplied: int
+}
+pure val initial: FileSession = {
+  currentRev: 1,
+  lastReadRev: 0,
+  hasRead: false,
+  fileExists: true,
+  refBound: false,
+  refRev: 0,
+  editsApplied: 0,
+  writesApplied: 0
+}
+pure def canReadFile(s: FileSession): bool = s.fileExists
+pure def readFile(s: FileSession): FileSession = {
+  ...s,
+  hasRead: true,
+  lastReadRev: s.currentRev,
+  refBound: true,
+  refRev: s.currentRev
+}
+pure def canContinueRead(s: FileSession, expectedRev: int): bool =
+  s.fileExists and s.refBound and expectedRev == s.refRev and expectedRev == s.currentRev
+pure def continueRead(s: FileSession, expectedRev: int): FileSession = s</pre></details><details><summary>Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / Editing or overwriting requires a fresh read, unambiguous match, and clean content<br><small>prose changed</small></summary><p class="story">Surgical edits require an existing file read at the current revision, no detected secrets, and either a single exact match or `replace_all` with at least one match. An explicitly empty `new_string` deletes the matched text. Omitting it or supplying a non-string never deletes anything. The rest of the file keeps its original bytes. Overwriting an existing file requires `overwrite = true`, a fresh read, and no detected secrets. The tool checks the revision again before replacing the file. A new file is created exclusively and contains no detected secrets. Every write or edit advances the file revision, updates the conversation's read revision, and invalidates previous read references.</p><pre>pure def canEditFile(s: FileSession, hasSecret: bool, matchCount: int, replaceAll: bool): bool =
+  s.fileExists and s.hasRead and s.lastReadRev == s.currentRev and not(hasSecret) and
+  (matchCount == 1 or (replaceAll and matchCount &gt; 0))
+pure def editFile(s: FileSession, hasSecret: bool, matchCount: int, replaceAll: bool): FileSession = {
+  val nextRev = s.currentRev + 1
+  {
+    ...s,
+    currentRev: nextRev,
+    lastReadRev: nextRev,
+    refBound: false,
+    refRev: 0,
+    editsApplied: s.editsApplied + 1
+  }
+}
+pure def canWriteExistingFile(s: FileSession, overwrite: bool, hasSecret: bool): bool =
+  s.fileExists and overwrite and s.hasRead and s.lastReadRev == s.currentRev and not(hasSecret)
+pure def writeExistingFile(s: FileSession, overwrite: bool, hasSecret: bool): FileSession = {
+  val nextRev = s.currentRev + 1
+  {
+    ...s,
+    currentRev: nextRev,
+    lastReadRev: nextRev,
+    refBound: false,
+    refRev: 0,
+    writesApplied: s.writesApplied + 1
+  }
+}
+pure def canCreateNewFile(s: FileSession, hasSecret: bool): bool =
+  not(s.fileExists) and not(hasSecret)
+pure def createNewFile(s: FileSession, hasSecret: bool): FileSession = {
+  val nextRev = s.currentRev + 1
+  {
+    ...s,
+    fileExists: true,
+    hasRead: true,
+    currentRev: nextRev,
+    lastReadRev: nextRev,
+    refBound: false,
+    refRev: 0,
+    writesApplied: s.writesApplied + 1
+  }
+}</pre></details><details><summary>Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / READ, WRITE, EDIT and FILE work on workspace files for an admin<br><small>prose and model both changed through a definition it relies on</small></summary><p class="story">READ reads one file, a batch of `paths`, or a reference from an earlier read;
+WRITE creates a file or replaces one that was read with `overwrite`; EDIT
+replaces exact text, one hunk or several in `edits`, in a file that was read;
+FILE reads, writes, edits, searches (`grep`), matches (`glob`, with optional
+`ignore` patterns) or lists (`ls`, with optional `ignore` patterns) in the
+workspace, or on the paired device where its `target` is `device`, which
+reads, writes and lists. A cut grep result keeps an immutable, redacted snapshot
+of the admitted results. `read_search_output` pages it by reference in the same
+runtime and conversation until its lease expires. Each page returns the UTF-16 offset for
+the next page. A write or an edit files its effect once the file holds the new
+content. A device write is complete once the device accepted it and reading it
+back returns it, so FILE's write claims no more than that. The file session's
+steps are checked as functions, not driven as a machine that returns a proof,
+so each effect says so.</p><pre>import agent.* from &quot;../kinds/agent&quot;
+import actionInput as O from &quot;../core/actionInput&quot;
+type ReadUnit = Line | Byte
+type MaybeUnit = NoUnit | SomeUnit({ given: ReadUnit })
+type Hunk = { new_string: str, old_string: str, replace_all: O::MaybeFlag }
+type MaybeHunks = NoHunks | SomeHunks({ given: List[Hunk] })
+type FileTarget = Workspace | Device
+type MaybeTarget = NoTarget | SomeTarget({ given: FileTarget })
+type FileEncoding = Utf8 | Base64
+type MaybeEncoding = NoEncoding | SomeEncoding({ given: FileEncoding })
+type GrepMode = Content | Count | FilesWithMatches
+type MaybeGrepMode = NoGrepMode | SomeGrepMode({ given: GrepMode })
+type ReadToolInput = ReadPaths({ expectedRevision: O::MaybeText, file_path: O::MaybeText, limit: O::MaybeInt, line_numbers: O::MaybeFlag,
+  offset: O::MaybeInt, paths: O::MaybeTexts, reference: O::MaybeText, unit: MaybeUnit })
+type WriteToolInput = WriteContent({ content: str, file_path: str, overwrite: O::MaybeFlag })
+type EditToolInput = ReplaceText({ allow_literal_escapes: O::MaybeFlag, edits: MaybeHunks, file_path: str, new_string: O::MaybeText,
+  old_string: O::MaybeText, replace_all: O::MaybeFlag })
+type FileToolInput =
+  | Read({ encoding: MaybeEncoding, expectedRevision: O::MaybeText, file_path: O::MaybeText, limit: O::MaybeInt, line_numbers: O::MaybeFlag,
+      offset: O::MaybeInt, paths: O::MaybeTexts, reference: O::MaybeText, target: MaybeTarget, unit: MaybeUnit })
+  | Write({ content: str, encoding: MaybeEncoding, file_path: str, overwrite: O::MaybeFlag, target: MaybeTarget })
+  | Edit({ allow_literal_escapes: O::MaybeFlag, edits: MaybeHunks, file_path: str, new_string: O::MaybeText, old_string: O::MaybeText,
+      replace_all: O::MaybeFlag, target: MaybeTarget })
+  | Grep({ after: O::MaybeInt, around: O::MaybeInt, before: O::MaybeInt, case_insensitive: O::MaybeFlag, file_type: O::MaybeText,
+      glob: O::MaybeText, head_limit: O::MaybeInt, multiline: O::MaybeFlag, output_mode: MaybeGrepMode, path: O::MaybeText,
+      pattern: O::MaybeText, patterns: O::MaybeTexts, show_line_numbers: O::MaybeFlag, target: MaybeTarget })
+  | ReadSearchOutput({ reference: str, offset: O::MaybeInt })
+  | Glob({ ignore: O::MaybeTexts, path: O::MaybeText, pattern: str, target: MaybeTarget })
+  | Ls({ ignore: O::MaybeTexts, path: O::MaybeText, target: MaybeTarget })
+pure val unmodeledFileStep: str = &quot;the file session's steps are checked as functions, not driven as a machine that returns a proof&quot;
+pure val readTool: Action = { name: &quot;READ&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
+pure val writeTool: Action = { name: &quot;WRITE&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: &quot;filesystem.write&quot;, on: &quot;WriteContent&quot;, resource: &quot;filesystem.file&quot;, binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
+pure val editTool: Action = { name: &quot;EDIT&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: &quot;filesystem.edit&quot;, on: &quot;ReplaceText&quot;, resource: &quot;filesystem.file&quot;, binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
+pure val fileTool: Action = { name: &quot;FILE&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: &quot;filesystem.write&quot;, on: &quot;Write&quot;, resource: &quot;filesystem.file&quot;, binding: Unmodeled(unmodeledFileStep), commit: ProviderAccepted },
+  { name: &quot;filesystem.edit&quot;, on: &quot;Edit&quot;, resource: &quot;filesystem.file&quot;, binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }</pre></details><details><summary>Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web<br><small>prose and model both changed through a definition it relies on</small></summary><p class="story">WEB_FETCH reads one public HTTPS page, and CODING_WEB_SEARCH searches the
+public web. Both are offered to admins in the code, terminal, automation
+and web contexts. WEB_FETCH is offered only when public fetching is enabled.
+CODING_WEB_SEARCH is offered only when coding search is
+enabled and the runtime has no WEB_SEARCH action. An edge host offers
+PUBLIC_WEB_FETCH to guests and above in the web and general contexts to read
+one public HTTPS page. Each
+read here uses the [public web guard](./webGuard.md) and files no effect.
+The guard declares no machine, so the actions are declared here.</p><pre>type WebFetchInput = FetchPage({ extract: O::MaybeText, url: str })
+type PublicWebFetchInput = FetchPublicPage({ extract: O::MaybeText, url: str })
+type CodingWebSearchInput = SearchWeb({ query: str })
+type CodingWebSearchAvailability = { searchEnabled: bool, webSearchRegistered: bool }
+pure def codingWebSearchOffered(availability: CodingWebSearchAvailability): bool =
+  availability.searchEnabled and not(availability.webSearchRegistered)
+pure val webFetch: Action = { name: &quot;WEB_FETCH&quot;, contexts: Set(C::Code, C::Terminal, C::Automation, C::Web), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
+pure val publicWebFetch: Action = { name: &quot;PUBLIC_WEB_FETCH&quot;, contexts: Set(C::Web, C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val codingWebSearch: Action = { name: &quot;CODING_WEB_SEARCH&quot;, contexts: Set(C::Code, C::Terminal, C::Automation, C::Web), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/codingTools/index.md">spec/codingTools/index.md</a></h2><details><summary>## Story: Read and edit my authorized project files<br><small>story changed</small></summary><p class="story">&gt; As the owner, I can let an agent read and edit a project tree through scoped tools. A concurrent edit to a previously read file requires a new read before an existing edit can be applied.
+
+The coding session record accepts a positive iteration budget and orders iterations from zero. Reaching the budget closes the session to new iterations. Durations and file sizes cannot be negative, and an iteration cannot complete before it starts. Feedback may refer to a recorded iteration, and a retried feedback ID is recorded only once.</p></details><details><summary>Story: Read and edit my authorized project files / A command uses the current authorized workspace and a bound approval when required<br><small>prose changed</small></summary><p class="story">The shell executes the submitted command in the canonical directory under the host's isolation and process policy. The command's workspace is the authorized root that contains that directory; with no authorized root the command is refused. A command that needs approval runs only after the owner confirms it, and the approval covers that command digest alone. The result is redacted and structured.
+
+Foreground commands report observed workspace changes. If a directory scan could not finish within its entry limit or encountered an unreadable path, the summary marks it as partial. An unseen file in a partial scan does not establish that the command created or deleted it.
+
+Ordinary shell, Git and search processes receive the build and locale settings needed for their work, with the core process policy applied. Their search path uses the running Node installation, system tools and configured toolchain locations. The host's provider keys, tokens and other unrelated environment settings stay out of these child processes.</p><pre>type WorkspaceCommand = { inWorkspace: str, commandKey: str, needsApproval: bool }
+pure def mayRunCommand(access: WorkspaceAccess, request: WorkspaceCommand, approvedKey: str): bool =
+  access.canRunCommands and access.authorizedRoot != &quot;&quot; and access.authorizedRoot == request.inWorkspace and
+  request.commandKey != &quot;&quot; and (not(request.needsApproval) or (access.ownerConfirmed and request.commandKey == approvedKey))
+pure def lawDifferentCommandCannotUseApproval(access: WorkspaceAccess, request: WorkspaceCommand, approvedKey: str): bool =
+  (request.needsApproval and request.commandKey != approvedKey) implies not(mayRunCommand(access, request, approvedKey))
+pure val accessValues = Set({ authorizedRoot: &quot;/work&quot;, ownerConfirmed: true, canWrite: true, canRunCommands: true }, { authorizedRoot: &quot;/other&quot;, ownerConfirmed: false, canWrite: false, canRunCommands: false })
+pure val fileValues = Set({ workspaceKey: &quot;/work&quot;, fileKey: &quot;/work/lib.ts&quot;, revision: &quot;v1&quot;, protectedPath: false }, { workspaceKey: &quot;/work&quot;, fileKey: &quot;/work/.env&quot;, revision: &quot;v2&quot;, protectedPath: true })
+pure val requestValues = Set({ inWorkspace: &quot;/work&quot;, commandKey: &quot;reviewed&quot;, needsApproval: true }, { inWorkspace: &quot;/other&quot;, commandKey: &quot;unchanged&quot;, needsApproval: false })</pre></details><details><summary>Story: Enforce sandbox confinement and bounded tool outputs / The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts<br><small>prose and model both changed</small></summary><p class="story">Guests can see the catalog of registered coding tools in the code, terminal
+and automation contexts. The catalog omits disabled web capabilities and
+actions excluded by the host. Recent shell commands and working directories
+are private to the conversation and require the same admin access as SHELL,
+even after redaction.</p><pre>import agent.* from &quot;../kinds/agent&quot;
+pure val availableToolsProvider: Provider = { name: &quot;AVAILABLE_CODING_TOOLS&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val shellHistoryProvider: Provider = { name: &quot;SHELL_HISTORY&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, ownerOnly: false }</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/codingTools/shellSession.md">spec/codingTools/shellSession.md</a></h2><details><summary>Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / Destructive commands require a bound, unexpired, single-use confirmation challenge<br><small>prose changed</small></summary><p class="story">Only the owner can request a challenge. Issuing one binds the operation, command digest, canonical working directory, requester identity, room, the message that asked for the command, and expiration time. For background input the operation includes the session handle. The challenge token goes to the owner through a user-facing channel and never into model-visible results. A later owner message in the same room containing only `confirm` followed by the token allows the same operation with `confirm=true` within five minutes. The tool takes the token from the owner's reply. Supplying tool arguments alone cannot authorize the operation. Execution consumes the challenge immediately so it cannot be replayed.</p><pre>type BgStatus = BgNone | BgRunning | BgExited | BgKilled
+type ShellSession = {
+  clock: int,
+  challengeActive: bool,
+  challengeDigest: str,
+  challengeCwd: str,
+  challengeIssuer: str,
+  challengeMessage: str,
+  challengeExpiresAt: int,
+  destructiveRuns: int,
+  bgStatus: BgStatus,
+  bgStdoutTotal: int,
+  bgStdoutCursor: int,
+  bgActiveCount: int,
+  artifactActive: bool,
+  artifactBytes: int,
+  artifactExpiresAt: int,
+  artifactReads: int
+}
+pure val initial: ShellSession = {
+  clock: 0,
+  challengeActive: false,
+  challengeDigest: &quot;&quot;,
+  challengeCwd: &quot;&quot;,
+  challengeIssuer: &quot;&quot;,
+  challengeMessage: &quot;&quot;,
+  challengeExpiresAt: 0,
+  destructiveRuns: 0,
+  bgStatus: BgNone,
+  bgStdoutTotal: 0,
+  bgStdoutCursor: 0,
+  bgActiveCount: 0,
+  artifactActive: false,
+  artifactBytes: 0,
+  artifactExpiresAt: 0,
+  artifactReads: 0
+}
+pure def canIssueChallenge(s: ShellSession, digest: str, cwd: str, issuer: str, messageId: str): bool =
+  digest != &quot;&quot; and cwd != &quot;&quot; and issuer != &quot;&quot; and messageId != &quot;&quot;
+pure def issueChallenge(s: ShellSession, digest: str, cwd: str, issuer: str, messageId: str): ShellSession = {
+  ...s,
+  challengeActive: true,
+  challengeDigest: digest,
+  challengeCwd: cwd,
+  challengeIssuer: issuer,
+  challengeMessage: messageId,
+  challengeExpiresAt: s.clock + 5
+}
+pure def canConsumeChallenge(s: ShellSession, digest: str, cwd: str, issuer: str, messageId: str): bool =
+  s.challengeActive and s.clock &lt; s.challengeExpiresAt and
+  digest == s.challengeDigest and cwd == s.challengeCwd and issuer == s.challengeIssuer and
+  messageId != &quot;&quot; and messageId != s.challengeMessage
+pure def consumeChallenge(s: ShellSession, digest: str, cwd: str, issuer: str, messageId: str): ShellSession = {
+  ...s,
+  challengeActive: false,
+  challengeDigest: &quot;&quot;,
+  challengeCwd: &quot;&quot;,
+  challengeIssuer: &quot;&quot;,
+  challengeMessage: &quot;&quot;,
+  challengeExpiresAt: 0,
+  destructiveRuns: s.destructiveRuns + 1
+}
+pure def canAdvanceClock(s: ShellSession, delta: int): bool = delta &gt; 0 and delta &lt;= 10
+pure def advanceClock(s: ShellSession, delta: int): ShellSession = {
+  ...s,
+  clock: s.clock + delta
+}</pre></details><details><summary>Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / Leased output artifacts allow bounded paging until lease expiration<br><small>prose changed</small></summary><p class="story">Spilling large foreground command output registers an immutable byte artifact with a lease expiration. The model bounds tracked artifact sizes to 1 to 10,000 bytes (the shell projects larger artifacts and offsets into that window and clamps page limits to the 20,000-character ceiling). Paging reads are allowed only in the originating runtime and conversation while the lease is unexpired, the offset lies within the artifact size, and the page limit is within the 20,000-character ceiling. Stopping the shell service releases the runtime's files. A spill failure reports that the command ran and its full output could not be saved.</p><pre>pure def canCreateArtifact(s: ShellSession, artifactSize: int): bool =
+  artifactSize &gt; 0 and artifactSize &lt;= 10000
+pure def createArtifact(s: ShellSession, artifactSize: int): ShellSession = {
+  ...s,
+  artifactActive: true,
+  artifactBytes: artifactSize,
+  artifactExpiresAt: s.clock + 10
+}
+pure def canReadArtifactPage(s: ShellSession, offset: int, limit: int): bool =
+  s.artifactActive and s.clock &lt; s.artifactExpiresAt and
+  offset &gt;= 0 and offset &lt;= s.artifactBytes and
+  limit &gt; 0 and limit &lt;= 20000
+pure def readArtifactPage(s: ShellSession, offset: int, limit: int): ShellSession = {
+  ...s,
+  artifactReads: s.artifactReads + 1
+}
+pure val digestValues = Set(&quot;d1&quot;, &quot;d2&quot;, &quot;&quot;)
+pure val cwdValues = Set(&quot;/work&quot;, &quot;/other&quot;)
+pure val issuerValues = Set(&quot;owner&quot;, &quot;guest&quot;)
+pure val messageIdValues = Set(&quot;m1&quot;, &quot;m2&quot;, &quot;&quot;)
+pure val deltaValues = Set(0, 1, 6)
+pure val bytesValues = Set(10, 50)
+pure val offsetValues = Set(0, 10, 50)
+pure val artifactSizeValues = Set(0, 100, 500)
+pure val limitValues = Set(50, 1000)</pre></details><details><summary>Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / SHELL runs commands and manages background jobs and history for an admin<br><small>prose and model both changed through a definition it relies on</small></summary><p class="story">SHELL runs a command in the conversation's working directory (`run`, the one
+assumed when none is named), pages an output artifact, starts, polls, writes
+to, kills and lists background jobs, and views or clears the command history.
+A foreground command files its effect after a successful exit. Starting a
+job and writing its input file their effects once the shell accepts them.
+A kill files its effect with the terminal state reported by the shell. For
+a running job, the shell requests termination and records the job as
+killed. For a job that already ended, it reports the existing terminal
+state. Clearing the history files an effect after the clear. A foreground
+command that fails or times out files nothing, and a refused request files
+nothing. The shell session's steps are checked as functions, so the effects
+declare that they lack machine proofs.
+
+Background pages use offsets in the redacted stream. A cancelled foreground request cannot report success. A verification receipt identifies a direct test, build, lint or type check command. Quoted command names and shell chains that can mask an exit code do not count. A report of zero tests is distinct from passing a test suite.</p><pre>import agent.* from &quot;../kinds/agent&quot;
+import actionInput as O from &quot;../core/actionInput&quot;
+type ArtifactStream = Stdout | Stderr
+type ShellToolInput =
+  | Run({ command: str, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, cwd: O::MaybeText, timeout: O::MaybeInt })
+  | ReadOutputArtifact({ artifact_limit: O::MaybeInt, artifact_offset: O::MaybeInt, artifact_stream: ArtifactStream, handle: str })
+  | StartBackground({ command: str, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, cwd: O::MaybeText })
+  | PollBackground({ handle: str, stderr_offset: O::MaybeInt, stdout_offset: O::MaybeInt })
+  | WriteBackground({ confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, handle: str, stdin: str })
+  | KillBackground({ handle: str })
+  | ListBackground
+  | ClearHistory
+  | ViewHistory({ limit: O::MaybeInt })
+pure val unmodeledShellStep: str = &quot;the shell session's steps are checked as functions, not driven as a machine that returns a proof&quot;
+pure val shellTool: Action = { name: &quot;SHELL&quot;, contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: &quot;shell.run&quot;, on: &quot;Run&quot;, resource: &quot;shell.command&quot;, binding: Unmodeled(unmodeledShellStep), commit: Durable },
+  { name: &quot;shell.start_background&quot;, on: &quot;StartBackground&quot;, resource: &quot;shell.background&quot;, binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
+  { name: &quot;shell.write_background&quot;, on: &quot;WriteBackground&quot;, resource: &quot;shell.background&quot;, binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
+  { name: &quot;shell.kill_background&quot;, on: &quot;KillBackground&quot;, resource: &quot;shell.background&quot;, binding: Unmodeled(unmodeledShellStep), commit: Durable },
+  { name: &quot;shell.clear_history&quot;, on: &quot;ClearHistory&quot;, resource: &quot;shell.history&quot;, binding: Unmodeled(unmodeledShellStep), commit: Durable } ] }</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/codingTools/webGuard.md">spec/codingTools/webGuard.md</a></h2><details><summary>Story: Fetch and search the public web without leaking secrets or touching private networks / Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses<br><small>prose changed</small></summary><p class="story">A public web request is admitted only when the capability is active (kill switch not triggered), the target uses HTTPS with no embedded credentials, no custom port, no private or blocked hostname, no sensitive query parameters, and no plaintext redirect downgrade. The guard refuses detected secrets in query values and search text. Cancellation applies to the request and its redirects. Responses must enforce a positive byte ceiling (`maxBytes &gt; 0`) and stay within `[0, maxBytes]`.</p><pre>type WebRequestCheck = {
+  killSwitchOff: bool,
+  isHttps: bool,
+  hasCredentials: bool,
+  hasCustomPort: bool,
+  isPrivateOrBlockedHost: bool,
+  hasSensitiveQuery: bool,
+  isRedirectDowngrade: bool,
+  bodyBytes: int,
+  maxBytes: int
+}
+pure def mayFetchPublicWeb(req: WebRequestCheck): bool =
+  not(req.killSwitchOff) and
+  req.isHttps and
+  not(req.hasCredentials) and
+  not(req.hasCustomPort) and
+  not(req.isPrivateOrBlockedHost) and
+  not(req.hasSensitiveQuery) and
+  not(req.isRedirectDowngrade) and
+  req.maxBytes &gt; 0 and
+  req.bodyBytes &gt;= 0 and
+  req.bodyBytes &lt;= req.maxBytes
+pure def lawPrivateHostBlocked(req: WebRequestCheck): bool =
+  req.isPrivateOrBlockedHost implies not(mayFetchPublicWeb(req))
+pure def lawPlaintextOrDowngradeBlocked(req: WebRequestCheck): bool =
+  (not(req.isHttps) or req.isRedirectDowngrade) implies not(mayFetchPublicWeb(req))
+pure def lawKillSwitchBlocksWeb(req: WebRequestCheck): bool =
+  req.killSwitchOff implies not(mayFetchPublicWeb(req))
+pure def lawOversizeWebResponseBlocked(req: WebRequestCheck): bool =
+  (req.maxBytes &gt; 0 and req.bodyBytes &gt; req.maxBytes) implies not(mayFetchPublicWeb(req))
+pure val reqValues = Set(
+  { killSwitchOff: false, isHttps: true, hasCredentials: false, hasCustomPort: false, isPrivateOrBlockedHost: false, hasSensitiveQuery: false, isRedirectDowngrade: false, bodyBytes: 100, maxBytes: 1000 },
+  { killSwitchOff: true, isHttps: true, hasCredentials: false, hasCustomPort: false, isPrivateOrBlockedHost: false, hasSensitiveQuery: false, isRedirectDowngrade: false, bodyBytes: 100, maxBytes: 1000 },
+  { killSwitchOff: false, isHttps: false, hasCredentials: false, hasCustomPort: false, isPrivateOrBlockedHost: false, hasSensitiveQuery: false, isRedirectDowngrade: false, bodyBytes: 100, maxBytes: 1000 },
+  { killSwitchOff: false, isHttps: true, hasCredentials: false, hasCustomPort: false, isPrivateOrBlockedHost: true, hasSensitiveQuery: false, isRedirectDowngrade: false, bodyBytes: 100, maxBytes: 1000 },
+  { killSwitchOff: false, isHttps: true, hasCredentials: false, hasCustomPort: false, isPrivateOrBlockedHost: false, hasSensitiveQuery: false, isRedirectDowngrade: true, bodyBytes: 100, maxBytes: 1000 },
+  { killSwitchOff: false, isHttps: true, hasCredentials: false, hasCustomPort: false, isPrivateOrBlockedHost: false, hasSensitiveQuery: false, isRedirectDowngrade: false, bodyBytes: 2000, maxBytes: 1000 }
+)</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/ambientManagers.md">spec/core/ambientManagers.md</a></h2><details><summary>Story: Share injected managers across bundled core copies / A symbol slot is the single source of manager identity<br><small>prose and model both changed</small></summary><p class="story">The first lookup stores its factory result. A request policy set by the host must still apply when a separately bundled plugin asks whether it may run a tool. A replacement changes the slot for future lookups without changing the manager already captured by a running operation.
+
+Discovered by the proof: the next generation stays positive, and every retained
+slot's generation precedes it. Lookup can therefore capture an existing slot
+without assigning a future or invalid generation.</p><pre>type AmbientKey = TrajectoryManager | StreamingManager | ActionRoutingManager | ActionGatePolicyStorage | ModelRecordingStorage | InputAttestationManager | ModelAttemptAuthority | StreamDepthStorage
+type AmbientSlot = {key: AmbientKey, reference: int, generation: int}
+type ManagerLookup = {id: int, bundle: int, key: AmbientKey, reference: int, generation: int}
+type ManagerOperation = {id: int, lookup: int, key: AmbientKey, reference: int, active: bool}
+type AmbientManagers = {slots: List[AmbientSlot], lookups: List[ManagerLookup], operations: List[ManagerOperation], factoryCalls: int, nextGeneration: int}
+pure val initial: AmbientManagers = {slots: List(), lookups: List(), operations: List(), factoryCalls: 0, nextGeneration: 1}
+pure val referenceValues = Set(1, 2, 3)
+pure val bundleValues = Set(1, 2)
+pure val lookupIdValues = Set(1, 2, 3)
+pure val operationIdValues = Set(1, 2, 3)
+pure val absentSlot: AmbientSlot = {key: TrajectoryManager, reference: 0, generation: 0}
+pure def managerSlot(s: AmbientManagers, key: AmbientKey): AmbientSlot = s.slots.select(slot =&gt; slot.key == key).nthOr(0, absentSlot)
+pure def canLookupManager(s: AmbientManagers, lookupId: int, bundle: int, key: AmbientKey, reference: int): bool = lookupId &gt; 0 and bundle &gt; 0 and reference &gt; 0 and not(s.lookups.some(l =&gt; l.id == lookupId))
+pure def lookupManager(s: AmbientManagers, lookupId: int, bundle: int, key: AmbientKey, reference: int): AmbientManagers = {
+  val existing = managerSlot(s, key)
+  val selected = if (existing.generation == 0) {key: key, reference: reference, generation: s.nextGeneration} else existing
+  { ...s, slots: if (existing.generation == 0) s.slots.append(selected) else s.slots, factoryCalls: s.factoryCalls + (if (existing.generation == 0) 1 else 0), nextGeneration: if (existing.generation == 0) s.nextGeneration + 1 else s.nextGeneration, lookups: s.lookups.append({id: lookupId, bundle: bundle, key: key, reference: selected.reference, generation: selected.generation}) }
+}
+pure def canReplaceManager(s: AmbientManagers, key: AmbientKey, reference: int): bool = reference &gt; 0
+pure def replaceManager(s: AmbientManagers, key: AmbientKey, reference: int): AmbientManagers = { ...s, slots: if (s.slots.some(slot =&gt; slot.key == key)) s.slots.listMap(slot =&gt; if (slot.key == key) {key: key, reference: reference, generation: s.nextGeneration} else slot) else s.slots.append({key: key, reference: reference, generation: s.nextGeneration}), nextGeneration: s.nextGeneration + 1 }
+pure def alwaysOneSlotPerSymbol(s: AmbientManagers): bool = s.nextGeneration &gt; 0 and s.slots.every(slot =&gt; slot.reference &gt; 0 and slot.generation &gt; 0 and slot.generation &lt; s.nextGeneration and s.slots.select(other =&gt; other.key == slot.key).length() == 1)
+pure def alwaysLookupGenerationExists(s: AmbientManagers): bool = s.lookups.every(l =&gt; l.generation &gt; 0 and l.generation &lt; s.nextGeneration and l.reference &gt; 0)
+pure def sometimesBundlesShareManager(s: AmbientManagers): bool = s.lookups.some(a =&gt; s.lookups.some(b =&gt; a.bundle != b.bundle and a.key == b.key and a.reference == b.reference and a.generation == b.generation))</pre></details><details><summary>Story: Share injected managers across bundled core copies / An active operation retains the manager captured at entry<br><small>model changed through AmbientManagers, TrajectoryManager, managerSlot (Story: Share injected managers across bundled core copies / A symbol slot is the single source of manager identity)</small></summary><p class="story">A manager replacement affects later get/run calls, while pending work on an earlier manager uses that captured instance until it returns.</p><pre>pure def canBeginManagerOperation(s: AmbientManagers, operationId: int, lookupId: int): bool = operationId &gt; 0 and not(s.operations.some(op =&gt; op.id == operationId)) and s.lookups.some(l =&gt; l.id == lookupId)
+pure def beginManagerOperation(s: AmbientManagers, operationId: int, lookupId: int): AmbientManagers = {
+  val selected = s.lookups.select(l =&gt; l.id == lookupId).nthOr(0, {id: 0, bundle: 0, key: TrajectoryManager, reference: 0, generation: 0})
+  { ...s, operations: s.operations.append({id: operationId, lookup: lookupId, key: selected.key, reference: selected.reference, active: true}) }
+}
+pure def canFinishManagerOperation(s: AmbientManagers, operationId: int): bool = s.operations.some(op =&gt; op.id == operationId and op.active)
+pure def finishManagerOperation(s: AmbientManagers, operationId: int): AmbientManagers = { ...s, operations: s.operations.listMap(op =&gt; if (op.id == operationId) { ...op, active: false } else op) }
+pure def alwaysOperationUsesCapturedLookup(s: AmbientManagers): bool = s.operations.every(op =&gt; s.lookups.some(l =&gt; l.id == op.lookup and l.key == op.key and l.reference == op.reference))
+pure def stepCapturedOperationManagerStable(before: AmbientManagers, after: AmbientManagers): bool = before.operations.every(op =&gt; after.operations.some(other =&gt; other.id == op.id and other.reference == op.reference and other.key == op.key))
+pure def sometimesReplacementDuringOperation(s: AmbientManagers): bool = s.operations.some(op =&gt; op.active and op.reference != managerSlot(s, op.key).reference)</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/authorization.md">spec/core/authorization.md</a></h2><details><summary>Story: Change roles against fresh authority / Trusted ownership and deliberate grants determine resolved roles<br><small>prose changed</small></summary><p class="story">Canonical ownership and verified owner linkage are checked before stored grants. When a room has no world, an action or provider can still recognize a configured owner by the sender's matching UUID or verified principal binding. A missing world grants no other sender that authority. A failed lookup never serves as evidence of ownership. A stored owner grant requires manual provenance. Connector-admin grants require a current whitelist match. Only connector-stamped live metadata participates in the live match. Connector-admin status alone does not grant private-owner disclosure.</p><pre>type GrantSource = Manual | ConnectorAdmin | CanonicalOwner | UnknownGrant
+pure def resolveRole(canonicalOwner: bool, verifiedOwnerLink: bool, storedRole: Role, sourceKind: GrantSource, whitelistConfigured: bool, liveStampTrusted: bool, liveMatches: bool, storedMatches: bool): Role =
+  if (canonicalOwner or verifiedOwnerLink) Owner
+  else if (storedRole == Owner) { if (sourceKind == Manual) Owner else Guest }
+  else if (storedRole == Admin or storedRole == User) {
+    if (sourceKind == ConnectorAdmin) { if (whitelistConfigured and ((liveStampTrusted and liveMatches) or storedMatches)) Admin else Guest } else storedRole
+  }
+  else if (whitelistConfigured and ((liveStampTrusted and liveMatches) or storedMatches)) Admin else Guest
+pure def privateAuthority(canonicalOwner: bool, manualGrant: bool, verifiedLinkedManualGrant: bool): bool = canonicalOwner or manualGrant or verifiedLinkedManualGrant
+pure def lawUnprovenOwnerGrantFailsClosed(whitelistConfigured: bool, liveStampTrusted: bool, liveMatches: bool, storedMatches: bool): bool = resolveRole(false, false, Owner, UnknownGrant, whitelistConfigured, liveStampTrusted, liveMatches, storedMatches) == Guest
+pure def lawUntrustedLiveStampCannotGrantAdmin(liveMatches: bool): bool = resolveRole(false, false, Guest, UnknownGrant, true, false, liveMatches, false) == Guest</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/security.md">spec/core/security.md</a></h2><details><summary>Story: Admit content and outbound data / A secret never appears in a log line<br><small>prose changed</small></summary><p class="story">Model diagnostics and trajectories apply the same redaction to prompts and responses as ordinary log lines. The credential patterns include Cerebras keys and one-use coding confirmation tokens, even in ordinary prose.
+
+Before a log line is written, a field whose name marks it sensitive, or whose value contains a known secret or matches a credential pattern, has its value replaced by a redaction marker. A field that cannot be read, such as one behind a throwing getter, is written as a distinct failure marker, never as its value. Classification happens at the sink; a caller cannot mark a field safe to bypass masking. Other fields are written as they are.</p><pre>type LogField = { name: str, sensitiveName: bool, containsSecret: bool, unreadable: bool, value: str }
+pure val redactionMarker = &quot;[REDACTED]&quot;
+pure val unreadableMarker = &quot;[REDACTION_FAILED]&quot;
+pure val logFieldsValues = Set(
+  List(),
+  List({ name: &quot;apiKey&quot;, sensitiveName: true, containsSecret: true, unreadable: false, value: &quot;k-123&quot; }, { name: &quot;room&quot;, sensitiveName: false, containsSecret: false, unreadable: false, value: &quot;lobby&quot; }),
+  List({ name: &quot;text&quot;, sensitiveName: false, containsSecret: true, unreadable: false, value: &quot;token k-123&quot; }, { name: &quot;hostile&quot;, sensitiveName: false, containsSecret: false, unreadable: true, value: &quot;&quot; })
+)
+pure def mustRedact(f: LogField): bool = f.sensitiveName or f.containsSecret or f.unreadable
+pure def redactLine(logFields: List[LogField]): List[LogField] = logFields.listMap(f =&gt; if (f.unreadable) { ...f, value: unreadableMarker } else if (mustRedact(f)) { ...f, value: redactionMarker } else f)
+pure def lawLoggedSecretsAreRedacted(logFields: List[LogField]): bool = redactLine(logFields).every(f =&gt; not(mustRedact(f)) or f.value == (if (f.unreadable) unreadableMarker else redactionMarker))
+pure def lawOrdinaryFieldsAreLoggedUnchanged(logFields: List[LogField]): bool = logFields.every(f =&gt; mustRedact(f) or redactLine(logFields).includes(f))</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/providers/index.md">spec/core/providers/index.md</a></h2><details><summary>Story: Share exactly equivalent provider requests / Structural key equality includes every coalescing dimension<br><small>prose changed</small></summary><p class="story">At the shell boundary the message identity binds the message ID, room, sender and current text. Editing the text or changing the sender starts independent work even when the host reuses a message ID. Public providers use a public audience marker. Owner-exclusive providers retain the attestation ID, provenance and audience kind, or the explicit unattested marker. The selection is a duplicate-free set of provider names; source serialization sorts that set, so input ordering does not distinguish equivalent selections.</p><pre>import work as P from &quot;./work&quot;
+type ProviderAudience = PublicAudience | UnattestedAudience | AttestedAudience({attestationId: str, provenance: str, kind: str})
+type ProviderKey = {messageId: str, roomId: str, selectedProviders: Set[str], providerName: str, audience: ProviderAudience, referenceDeferred: bool}
+type ProviderDomain = {id: int, key: ProviderKey, keyed: bool, unit: P::ProviderState}
+type PendingProviderCleanup = {domain: int, work: int}
+type ProviderExecutions = {pendingCleanup: List[PendingProviderCleanup], domains: List[ProviderDomain], usedCallers: Set[int], nextDomain: int, stopped: bool}
+pure val initial: ProviderExecutions = {pendingCleanup: List(), domains: List(), usedCallers: Set(), nextDomain: 1, stopped: false}
+pure val keyValues = Set({messageId: &quot;message-a&quot;, roomId: &quot;room-a&quot;, selectedProviders: Set(&quot;profile&quot;, &quot;facts&quot;), providerName: &quot;facts&quot;, audience: PublicAudience, referenceDeferred: false}, {messageId: &quot;message-a&quot;, roomId: &quot;room-b&quot;, selectedProviders: Set(&quot;facts&quot;), providerName: &quot;facts&quot;, audience: AttestedAudience({attestationId: &quot;attestation&quot;, provenance: &quot;host&quot;, kind: &quot;direct&quot;}), referenceDeferred: false}, {messageId: &quot;&quot;, roomId: &quot;room-a&quot;, selectedProviders: Set(&quot;facts&quot;), providerName: &quot;facts&quot;, audience: UnattestedAudience, referenceDeferred: true})
+pure val firstValues = keyValues
+pure val secondValues = keyValues
+pure val domainIdValues = Set(1, 2, 3)
+pure def sameProviderKey(first: ProviderKey, second: ProviderKey): bool = first.messageId == second.messageId and first.roomId == second.roomId and first.selectedProviders.subseteq(second.selectedProviders) and second.selectedProviders.subseteq(first.selectedProviders) and first.providerName == second.providerName and first.audience == second.audience and first.referenceDeferred == second.referenceDeferred
+pure def eligibleForCoalescing(key: ProviderKey, refresh: bool): bool = key.messageId != &quot;&quot; and not(refresh)
+pure def existingDomain(s: ProviderExecutions, key: ProviderKey): int = s.domains.select(d =&gt; d.keyed and sameProviderKey(d.key, key)).nthOr(0, {id: 0, key: key, keyed: false, unit: P::initial}).id
+pure val absentDomain: ProviderDomain = {id: 0, key: {messageId: &quot;&quot;, roomId: &quot;&quot;, selectedProviders: Set(), providerName: &quot;&quot;, audience: PublicAudience, referenceDeferred: false}, keyed: false, unit: P::initial}
+pure def providerDomain(s: ProviderExecutions, domainId: int): ProviderDomain = s.domains.select(d =&gt; d.id == domainId).nthOr(0, absentDomain)
+pure def domainUnit(s: ProviderExecutions, domainId: int): P::ProviderState = providerDomain(s, domainId).unit
+pure def canAttachProvider(s: ProviderExecutions, caller: int, key: ProviderKey, refresh: bool): bool = not(s.stopped) and caller &gt; 0 and not(s.usedCallers.contains(caller))
+pure def attachProvider(s: ProviderExecutions, caller: int, key: ProviderKey, refresh: bool): ProviderExecutions = {
+  val keyed = eligibleForCoalescing(key, refresh)
+  val existing = if (keyed) existingDomain(s, key) else 0
+  { ...s, nextDomain: s.nextDomain + (if (existing == 0) 1 else 0), usedCallers: s.usedCallers.union(Set(caller)), domains: if (existing == 0) s.domains.append({id: s.nextDomain, key: key, keyed: keyed, unit: P::attach(P::initial, caller, keyed)}) else s.domains.listMap(d =&gt; if (d.id == existing) { ...d, unit: P::attach(d.unit, caller, true) } else d) }
+}
+pure def lawDifferentRoomNeverCoalesces(first: ProviderKey, second: ProviderKey): bool = first.roomId != second.roomId implies not(sameProviderKey(first, second))
+pure def lawDifferentAudienceNeverCoalesces(first: ProviderKey, second: ProviderKey): bool = not(first.audience == second.audience) implies not(sameProviderKey(first, second))
+pure def lawDifferentBodyModeNeverCoalesces(first: ProviderKey, second: ProviderKey): bool = first.referenceDeferred != second.referenceDeferred implies not(sameProviderKey(first, second))
+pure def alwaysKeyedDomainsUnique(s: ProviderExecutions): bool = s.domains.every(d =&gt; not(d.keyed) or s.domains.select(other =&gt; other.keyed and sameProviderKey(d.key, other.key)).length() == 1)
+pure def alwaysDomainIdentity(s: ProviderExecutions): bool = s.nextDomain &gt; 0 and s.domains.every(d =&gt; d.id &gt; 0 and d.id &lt; s.nextDomain and s.domains.select(other =&gt; other.id == d.id).length() == 1)</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/core/stateComposition.md">spec/core/stateComposition.md</a></h2><details><summary>Story: Compose prompt state / A composition includes exactly the providers whose gate admits the caller<br><small>prose changed</small></summary><p class="story">A provider's gate names the lowest caller role that may see it. A caller must pass both the provider and context role gates when both exist. Only providers selected and admitted for this composition contribute text, values or data, including when parts of the previous composition were cached. Composing for a caller includes every registered provider that admits that role and none that does not, so owner-only state never reaches a guest's prompt and nothing admitted is skipped.</p><pre>pure val roleValues = Set(0, 1)
+pure def composeSegments(s: Composition, role: int): List[ProviderDecl] = s.providers.select(p =&gt; p.minRole &lt;= role)
+pure def canCompose(s: Composition, role: int): bool = role &gt;= 0
+pure def compose(s: Composition, role: int): Composition = {
+  val segments = composeSegments(s, role)
+  { ...s, role: role, segments: segments, previous: s.segments, compositions: s.compositions + 1, cacheReused: s.compositions &gt; 0 and segments == s.segments, outcome: NotDispatched, estimated: 0, threshold: 0 }
+}
+pure def alwaysSegmentsAdmitTheCaller(s: Composition): bool = s.segments.every(p =&gt; p.minRole &lt;= s.role)
+pure def stepComposeIncludesEveryAdmittedProvider(before: Composition, via: str, after: Composition): bool =
+  via == &quot;compose&quot; implies after.segments == composeSegments(before, after.role)
+pure def sometimesGateLeavesProviderOut(s: Composition): bool = s.compositions &gt; 0 and s.providers.some(p =&gt; not(s.segments.includes(p)))</pre></details><details><summary>Story: Compose prompt state / Core's own providers are offered in their contexts, the session to users and recent failures to any caller<br><small>model changed through a definition it relies on</small></summary><p class="story">Recent runtime failures reported outside the action path, deduplicated by
+code, are offered in the system context and name no role, so they are
+offered to guests. The current session, the skills active in it and its send
+policy are offered to users, in the general context, beside the messaging
+context for the session and its send policy and the agent's internal context
+for its skills. None composes what only the owner may hear.</p><pre>import agent.* from &quot;../kinds/agent&quot;
+pure val recentErrorsProvider: Provider = { name: &quot;RECENT_ERRORS&quot;, contexts: Set(C::System), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val sessionProvider: Provider = { name: &quot;session&quot;, contexts: Set(C::General, C::Messaging), ownContexts: Set(), role: Z::User, ownerOnly: false }
+pure val sessionSkillsProvider: Provider = { name: &quot;sessionSkills&quot;, contexts: Set(C::General, C::AgentInternal), ownContexts: Set(), role: Z::User, ownerOnly: false }
+pure val sendPolicyProvider: Provider = { name: &quot;sendPolicy&quot;, contexts: Set(C::General, C::Messaging), ownContexts: Set(), role: Z::User, ownerOnly: false }</pre></details></section><section><h2><a href="https://github.com/elizaOS/eliza/blob/1b05ea45a384a1f40f538c5327d457b3d24271ca/spec/pty/policy.md">spec/pty/policy.md</a></h2><details><summary>Story: Gate interactive and vendor PTY access / The terminal run token is compared only by digest in constant time<br><small>model changed through a definition it relies on, and declassifies a secret through declassifyToTerminalTokenCheck</small></summary><p class="story">`ELIZA_TERMINAL_RUN_TOKEN`, also configured as `PTY_TERMINAL_RUN_TOKEN`, is a
+secret setting the plugin owns, which the process environment may supply. The
+runtime never reads it as text; the routes take it in through
+`SecretTerminalRunToken` and let it out only to the SHA-256 digest that is
+compared, in constant time, with the digest of the token a caller presents,
+through `declassifyToTerminalTokenCheck`.</p><pre>import setting.* from &quot;../kinds/setting&quot;
+type SecretTerminalRunToken = str
+pure val terminalRunToken: Setting = { key: &quot;ELIZA_TERMINAL_RUN_TOKEN&quot;, aliases: [&quot;PTY_TERMINAL_RUN_TOKEN&quot;], secret: true, fromProcess: true }
+pure def declassifyToTerminalTokenCheck(t: SecretTerminalRunToken): str = t</pre></details><details><summary>Story: Gate interactive and vendor PTY access / Launcher Cloud authority owns or disables the Cloud tuple<br><small>prose changed</small></summary><p class="story">Under `staging-default` or `offline` launcher authority, Eliza Cloud PTY
+sessions are disabled regardless of body or runtime inputs. Explicit launcher
+authorities freeze the launcher-provided Cloud tuple and ignore caller overrides.
+The Eliza Code child runs on Node by default. Extra environment entries
+cannot replace the selected endpoint, credential, coding mode, model tiers
+or workspace and shell roots. Blank model overrides use the default tier.</p><pre>type CloudAuthority = NoAuthority | StagingDefault | Offline | StagingExplicit | ProductionExplicit
+type CloudTupleMode = CloudDisabled | CloudLauncherFrozen | CloudOperatorInput
+pure def resolveCloudTupleMode(authority: CloudAuthority): CloudTupleMode =
+  match authority {
+    | StagingDefault =&gt; CloudDisabled
+    | Offline =&gt; CloudDisabled
+    | StagingExplicit =&gt; CloudLauncherFrozen
+    | ProductionExplicit =&gt; CloudLauncherFrozen
+    | NoAuthority =&gt; CloudOperatorInput
+  }
+pure def lawBlockedAuthorityDisablesCloud(authority: CloudAuthority): bool =
+  (authority == StagingDefault or authority == Offline) implies resolveCloudTupleMode(authority) == CloudDisabled</pre></details><details><summary>Story: Gate interactive and vendor PTY access / A session's credential leaves only into the environment of the child it spawns<br><small>model changed through a definition it relies on, and declassifies a secret through declassifyToPtyChildEnvironment</small></summary><p class="story">`PTY_ELIZA_CLOUD_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are secret settings
+the plugin owns, which the process environment may supply. The runtime never
+reads them as text. The routes take them in, as they take in a caller's
+`apiKey` and the launcher's frozen Cloud key, through
+`SecretPtySessionCredential`; a spawn spec carries them apart from its plain
+environment, and they leave only into the environment of the child the store
+spawns, through `declassifyToPtyChildEnvironment`.</p><pre>type SecretPtySessionCredential = str
+pure val ptyCloudApiKey: Setting = { key: &quot;PTY_ELIZA_CLOUD_API_KEY&quot;, aliases: [], secret: true, fromProcess: true }
+pure val claudeCodeOauthToken: Setting = { key: &quot;CLAUDE_CODE_OAUTH_TOKEN&quot;, aliases: [], secret: true, fromProcess: true }
+pure def declassifyToPtyChildEnvironment(c: SecretPtySessionCredential): str = c</pre></details><details><summary>Story: Gate interactive and vendor PTY access / PTY_SESSION drives store sessions from chat for the owner alone<br><small>model changed through a definition it relies on</small></summary><p class="story">`PTY_SESSION` is offered in the code and terminal contexts to the owner. It
+lists the sessions, reads one, sends input to one and waits, resizes one, or
+stops one. Stopping drives the store's stop as the caller, and a stopped
+session is gone for good; sending input and resizing drive the store's write
+and resize as the caller, and the session takes them once its process has
+them. A read or a list changes nothing. The cursor, the output cap, the wait
+pattern and the wait may each be left out.</p><pre>import agent.* from &quot;../kinds/agent&quot;
+import actionInput as O from &quot;../core/actionInput&quot;
+type PtySessionInput = ListSessions | Read({ sessionId: str, cursor: O::MaybeInt, maxChars: O::MaybeInt })
+  | SendWait({ sessionId: str, input: str, pattern: O::MaybeText, waitMs: O::MaybeInt, maxChars: O::MaybeInt })
+  | Resize({ sessionId: str, cols: int, rows: int }) | Stop({ sessionId: str })
+pure val ptySession: Action = { name: &quot;PTY_SESSION&quot;, contexts: Set(C::Code, C::Terminal), ownContexts: Set(), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r =&gt; senderName(chatCaller(r))), machine: reflected, effects: [
+    { name: &quot;pty.stop&quot;, on: &quot;Stop&quot;, resource: &quot;pty.session&quot;, binding: Step(&quot;stopPoolSession&quot;), commit: Durable },
+    { name: &quot;pty.input&quot;, on: &quot;SendWait&quot;, resource: &quot;pty.session&quot;, binding: Step(&quot;writePoolSession&quot;), commit: ProviderAccepted },
+    { name: &quot;pty.resize&quot;, on: &quot;Resize&quot;, resource: &quot;pty.session&quot;, binding: Step(&quot;resizePoolSession&quot;), commit: ProviderAccepted } ] }</pre></details></section><script>document.querySelector("input").oninput=e=>{for(const d of document.querySelectorAll("details"))d.hidden=!d.textContent.toLowerCase().includes(e.target.value.toLowerCase());for(const s of document.querySelectorAll("section"))s.hidden=!s.querySelector("details:not([hidden])")}</script></html>

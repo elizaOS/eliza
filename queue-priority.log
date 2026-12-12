@@ -1,0 +1,31 @@
+Generated admission model. Same two spawns, enqueue, disk pressure, release, disk recovery.
+48aaf9c068
+{
+  state: {
+    activeWorkers: 1,
+    maxWorkers: 2,
+    queuedCount: 1,
+    maxQueue: 4,
+    admittedTotal: 2,
+    releasedTotal: 1,
+    diskBlocked: false
+  },
+  canBypass: true,
+  canPromote: true
+}
+1b05ea45a3
+{
+  state: {
+    activeWorkers: 1,
+    maxWorkers: 2,
+    queuedCount: 1,
+    maxQueue: 4,
+    admittedTotal: 2,
+    releasedTotal: 1,
+    diskBlocked: false
+  },
+  canBypass: false,
+  canPromote: true
+}
+ Test Files  6 passed (6)
+      Tests  81 passed (81)
