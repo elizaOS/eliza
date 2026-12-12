@@ -230,11 +230,12 @@ it.effect('Production profiles refuse non-canonical loopback first-party origins
       staging: environment("staging", "staging.example.com", "b".repeat(64), stagingOrigins),
     },
   })
-  for (const origin of ["https://127.1", "https://2130706433", "https://127.0.0.2", "https://app.localhost", "https://localhost.", "https://app.localhost.", "https://[::1]", "https://0.0.0.0", "https://[::ffff:7f00:1]"]) {
+  for (const origin of ["https://127.1", "https://2130706433", "https://127.0.0.2", "https://app.localhost", "https://localhost.", "https://app.localhost.", "https://[::1]", "https://0.0.0.0", "https://[::ffff:7f00:1]", "https://[::ffff:127.0.0.2]", "https://[::ffff:127.1.2.3]", "https://[::]", "https://[::ffff:0:0]"]) {
     assert.strictEqual(Effect.as(parseProfile(profile([origin])), "accepted") catch () => "refused", "refused")
   }
   assert.deepStrictEqual((try parseProfile(profile(["https://www.example.com"]))).environments.production.firstPartyOrigins, ["https://www.example.com"])
   assert.deepStrictEqual((try parseProfile(profile(["https://127.evil.com"]))).environments.production.firstPartyOrigins, ["https://127.evil.com"])
+  assert.deepStrictEqual((try parseProfile(profile(["https://[::ffff:128.0.0.1]"]))).environments.production.firstPartyOrigins, ["https://[::ffff:128.0.0.1]"])
   assert.deepStrictEqual((try parseProfile(profile(["https://www.example.com"], ["http://127.0.0.1:3000"]))).environments.staging.firstPartyOrigins, ["http://127.0.0.1:3000"])
 })
 
