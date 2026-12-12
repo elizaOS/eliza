@@ -20,6 +20,8 @@ import {
   ReminderUndo,
   reminderWriteRequest,
   writeReminder,
+  ReminderList as ReminderListSchema,
+  ReminderSubtask as ReminderSubtaskSchema,
   type ReminderItem,
   type ReminderList,
   type RemindersSnapshot,
@@ -397,4 +399,12 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
     assert.strictEqual(listDeletion, false)
     assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
   })
+})
+
+it.effect('Refuse a reminder list or subtask naming nothing (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(ReminderListSchema)(sampleList)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ReminderListSchema)({ ...sampleList, name: "  " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReminderSubtaskSchema)({ id: "sub-1", title: "Milk", done: false })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ReminderSubtaskSchema)({ id: "sub-1", title: "", done: false })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReminderSubtaskSchema)({ id: " ", title: "Milk", done: false })._tag, "None")
 })
