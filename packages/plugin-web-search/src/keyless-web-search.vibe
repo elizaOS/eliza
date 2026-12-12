@@ -260,7 +260,8 @@ module node {
     if (options.signal?.aborted) {
       throw new KeylessWebSearchUnavailableError({ provider, reason: "aborted" })
     }
-    const timeoutSignal = AbortSignal.timeout(Math.max(1, options.timeoutMs))
+    const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS
+    const timeoutSignal = AbortSignal.timeout(Math.max(1, timeoutMs))
     const combinedSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
     const failure = (cause: unknown): KeylessWebSearchUnavailableError =>
       isKeylessWebSearchUnavailableError(cause)
@@ -301,7 +302,10 @@ module node {
     }
     let body: string
     try {
-      body = await readTextCapped(response, options.maxResponseBytes, provider)
+      const maxResponseBytes = Number.isSafeInteger(options.maxResponseBytes) && options.maxResponseBytes > 0
+        ? options.maxResponseBytes
+        : DEFAULT_RESPONSE_BYTES
+      body = await readTextCapped(response, maxResponseBytes, provider)
     } catch (error) {
       throw failure(error)
     }

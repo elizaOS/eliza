@@ -1,0 +1,26 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { searchKeylessWeb } from "../src/keyless-web-search.vibe"
+
+function mcpResponse(text: string): Response {
+  return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } })
+}
+
+it('Fall back to bounded keyless timeout and response size (spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded")', async () => {
+  const found = await searchKeylessWeb("trains", {
+    timeoutMs: Number.NaN,
+    maxResponseBytes: Number.NaN,
+    fetchImpl: async () => mcpResponse("one result"),
+  })
+  assert.strictEqual(found?.text, "one result")
+  let refused = false
+  try {
+    await searchKeylessWeb("trains", {
+      maxResponseBytes: Number.NaN,
+      fetchImpl: async () => mcpResponse("x".repeat(300_000)),
+    })
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
