@@ -224,4 +224,33 @@ public final class PasswordVaultEntriesInstrumentedTest {
       if (keys.containsAlias(alias)) keys.deleteEntry(alias);
     }
   }
+
+  @Test public void resetUnrecoverableDeviceUnlockedVaultRemovesMarkerAndAllowsFreshSave() throws Exception {
+    android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    android.app.KeyguardManager guard = context.getSystemService(android.app.KeyguardManager.class);
+    org.junit.Assume.assumeFalse("Run on an unlocked fixture with no PIN", guard.isDeviceSecure());
+    File root = new File(context.getNoBackupFilesDir(), "password-reset-marker-" + UUID.randomUUID());
+    String alias = "eliza.password-reset-marker." + UUID.randomUUID();
+    byte[] aad = "fixture-host/passwords/reset-marker".getBytes(StandardCharsets.UTF_8);
+    String secret = "synthetic-reset-marker-7Q";
+    PasswordVaultStore vault = new PasswordVaultStore(root, alias, aad, PasswordVaultStore.KeyPolicy.deviceUnlocked(context));
+    KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
+    try {
+      vault.saveEntry(null, "Fixture", "fixture-user", Arrays.asList("https://fixture.example.test"), secret);
+      File marker = new File(root, "vault.device-unlocked-v1");
+      assertTrue(new File(root, "vault.enc").exists());
+      assertTrue(marker.exists());
+      keys.deleteEntry(alias);
+      assertTrue(vault.unrecoverable());
+      vault.resetUnrecoverable();
+      assertFalse(new File(root, "vault.enc").exists());
+      assertFalse(new File(root, "vault.enc.bak").exists());
+      assertFalse(marker.exists());
+      assertFalse(new File(root, "vault.device-unlocked-v1.bak").exists());
+      assertFalse(vault.unrecoverable());
+      vault.saveEntry(null, "Fresh", "fixture-user", Arrays.asList("https://fixture.example.test"), secret);
+      assertEquals(1, vault.entries().length());
+      assertTrue(marker.exists());
+    } finally { vault.destroy(); }
+  }
 }
