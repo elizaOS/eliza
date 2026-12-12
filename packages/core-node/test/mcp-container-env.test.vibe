@@ -1,0 +1,30 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMcpServerConfigPromise } from "../src/security/mcp-server-config.vibe"
+
+describe('validateMcpServerConfig container env hardening (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => {
+  it("rejects container env files, host env copies, and blocked env keys passed as flags", async () => {
+    const allowed = await validateMcpServerConfigPromise({
+      type: "stdio", command: "docker",
+      args: ["run", "-i", "-e", "API_KEY=fixture", "--env=APP_PROFILE=review", "alpine"],
+    })
+    assert.isNull(allowed)
+    for (const args of [
+      ["run", "--env-file", "/home/owner/.env", "alpine"],
+      ["run", "--env-file=/home/owner/.env", "alpine"],
+      ["run", "--env-host", "alpine"],
+      ["run", "-e", "NODE_OPTIONS=--require ./pwn.js", "alpine"],
+      ["run", "--env=LD_PRELOAD=/tmp/pwn.so", "alpine"],
+      ["run", "-ePATH=/tmp/bin", "alpine"],
+      ["run", "-e", "HOST_SECRET", "alpine"],
+      ["run", "--env", "HOST_SECRET", "alpine"],
+    ]) {
+      const problem = await validateMcpServerConfigPromise({ type: "stdio", command: "docker", args })
+      assert.isNotNull(problem, args.join(" "))
+    }
+    const podman = await validateMcpServerConfigPromise({
+      type: "stdio", command: "podman", args: ["run", "--env-file", "/home/owner/.env", "alpine"],
+    })
+    assert.isNotNull(podman)
+  })
+})

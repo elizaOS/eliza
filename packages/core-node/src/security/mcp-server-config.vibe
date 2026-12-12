@@ -88,6 +88,8 @@ const BLOCKED_PACKAGE_RUNNER_FLAGS = new Set([
   "--config-file",
 ])
 const BLOCKED_CONTAINER_FLAGS = new Set([
+  "--env-file",
+  "--env-host",
   "--privileged",
   "-v",
   "--volume",
@@ -277,6 +279,36 @@ function argValues(args: string[]): string[] {
   return values
 }
 
+function containerEnvRejection(args: string[]): string | null {
+  for (let index = 0; index < args.length; index += 1) {
+    const trimmed = args[index].trim()
+    let value: string | undefined
+    if (trimmed === "-e" || trimmed === "--env") {
+      value = args[index + 1]
+      index += 1
+    } else if (trimmed.startsWith("--env=")) {
+      value = trimmed.slice("--env=".length)
+    } else if (!trimmed.startsWith("--")) {
+      const cluster = /^-[A-Za-z]*?e(.*)$/.exec(trimmed)
+      if (cluster === null) continue
+      const rest = cluster[1].startsWith("=") ? cluster[1].slice(1) : cluster[1]
+      if (rest !== "") value = rest
+      else {
+        value = args[index + 1]
+        index += 1
+      }
+    } else {
+      continue
+    }
+    if (value === undefined) return "Container env must be given as KEY=value"
+    const eqIndex = value.indexOf("=")
+    if (eqIndex <= 0) return `Container env "${value}" must be given as KEY=value, not copied from the host`
+    const rejection = rejectMcpEnvEntry(value.slice(0, eqIndex), value.slice(eqIndex + 1))
+    if (rejection) return rejection
+  }
+  return null
+}
+
 function hasDataUriArg(args: string[]): boolean {
   return argValues(args).some((value) => /^data:/i.test(value))
 }
@@ -385,6 +417,8 @@ effect function validateMcpServerConfig(
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
+        const envRejection = containerEnvRejection(args)
+        if (envRejection) return envRejection
       }
       if (normalizedCommand === "deno") {
         const blockedSubcommand = hasBlockedDenoSubcommand(args)
