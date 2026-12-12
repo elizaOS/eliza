@@ -1159,3 +1159,17 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect(`Keep notes whose title and body split differently from counting as identical copies (spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind")`, effect () => {
+  const notes = notesOver(fixture())
+  const first = try notes.create({ content: "a\u0000b\nc" })
+  const second = try notes.create({ title: "a", body: "x" })
+  const edited = try notes.update({ id: second.value.note.id }, { textEdit: { field: "body", oldText: "\nx", newText: "b\u0000\nc" } })
+  assert.deepEqual([first.value.note.title, first.value.note.body], ["a\u0000b", "\nc"])
+  assert.deepEqual([edited.value.title, edited.value.body], ["a", "b\u0000\nc"])
+  const deleted = try notes.delete({ selector: "title", value: "a\u0000b" })
+  assert.equal(deleted.value.id, first.value.note.id)
+  const after = try notes.snapshot()
+  assert.deepEqual(after.notes.map((note) => note.id), [second.value.note.id])
+  assert.deepEqual((after.trash ?? []).map((entry) => entry.note.id), [first.value.note.id])
+})
