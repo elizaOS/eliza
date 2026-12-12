@@ -14,7 +14,7 @@ import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe
 import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
-import { createLocalPiiRecognizer, isLocalPiiEnabled, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
+import { createLocalPiiRecognizer, isLocalPiiEnabled, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, scanPiiLocally, setLocalPiiEnabled } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
@@ -772,5 +772,16 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     assert.isAbove(scanRequests.length, scansBeforeDisable)
 
     try promise(() => Promise.resolve(plugin.dispose?.()))
+  }
+})
+
+it.effect('Refuse a local PII scan whose route or NER threshold is outside the probability range instead of scanning with it (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  const { engine, scanRequests } = fakeEngine()
+  provide InferenceEngine = engine {
+    const models = {} as unknown as LocalModelsApi
+    assert.strictEqual(try refusalOf(scanPiiLocally(models, "Patient Nadia", { nerThreshold: 2 })), "PiiScrubRefused")
+    assert.strictEqual(try refusalOf(scanPiiLocally(models, "Patient Nadia", { nerThreshold: Number.NaN })), "PiiScrubRefused")
+    assert.strictEqual(try refusalOf(scanPiiLocally(models, "Patient Nadia", { routeThreshold: -0.1 })), "PiiScrubRefused")
+    assert.strictEqual(scanRequests.length, 0)
   }
 })
