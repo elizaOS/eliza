@@ -50,6 +50,7 @@ import {
   validateMailContext,
   type GmailReadStateClient,
 } from "../src/index.vibe"
+import { CapabilitiesWire, DraftWire, ThreadWire } from "../src/client/wire.schema.vibe"
 
 const story = {
   display: 'spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"',
@@ -361,4 +362,17 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect('Refuse an inbox thread, draft, or capability counting below zero or in fractions (spec/inbox/reads.md, "Pages keep their first read\'s identity and expose mailbox shifts")', effect () => {
+  const thread = { version: 1, threadId: "t1", historyId: "h1", total: 2, offset: 0, nextOffset: null, messages: [] }
+  assert.equal(Schema.decodeUnknownOption(ThreadWire)(thread)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ThreadWire)({ ...thread, total: -1 })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ThreadWire)({ ...thread, offset: 1.5 })._tag, "None")
+  const draft = { version: 1, id: "d1", messageId: "m1", providerDigest: "abc", content: { to: [], cc: [], bcc: [], subject: "Hi", bodyText: "Body", plainText: true, threaded: false, attachmentCount: 0 } }
+  assert.equal(Schema.decodeUnknownOption(DraftWire)(draft)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DraftWire)({ ...draft, content: { ...draft.content, attachmentCount: -2 } })._tag, "None")
+  const capabilities = { version: 1, from: "owner@example.com", kinds: [], attachmentPolicy: { mimeTypes: ["text/plain"], maxBytes: 1024 } }
+  assert.equal(Schema.decodeUnknownOption(CapabilitiesWire)(capabilities)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(CapabilitiesWire)({ ...capabilities, attachmentPolicy: { mimeTypes: [], maxBytes: -1 } })._tag, "None")
 })
