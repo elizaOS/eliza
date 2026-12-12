@@ -1,0 +1,16 @@
+// spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { dockState } from "../../src/bridges/surface.vibe"
+
+effect function refused(reply: unknown) {
+  const { cause } = try flip(tryPromise(() => dockState({ getBrowserDockState: async () => reply } as never)))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.live("Dock bounds carry a real extent (spec/os/browser/surface/dock.md, \"Each helper event fires once for the change it reports\")", () => effect {
+  assert.strictEqual(try refused({ supported: true, embedded: false, bounds: { x: 0, y: 0, width: -800, height: 600 } }), "malformed")
+  assert.strictEqual(try refused({ supported: true, embedded: false, bounds: { x: -1920, y: 0, width: 800, height: Number.POSITIVE_INFINITY } }), "malformed")
+  const dock = try promise(() => dockState({ getBrowserDockState: async () => ({ supported: true, embedded: true, bounds: { x: -1920, y: 0, width: 800, height: 600 } }) } as never))
+  assert.strictEqual(dock.bounds.width, 800)
+})
