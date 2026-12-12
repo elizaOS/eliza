@@ -213,6 +213,15 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(unsafeFiltered.sources).toEqual([
       { url: "https://safe.example/result", text: expect.stringContaining("Public status is healthy") },
     ])
+    const keyed = webSearchSourceEvidence(
+      JSON.stringify({
+        "https://example.com/keyed": "Keyed result",
+        results: [{ url: "https://safe.example/result", text: "Public", "http://127.0.0.1/admin": "local" }],
+      }),
+    )
+    expect(keyed.sourceUrls).toContain("https://example.com/keyed")
+    expect(keyed.sourceUrls).not.toContain("http://127.0.0.1/admin")
+    expect(keyed.sources).toEqual([])
 
     const parentChild = webSearchSourceEvidence(
       JSON.stringify({
