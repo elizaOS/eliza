@@ -69,4 +69,29 @@ describe("approval selection cleanup", () => {
     assert.deepStrictEqual(seen, ["approve"])
     assert.strictEqual(tasks.has(taskId), false)
   })
+
+  it("refuses any selection when persisted options are missing or malformed", async () => {
+    const { tasks, runtime } = fakeRuntime()
+    const service = new ApprovalService(runtime as never)
+    const base = {
+      name: "DEPLOY",
+      description: "Deploy?",
+      roomId,
+      tags: ["approval"],
+    }
+    const callbackFree = {
+      approvalRequest: { isAsync: true },
+      onSelectCallback: false,
+      onTimeoutCallback: false,
+    }
+    const missingId = await runtime.createTask({ ...base, metadata: { ...callbackFree } }) as UUID
+    assert.strictEqual(await rejects(() => service.handleSelection(missingId, "approve")), true)
+    assert.strictEqual(tasks.has(missingId), true)
+    const malformedId = await runtime.createTask({
+      ...base,
+      metadata: { ...callbackFree, options: [{ name: 42 }, "approve", null] },
+    }) as UUID
+    assert.strictEqual(await rejects(() => service.handleSelection(malformedId, "approve")), true)
+    assert.strictEqual(tasks.has(malformedId), true)
+  })
 })
