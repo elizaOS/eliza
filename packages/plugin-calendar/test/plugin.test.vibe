@@ -747,6 +747,8 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   assert.deepStrictEqual(span(fractionalShort), ["2030-03-21T19:00:00.500Z", "2030-03-21T19:30:00.500Z"])
   const fractionalCentis = try run("slot-3d", { subaction: "create_event", title: "Fractional centis", startAt: "2030-03-22T12:00:00.05", durationMinutes: 30 })
   assert.deepStrictEqual(span(fractionalCentis), ["2030-03-22T19:00:00.050Z", "2030-03-22T19:30:00.050Z"])
+  const pastMidnight = try run("slot-3e", { subaction: "create_event", title: "Past midnight", startAt: "2030-03-23T24:00:00.500" })
+  assert.deepStrictEqual([pastMidnight.success, at(pastMidnight.data, "code"), pastMidnight.effectReceipts?.length ?? 0], [false, "CALENDAR_TIME_INVALID", 0])
 
   const again = try run("slot-1", { subaction: "create_event", title: "Dentist", startAt: "2030-03-04T09:00" })
   const offsite = try run("slot-4a", { subaction: "create_event", title: "Offsite", startAt: "2030-03-08T08:00", durationMinutes: 540 })

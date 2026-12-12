@@ -96,7 +96,7 @@ function timeIn(sent: string, zone: string): TimeRead {
   const hour = Number(parts[4]), minute = Number(parts[5]), second = Number(parts[6] ?? "0")
   const millis = Number((parts[7] ?? "0").padEnd(3, "0"))
   const offset = parts[8] !== undefined
-  const real = date !== undefined && clockReal(hour, minute, second) && (!offset || Number.isFinite(Date.parse(sent)))
+  const real = date !== undefined && clockReal(hour, minute, second) && !(hour === 24 && millis > 0) && (!offset || Number.isFinite(Date.parse(sent)))
   const wall = date === undefined ? undefined : hour === 24 ? { ...addDaysToLocalDate(date, 1), hour: 0, minute, second } : { ...date, hour, minute, second }
   const at = !real || offset || wall === undefined ? undefined : buildUtcDateFromLocalParts(zone, wall, "reject")
   switch (instantRead(real, offset, at !== undefined)) {
