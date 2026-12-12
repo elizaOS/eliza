@@ -7,7 +7,7 @@ import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
-  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
+  atlasLayer, createAtlas, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
 } from "../src/screen/index.vibe"
 
 const owner = { id: "owner-1", organization_id: "org-1", organization: { id: "org-1", name: "Owner" } }
@@ -747,4 +747,14 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect('Places from different providers whose names split differently stay distinct in the atlas (spec/maps/screen/index.md, "Let the agent help with Maps")', effect () => {
+  const atlas = createAtlas()
+  const spot = (providerId: string, id: string, name: string) => ({
+    name, category: "place", at: { lat: 37_774_900, lng: -122_419_400 }, providerId, id, google: false,
+  })
+  const first = atlas.numberOf(spot("a/b", "c", "First"))
+  const second = atlas.numberOf(spot("a", "b/c", "Second"))
+  try checked([first !== second, atlas.spot(first)?.name, atlas.spot(second)?.name], [true, "First", "Second"])
 })
