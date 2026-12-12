@@ -98,7 +98,9 @@ it.effect('Wake listening starts with granted lease, rotates lease on audio devi
     try observeWakeTranscript(() => lease, (event) => { transcripts.push(event) }, port)
 
     emitWakeWord({ wakeWord: "hey eliza", command: "play music", transcript: "hey eliza play music", postGap: 0.35 })
+    emitWakeWord({ wakeWord: "hey eliza", command: "bad confidence", transcript: "hey eliza bad confidence", postGap: 0.35, confidence: 2 })
     emitTranscript({ transcript: "play music", isFinal: true, segments: [{ text: "play music", start: 0, duration: 0.5, isFinal: true }] })
+    emitTranscript({ transcript: "bad segment", isFinal: true, confidence: 0.5, segments: [{ text: "bad segment", start: -1, duration: 0.5, isFinal: true }] })
 
     lease = try setWakeAudioDevice(lease, "mic-2", "listener-2", port)
 
