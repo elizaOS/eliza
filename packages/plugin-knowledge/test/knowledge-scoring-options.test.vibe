@@ -1,0 +1,16 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { scoreChunksBm25AndCosine } from "../src/retrieval.vibe"
+
+it.effect('Keep BM25 scoring finite when its tuning options are not real tuning values (spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document\'s removal state")', effect () => {
+  const chunks = [{ chunkId: "d#0", docId: "d", index: 0, text: "alpha beta", tokens: ["alpha", "beta"] }]
+  try Effect.try(() => {
+    const ordinary = scoreChunksBm25AndCosine("alpha", chunks)
+    assert.equal(ordinary.length, 1)
+    assert.isTrue(Number.isFinite(ordinary[0]?.score ?? Number.NaN))
+    const tuned = scoreChunksBm25AndCosine("alpha", chunks, { k1: -1, b: 2, lexicalWeight: Number.NaN, semanticWeight: -3 })
+    assert.equal(tuned.length, 1)
+    assert.isTrue(Number.isFinite(tuned[0]?.score ?? Number.NaN))
+    assert.isTrue((tuned[0]?.score ?? 0) > 0)
+  })
+})
