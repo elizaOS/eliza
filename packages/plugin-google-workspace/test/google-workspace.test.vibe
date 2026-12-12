@@ -270,7 +270,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const calDelete = try runAction({ action: "calendar_delete", accountId: "work", calendarId: "primary", eventId: "evt-2" })
       const driveList = try runAction({ action: "drive_list", accountId: "work", query: "name contains 'spec'" })
       const driveRead = try runAction({ action: "drive_fetch", accountId: "work", fileId: "file-1" })
-      const driveUpload = try runAction({ action: "drive_upload", accountId: "work", name: "report.txt", mimeType: "text/plain", content: "hello drive" })
+      const driveUpload = try runAction({ action: "drive_upload", accountId: "work", name: "report.txt", mimeType: "text/plain\r\nX-Injected: yes", content: "hello\r\n--eliza_workspace_drive_boundary\r\nworld" })
       const meetGet = try runAction({ action: "meet_get", accountId: "work", meetingCode: "abc-defg-hij" })
       const contacts = try runAction({ action: "contacts_search", accountId: "work", query: "Ada" })
       try Effect.try(() => {
@@ -281,6 +281,10 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(server.state.sentMessages.length, 1)
         assert.strictEqual(server.state.createdEvents.length, 1)
         assert.strictEqual(server.state.uploadedFiles.length, 1)
+        assert.include(server.state.uploadedFiles[0] ?? "", "hello\r\n--eliza_workspace_drive_boundary\r\nworld")
+        assert.notInclude(server.state.uploadedFiles[0] ?? "", "\r\nX-Injected:")
+        assert.include(server.state.uploadedFiles[0] ?? "", '"mimeType":"application/octet-stream"')
+        assert.isTrue((server.state.uploadedFiles[0] ?? "").startsWith("--eliza_workspace_drive_boundary-x\r\n"))
       })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
       try Effect.try(() => {
