@@ -119,6 +119,22 @@ module walk {
       ctx.ancestors.add(value)
       try {
         const fragments: string[] = value instanceof Error ? [formatErrorFragment(value)] : []
+        if (value instanceof Map) {
+          for (const [key, entry] of value) {
+            reserveEdge(ctx)
+            const keyText = flattenTextValuesWithAncestors(key, depth + 1, ctx).join(", ")
+            const entryText = flattenTextValuesWithAncestors(entry, depth + 1, ctx).join(", ")
+            if (entryText) fragments.push(keyText ? `${keyText}: ${entryText}` : entryText)
+          }
+          return fragments
+        }
+        if (value instanceof Set) {
+          for (const entry of value) {
+            reserveEdge(ctx)
+            fragments.push(...flattenTextValuesWithAncestors(entry, depth + 1, ctx))
+          }
+          return fragments
+        }
         const record = value as Record<string, unknown>
         for (const key in record) {
           reserveEdge(ctx)
