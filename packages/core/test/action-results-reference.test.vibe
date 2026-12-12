@@ -1,0 +1,37 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { trimActionResultForPromptState } from "../src/utils/action-results.vibe"
+
+it("does not re-append the full-output reference on repeated trims (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const once = trimActionResultForPromptState({
+    success: true,
+    text: "done",
+    data: { fullOutputPath: "output-1" },
+  })
+  const twice = trimActionResultForPromptState(once)
+  const thrice = trimActionResultForPromptState(twice)
+  assert.strictEqual(once.text, "done\n\nFull output: output-1")
+  assert.strictEqual(twice.text, once.text)
+  assert.strictEqual(thrice.text, once.text)
+})
+
+it("labels the error reference as the full error on repeated trims (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const once = trimActionResultForPromptState({
+    success: false,
+    error: "boom",
+    data: { fullErrorPath: "error-1" },
+  })
+  const twice = trimActionResultForPromptState(once)
+  const thrice = trimActionResultForPromptState(twice)
+  assert.strictEqual(once.error, "boom\n\nFull error: error-1")
+  assert.strictEqual(twice.error, once.error)
+  assert.strictEqual(thrice.error, once.error)
+})
+
+it("leaves a result without a reference unchanged (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const result = trimActionResultForPromptState({
+    success: true,
+    text: "done",
+  })
+  assert.strictEqual(result.text, "done")
+})
