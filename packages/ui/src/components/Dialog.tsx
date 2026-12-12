@@ -20,6 +20,11 @@ export const DialogTrigger = DialogPrimitive.Trigger;
 /** Closes the dialog; pass `asChild` to use a `Button`. */
 export const DialogClose = DialogPrimitive.Close;
 
+/** The close button's accessible name: a blank label falls back to the default. */
+export function dialogCloseLabel(closeLabel: string): string {
+  return closeLabel.trim() === "" ? "Close" : closeLabel;
+}
+
 /** The panel over a dimmed page. Needs a `DialogTitle`; Escape and the close button dismiss it. */
 export function DialogContent({ closeLabel = "Close", className, children, ...props }: DialogContentProps) {
   return (
@@ -31,7 +36,7 @@ export function DialogContent({ closeLabel = "Close", className, children, ...pr
         {...props}
       >
         {children}
-        <DialogPrimitive.Close aria-label={closeLabel} className={cn(focusRing, "absolute top-4 right-4 rounded-sm text-muted-foreground hover:text-foreground")}>
+        <DialogPrimitive.Close aria-label={dialogCloseLabel(closeLabel)} className={cn(focusRing, "absolute top-4 right-4 rounded-sm text-muted-foreground hover:text-foreground")}>
           <svg aria-hidden viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-4">
             <path d="m3 3 10 10M13 3 3 13" />
           </svg>
