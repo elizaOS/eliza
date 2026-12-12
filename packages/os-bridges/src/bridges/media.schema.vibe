@@ -136,7 +136,8 @@ const OwnedAlbum = Schema.Struct({
   revision: AlbumRevision,
   count: Count.check(Schema.isLessThanOrEqualTo(memberCapacity)),
   memberIds: Schema.Array(MediaId).check(Schema.isMaxLength(memberCapacity)),
-})
+}).check(Schema.makeFilter((album) =>
+  album.count === album.memberIds.length && new Set(album.memberIds).size === album.memberIds.length))
 export const AlbumList = Schema.Struct({ items: Schema.Array(OwnedAlbum).check(Schema.isMaxLength(albumCapacity)) })
 export const AlbumWritten = Schema.Struct({ status: Schema.Literals(["saved", "deleted"]), id: AlbumId, revision: AlbumRevision })
 
