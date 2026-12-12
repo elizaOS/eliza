@@ -53,6 +53,7 @@ import {
   readTranscriptRow,
   redactMeetingUrl,
   resolveMeetingRuntimeSupport,
+  resolveMeetingUrl,
   s16leToFloat32,
   scrapeGoogleMeetState,
   selectSessionForViewer,
@@ -349,6 +350,11 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("We agreed to migrate meetings onto Vibestack."), false))
+      const linkedMessage = { content: { text: "join https://meet.google.com/abc-defg-hij" } } as Memory
+      try Effect.try(() => {
+        assert.strictEqual(resolveMeetingUrl(linkedMessage, { meetingUrl: "https://example.com/not-a-meeting" }), null)
+        assert.isNotNull(resolveMeetingUrl(linkedMessage, {}))
+      })
 
       const raw = try Effect.try(() => concatFloat32([new Float32Array([0.25, -0.5]), new Float32Array([0.75])]))
       const wav = try Effect.try(() => float32ToWav(raw, 16000))
