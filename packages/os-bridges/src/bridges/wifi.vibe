@@ -28,11 +28,13 @@ const ANSWERED: HostFacts = { foreground: true, unlocked: true, focused: true, g
 
 const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
 
+const SignalStrength = Schema.Int.check(Schema.isLessThanOrEqualTo(0))
+const FrequencyMhz = Schema.Int.check(Schema.isGreaterThan(0))
 schema Network {
   ssid: string
   bssid: string
-  rssi: number
-  frequency: number
+  rssi: SignalStrength
+  frequency: FrequencyMhz
   capabilities: string
   secured: boolean
   security?: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
@@ -40,15 +42,15 @@ schema Network {
 schema Offer {
   ssid: string
   bssid: string
-  rssi: number
-  frequency: number
+  rssi: SignalStrength
+  frequency: FrequencyMhz
   capabilities: string
   secured: boolean
   security: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
 }
 schema Permission { location: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
 schema Capabilities { sdk: number; approvedJoin: boolean; internetPanel: boolean }
-schema Radio { enabled: boolean; connected: boolean; rssi: number | null }
+schema Radio { enabled: boolean; connected: boolean; rssi: Schema.NullOr(SignalStrength) }
 schema Connected { network: Network | null }
 schema Scan { networks: Offer[] }
 schema Change { success: boolean; message?: string }
