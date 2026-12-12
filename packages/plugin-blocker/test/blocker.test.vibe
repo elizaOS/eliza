@@ -305,3 +305,26 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('A focus block started under a padded owner id is found and cleared under the unpadded id, and a padded reserved identity names no owner (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
+  const backend: FocusBackend.Shape = {
+    effect apply() { return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus({ ownerId: owner(" owner-padded "), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 60_000 })
+    const seen = try reconcileFocus("owner-padded", "WebsiteBlock")
+    const cleared = try clearFocus(owner("owner-padded"), "WebsiteBlock", block.generation, false)
+    const reserved = try (enableFocus({ ownerId: owner(" device "), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 60_000 }) catch () => "refused")
+    const blank = try (enableFocus({ ownerId: owner("   "), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 60_000 }) catch () => "refused")
+    try equal({ ownerId: block.ownerId, seen: [seen.phase, seen.generation], cleared: cleared.phase, reserved, blank }, {
+      ownerId: "owner-padded",
+      seen: ["Blocking", block.generation],
+      cleared: "BlockIdle",
+      reserved: "refused",
+      blank: "refused",
+    })
+  }
+})
