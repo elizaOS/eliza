@@ -1,0 +1,16 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatLocationText, toLocationContext } from "../src/utils/channel-utils.vibe"
+
+it.effect('channel-utils keeps a location source and its live flag in agreement (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const at = { latitude: 37.7749, longitude: -122.4194 }
+  try Effect.try(() => assert.deepStrictEqual([
+    toLocationContext({ ...at, source: "live", isLive: false }).LocationIsLive,
+    toLocationContext({ ...at, source: "live", isLive: false }).LocationSource,
+    toLocationContext({ ...at, source: "place", isLive: true, name: "Home" }).LocationSource,
+    toLocationContext({ ...at, source: "place", isLive: true, name: "Home" }).LocationIsLive,
+    toLocationContext({ ...at, source: "place", name: "Home" }).LocationSource,
+    toLocationContext({ ...at }).LocationIsLive,
+    formatLocationText({ ...at, source: "place", isLive: true, name: "Home" }).startsWith("🛰 Live location:"),
+  ], [true, "live", "live", true, "place", false, true]))
+})
