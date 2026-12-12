@@ -386,11 +386,26 @@ effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOpti
     }
     const pending = approvals.pending.get(taskId)
     if (pending?.cancelling || (!pending && !isCallbackFreeAsync(task))) throw callbackUnavailable(taskId)
+    const request = pending?.request
+    const persistedOptions = task.metadata?.options
+    const offeredOptions: readonly { name: string }[] | undefined = request?.options
+      ?? (Array.isArray(persistedOptions)
+        ? (persistedOptions as unknown[]).filter(
+          (option): option is { name: string } =>
+            typeof option === "object" && option !== null
+            && typeof (option as { name: unknown }).name === "string",
+        )
+        : undefined)
+    if (offeredOptions && !offeredOptions.some((option) => option.name === selectedOption)) {
+      throw new ElizaError("Approval selection is not one of the offered options", {
+        code: "APPROVAL_INVALID_OPTION",
+        context: { taskId, selectedOption },
+      })
+    }
     if (pending) {
       approvals.pending.delete(taskId)
       pending.timer?.interruptUnsafe()
     }
-    const request = pending?.request
     const isCancel = isCancelApprovalOption(request?.options, selectedOption)
     logger.info(
       {
