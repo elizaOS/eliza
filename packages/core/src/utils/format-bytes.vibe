@@ -14,13 +14,17 @@ export function formatByteSize(
   bytes: number | null | undefined,
   options: ByteSizeFormatterOptions = {},
 ): string {
+  const sanePrecision = (value: number | undefined): number =>
+    value === undefined || !Number.isFinite(value) || value < 0
+      ? 1
+      : Math.min(100, Math.floor(value))
   const {
     unknownLabel = "unknown",
     precision,
-    kbPrecision = precision ?? 1,
-    mbPrecision = precision ?? 1,
-    gbPrecision = precision ?? 1,
-    tbPrecision = precision ?? 1,
+    kbPrecision = precision,
+    mbPrecision = precision,
+    gbPrecision = precision,
+    tbPrecision = precision,
   } = options
 
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
@@ -28,10 +32,10 @@ export function formatByteSize(
   }
 
   const units = [
-    { size: 1024 ** 4, suffix: "TB", precision: tbPrecision },
-    { size: 1024 ** 3, suffix: "GB", precision: gbPrecision },
-    { size: 1024 ** 2, suffix: "MB", precision: mbPrecision },
-    { size: 1024, suffix: "KB", precision: kbPrecision },
+    { size: 1024 ** 4, suffix: "TB", precision: sanePrecision(tbPrecision) },
+    { size: 1024 ** 3, suffix: "GB", precision: sanePrecision(gbPrecision) },
+    { size: 1024 ** 2, suffix: "MB", precision: sanePrecision(mbPrecision) },
+    { size: 1024, suffix: "KB", precision: sanePrecision(kbPrecision) },
   ]
   for (const [index, unit] of units.entries()) {
     if (bytes < unit.size) continue
