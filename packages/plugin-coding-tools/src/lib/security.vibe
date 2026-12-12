@@ -1348,6 +1348,8 @@ interface ShellReport {
   readonly output: string
 }
 
+const pnpmScope = /^Scope: (?:all \d+|\d+(?: of \d+)?)(?: workspace)? projects$/
+
 function verificationKind({ command, output, exitCode }: ShellReport): string | undefined {
   if (/[;&|<>#$`\r\n]/.test(command) || /^\s*\S*["']/.test(command)) return undefined
   const tokens = splitShellArgs(command)
@@ -1368,11 +1370,21 @@ function verificationKind({ command, output, exitCode }: ShellReport): string | 
     if (runner === "pnpm" && exitCode === 0) {
       const script = tokens[index]
       const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token === "-F")
-      if (filtered && packageScript && script === "test" && !output.trim()) return undefined
-      if (output.includes("No projects") || output.includes("None of the selected packages")) {
-        const lines = plainTerminalText(output).trim().split(/[\r\n]+/)
-        if (lines.every((line) => /^No projects (?:matched the filters(?: ".+")?|found) in ".+"$/.test(line)
-          || (packageScript && line === `None of the selected packages has a "${script}" script`))) return undefined
+      const needsTestOutput = filtered && packageScript && script === "test"
+      if (needsTestOutput || output.includes("No projects") || output.includes("None of the selected packages")) {
+        let missing = needsTestOutput
+        for (const [raw] of output.matchAll(/[^\r\n]+/g)) {
+          const line = (raw.includes("\x1b") ? plainTerminalText(raw) : raw).trim()
+          if (!line || pnpmScope.test(line) || /^No projects matched the filters ".+" in ".+"$/.test(line)) continue
+          if (/^No projects (?:matched the filters|found) in ".+"$/.test(line)
+            || (packageScript && line === `None of the selected packages has a "${script}" script`)) {
+            missing = true
+            continue
+          }
+          missing = false
+          break
+        }
+        if (missing) return undefined
       }
     }
   } else if (/^python[3]?$/.test(runner) && tokens[1] === "-m") {
@@ -1397,8 +1409,15 @@ function verificationKind({ command, output, exitCode }: ShellReport): string | 
 function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
   let completed: boolean | undefined
   let discovered: boolean | undefined
+  let workspace = false
   for (const [raw] of output.matchAll(/[^\r\n]+/g)) {
-    const line = (raw.includes("\x1b") ? plainTerminalText(raw) : raw).trim()
+    const text = (raw.includes("\x1b") ? plainTerminalText(raw) : raw).trim()
+    if (pnpmScope.test(text)) {
+      workspace = true
+      continue
+    }
+    if (workspace && text.includes(" test$ ")) continue
+    const line = workspace ? text.replace(/^.+? test:\s+/, "") : text
     if (/^(?:[#ℹ]\s+fail\s+[1-9]\d*\b|test result: FAILED\.)/i.test(line)) return "failed"
     const pytest = /^=*\s*\d+\s+(?:passed|skipped|failed|deselected|errors?)\b.*\bin [\d.]+s\b/i.test(line)
     if (pytest || /^(?:Tests|Test Files|Test Suites):?\s+\d+\s+(?:failed|passed|skipped|todo)\b/i.test(line)) {
