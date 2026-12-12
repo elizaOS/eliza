@@ -334,3 +334,24 @@ Jobs 150581773239, 150581773372 and 150581773270 reported TS2304 at packages/plu
 Focused direct proof rerun on 69a07f1fbe
 pnpm test vibestack/targets/test/dafny-direct.test.ts --maxWorkers=1 --maxConcurrency=1 -t "verifies existing repo .proof.dfy|verifies examples/fullstack server.proof.dfy"
 Both examples hit the original 180-second limit.
+
+Unfiltered at 39f5d0e60a with the original test deadlines
+pnpm -C packages/agent-host test test/bundle.test.vibe test/bundle-smoke.test.vibe --maxWorkers=2
+Test Files  2 passed (2)
+Tests  10 passed (10)
+Total time 555.95 seconds. The two required build journeys took 158.482 and 154.222 seconds in series. They exceeded the 300-second QA batch budget by 12.704 seconds on their own in this run. This does not supersede either failed QA run. No time limit changed.
+The bundle build still warned about direct eval and an absent optional named plugin export alongside the working default export. The load, action and manifest checks passed. The source builds reported 129.0 s and 122.9 s in the bundler, including 120.8 s and 116.3 s in JavaScript hooks. Overlapping hook calls prevent attribution to a single plugin.
+
+Core Handoff on e11a6659ea
+Full verification reported 60.329 seconds for encoding stability. A retry of the entire file passed 11 of 12 tests and reported 60.353 seconds for the same property.
+pnpm -C packages/core test .cache/generated/tests/gen/core__connectorHandoff.effect.test.ts --maxWorkers=1 -t 'Handoff: encoding is stable'
+Test Files  1 passed (1)
+Tests  1 passed | 11 skipped (12)
+Isolated time 55.875 s. This is a filtered diagnostic and supplies no full-suite receipt.
+
+Studio on 0710a2c86b
+The first Studio suite passed the three journeys. When the check stage ran them again, two reached the 180-second limit. The preview returned no commands. The integrated version removes the separate short TCP precheck for localhost and keeps the app identity probe. The failing log cannot tell which lookup failed.
+pnpm -C vibestack/studio test test/studio.test.vibe -t 'the app runs beside a check' --maxWorkers=1
+Test Files  1 passed (1)
+Tests  1 passed | 11 skipped (12)
+The preview journey passed on the original revision in 43.095 seconds. Full verification failed.
