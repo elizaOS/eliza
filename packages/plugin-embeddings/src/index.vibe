@@ -74,6 +74,7 @@ export {
   getNumericSetting,
   getSetting,
   hasEmbeddingConfig,
+  embeddingEndpointForLog,
   hasExplicitDimensions,
   logResolvedConfig,
   shouldEnable,
