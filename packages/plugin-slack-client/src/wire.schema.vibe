@@ -1,6 +1,7 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
 export const slackUploadMaxBodyBytes = 6_291_456
@@ -11,8 +12,8 @@ export const SlackConversationKind = Schema.Literals(["channel", "private", "dir
 export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
-export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
-export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
+export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: NonBlank, state: NonBlank, expiresAt: Count })
+export const SlackSignInReturnWire = Schema.Struct({ code: NonBlank, state: NonBlank })
 export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
 
 export const SlackConversationWire = Schema.Struct({
@@ -181,8 +182,8 @@ export const SlackReviseWire = Schema.Struct({ text: Text })
 export const SlackApproveWire = Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })
 
 export const SlackActivityWire = Schema.Struct({
-  sequence: Count, kind: Schema.Literals(["message", "accounts", "counts", "draft"]), accountId: Text,
-  channel: Schema.optionalKey(Text), ts: Schema.optionalKey(Text), notice: Schema.optionalKey(Schema.Literals(["direct", "mention", "thread"])),
+  sequence: Count, kind: Schema.Literals(["message", "accounts", "counts", "draft"]), accountId: NonBlank,
+  channel: Schema.optionalKey(NonBlank), ts: Schema.optionalKey(NonBlank), notice: Schema.optionalKey(Schema.Literals(["direct", "mention", "thread"])),
 })
 export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
 
@@ -198,8 +199,8 @@ export const SlackRunCommandWire = Schema.Struct({
 export const SlackCommandResultWire = Schema.Struct({
   ok: Schema.Literal(true),
   kind: Schema.Literals(["posted", "updated", "left", "muted"]),
-  message: Text,
-  ts: Schema.optionalKey(Text),
+  message: NonBlank,
+  ts: Schema.optionalKey(NonBlank),
 })
 
 export const SlackFailureWire = Schema.Struct({ error: Schema.Struct({ code: Text, message: Text }) })
