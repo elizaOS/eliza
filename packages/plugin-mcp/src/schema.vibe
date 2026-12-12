@@ -75,6 +75,7 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       if (projected.anyOf !== undefined && projected.description === undefined) projected.anyOf.forEach(pushBranch)
       else pushBranch(projected)
     }
+    if (node.nullable === true) pushBranch({ type: "null" })
     return branches.length === 1 ? { ...branches[0], ...description } : { anyOf: branches, ...description }
   }
   const names = directTypeNames(node) ?? []

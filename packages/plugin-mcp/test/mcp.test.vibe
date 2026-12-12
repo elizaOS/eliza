@@ -261,6 +261,10 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
   const resolveTarget = try planned("resolve_target")
   const setPayload = try planned("set_payload")
   const topLevelBooleans = try Effect.try(() => mcpToolParameters({ type: "object", properties: { blocked: false, open: true } }).map((entry) => [entry.name, entry.description]))
+  const nullableUnions = try Effect.try(() => mcpToolParameters({ type: "object", properties: {
+    value: { anyOf: [{ type: "string" }], nullable: true },
+    already: { oneOf: [{ type: "integer" }, { type: "null" }], nullable: true },
+  } }).map((entry) => entry.schema))
   const deepUnion = try Effect.try(() => {
     let node: Record<string, unknown> = { type: "string" }
     for (let level = 0; level < 10_000; level++) node = { anyOf: [node] }
@@ -274,6 +278,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     setFlagsDescription: setFlags?.properties.flags?.description,
     setFlagsEmptyDescription: setFlags?.properties.empty?.description,
     topLevelBooleans,
+    nullableUnions,
     deepUnion,
     nestRootDescription: nest?.properties.root?.description,
     nestExactDescription: nest?.properties.exact?.description,
@@ -306,6 +311,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
       setFlagsDescription: 'Feature flags JSON schema: {"type":"object","description":"Feature flags","properties":{"active":{"type":"boolean"},"legacy":false}}',
       setFlagsEmptyDescription: 'JSON schema: {"type":"array","items":false}',
       topLevelBooleans: [["blocked", "JSON schema: false"], ["open", ""]],
+      nullableUnions: [{ anyOf: [{ type: "string" }, { type: "null" }] }, { anyOf: [{ type: "integer" }, { type: "null" }] }],
       deepUnion: { types: ["string", "number", "boolean", "null", "object", "array"], described: true },
       nestRootDescription: `JSON schema: ${JSON.stringify(deep(7))}`,
       nestExactDescription: undefined,
