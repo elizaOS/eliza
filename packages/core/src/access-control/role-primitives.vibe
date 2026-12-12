@@ -12,7 +12,7 @@ export const ROLE_RANK = ranked(roleNames)
 export const CANONICAL_ROLE_RANK = ranked<RoleGateRole>(["NONE", ...roleNames.flatMap((name) => [...new Set([name, gateRoleKey(name) as RoleGateRole])])])
 
 export function hasAtLeastRole(role: string | undefined | null, minRole: RoleGateRole): boolean {
-  return gateRoleRank((role ?? "").toUpperCase()) >= gateRoleRank(minRole)
+  return gateRoleRank((role ?? "").trim().toUpperCase()) >= roleRank(minRole)
 }
 
 export function isAdminRank(role: string | undefined | null): boolean {
