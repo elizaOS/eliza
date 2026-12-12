@@ -51,7 +51,7 @@ const refusals: Record<Exclude<WalletStatus["custody"], "ready" | "none">, strin
 type Transfer = Extract<WalletActionInput, { readonly tag: "Quote" | "Request" }>
 
 function transferOf(asked: Transfer): WalletTransferInput {
-  return { family: asked.chain === "Evm" ? "EvmWallet" : "SolanaWallet", token: asked.token.tag === "SomeText" ? asked.token.given : "", recipient: asked.recipient.trim(), amount: asked.amount.trim() }
+  return { family: asked.chain === "Evm" ? "EvmWallet" : "SolanaWallet", token: asked.token.tag === "SomeText" ? asked.token.given.trim() : "", recipient: asked.recipient.trim(), amount: asked.amount.trim() }
 }
 
 type Answer<F> = Handled<F> | Refused

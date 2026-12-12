@@ -756,7 +756,7 @@ it.live(`The agent reads the wallet and asks for a token transfer, and only the 
     const { chain, wallet, routes, account } = try world()
     const transfer = { chain: "evm", token: chain.token, recipient: chain.recipient }
     const holdings = try acted(wallet, OWNER, { subaction: "holdings" })
-    const quoted = try acted(wallet, OWNER, { subaction: "quote", ...transfer, amount: "2.5" })
+    const quoted = try acted(wallet, OWNER, { subaction: "quote", ...transfer, token: ` ${chain.token} `, amount: "2.5" })
     const refusedAsks = [
       try acted(wallet, OWNER, { subaction: "request", ...transfer, amount: "0.0000001" }),
       try acted(wallet, OWNER, { subaction: "request", ...transfer, amount: "0" }),
