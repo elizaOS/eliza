@@ -706,6 +706,15 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.ok(bounded.text.length <= 400))
         try Effect.try(() => assert.strictEqual(bounded.window.hasMore, true))
         try Effect.try(() => assert.ok(bounded.nextOffset !== null && bounded.nextOffset > 10))
+    const emojiWindow = formatBoundedTranscriptWindow(
+      [{ id: "seg-emoji", speakerLabel: "Speaker", startMs: 0, endMs: 1000, text: "😀x", words: [] }],
+      { maxChars: 18 },
+    )
+    try Effect.try(() => assert.ok(emojiWindow.text.length <= 18))
+    try Effect.try(() => {
+      const lastCode = emojiWindow.text.charCodeAt(emojiWindow.text.length - 1)
+      assert.ok(lastCode < 0xd800 || lastCode > 0xdbff)
+    })
       }
       const cleanup = Effect.ignore(
         Effect.andThen(
