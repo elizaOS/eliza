@@ -10,7 +10,7 @@ module node {
   }
 
   export function fileExtension(name: string): string {
-    const suffixes = name.toLowerCase().split(".").slice(1)
+    const suffixes = name.replace(/[. ]+$/, "").toLowerCase().split(".").slice(1)
     const library = suffixes.lastIndexOf(sharedLibraryExtension)
     if (library >= 0 && suffixes.slice(library + 1).every((suffix) => /^\d+$/.test(suffix))) return sharedLibraryExtension
     return suffixes.at(-1) ?? ""
