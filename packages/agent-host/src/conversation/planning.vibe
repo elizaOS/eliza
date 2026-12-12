@@ -901,12 +901,12 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     const identity = operationIdentity(call, params, named)
     const previous = settlements.get(identity) ?? "ToolOpen"
     const dispatch = toolDispatch(seen.has(identity), typeof previous === "object" ? "ToolSucceeded" : previous)
+    seen.add(identity)
     if (dispatch !== "FreshCall") {
       const text = dispatch === "RetryRefused" ? "This exact operation cannot be retried. Use a different valid operation or correct its arguments."
         : "This turn already has a result for the same operation. Use that result and do not repeat the call."
       return { kind: "done", call, result: { success: false, text, data: { executionStatus: "not_started", code: dispatch } } }
     }
-    seen.add(identity)
     if (call.name === TOOL_SEARCH_NAME || call.name === GET_LIVE_CONTEXT_NAME) {
       return { kind: "meta", call, params, identity }
     }

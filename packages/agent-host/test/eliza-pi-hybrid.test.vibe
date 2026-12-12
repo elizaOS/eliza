@@ -182,7 +182,7 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   const version = { name: "SHELL", arguments: { command: "node --version" } }
   try Effect.sync(() => cloud.replaceScript(
     toolCalls("", verify, version, { name: "EDIT", arguments: { new_string: "outside" } }),
-    toolCalls("", verify, { name: "EDIT", arguments: { new_string: "v2" } }),
+    toolCalls("", verify, { name: "EDIT", arguments: { new_string: "v2" } }, verify),
     toolCalls("", { name: "run_action", arguments: { action: "SHELL", args: verify.arguments } }, verify, version),
     text("[answer] The checks passed before and after the edit."),
   ))
@@ -192,7 +192,11 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
       const result = JSON.parse(String(content)) as { success: boolean; text?: string; data?: { code?: string }; verification?: { status: string } }
       return result.verification ? [result.text, result.verification.status] : result.data?.code ?? result.success
     })
-    assert.deepStrictEqual(results, [["v1", "passed"], true, true, "AlreadySettled", true, ["v2", "passed"], "DuplicateInBatch", "AlreadySettled"])
+    assert.deepStrictEqual(results, [
+      ["v1", "passed"], true, true,
+      "AlreadySettled", true, "DuplicateInBatch",
+      ["v2", "passed"], "DuplicateInBatch", "AlreadySettled",
+    ])
   })
   const offered = () => completionsOf(cloud).at(-1)?.tools?.map((item) => item.function.name).filter((name) => name.startsWith("PROJECT_")) ?? []
   const denied = try scoped(effect {
