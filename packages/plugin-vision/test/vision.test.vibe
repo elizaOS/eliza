@@ -152,6 +152,7 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
           "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
           "5\t1\t1\t1\t1\t1\t3000\t1000\t400\t100\t95\tSubmit",
           "5\t1\t1\t1\t1\t2\t4001\t2201\t95\t103\t95\tEdge",
+          "5\t1\t1\t1\t1\t3\t\t1000\t400\t100\t95\tGhost",
         ].join("\n"),
       }),
     })
