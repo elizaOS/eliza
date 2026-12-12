@@ -19,6 +19,7 @@ import {
   plugin,
   resolveCloudFundingUrl,
   resolveEffectiveCloudModels,
+  validateCloudOrigin,
 } from "../src/index.vibe"
 
 module node {
@@ -248,6 +249,9 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       try Effect.try(() => {
         assert.isNotNull(svc)
         assert.deepStrictEqual(expandCatalogAliases(["openai/gpt-4.1-mini", "elizaos/gpt-4.1"]), ["openai/gpt-4.1-mini", "gpt-4.1-mini", "elizaos/gpt-4.1", "gpt-4.1"])
+        assert.deepStrictEqual(validateCloudOrigin("http://localhost.:8080"), { origin: "http://localhost.:8080", allowed: true })
+        assert.deepStrictEqual(validateCloudOrigin("http://[::ffff:127.0.0.1]:8080"), { origin: "http://[::ffff:7f00:1]:8080", allowed: true })
+        assert.strictEqual(validateCloudOrigin("http://localhost.evil.example:8080").allowed, false)
       })
       const status1 = try accountStatus(runtime)
       try Effect.try(() => {
