@@ -1,5 +1,5 @@
 {
-  "revision": "418a1d5f819ca9a4b2e84ccb11bab811d6b03db0",
+  "revision": "8023845c64a6312e78ae7b902800a26491a67ce5",
   "command": "node vibestack/spec.ts qa trace --json",
   "exitCode": 1,
   "summary": {

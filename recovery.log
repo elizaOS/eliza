@@ -517,3 +517,118 @@ packages/agent-host/test/bundle.test.vibe
 Repository trace {"incomplete": 8, "linked": 1162, "modelOnly": 1, "passing": 1, "total": 1171}
 Only matching receipts demonstrate execution. The 104 linked agent stories include this bundle story.
 Only the aggregate verify job remained queued on the superseded tooling revision 6837717a6b. Cancelling run 48976425929 released the queue for 48980677787 on 7272f7d009.
+
+Follow-up verification of empty workspace commands
+Mismatched package name. All four commands returned zero.
+test 0 No projects matched the filters in "workspace"
+build 0 No projects matched the filters in "workspace"
+lint 0 No projects matched the filters in "workspace"
+typecheck 0 No projects matched the filters in "workspace"
+Compiled classifier before on cfe32d5059.
+pnpm --filter @elizaos/plugin-coding-tool test 0 passed
+pnpm --filter @elizaos/plugin-coding-tool build 0 passed
+pnpm --filter @elizaos/plugin-coding-tool lint 0 passed
+pnpm --filter @elizaos/plugin-coding-tool typecheck 0 passed
+pnpm --filter @repo/design-system test 0 passed
+pnpm --filter @repo/design-system typecheck 0 passed
+pnpm --filter @repo/design-system lint 0 passed
+After 8373eb968f.
+pnpm --filter @elizaos/plugin-coding-tool test 0 unverified
+pnpm --filter @elizaos/plugin-coding-tool build 0 unverified
+pnpm --filter @elizaos/plugin-coding-tool lint 0 unverified
+pnpm --filter @elizaos/plugin-coding-tool typecheck 0 unverified
+pnpm --filter @repo/design-system test 0 unverified
+pnpm --filter @repo/design-system typecheck 0 unverified
+pnpm --filter @repo/design-system lint 0 unverified
+
+Partial filter warning plus absent script
+pnpm -F absent-project-25 -F @repo/design-system <test, lint or typecheck>
+8373eb968f
+test 0 "No projects matched the filters \"absent-project-25\" in \"workspace\"\n\n" passed
+lint 0 "No projects matched the filters \"absent-project-25\" in \"workspace\"\nNone of the selected packages has a \"lint\" script\n\n" passed
+typecheck 0 "No projects matched the filters \"absent-project-25\" in \"workspace\"\nNone of the selected packages has a \"typecheck\" script\n\n" passed
+After 2efb5afd61
+pnpm -F absent-project-25 -F @repo/design-system test 0 unverified
+pnpm -F absent-project-25 -F @repo/design-system lint 0 unverified
+pnpm -F absent-project-25 -F @repo/design-system typecheck 0 unverified
+No receipt is emitted when no command ran. A partial filter with a passing test summary retains its receipt.
+pnpm --filter @elizaos/plugin-coding-tools test --maxWorkers=1
+Test Files  6 passed (6)
+Tests  90 passed (90)
+The first build could not acquire the generator lock during the simultaneous host build. The two packages were built in order for the final checks.
+
+Verification after a workspace mutation. e428aec1402c19a2b72f77772e6ffaca2dcdf691
+pnpm -C packages/agent-host test test/eliza-pi-hybrid.test.vibe --maxWorkers=1
+Before. The first check read v1. After the edit, three requests were rejected as AlreadySettled, including the new check.
+After. The first check read v1. An edit to a sibling path left that check settled. The edit under the checked directory allowed an explicit new request via run_action to read v2. An identical direct request in its batch was refused as DuplicateInBatch. The other shell command stayed settled.
+Test Files  1 passed (1)
+Tests  1 passed | 7 skipped (8)
+The focused rerun above covered one owner journey. The subsequent unfiltered hybrid host file passed all eight tests. The broader build task was still running when this evidence was collected.
+The latest checks below repeat the tests, scoped lint, typecheck and builds. The owner test uses a local project, real process and file edits, registered test actions, and the Cloud emulator.
+
+Large generated source files and Vite. VibeStack #471, merged af29852590aebd10be8eb4bfa0baa12aef8cb066
+Previously, in the Eliza verification on 7272f7d009, Cloud Worker waited before discovering the tests. Sampling found the parent in spawnSync and the compiler blocked in read on stdin for the 69,701-byte source. The stalled process was stopped. No test deadline was extended for the rerun.
+Controlled comparison on the same Unicode fixture. The compiler wrapper refused non-regular input with exit code 78.
+Before
+bytes 72053
+relative VibeLang could not read module imports in input.vibe.vibex (status 78)
+urls VibeLang could not read served module URLs in input.vibe (status 78)
+failure false
+leftovers []
+After
+bytes 72053
+relative true
+urls true
+failure true
+leftovers []
+The template installation and all four template story receipts passed. Eliza used the identical Vite dependency patch on both branches.
+0876f44029 • pnpm -C packages/cloud-worker test --maxWorkers=1 test/cloud.test.vibe -t "Use Grace Google consent"
+Test Files  1 passed (1)
+Tests  1 passed | 84 skipped (85)
+
+Workspace selection and prefixed summaries
+Six commands in a temporary pnpm workspace with three children. Two lack the scripts and one runs a real test command.
+pnpm -F one -F two lint 0 "Scope: 2 of 4 workspace projects\nNone of the selected packages has a \"lint\" script\n"
+pnpm -F one -F two run test 0 "Scope: 2 of 4 workspace projects\n"
+pnpm -F one -F two -F oops test 0 "No projects matched the filters \"oops\" in \"/workspace\"\nScope: 2 of 4 workspace projects\n"
+pnpm -F * typecheck 0 "Scope: 3 of 4 workspace projects\nNone of the selected packages has a \"typecheck\" script\n"
+pnpm -F * test 0 "Scope: 3 of 4 workspace projects\nitems/three test$ node -e \"process.stdout.write('2 tests passed')\"\nitems/three test: 2 tests passed\nitems/three test: Done\n"
+pnpm -F one -F three test 0 "Scope: 2 of 4 workspace projects\nitems/three test$ node -e \"process.stdout.write('2 tests passed')\"\nitems/three test: 2 tests passed\nitems/three test: Done\n"
+Replay against e428aec140 and the final compiled implementation. The first thirteen cases use recorded command output. The last five isolate workspace summaries and a partial filter warning.
+Before / after
+pnpm -F one -F two lint 0 passed -> unverified
+pnpm -F one -F two run test 0 passed -> unverified
+pnpm -F one -F two -F oops test 0 passed -> unverified
+pnpm -F * typecheck 0 passed -> unverified
+pnpm -F * test 0 passed -> passed
+pnpm -F one -F three test 0 passed -> passed
+pnpm -F absent-project-25 -F @repo/design-system test 0 unverified -> unverified
+pnpm -F absent-project-25 -F @repo/design-system lint 0 unverified -> unverified
+pnpm -F absent-project-25 -F @repo/design-system typecheck 0 unverified -> unverified
+pnpm --filter @elizaos/plugin-coding-tool test 0 unverified -> unverified
+pnpm --filter @elizaos/plugin-coding-tool build 0 unverified -> unverified
+pnpm --filter @elizaos/plugin-coding-tool lint 0 unverified -> unverified
+pnpm --filter @elizaos/plugin-coding-tool typecheck 0 unverified -> unverified
+pnpm -F one -F two test 0 passed -> no_tests
+pnpm -F one -F two test 0 no_tests -> passed
+pnpm -F one -F two test 0 passed -> failed
+pnpm -F one -F two test 0 no_tests -> passed
+pnpm -F absent -F active exec tsc 0 unverified -> passed
+One stale generated model lacked three exports. Earlier runs loaded previous builds of the agent host and core. The following results are after generation and rebuilding the dependencies.
+Test Files  6 passed (6)
+Tests  90 passed (90)
+
+Duplicate refusal across an edit in the same response
+pnpm -C packages/agent-host test test/eliza-pi-hybrid.test.vibe --maxWorkers=1
+Before, a refusal left the canonical identity unrecorded. After the edit the duplicate ran before the next response. After the fix, the repeat was refused and the next model response checked revision v2.
+Test Files  1 passed (1)
+Tests  8 passed (8)
+
+8023845c64 integrated checks
+The 165 entries in the new review matched the previous reviewed entries. The only change relative to the first integrated acceptance input was a planning paragraph clarifying explicit verification after editing a file.
+SHELL story. Plan identified one stale receipt. Uncached run passed in 189436 ms including discovery. The selected test ran in 14400 ms. The new plan found one cached receipt.
+The complete trace found 1171 stories, 1162 linked, one model-only and eight with incomplete links. All 104 stories in the coding scope were linked.
+8e45a331ba Drive serial verification. 275 of 312 tasks succeeded before a Calendar test exceeded 60000 ms. The run did not pass.
+The rerun with the original deadline passed the affected Calendar case in 54097 ms. All five matching cases passed and twelve were filtered.
+Test Files  1 passed (1)
+Tests  5 passed | 12 skipped (17)
