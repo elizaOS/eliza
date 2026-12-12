@@ -393,7 +393,7 @@ export class HookService extends Service implements IHookService {
     let current: unknown = config
 
     for (const part of parts) {
-      if (typeof current !== "object" || current === null) {
+      if (typeof current !== "object" || current === null || !Object.hasOwn(current, part)) {
         return undefined
       }
       current = (current as Record<string, unknown>)[part]
