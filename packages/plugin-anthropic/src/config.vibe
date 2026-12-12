@@ -311,7 +311,7 @@ const modelsWith128kOutput = new Set([
 
 export function getAnthropicModelOutputLimit(modelName: string): number | undefined {
   const name = modelName.trim().toLowerCase()
-  const publishedId = name.replace(/^anthropic\//, "").replaceAll(/(?<=\d)\.(?=\d)/g, "-")
+  const publishedId = name.replace(/^anthropic\//, "").replaceAll(/(?<=\d)\.(?=\d)/g, "-").replace(/-(?:19|20)\d{6}$/, "")
   return modelsWith128kOutput.has(publishedId) ? 128_000 : undefined
 }
 
