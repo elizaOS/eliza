@@ -73,7 +73,7 @@ export const LaunchDocument = Schema.Struct({
   callerRole: Schema.Literals(["owner", "user"]),
   views: Schema.optionalKey(Views),
   timeZone: Schema.optionalKey(Zone),
-  privacy: Schema.optionalKey(Schema.Struct({ secretSwap: Schema.Boolean, piiSwap: Schema.Boolean })),
+  privacy: Schema.optionalKey(Schema.Struct({ secretSwap: Schema.Boolean, piiSwap: Schema.Boolean, localPiiRedaction: Schema.optionalKey(Schema.Boolean) })),
   google: Schema.optionalKey(Schema.Struct({
     gmailChanges: Schema.Boolean, calendarEdits: Schema.Boolean, driveChanges: Schema.optionalKey(Schema.Boolean),
   })),
