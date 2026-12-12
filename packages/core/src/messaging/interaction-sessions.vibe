@@ -469,8 +469,10 @@ function isValidTimeValue(value: string): boolean {
 }
 
 function isValidDateTimeValue(value: string): boolean {
-  const match = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:[Zz]|[+-]\d{2}:?\d{2})?$/.exec(value)
+  const match = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:[Zz]|([+-])(\d{2}):?(\d{2}))?$/.exec(value)
   return match !== null && isValidDateValue(match[1]) && isValidTimeValue(match[2])
+    && (match[4] === undefined
+      || (Number(match[4]) <= 14 && Number(match[5]) <= 59 && (Number(match[4]) < 14 || Number(match[5]) === 0)))
 }
 
 effect function validateAttachment(
