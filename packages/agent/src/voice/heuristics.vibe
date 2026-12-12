@@ -25,7 +25,7 @@ const openAnnotation = /^[[(*][^\])*]*$/
 const wordPattern = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu
 
 export function wordsOf(text: string): string[] {
-  return text.toLowerCase().match(wordPattern) ?? []
+  return text.normalize("NFC").toLowerCase().match(wordPattern) ?? []
 }
 
 export function spokenWordsOf(text: string): string[] {
