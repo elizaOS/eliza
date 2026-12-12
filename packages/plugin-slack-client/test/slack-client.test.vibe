@@ -2,6 +2,9 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   SlackAccountWire,
+  SlackAttachmentWire,
+  SlackBlockWire,
+  SlackFileWire,
   SlackActivityPageWire,
   SlackDraftWire,
   SlackScreenMachine,
@@ -325,4 +328,16 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(Schema.decodeUnknownOption(SlackUploadFileWire)({ base64: "", fileName: "a.txt", mimeType: "text/plain" })._tag === "None")
     assert.isTrue(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [], sequence: 0 })._tag === "Some")
   })
+})
+
+it.effect('Refuse a Slack block, attachment image, or file naming no action, image, or file (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+  const actions = { type: "actions", elements: [{ type: "button", actionId: "approve", text: "Approve" }] }
+  assert.equal(Schema.decodeUnknownOption(SlackBlockWire)(actions)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(SlackBlockWire)({ type: "actions", elements: [{ type: "button", actionId: " ", text: "Approve" }] })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(SlackBlockWire)({ type: "image", imageUrl: "https://example.com/a.png", altText: "A" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(SlackBlockWire)({ type: "image", imageUrl: "", altText: "A" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(SlackAttachmentWire)({ imageUrl: "https://example.com/a.png" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(SlackAttachmentWire)({ imageUrl: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(SlackFileWire)({ id: "F1", name: "notes.txt" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(SlackFileWire)({ id: " ", name: "notes.txt" })._tag, "None")
 })
