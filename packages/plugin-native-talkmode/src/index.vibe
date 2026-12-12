@@ -32,6 +32,9 @@ import { native } from capacitor
 
 export const TalkMode = native
 
+const Confidence = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+const Instant = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
 schema AudioFrame {
   readonly pcm16: string
   readonly sampleRate: Schema.Int
@@ -57,7 +60,7 @@ schema TalkTranscriptPayload {
   readonly isFinal: boolean
   readonly mode?: "compose" | "push-to-talk" | "hands-free" | "passive"
   readonly source?: string
-  readonly confidence?: number
+  readonly confidence?: Confidence
 }
 
 schema TalkStartReply {
@@ -68,7 +71,7 @@ schema TalkStartReply {
 schema SpeakReply {
   readonly completed: boolean
   readonly interrupted: boolean
-  readonly interruptedAt?: number
+  readonly interruptedAt?: Instant
   readonly usedSystemTts: boolean
   readonly error?: string
 }
