@@ -12,6 +12,7 @@ import {
   loadConfig,
   OWNER_MANIFEST_FILES,
   ownerConfigFor,
+  workspaceMemberDirs,
   type ResolvedOwnerConfig,
   type ResolvedVibestackConfig,
   type TargetLang,
@@ -778,6 +779,7 @@ function collectToolchainStamps(
 
   const entries: [string, string][] = [
     ["quint", sha(...quint)],
+    ["workspace:members", sha(...workspaceMemberDirs(root))],
     ...evaluatorFastStamps(clock),
   ];
 

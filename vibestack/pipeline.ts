@@ -1750,13 +1750,12 @@ const namedStages = (entries: readonly (readonly [boolean, string])[]): string[]
 const joinStages = (names: readonly string[]): string =>
   names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-function checkPrototype(root: string, specs: Spec[], report: (r: Result) => void, enabled: boolean) {
+function checkPrototype(root: string, dirs: string[] | undefined, specs: Spec[], report: (r: Result) => void) {
   const waiting = notesRow(root);
   if (waiting) report(waiting);
   const bindings: Citation[] = [];
-  if (!enabled) return bindings;
+  if (!dirs) return bindings;
   try {
-    const dirs = discoverCodeDirs(root);
     const markup = readStoryMarkup(root, dirs);
     if (!markup.bindings.length && !markup.errors.length) return bindings;
     const stories = attachCitationsToStories(extractStoriesFromSpecs(root, specs), citations(root, dirs), dirs, root, markup);
@@ -2016,7 +2015,8 @@ async function checkLocked(
   confirmReported();
   certifyInstallation();
 
-  const bindings = checkPrototype(root, specs, report, !selectedStages || selectedStages.has("prototype"));
+  const prototypeDirs = !selectedStages || selectedStages.has("prototype") ? discoverCodeDirs(root) : undefined;
+  const bindings = checkPrototype(root, prototypeDirs, specs, report);
   if (needReview) {
     reconcileReviewStage({
       root,
@@ -2042,7 +2042,7 @@ async function checkLocked(
     if (omitted.length) skip(omitted.join(", "), "filtered by --only");
   }
   return allOk && fullRun && manifestSafe && !isFiltered
-    ? buildCheckManifestMeta(root, dirs, scripts, ownerConfigs, config, manifestExtraFiles)
+    ? buildCheckManifestMeta(root, dirs, scripts, ownerConfigs, config, manifestExtraFiles, prototypeDirs ?? [])
     : undefined;
 }
 
@@ -2078,13 +2078,14 @@ function buildCheckManifestMeta(
   ownerConfigs: ReadonlyMap<string, ResolvedOwnerConfig>,
   config: ReturnType<typeof loadConfig>,
   manifestExtraFiles: Set<string>,
+  prototypeDirs: readonly string[],
 ): CheckManifestMeta | undefined {
   for (const dir of dirs) {
     const ext = resolveExternalDrivers(ownerConfigs.get(dir)?.drivers, scripts.get(dir));
     if (ext.some((d) => !d.config || !d.config.cache)) return undefined;
   }
   const realRoot = fs.realpathSync(root);
-  const workspaceDepDirs: string[] = [];
+  const workspaceDepDirs = prototypeDirs.filter((dir) => !dirs.includes(dir)).map((dir) => path.resolve(realRoot, dir));
   for (const dir of dirs) {
     workspacePackages(path.join(root, dir), (directory) => {
       if (fs.realpathSync(directory) !== realRoot) workspaceDepDirs.push(directory);

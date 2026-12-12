@@ -6726,6 +6726,9 @@ pure def left(a: int, b: int): int = a % b`);
     const root = scratch({
       "vibestack.json": JSON.stringify({ signOff: false }),
       "package.json": JSON.stringify({ name: "manifest-check", private: true, type: "module" }),
+      "pnpm-workspace.yaml": "packages:\n  - 'packages/ui/*'\n",
+      "packages/ui/shared/package.json": JSON.stringify({ name: "shared" }),
+      "packages/ui/shared/src/control.tsx": "export const Control = () => <button />;",
       "tsconfig.json": PACKAGE["tsconfig.json"],
       "spec/index.md": counterSpec,
     });
@@ -6769,6 +6772,27 @@ pure def left(a: int, b: int): int = a % b`);
     const afterWorktreeEdit = await runCli(specCli, root, "check", "--timings");
     assert.equal(afterWorktreeEdit.status, 0, afterWorktreeEdit.stdout + afterWorktreeEdit.stderr);
     assert.match(afterWorktreeEdit.stdout, /\n  manifest\s+/, "an edit inside a child worktree of an agent or of vibestack keeps the main checkout's fast path");
+
+    const member = path.join(root, "packages/ui");
+    const control = path.join(member, "shared/src/control.tsx");
+    const invalid = 'export const Control = () => <button data-story="missing" />;';
+    fs.writeFileSync(control, invalid);
+    const edited = await runCli(specCli, root, "check", "--timings");
+    assert.notEqual(edited.status, 0, edited.stdout + edited.stderr);
+    assert.match(edited.stdout, /✗ prototype/);
+    fs.writeFileSync(control, "export const Control = () => <button />;");
+    assert.equal((await runCli(specCli, root, "check")).status, 0);
+    await pause();
+    const restored = await runCli(specCli, root, "check", "--timings");
+    assert.match(restored.stdout, /\n  manifest\s+/);
+    fs.mkdirSync(path.join(member, "another/src"), { recursive: true });
+    fs.writeFileSync(path.join(member, "another/package.json"), JSON.stringify({ name: "another" }));
+    fs.writeFileSync(path.join(member, "another/src/control.tsx"), invalid);
+    const added = await runCli(specCli, root, "check", "--timings");
+    assert.notEqual(added.status, 0, added.stdout + added.stderr);
+    assert.match(added.stdout, /✗ prototype/);
+    fs.writeFileSync(path.join(member, "another/src/control.tsx"), "export const Control = () => <button />;");
+    assert.equal((await runCli(specCli, root, "check")).status, 0);
 
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
     fs.writeFileSync(path.join(root, "src/broken.ts"), 'export const bad: number = "nope";\n');
