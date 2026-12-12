@@ -48,4 +48,19 @@ describe("interaction serialize roundtrip", () => {
       },
     ])
   })
+
+  it("keeps a later option whose value starts with a question mark", () => {
+    const text = "[CHOICE:deploy id=choice-2]\nyes=Yes\n? maybe=Maybe\n[/CHOICE]"
+    assert.deepStrictEqual(parseInteractionBlocks(text).blocks, [
+      {
+        kind: "choice",
+        id: "choice-2",
+        scope: "deploy",
+        options: [
+          { value: "yes", label: "Yes" },
+          { value: "? maybe", label: "Maybe" },
+        ],
+      },
+    ])
+  })
 })
