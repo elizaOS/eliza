@@ -1275,10 +1275,16 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
   const unsub = new InboxUnsubscribeService(
     "unsub-agent",
     {
-      listPromotionalMessages: async () => [{
-        id: "p1", threadId: "pt1", from: "News <news@promo.example>", subject: "Weekly", receivedAt: "2026-11-25T10:00:00.000Z",
-        headers: { "List-Unsubscribe": "<https://promo.example/unsub>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
-      }],
+      listPromotionalMessages: async () => [
+        {
+          id: "p0", threadId: "pt0", from: "News <news@promo.example>", subject: "Old weekly", receivedAt: "2026-11-01T10:00:00.000Z",
+          headers: {},
+        },
+        {
+          id: "p1", threadId: "pt1", from: "News <news@promo.example>", subject: "Weekly", receivedAt: "2026-11-25T10:00:00.000Z",
+          headers: { "List-Unsubscribe": "<https://promo.example/unsub>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+        },
+      ],
     },
     {
       fetchImpl: async (url, init) => {
@@ -1288,6 +1294,8 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     },
   )
   const scan = try unsub.scan()
+  assert.equal(scan.senders[0]?.unsubscribeMethod, "http_one_click")
+  assert.equal(scan.senders[0]?.unsubscribeHttpUrl, "https://promo.example/unsub")
   assert.equal(scan.summary.oneClickEligibleCount, 1)
 
   const llmOnly = Effect.as(unsub.unsubscribeEmailSender({ senderEmail: "news@promo.example", confirmed: true }), "ok") catch (err) => err.status
