@@ -24,6 +24,8 @@ pure def lawLongerFileNameNotMatched(follower: PathFollower): bool =
 
 Verification measures tracked and untracked changes relative to the assigned workspace, including a subdirectory of a larger repository. The baseline, changed paths and diff all use that same scope. Before a workspace commit, any secret-leak finding, critical diff finding, or oversized diff (`overSizeLimit`) in the staged diff blocks the commit, so nothing reaches a push or pull request. Refined acceptance criteria drop invented unnamed-file checks and maintain a floor of at least three concrete criteria.
 
+The workspace shell checks the staged tree against the last reviewed commit, starting at the provisioned revision. A push names that reviewed commit and the provisioned branch explicitly. During the workspace session, retrying an unfinished submission on a clean checkout reuses its commit only while the branch, revision, destination and push-only or pull-request choice still match. A pull request retry must preserve its base branch, draft status, title and body. A completed submission leaves no retry pending. New edits require a new review.
+
 ```quint
 type GateOutcome = GatePass | GateBlock
 pure def evaluateDiffReviewGate(secretFindings: int, criticalFindings: int, overSizeLimit: bool): GateOutcome =

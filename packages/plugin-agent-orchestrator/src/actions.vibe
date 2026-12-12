@@ -1124,8 +1124,9 @@ async function handleWorkspaceOps(
     if (!workspaceId) return failResult(op, "WORKSPACE_NOT_FOUND", "Specify workspaceId to submit.")
     const status = await runPromise(effect { return wsService.getStatusEffect(workspaceId) catch (failure) => ({ failure }) })
     if ("failure" in status) return failWith(runtime, op, "STATUS_FAILED", status.failure, `Unable to inspect workspace ${workspaceId}`)
-    if (strParam(bag, "branchName") && strParam(bag, "branchName") !== status.branch) return failResult(op, "BRANCH_MISMATCH", "Check out the requested branch before submitting.")
-    if (status.clean) {
+    const requested = strParam(bag, "branchName")
+    if (status.branch !== wsService.getWorkspace(workspaceId)?.branch || (requested && requested !== status.branch)) return failResult(op, "BRANCH_MISMATCH", "Check out the provisioned branch before submitting.")
+    if (status.clean && !wsService.pendingSubmission(workspaceId)) {
       return {
         success: true,
         text: "Workspace clean; nothing to commit.",
@@ -1135,32 +1136,41 @@ async function handleWorkspaceOps(
         data: { status, committed: false },
       }
     }
-    if (boolParam(bag, "skipPR") !== true) {
+    const pullRequest = boolParam(bag, "skipPR") === true ? undefined : {
+      title: strParam(bag, "prTitle") ?? strParam(bag, "commitMessage") ?? `Coding task changes (${status.branch})`,
+      body: strParam(bag, "prBody"),
+      baseBranch: strParam(bag, "baseBranch"),
+      draft: boolParam(bag, "draft") === true,
+    }
+    if (pullRequest) {
       const target = await runPromise(effect { return wsService.checkGitHubTarget(wsService.getWorkspace(workspaceId)?.repo ?? "", true) catch (failure) => ({ failure }) })
       if ("failure" in target) return failWith(runtime, op, "GITHUB_AUTH_REQUIRED", target.failure, "No commit or push was attempted")
     }
-    const committed = await runPromise(effect { return wsService.commitEffect(workspaceId, strParam(bag, "commitMessage") ?? "chore: submit coding task changes") catch (failure) => ({ failure }) })
+    const committed = await runPromise(effect { return wsService.commitEffect(workspaceId, strParam(bag, "commitMessage") ?? "chore: submit coding task changes", pullRequest ?? "push") catch (failure) => ({ failure }) })
     if ("failure" in committed) return failWith(runtime, op, "SUBMIT_FAILED", committed.failure, `Commit or diff gate refused workspace ${workspaceId}`)
     if (!committed.committed) return { success: true, text: "Workspace clean. Nothing to commit.", effectReceipts: [buildReceipt(op, workspaceId, "noop")], data: { commit: committed, pushed: false } }
-    const commitReceipt = buildReceipt(op, committed.sha ?? `${workspaceId}:commit`, "applied")
-    const pushed = await runPromise(effect { return wsService.pushEffect(workspaceId, { setUpstream: true }) catch (failure) => ({ failure }) })
-    if (typeof pushed === "object" && pushed !== null && "failure" in pushed) {
+    const commitReceipt = buildReceipt(op, committed.sha, committed.resumed ? "noop" : "applied")
+    const pushed = await runPromise(effect { return wsService.pushEffect(workspaceId, { expectedHead: committed.sha }) catch (failure) => ({ failure }) })
+    if ("failure" in pushed) {
       runtime.reportError?.("TASKS.submit_workspace.push", pushed.failure, { workspaceId })
       const typed = failureOf(pushed.failure, "PUSH_FAILED")
+      const published = typed.code === "GIT_TRACKING_FAILED"
+      const receipts = published ? [buildReceipt(op, `${workspaceId}:push`, "applied")] : []
       return {
         success: false,
-        text: `Committed ${committed.changedFiles.length} file(s) (${committed.sha ?? "head"}), but pushing ${status.branch} failed: ${typed.reason}`,
+        text: published ? typed.reason : `Commit ${committed.sha} is local. Git could not push ${status.branch}. ${typed.reason}`,
         error: typed.code,
-        effectReceipts: [commitReceipt, buildReceipt(op, typed.code, "failed")],
-        promptData: { ok: false, op, code: typed.code, message: typed.reason, workspaceId, committed: true, pushed: false, sha: committed.sha },
+        effectReceipts: [commitReceipt, ...receipts, buildReceipt(op, typed.code, "failed")],
+        promptData: { ok: false, op, code: typed.code, message: typed.reason, workspaceId, committed: true, pushed: published, sha: committed.sha },
         promptDataMode: "replace-data",
-        data: { commit: committed, pushed: false, code: typed.code, message: typed.reason },
+        data: { commit: committed, pushed: published, code: typed.code, message: typed.reason },
       }
     }
-    if (boolParam(bag, "skipPR") === true) {
+    if (!pullRequest) {
+      wsService.completeSubmission(workspaceId, committed.sha)
       return {
         success: true,
-        text: `Committed ${committed.changedFiles.length} file(s) and pushed ${status.branch}.`,
+        text: committed.resumed ? `Pushed the previously reviewed commit to ${status.branch}.` : `Committed ${committed.changedFiles.length} file(s) and pushed ${status.branch}.`,
         effectReceipts: [commitReceipt, buildReceipt(op, `${workspaceId}:push`, "applied")],
         promptData: { op, workspaceId, committed: committed.committed, pushed: true, sha: committed.sha, fileCount: committed.changedFiles.length },
         promptDataMode: "replace-data",
@@ -1169,10 +1179,8 @@ async function handleWorkspaceOps(
     }
     const pr = await runPromise(effect {
       return wsService.createPrEffect(workspaceId, {
-        title: strParam(bag, "prTitle") ?? strParam(bag, "commitMessage") ?? `Coding task changes (${status.branch})`,
-        body: strParam(bag, "prBody") ?? `Committed ${committed.changedFiles.length} file(s).`,
-        baseBranch: strParam(bag, "baseBranch"),
-        draft: boolParam(bag, "draft") === true,
+        ...pullRequest,
+        body: pullRequest.body ?? `Committed ${committed.changedFiles.length} file(s).`,
       }) catch (failure) => ({ failure })
     })
     if ("failure" in pr) {
@@ -1188,6 +1196,7 @@ async function handleWorkspaceOps(
         data: { commit: committed, pushed: true, code: typed.code, message: typed.reason },
       }
     }
+    wsService.completeSubmission(workspaceId, committed.sha)
     return {
       success: true,
       text: `Committed ${committed.changedFiles.length} file(s), pushed ${status.branch}, opened PR #${pr.number} (${pr.url}).`,
@@ -1369,7 +1378,7 @@ export function buildPromotedTaskActions(): Action[] {
     control: { description: "Pause or resume a coding task by taskId." },
     share: { description: "Read a compact status summary for one coding session." },
     provision_workspace: { description: "Clone a repository or add a worktree to a parent workspace." },
-    submit_workspace: { description: "Check, commit and push workspace changes, then open a pull request unless skipPR is set." },
+    submit_workspace: { description: "Review, commit and push changes, then open a pull request unless skipPR is set. Retry the same submission to resume a failed push of the reviewed commit." },
     manage_issues: { description: "Inspect or change a repository's GitHub issues." },
     archive: { description: "Archive a coding task by taskId." },
     reopen: { description: "Reopen a closed coding task with fresh verification." },

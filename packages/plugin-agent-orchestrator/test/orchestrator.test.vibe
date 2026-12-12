@@ -150,6 +150,11 @@ module node {
     return dir
   }
 
+  /** @throws {never} */
+  export function workspaceGit(dir: string, ...args: string[]): string {
+    return execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+  }
+
   export interface CerebrasRequest {
     readonly path: string
     readonly authorization: string | undefined
@@ -184,7 +189,7 @@ module node {
     }
   }
 }
-import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, writeFakeAcpAgent, writeTempFile } from node
+import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, workspaceGit, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
 import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, withActionGatePolicy, type IAgentRuntime, type Memory, type SecretSettingInput, type Service, type SettingInstance, type State, type UUID } from "@elizaos/core"
 import type { PeerDirective } from "../gen/agentOrchestrator.effect.vibe"
@@ -940,6 +945,33 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const otherProvider = try tryPromise(() => tasksAction.handler(localRuntime, makeMessage("issue"), undefined, { parameters: { action: "manage_issues", repo: "https://gitlab.com/owner/demo", issueAction: "create", title: "check" } }))
   assert.strictEqual(otherProvider.error, "INVALID_REPO")
   const committed = try wsService.commitEffect(ws.id, "feat: add answer")
+  workspaceGit(repoDir, "config", "receive.denyCurrentBranch", "refuse")
+  workspaceGit(repoDir, "switch", "-c", ws.branch)
+  writeTempFile(ws.path, "result.ts", "export const result = 42\n")
+  const submit = () => tasksAction.handler(localRuntime, makeMessage("submit"), undefined, { parameters: { action: "submit_workspace", workspaceId: ws.id, skipPR: true } })
+  const blockedPush = try tryPromise(submit)
+  const reviewedHead = workspaceGit(ws.path, "rev-parse", "HEAD")
+  workspaceGit(repoDir, "switch", "main")
+  workspaceGit(ws.path, "switch", "main")
+  const wrongBranch = try tryPromise(submit)
+  workspaceGit(ws.path, "switch", ws.branch)
+  workspaceGit(ws.path, "remote", "set-url", "--push", "origin", wsRoot)
+  const redirected = try tryPromise(submit)
+  workspaceGit(ws.path, "config", "--unset", "remote.origin.pushurl")
+  workspaceGit(ws.path, "-c", "user.name=Test Agent", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "outside review")
+  const changedHead = try tryPromise(submit)
+  workspaceGit(ws.path, "update-ref", "HEAD", reviewedHead)
+  const resumed = try tryPromise(submit)
+  const publishedHead = workspaceGit(repoDir, "rev-parse", ws.branch)
+  const repeated = try tryPromise(submit)
+  workspaceGit(ws.path, "branch", "--unset-upstream")
+  const untrackedPush = try wsService.pushEffect(ws.id, { setUpstream: false })
+  const upstream = workspaceGit(ws.path, "for-each-ref", "--format=%(upstream)", `refs/heads/${ws.branch}`)
+  const draft = { title: "Review the result", draft: true, baseBranch: "develop" }
+  writeTempFile(ws.path, "result.ts", "export const result = 43\n")
+  try wsService.commitEffect(ws.id, draft.title, draft)
+  const retarget = try Effect.flip(wsService.commitEffect(ws.id, draft.title, { ...draft, baseBranch: "main" }))
+  const publish = try Effect.flip(wsService.commitEffect(ws.id, draft.title, { ...draft, draft: false }))
   writeTempFile(ws.path, "creds.ts", `export const key = "sk-${"a".repeat(32)}"\n`)
   const secretInNewFile = try Effect.flip(wsService.commitEffect(ws.id, "feat: add creds"))
   const wt = try wsService.provisionWorkspaceEffect({ repo: "local/demo", baseBranch: "main", branchName: "feat/wt", useWorktree: true, parentWorkspaceId: ws.id })
@@ -1109,6 +1141,16 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(w2.activeLanes, 2)
     assert.deepStrictEqual(changeSet.changedFiles, ["feature.ts"])
     assert.strictEqual(committed.committed, true)
+    assert.strictEqual(blockedPush.success, false)
+    assert.strictEqual(blockedPush.promptData?.sha, reviewedHead)
+    assert.strictEqual(wrongBranch.error, "BRANCH_MISMATCH")
+    assert.strictEqual(redirected.error, "REVIEW_CHANGED")
+    assert.strictEqual(changedHead.error, "REVIEW_CHANGED")
+    assert.strictEqual(resumed.promptData?.pushed, true)
+    assert.strictEqual(publishedHead, reviewedHead)
+    assert.strictEqual(repeated.promptData?.pushed, false)
+    assert.ok(untrackedPush.pushed && upstream === "")
+    assert.deepStrictEqual([retarget, publish].map((failure) => "code" in failure ? failure.code : failure._tag), ["SUBMISSION_CHANGED", "SUBMISSION_CHANGED"])
     assert.strictEqual(secretInNewFile._tag, "DiffGateBlockedError")
     assert.strictEqual((cutOffCreateRes.promptData as { notLaunchedLaneIds: string[] }).notLaunchedLaneIds.join(","), "lane-2")
     assert.strictEqual(strangerList.error, "ACCESS_DENIED")

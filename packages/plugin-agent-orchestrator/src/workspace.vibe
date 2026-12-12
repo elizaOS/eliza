@@ -279,12 +279,30 @@ export interface GitHubIssueComment {
   readonly body: string
 }
 
+type Submission = "push" | { readonly title: string; readonly body?: string; readonly baseBranch?: string; readonly draft: boolean }
+
+function sameSubmission(left: Submission, right: Submission): boolean {
+  if (left === "push" || right === "push") return left === right
+  return left.baseBranch === right.baseBranch && left.draft === right.draft && left.title === right.title && left.body === right.body
+}
+
+type CommitOutcome =
+  | { readonly committed: false; readonly changedFiles: readonly string[] }
+  | { readonly committed: true; readonly sha: string; readonly changedFiles: readonly string[]; readonly resumed: boolean }
+
+interface ReviewedBranch {
+  readonly head: string
+  readonly origin: string
+  readonly pending?: { readonly submission: Submission; readonly changedFiles: readonly string[] }
+}
+
 export class CodingWorkspaceService extends Service {
   static override serviceType = CODING_WORKSPACE_SERVICE_TYPE
   override capabilityDescription = "Manages git workspaces, worktrees, diff review gates, scratch cleanup, and GitHub issue/PR operations."
 
   readonly registry: WorkspaceRegistry
   readonly workspaces = new Map<string, WorkspaceResult>()
+  private readonly reviewed = new Map<string, ReviewedBranch>()
   readonly rootDir: string
   readonly githubToken?: string
 
@@ -312,6 +330,28 @@ export class CodingWorkspaceService extends Service {
 
   getWorkspace(workspaceId: string): WorkspaceResult | undefined {
     return this.workspaces.get(workspaceId)
+  }
+
+  private effect branchTip(ws: WorkspaceResult) {
+    const [commit, origin] = try tryPromise({
+      try: () => Promise.all([
+        execGit(["show", "-s", "--format=%H%x00%P%x00%T", "HEAD"], ws.path),
+        execGit(["remote", "get-url", "--push", "--all", "origin"], ws.path),
+      ]),
+      catch: () => new WorkspaceOperationError({ workspaceId: ws.id, code: "GIT_STATUS_FAILED", reason: "Cannot verify the commit and its push destination." }),
+    })
+    const [head, parent, tree] = commit.stdout.trim().split("\0")
+    const destinations = origin.stdout.trim().split("\n")
+    if (!head || !tree || destinations.length !== 1 || !destinations[0]) throw new WorkspaceOperationError({ workspaceId: ws.id, code: "INVALID_GIT_TARGET", reason: "Submission requires one commit and one push destination." })
+    return { head, parent, tree, origin: destinations[0] }
+  }
+
+  private effect registerWorkspace(ws: WorkspaceResult) {
+    const tip = try this.branchTip(ws)
+    this.reviewed.set(ws.id, { head: tip.head, origin: tip.origin })
+    this.workspaces.set(ws.id, ws)
+    this.registry.register({ id: ws.id, path: ws.path, kind: ws.isWorktree ? "worktree" : "repo", createdAt: ws.createdAt, terminal: false })
+    return ws
   }
 
   effect provisionWorkspaceEffect(opts: {
@@ -362,9 +402,7 @@ export class CodingWorkspaceService extends Service {
         parentWorkspaceId: parent.id,
         createdAt: new Date().toISOString(),
       }
-      this.workspaces.set(id, created)
-      this.registry.register({ id, path: targetPath, kind: "worktree", createdAt: created.createdAt, terminal: false })
-      return created
+      return try this.registerWorkspace(created)
     }
     const cloneSource = opts.localSourcePath
       ? opts.localSourcePath
@@ -388,20 +426,34 @@ export class CodingWorkspaceService extends Service {
       isWorktree: false,
       createdAt: new Date().toISOString(),
     }
-    this.workspaces.set(id, created)
-    this.registry.register({ id, path: targetPath, kind: "repo", createdAt: created.createdAt, terminal: false })
-    return created
+    return try this.registerWorkspace(created)
   }
 
   async provisionWorkspace(opts: Parameters<CodingWorkspaceService["provisionWorkspaceEffect"]>[0]): Promise<WorkspaceResult> {
     return runPromise(this.provisionWorkspaceEffect(opts))
   }
 
-  effect commitEffect(workspaceId: string, message: string): { readonly committed: boolean; readonly sha?: string; readonly changedFiles: readonly string[] }!(WorkspaceOperationError | DiffGateBlockedError) {
+  pendingSubmission(workspaceId: string): boolean {
+    return this.reviewed.get(workspaceId)?.pending !== undefined
+  }
+
+  completeSubmission(workspaceId: string, sha: string): void {
+    const branch = this.reviewed.get(workspaceId)
+    if (branch?.head === sha) this.reviewed.set(workspaceId, { head: sha, origin: branch.origin })
+  }
+
+  effect commitEffect(workspaceId: string, message: string, submission?: Submission): CommitOutcome!(WorkspaceOperationError | DiffGateBlockedError) {
     const ws = this.workspaces.get(workspaceId)
     if (!ws) throw new WorkspaceOperationError({ workspaceId, code: "WORKSPACE_NOT_FOUND", reason: "Workspace not found." })
     const status = try this.getStatusEffect(workspaceId)
     if (status.branch !== ws.branch) throw new WorkspaceOperationError({ workspaceId, code: "BRANCH_MISMATCH", reason: "Workspace is no longer on the provisioned branch." })
+    const reviewed = this.reviewed.get(workspaceId)
+    const tip = try this.branchTip(ws)
+    if (!reviewed || tip.head !== reviewed.head || tip.origin !== reviewed.origin) throw new WorkspaceOperationError({ workspaceId, code: "REVIEW_CHANGED", reason: "The commit or push destination changed outside the workspace review." })
+    if (submission && reviewed.pending && status.clean) {
+      if (!sameSubmission(submission, reviewed.pending.submission)) throw new WorkspaceOperationError({ workspaceId, code: "SUBMISSION_CHANGED", reason: "Retry with the original push or pull request details, including the base branch and draft status." })
+      return { committed: true, sha: tip.head, changedFiles: reviewed.pending.changedFiles, resumed: true }
+    }
     if (status.clean) return { committed: false, changedFiles: [] }
     const priorTree = try tryPromise({
       try: () => execGit(["write-tree"], ws.path).then((r) => r.stdout.trim()),
@@ -411,12 +463,16 @@ export class CodingWorkspaceService extends Service {
       try: () => execGit(["add", "-A"], ws.path),
       catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_ADD_FAILED", reason: cause instanceof Error ? cause.message : "git add failed" }),
     })
+    const tree = try tryPromise({
+      try: () => execGit(["write-tree"], ws.path).then((r) => r.stdout.trim()),
+      catch: () => new WorkspaceOperationError({ workspaceId, code: "GIT_INDEX_FAILED", reason: "Could not identify the staged files." }),
+    })
     const staged = try tryPromise({
       try: () => Promise.all([
-        execGit(["diff", "--cached", "--name-only"], ws.path).then((r) => r.stdout.split("\n").map((f) => f.trim()).filter(Boolean)),
-        execGit(["diff", "--cached", "--binary"], ws.path).then((r) => r.stdout),
+        execGit(["diff", "--name-only", "-z", tip.head, tree], ws.path).then((r) => r.stdout.split("\0").filter(Boolean)),
+        execGit(["diff", "--binary", tip.head, tree], ws.path).then((r) => r.stdout),
       ]),
-      catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff --cached failed" }),
+      catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "Could not read staged changes." }),
     })
     const [changedFiles, stagedDiff] = staged
     if (changedFiles.length === 0) {
@@ -434,11 +490,10 @@ export class CodingWorkspaceService extends Service {
       try: () => commitGitNode(ws.path, message),
       catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_COMMIT_FAILED", reason: cause instanceof Error ? cause.message : "git commit failed" }),
     })
-    const sha = try tryPromise({
-      try: () => execGit(["rev-parse", "HEAD"], ws.path).then((r) => r.stdout.trim()),
-      catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_REV_PARSE_FAILED", reason: cause instanceof Error ? cause.message : "git rev-parse failed" }),
-    })
-    return { committed: true, sha, changedFiles }
+    const next = try this.branchTip(ws)
+    if (next.parent !== tip.head || next.tree !== tree || next.origin !== tip.origin) throw new WorkspaceOperationError({ workspaceId, code: "REVIEW_CHANGED", reason: "The commit does not match the staged review. Nothing was pushed." })
+    this.reviewed.set(workspaceId, { head: next.head, origin: next.origin, pending: submission ? { submission, changedFiles } : undefined })
+    return { committed: true, sha: next.head, changedFiles, resumed: false }
   }
 
   async commit(workspaceId: string, message: string) {
@@ -463,6 +518,7 @@ export class CodingWorkspaceService extends Service {
       catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "REMOVE_FAILED", reason: cause instanceof Error ? cause.message : "rm failed" }),
     })
     this.workspaces.delete(workspaceId)
+    this.reviewed.delete(workspaceId)
     this.registry.unregister(workspaceId)
     return true
   }
@@ -492,17 +548,27 @@ export class CodingWorkspaceService extends Service {
 
   effect pushEffect(
     workspaceId: string,
-    opts?: { readonly force?: boolean; readonly setUpstream?: boolean },
+    opts?: { readonly force?: boolean; readonly setUpstream?: boolean; readonly expectedHead?: string },
   ): { readonly pushed: boolean; readonly branch: string }!WorkspaceOperationError {
     const ws = this.workspaces.get(workspaceId)
     if (!ws) throw new WorkspaceOperationError({ workspaceId, code: "WORKSPACE_NOT_FOUND", reason: "Workspace not found." })
+    const reviewed = this.reviewed.get(workspaceId)
+    const status = try this.getStatusEffect(workspaceId)
+    const tip = try this.branchTip(ws)
+    if (!reviewed || status.branch !== ws.branch || !status.clean || tip.origin !== reviewed.origin || tip.head !== reviewed.head || (opts?.expectedHead !== undefined && tip.head !== opts.expectedHead)) throw new WorkspaceOperationError({ workspaceId, code: "REVIEW_CHANGED", reason: "The workspace no longer matches the reviewed commit and destination." })
     const args = ["push"]
-    if (opts?.setUpstream !== false) args.push("-u", "origin", ws.branch)
     if (opts?.force === true) args.push("--force-with-lease")
+    args.push("origin", `${tip.head}:refs/heads/${ws.branch}`)
     try tryPromise({
       try: () => execGit(args, ws.path),
       catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_PUSH_FAILED", reason: cause instanceof Error ? cause.message : "git push failed" }),
     })
+    if (opts?.setUpstream !== false) {
+      try tryPromise({
+        try: () => execGit(["branch", "--set-upstream-to", `origin/${ws.branch}`, ws.branch], ws.path),
+        catch: () => new WorkspaceOperationError({ workspaceId, code: "GIT_TRACKING_FAILED", reason: "The commit was pushed but Git could not set branch tracking." }),
+      })
+    }
     return { pushed: true, branch: ws.branch }
   }
 
