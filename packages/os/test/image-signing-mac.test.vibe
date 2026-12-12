@@ -53,3 +53,12 @@ it.effect("Refuse duplicate global seinfo, duplicate package seinfo, and duplica
     assert.strictEqual(try refusalOf(policy), "Unsupported or ambiguous SELinux mac_permissions policy")
   }
 })
+
+it.effect("Canonical directives do not depend on signer order (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", () => effect {
+  const first = { selectors: ["a".repeat(64)], assignments: [{ scope: "com.example.a", seinfo: "app" }] }
+  const second = { selectors: ["b".repeat(64)], assignments: [{ scope: "com.example.b", seinfo: "app" }] }
+  assert.deepStrictEqual(
+    try Effect.try(() => canonicalDirectives([second, first], noReplacements())),
+    try Effect.try(() => canonicalDirectives([first, second], noReplacements())),
+  )
+})
