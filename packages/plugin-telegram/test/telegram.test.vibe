@@ -1009,5 +1009,6 @@ it.effect("Read fractional and string-coded Telegram retry-after values without 
     assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 5.5 seconds")), 6)
     assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: "429", parameters: { retry_after: 7 }, description: "Too Many Requests" } }), 7)
     assert.isUndefined(extractTelegramRetryAfterSeconds(new Error(`retry after ${"9".repeat(400)}`)))
+    assert.isUndefined(extractTelegramRetryAfterSeconds({ response: { error_code: "429", parameters: { retry_after: 1e308 } } }))
   })
 })
