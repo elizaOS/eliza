@@ -361,7 +361,7 @@ export const BUILT_IN_GUILD_TEMPLATES: readonly GuildTemplate[] = [
 ]
 
 export function renderTemplateString(template: string, variables: Readonly<Record<string, string>>): string {
-  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => variables[key] ?? "")
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => Object.hasOwn(variables, key) ? variables[key] ?? "" : "")
 }
 
 export function validateGuildTemplate(template: GuildTemplate): { readonly valid: boolean; readonly errors: readonly string[] } {
