@@ -1219,6 +1219,8 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isNull(extractAsciiEmailAddress(".ana@example.com"))
   assert.isNull(extractAsciiEmailAddress("ana.@example.com"))
   assert.isNull(extractAsciiEmailAddress("ana..lee@example.com"))
+  assert.equal(extractAsciiEmailAddress("O'Hara <O'Hara@Example.COM>"), "o'hara@example.com")
+  assert.equal(extractAsciiEmailAddress("first!last#tag@example.com"), "first!last#tag@example.com")
   assert.equal(buildDeepLink({ source: "slack", world: { teamId: "T1" }, room: { channelId: "C1" }, messageId: "p1700000000123456" }), "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456")
   assert.equal(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;-;+15551234567" } }), "imessage://+15551234567")
   assert.equal(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")

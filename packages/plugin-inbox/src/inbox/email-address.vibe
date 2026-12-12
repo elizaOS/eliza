@@ -11,7 +11,7 @@ function isAsciiDigit(code: number): boolean {
 function isAsciiLocalChar(char: string): boolean {
   if (char.length === 0) return false
   const code = char.charCodeAt(0)
-  return isAsciiLetter(code) || isAsciiDigit(code) || "._%+-".includes(char)
+  return isAsciiLetter(code) || isAsciiDigit(code) || ".!#$%&'*+-/=?^_`{|}~".includes(char)
 }
 
 function isAsciiDomainChar(char: string): boolean {
