@@ -496,6 +496,13 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const getMissing = routes.find((r) => r.method === "GET" && r.path === "/api/meetings/{id}")
       const notFound = try Effect.tryPromise(async () => await getMissing!.handler(makeRouteInput({ params: { id: transcriptId } })))
       try Effect.try(() => assert.strictEqual((notFound as { status: number }).status, 404))
+      const listRoute = routes.find((r) => r.method === "GET" && r.path === "/api/meetings")!
+      const activeFilters: unknown[] = []
+      Object.assign(service, { listSessions: (opts: unknown) => { activeFilters.push(opts); return [] } })
+      for (const spelling of ["on", " Yes ", "TRUE", "1", "false"]) {
+        try Effect.tryPromise(async () => await listRoute.handler(makeRouteInput({ query: { active: spelling } })))
+      }
+      try Effect.try(() => assert.deepStrictEqual(activeFilters, [{ active: true }, { active: true }, { active: true }, { active: true }, { active: undefined }]))
       const offlineRoutes = meetingsRoutes(() => undefined)
       const offlineList = offlineRoutes.find((r) => r.method === "GET" && r.path === "/api/meetings")
       const svcDown = try Effect.tryPromise(async () => await offlineList!.handler(makeRouteInput({})))
