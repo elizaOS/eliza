@@ -18,7 +18,8 @@ function text(maximum: number) {
 }
 
 export const HttpsOrigin = pattern(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/);
-export const FirstPartyOrigin = pattern(/^(?:https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[1-9]\d{0,4})?|http:\/\/(?:localhost|127\.0\.0\.1)(?::[1-9]\d{0,4})?)$/);
+const port = String.raw`(?::(?:[1-9]\d{0,3}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5]))?`;
+export const FirstPartyOrigin = pattern(new RegExp(String.raw`^(?:https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*${port}|http://(?:localhost|127\.0\.0\.1)${port})$`));
 export const HttpsUrl = pattern(/^https:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
 export const ProviderUrl = pattern(/^https?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
 export const SecretName = pattern(/^[A-Z][A-Z0-9_]{1,63}$/);

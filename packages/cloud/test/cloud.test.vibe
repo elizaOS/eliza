@@ -54,6 +54,7 @@ import {
   type ChatChunk,
   type EntitlementKey,
 } from "../src/index.vibe"
+import { FirstPartyOrigin } from "../src/profile/profile.schema.ts"
 
 module node {
   import { vi } from "vitest"
@@ -687,4 +688,21 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
   })
+})
+
+it.effect('A first-party origin names a real host and port (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const read = Schema.decodeUnknownOption(FirstPartyOrigin)
+  const origins = [
+    "https://www.example.com",
+    "https://www.example.com:8443",
+    "https://localhost",
+    "http://127.0.0.1:5173",
+    "https://www..example.com",
+    "https://-www.example.com",
+    "https://www-.example.com",
+    "https://www.example.com:65536",
+    "https://www.example.com:99999",
+    "http://127.0.0.1:99999",
+  ]
+  assert.deepStrictEqual(origins.map((origin) => Option.isSome(read(origin))), [true, true, true, true, false, false, false, false, false, false])
 })
