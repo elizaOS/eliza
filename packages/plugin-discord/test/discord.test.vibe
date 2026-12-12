@@ -4,6 +4,7 @@ import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, st
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
 import {
+  addCommand,
   applyDiscordStalenessGuard,
   AttachmentManager,
   AudioMonitor,
@@ -65,6 +66,7 @@ import {
   readDiscordAccountPolicy,
   readDiscordConnection,
   reconcileStrandedStatusReactions,
+  removeCommand,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
   resolveDiscordAllowListMatch,
@@ -75,6 +77,7 @@ import {
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
   shouldEnable,
+  transformCommandToDiscordApi,
   validateGuildTemplate,
   BUILT_IN_GUILD_TEMPLATES,
   type DiscordRouteRequest,
@@ -471,6 +474,78 @@ describe("Route Discord messages and commands through the account that received 
     })
   })
 
+  it.effect("Truncates a slash-command reply at the Discord limit without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    addCommand({
+      name: "astralcap",
+      description: "Test astral cap",
+      minRole: "GUEST",
+      execute: async () => "x".repeat(1999) + "\u{1F600}",
+    })
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const discordSvc = new DiscordService(runtime)
+    const astralRuntime = try makeRuntime(
+      {
+        ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+        ELIZA_APP_URL: "https://app.eliza.local",
+      },
+      {
+        discord: discordSvc,
+        [ServiceType.PAIRING]: {
+          isAllowed: async (_channel: string, senderId: string) => senderId === "222222222222222222",
+          upsertRequest: async () => ({ code: "PAIR-9999", created: true }),
+          claimPairingReply: () => true,
+        },
+      },
+    )
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const astralConfig = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const astralReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean }[] = []
+    const astralAdmission = try createDiscordAdmissionMachine()
+    const astralStep = try astralAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    try dispatchDiscordInteraction(
+      astralRuntime,
+      astralConfig,
+      astralAdmission,
+      astralStep.state.epoch,
+      {
+        id: "int-astral-cap",
+        commandName: "astralcap",
+        guildId: "900000000000000001",
+        channelId: "222222222222222222",
+        user: { id: "123456789012345678", username: "tester", displayName: "Tester" },
+        options: { data: [] },
+        replied: false,
+        deferred: false,
+        isChatInputCommand: () => true,
+        reply: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+        followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+      } as never,
+    )
+    removeCommand("astralcap")
+    try Effect.try(() => {
+      const reply = astralReplies.find((r) => r.id === "int-astral-cap")
+      assert.strictEqual(reply?.content, "x".repeat(1999))
+      assert.strictEqual(reply?.content.length, 1999)
+      assert.strictEqual(reply?.content, reply?.content.toWellFormed())
+    })
+  })
+
   it.effect('Refuses a Discord edit longer than 2000 characters instead of silently truncating it (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
     effect {
       const service = new DiscordService()
@@ -519,6 +594,45 @@ describe("Route Discord messages and commands through the account that received 
       try Effect.try(() => assert.strictEqual(content, multiline))
     },
   )
+
+  it.effect('Clips a thread name at 100 chars without splitting an astral character (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => effect {
+    const service = new DiscordService()
+    let createdName = ""
+    const fakeChannel = {
+      threads: {
+        create: async (opts: { name: string }) => {
+          createdName = opts.name
+          return { id: "900000000000000001", name: opts.name }
+        },
+      },
+    }
+    const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+    service.pool.set(service.getDefaultAccountId(), {
+      accountId: service.getDefaultAccountId(),
+      account: {} as never,
+      client: fakeClient as never,
+      settings: {} as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+    const astral = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "x".repeat(99) + "\u{1F600}" + "y".repeat(50) }),
+    )
+    const astralName = astral?.name ?? ""
+    try Effect.try(() => assert.isTrue(astral !== null))
+    try Effect.try(() => assert.strictEqual(astralName, "x".repeat(99)))
+    try Effect.try(() => assert.strictEqual(astralName, astralName.toWellFormed()))
+    try Effect.try(() => assert.strictEqual(createdName, "x".repeat(99)))
+    const ascii = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "y".repeat(150) }),
+    )
+    const asciiName = ascii?.name ?? ""
+    try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
+    try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
+  })
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
@@ -572,6 +686,22 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(finalId, "draft-1")
       assert.deepStrictEqual(edits, ["init:drafting", "edit:draft-1:final answer"])
       assert.strictEqual(recon.reconciledReactions, 1)
+    })
+  })
+
+  it.effect("Clips command and option descriptions at 100 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const payload = try Effect.try(() => transformCommandToDiscordApi({
+      name: "ask",
+      description: "x".repeat(99) + "😀" + "y".repeat(50),
+      options: [{ name: "q", description: "x".repeat(99) + "😀" + "y".repeat(50), type: "string", required: true }],
+      execute: async () => "ok",
+    } as never))
+    try Effect.try(() => {
+      assert.strictEqual(payload.description, "x".repeat(99))
+      assert.strictEqual(payload.description, (payload.description as string).toWellFormed())
+      const opt = (payload.options as readonly { description: string }[])[0]
+      assert.strictEqual(opt?.description, "x".repeat(99))
+      assert.strictEqual(opt?.description, opt?.description.toWellFormed())
     })
   })
 
