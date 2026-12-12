@@ -31,7 +31,12 @@ const releaseRecordKind = "aosp-release-compatibility"
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const nonEmpty = Schema.String.check(Schema.isMinLength(1))
 const label = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/))
-const calendar = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
+const calendar = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/), Schema.makeFilter((value: string) => {
+  const year = Number(value.slice(0, 4)), month = Number(value.slice(5, 7)), day = Number(value.slice(8, 10))
+  const civil = new Date(Date.UTC(2000, month - 1, day))
+  civil.setUTCFullYear(year)
+  return civil.getUTCFullYear() === year && civil.getUTCMonth() === month - 1 && civil.getUTCDate() === day
+}))
 const bytes = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 const timestamp = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]{0,14})$/))
 const rollback = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]{0,19})$/))
