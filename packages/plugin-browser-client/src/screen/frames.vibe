@@ -85,7 +85,7 @@ export class WebFrames {
     const tab = this.tabs.get(id)
     if (tab === undefined || !isWebAddress(url)) return false
     const destination = new URL(url).href
-    if (tab.frame === null && tab.addresses[tab.position] === destination) return this.request(tab, id, load, tab.position)
+    if (tab.addresses[tab.position] === destination) return this.request(tab, id, load, tab.position)
     tab.addresses = [...tab.addresses.slice(0, tab.position + 1), destination]
     return this.request(tab, id, load, tab.addresses.length - 1)
   }
