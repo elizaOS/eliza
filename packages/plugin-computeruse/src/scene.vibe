@@ -180,6 +180,9 @@ export function frameDhash(bytes: Uint8Array): bigint {
   return dhashRegion(img, 0, 0, img.width, img.height)
 }
 
+// Hashes from frameDhash are non-negative; for a negative input the
+// distance is defined as the popcount of the magnitude of the XOR (a
+// terminating fallback, not a width-dependent two's-complement distance).
 export function hamming(left: bigint, right: bigint): number {
   let diff = left ^ right
   if (diff < 0n) diff = -diff
