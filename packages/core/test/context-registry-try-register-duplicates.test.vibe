@@ -1,0 +1,26 @@
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+import { assert, describe, it } from "@effect/vitest"
+import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+module node {
+  import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+  export function tryRegisterDuplicates() {
+    const registry = new ContextRegistry()
+    const result = registry.tryRegisterMany([
+      { id: "travel" as never },
+      { id: " Travel " as never },
+    ])
+    return { added: result.added, skipped: result.skipped, count: registry.list().length }
+  }
+}
+import { tryRegisterDuplicates } from node
+
+describe("ContextRegistry tryRegisterMany", () => {
+  it("skips a duplicate definition inside the same batch instead of throwing", () => {
+    const observed = tryRegisterDuplicates()
+    assert.deepStrictEqual(observed.added, ["travel"])
+    assert.deepStrictEqual(observed.skipped, ["travel"])
+    assert.strictEqual(observed.count, 1)
+  })
+})
