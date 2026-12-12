@@ -1,0 +1,27 @@
+// spec/os/browser/tabHost/document.md, "Story: Keep my tab's page and privacy stable"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../src/bridges/tab-host.vibe"
+
+const S = "session-1"
+let sequence = 0
+const committed = (fields: Record<string, unknown> = {}) => ({
+  session: S, id: "t1", sequence: sequence += 1, url: "https://example.test/a",
+  navigation: "2", committed: true, loading: false, error: "", ...fields,
+})
+
+it.effect("A tab state with an impossible HTTP status or load progress replaces nothing (spec/os/browser/tabHost/document.md, \"Story: Keep my tab's page and privacy stable\")", effect () => {
+  const tabs = new BrowserTabSession({ session: S })
+  try tryPromise(() => tabs.ensure("t1", false, async () => undefined))
+  const accepted = tabs.applyState(committed({ httpStatus: 200, progress: 100 }))
+  const refused = [
+    tabs.applyState(committed({ httpStatus: 99999 })),
+    tabs.applyState(committed({ httpStatus: 200.5 })),
+    tabs.applyState(committed({ httpStatus: 99 })),
+    tabs.applyState(committed({ progress: 140 })),
+    tabs.applyState(committed({ progress: -5 })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    [accepted?.info.httpStatus, accepted?.info.progress, refused, tabs.info("t1")?.httpStatus, tabs.info("t1")?.progress],
+    [200, 100, [undefined, undefined, undefined, undefined, undefined], 200, 100],
+  ))
+})
