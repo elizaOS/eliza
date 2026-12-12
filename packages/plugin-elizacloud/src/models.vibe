@@ -91,7 +91,7 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
   }
   if (image instanceof Uint8Array) {
     const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
-    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${bytesToBase64(image)}` : undefined
+    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${Base64.encode(image)}` : undefined
   }
   if (typeof image === "object" && image !== null && "href" in image && typeof image.href === "string") {
     return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
