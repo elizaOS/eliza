@@ -33,7 +33,7 @@ import { checkPolyglotTestFiles, tests } from "./testing/check.ts";
 import { sha, digest, indent, citations, packageScripts, readSrc, codeDirs, codeDirOf, owner, ownerFrom, areaDirs, specCompanionPaths, specOwnerPaths, projectRoot, allDone, pool, UNREAD, workspacePackages, fileDigestIfExists, filesUnder, withSpecDir, SIMULATIONS, TRACES, type Citation, type Reported, type SrcFile } from "./util.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 import { readStoryMarkup } from "./qa/markup.ts";
-import { attachCitationsToStories, extractStoriesFromSpecs, storyLinkProblems } from "./qa/stories.ts";
+import { attachCitationsToStories, discoverCodeDirs, extractStoriesFromSpecs, storyLinkProblems } from "./qa/stories.ts";
 import { notesLine, pendingNotes, PROTOTYPE_NOTES } from "./prototype-notes.ts";
 
 export { readSpecs, parseSpec, expandListHelpers, type Spec, type Rule, type Story } from "./parse.ts";
@@ -1750,12 +1750,13 @@ const namedStages = (entries: readonly (readonly [boolean, string])[]): string[]
 const joinStages = (names: readonly string[]): string =>
   names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-function checkPrototype(root: string, dirs: string[], specs: Spec[], report: (r: Result) => void, enabled: boolean) {
+function checkPrototype(root: string, specs: Spec[], report: (r: Result) => void, enabled: boolean) {
   const waiting = notesRow(root);
   if (waiting) report(waiting);
   const bindings: Citation[] = [];
   if (!enabled) return bindings;
   try {
+    const dirs = discoverCodeDirs(root);
     const markup = readStoryMarkup(root, dirs);
     if (!markup.bindings.length && !markup.errors.length) return bindings;
     const stories = attachCitationsToStories(extractStoriesFromSpecs(root, specs), citations(root, dirs), dirs, root, markup);
@@ -2015,7 +2016,7 @@ async function checkLocked(
   confirmReported();
   certifyInstallation();
 
-  const bindings = checkPrototype(root, dirs, specs, report, !selectedStages || selectedStages.has("prototype"));
+  const bindings = checkPrototype(root, specs, report, !selectedStages || selectedStages.has("prototype"));
   if (needReview) {
     reconcileReviewStage({
       root,
