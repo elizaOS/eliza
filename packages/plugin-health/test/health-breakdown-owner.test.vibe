@@ -1,0 +1,14 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/signals.vibe"
+
+it('Match screen events to the trimmed owner and count blank sources as excluded (spec/health/index.md, valid observations for the owner)', () => {
+  const window = { fromMs: 0, untilMs: 10000 }
+  const event = (sourceId: string) => ({
+    subjectId: " owner ", sourceId, fromMs: 1000, untilMs: 4000, foreground: true,
+  })
+  const breakdown = screenBreakdown("owner", window, [event("phone"), event("  ")] as never)
+  assert.strictEqual(breakdown.activeMs, 3000)
+  assert.strictEqual(breakdown.excludedCount, 1)
+  assert.deepStrictEqual(breakdown.sources, ["phone"])
+})
