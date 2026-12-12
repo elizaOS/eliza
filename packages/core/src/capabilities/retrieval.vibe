@@ -56,8 +56,9 @@ const SUMMARY_WEIGHT = 1
 
 export function tokenizeCapabilityIntent(text: string): string[] {
   return text
+    .normalize("NFC")
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((token) => token.length > 1)
 }
 
@@ -72,8 +73,13 @@ function invalidRetrievalInput(message: string, context: Record<string, unknown>
 effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): void!ElizaError {
   const seen = new Set<string>()
   for (const entry of catalog) {
-    if (entry.capabilityId.trim().length === 0) {
-      throw invalidRetrievalInput("Capability catalog entry has an empty capabilityId.", {})
+    if (entry.capabilityId.trim().length === 0 || entry.capabilityId !== entry.capabilityId.trim()) {
+      throw invalidRetrievalInput("Capability catalog entry has an empty or padded capabilityId.", {})
+    }
+    if (entry.domain.trim().length === 0 || entry.domain !== entry.domain.trim()) {
+      throw invalidRetrievalInput("Capability catalog entry has an empty or padded domain.", {
+        capabilityId: entry.capabilityId,
+      })
     }
     if (seen.has(entry.capabilityId)) {
       throw invalidRetrievalInput("Capability catalog contains a duplicate capabilityId.", {

@@ -1,0 +1,13 @@
+// spec/core/retrieval.md, "Ranking is a total order, so the same candidates always rank the same"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow, tokenizeCapabilityIntent } from "../src/capabilities/retrieval.vibe"
+
+it.effect("capability catalog identities are plain and intent keeps unicode words (spec/core/retrieval.md, 'Ranking is a total order, so the same candidates always rank the same')", () =>
+  effect {
+    assert.deepStrictEqual(tokenizeCapabilityIntent("café über"), ["café", "über"])
+    const entry = (capabilityId: string) => ({ capabilityId, domain: "mail", summary: "send mail", keywords: ["mail"], operations: [], promptTokenEstimate: 10 })
+    let refused = false
+    try { retrieveCapabilitiesOrThrow({ catalog: [entry("mail"), entry(" mail ")], intentText: "mail" }) } catch { refused = true }
+    assert.isTrue(refused)
+    assert.strictEqual(retrieveCapabilitiesOrThrow({ catalog: [entry("mail")], intentText: "mail" }).results.length, 1)
+  })
