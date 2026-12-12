@@ -55,7 +55,7 @@ const tombstoneLimit = 128
 const historyLimit = 32
 const unalertedMinute = 9 * 60
 
-export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, Math.trunc(value)))
+export const clamp = (value: number, low: number, high: number) => Number.isNaN(value) ? low : Math.max(low, Math.min(high, Math.trunc(value)))
 const capped = (text: string, limit: number): string => {
   const cut = text.slice(0, limit)
   const last = cut.charCodeAt(cut.length - 1)
