@@ -951,10 +951,35 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       const overflow = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: "node -e \"for (let i = 1; i <= 200000; i++) console.log('overflow-line-' + i + '-' + 'x'.repeat(100))\"",
       }))
+      const worker = (name: string) => `sh -c 'touch ${name}.ready; for i in 1 2 3 4 5 6 7 8 9 10; do if test -f release; then touch ${name}.late; exit; fi; sleep 1; done'; :`
+      const background = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "start_background", command: worker("background") }))
+      assert.equal(background.success, true)
+      const interrupt = new AbortController()
+      const pending = try Effect.sync(() => shellAction.handler(env.runtime, msg, emptyState, { command: worker("cancelled"), abortSignal: interrupt.signal }))
+      for (const name of ["background", "cancelled"]) {
+        const ready = joinFs(root, name + ".ready")
+        for (let attempt = 0; attempt < 40 && !(try tryPromise(() => pathExists(ready))); attempt++) {
+          try tryPromise(() => waitBriefly(100))
+        }
+        assert.equal(try tryPromise(() => pathExists(ready)), true)
+      }
+      interrupt.abort()
+      const interrupted = try tryPromise(() => pending)
+      assert.equal(interrupted.success, false)
+      assert.match(interrupted.text ?? "", /cancelled/)
+      const stopped = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "kill_background", handle: String((background.data as Record<string, unknown>).handle),
+      }))
+      assert.equal(stopped.success, true)
       const timedOut = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
-        command: "printf 'partial-before-timeout\\n'; sleep 5",
+        command: "printf 'partial-before-timeout\\n'; " + worker("timeout"),
         timeout: 500,
       }))
+      assert.equal(try tryPromise(() => pathExists(joinFs(root, "timeout.ready"))), true)
+      try tryPromise(() => writeDiskFile(joinFs(root, "release"), "go"))
+      try tryPromise(() => waitBriefly(1300))
+      const lateWrites = try tryPromise(() => Promise.all(["background", "cancelled", "timeout"].map((name) => pathExists(joinFs(root, name + ".late")))))
+      assert.deepEqual(lateWrites, [false, false, false])
       const bgSignal = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
         command: "kill -USR1 $$",

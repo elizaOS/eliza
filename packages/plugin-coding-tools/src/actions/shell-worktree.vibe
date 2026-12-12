@@ -368,7 +368,7 @@ async function runCommand(
     ...(deltaCount > 0 || !delta.complete ? { delta_counts: { created: delta.created.length, modified: delta.modified.length, deleted: delta.deleted.length, complete: delta.complete } } : {}),
   }
 
-  if (proc.errorCode === "ABORT_ERR") {
+  if (proc.outcome === "cancelled") {
     return failureToActionResult({ reason: "cancelled", message: `command cancelled\n${combinedOutput}` }, fullData, promptData)
   }
   if (proc.outcome === "spawn_failed" || proc.outcome === "output_overflow") {

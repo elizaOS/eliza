@@ -184,7 +184,12 @@ A foreground command files its effect after a successful exit. Starting a
 job and writing its input file their effects once the shell accepts them.
 A kill files its effect with the terminal state reported by the shell. For
 a running job, the shell requests termination and records the job as
-killed. For a job that already ended, it reports the existing terminal
+killed only if the termination request succeeds. On POSIX the shell owns
+a process group for each job. Cancellation, timeout and output overflow
+stop the foreground group before reporting the result. Background kill
+and service shutdown target the job group too. A process that starts
+its own session can leave that group. On Windows these operations target
+the direct child. For a job that already ended, the shell reports its terminal
 state. Clearing the history files an effect after the clear. A foreground
 command that fails or times out files nothing, and a refused request files
 nothing. The shell session's steps are checked as functions, so the effects
