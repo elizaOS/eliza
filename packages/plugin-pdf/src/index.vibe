@@ -19,6 +19,12 @@ import { openPdf, pngBytes, renderPdfPage } from node
 
 export error PdfExtractionFailed { reason: string; cancelled?: boolean; cause?: unknown }
 
+export const MAX_PDF_RENDER_SCALE = 8
+
+export function validPdfRenderScale(scale: number): boolean {
+  return Number.isFinite(scale) && scale > 0 && scale <= MAX_PDF_RENDER_SCALE
+}
+
 export interface PdfDocumentMetadata {
   readonly title?: string
   readonly author?: string
@@ -132,7 +138,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
     const first = complete ? 1 : options.startPage ?? 1
     const last = complete ? pageCount : options.endPage ?? pageCount
     const scale = options.renderScale ?? 2
-    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !validPdfWindow({ first, lastPage: normalizedPdfLast(last, pageCount) }, pageCount) || !Number.isFinite(scale) || scale <= 0) {
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !validPdfWindow({ first, lastPage: normalizedPdfLast(last, pageCount) }, pageCount) || !validPdfRenderScale(scale)) {
       throw new PdfExtractionFailed({ reason: "PDF extraction settings are invalid." })
     }
     const read = try Machine

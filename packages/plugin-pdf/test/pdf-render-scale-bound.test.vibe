@@ -1,0 +1,12 @@
+// spec/pdf/index.md, "Story: Extract a complete document while my request is active"
+import { assert, it } from "@effect/vitest"
+import { MAX_PDF_RENDER_SCALE, validPdfRenderScale } from "../src/index.vibe"
+
+it('Refuse a render scale beyond the bounded page raster (spec/pdf/index.md, Story: Extract a complete document while my request is active)', () => {
+  assert.strictEqual(validPdfRenderScale(1), true)
+  assert.strictEqual(validPdfRenderScale(MAX_PDF_RENDER_SCALE), true)
+  assert.strictEqual(validPdfRenderScale(MAX_PDF_RENDER_SCALE + 0.5), false)
+  assert.strictEqual(validPdfRenderScale(1e9), false)
+  assert.strictEqual(validPdfRenderScale(Number.NaN), false)
+  assert.strictEqual(validPdfRenderScale(0), false)
+})
