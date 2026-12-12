@@ -561,6 +561,17 @@ export class VisionService extends Service {
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
         })
         subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
+        const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+        if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
+          (tryPromise(() => configure({
+            mode: visionMode(runtime),
+            cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+            screenConnected,
+            protectedScreen: detectorProtected,
+            revision: revision + 1,
+          }))) catch () => undefined
+          throw new VisionRefused({ reason: "The capture authorization changed while its subjects were being detected." })
+        }
       }
 
       return {
