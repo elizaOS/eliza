@@ -1,0 +1,12 @@
+// spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts"
+import { assert, it } from "@effect/vitest"
+import { ContentType } from "@elizaos/core"
+import { mimeToContentType } from "../src/delivery.vibe"
+
+it('Classify an attachment by its mime type past padding and parameters (spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts")', () => {
+  assert.strictEqual(mimeToContentType(" image/PNG; charset=binary", null), ContentType.IMAGE)
+  assert.strictEqual(mimeToContentType(" video/mp4 ", null), ContentType.VIDEO)
+  assert.strictEqual(mimeToContentType("\taudio/mpeg", null), ContentType.AUDIO)
+  assert.strictEqual(mimeToContentType(null, " public.image "), ContentType.IMAGE)
+  assert.strictEqual(mimeToContentType("application/pdf", null), ContentType.DOCUMENT)
+})
