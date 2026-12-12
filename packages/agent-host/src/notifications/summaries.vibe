@@ -304,7 +304,7 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
 
   effect function readFreeRamMb() {
     const value = try orDie(Effect.try(() => freeRamMb()))
-    return Math.max(0, Math.floor(value))
+    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
   }
 
   effect function readNow() {
@@ -441,7 +441,10 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
         cloudOutcome,
       })
       const recorded = proof.lastOutcome
-      const timestampMs = payload.timestampMs ?? (try readNow())
+      const givenTimestamp = payload.timestampMs
+      const timestampMs = givenTimestamp !== undefined && Number.isSafeInteger(givenTimestamp) && givenTimestamp >= 0 && givenTimestamp <= 8_640_000_000_000_000
+        ? givenTimestamp
+        : try readNow()
       const backendName = backendWireNames[recorded.backend]
       const bundleName = bundleWireNames[recorded.bundle]
 
