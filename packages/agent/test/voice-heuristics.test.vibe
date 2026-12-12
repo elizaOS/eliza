@@ -84,9 +84,9 @@ it.effect('Send only what I meant: the turn signal keeps the gate and the self-v
 it.effect('Send my words once I finish speaking: the end-of-turn heuristic scores trail-offs low (spec/agent/voice/session.md, "Without a scorer, how an utterance ends says how likely it is finished")', () => effect {
   const scored = ["", "and so...", "Is it done?", "it's fine, right", "pay $", "forty five point", "at one point.",
     "twenty one point.", "I think so.", "I want to pay the.", "I went and", "I was going to", "um", "we could", "go home",
-    "the cat sat down"].map(scoreEndOfTurnHeuristic)
+    "the cat sat down", "that is copyright", "the answer is incorrect", "everything is alright"].map(scoreEndOfTurnHeuristic)
   try Effect.try(() => assert.deepStrictEqual(scored,
-    [0.5, 0.2, 0.95, 0.85, 0.2, 0.2, 0.95, 0.2, 0.95, 0.2, 0.15, 0.2, 0.2, 0.2, 0.7, 0.5]))
+    [0.5, 0.2, 0.95, 0.85, 0.2, 0.2, 0.95, 0.2, 0.95, 0.2, 0.15, 0.2, 0.2, 0.2, 0.7, 0.5, 0.5, 0.5, 0.5]))
 })
 
 it.effect("Send my words once I finish speaking: the query scores 1 to 4,096 units and only a complete score finishes", () => effect {
