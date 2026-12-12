@@ -115,6 +115,9 @@ export function parsePositiveFloat(
   const raw = sanitizeNumericText(value)
   if (!raw) return normalizeFallback(options?.fallback)
 
+  if (!/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+    return normalizeFallback(options?.fallback)
+  }
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return normalizeFallback(options?.fallback)
@@ -144,6 +147,9 @@ export function parseClampedFloat(
 
   const min = options.min ?? -Infinity
   const max = options.max ?? Infinity
+  if (Number.isNaN(min) || Number.isNaN(max) || min > max) {
+    return normalizeFallback(options.fallback)
+  }
   return Math.max(min, Math.min(max, parsed))
 }
 
@@ -171,5 +177,8 @@ export function parseClampedInteger(
 
   const min = options.min ?? -Infinity
   const max = options.max ?? Infinity
+  if (Number.isNaN(min) || Number.isNaN(max) || min > max) {
+    return normalizeFallback(options.fallback)
+  }
   return Math.max(min, Math.min(max, parsed))
 }
