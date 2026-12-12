@@ -45,8 +45,10 @@ export function locationAsk(options: LocationOptions | undefined): LocationAsk {
   const maxAge = options?.maxAge
   const timeout = options?.timeout
   return {
-    maxAgeMs: maxAge !== undefined && Number.isFinite(maxAge) && maxAge > 0 ? Math.floor(maxAge) : 0,
-    timeoutMs: timeout !== undefined && Number.isFinite(timeout) && timeout > 0 ? Math.floor(timeout) : LOCATION_TIMEOUT_MS,
+    // maxAge: Infinity accepts a cached fix of any age (unbounded); timeout: 0 is
+    // an immediate timeout. Only negative/NaN values fall back.
+    maxAgeMs: maxAge === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : maxAge !== undefined && Number.isFinite(maxAge) && maxAge > 0 ? Math.floor(maxAge) : 0,
+    timeoutMs: timeout !== undefined && Number.isFinite(timeout) && timeout >= 0 ? Math.floor(timeout) : LOCATION_TIMEOUT_MS,
     wantsPrecise: accuracy === "best" || accuracy === "high",
   }
 }
