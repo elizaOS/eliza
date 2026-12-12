@@ -407,7 +407,7 @@ export async function prepareProofReceipts(root: string, specs: Spec[], targets:
     }
     const targetModels = models.filter((model) => selected.has(model.name));
     const lock = readReviewLock(root);
-    const proofs = await proofStage(root, memory, [...selected.values()], targetModels, [], lock.unproved, "frozen", new AbortController().signal, undefined, undefined, false);
+    const proofs = await proofStage(root, memory, [...selected.values()], targetModels, [], lock.unproved, "frozen", new AbortController().signal, undefined, undefined, "shard");
     certifyInstallation();
     if (!captured.size) return { results: proofs.results };
     const directory = writeSimulationSeed(seedParent, captured);
@@ -511,7 +511,7 @@ export async function check(
  * gen/proof is its own (units.ts, `mirrorGen`): a unit's directory begins the stage without the directories an earlier
  * check's tools ran in, and ends it with its final Dafny and the lemmas left to prove, written only where they changed.
  */
-async function proofStage(root: string, memory: Memory, specs: Spec[], models: Model[], srcFiles: SrcFile[], accepted: Record<string, Accepted | undefined>, accept: false | "frozen" | "reviews" | "unproved", stopped: AbortSignal, preReadProofs?: ReadonlyMap<string, string>, specDir = loadConfig(root).spec.dir, writeArtifacts = true): Promise<{ results: Result[]; ledger?: Record<string, Accepted> }> {
+async function proofStage(root: string, memory: Memory, specs: Spec[], models: Model[], srcFiles: SrcFile[], accepted: Record<string, Accepted | undefined>, accept: false | "frozen" | "reviews" | "unproved", stopped: AbortSignal, preReadProofs?: ReadonlyMap<string, string>, specDir = loadConfig(root).spec.dir, scope: "project" | "shard" = "project"): Promise<{ results: Result[]; ledger?: Record<string, Accepted> }> {
   const results: Result[] = [];
   const said = (ok: boolean, summary: string, detail = "", where?: string, rules: Result["rules"] = []) =>
     results.push({ ok, stage: "proof", summary, detail, ...(where ? { where } : {}), ...(rules.length ? { rules } : {}) });
@@ -520,7 +520,7 @@ async function proofStage(root: string, memory: Memory, specs: Spec[], models: M
   try {
     const ledger: Record<string, Accepted> = {};
     const units = proofUnits(root, models, srcFiles);
-    for (const { file, emptySpec } of strayProofFiles(root, units, models))
+    for (const { file, emptySpec } of strayProofFiles(root, units, models, scope))
       said(false, emptySpec ? `${file} has nothing to prove: ${emptySpec} defines no type or value; delete the proof file, or write in ${emptySpec} the rules it proves`
         : `${file} belongs to no proof unit: ${specDir}/<name>.proof.dfy belongs to ${specDir}/<name>.md, and src/<path>.proof.dfy to src/<path>.ts if that file contains //@, or src/<path>.py.proof.dfy to src/<path>.py with #@ contracts`, "", file);
     const dafnyProblem = units.length > 0 && (await dafnyVersion()).problem;
@@ -642,7 +642,7 @@ async function proofStage(root: string, memory: Memory, specs: Spec[], models: M
             : await (first ?? proving(offered));
           if (stopped.aborted) return;
           if (proof === abandonedProof) throw new Error(`the selected proof of ${u.unit} was abandoned`);
-          if (writeArtifacts) {
+          if (scope === "project") {
             const { log: logFile, dfy, scaffold } = proofPaths(u.unit);
             writeIfChanged(path.join(root, logFile), proof.log);
             if (proof.dfy) writeIfChanged(path.join(root, dfy), proof.dfy);
@@ -725,7 +725,7 @@ async function proofStage(root: string, memory: Memory, specs: Spec[], models: M
           ].join("\n"), u.unit);
       }
     }
-    if (writeArtifacts && fs.existsSync(proofRoot)) {
+    if (scope === "project" && fs.existsSync(proofRoot)) {
       if (!units.length) fs.rmSync(proofRoot, { recursive: true, force: true });
       else {
         for (const item of fs.readdirSync(proofRoot, { withFileTypes: true })) {
