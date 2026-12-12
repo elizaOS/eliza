@@ -183,7 +183,16 @@ describe(`Network availability cue (spec/network/index.md, "Availability uses th
       "I'm traveling until Friday",
       "Please pause matching for now",
       "Tell Sam I said hello",
-    ].map(networkAvailabilityCue), ["BusyCue", "BusyCue", "OpenCue", "OpenCue", "BusyCue", "TravelCue", "PauseCue", "NoCue"])
+      "I'm traveling until Friday, back on Monday",
+      "I'm away next week and back on the 20th",
+      "I'm out of town until the 20th, then available again",
+      "Pause my matches until I'm back",
+      "Take a break until I'm back from leave",
+      "I'm busy until I get back from my trip",
+      "I'm swamped until the launch is out, then open",
+      "I was traveling last week, now I'm back",
+    ].map(networkAvailabilityCue), ["BusyCue", "BusyCue", "OpenCue", "OpenCue", "BusyCue", "TravelCue", "PauseCue", "NoCue",
+      "TravelCue", "TravelCue", "TravelCue", "PauseCue", "PauseCue", "BusyCue", "BusyCue", "OpenCue"])
   })
 })
 
