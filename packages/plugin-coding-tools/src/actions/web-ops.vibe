@@ -126,7 +126,7 @@ function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDow
   } catch {
     return { ok: false, message: "invalid URL" }
   }
-  const hasSensitiveQuery = [...parsed.searchParams.keys()].some((k) => SENSITIVE_QUERY_KEYS.has(k.toLowerCase().replace(/[-_]/g, "")))
+  const hasSensitiveQuery = [...parsed.searchParams.keys()].some((k) => SENSITIVE_QUERY_KEYS.has(k.toLowerCase().replace(/[^a-z0-9]/g, "")))
   const privateOrBlocked = isBlockedHostname(parsed.hostname) || isPrivateIpAddress(parsed.hostname)
   const admitted = mayFetchPublicWeb({
     killSwitchOff,

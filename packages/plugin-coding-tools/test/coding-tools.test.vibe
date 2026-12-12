@@ -1095,6 +1095,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         "api-key", "x-api-key", "access-token", "refresh_token", "id_token", "session_token",
         "auth_token", "auth", "authorization", "bearer", "client_secret", "api_secret",
         "private_key", "key", "password", "passwd", "pwd", "secret", "token", "jwt",
+        "api.key", "access.token", "x.api.key", "apiKey[]",
       ]
       const sensitiveQueryResults: boolean[] = []
       for (const key of sensitiveQueryKeys) {
