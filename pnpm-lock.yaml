@@ -1399,9 +1399,6 @@ importers:
 
   packages/plugin-drive-client:
     dependencies:
-      '@elizaos/cloud':
-        specifier: workspace:*
-        version: link:../cloud
       effect:
         specifier: 4.1.1
         version: 4.1.1

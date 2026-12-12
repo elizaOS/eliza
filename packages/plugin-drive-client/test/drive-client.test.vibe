@@ -47,7 +47,7 @@ const story = {
   grants: 'spec/drive/index.md, "Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection"',
   failures: 'spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"',
   validation: 'spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"',
-  exportCap: 'spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google\'s strict 10 MiB export cap"',
+  exportCap: `spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"`,
   uploads: 'spec/cloud/services/google/drive.md, "Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks"',
   workspace: 'spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"',
 }
