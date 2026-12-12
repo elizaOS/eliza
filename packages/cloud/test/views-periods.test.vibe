@@ -1,0 +1,57 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { CloudError, reviewFromResponse, snapshotFromResponse } from "../src/index.vibe"
+
+const snapshot = (patch: object) => ({
+  data: {
+    schemaVersion: 3,
+    observedAt: 1_800_000_000_000,
+    account: { status: "active" },
+    balance: { usdMicros: 5_000_000, revision: 4 },
+    plan: { key: "plus_monthly", source: "subscription", effectiveUntil: null },
+    subscription: {
+      id: "sub-1", planKey: "plus_monthly", status: "active",
+      periodStart: 1_799_913_600_000, periodEnd: 1_800_086_400_000,
+      cancelAtPeriodEnd: false, pendingPlanKey: null, dunningEndsAt: null, revision: 1,
+      control: { action: "none", eligible: false, expectedSubscriptionRevision: 1 },
+    },
+    grant: {
+      id: "grant-1", planKey: "plus_monthly", family: "family-1",
+      effectiveFrom: 1_799_913_600_000, effectiveUntil: 1_800_086_400_000, revoked: false,
+    },
+    allowance: {
+      state: "open", granted: 100, adjustment: 0, available: 100, reserved: 0,
+      settled: 0, expired: 0, clawedBack: 0,
+      periodStart: 1_799_913_600_000, resetsAt: 1_800_086_400_000,
+    },
+    funding: { inference: "allowanceThenCredits", speech: "allowanceThenCredits", maps: "creditsOnly" },
+    ...patch,
+  },
+})
+
+it.effect("A billing snapshot whose periods end before they start is refused (spec/cloud/client.md, \"Story: Tell an account that needs attention from a failing service\")", effect () => {
+  const accepted = try snapshotFromResponse(snapshot({}))
+  try Effect.try(() => assert.strictEqual(accepted.subscription?.id, "sub-1"))
+  const base = snapshot({}).data
+  const refused = []
+  for (const body of [
+    snapshot({ subscription: { ...base.subscription, periodEnd: base.subscription.periodStart - 1 } }),
+    snapshot({ grant: { ...base.grant, effectiveUntil: base.grant.effectiveFrom - 1 } }),
+    snapshot({ allowance: { ...base.allowance, resetsAt: base.allowance.periodStart - 1 } }),
+  ]) {
+    const { cause } = try flip(snapshotFromResponse(body))
+    refused.push(cause instanceof CloudError ? "refused" : cause)
+  }
+  const review = {
+    quoteId: "q-1",
+    review: {
+      kind: "upgrade_estimate", targetPlanKey: "pro_monthly",
+      dueNow: { amountDueCents: 100 }, recurringEstimate: { amountDueCents: 200 },
+      effectiveAt: 1_800_000_000_000, expiresAt: 1_800_000_300_000,
+    },
+  }
+  try Effect.try(() => assert.strictEqual(review.review.expiresAt > review.review.effectiveAt, true))
+  const { cause } = try flip(reviewFromResponse({ ...review, review: { ...review.review, expiresAt: review.review.effectiveAt - 1 } }))
+  refused.push(cause instanceof CloudError ? "refused" : cause)
+  try Effect.try(() => assert.deepStrictEqual(refused, ["refused", "refused", "refused", "refused"]))
+})
