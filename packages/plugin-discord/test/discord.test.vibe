@@ -4,6 +4,7 @@ import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, st
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
 import {
+  addCommand,
   applyDiscordStalenessGuard,
   AttachmentManager,
   AudioMonitor,
@@ -40,6 +41,7 @@ import {
   discordVoiceAction,
   dispatchDiscordInteraction,
   DmChannelRegistry,
+  encodeCommandArgValue,
   executeGuildManagement,
   formatCoalescedDiscordMessages,
   formatInboundEnvelope,
@@ -54,6 +56,7 @@ import {
   isDiscordUserAddressed,
   isSafeRemoteAttachmentUrl,
   listDiscordAccountIds,
+  mapDiscordMemoryToRef,
   normalizeDiscordAllowList,
   normalizeDiscordMessageText,
   normalizePermissionList,
@@ -63,6 +66,7 @@ import {
   readDiscordAccountPolicy,
   readDiscordConnection,
   reconcileStrandedStatusReactions,
+  removeCommand,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
   resolveDiscordAllowListMatch,
@@ -73,6 +77,7 @@ import {
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
   shouldEnable,
+  transformCommandToDiscordApi,
   validateGuildTemplate,
   BUILT_IN_GUILD_TEMPLATES,
   type DiscordRouteRequest,
@@ -328,6 +333,37 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(searchRes.text, searchRes.text?.toWellFormed())
     })
   })
+
+  it.effect("Clips a search-result hit at 180 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const astralHit = "x".repeat(179) + "\u{1F600}"
+    const searchSvc = {
+      searchConnectorMessages: async () => [{ id: "msg-1", authorName: "Alice", content: astralHit }],
+      getAccountSettings: () => ({ dmPolicy: "DiscordDmPairing", groupMode: "DiscordGroupAllowlist", shouldRespondOnlyToMentions: false, shouldIgnoreBotMessages: false }),
+      voice: {},
+    }
+    const searchRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: searchSvc },
+    )
+    const searchReplies: string[] = []
+    const searchRes = try promise(() => handleSlashCommand("search", {
+      runtime: searchRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "USER",
+      options: { query: "x" },
+      reply: async (text) => { searchReplies.push(text) },
+    }))
+    try Effect.try(() => {
+      assert.isTrue(searchRes.handled)
+      assert.strictEqual(searchReplies.length, 1)
+      assert.strictEqual(searchReplies[0], `- **Alice** (msg-1): ${"x".repeat(179)}`)
+      assert.strictEqual(searchReplies[0]?.length, 200)
+      assert.strictEqual(searchReplies[0], searchReplies[0]?.toWellFormed())
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
@@ -438,6 +474,78 @@ describe("Route Discord messages and commands through the account that received 
     })
   })
 
+  it.effect("Truncates a slash-command reply at the Discord limit without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    addCommand({
+      name: "astralcap",
+      description: "Test astral cap",
+      minRole: "GUEST",
+      execute: async () => "x".repeat(1999) + "\u{1F600}",
+    })
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const discordSvc = new DiscordService(runtime)
+    const astralRuntime = try makeRuntime(
+      {
+        ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+        ELIZA_APP_URL: "https://app.eliza.local",
+      },
+      {
+        discord: discordSvc,
+        [ServiceType.PAIRING]: {
+          isAllowed: async (_channel: string, senderId: string) => senderId === "222222222222222222",
+          upsertRequest: async () => ({ code: "PAIR-9999", created: true }),
+          claimPairingReply: () => true,
+        },
+      },
+    )
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const astralConfig = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const astralReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean }[] = []
+    const astralAdmission = try createDiscordAdmissionMachine()
+    const astralStep = try astralAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    try dispatchDiscordInteraction(
+      astralRuntime,
+      astralConfig,
+      astralAdmission,
+      astralStep.state.epoch,
+      {
+        id: "int-astral-cap",
+        commandName: "astralcap",
+        guildId: "900000000000000001",
+        channelId: "222222222222222222",
+        user: { id: "123456789012345678", username: "tester", displayName: "Tester" },
+        options: { data: [] },
+        replied: false,
+        deferred: false,
+        isChatInputCommand: () => true,
+        reply: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+        followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+      } as never,
+    )
+    removeCommand("astralcap")
+    try Effect.try(() => {
+      const reply = astralReplies.find((r) => r.id === "int-astral-cap")
+      assert.strictEqual(reply?.content, "x".repeat(1999))
+      assert.strictEqual(reply?.content.length, 1999)
+      assert.strictEqual(reply?.content, reply?.content.toWellFormed())
+    })
+  })
+
   it.effect('Refuses a Discord edit longer than 2000 characters instead of silently truncating it (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
     effect {
       const service = new DiscordService()
@@ -486,6 +594,45 @@ describe("Route Discord messages and commands through the account that received 
       try Effect.try(() => assert.strictEqual(content, multiline))
     },
   )
+
+  it.effect('Clips a thread name at 100 chars without splitting an astral character (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => effect {
+    const service = new DiscordService()
+    let createdName = ""
+    const fakeChannel = {
+      threads: {
+        create: async (opts: { name: string }) => {
+          createdName = opts.name
+          return { id: "900000000000000001", name: opts.name }
+        },
+      },
+    }
+    const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+    service.pool.set(service.getDefaultAccountId(), {
+      accountId: service.getDefaultAccountId(),
+      account: {} as never,
+      client: fakeClient as never,
+      settings: {} as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+    const astral = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "x".repeat(99) + "\u{1F600}" + "y".repeat(50) }),
+    )
+    const astralName = astral?.name ?? ""
+    try Effect.try(() => assert.isTrue(astral !== null))
+    try Effect.try(() => assert.strictEqual(astralName, "x".repeat(99)))
+    try Effect.try(() => assert.strictEqual(astralName, astralName.toWellFormed()))
+    try Effect.try(() => assert.strictEqual(createdName, "x".repeat(99)))
+    const ascii = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "y".repeat(150) }),
+    )
+    const asciiName = ascii?.name ?? ""
+    try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
+    try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
+  })
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
@@ -539,6 +686,22 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(finalId, "draft-1")
       assert.deepStrictEqual(edits, ["init:drafting", "edit:draft-1:final answer"])
       assert.strictEqual(recon.reconciledReactions, 1)
+    })
+  })
+
+  it.effect("Clips command and option descriptions at 100 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const payload = try Effect.try(() => transformCommandToDiscordApi({
+      name: "ask",
+      description: "x".repeat(99) + "😀" + "y".repeat(50),
+      options: [{ name: "q", description: "x".repeat(99) + "😀" + "y".repeat(50), type: "string", required: true }],
+      execute: async () => "ok",
+    } as never))
+    try Effect.try(() => {
+      assert.strictEqual(payload.description, "x".repeat(99))
+      assert.strictEqual(payload.description, (payload.description as string).toWellFormed())
+      const opt = (payload.options as readonly { description: string }[])[0]
+      assert.strictEqual(opt?.description, "x".repeat(99))
+      assert.strictEqual(opt?.description, opt?.description.toWellFormed())
     })
   })
 
@@ -801,6 +964,24 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
+  it.effect("Clips triage preview at 240 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const memory = (text: string) => ({
+      id: "00000000-0000-0000-0000-000000000001",
+      agentId: "00000000-0000-0000-0000-000000000002",
+      roomId: "800000000000000001",
+      content: { text },
+      createdAt: 1,
+    }) as Memory
+    try Effect.try(() => {
+      const astralRef = mapDiscordMemoryToRef(memory("x".repeat(239) + "\u{1F600}" + "y".repeat(50)))
+      assert.strictEqual(astralRef.preview, "x".repeat(239))
+      assert.strictEqual(astralRef.preview, astralRef.preview.toWellFormed())
+      const asciiRef = mapDiscordMemoryToRef(memory("y".repeat(300)))
+      assert.strictEqual(asciiRef.preview, "y".repeat(240))
+      assert.strictEqual(asciiRef.preview, asciiRef.preview.toWellFormed())
+    })
+  })
+
   it.effect("Enforces voice exclusivity, lane priority, PCM resampling, speaker leases, and token-bound disable policy (spec/discord/voice.md, \"Story: Manage Discord voice claims, lane playback, and live transcription without leaks\")", () => effect {
     const runtime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
     const service = new DiscordService(runtime)
@@ -1035,6 +1216,14 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       ["DiscordDmPairing", "DiscordGroupAllowlist", true],
       ["DiscordDmDisabled", "DiscordGroupOpen", false],
     ])
+  })
+
+  it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const encoded = try Effect.try(() => encodeCommandArgValue("search", "q", `${"x".repeat(83)}😀${"y".repeat(10)}`))
+    try Effect.try(() => {
+      assert.strictEqual(encoded, `cmdarg:search:q:${"x".repeat(83)}`)
+      assert.strictEqual(encoded, encoded.toWellFormed())
+    })
   })
 
   it.effect("Clips Discord action summaries at 160 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {

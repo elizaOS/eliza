@@ -112,11 +112,11 @@ const OPTION_TYPE_TO_DISCORD: Readonly<Record<SlashCommandOption["type"], number
 export function transformCommandToDiscordApi(command: SlashCommand): Record<string, unknown> {
   return {
     name: command.name.toLowerCase(),
-    description: command.description.slice(0, 100),
+    description: truncateWellFormed(command.description, 100),
     dm_permission: command.guildOnly !== true,
     options: (command.options ?? []).map((opt) => ({
       name: opt.name.toLowerCase(),
-      description: opt.description.slice(0, 100),
+      description: truncateWellFormed(opt.description, 100),
       type: OPTION_TYPE_TO_DISCORD[opt.type],
       required: opt.required === true,
       ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
@@ -331,7 +331,7 @@ export function buildDiscordReplyPayload(rawText: string): {
 export const COMMAND_ARG_CUSTOM_ID_KEY = "cmdarg"
 
 export function encodeCommandArgValue(command: string, argName: string, value: string): string {
-  return `${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`.slice(0, 100)
+  return truncateWellFormed(`${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`, 100)
 }
 
 export interface OwnerBindVerifyService {
@@ -485,7 +485,7 @@ function registerBuiltInSlashCommands(): void {
         const limit = typeof ctx.options.limit === "number" ? Math.max(1, Math.min(ctx.options.limit, 25)) : 5
         const hits = await svc.searchConnectorMessages({ channelId: ctx.channelId, query, limit, accountId: ctx.accountId })
         if (hits.length === 0) return `No messages matching "${query}" found in this channel.`
-        return hits.map((m) => `- **${m.authorName}** (${m.id}): ${m.content.slice(0, 180)}`).join("\n")
+        return hits.map((m) => `- **${m.authorName}** (${m.id}): ${truncateWellFormed(m.content, 180)}`).join("\n")
       },
     },
     {

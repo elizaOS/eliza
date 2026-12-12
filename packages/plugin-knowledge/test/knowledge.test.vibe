@@ -61,6 +61,17 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.deepStrictEqual(tokenizeText("Cafe\u0301 re\u0301sume\u0301"), ["caf\u00e9", "r\u00e9sum\u00e9"])
       assert.strictEqual(chunkText("doc-russian", "Распределённый консенсус координирует состояние.").length, 1)
       assert.strictEqual(chunkText("doc-chinese", "分布式共识协议协调状态转换。").length, 1)
+      const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+      const astral = [
+        chunkText("doc-astral-end", `${"a".repeat(599)}\u{1f600}${"b".repeat(200)}`),
+        chunkText("doc-astral-start", `${"a".repeat(519)}\u{1f600}${"b".repeat(200)}`),
+        chunkText("doc-astral-no-overlap", `${"a".repeat(63)}\u{1f600}${"b".repeat(100)}`, { maxChars: 64, overlapChars: 0 }),
+      ]
+      for (const astralChunks of astral) {
+        assert.strictEqual(astralChunks.length >= 2, true)
+        assert.strictEqual(astralChunks.every((chunk) => !loneSurrogate.test(chunk.text)), true)
+        assert.strictEqual(astralChunks.some((chunk) => chunk.text.includes("\u{1f600}")), true)
+      }
     })
 
     const hybridChunks = [
