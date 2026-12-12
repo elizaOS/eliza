@@ -784,8 +784,11 @@ it.effect("Patching a reminder completed or reopened keeps completedAtMs in step
   const completed = updateItem(document, start + 1000, "rem-done", { completed: true }).value!
   const reopened = updateItem({ ...document, items: [completed] }, start + 2000, "rem-done", { completed: false }).value!
   const explicit = updateItem(document, start + 3000, "rem-done", { completed: true, completedAtMs: start + 500 }).value!
+  const inconsistentOpen = updateItem(document, start + 4000, "rem-done", { completed: false, completedAtMs: start + 500 }).value!
+  const inconsistentDone = updateItem(document, start + 5000, "rem-done", { completed: true, completedAtMs: null }).value!
   try Effect.try(() => assert.deepStrictEqual(
-    [[completed.completed, completed.completedAtMs], [reopened.completed, reopened.completedAtMs], [explicit.completed, explicit.completedAtMs]],
-    [[true, start + 1000], [false, null], [true, start + 500]],
+    [[completed.completed, completed.completedAtMs], [reopened.completed, reopened.completedAtMs], [explicit.completed, explicit.completedAtMs],
+      [inconsistentOpen.completed, inconsistentOpen.completedAtMs], [inconsistentDone.completed, inconsistentDone.completedAtMs]],
+    [[true, start + 1000], [false, null], [true, start + 500], [false, null], [true, start + 5000]],
   ))
 })
