@@ -369,3 +369,22 @@ it.live("The renderer hears only that nothing was reset (spec/os/android/reset.m
     },
   ))
 })
+
+it.live("The action journal answers only for the scope and proposal asked about (spec/os/android/deferredDeletion.md, \"Story: Keep one winner between Undo and the provider\")", () => effect {
+  const entry = { scope: "c".repeat(64), proposalId: "proposal-9", operationId: "op-9", operationHash: hash, record: {}, createdAt: 1, phase: "reserved" }
+  const crossed = {
+    reserve: async () => ({ created: true, entry }),
+    markApplying: async () => ({ entry }),
+    finish: async () => ({ entry }),
+    get: async () => ({ entry }),
+    list: async () => ({ entries: [entry] }),
+    pending: async () => ({ pending: [] }),
+    undo: async () => ({ phase: "undone" }),
+    dismiss: async () => ({ status: "acknowledged" }),
+  }
+  const journal = createActionJournalClient(crossed)
+  const target = { scope, proposalId: "proposal-1" }
+  assert.strictEqual(try refusal(() => journal.reserve({ ...target, operationId: "op-1", operationHash: hash, record: {} })), "malformed reserve")
+  assert.strictEqual(try refusal(() => journal.get(target)), "malformed get")
+  assert.strictEqual(try refusal(() => journal.list(scope)), "malformed list")
+})
