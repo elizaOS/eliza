@@ -515,6 +515,9 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       const files = workspace(path.join(state, "workspace"))
       try files.write("notes/today.md", "# Today")
       try files.write("notes/img.png", "iVBORw0KGgoAAAANSUhEUg==", "base64")
+      const invalidBase64 = try Effect.flip(files.write("notes/today.md", "not!base64", "base64"))
+      try files.write("notes/hi.bin", "aGk", "base64")
+      const unpadded = try files.read("notes/hi.bin", "base64")
       try fs.writeFileString(path.join(outside, "secret.txt"), "secret")
       try fs.symlink(outside, path.join(state, "workspace", "escape"))
       const refusals = try.all [
@@ -533,6 +536,8 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       const listed = try files.list("")
       try check(() => {
         assert.equal(read, "# Today")
+        assert.equal(invalidBase64.reason, "failed")
+        assert.equal(unpadded, "aGk=")
         assert.equal(binary, "iVBORw0KGgoAAAANSUhEUg==")
         assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
