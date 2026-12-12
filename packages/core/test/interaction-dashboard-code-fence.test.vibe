@@ -1,0 +1,24 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { stripDashboardOnlyMarkers } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+it.effect("dashboard markers inside code fences are preserved while prose markers are stripped (spec/core/messaging.md, \"Story: Dispatch through a selected connector account\")", effect () => {
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(
+      "Hi [CONFIG:foo]\n```\n[CONFIG:foo] keep\n[CHECKLIST]\n{\"items\":[]}\n[/CHECKLIST]\n```\nBye [BACKGROUND]",
+    ),
+    "Hi\n```\n[CONFIG:foo] keep\n[CHECKLIST]\n{\"items\":[]}\n[/CHECKLIST]\n```\nBye",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("~~~\n[CONNECTOR:x]\n~~~\n[CONNECTOR:x] done"),
+    "~~~\n[CONNECTOR:x]\n~~~\ndone",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("````\n```\n[CONFIG:a]\n````\n[CONFIG:a] out"),
+    "````\n```\n[CONFIG:a]\n````\nout",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("```unclosed\n[CONFIG:a]"),
+    "```unclosed\n[CONFIG:a]",
+  )
+})
