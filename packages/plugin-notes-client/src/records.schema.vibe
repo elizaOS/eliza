@@ -11,7 +11,19 @@ export const noteLimits = { title: 240, body: 20_001, content: 20_241, trash: 10
 
 export const NoteId = Schema.String.check(Schema.isPattern(noteIdPattern))
 
-export const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/))
+function realInstant(value: string): boolean {
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) && new Date(ms).toISOString() === (value.includes(".") ? value : value.replace("Z", ".000Z"))
+}
+
+export const Instant = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/),
+  Schema.makeFilter(realInstant, {
+    arbitraryConstraint: {
+      patterns: [{ source: "^20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1[0-9]|2[0-8])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$", flags: "" }],
+    },
+  }),
+)
 
 export const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
