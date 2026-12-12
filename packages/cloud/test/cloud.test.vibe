@@ -32,6 +32,7 @@ import {
   normalizeSubscriptionCode,
   parseEntitlementKeys,
   parseEnvironment,
+  parseProfile,
   pathOf,
   paymentFromResponse,
   planAdmission,
@@ -196,6 +197,44 @@ it.effect('The browser-safe cloud root barrel serves client, profile and Clef de
   assert.strictEqual(try parseEnvironment("staging"), "staging")
   assert.strictEqual(CLEF_DECISIONS_PATH, "/api/v1/decisions")
   assert.strictEqual(normalizeSubscriptionCode("abcd-efgh-jkmn-pqrs"), "ABCDEFGHJKMNPQRS")
+})
+
+it.effect('Production profiles refuse non-canonical loopback first-party origins (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const document = (title: string) => ({ title, revision: "2026-01", sections: [{ title: "Use", paragraphs: ["Be kind"] }] })
+  const environment = (name: string, host: string, databaseIdentity: string, firstPartyOrigins: string[]) => ({
+    name,
+    api: `https://api.${host}`,
+    web: `https://web.${host}`,
+    entitlementAudience: `aud-${name}`,
+    mailSender: `mail@${host}`,
+    databaseIdentity,
+    firstPartyOrigins,
+    capabilities: [],
+    documents: { terms: document("Terms"), privacy: document("Privacy") },
+    signIn: { smsCountries: [], smsHourlyBudget: 0 },
+    mail: { kind: "https", url: `https://mail.${host}/send`, apiKeyEnv: "MAIL_API_KEY" },
+    sms: { kind: "none" },
+    digestKeyEnv: "DIGEST_KEY",
+    sealing: { currentKeyId: `seal-${name}`, keys: [{ keyId: `seal-${name}`, env: "SEAL_KEY" }] },
+    entitlement: {
+      keyId: `ent-${name}`,
+      signingKeyEnv: "ENT_SIGNING_KEY",
+      publicKeys: [{ kid: `ent-${name}`, kty: "EC", crv: "P-256", x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", y: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" }],
+    },
+  })
+  const profile = (productionOrigins: string[], stagingOrigins: string[] = ["https://staging.example.com"]) => ({
+    version: 1,
+    name: "Eliza Cloud",
+    environments: {
+      production: environment("production", "example.com", "a".repeat(64), productionOrigins),
+      staging: environment("staging", "staging.example.com", "b".repeat(64), stagingOrigins),
+    },
+  })
+  for (const origin of ["https://127.1", "https://2130706433", "https://127.0.0.2", "https://app.localhost"]) {
+    assert.strictEqual(Effect.as(parseProfile(profile([origin])), "accepted") catch () => "refused", "refused")
+  }
+  assert.deepStrictEqual((try parseProfile(profile(["https://www.example.com"]))).environments.production.firstPartyOrigins, ["https://www.example.com"])
+  assert.deepStrictEqual((try parseProfile(profile(["https://www.example.com"], ["http://127.0.0.1:3000"]))).environments.staging.firstPartyOrigins, ["http://127.0.0.1:3000"])
 })
 
 it.effect('Read retry advice from a Cloud refusal (spec/cloud/client.md, "Every refusal reads as one CloudError and none touches the credential")', effect () => {
