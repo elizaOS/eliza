@@ -44,6 +44,8 @@ export function parseShareGrantList(value: unknown): ArtifactShareGrant[] {
       mode,
       ...(grantedBy ? { grantedBy } : {}),
       ...(typeof g.grantedAtMs === "number"
+        && Number.isFinite(g.grantedAtMs)
+        && g.grantedAtMs >= 0
         ? { grantedAtMs: g.grantedAtMs }
         : {}),
     })
