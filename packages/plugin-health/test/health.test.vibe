@@ -436,7 +436,7 @@ describe("Health connectors, interval summaries, and screen-time classification 
       parameters: { action: "summarize_day", day: "2026-03-15", timeZone: "UTC" },
     }))
     const dayAction = try tryPromise(() => healthSummaryAction.handler(runtime, ownerMsg, undefined, {
-      parameters: { action: "summarize_day", day: "2026-03-15", timeZone: "UTC" },
+      parameters: { action: "summarize_day", day: " 2026-03-15 ", timeZone: " UTC " },
     }))
     const rangeAction = try tryPromise(() => healthSummaryAction.handler(runtime, ownerMsg, undefined, {
       parameters: { action: "summarize_range", fromMs: dayStart, untilMs: dayEnd, kind: "sleep_interval" },

@@ -183,15 +183,16 @@ export const healthSummaryAction: Action = defineAction(healthSummaryActionInsta
       const ownerId = isOwnerMessage(runtime, message)
       if (ownerId === undefined) return ownerRefused
       const timeZone = input.timeZone.tag === "SomeText" && input.timeZone.given.trim() !== "" ? input.timeZone.given.trim() : "UTC"
-      const window = localDayWindow(input.day, timeZone)
+      const day = input.day.trim()
+      const window = localDayWindow(day, timeZone)
       if (window === undefined) return { refused: `Invalid local day "${input.day}" or timezone "${timeZone}".` }
       const kinds = input.kind.tag === "SomeObservationKind" ? [input.kind.given] : allKinds
       const store = await runtimeHealthStoreFor(runtime)
       const result = await summarizeKinds(store, ownerId, window, kinds)
       if (result === undefined) return { refused: "Could not read health observations for the requested day." }
       return {
-        text: [`Health summary for ${input.day} (${timeZone}):`, ...result.lines].join("\n"),
-        data: { ownerId, day: input.day, timeZone, window, summaries: result.summaries, sources: result.sources },
+        text: [`Health summary for ${day} (${timeZone}):`, ...result.lines].join("\n"),
+        data: { ownerId, day, timeZone, window, summaries: result.summaries, sources: result.sources },
         filed: [],
       } satisfies Handled<readonly []>
     },
