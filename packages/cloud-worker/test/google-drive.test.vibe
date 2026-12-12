@@ -371,6 +371,21 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       headers,
       json: { requiredRevisionId: "prev_1", requests: [{ replaceAllShapesWithImage: { imageUrl: "https://[::a9fe:a9fe]/x.png" } }] }
     })
+    const ssrfOrchid = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ insertInlineImage: { uri: "https://[2001:21::1]/x.png" } }] }
+    })
+    const ssrfBenchmarking = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ insertInlineImage: { uri: "https://[2001:2::1]/x.png" } }] }
+    })
+    const ssrfDocumentation = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ insertInlineImage: { uri: "https://[3fff::1]/x.png" } }] }
+    })
     const ssrfNat64 = try cloud.call(`${driveBase}/slides/slide_1/batch-update`, {
       method: "POST",
       headers,
@@ -424,6 +439,9 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(ssrfMetadataGoog.status, 400)
       assert.strictEqual(ssrfIpv6Compat.status, 400)
       assert.strictEqual(ssrfNat64.status, 400)
+      assert.strictEqual(ssrfOrchid.status, 400)
+      assert.strictEqual(ssrfBenchmarking.status, 400)
+      assert.strictEqual(ssrfDocumentation.status, 400)
       assert.strictEqual(externalBypass.status, 403)
       assert.strictEqual(ownerTransferRefused.status, 400)
       assert.strictEqual(publicEscalateBlocked.status, 403)
