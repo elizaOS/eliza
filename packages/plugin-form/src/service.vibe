@@ -269,6 +269,10 @@ export class FormService extends Service {
     const cleanForm = formId.trim()
     if (cleanId === "") throw new FormCallbackInvalid({ reason: "Callback identifier must not be empty." })
     if (cleanForm === "") throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
+    const existing = this.callbacks.get(cleanId)
+    if (existing !== undefined && existing.meta.active) {
+      throw new FormCallbackInvalid({ reason: "Callback identifier is already registered." })
+    }
     const meta: SubmissionCallback = { callbackId: cleanId, formId: cleanForm, active: true }
     this.callbacks.set(cleanId, { meta, handler })
     return meta

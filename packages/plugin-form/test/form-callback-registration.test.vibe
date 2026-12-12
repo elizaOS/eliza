@@ -1,0 +1,15 @@
+// spec/form/index.md, "External submission callbacks fire only for active registrations matching a submitted form"
+import { assert, it } from "@effect/vitest"
+import { FormCallbackInvalid, FormService } from "../src/service.vibe"
+
+it('Keep one active submission callback per id (spec/form/index.md, "External submission callbacks fire only for active registrations matching a submitted form")', async () => {
+  const service = new FormService()
+  await service.registerSubmissionCallback(" cb-1 ", "form-a", () => undefined)
+  const duplicate = await service.registerSubmissionCallback("cb-1", "form-b", () => undefined).catch((error: unknown) => error)
+  assert.instanceOf(duplicate, FormCallbackInvalid)
+  assert.deepStrictEqual(service.listSubmissionCallbacks("form-a").map((callback) => callback.callbackId), ["cb-1"])
+  assert.deepStrictEqual(service.listSubmissionCallbacks("form-b"), [])
+  assert.strictEqual(service.unregisterSubmissionCallback("cb-1"), true)
+  await service.registerSubmissionCallback("cb-1", "form-b", () => undefined)
+  assert.deepStrictEqual(service.listSubmissionCallbacks("form-b").map((callback) => callback.callbackId), ["cb-1"])
+})
