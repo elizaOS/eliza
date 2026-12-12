@@ -1,0 +1,15 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkReleaseManifest } from "../src/release/manifest.vibe"
+
+it.effect('An APK manifest whose publishedAt is not a real instant is refused (spec/os/image/product.md, "Story: Enroll my product's update channel")', effect () => {
+  const policy = { allowedHosts: ["updates.example.test"], pinnedSignerSha256: "a".repeat(64) }
+  const manifest = {
+    schema: "grace-update/v1", variant: "tablet", versionCode: 11, versionName: "1.1.0",
+    apkUrl: "https://updates.example.test/grace-11.apk", sha256: "c".repeat(64), sizeBytes: 42,
+    signerSha256: "a".repeat(64),
+  }
+  const outcomes = ["2026-12-12T00:00:00Z", " 2026-12-12 ", "not-a-date", "2026-02-30T00:00:00Z", "2026-12-12T25:00:00Z", "   "]
+    .map((publishedAt) => validateApkReleaseManifest({ ...manifest, publishedAt }, policy).ok)
+  try Effect.try(() => assert.deepStrictEqual(outcomes, [true, true, false, false, false, false]))
+})
