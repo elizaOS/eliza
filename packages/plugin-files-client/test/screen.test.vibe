@@ -4,6 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
 import { fittedSize, imageAdmitted, pageSetAdmitted } from "../src/documents/images.vibe"
+import { formatSize } from "../src/storage/model.vibe"
 import {
   type FilesAnswers, type FilesCategoryGroups, type FilesTrashing,
   FileHandles, FilesBrowsing, FilesChange, FilesDestination, FilesItems, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
@@ -543,6 +544,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
 })
 
 it.effect('Change my files, arrange, filter, choose destination, share, and restart (spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Change my files"; spec/files/screen/index.md, "Story: Come back after a restart"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/change.md, "Story: Share what I selected"; spec/files/screen/change.md, "Story: Come back to my changes after a restart"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned")', effect () => {
+  assert.deepEqual([formatSize(1023), formatSize(1024), formatSize(1024 * 1024 - 1), formatSize(1024 * 1024), formatSize(1024 * 1024 * 1024 - 1)], ["1023 B", "1 KB", "1 MB", "1 MB", "1 GB"])
   const storage = makeStorage([
     ["Download", folder()], ["Download/report.pdf", file("application/pdf", 40)], ["Download/photo.jpg", file("image/jpeg", 20)],
     ["Archive", folder()], ["Archive/report.pdf", file("application/pdf", 10)],
