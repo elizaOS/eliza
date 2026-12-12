@@ -115,7 +115,7 @@ export const MapsPlace = Schema.Struct({
       }),
     ),
   ),
-  phone: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[+0-9() .-]{3,80}$/))),
+  phone: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\+?(?=(?:\D*\d){3,15}\D*$)[0-9() .-]{3,80}$/))),
   openingHours: Schema.optionalKey(text(255)),
   attribution: Attribution,
   fetchedAt: FetchedAt,

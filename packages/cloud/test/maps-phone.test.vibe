@@ -1,0 +1,15 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { MapsPlace } from "../src/index.vibe"
+
+it.effect("A maps place whose phone number holds no dialable digits is refused (spec/cloud/services/maps.md, \"Story: Answer a maps request once and pay for it once\")", effect () => {
+  const decode = Schema.decodeUnknownOption(MapsPlace, { onExcessProperty: "error" })
+  const place = (phone: string) => ({
+    providerId: "osm", id: "place-1", name: "Cafe", coordinate: { latitude: 52.5, longitude: 13.4 },
+    phone, attribution: "OpenStreetMap", fetchedAt: 1_800_000_000_000,
+  })
+  try Effect.try(() => assert.deepStrictEqual(
+    ["+49 30 123456", "(030) 123-456", "---", "...", "   ", "++49 30 123456", "+49+30 123456"].map((phone) => decode(place(phone))._tag),
+    ["Some", "Some", "None", "None", "None", "None", "None"],
+  ))
+})
