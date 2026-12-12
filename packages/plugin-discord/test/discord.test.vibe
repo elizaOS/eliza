@@ -1248,3 +1248,13 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 })
+
+describe("Choice rendering guards (spec/discord/index.md, \"Story: Keep Discord replies useful as the conversation moves on\")", () => {
+  it.effect("Keep one button per choice value so custom ids stay unique", () => effect {
+    try Effect.try(() => {
+      const rendered = renderDiscordInteractions("[CHOICE:pick]\nyes=Approve\nyes=Approve again\nno=Deny\n[/CHOICE]")
+      assert.deepStrictEqual(rendered.blocks[0]?.choices.map((choice) => choice.value), ["yes", "no"])
+      assert.deepStrictEqual(rendered.components[0]?.components.map((component) => component.custom_id), ["yes", "no"])
+    })
+  })
+})
