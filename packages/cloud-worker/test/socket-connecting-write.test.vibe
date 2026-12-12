@@ -1,0 +1,12 @@
+// spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
+import { assert, it } from "@effect/vitest"
+import { ClosedSocketWrite, guardProviderWebSocket } from "../src/providers/socket.vibe"
+
+it.effect("a write while connecting is refused like a write after close (spec/cloud/services/speechRelay.md, 'Story: Speak the relay protocol on one socket')", () =>
+  effect {
+    const fake = (readyState: number) => ({ readyState, binaryType: "arraybuffer", addEventListener: () => undefined, removeEventListener: () => undefined, close: () => undefined, send: () => { throw new Error("native send reached") } })
+    const refused = (readyState: number) => guardProviderWebSocket(fake(readyState) as never).send("frame") catch (failure) => failure
+    assert.strictEqual(refused(0) instanceof ClosedSocketWrite, true)
+    assert.strictEqual(refused(2) instanceof ClosedSocketWrite, true)
+    assert.strictEqual(refused(3) instanceof ClosedSocketWrite, true)
+  })
