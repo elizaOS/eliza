@@ -1,0 +1,10 @@
+// spec/os/image/apk.md, "Story: Put only a reviewed release APK into an image"
+import { assert, it } from "@effect/vitest"
+import { parseAaptAttributeValue } from "../src/image/apk.vibe"
+
+it("typed integer attribute values keep their sign (spec/os/image/apk.md, \"Story: Put only a reviewed release APK into an image\")", () => {
+  assert.strictEqual(parseAaptAttributeValue("(type 0x10)0xffffffff"), "-1")
+  assert.strictEqual(parseAaptAttributeValue("(type 0x11)0x80000000"), "-2147483648")
+  assert.strictEqual(parseAaptAttributeValue("(type 0x10)0x7fffffff"), "2147483647")
+  assert.strictEqual(parseAaptAttributeValue("(type 0x12)0xffffffff"), "true")
+})
