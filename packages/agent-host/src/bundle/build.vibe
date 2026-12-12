@@ -297,11 +297,11 @@ module node {
           target: "node26",
           minify: false,
           reportCompressedSize: false,
-          rollupOptions: {
+          rolldownOptions: {
             input: { agent: entryId },
             external: (id) => isBuiltin(id),
             output: {
-              inlineDynamicImports: true,
+              codeSplitting: false,
               entryFileNames: "agent.mjs",
               assetFileNames: (asset) => {
                 const original = asset.originalFileNames[0]
