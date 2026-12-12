@@ -1,0 +1,34 @@
+// spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { assert, it } from "@effect/vitest"
+import { CloudError } from "../src/client/errors.vibe"
+import { createCloudClient, type ChatChunk } from "../src/client/client.vibe"
+
+const clientOf = (body: unknown) => createCloudClient({
+  baseUrl: "https://api.example.com", credential: () => "eliza_mobile_test",
+  fetch: (async () => new Response(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })) as never,
+})
+const chunkOf = (choices: unknown, total: number) => ({
+  id: "c1", object: "chat.completion.chunk", created: 1760000000, model: "test-chat",
+  choices, usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: total },
+})
+const one = [{ index: 0, delta: { content: "Hi" }, finish_reason: "stop" }]
+const drain = async (body: unknown) => {
+  const chunks = await clientOf(body).chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] })
+  const items: ChatChunk[] = []
+  for await (const item of chunks) items.push(item)
+  return items
+}
+effect function refused(body: unknown) {
+  const { cause } = try flip(tryPromise(() => drain(body)))
+  return cause instanceof CloudError ? "refused" : cause
+}
+
+it.effect("A chat chunk whose usage total or choice indexes disagree is refused (spec/cloud/services/inference.md, \"Story: Stream a reply in the shape clients read\")", effect () => {
+  const accepted = try tryPromise(() => drain(chunkOf(one, 5)))
+  try Effect.try(() => assert.strictEqual(accepted[0]?.usage?.total_tokens, 5))
+  const refusedChunks = [
+    try refused(chunkOf(one, 99)),
+    try refused(chunkOf([...one, ...one], 5)),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedChunks, ["refused", "refused"]))
+})
