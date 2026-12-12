@@ -57,7 +57,8 @@ function canonicalWebsiteDomain(target: string): string {
   const withoutScheme = target.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//u, "")
   const authority = withoutScheme.split(/[/?#]/u)[0] ?? ""
   const host = authority.slice(authority.lastIndexOf("@") + 1)
-  return host.replace(/:\d+$/u, "").replace(/\.$/u, "")
+  const named = host.startsWith("[") ? host.replace(/^(\[.*\])(?::.*)?$/u, "$1") : (host.split(":")[0] ?? "")
+  return named.replace(/^\.+|\.$/gu, "")
 }
 
 function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
