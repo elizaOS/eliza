@@ -1,0 +1,11 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow } from "../src/capabilities/retrieval.vibe"
+
+it.effect("a hyphenated or multi-word keyword matches its query tokens (spec/core/retrieval.md, 'Story: Ranked retrieval')", () =>
+  effect {
+    const catalog = [{ capabilityId: "mail.send", domain: "mail", summary: "Send a message", keywords: ["e-mail", "send message"], operations: [], promptTokenEstimate: 10 }]
+    const found = retrieveCapabilitiesOrThrow({ catalog, intentText: "send mail" })
+    assert.strictEqual(found.results.length, 1)
+    assert.deepStrictEqual(found.results[0]?.matchedTokens, ["mail", "send"])
+  })
