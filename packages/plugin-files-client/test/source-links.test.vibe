@@ -1,0 +1,14 @@
+// spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read"
+import { assert, it } from "@effect/vitest"
+import { documentSourceOf } from "../src/documents/source-links.vibe"
+
+it('a document link naming an unapproved type is refused, even one named after an object member (spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read")', () => {
+  const sha256 = "a".repeat(64)
+  for (const mimeType of ["toString", "constructor", "hasOwnProperty", "__proto__", "application/zip"]) {
+    assert.isUndefined(documentSourceOf({ version: 1, name: "notes.txt", mimeType, sha256, size: 10 }), mimeType)
+  }
+  assert.deepStrictEqual(
+    documentSourceOf({ version: 1, name: "notes.txt", mimeType: "text/plain", sha256, size: 10 }),
+    { version: 1, name: "notes.txt", mimeType: "text/plain", sha256, size: 10 },
+  )
+})

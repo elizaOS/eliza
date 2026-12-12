@@ -64,6 +64,7 @@ const control = (text: string, extra = "") => [...text].some((character) => {
   return code < 0x20 || code === 0x7f || extra.includes(character)
 })
 const label = (name: unknown): name is string => typeof name === "string" && name.trim() !== "" && name.length <= 120 && !control(name)
+const mimeOf = (mime: unknown): SourceMime => typeof mime === "string" && Object.hasOwn(mimes, mime) ? mimes[mime] ?? "Unsupported" : "Unsupported"
 
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null && key in value ? (value as Record<string, unknown>)[key] : undefined
@@ -82,7 +83,7 @@ function descriptorOf(value: unknown): SourceDescriptor {
     schema: field(value, "version") === 1 ? 1 : 0,
     nameUnits: typeof name === "string" ? name.length : 0,
     safeName: typeof name === "string" && !control(name, "\\/"),
-    mime: typeof mime === "string" ? mimes[mime] ?? "Unsupported" : "Unsupported",
+    mime: mimeOf(mime),
     digest: typeof sha === "string" ? sha : "",
     hashValid: typeof sha === "string" && hex64.test(sha),
     bytes: typeof size === "number" && Number.isSafeInteger(size) ? size : -1,
@@ -220,7 +221,7 @@ export interface SourceReopen {
 export effect function admitSourceReopen(reopen: SourceReopen): DocumentSourceLink!SourceRefused {
   const descriptor = descriptorOf(reopen.link)
   const sha256 = try tryPromise({ try: () => sha256Hex(reopen.bytes), catch: () => sourceRefused("unreadable") })
-  const exact = exactSourceBytes(descriptor, mimes[reopen.mimeType] ?? "Unsupported", sha256, reopen.bytes.length)
+  const exact = exactSourceBytes(descriptor, mimeOf(reopen.mimeType), sha256, reopen.bytes.length)
   const content = contentMatches(reopen.mimeType, reopen.bytes).matches
   if (!exact || !content) throw sourceRefused("changed")
   if (!allowsSourceDispatch(exact, content, reopen.accessible, reopen.approved, reopen.currentGeneration, reopen.focused)) throw sourceRefused("not-current")
