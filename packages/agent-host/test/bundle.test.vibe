@@ -1,4 +1,3 @@
-// spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon"; spec/agent/plugins/bundle.md, "A bundle without the local inference plugin carries only its required files and manifest, all at its root"; spec/agent/plugins/bundle.md, "A manifest is read only for its own bundle bytes and only when it is one a build could write"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group"; spec/agent/plugins/bundle.md, "Story: Start the agent from my own entry with my device's services"
 import { assert, it } from "@effect/vitest"
 import { baseFiles } from "../gen/agent__plugins__bundle.ts"
 import { admitPayload, buildAgentBundle, BundleManifestUnreadable, BundleRefused, readBundleManifest, residentLoadList } from "../src/bundle/build.vibe"
@@ -69,7 +68,7 @@ effect function fixturePackage() {
   return try acquireRelease(host("product package link", () => linkFixture()), () => orDie(host("product package unlink", () => unlinkFixture())))
 }
 
-it.effect('A build from the source root ships the product plugin as a package, loads it in the smoke and writes a manifest readable only for its own bytes and well-formed profile groups (spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "Story: Declare which bundled plugins each device variant may load")', effect () => {
+it.effect('A build from the source root ships the product plugin as a package, loads it in the smoke and writes a manifest readable only for its own bytes and well-formed profile groups (spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "Story: Declare which bundled plugins each device variant may load"; spec/agent/plugins/bundle.md, "A manifest is read only for its own bundle bytes and only when it is one a build could write")', effect () => {
   try fixturePackage()
   const out = try scratch("bundle-out")
   try host("previous bundle", () => plant(out.path, ["stale.txt"]))
