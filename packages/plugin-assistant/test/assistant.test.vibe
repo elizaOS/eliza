@@ -627,6 +627,8 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
     const halfMarathons = (try listGoals()).filter(({ record }) => record.title === "Run a half marathon").map(({ record }) => record.goalId)
     try equal(candidates, halfMarathons)
     try equal(halfMarathons.map((goalId) => goalId.split("-").slice(0, 2).join("-")), ["goal-g6", "goal-g10"])
+    const spaced = try changeGoal({ op: "create", title: "Run  a\tmarathon", cadence: "none" }, "g10b")
+    try equal(outcomeOf(spaced).outcome, "existing")
     const both = [try changeGoal({ op: "create", title: "Sleep by eleven", cadence: "none" }, "g12"), try changeGoal({ op: "create", title: "Drink less coffee", cadence: "none" }, "g12")]
     const renames = [
       try changeGoal({ op: "rename", target: "coffee", title: "Drink no coffee" }, "g13"),
