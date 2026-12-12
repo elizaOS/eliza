@@ -746,6 +746,13 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
   try leaseMissing.switchBackend(1)
   const finishedMissing = try leaseMissing.finish()
 
+  const p0Refusing = makePort(0, "/usr/bin/pbcopy")
+  p0Refusing.write = () => Effect.sync(() => false)
+  const leaseRefusing = try makeClipboardLease([p0Refusing])
+  const admittedRefusing = try leaseRefusing.admit("secret-4")
+  const refusingSecret = try leaseRefusing.activeSecret()
+  const refusingState = try leaseRefusing.state()
+
   const scopedPort = makePort(0, "/usr/bin/pbcopy")
   const scopedSecretDuring = try Effect.scoped(withScopedClipboardLease([scopedPort], "scoped-secret", (held) => held.activeSecret()))
 
@@ -763,6 +770,11 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
     assert.strictEqual(finishedMissing?.phase, "LeaseFinished")
     assert.strictEqual(p0Missing.value, "secret-3")
     assert.strictEqual(p1Missing.value, "initial-other")
+    assert.isUndefined(admittedRefusing)
+    assert.isUndefined(refusingSecret)
+    assert.strictEqual(refusingState.phase, "LeaseFinished")
+    assert.strictEqual(p0Refusing.value, "initial-other")
+    assert.strictEqual(p0Refusing.clears, 0)
     assert.strictEqual(scopedSecretDuring, "scoped-secret")
     assert.strictEqual(scopedPort.value, "")
   })

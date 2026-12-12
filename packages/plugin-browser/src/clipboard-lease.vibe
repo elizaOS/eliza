@@ -53,8 +53,10 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
     const next = try step({ type: "admitLease" })
     if (next === undefined) return undefined
     heldSecret = secret
-    if (backend !== undefined && (try backend.isAvailable())) {
-      try backend.write(secret)
+    const written = backend !== undefined && (try backend.isAvailable()) && (try backend.write(secret))
+    if (!written) {
+      try finish()
+      return undefined
     }
     return next
   }
