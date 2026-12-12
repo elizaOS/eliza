@@ -1,0 +1,41 @@
+// spec/os/android/wifi.md, "Story: Find the networks around a device that manages its own Wi-Fi"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { wifiClient } from "../src/bridges/wifi.vibe"
+
+const offer = (patch: Record<string, unknown>) => ({
+  networks: [{ ssid: "home", bssid: "02:00:00:00:00:01", rssi: -41, frequency: 5180, capabilities: "[WPA2]", secured: true, security: "wpa2", ...patch }],
+})
+
+effect function refusedScan(reply: unknown) {
+  const client = wifiClient({ listAvailableNetworks: async () => reply } as never)
+  const { cause } = try flip(tryPromise(() => client.listAvailableNetworks()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+effect function refusedRadio(reply: unknown) {
+  const client = wifiClient({ getWifiState: async () => reply } as never)
+  const { cause } = try flip(tryPromise(() => client.getWifiState()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("A scan row or radio read with an impossible signal strength or frequency is refused (spec/os/android/wifi.md, \"Story: Find the networks around a device that manages its own Wi-Fi\")", effect () => {
+  const client = wifiClient({
+    listAvailableNetworks: async () => offer({}),
+    getWifiState: async () => ({ enabled: true, connected: true, rssi: -41 }),
+  } as never)
+  const accepted = try tryPromise(() => client.listAvailableNetworks())
+  const radio = try tryPromise(() => client.getWifiState())
+  try Effect.try(() => assert.deepStrictEqual(
+    [accepted.networks[0]?.rssi, radio.rssi],
+    [-41, -41],
+  ))
+  const refused = [
+    try refusedScan(offer({ rssi: 40 })),
+    try refusedScan(offer({ rssi: -41.5 })),
+    try refusedScan(offer({ frequency: 0 })),
+    try refusedScan(offer({ frequency: -2412 })),
+    try refusedRadio({ enabled: true, connected: true, rssi: 12 }),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refused, ["malformed", "malformed", "malformed", "malformed", "malformed"]))
+})
