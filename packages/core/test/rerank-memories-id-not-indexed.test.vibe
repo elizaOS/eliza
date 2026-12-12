@@ -1,0 +1,26 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, describe, it } from "@effect/vitest"
+import { rerankMemories } from "../src/retrieval.vibe"
+
+describe("rerankMemories ignores memory ids", () => {
+  it("does not rank a memory whose id — but not content — matches the query", () => {
+    const memories = [
+      {
+        id: "550e8400-beef-41d4-a716-446655440000",
+        content: { text: "the cat sat on the mat and slept all day" },
+      },
+      {
+        id: "12345678-aaaa-4bbb-8ccc-dddddddddddd",
+        content: { text: "I cooked beef stew for dinner tonight with friends" },
+      },
+      {
+        id: "99999999-1111-4222-8333-444444444444",
+        content: { text: "quantum computing breakthrough announced today" },
+      },
+    ]
+    const ranked = rerankMemories("beef", memories)
+    assert.strictEqual(ranked[0].id, memories[1].id)
+    assert.strictEqual(ranked[1].id, memories[0].id)
+    assert.strictEqual(ranked[2].id, memories[2].id)
+  })
+})
