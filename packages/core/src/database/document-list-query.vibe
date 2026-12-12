@@ -177,6 +177,7 @@ module listing {
     if (params.addedBy && metadata.addedBy !== params.addedBy) return false
 
     const timestamp = typeof metadata.timestamp === "number"
+      && Number.isSafeInteger(metadata.timestamp)
       ? metadata.timestamp
       : storedCreatedAt(memory)
     if (
