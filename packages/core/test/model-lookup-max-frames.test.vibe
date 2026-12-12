@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { captureModelLookupCallerFromStack } from "../src/utils/model-lookup-caller.vibe"
+
+it.effect("a frame limit of zero captures nothing and a NaN limit falls back to the default (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const stack = ["Error: model lookup", "    at run (/app/packages/plugin-a/src/index.ts:1:1)", "    at run (/app/packages/plugin-b/src/index.ts:1:1)", "    at run (/app/packages/plugin-c/src/index.ts:1:1)", "    at run (/app/packages/plugin-d/src/index.ts:1:1)", "    at run (/app/packages/plugin-e/src/index.ts:1:1)", "    at run (/app/packages/plugin-f/src/index.ts:1:1)"].join("\n")
+    assert.strictEqual(captureModelLookupCallerFromStack(stack, 0), undefined)
+    assert.strictEqual(captureModelLookupCallerFromStack(stack, -2), undefined)
+    assert.strictEqual(captureModelLookupCallerFromStack(stack, 2)?.callerStack.length, 2)
+    assert.strictEqual(captureModelLookupCallerFromStack(stack, Number.NaN)?.callerStack.length, 4)
+  })
