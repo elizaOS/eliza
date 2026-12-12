@@ -1,0 +1,46 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { CloudError, commandFromResponse, snapshotFromResponse } from "../src/index.vibe"
+
+const snapshot = (subscriptionId: string, family: string) => ({
+  data: {
+    schemaVersion: 3,
+    observedAt: 1_800_000_000_000,
+    account: { status: "active" },
+    balance: { usdMicros: 5_000_000, revision: 4 },
+    plan: { key: "plus_monthly", source: "subscription", effectiveUntil: null },
+    subscription: {
+      id: subscriptionId, planKey: "plus_monthly", status: "active",
+      periodStart: 1_799_913_600_000, periodEnd: 1_800_086_400_000,
+      cancelAtPeriodEnd: false, pendingPlanKey: null, dunningEndsAt: null, revision: 1,
+      control: { action: "none", eligible: false, expectedSubscriptionRevision: 1 },
+    },
+    grant: {
+      id: "grant-1", planKey: "plus_monthly", family,
+      effectiveFrom: 1_799_913_600_000, effectiveUntil: null, revoked: false,
+    },
+    allowance: null,
+    funding: { inference: "allowanceThenCredits", speech: "allowanceThenCredits", maps: "creditsOnly" },
+  },
+})
+
+it.effect("A billing snapshot or command naming no real id is refused (spec/cloud/client.md, \"Story: Tell an account that needs attention from a failing service\")", effect () => {
+  const accepted = try snapshotFromResponse(snapshot("sub-1", "family-1"))
+  try Effect.try(() => assert.deepStrictEqual([accepted.subscription?.id, accepted.grant?.family], ["sub-1", "family-1"]))
+  const command = try commandFromResponse({
+    commandId: "cmd-1", kind: "cancel", subscriptionId: "sub-1", status: "dispatched",
+    expectedRevision: 1, resultRevision: null, createdAt: 1_800_000_000_000,
+  })
+  try Effect.try(() => assert.strictEqual(command.commandId, "cmd-1"))
+  const refused = []
+  for (const body of [snapshot("   ", "family-1"), snapshot("sub-1", " ")]) {
+    const { cause } = try flip(snapshotFromResponse(body))
+    refused.push(cause instanceof CloudError ? "refused" : cause)
+  }
+  const { cause } = try flip(commandFromResponse({
+    commandId: "\t", kind: "cancel", subscriptionId: "sub-1", status: "dispatched",
+    expectedRevision: 1, resultRevision: null, createdAt: 1_800_000_000_000,
+  }))
+  refused.push(cause instanceof CloudError ? "refused" : cause)
+  try Effect.try(() => assert.deepStrictEqual(refused, ["refused", "refused", "refused"]))
+})
