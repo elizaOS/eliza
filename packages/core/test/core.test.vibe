@@ -10,6 +10,8 @@ import { DatabaseAdapter } from "../src/database.vibe"
 import { parseAndValidateCharacter } from "../src/character-schema.vibe"
 import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
 import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
+import { assertValidSnapshot as assertCorpusSnapshot, CorpusPseudonymMap } from "../src/security/pii-pseudonym-map.vibe"
+import { mintSurrogate } from "../src/security/pii-pseudonymizer.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
@@ -6134,6 +6136,32 @@ it.live('Two scrub items drained together keep both people\'s pseudonyms, and a 
     distinct: true,
   }))
 }), 60_000)
+
+it.live('A pseudonym minted after every location name is taken stays unique when a later alias forces a remint (spec/core/corpusPseudonyms.md, "Assignment keeps platform identity ownership unique and aliases explicitly ambiguous")', () => effect {
+  const salt = "test-salt"
+  const map = new CorpusPseudonymMap({ salt })
+  const assign = (clusterId: string, aliases: string[]) => Effect.try({
+    try: () => map.assign({ clusterId, kind: "location", aliases, rulesetVersion: "v1" }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  const places = Array.from({ length: 21 }, (_, index) => `place:${index}`)
+  for (const place of places) try assign(place, [])
+  const last = places[20]
+  const lastBase = mintSurrogate(salt, "location", last, 0)
+  const found = places.slice(0, 20).find((place) => mintSurrogate(salt, "location", place, 0) === lastBase)
+  assert.isDefined(found)
+  const twin: string = found
+  const holder = places.find((place) => place !== twin && place !== last)
+  assert.isDefined(holder)
+  const twinPseudonym = map.getCluster(twin)?.pseudonym
+  assert.isDefined(twinPseudonym)
+  try assign(holder, [twinPseudonym])
+  assert.notStrictEqual(map.getCluster(twin)?.pseudonym, map.getCluster(last)?.pseudonym)
+  const pseudonyms = map.records.map((record) => record.pseudonym.toLowerCase())
+  assert.strictEqual(new Set(pseudonyms).size, pseudonyms.length)
+  assert.deepStrictEqual(map.getCluster(twin)?.supersededPseudonyms, [twinPseudonym])
+  try assertCorpusSnapshot(map.toSnapshot())
+})
 
 it.live('A scrub is marked done only when Tier 0 or one consistent model verdict covers every occurrence of every candidate (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments")', () => effect {
   type Verdict = { span: string; kind: "pii" | "safe"; replacement?: string; entityClusterId?: string }
