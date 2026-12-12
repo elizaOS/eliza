@@ -171,6 +171,8 @@ export effect function observeTaskWakes(
       const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const wake = decoded.value
+      if (wake.identifier !== `ai.eliza.tasks.${wake.kind}` || !Number.isSafeInteger(wake.firedAtMs) || wake.firedAtMs < 0 ||
+          !Number.isFinite(wake.deadlineSec) || wake.deadlineSec < 0) return
       const kind = wakeKinds[wake.kind]
       const updated = runSync(Effect.orElseSucceed(scheduler.send({
         type: "recordWake",
