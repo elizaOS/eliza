@@ -193,7 +193,8 @@ export effect function disposeBatchQueue<T>(queue: BatchQueue<T>, runtime: IAgen
         retryPolicy: options.retryPolicy,
       })
       const flushOutcomes = try processBatchItems(flushProcessor, high)
-      try foreignSync(() => options.onDrainBatchOutcomes?.(flushOutcomes))
+      foreignSync(() => options.onDrainBatchOutcomes?.(flushOutcomes)) catch (error) =>
+        runtime.reportError("BatchQueue.outcomeHook", error.cause, { queue: options.name })
     }
   }
   const drain = state.taskDrain

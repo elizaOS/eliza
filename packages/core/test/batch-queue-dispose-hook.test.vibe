@@ -1,0 +1,37 @@
+// spec/core/batchQueue.md, "Story: Dispose the queue and optionally flush urgent work"
+import { assert, it } from "@effect/vitest"
+import { thrown } from "../src/edge.vibe"
+import { BatchQueue } from "../src/utils/batch-queue.vibe"
+
+effect function hookFailure() {
+  throw new Error("hook failed")
+}
+
+const failHook = thrown(hookFailure)
+
+it("a throwing outcome hook during dispose does not block queue cleanup (spec/core/batchQueue.md, \"Story: Dispose the queue and optionally flush urgent work\")", async () => {
+  const processed: string[] = []
+  const reported: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "dispose-hook-throws",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: (item) => (item === "urgent" ? "high" : "low"),
+    process: async (item) => {
+      processed.push(item)
+    },
+    onDrainBatchOutcomes: () => failHook(),
+  })
+  queue.enqueue("urgent")
+  queue.enqueue("later")
+  const runtime = {
+    reportError: (source: string) => {
+      reported.push(source)
+    },
+  }
+  await queue.dispose(runtime as never)
+  assert.deepStrictEqual(processed, ["urgent"])
+  assert.deepStrictEqual(reported, ["BatchQueue.outcomeHook"])
+  assert.strictEqual(queue.size, 0)
+  assert.strictEqual(queue.enqueue("after"), false)
+})
