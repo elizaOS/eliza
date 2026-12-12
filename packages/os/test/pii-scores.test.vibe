@@ -1,0 +1,67 @@
+// spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"
+import { assert, it } from "@effect/vitest"
+import { androidInferenceLayer, AndroidInferenceEngine, type EngineFailed, type EngineUnavailable } from "../src/inference/index.vibe"
+import { bgeModel as detector } from "./support/inference-host.ts"
+
+module host {
+  import { Buffer } from "node:buffer"
+  import type { Socket } from "node:net"
+  import { encodeFrame, listenInferenceSocket } from "./support/inference-host.ts"
+
+  export interface Host {
+    readonly path: string
+    reply: (request: Record<string, unknown>) => unknown
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export async function startHost(): Promise<Host> {
+    let reply: Host["reply"] = () => ({ ok: true, routed: true, routeScores: [0.05, 0.95], spans: [{ kind: "GIVEN_NAME", value: "Hanako", startByte: 0, endByte: 6, score: 0.97 }] })
+    const serve = (socket: Socket) => {
+      let pending = Buffer.alloc(0)
+      socket.on("data", (chunk: Buffer) => {
+        pending = Buffer.concat([pending, chunk])
+        if (pending.length < 4 || pending.length < 4 + pending.readInt32BE(0)) return
+        const request = JSON.parse(pending.subarray(4, 4 + pending.readInt32BE(0)).toString("utf8")) as Record<string, unknown>
+        socket.write(encodeFrame(reply(request)))
+      })
+      socket.on("error", () => undefined)
+    }
+    const listener = await listenInferenceSocket("eliza-pii-scores-", serve)
+    return {
+      path: listener.path,
+      get reply() { return reply },
+      set reply(next) { reply = next },
+      close: listener.close,
+    }
+  }
+}
+import { startHost } from host
+
+effect function outcome<A>(program: A!(EngineUnavailable | EngineFailed)) {
+  return map(program, (value) => ({ ok: true as const, value })) catch (failure) => ({ ok: false as const, tag: failure._tag, reason: failure.reason })
+}
+
+it.live("A PII span or route score outside the probability range is not served (spec/os/agentService/inference.md, \"Story: Embed, speak and transcribe on my phone through my app alone\")", () => effect {
+  const running = try promise(() => startHost())
+  const result = try ensuring(effect {
+    provide androidInferenceLayer(running.path) {
+      const engine = try AndroidInferenceEngine
+      const accepted = try outcome(engine.scanPii({ detector, text: "Hanako" }))
+      running.reply = () => ({
+        ok: true, routed: true, routeScores: [0.05, 2],
+        spans: [
+          { kind: "GIVEN_NAME", value: "Hanako", startByte: 0, endByte: 6, score: 2 },
+          { kind: "GIVEN_NAME", value: "Hanako", startByte: 0, endByte: 6, score: -0.5 },
+          { kind: "GIVEN_NAME", value: "Hanako", startByte: 0, endByte: 6, score: 0.9 },
+        ],
+      })
+      const impossible = try outcome(engine.scanPii({ detector, text: "Hanako" }))
+      return { accepted, impossible }
+    }
+  }, promise(() => running.close()))
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.accepted.ok ? [result.accepted.value.routeScores, result.accepted.value.spans.map((span) => span.score)] : [], [[0.05, 0.95], [0.97]])
+    assert.deepStrictEqual(result.impossible.ok ? [result.impossible.value.routeScores, result.impossible.value.spans.map((span) => span.score)] : [], [undefined, [0.9]])
+  })
+})
