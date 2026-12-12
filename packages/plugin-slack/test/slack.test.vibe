@@ -1384,6 +1384,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           { channel: "CRELEASE", command: "/shrug", text: "x".repeat(39_991) },
           { channel: "CRELEASE", command: "/topic" },
           { channel: "CRELEASE", command: "/shrug", text: "hi", threadTs: "bad-ts" },
+          { channel: "CRELEASE", command: "constructor", text: "hi" },
+          { channel: "CRELEASE", command: "__proto__", text: "hi" },
           { channel: "CRELEASE", command: "/me", text: "x".repeat(40_001) },
         ]) {
           assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/commands", badCmd)).status, 400)
