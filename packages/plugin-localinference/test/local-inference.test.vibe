@@ -564,7 +564,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
         },
       ],
     }))
-    const loggedCalls: unknown[] = []
+    const loggedCalls: Parameters<typeof runtime.adapter.createLogs>[0] = []
     runtime.registerDatabaseAdapter({
       isReady: async () => true,
       initialize: async () => undefined,
@@ -579,7 +579,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
       createRoomParticipants: async (ids: string[]) => ids,
       getAllWorlds: async () => [],
       getWorlds: async () => [],
-      createLogs: async (logs: unknown[]) => {
+      createLogs: async (logs: typeof loggedCalls) => {
         loggedCalls.push(...logs)
       },
     } as never)
@@ -641,9 +641,12 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
-    const scrubLogs = loggedCalls.filter((entry) => (entry as { type?: string }).type === `useModel:${ModelType.PII_SCRUB}`)
-    for (const entry of scrubLogs) {
-      assert.isUndefined((entry as { body?: { prompt?: unknown } }).body?.prompt)
+    const scrubLogs = loggedCalls.filter((entry) => entry.type === `useModel:${ModelType.PII_SCRUB}`)
+    assert.isNotEmpty(scrubLogs)
+    for (const { body } of scrubLogs) {
+      assert.isObject(body)
+      assert.isUndefined("prompt" in body ? body.prompt : undefined)
+      assert.isUndefined("systemPrompt" in body ? body.systemPrompt : undefined)
     }
 
     const dynamicModels = try openLocalModels(state, testCatalog)
@@ -659,6 +662,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
   }
 })
 
+// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"
 it.live('Toggle local PII redaction at runtime: start disabled without loading, enable to warm and redact, disable to unload and clear cache, and re-enable (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change")', () => effect {
   const published = hub()
   const { engine, calls, scanRequests, controls } = fakeEngine()
