@@ -1,0 +1,31 @@
+// spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"
+import { assert, it } from "@effect/vitest"
+import { calendarRoutes, type CalendarHost } from "../src/index.vibe"
+
+it.effect('Read notifyAttendees=on and cased spellings as asking to tell attendees (spec/calendar/actions.md, "Attendees hear of a change only when the owner asked")', effect () => {
+  const asked: unknown[] = []
+  const found = { event: { metadata: { etag: "v1" }, updatedAt: "2030-01-01T00:00:00.000Z" }, source: {} }
+  const host = {
+    find: () => Effect.succeed(found),
+    notifies: () => Effect.succeed(true),
+    change: (request: { readonly notifyAttendees?: boolean }) => {
+      asked.push(request.notifyAttendees)
+      return Effect.succeed({ kind: "confirmed" })
+    },
+  } as unknown as CalendarHost
+  const route = calendarRoutes(async () => host).find((row) => row.method === "DELETE")!
+  for (const spelling of ["on", " Yes ", "TRUE", "1", "false", "off"]) {
+    const reply = try tryPromise(() => route.handler({
+      parameters: new Map([["eventId", "event-1"]]),
+      query: new Map([
+        ["expectedProviderVersion", "v1"],
+        ["idempotencyKey", `key-${spelling}`],
+        ["cancellationMode", "remove_private_copy"],
+        ["notifyAttendees", spelling],
+      ]),
+      body: undefined,
+    }))
+    assert.strictEqual(reply.status, 200)
+  }
+  assert.deepStrictEqual(asked, [true, true, true, true, false, false])
+})

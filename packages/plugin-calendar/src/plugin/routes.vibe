@@ -63,6 +63,7 @@ const decodeCreate = Schema.decodeUnknownOption(CreateBody)
 const decodeUpdate = Schema.decodeUnknownOption(UpdateBody)
 const decodeFields = Schema.decodeUnknownOption(FieldsRecord)
 const canonical = (instant: string) => new Date(Date.parse(instant)).toISOString()
+const notifyAsked = (value: string | undefined) => ["true", "1", "yes", "on"].includes((value ?? "").trim().toLowerCase())
 
 const refused = (status: number, code: string, error: string): CalendarRouteReply => ({ status, body: { code, error } })
 
@@ -229,15 +230,16 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         }
         const scope = input.query.has("recurrenceScope") ? decodeScope(input.query.get("recurrenceScope")) : Option.some("instance" as const)
         if (Option.isNone(scope)) return refused(400, "CALENDAR_SCOPE_INVALID", "The recurrence scope is instance, this_and_following or series.")
+        const notify = notifyAsked(input.query.get("notifyAttendees"))
         const declines = cancellationRoute(cancellationModes[mode.value]) === "AnswerDeclined"
         if (declines && scope.value === "this_and_following") return refused(400, "CALENDAR_ANSWER_SCOPE", "An answer covers this event or the whole series, so the event was kept.")
-        const found = await changeTarget(calendar, input, input.query.get("calendarId"), expected, input.query.get("notifyAttendees") === "true", input.query.get("grantId"))
+        const found = await changeTarget(calendar, input, input.query.get("calendarId"), expected, notify, input.query.get("grantId"))
         if (!("event" in found)) return found
         if (declines) {
           return changed(await runPromise(Effect.option(calendar.change({ kind: "respond", target: found, scope: scope.value === "series" ? "series" : "instance", response: "declined",
-            notifyAttendees: input.query.get("notifyAttendees") === "true", askedBy: "owner", askId: key }))))
+            notifyAttendees: notify, askedBy: "owner", askId: key }))))
         }
-        return changed(await runPromise(Effect.option(calendar.change({ kind: "delete", target: found, scope: scope.value, notifyAttendees: input.query.get("notifyAttendees") === "true", askedBy: "owner", askId: key }))))
+        return changed(await runPromise(Effect.option(calendar.change({ kind: "delete", target: found, scope: scope.value, notifyAttendees: notify, askedBy: "owner", askId: key }))))
       }) },
   ]
 }
