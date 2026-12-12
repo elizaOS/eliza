@@ -1,0 +1,28 @@
+// spec/nativeLocation/index.md, "An active watch keeps its identity until cleared"
+import { assert, it } from "@effect/vitest"
+import { locationWatchMachine, watchDeviceLocation, type LocationClient } from "../src/index.vibe"
+
+it.effect('Clearing a watch removes its listener even when the native clear fails (spec/nativeLocation/index.md, An active watch keeps its identity until cleared)', effect () => {
+  let removed = 0
+  const client: LocationClient = {
+    async checkPermissions() { return { location: "granted", accuracy: "precise" } },
+    async requestPermissions() { return { location: "granted", accuracy: "precise" } },
+    async getCurrentPosition() { return { kind: "unavailable" } },
+    async watchPosition() { return { watchId: "watch-clear" } },
+    async clearWatch() { throw new Error("native clear failed") },
+    async onLocation() {
+      return { remove: async () => { removed += 1 } }
+    },
+    async onError() { return { remove: async () => undefined } },
+  }
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(client, () => undefined)
+      const outcome = handle.clear() catch () => "clear-failed"
+      try Effect.try(() => {
+        assert.strictEqual(outcome, "clear-failed")
+        assert.strictEqual(removed, 1)
+      })
+    })
+  }
+})
