@@ -1,0 +1,26 @@
+// spec/agent/schedule/triggers.md, "An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events"
+import { assert, it } from "@effect/vitest"
+import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
+
+it.effect("A trigger listed twice for one event still runs once (spec/agent/schedule/triggers.md, \"An event trigger runs once for each event of its name a conversation turn raises\")", () => effect {
+  const handlers = new Map<string, (payload: unknown) => Promise<void>>()
+  const received: string[] = []
+  const runtime = {
+    registerEvent: (name: string, handler: (payload: unknown) => Promise<void>) => handlers.set(name, handler),
+    unregisterEvent: (name: string) => handlers.delete(name),
+    reportError: () => undefined,
+  }
+  const events = startTriggerEvents(runtime as never, {
+    eventTriggers: () => Promise.resolve(["t1", "t1", "t2"]),
+    receiveEvent: (triggerId: string) => {
+      received.push(triggerId)
+      return Promise.resolve()
+    },
+  })
+  const handler = [...handlers.values()][0]
+  assert.isDefined(handler)
+  try promise(() => handler!({ message: { id: "m1" } }))
+  try promise(() => events.idle())
+  try promise(() => events.stop())
+  assert.deepStrictEqual(received, ["t1", "t2"])
+})
