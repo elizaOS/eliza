@@ -12,7 +12,7 @@ import { REPLY_STREAM_PROTOCOL, type ReplyOutcome } from "@elizaos/agent"
 import { cueRule, hostObjects, streamable, withoutWrittenCalls, writtenCallOf } from "../src/conversation/reply-text.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
-import { recordedTurn, toolRecordOf } from "../src/conversation/tool-record.vibe"
+import { recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
 import { deviceKeyHex } from "./support/device.ts"
 
 module node {
@@ -1255,6 +1255,10 @@ it.live(`Structured object and array tool arguments stay structured and bounded 
     response: 0,
   }])
   const boundedDeep = recordedTurn(recordedDeep, false, "reply-2")[0]?.toolCalls?.[0]?.arguments
+  const keyedRecord = { steps: [{ action: "NOTES_CREATE", args: [["cue", ""], ["labels", { [secretBody]: true }], [secretBody, "x"]], outcome: "RecordedDone" }], more: 0 }
+  assert.equal(toolRecordHolds(keyedRecord, secretBody), true)
+  assert.deepStrictEqual(scrubToolRecord(keyedRecord, secretBody, "[Private information removed]")?.steps[0]?.args,
+    [["cue", ""], ["labels", { "[Private information removed]": true }], ["[Private information removed]", "x"]])
   const astralArg = "a".repeat(38) + "\u{1F600}" + "b".repeat(20);
   const astralRecord = toolRecordOf([{
     action: "NOTES_CREATE",
