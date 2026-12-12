@@ -17,10 +17,12 @@ export schema ManagedGoogleCalendar {
   selected: boolean
 }
 
+const GrantedCapabilities = Schema.Array(NonBlank).check(Schema.isUnique())
+
 export schema ManagedGoogleAccount {
   connected: boolean
   connectionId: NullableNonBlank
-  grantedCapabilities: readonly string[]
+  grantedCapabilities: GrantedCapabilities
 }
 
 export const ManagedGoogleCalendarRow = Schema.Struct({
@@ -59,10 +61,15 @@ export const ManagedGoogleEvent = Schema.Struct({
   conferenceLink: NullableNonBlank,
   organizer: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   metadata: Schema.Record(Schema.String, Schema.Unknown),
-  attendees: Schema.Array(ManagedGoogleAttendee),
+  attendees: Schema.Array(ManagedGoogleAttendee).check(Schema.makeFilter((attendees: ReadonlyArray<{ readonly email: string | null; readonly self: boolean; readonly organizer: boolean }>) => {
+    const emails = attendees.flatMap((attendee) => attendee.email === null ? [] : [attendee.email])
+    return new Set(emails).size === emails.length &&
+      attendees.filter((attendee) => attendee.self).length <= 1 &&
+      attendees.filter((attendee) => attendee.organizer).length <= 1
+  })),
   etag: Schema.optionalKey(NullableNonBlank),
   seriesId: Schema.optionalKey(NullableNonBlank),
-  recurrence: Schema.optionalKey(Schema.Array(NonBlank)),
+  recurrence: Schema.optionalKey(Schema.Array(NonBlank).check(Schema.isUnique())),
 })
 
 export const ManagedGoogleEventAnswer = Schema.Struct({ event: ManagedGoogleEvent })
@@ -70,7 +77,7 @@ export const ManagedGoogleEventAnswer = Schema.Struct({ event: ManagedGoogleEven
 export const ManagedGoogleRefusal = Schema.Struct({
   error: NonBlank,
   retryable: Schema.Boolean,
-  outcome: Schema.optionalKey(Schema.String),
+  outcome: Schema.optionalKey(NonBlank),
 })
 
 export const ManagedGoogleFeed = Schema.Struct({

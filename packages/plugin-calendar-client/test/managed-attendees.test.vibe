@@ -1,0 +1,19 @@
+// spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
+import { assert, it } from "@effect/vitest"
+import { isManagedGoogleAccounts, ManagedGoogleEvent, ManagedGoogleRefusal } from "../src/feed/cloud-wire.schema.vibe"
+
+it.effect('Refuse a managed calendar answer naming one attendee or capability twice, or two selves (spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar")', effect () => {
+  const attendee = { email: "owner@example.com", displayName: "Owner", responseStatus: "accepted", self: true, organizer: true, optional: false }
+  const event = { externalId: "e1", calendarId: "cal-1", title: "Review", description: "", location: "", status: "confirmed", startAt: "2026-12-13T00:00:00.000Z", endAt: "2026-12-13T01:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, metadata: {}, attendees: [attendee], recurrence: ["RRULE:FREQ=WEEKLY"] }
+  try Effect.try(() => {
+    assert.equal(isManagedGoogleAccounts([{ connected: true, connectionId: "conn-1", grantedCapabilities: ["calendar.read"] }]), true)
+    assert.equal(isManagedGoogleAccounts([{ connected: true, connectionId: "conn-1", grantedCapabilities: ["calendar.read", "calendar.read"] }]), false)
+    assert.equal(isManagedGoogleAccounts([{ connected: true, connectionId: "conn-1", grantedCapabilities: [" "] }]), false)
+    assert.equal(Schema.decodeUnknownOption(ManagedGoogleEvent)(event)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ManagedGoogleEvent)({ ...event, attendees: [attendee, attendee] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ManagedGoogleEvent)({ ...event, attendees: [attendee, { ...attendee, email: "guest@example.com", organizer: false }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ManagedGoogleEvent)({ ...event, recurrence: ["RRULE:FREQ=WEEKLY", "RRULE:FREQ=WEEKLY"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ManagedGoogleRefusal)({ error: "unavailable", retryable: true, outcome: "not_sent" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ManagedGoogleRefusal)({ error: "unavailable", retryable: true, outcome: " " })._tag, "None")
+  })
+})
