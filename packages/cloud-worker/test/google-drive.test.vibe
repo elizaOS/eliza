@@ -1,0 +1,437 @@
+// spec/cloud/services/google/drive.md, "Story: Authorize Drive access through the owner's Google connection"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"; spec/cloud/services/google/drive.md, "Story: Upload files reliably via multipart or 256 KiB-aligned resumable chunks"; spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"; spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"
+import { assert, describe, it } from "@effect/vitest"
+import { disconnectGrant, scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
+import { leasedCaller, signedCaller } from "./support/caller.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+import { createDriveFakeState, mountGoogleDrive } from "./support/fakes/google-drive.ts"
+import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
+import { linkedGrant } from "./support/google-mail.vibe"
+import { signedIn } from "./support/identity-fixture.ts"
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+function toBase64Text(text: string): string {
+  return Base64.encode(encoder.encode(text))
+}
+
+function toBase64Filled(length: number, fillByte: number): string {
+  return Base64.encode(new Uint8Array(length).fill(fillByte))
+}
+
+function fromBase64Text(encoded: string): string {
+  const decoded = Base64.decode(encoded)
+  return decoded._tag === "Success" ? decoder.decode(decoded.success) : ""
+}
+
+const driveBase = "/api/v1/eliza/google/drive"
+
+effect function driveSetup(email: string, capabilities: ReadonlyArray<"google.drive.read" | "google.drive.write"> = ["google.drive.write"]) {
+  const google = try Effect.try(() => googleFakeState())
+  const drive = try Effect.try(() => createDriveFakeState())
+  let fakeOrigin = ""
+  const cloud = try testCloud({
+    mount: (fakes) => {
+      fakeOrigin = fakes.url
+      fakes.mount("/google/", mountGoogleToken(google))
+      fakes.mount("/google/api/", mountGoogleDrive(drive, () => fakeOrigin))
+    }
+  })
+  const signed = try signedIn(cloud, email)
+  const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
+  const scopes = [...scopeFor("google.basic_identity"), ...capabilities.flatMap((cap) => scopeFor(cap))]
+  const refreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-drive", email: "drive@example.com", scopes }))
+  const now = try Clock.currentTimeMillis
+  try cloud.inside(linkedGrant(cloud, owner, "drv", refreshToken, scopes, now - 1000))
+  return { google, drive, cloud, owner, headers: { authorization: `Bearer ${signed.accessToken}` } }
+}
+
+describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
+  it.live("Shared OAuth initiate requests Drive scopes with include_granted_scopes=true and enforces auth classes, expectedAccountId and post-fetch revocation", () => scoped(effect {
+    const { drive, cloud, owner, headers } = try driveSetup("drive-auth@example.com", ["google.drive.read"])
+    const initiated = try cloud.call("/api/v1/eliza/google/connect/initiate", {
+      method: "POST",
+      headers,
+      json: { side: "owner", capabilities: ["google.drive.read", "google.drive.write"] }
+    })
+    const authUrl = new URL((initiated.body as { readonly authUrl: string }).authUrl)
+    const askedScopes = authUrl.searchParams.get("scope")?.split(" ") ?? []
+    try check(() => {
+      assert.strictEqual(initiated.status, 200)
+      assert.strictEqual(authUrl.searchParams.get("include_granted_scopes"), "true")
+      assert.strictEqual(authUrl.searchParams.get("access_type"), "offline")
+      assert.include(askedScopes, "https://www.googleapis.com/auth/drive.readonly")
+      assert.include(askedScopes, "https://www.googleapis.com/auth/drive")
+    })
+
+    const keyCaller = try signedCaller(cloud, "drive-key-only")
+    const keyRefused = try cloud.call(`${driveBase}/about`, { headers: keyCaller.headers })
+    const leased = try leasedCaller(cloud, "drive-lease-only")
+    const leaseWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: leased.headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" } })
+    const readOnlyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" } })
+    const accountMismatch = try cloud.call(`${driveBase}/about?expectedAccountId=wrong-subject`, { headers })
+    try check(() => {
+      assert.strictEqual(keyRefused.status, 403)
+      assert.strictEqual((keyRefused.body as { readonly reason?: string }).reason, "device_key_not_allowed")
+      assert.strictEqual(leaseWriteRefused.status, 403)
+      assert.strictEqual(readOnlyWriteRefused.status, 403)
+      assert.strictEqual((readOnlyWriteRefused.body as { readonly reason?: string }).reason, "capability_missing")
+      assert.strictEqual(accountMismatch.status, 403)
+      assert.strictEqual((accountMismatch.body as { readonly reason?: string }).reason, "google_account_changed")
+    })
+
+    const aboutOk = try cloud.call(`${driveBase}/about`, { headers })
+    try check(() => {
+      assert.strictEqual(aboutOk.status, 200)
+      assert.strictEqual(aboutOk.headers["cache-control"], "no-store")
+    })
+
+    drive.onBeforeReply = async () => {
+      await Effect.runPromise(cloud.inside(disconnectGrant(owner, "drv", "owner")))
+    }
+    const revokedMidFetch = try cloud.call(`${driveBase}/about`, { headers })
+    drive.onBeforeReply = undefined
+    try check(() => {
+      assert.strictEqual(revokedMidFetch.status, 409)
+      assert.strictEqual((revokedMidFetch.body as { readonly error?: string }).error, "google_reauth_required")
+    })
+  }))
+
+  it.live("List, search, download with Range, abuse gate, export 10 MiB cap and LRO fallback obey strict bounds and escaping", () => scoped(effect {
+    const { drive, cloud, headers } = try driveSetup("drive-reads@example.com")
+    const rawQRefused = try cloud.call(`${driveBase}/files?q=name%3D'x'`, { headers })
+    const badPageSize = try cloud.call(`${driveBase}/files?pageSize=51`, { headers })
+    const badFileId = try cloud.call(`${driveBase}/files/bad..id`, { headers })
+    const listed = try cloud.call(`${driveBase}/files?nameContains=O'Brien\\Q1&pageSize=10&orderBy=modifiedTime%20desc`, { headers })
+    const lastListReq = drive.requests.find((r) => r.path === "/drive/v3/files")
+    const lastListQuery = new URLSearchParams(lastListReq?.query ?? "")
+    const drivesRes = try cloud.call(`${driveBase}/drives`, { headers })
+    const metaRes = try cloud.call(`${driveBase}/files/doc_1`, { headers })
+    const rangeRes = try cloud.call(`${driveBase}/files/bin_1/content`, { headers: { ...headers, range: "bytes=0-4" } })
+    const rangeBody = rangeRes.body as { readonly partial: boolean; readonly dataBase64: string; readonly totalBytes: number }
+
+    drive.abuseFileId = "bin_1"
+    const abuseBlocked = try cloud.call(`${driveBase}/files/bin_1/content`, { headers })
+    const abuseConfirmed = try cloud.call(`${driveBase}/files/bin_1/content?acknowledgeAbuse=true`, { headers })
+    drive.abuseFileId = null
+
+    const badExport = try cloud.call(`${driveBase}/files/bin_1/export?mimeType=application/pdf`, { headers })
+    const goodExport = try cloud.call(`${driveBase}/files/doc_1/export?mimeType=application/pdf`, { headers })
+    drive.exportTooLarge = true
+    const bigExport = try cloud.call(`${driveBase}/files/doc_1/export?mimeType=application/pdf`, { headers })
+    drive.exportTooLarge = false
+    const lroDownload = try cloud.call(`${driveBase}/files/doc_1/download`, { method: "POST", headers, json: { mimeType: "application/pdf" } })
+
+    try check(() => {
+      assert.strictEqual(rawQRefused.status, 400)
+      assert.strictEqual(badPageSize.status, 400)
+      assert.strictEqual(badFileId.status, 400)
+      assert.strictEqual(listed.status, 200)
+      assert.include(lastListQuery.get("q") ?? "", "name contains 'O\\'Brien\\\\Q1'")
+      assert.strictEqual(lastListQuery.get("supportsAllDrives"), "true")
+      assert.strictEqual(lastListQuery.get("includeItemsFromAllDrives"), "true")
+      assert.strictEqual(drivesRes.status, 200)
+      assert.strictEqual(metaRes.status, 200)
+      assert.strictEqual(rangeRes.status, 206)
+      assert.strictEqual(rangeBody.partial, true)
+      assert.strictEqual(fromBase64Text(rangeBody.dataBase64), "hello")
+      assert.strictEqual(rangeBody.totalBytes, 11)
+      assert.strictEqual(abuseBlocked.status, 403)
+      assert.strictEqual((abuseBlocked.body as { readonly reason?: string }).reason, "abuse_confirmation_required")
+      assert.strictEqual(abuseConfirmed.status, 200)
+      assert.strictEqual(badExport.status, 400)
+      assert.strictEqual(goodExport.status, 200)
+      assert.strictEqual(bigExport.status, 413)
+      assert.strictEqual(lroDownload.status, 200)
+      const downloadReq = drive.requests.find((r) => r.path === "/drive/v3/files/doc_1/download")
+      assert.notInclude(downloadReq?.query ?? "", "supportsAllDrives")
+      assert.strictEqual(fromBase64Text((lroDownload.body as { readonly dataBase64: string }).dataBase64), "%PDF-large-lro")
+    })
+  }))
+
+  it.live("Uploads (multipart + 256 KiB resumable), file mutations, permissions, access proposals, comments, revisions and Trash/Shared Drive Organizer rules", () => scoped(effect {
+    const { cloud, headers } = try driveSetup("drive-writes@example.com")
+    const created = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { name: "Projects", mimeType: "application/vnd.google-apps.folder", folderColorRgb: "#4285f4" } })
+    const uploaded = try cloud.call(`${driveBase}/files/upload`, {
+      method: "POST",
+      headers: { ...headers, "idempotency-key": "up-1" },
+      json: { name: "hello.txt", mimeType: "text/plain", dataBase64: toBase64Text("hello") }
+    })
+    const totalResumable = 300_000
+    const started = try cloud.call(`${driveBase}/uploads/sessions`, {
+      method: "POST",
+      headers: { ...headers, "idempotency-key": "res-1" },
+      json: { name: "video.mp4", mimeType: "video/mp4", totalBytes: totalResumable }
+    })
+    const sessionToken = (started.body as { readonly sessionToken: string }).sessionToken
+    const unalignedChunk = try cloud.call(`${driveBase}/uploads/chunks`, {
+      method: "POST",
+      headers,
+      json: { sessionToken, offset: 0, dataBase64: toBase64Filled(1000, 1) }
+    })
+    const firstChunk = try cloud.call(`${driveBase}/uploads/chunks`, {
+      method: "POST",
+      headers,
+      json: { sessionToken, offset: 0, dataBase64: toBase64Filled(262_144, 1) }
+    })
+    const probe = try cloud.call(`${driveBase}/uploads/chunks`, {
+      method: "POST",
+      headers,
+      json: { sessionToken, offset: 0, probe: true }
+    })
+    const finalChunk = try cloud.call(`${driveBase}/uploads/chunks`, {
+      method: "POST",
+      headers,
+      json: { sessionToken, offset: 262_144, dataBase64: toBase64Filled(totalResumable - 262_144, 2) }
+    })
+
+    const patched = try cloud.call(`${driveBase}/files/bin_1`, { method: "PATCH", headers, json: { name: "Renamed.txt", starred: true } })
+    const staleContent = try cloud.call(`${driveBase}/files/bin_1/content`, {
+      method: "PATCH",
+      headers: { ...headers, "if-match": "wrong_rev" },
+      json: { mimeType: "text/plain", dataBase64: toBase64Text("updated") }
+    })
+    const freshContent = try cloud.call(`${driveBase}/files/bin_1/content`, {
+      method: "PATCH",
+      headers,
+      json: { mimeType: "text/plain", dataBase64: toBase64Text("updated"), expectedHeadRevisionId: "brev_1" }
+    })
+    const copied = try cloud.call(`${driveBase}/files/doc_1/copy`, { method: "POST", headers, json: { name: "Roadmap Copy" } })
+
+    const unconfirmedShare = try cloud.call(`${driveBase}/files/doc_1/permissions`, {
+      method: "POST",
+      headers,
+      json: { type: "anyone", role: "reader" }
+    })
+    const badShapeShare = try cloud.call(`${driveBase}/files/doc_1/permissions`, {
+      method: "POST",
+      headers,
+      json: { type: "user", role: "reader", ownerConfirmed: true }
+    })
+    const confirmedShare = try cloud.call(`${driveBase}/files/doc_1/permissions`, {
+      method: "POST",
+      headers,
+      json: { type: "anyone", role: "reader", ownerConfirmed: true }
+    })
+    const proposals = try cloud.call(`${driveBase}/files/doc_1/access-proposals`, { headers })
+    const resolved = try cloud.call(`${driveBase}/files/doc_1/access-proposals/prop_1/resolve`, {
+      method: "POST",
+      headers,
+      json: { action: "ACCEPT", role: "reader", ownerConfirmed: true }
+    })
+    const commentCreated = try cloud.call(`${driveBase}/files/doc_1/comments`, { method: "POST", headers, json: { content: "Check Q2" } })
+    const replyCreated = try cloud.call(`${driveBase}/files/doc_1/comments/cmt_1/replies`, { method: "POST", headers, json: { content: "Done", action: "resolve" } })
+    const revisions = try cloud.call(`${driveBase}/files/doc_1/revisions`, { headers })
+    const revisionOne = try cloud.call(`${driveBase}/files/doc_1/revisions/rev_1`, { headers })
+
+    const unconfirmedDelete = try cloud.call(`${driveBase}/files/bin_1`, { method: "DELETE", headers })
+    const sharedNonOrgDelete = try cloud.call(`${driveBase}/files/shared_file?ownerConfirmed=true`, { method: "DELETE", headers })
+    const sharedOrgDelete = try cloud.call(`${driveBase}/files/shared_org_file?ownerConfirmed=true`, { method: "DELETE", headers })
+    const sharedTrashDenied = try cloud.call(`${driveBase}/trash?ownerConfirmed=true&driveId=drv_restricted`, { method: "DELETE", headers })
+    const sharedTrashOk = try cloud.call(`${driveBase}/trash?ownerConfirmed=true&driveId=drv_org`, { method: "DELETE", headers })
+
+    try check(() => {
+      assert.strictEqual(created.status, 200)
+      assert.strictEqual(uploaded.status, 200)
+      assert.strictEqual(started.status, 200)
+      assert.strictEqual(unalignedChunk.status, 400)
+      assert.strictEqual(firstChunk.status, 200)
+      assert.deepStrictEqual(firstChunk.body, { complete: false, uploadedBytes: 262_144 })
+      assert.strictEqual(probe.status, 200)
+      assert.deepStrictEqual(probe.body, { complete: false, uploadedBytes: 262_144 })
+      assert.strictEqual(finalChunk.status, 200)
+      assert.strictEqual((finalChunk.body as { readonly complete: boolean }).complete, true)
+      assert.strictEqual(patched.status, 200)
+      assert.strictEqual(staleContent.status, 412)
+      assert.strictEqual(freshContent.status, 200)
+      assert.strictEqual(copied.status, 200)
+      assert.strictEqual(unconfirmedShare.status, 403)
+      assert.strictEqual(badShapeShare.status, 400)
+      assert.strictEqual(confirmedShare.status, 200)
+      assert.strictEqual(proposals.status, 200)
+      assert.strictEqual(resolved.status, 200)
+      assert.strictEqual(commentCreated.status, 200)
+      assert.strictEqual(replyCreated.status, 200)
+      assert.strictEqual(revisions.status, 200)
+      assert.strictEqual(revisionOne.status, 200)
+      assert.strictEqual(unconfirmedDelete.status, 403)
+      assert.strictEqual(sharedNonOrgDelete.status, 403)
+      assert.strictEqual(sharedOrgDelete.status, 200)
+      assert.strictEqual(sharedTrashDenied.status, 403)
+      assert.strictEqual(sharedTrashOk.status, 200)
+    })
+  }))
+
+  it.live("Docs, Sheets and Slides enforce revision checks, SSRF image blocking, A1 bounds, bearer-less thumbnail proxying and 429 retry", () => scoped(effect {
+    const { drive, cloud, headers } = try driveSetup("drive-editors@example.com")
+    drive.rateLimitOnce = true
+    const docGet = try cloud.call(`${driveBase}/docs/doc_1`, { headers })
+    const docReq = drive.requests.find((r) => r.path === "/v1/documents/doc_1")
+    const docSsrf = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ insertInlineImage: { uri: "https://169.254.169.254/latest/meta-data" } }] }
+    })
+    const docConflict = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "stale_rev", requests: [{ insertText: { text: "hi", location: { index: 1 } } }] }
+    })
+    const docOk = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ insertText: { text: "hi", location: { index: 1 } } }] }
+    })
+
+    const sheetUnbounded = try cloud.call(`${driveBase}/sheets/sheet_1?includeGridData=true`, { headers })
+    const sheetTooTall = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!A1:B250`, { headers })
+    const sheetGet = try cloud.call(`${driveBase}/sheets/sheet_1?ranges=Sheet1!A1:D20&includeGridData=true`, { headers })
+    const sheetValues = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!A1:B5`, { headers })
+    const sheetBatchValues = try cloud.call(`${driveBase}/sheets/sheet_1/values?ranges=Sheet1!A1:B2&ranges=Sheet1!C1:D2`, { headers })
+    const sheetUpdate = try cloud.call(`${driveBase}/sheets/sheet_1/values/update`, {
+      method: "POST",
+      headers,
+      json: { range: "Sheet1!A1:B1", values: [["Total", "=SUM(B2:B5)"]], valueInputOption: "USER_ENTERED" }
+    })
+    const sheetAppend = try cloud.call(`${driveBase}/sheets/sheet_1/values/append`, {
+      method: "POST",
+      headers,
+      json: { range: "Sheet1!A1:B5", values: [["New", "42"]] }
+    })
+    const sheetClear = try cloud.call(`${driveBase}/sheets/sheet_1/values/clear`, {
+      method: "POST",
+      headers,
+      json: { range: "Sheet1!A1:B5" }
+    })
+    const sheetBatch = try cloud.call(`${driveBase}/sheets/sheet_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requests: [{ addSheet: { properties: { title: "Q2" } } }] }
+    })
+
+    const slideGet = try cloud.call(`${driveBase}/slides/slide_1`, { headers })
+    const slideThumb = try cloud.call(`${driveBase}/slides/slide_1/pages/p1/thumbnail?size=MEDIUM`, { headers })
+    const thumbJson = JSON.stringify(slideThumb.body)
+    const slideSsrf = try cloud.call(`${driveBase}/slides/slide_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "prev_1", requests: [{ createImage: { url: "https://10.0.0.1/secret.png" } }] }
+    })
+    const slideConflict = try cloud.call(`${driveBase}/slides/slide_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "wrong_rev", requests: [{ createSlide: { slideLayoutReference: { layoutId: "l1" } } }] }
+    })
+    const slideOk = try cloud.call(`${driveBase}/slides/slide_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "prev_1", requests: [{ createSlide: { slideLayoutReference: { layoutId: "l1" } } }] }
+    })
+
+    try check(() => {
+      assert.strictEqual(docGet.status, 200)
+      assert.include(docReq?.query ?? "", "includeTabsContent=true")
+      assert.strictEqual(docSsrf.status, 400)
+      assert.strictEqual(docConflict.status, 412)
+      assert.strictEqual(docOk.status, 200)
+      assert.strictEqual(sheetUnbounded.status, 400)
+      assert.strictEqual(sheetTooTall.status, 400)
+      assert.strictEqual(sheetGet.status, 200)
+      assert.strictEqual(sheetValues.status, 200)
+      assert.strictEqual(sheetBatchValues.status, 200)
+      assert.strictEqual(sheetUpdate.status, 200)
+      assert.strictEqual(sheetAppend.status, 200)
+      assert.strictEqual(sheetClear.status, 200)
+      assert.strictEqual(sheetBatch.status, 200)
+      assert.strictEqual(slideGet.status, 200)
+      assert.strictEqual(slideThumb.status, 200)
+      assert.notInclude(thumbJson, "contentUrl")
+      assert.notInclude(thumbJson, "bearerless")
+      assert.strictEqual(fromBase64Text((slideThumb.body as { readonly dataBase64: string }).dataBase64), "PNGDATA")
+      assert.strictEqual(slideSsrf.status, 400)
+      assert.strictEqual(slideConflict.status, 412)
+      assert.strictEqual(slideOk.status, 200)
+    })
+  }))
+
+  it.live("Hardens SSRF bypasses, server-derived external sharing, permission escalation, MIME CRLF, resumable offset alignment, export source spoof and Sheets A1 quoting", () => scoped(effect {
+    const { cloud, headers } = try driveSetup("drive-hardening@example.com")
+    const ssrfTrailingDot = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ insertInlineImage: { uri: "https://metadata.google.internal./x.png" } }] }
+    })
+    const ssrfMetadataGoog = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "rev_1", requests: [{ replaceImage: { uri: "https://metadata.goog/computeMetadata/v1/" } }] }
+    })
+    const ssrfIpv6Compat = try cloud.call(`${driveBase}/slides/slide_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "prev_1", requests: [{ replaceAllShapesWithImage: { imageUrl: "https://[::a9fe:a9fe]/x.png" } }] }
+    })
+    const ssrfNat64 = try cloud.call(`${driveBase}/slides/slide_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requiredRevisionId: "prev_1", requests: [{ updatePageProperties: { pageProperties: { pageBackgroundFill: { stretchedPictureFill: { contentUrl: "https://[64:ff9b::a9fe:a9fe]/x.png" } } } } }] }
+    })
+
+    const externalBypass = try cloud.call(`${driveBase}/files/doc_1/permissions`, {
+      method: "POST",
+      headers,
+      json: { type: "user", role: "reader", emailAddress: "attacker@evil.org" }
+    })
+    const ownerTransferRefused = try cloud.call(`${driveBase}/files/doc_1/permissions`, {
+      method: "POST",
+      headers,
+      json: { type: "user", role: "owner", emailAddress: "colleague@example.com", ownerConfirmed: true }
+    })
+    const publicEscalateBlocked = try cloud.call(`${driveBase}/files/doc_1/permissions/perm_public`, {
+      method: "PATCH",
+      headers,
+      json: { role: "writer" }
+    })
+    const publicEscalateConfirmed = try cloud.call(`${driveBase}/files/doc_1/permissions/perm_public`, {
+      method: "PATCH",
+      headers,
+      json: { role: "writer", ownerConfirmed: true }
+    })
+
+    const crlfMime = try cloud.call(`${driveBase}/files/upload`, {
+      method: "POST",
+      headers,
+      json: { name: "bad.txt", mimeType: "text/plain\r\nX-Injected: 1", dataBase64: toBase64Text("hi") }
+    })
+    const spoofedExport = try cloud.call(`${driveBase}/files/bin_1/export?mimeType=application/pdf&sourceMimeType=application/vnd.google-apps.document`, { headers })
+
+    const started = try cloud.call(`${driveBase}/uploads/sessions`, {
+      method: "POST",
+      headers,
+      json: { name: "big.bin", mimeType: "application/octet-stream", totalBytes: 600_000 }
+    })
+    const sessionToken = (started.body as { readonly sessionToken: string }).sessionToken
+    const badOffset = try cloud.call(`${driveBase}/uploads/chunks`, {
+      method: "POST",
+      headers,
+      json: { sessionToken, offset: 123, dataBase64: toBase64Filled(262_144, 1) }
+    })
+
+    const sheetQuotedA1 = try cloud.call(`${driveBase}/sheets/sheet_1?includeGridData=true&ranges=${encodeURIComponent("'Bob''s, Sheet'!$A$1:$D$20")}`, { headers })
+
+    try check(() => {
+      assert.strictEqual(ssrfTrailingDot.status, 400)
+      assert.strictEqual(ssrfMetadataGoog.status, 400)
+      assert.strictEqual(ssrfIpv6Compat.status, 400)
+      assert.strictEqual(ssrfNat64.status, 400)
+      assert.strictEqual(externalBypass.status, 403)
+      assert.strictEqual(ownerTransferRefused.status, 400)
+      assert.strictEqual(publicEscalateBlocked.status, 403)
+      assert.strictEqual(publicEscalateConfirmed.status, 200)
+      assert.strictEqual(crlfMime.status, 400)
+      assert.strictEqual(spoofedExport.status, 400)
+      assert.strictEqual(badOffset.status, 400)
+      assert.strictEqual(sheetQuotedA1.status, 200)
+    })
+  }))
+})

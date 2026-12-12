@@ -1,7 +1,60 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
 import { foreign, runDetached } from "../edge.vibe"
+import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
 import { findBasicEmailSpans } from "./basic-email.vibe"
 import { findPhoneSpans } from "./phone-spans.vibe"
+
+export type PiiEntityKind =
+  | "person"
+  | "org"
+  | "location"
+  | "address"
+  | "email"
+  | "phone"
+  | "dob"
+  | "date"
+  | "time"
+  | "age"
+  | "gender"
+  | "ssn"
+  | "national_id"
+  | "iban"
+  | "bank_account"
+  | "medical_id"
+  | "account_id"
+  | "username"
+  | "ip_address"
+  | "mac_address"
+  | "license_plate"
+  | "url"
+  | "api_key"
+  | "password"
+  | "pin"
+  | "cvv"
+  | "credit_card"
+  | "private_key"
+  | "auth_token"
+
+export const SECRET_PII_ENTITY_KINDS: ReadonlySet<string> = new Set([
+  "api_key",
+  "password",
+  "pin",
+  "cvv",
+  "credit_card",
+  "private_key",
+  "auth_token",
+])
+
+export function isSecretEntityKind(kind: string): boolean {
+  return SECRET_PII_ENTITY_KINDS.has(canonicalKind(kind))
+}
+
+const NON_LATIN_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Greek}\p{Script=Thai}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Gujarati}\p{Script=Gurmukhi}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Ethiopic}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}\p{Script=Tibetan}]/u
+
+export function hasNonLatinScript(text: string): boolean {
+  return NON_LATIN_SCRIPT_RE.test(text)
+}
 
 export interface EntitySpan {
   readonly kind: string
@@ -23,8 +76,12 @@ export interface PiiEntityRecognizer {
 
 export const PII_ENTITY_RECOGNIZER_SERVICE = "pii_entity_recognizer"
 
+export const LOCAL_PII_REDACTION_ENABLED_SETTING = "ELIZA_LOCAL_PII_REDACTION_ENABLED"
+
 export interface PiiEntityRecognizerService {
   getRecognizer(): PiiEntityRecognizer | null
+  isEnabled?(): boolean
+  setEnabled?(enabled: boolean): Promise<void>
 }
 
 export interface RegexEntityRecognizerOptions {
@@ -301,6 +358,80 @@ effect function recognizeComposite(
   return kept
 }
 
+export interface CachingEntityRecognizerOptions {
+  readonly maxEntries?: number
+  readonly maxTextLength?: number
+  readonly cacheKeyPrefix?: string | (() => string | null)
+}
+
+const DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES = 512
+const DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH = 65_536
+
+export class CachingEntityRecognizer implements PiiEntityRecognizer {
+  readonly name: string
+  private readonly inner: PiiEntityRecognizer
+  private readonly maxEntries: number
+  private readonly maxTextLength: number
+  private readonly keyPrefix: string | (() => string | null)
+  private readonly cache = new Map<string, readonly EntitySpan[]>()
+  private hitCount = 0
+  private missCount = 0
+
+  constructor(
+    inner: PiiEntityRecognizer,
+    options: CachingEntityRecognizerOptions = {},
+  ) {
+    this.inner = inner
+    this.name = `cached(${inner.name})`
+    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES)
+    this.maxTextLength = Math.max(1, options.maxTextLength ?? DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH)
+    this.keyPrefix = options.cacheKeyPrefix ?? ""
+  }
+
+  get hits(): number {
+    return this.hitCount
+  }
+
+  get misses(): number {
+    return this.missCount
+  }
+
+  get cacheSize(): number {
+    return this.cache.size
+  }
+
+  clear(): void {
+    this.cache.clear()
+  }
+
+  async recognize(text: string): Promise<EntitySpan[]> {
+    if (!text) return []
+    const prefix = typeof this.keyPrefix === "function" ? this.keyPrefix() : this.keyPrefix
+    if (prefix === null) return []
+    if (text.length > this.maxTextLength) {
+      this.missCount += 1
+      return this.inner.recognize(text)
+    }
+    const key = `${prefix}\0${text.length}\0${sha256Hex(text)}`
+    const cached = this.cache.get(key)
+    if (cached !== undefined) {
+      this.cache.delete(key)
+      this.cache.set(key, cached)
+      this.hitCount += 1
+      return cached.map((span) => ({ ...span }))
+    }
+    this.missCount += 1
+    const spans = await this.inner.recognize(text)
+    const snapshot = spans.map((span) => ({ ...span }))
+    if (this.cache.size >= this.maxEntries) {
+      const oldest = this.cache.keys().next().value
+      if (oldest !== undefined) this.cache.delete(oldest)
+    }
+    this.cache.set(key, snapshot)
+    return snapshot.map((span) => ({ ...span }))
+  }
+}
+
 export function canonicalKind(raw: string): string {
   const label = raw
     .replace(/^[BI]-/, "")
@@ -313,26 +444,102 @@ export function canonicalKind(raw: string): string {
     case "first_name":
     case "last_name":
     case "full_name":
+    case "given_name":
+    case "surname":
       return "person"
     case "org":
     case "organization":
     case "organisation":
     case "company":
+    case "company_name":
       return "org"
     case "loc":
     case "location":
     case "gpe":
     case "city":
+    case "state":
+    case "country":
     case "place":
       return "location"
     case "address":
     case "street_address":
+    case "street_name":
+    case "building_number":
+    case "secondary_address":
+    case "zip_code":
+    case "postcode":
       return "address"
     case "email":
       return "email"
     case "phone":
     case "phone_number":
+    case "fax_number":
       return "phone"
+    case "dob":
+    case "date_of_birth":
+      return "dob"
+    case "date":
+      return "date"
+    case "time":
+      return "time"
+    case "age":
+      return "age"
+    case "gender":
+      return "gender"
+    case "ssn":
+      return "ssn"
+    case "national_id":
+    case "government_id":
+    case "passport":
+    case "drivers_license":
+    case "driver_license":
+    case "tax_id":
+      return "national_id"
+    case "iban":
+      return "iban"
+    case "bank_account":
+    case "account_number":
+    case "routing_number":
+    case "swift_bic":
+      return "bank_account"
+    case "medical_id":
+    case "medical_record_number":
+      return "medical_id"
+    case "account_id":
+    case "customer_id":
+    case "employee_id":
+      return "account_id"
+    case "username":
+      return "username"
+    case "ip_address":
+    case "ipv4":
+      return "ip_address"
+    case "mac_address":
+    case "mac-address":
+      return "mac_address"
+    case "license_plate":
+      return "license_plate"
+    case "url":
+      return "url"
+    case "api_key":
+    case "api-key":
+      return "api_key"
+    case "password":
+      return "password"
+    case "pin":
+      return "pin"
+    case "cvv":
+      return "cvv"
+    case "credit_card":
+    case "credit-card":
+    case "credit_debit_card":
+      return "credit_card"
+    case "private_key":
+    case "private-key":
+      return "private_key"
+    case "auth_token":
+    case "access_token":
+      return "auth_token"
     default:
       return label || raw
   }
