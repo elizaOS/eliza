@@ -1,0 +1,23 @@
+// spec/core/memo.md, "Live entries expire as monotonic time advances"
+import { assert, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+it.effect("SingleFlightMemo honours a zero capacity and a NaN ttl (spec/core/memo.md, \"Live entries expire as monotonic time advances\")", () =>
+  effect {
+    try Effect.try(() => {
+      const disabled = new SingleFlightMemo<number>(1000, 0)
+      disabled.put("a", undefined, Promise.resolve(1))
+      assert.strictEqual(disabled.peek("a"), null)
+      const nanTtl = new SingleFlightMemo<number>(Number.NaN, 4)
+      nanTtl.put("a", undefined, Promise.resolve(1))
+      assert.strictEqual(nanTtl.peek("a"), null)
+      const fractional = new SingleFlightMemo<number>(1000, 1.9)
+      fractional.put("a", undefined, Promise.resolve(1))
+      fractional.put("b", undefined, Promise.resolve(2))
+      assert.strictEqual(fractional.peek("a"), null)
+      assert.notStrictEqual(fractional.peek("b"), null)
+      const lasting = new SingleFlightMemo<number>(Number.POSITIVE_INFINITY, 4)
+      lasting.put("a", undefined, Promise.resolve(1))
+      assert.notStrictEqual(lasting.peek("a"), null)
+    })
+  })
