@@ -42,8 +42,10 @@ export function deltaSecondsOf(value: string | null | undefined): number {
 
 export function cacheDirectivesOf(header: string | null | undefined): CacheDirectives {
   const directives = (header ?? "").split(",").map((part) => {
-    const [name, value] = part.split("=", 2)
-    return { name: name.trim().toLowerCase(), value }
+    const eq = part.indexOf("=")
+    return eq === -1
+      ? { name: part.trim().toLowerCase(), value: undefined }
+      : { name: part.slice(0, eq).trim().toLowerCase(), value: part.slice(eq + 1) }
   })
   const seconds = (name: string) => {
     const given = directives.filter((directive) => directive.name === name)
