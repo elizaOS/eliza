@@ -21,6 +21,10 @@ export interface BatchQueueOptions<T> {
   getPriority: (item: T) => QueuePriority
   process: (item: T) => Promise<void>
 
+  // Must return exactly one outcome per item, naming the identical item
+  // references (in any order); a malformed result makes the queue reprocess
+  // every item individually, so handlers with non-idempotent effects must
+  // not return cloned items or omit/duplicate outcomes.
   processBatch?: (items: T[]) => Promise<BatchItemOutcome<T>[]>
 
   canProcessBatch?: () => boolean
@@ -68,7 +72,17 @@ interface BatchSplit<T> {
 
 error BatchQueueDisposed { message: string }
 
-function splitBatchOutcomes<T>(name: string, batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> {
+function splitBatchOutcomes<T>(name: string, batch: T[], batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> | null {
+  if (!Array.isArray(batchOutcomes) || batchOutcomes.length !== batch.length) {
+    return null
+  }
+  const unmatched = [...batch]
+  for (const outcome of batchOutcomes) {
+    if (!outcome) return null
+    const index = unmatched.indexOf(outcome.item)
+    if (index < 0) return null
+    unmatched.splice(index, 1)
+  }
   const failures: BatchFailure<T>[] = []
   const settled = batchOutcomes.map((outcome) => outcome.success ? outcome : undefined)
   batchOutcomes.forEach((outcome, index) => {
@@ -84,7 +98,13 @@ function splitBatchOutcomes<T>(name: string, batchOutcomes: BatchItemOutcome<T>[
 
 effect function callProcessBatch<T>(state: QueueState<T>, processBatch: NonNullable<BatchQueueOptions<T>["processBatch"]>, batch: T[]) {
   const batchOutcomes = try foreign(() => processBatch(batch))
-  return try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
+  const split = try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batch, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
+  if (!split) {
+    throw new Foreign({
+      cause: new Error(`BatchQueue "${state.options.name}" processBatch must return exactly one outcome per batch item`),
+    })
+  }
+  return split
 }
 
 effect function retryBatchFailures<T>(state: QueueState<T>, split: BatchSplit<T>) {

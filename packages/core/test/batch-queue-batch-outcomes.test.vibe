@@ -1,0 +1,96 @@
+// spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"
+import { assert, it } from "@effect/vitest"
+import { BatchQueue } from "../src/utils/batch-queue.vibe"
+
+it("a processBatch result that omits items falls back to per-item processing instead of dropping them (spec/core/batchQueue.md, \"A batched call settles successful items before retrying failures\")", async () => {
+  const processed: string[] = []
+  const outcomeItems: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "batch-outcomes-omitted",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      processed.push(item)
+    },
+    processBatch: async () => [],
+    onDrainBatchOutcomes: (outcomes) => {
+      outcomeItems.push(...outcomes.map((outcome) => outcome.item))
+    },
+  })
+  queue.enqueue("first")
+  queue.enqueue("second")
+  assert.strictEqual(await queue.drain(), 2)
+  assert.deepStrictEqual(processed, ["first", "second"])
+  assert.deepStrictEqual(outcomeItems, ["first", "second"])
+  assert.strictEqual(queue.size, 0)
+})
+
+it("a processBatch result naming foreign items falls back to per-item processing (spec/core/batchQueue.md, \"A batched call settles successful items before retrying failures\")", async () => {
+  const processed: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "batch-outcomes-foreign",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      processed.push(item)
+    },
+    processBatch: async () => [
+      { item: "foreign", success: true, retryCount: 0 },
+      { item: "also-foreign", success: true, retryCount: 0 },
+    ],
+  })
+  queue.enqueue("first")
+  queue.enqueue("second")
+  assert.strictEqual(await queue.drain(), 2)
+  assert.deepStrictEqual(processed, ["first", "second"])
+})
+
+it("a processBatch result in a different order than the batch is accepted (spec/core/batchQueue.md, \"A batched call settles successful items before retrying failures\")", async () => {
+  const processed: string[] = []
+  const outcomeItems: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "batch-outcomes-reordered",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      processed.push(item)
+    },
+    // Mirrors generateEmbeddingsBatch: skipped items are reported first,
+    // regardless of their position in the batch.
+    processBatch: async (items) =>
+      [...items].reverse().map((item) => ({ item, success: true, retryCount: 0 })),
+    onDrainBatchOutcomes: (outcomes) => {
+      outcomeItems.push(...outcomes.map((outcome) => outcome.item))
+    },
+  })
+  queue.enqueue("first")
+  queue.enqueue("second")
+  assert.strictEqual(await queue.drain(), 2)
+  assert.deepStrictEqual(processed, [])
+  assert.deepStrictEqual(outcomeItems, ["second", "first"])
+  assert.strictEqual(queue.size, 0)
+})
+
+it("a processBatch result duplicating one item and omitting another falls back to per-item processing (spec/core/batchQueue.md, \"A batched call settles successful items before retrying failures\")", async () => {
+  const processed: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "batch-outcomes-duplicated",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      processed.push(item)
+    },
+    processBatch: async () => [
+      { item: "first", success: true, retryCount: 0 },
+      { item: "first", success: true, retryCount: 0 },
+    ],
+  })
+  queue.enqueue("first")
+  queue.enqueue("second")
+  assert.strictEqual(await queue.drain(), 2)
+  assert.deepStrictEqual(processed, ["first", "second"])
+})
