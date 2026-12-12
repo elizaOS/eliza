@@ -5891,6 +5891,7 @@ module node {
       let invalidTriageRevision = false
       let incompleteHistory: "cycle" | "over-budget" | undefined
       let abortArrival: AbortController | undefined
+      let sessionsOffline: "no" | "next" | "renamed" = "no"
       let providerAbort: AbortSignal | undefined
       const providerFetch: typeof fetch = async (input, init) => {
         const request = new Request(input, init)
@@ -5995,6 +5996,10 @@ module node {
             data: id === "mail-malformed" ? "x=" : Buffer.from(wholeText + (id === "mail-oversized" ? "x" : "")).toString("base64url"),
           }
           return Response.json({ ...message, payload: { mimeType: "text/plain", body } })
+        }
+        if (url.hostname === "gmail.googleapis.com" && url.pathname === "/gmail/v1/users/me/messages/fixture-message" && sessionsOffline === "next") {
+          await fixture.db.query("ALTER TABLE sessions RENAME TO temporarily_unavailable_sessions")
+          sessionsOffline = "renamed"
         }
         if (url.hostname === "gmail.googleapis.com" && url.pathname === "/gmail/v1/users/me/messages/fixture-message")
           return Response.json({ id: "fixture-message", threadId: "fixture-thread", internalDate: "1760000000000", historyId: "789", labelIds: ["INBOX", "UNREAD"],
@@ -6315,6 +6320,12 @@ module node {
       const mailBodyOf = Schema.decodeUnknownSync(Schema.Struct({ accountId: Schema.String, bodyText: Schema.String }))
       const messageBody = mailBodyOf(await tabletMessage.json())
       const tabletCalendar = await readTablet(calendarPath, tabletHeaders)
+      sessionsOffline = "next"
+      const leaseLookupOutage = await readTablet(mailPath, tabletHeaders).finally(async () => {
+        await fixture.db.query("ALTER TABLE IF EXISTS temporarily_unavailable_sessions RENAME TO sessions")
+        sessionsOffline = "no"
+      })
+      const outageBody = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String, retryable: Schema.optionalKey(Schema.Boolean) }))(await leaseLookupOutage.json())
       const calendarBodyOf = Schema.decodeUnknownSync(Schema.Struct({ accountId: Schema.String,
         events: Schema.Array(Schema.Struct({ externalId: Schema.String, title: Schema.String })) }))
       const calendarBody = calendarBodyOf(await tabletCalendar.json())
@@ -6369,6 +6380,7 @@ module node {
           calendarBodyOf(await mountedCalendar.json()).events, mountedDeviceRefusal.status, lastRead.status,
           rateRefusal.status, rateRefusal.headers.has("retry-after"), rateUnavailable.status],
         canonical: [begin.status, mint.status, officialAcknowledged.status, officialRefresh.status, officialRead.status, officialClosed.status, officialAfter.status],
+        lookupOutage: [leaseLookupOutage.status, outageBody.error, outageBody.retryable, leaseLookupOutage.headers.get("retry-after")],
         enrollment: [granted.status, exchanged.status, replayedExchange.status, tablet.token === repeatedTablet.token,
           tablet.lease.refresh === repeatedTablet.lease.refresh, beforeAcknowledgement.status, acknowledged.status, lease.status],
         renewal: [renewed.status, repeatedRenewed.status, replacement.token === repeatedReplacement.token,
@@ -6496,6 +6508,7 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
       tablet: {
         grace: [200, "hello", 200, [{ externalId: "fixture-appointment", title: "Library visit" }], 403, 200, 429, true, 503],
         canonical: [200, 200, 200, 200, 200, 204, 401],
+        lookupOutage: [503, "service_unavailable", true, "5"],
         enrollment: [200, 200, 200, true, true, 401, 204, 200],
         renewal: [200, 200, true, true, 204],
         mail: [200, true, "hello"],
