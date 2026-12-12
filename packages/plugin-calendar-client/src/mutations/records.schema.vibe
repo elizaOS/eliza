@@ -3,6 +3,7 @@ import type { CalendarEvent, CalendarEventFields, CalendarSourceKey } from "../m
 import { RecurrenceRecord, WriteScopeRecord } from "../series/rows.schema.vibe"
 
 const Text = Schema.String.check(Schema.isMaxLength(16_000))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const SourceKeyRecord = Schema.Struct({
   provider: Schema.Literals(["eliza", "google", "microsoft", "apple_calendar", "ics", "device"]),
@@ -31,9 +32,9 @@ export const EventRecord = Schema.Struct({
   title: Schema.String.check(Schema.isMaxLength(500)),
   description: Text,
   location: Schema.String.check(Schema.isMaxLength(2_000)),
-  status: Schema.String,
-  startAt: Schema.String,
-  endAt: Schema.String,
+  status: NonBlank,
+  startAt: NonBlank,
+  endAt: NonBlank,
   isAllDay: Schema.Boolean,
   timezone: Schema.NullOr(Schema.String),
   htmlLink: Schema.NullOr(Schema.String),
@@ -56,10 +57,10 @@ export const FieldsRecord = Schema.Struct({
   title: Schema.String.check(Schema.isMaxLength(500), Schema.isPattern(/^\s*[^\s\u0000][^\u0000]*$/)),
   description: Text,
   location: Schema.String.check(Schema.isMaxLength(2_000)),
-  startAt: Schema.String,
-  endAt: Schema.String,
+  startAt: NonBlank,
+  endAt: NonBlank,
   isAllDay: Schema.Boolean,
-  timeZone: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  timeZone: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/\S/)),
   attendees: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(320), Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)))),
 })
 
@@ -84,14 +85,14 @@ export const ReceiptRecord = Schema.Struct({
   providerVersion: Schema.String.check(Schema.isMinLength(1)),
   event: Schema.NullOr(EventRecord),
   target: Schema.NullOr(EventRecord),
-  acceptedAt: Schema.String,
+  acceptedAt: NonBlank,
 })
 
 export const FailureRecord = Schema.Struct({ code: Schema.String, message: Schema.String, retryable: Schema.Boolean })
 
 export const ReceiptRow = Schema.Struct({ token: Schema.Int.check(Schema.isGreaterThan(0)), receipt: ReceiptRecord })
 
-export const RequestRow = Schema.Struct({ digest: Schema.String.check(Schema.isMinLength(1)), payload: PayloadRecord })
+export const RequestRow = Schema.Struct({ digest: NonBlank, payload: PayloadRecord })
 
 type Assignable<A, B extends A> = B
 export type StoredEvent = Assignable<CalendarEvent, typeof EventRecord.Type>
