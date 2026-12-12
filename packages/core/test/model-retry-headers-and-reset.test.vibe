@@ -54,6 +54,22 @@ it.effect('providerRetryAfterMs reads Fetch Headers/Map instances and skips blan
     providerRetryAfterMs({ responseHeaders: makeThrowingHeaders("6") }, now),
     6_000,
   )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeHeaders({ "Retry-After-Ms": "99999999999" }) }, now),
+    3_600_000,
+  )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeHeaders({ "Retry-After": "99999999" }) }, now),
+    3_600_000,
+  )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeHeaders({ "Retry-After": "Thu, 01 Jan 2099 00:00:00 GMT" }) }, now),
+    3_600_000,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: 99_999_999_999 }, now),
+    now + 3_600_000,
+  )
 })
 
 it.effect('parseProviderResetAt rejects impossible calendar dates and out-of-range offsets instead of rolling over (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
