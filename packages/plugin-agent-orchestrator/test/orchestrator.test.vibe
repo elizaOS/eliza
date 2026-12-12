@@ -899,6 +899,32 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const afterRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
     assert.deepStrictEqual((afterRetry.data?.recentCodingChanges as { changedFiles: readonly string[] })?.changedFiles, ["one.ts"])
     assert.ok(afterRetry.text?.includes("+export const implemented = true"))
+    const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
+    workspaceGit(shared, "config", "diff.noprefix", "true")
+    writeTempFile(shared, "README.md", "owner change")
+    writeTempFile(shared, "private.ts", "owner notes")
+    const wave = try tryPromise(() => createTaskAction.handler(launched, makeMessage("complete both"), undefined, {
+      parameters: { agents: "lane-two | lane-one draft", workdir: shared, maxParallel: 1 },
+    }))
+    const waveId = String(wave.promptData?.taskId)
+    const [coordinator, contributor] = durable.getTask(waveId)!.sessions
+    assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
+    judge = async () => "invalid-verdict-fixture"
+    const correction = { action: "send", sessionId: contributor!.sessionId, input: "lane-one" }
+    writeTempFile(shared, "two.ts", "external edit")
+    const stale = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct once"), undefined, { parameters: correction }))
+    assert.deepStrictEqual([stale.promptData?.taskStatus, durable.getTask(waveId)?.task.lifecycle.autoVerifyAttempts], ["active", 0])
+    writeTempFile(shared, "two.ts", "export const implemented = true")
+    const deferred = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct draft"), undefined, { parameters: correction }))
+    const attempted = durable.getTask(waveId)!.task
+    assert.deepStrictEqual([deferred.success, deferred.promptData?.taskStatus, attempted.lifecycle.autoVerifyAttempts, attempted.metadata.acceptanceEvidence],
+      [true, "active", 1, undefined])
+    judge = async () => validVerdict
+    const delivered = try tryPromise(() => tasksAction.handler(launched, makeMessage("check both"), undefined, { parameters: correction }))
+    const finished = durable.getTask(waveId)!
+    assert.deepStrictEqual([delivered.success, delivered.promptData?.taskStatus, finished.task.status, finished.sessions.length, resumed.getCapacity().activeWorkers],
+      [true, "done", "done", 2, 0])
+    assert.deepStrictEqual((resumed.getSession(coordinator!.sessionId)?.metadata.lastChangeSet as { changedFiles: string[] })?.changedFiles, ["one.ts", "two.ts"])
     const nextDir = initTempGitRepo(makeTempDir("resume-", realPath(dir)))
     const started = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
       parameters: { action: "spawn_agent", task: "lane-one draft", workdir: nextDir },

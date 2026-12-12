@@ -26,7 +26,7 @@ import {
   orchestratorTaskServiceKey,
   waveSupervisorServiceKey,
 } from "./actions.vibe"
-import { isSessionTerminal, type AcpService } from "./acp.vibe"
+import { isSessionTerminal, readChangeSet, type AcpService } from "./acp.vibe"
 import type { OrchestratorTaskService } from "./tasks-service.vibe"
 import type { CodingWorkspaceService } from "./workspace.vibe"
 import {
@@ -34,7 +34,6 @@ import {
   TaskWatchdogService,
   type WaveSupervisor,
 } from "./routing.vibe"
-import { Schema } from "effect"
 import { hasCerebrasKey } from "@elizaos/plugin-openai"
 import {
   ORDERED_ADAPTER_IDS,
@@ -247,23 +246,6 @@ export const codingAgentExamplesProvider = defineProvider(codingAgentExamplesPro
 })
 
 export const taskAgentExamplesProvider = codingAgentExamplesProvider
-
-const changeSetShape = Schema.Struct({
-  workdir: Schema.String,
-  branch: Schema.String,
-  baselineSha: Schema.NullOr(Schema.String),
-  changedFiles: Schema.Array(Schema.String),
-  diffStat: Schema.String,
-  diff: Schema.String,
-  truncated: Schema.Boolean,
-  artifactRef: Schema.optional(Schema.String),
-  capturedAt: Schema.Int,
-})
-
-function readChangeSet(session: SessionInfo): WorkspaceChangeSet | undefined {
-  const raw = session.metadata.lastChangeSet
-  return Schema.is(changeSetShape)(raw) ? raw : undefined
-}
 
 export const codingSessionChangesProvider = defineProvider(codingSessionChangesProviderInstance, {
   description: "Recent git change set from the latest completed coding subagent with staleness guard and its complete diff.",

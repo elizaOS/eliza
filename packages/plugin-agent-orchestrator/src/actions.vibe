@@ -39,7 +39,6 @@ import {
   CODING_WORKSPACE_SERVICE_TYPE,
   CodingWorkspaceService,
   captureGitBaseline,
-  captureWorkspaceChangeSet,
 } from "./workspace.vibe"
 import {
   WAVE_SUPERVISOR_SERVICE_TYPE,
@@ -561,11 +560,9 @@ async function runCreateLanes(
   const failed = spawned.find((s) => !s.ok)
   const admitted = spawned.filter((s) => s.sessionId).length
   if (doc && !admitted) tasks?.deleteTask(doc.task.id)
+  let verificationNote: string | undefined
   if (baseline?.sha && completedLaneIds.size === plan.lanes.length) {
-    await runPromise(effect {
-      const changes = captureWorkspaceChangeSet(workdir, baseline) catch () => undefined
-      if (changes) try acp.verifyTaskChanges(succeeded.map((session) => session.sessionId), changes)
-    })
+    verificationNote = await runPromise(acp.verifyWave({ baseline, sessionIds: succeeded.map((session) => session.sessionId) }))
     for (const session of succeeded) {
       const finalStatus = acp.getSession(session.sessionId)?.status
       if (finalStatus && finalStatus !== session.status) spawned[spawned.indexOf(session)] = { ...session, status: finalStatus }
@@ -585,7 +582,7 @@ async function runCreateLanes(
     if (held) return `- ${lane.id} not launched: ${held}`
     return `- ${lane.id} not launched: waits on ${lane.dependencies.filter((dep) => !completedLaneIds.has(dep)).join(", ") || "a lane sharing its file scope"} that did not complete`
   })
-  const text = [widgetLine, `Started ${admitted - queued}/${plan.lanes.length} session(s), queued ${queued}.`, ...summaryLines, ...notLaunched].filter(Boolean).join("\n")
+  const text = [widgetLine, `Started ${admitted - queued}/${plan.lanes.length} session(s), queued ${queued}.`, ...summaryLines, ...notLaunched, verificationNote].filter(Boolean).join("\n")
   const success = succeeded.length > 0
   const partial = success && succeeded.length < plan.lanes.length
   const error = success ? undefined : failed?.code ?? "ALL_LANES_FAILED"
@@ -602,6 +599,7 @@ async function runCreateLanes(
       partial,
       taskId: current?.task.id,
       taskStatus: current?.task.status,
+      ...(verificationNote ? { verificationNote } : {}),
       wavesExecuted: waveIndex,
       sessions: spawned.map((s) => ({
         laneId: s.laneId, id: s.sessionId, label: s.label, agentType: s.agentType, status: s.status,
