@@ -337,13 +337,17 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
       const scope = space < 0 ? header : header.slice(0, space)
       const attrs = space < 0 ? "" : header.slice(space + 1)
       if (!scope || !/^[\w-]+$/.test(scope)) continue
-      const options = parseOptionLines(raw.body)
+      const bodyLines = raw.body.split("\n")
+      const promptIndex = bodyLines.findIndex((line) => line.trimStart().startsWith("? "))
+      const prompt = promptIndex < 0 ? undefined : bodyLines[promptIndex].trimStart().slice(2).trim()
+      const options = parseOptionLines(bodyLines.filter((_, index) => index !== promptIndex).join("\n"))
       if (options.length === 0) continue
       const id = attrs.match(/\bid=(\S+)/)?.[1] ?? randomId("choice")
       const choice: ChoiceInteraction = {
         kind: "choice",
         id,
         scope,
+        ...(prompt ? { prompt } : {}),
         options,
       }
       if (attrs.split(/\s+/).includes("allow_custom")) {
