@@ -34,7 +34,8 @@ const wireCapability: Readonly<Record<SpecCapability, Capability>> = {
 }
 
 function isLoopback(origin: string): boolean {
-  return /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)
+    const host = URL.parse(origin)?.hostname ?? ""
+return host === "localhost" || host.endsWith(".localhost") || host.startsWith("127.")
 }
 
 function signInSetup(settings: EnvironmentProfile): SignInSetup {
