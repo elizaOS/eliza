@@ -355,3 +355,165 @@ pnpm -C vibestack/studio test test/studio.test.vibe -t 'the app runs beside a ch
 Test Files  1 passed (1)
 Tests  1 passed | 11 skipped (12)
 The preview journey passed on the original revision in 43.095 seconds. Full verification failed.
+
+Pass 14. Bundle admission and coding verification
+
+Before e11a6659ea. Missing entry reproduced a retained temporary directory.
+missing.mjs ENOENT staging directories 1 old bytes preserved true
+named Error staging directories 1 old bytes preserved true
+forward.mjs NoPackage staging directories 1 old bytes preserved true
+named/linked.mjs NoPackage staging directories 1 old bytes preserved true
+After 564c03e19a. Missing and non-file entries, a forwarding entry and an external symlink, then malformed paths and source collisions.
+missing.mjs InputRefused staging directories 0 old bytes preserved true
+named InputRefused staging directories 0 old bytes preserved true
+forward.mjs InputRefused staging directories 0 old bytes preserved true
+named/linked.mjs InputRefused staging directories 0 old bytes preserved true
+named/child.mjs/missing /live InputRefused staging directories 0 old bytes preserved true source intact true
+named/child.mjs /dangling InputsMalformed staging directories 0 old bytes preserved true source intact true
+named/child.mjs /tree/lib InputsMalformed staging directories 0 old bytes preserved true source intact true
+Test Files  1 passed (1)
+Tests  1 passed | 6 skipped (7)
+pnpm -C packages/agent-host typecheck and scoped ESLint passed. Eight build tasks succeeded.
+
+Original QA retry on 39f5d0e60a, VIBESTACK_QA_TIMEOUT_MS=1500000, no test deadline changes.
+Two files. Bundle story passed uncached in 401366 ms including discovery. Next plan reused one receipt.
+
+VibeStack #469 https://github.com/SlopDotCash/vibestack/pull/469
+Before 21c88da. A missing report lacked the process deadline. After 2a54916 the note identifies the 25 ms deadline, file and setting. The overflowing value uses the default.
+Test Files  2 passed (2)
+Tests  80 passed (80)
+26 successful hosted checks, three conditional skips. Merged at a6a8988. No project name matches in tracked paths or contents.
+Eliza port 6837717a6b. pnpm exec vitest run vibestack/qa/test --maxWorkers=1, typecheck and scoped ESLint.
+Test Files  2 passed (2)
+Tests  83 passed (83)
+
+Before 41a5f2d5ac. A real command in a test-free directory returned success and passed. The corrected status is no_tests.
+Run pnpm -C packages/plugin-coding-tools test --maxWorkers=1.
+Test Files  6 passed (6)
+Tests  90 passed (90)
+Nine build tasks successful, seven cached. Package typecheck and scoped ESLint passed.
+Before, compiled command inspection with synthetic output.
+pnpm exec tsc -v Version 6.0.0 passed
+pnpm exec tsc --init Created a new tscon passed
+pnpm exec eslint --print-config foo.ts {} passed
+go test -n ./...  passed
+pytest --collectonly 6 tests collected passed
+pytest -q 1 skipped in 0.01s passed
+pytest =========== 3 skipp passed
+pytest -q 1 passed, 2 skipped passed
+After, same command and summary inputs. Undefined means no receipt.
+pnpm exec tsc -v Version 6.0.0 undefined
+pnpm exec tsc --init Created a new tscon undefined
+pnpm exec eslint --print-config foo.ts {} undefined
+go test -n ./...  undefined
+pytest --collectonly 6 tests collected undefined
+pytest -q 1 skipped in 0.01s no_tests
+pytest =========== 3 skipp no_tests
+pytest -q 1 passed, 2 skipped passed
+
+Before 49e66ad93c. The owner tool journey failed on the second model result because the verification field was missing.
+After, the truncated message includes no_tests and the successful process status, within 4000 characters.
+pnpm -C packages/agent-host test test/eliza-pi-hybrid.test.vibe --maxWorkers=1 -t 'coding turn uses the launch tools'
+Test Files  1 passed (1)
+Tests  1 passed | 7 skipped (8)
+
+Signal hosted job https://github.com/elizaOS/eliza/actions/runs/48931656687/job/150583054229
+Frozen check on 32ebd85a0c reported 445 pending items in 57 files. No Signal spec was among them. The same job recorded 633 proof and 122 test successes.
+The partial full run on e11a6659ea reached 2451 passing Core tests before the agent update. It does not qualify 49e66ad93c.
+
+Echoed command regression. The workspace runner exited successfully without matching a test file.
+pnpm test --maxWorkers=1 test/missing.test.vibe
+Before.
+No test files found, exiting with code 0
+{ kind: 'test', family: 'test', status: 'passed', exitCode: 0 }
+After replaying the same runner output.
+{ kind: 'test', family: 'test', status: 'no_tests', exitCode: 0 }
+Test Files  6 passed (6)
+Tests  90 passed (90)
+
+spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"
+Revision 49e66ad93ca51c362cbe4c9a8fbbec09f55793e0
+Uncached story pass, 83728 ms including discovery. Subsequent plan reused one receipt.
+packages/plugin-coding-tools/test/coding-tools.test.vibe
+
+spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"
+Revision 1189b0c79965710c95586c0bf679957048b4ed2d
+Uncached story pass, 317927 ms including discovery. Subsequent plan reused one receipt.
+packages/agent-host/test/bundle-smoke.test.vibe
+packages/agent-host/test/bundle.test.vibe
+
+spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"
+Revision cfe32d5059715b11e842777640cfea9eaaee2b78
+Uncached story pass, 68614 ms including discovery. Subsequent plan reused one receipt.
+packages/plugin-coding-tools/test/coding-tools.test.vibe
+
+Plan after the QA tooling update, 1163 selected stories in 366 files. Only the scoped passes above are claimed.
+
+5ca493d265. Uncached run failed in the CLI smoke case after 492412 ms including discovery. QA reported UnknownError in Effect.try. The underlying cause was not present.
+1189b0c799. The same direct CLI smoke journey passed in 59652 ms with the existing deadlines.
+The superseded run on 49e66ad93c passed all 1348 Cloud tests. It does not qualify cfe32d5059.
+Test Files  2 passed (2)
+Tests  10 passed (10)
+
+Superseded workflow cleanup. Each old PR revision was an ancestor of the corresponding replacement, with only the final verify job still queued.
+#42208. Cancelled superseded run 48968680154 at e11a6659ea. Revision cfe32d5059 moved from pending to queued in https://github.com/elizaOS/eliza/actions/runs/48977707229
+#42293. Cancelled superseded run 48958554679 at 6f806f247c. Revision 6837717a6b moved from pending to queued in https://github.com/elizaOS/eliza/actions/runs/48976425929
+#42315. Cancelled superseded run 48944446937 at 7c931b6d86. Revision 0111971844 moved from pending to queued in https://github.com/elizaOS/eliza/actions/runs/48968678727
+Protected staging and production migration environments both listed zero configured secrets. Neither migration name appeared among the repository secrets or available organization secrets. No secret values were requested or recorded in this check.
+
+Workspace QA dependency checks
+spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"
+1189b0c799. An uncached run passed. The following plan said cached but a trace immediately disagreed.
+Planner fingerprint 77aaa215492742. Fresh fingerprint f39f8068f09868.
+Added in the fresh dependency list: 85 JavaScript modules, one type declaration and three configuration files.
+9696e6d upstream. The plan with the first fix applied marked the existing receipt stale. It agreed with the fresh fingerprint be397232f3b87a, including every previously missing file.
+aace8ce upstream. Nested export conditions were also missing their source modules.
+First fix only.
+stale be397232f3b87a 2569
+packages/cloud/dist/src/index.js true
+packages/cloud/dist/src/index.d.ts true
+packages/cloud/src/index.vibe true
+packages/cloud/src/services/chat-request.schema.ts false
+packages/cloud/src/services/sse.ts false
+packages/cloud/src/profile/profile.schema.ts false
+fresh be397232f3b87a 2569
+packages/cloud/dist/src/index.js true
+packages/cloud/dist/src/index.d.ts true
+packages/cloud/src/index.vibe true
+packages/cloud/src/services/chat-request.schema.ts false
+packages/cloud/src/services/sse.ts false
+packages/cloud/src/profile/profile.schema.ts false
+Both fixes.
+stale dd5e12b7aad122 2771
+packages/cloud/dist/src/index.js true
+packages/cloud/dist/src/index.d.ts true
+packages/cloud/src/index.vibe true
+packages/cloud/src/services/chat-request.schema.ts true
+packages/cloud/src/services/sse.ts true
+packages/cloud/src/profile/profile.schema.ts true
+fresh dd5e12b7aad122 2771
+packages/cloud/dist/src/index.js true
+packages/cloud/dist/src/index.d.ts true
+packages/cloud/src/index.vibe true
+packages/cloud/src/services/chat-request.schema.ts true
+packages/cloud/src/services/sse.ts true
+packages/cloud/src/profile/profile.schema.ts true
+
+VibeStack #470. Both new regressions returned cached before each fix. They now correctly return stale.
+pnpm --filter vibestack test src/qa/test --maxWorkers=1
+Test Files  2 passed (2)
+Tests  80 passed (80)
+Template trace: 4 of 4 stories linked and passing. Package typecheck, scoped ESLint and pnpm check passed.
+Downstream port 7272f7d009. Typecheck and scoped ESLint passed.
+pnpm exec vitest run vibestack/qa/test --maxWorkers=1
+Test Files  2 passed (2)
+Tests  83 passed (83)
+
+Integration 418a1d5f819ca9a4b2e84ccb11bab811d6b03db0
+spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"
+Fresh pass in 306793 ms. Plan and trace agreed on the new passing receipt dd5e12b7aad122e43976cb9e7268f5f9b3ad95e28b2245cfb71667d077062f54.
+packages/agent-host/test/bundle-smoke.test.vibe
+packages/agent-host/test/bundle.test.vibe
+Repository trace {"incomplete": 8, "linked": 1162, "modelOnly": 1, "passing": 1, "total": 1171}
+Only matching receipts demonstrate execution. The 104 linked agent stories include this bundle story.
+Only the aggregate verify job remained queued on the superseded tooling revision 6837717a6b. Cancelling run 48976425929 released the queue for 48980677787 on 7272f7d009.

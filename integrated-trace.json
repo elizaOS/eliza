@@ -1,11 +1,11 @@
 {
-  "revision": "39f5d0e60a9919bfb5f570e0c6dd77cf76494fee",
+  "revision": "418a1d5f819ca9a4b2e84ccb11bab811d6b03db0",
   "command": "node vibestack/spec.ts qa trace --json",
   "exitCode": 1,
   "summary": {
     "total": 1171,
     "linked": 1162,
-    "passing": 0,
+    "passing": 1,
     "modelOnly": 1,
     "incomplete": 8
   },
