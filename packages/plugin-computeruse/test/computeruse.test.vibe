@@ -865,9 +865,11 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         },
       })
       const ambiguousApp = try promise(() => coordinator.resolveApp("note"))
+      const ambiguousState = try promise(() => coordinator.getAppState("note").then(() => "resolved", (error: { readonly code?: string; readonly message?: string }) => `${error.code}: ${error.message}`))
       const uniquePartialApp = try promise(() => coordinator.resolveApp("pro"))
       try Effect.try(() => {
         assert.strictEqual(ambiguousApp, undefined)
+        assert.strictEqual(ambiguousState, 'app_ambiguous: Application "note" matches "Notes", "Notes Pro"; name the full application')
         assert.strictEqual(uniquePartialApp?.appId, "app-notes-pro")
       })
       const st1 = try promise(() => coordinator.getAppState("Notes"))
