@@ -1166,4 +1166,6 @@ it.effect(`Refuse a dateRange bound on a day that does not exist (spec/notes/lis
   assert.equal(try code(notes.list({ dateRange: { field: "updatedAt", end: "2026-04-31T00:00:00+07:00" } })), "NOTES_VALIDATION_FAILED")
   const leap = try notes.list({ dateRange: { field: "createdAt", start: "2024-02-29T00:00:00Z", end: "2024-03-01T00:00:00Z" } })
   assert.deepEqual(leap.notes, [])
+  const ancientLeap = try notes.list({ dateRange: { field: "createdAt", start: "0024-02-29T00:00:00Z", end: "0024-03-01T00:00:00Z" } })
+  assert.deepEqual(ancientLeap.notes, [])
 })
