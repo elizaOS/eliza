@@ -28,7 +28,7 @@ describe("Cloud account views (spec/cloud/client.md, \"Story: Tell an account th
     }
     try cloud.store.transaction((tx) => tx.query("INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ('g1', $1, 'pilot', 'plus_monthly', $2, $3, $2)", [signed.organizationId, now - 1000, now + 600_000]))
     const granted = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
-    const sponsor = try signedIn(cloud, "sponsored-views@gmail.com")
+    const sponsor = try signedIn(cloud, "sponsored.views@gmail.com")
     const sponsoredHeaders = { authorization: `Bearer ${sponsor.accessToken}` }
     const minted = try cloud.inside(operate(["grants", "mint", "--family", "sponsored-views", "--plan", "pro_monthly", "--count", "1", "--lifetime", "--sponsored-inference"]))
     const code = minted.kind === "done" ? minted.lines[0] ?? "" : ""

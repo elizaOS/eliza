@@ -64,7 +64,16 @@ type Assignment =
 
 export function gmailAddress(raw: string | undefined): string | undefined {
   const email = raw?.trim().toLowerCase()
-  return email !== undefined && email.length <= 254 && /^[^\s@]+@gmail\.com$/.test(email) ? email : undefined
+  if (email === undefined || email.length > 254 || !email.endsWith("@gmail.com")) return undefined
+  const local = email.slice(0, -"@gmail.com".length)
+  const plus = local.indexOf("+")
+  const username = plus < 0 ? local : local.slice(0, plus)
+  const tag = plus < 0 ? undefined : local.slice(plus + 1)
+  // Gmail usernames are 6-30 chars of letters, numbers and periods; a
+  // plus-tag may also carry hyphens and underscores.
+  const real = /^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(username) && username.length >= 6 && username.length <= 30
+    && (tag === undefined || /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(tag)) && local.length <= 64
+  return real ? email : undefined
 }
 
 effect function recipientDigest(email: string) {

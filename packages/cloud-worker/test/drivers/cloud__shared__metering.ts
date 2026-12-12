@@ -36,7 +36,7 @@ const isSponsoredLane = (lane: FundingLane): lane is SponsoredLane => lane === "
 
 async function provisionSponsorship(key: string, lane: SponsoredLane) {
   const { organizationId, userId } = owner(key);
-  const email = `conformance-${key}@gmail.com`;
+  const email = `conformance${key.replace(/[^a-z0-9]/gi, "").toLowerCase()}@gmail.com`;
   const active = must("assigning sponsored funding", await cloud.run(within((tx) => Effect.gen(function* () {
     const existing = yield* tx.query("SELECT 1 FROM accounts WHERE key = $1", [userId]);
     if (existing.length === 0) {
