@@ -16,6 +16,7 @@ const timeQuestion = /^(?:what(?:['’]s|s| is)?\s+(?:the\s+)?(?:(?:current|loca
 const monthDay = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s*(\d{4}))?/gi
 const clockTime = /\b(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(AM|PM|a\.m\.|p\.m\.)|(?<![+-])\b(0\d|1[3-9]|2[0-3]):([0-5]\d)(?::\d{2})?\b/gi
 const weekday = /\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/gi
+const broadClock = /\b(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*(AM|PM|a\.m\.|p\.m\.)|\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/gi
 const filler = /\b(?:it['’]s|it is|today is|currently|right now|about|at|for you|in your local time|your local time|AM|PM|EST|EDT|CST|CDT|MST|MDT|PST|PDT|AKST|AKDT|HST|HAST|HADT|AST|ADT|(?:UTC|GMT)(?:[+-]\d{1,2}(?::\d{2})?)?)\b/gi
 
 const dayMonth = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:,?\s*(\d{4}))?(?!\d)/gi
@@ -86,7 +87,17 @@ function statedTimes(reply: string): StatedTime[] {
 }
 
 function standalone(reply: string): boolean {
-  return reply.replace(isoDay, " ").replace(monthDay, " ").replace(dayMonth, " ").replace(weekday, " ").replace(clockTime, " ").replace(filler, " ").replace(/[\s,.!():]/g, "") === ""
+  return reply.replace(isoDay, " ").replace(monthDay, " ").replace(dayMonth, " ").replace(weekday, " ").replace(clockTime, " ").replace(filler, " ").replace(broadClock, " ").replace(/[\s,.!():]/g, "") === ""
+}
+
+function impossibleClock(reply: string): boolean {
+  return Array.from(reply.matchAll(broadClock)).some((found) => {
+    if (found.index > 0 && /[+-]/.test(reply[found.index - 1] ?? "")) return false
+    const hour = Number(found[1] ?? found[5])
+    const minute = Number(found[2] ?? found[6] ?? "0")
+    const second = Number(found[3] ?? found[7] ?? "0")
+    return minute > 59 || second > 59 || (found[4] === undefined ? hour > 23 : hour < 1 || hour > 12)
+  })
 }
 
 export interface Ungrounded {
@@ -96,7 +107,7 @@ export interface Ungrounded {
 
 export function ungroundedTimeReply(reply: string, request: string, clock: TurnClock): Ungrounded | undefined {
   const answer = reply.trim()
-  if (!answer || !statedTimeIsUngrounded(timeQuestion.test(request.trim()), standalone(answer), statedTimes(answer), localClockOf(clock))) return undefined
+  if (!answer || !timeQuestion.test(request.trim()) || !standalone(answer) || (!impossibleClock(answer) && !statedTimeIsUngrounded(true, true, statedTimes(answer), localClockOf(clock)))) return undefined
   return {
     note: `The person asked for the current date or time, and the reply stated one this turn's clock did not observe. The clock reads ${clock.reading}. Answer from it.`,
     fixed: `It's ${clock.reading}.`,
