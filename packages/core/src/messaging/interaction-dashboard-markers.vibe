@@ -100,6 +100,62 @@ function replaceDashboardBlocks(
   return chunks.join("")
 }
 
+function stripMarkersFromProse(text: string): string {
+  return degradeWidgetBlocks(text)
+    .replace(/(^|\n)\[(?:CONFIG:[@\w][\w@./:-]*|CONNECTOR:[@\w][\w@./:-]*|BACKGROUND)\][ \t]+/g, "$1")
+    .replace(DASHBOARD_CONFIG_MARKER_RE, "")
+    .replace(DASHBOARD_CONNECTOR_MARKER_RE, "")
+    .replace(DASHBOARD_BACKGROUND_MARKER_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+}
+
+interface TextSegment {
+  text: string
+  fenced: boolean
+}
+
+function splitCodeFences(text: string): TextSegment[] {
+  const segments: TextSegment[] = []
+  const lines = text.split(/(?<=\n)/)
+  let prose = ""
+  let fence = ""
+  let fenceMarker: { char: string
+    length: number } | null = null
+  const flushProse = () => {
+    if (prose) segments.push({ text: prose, fenced: false })
+    prose = ""
+  }
+  const flushFence = () => {
+    if (fence) segments.push({ text: fence, fenced: true })
+    fence = ""
+  }
+  for (const line of lines) {
+    if (fenceMarker === null) {
+      const opening = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line.trimEnd())
+      const marker = opening?.[1]
+      const info = opening?.[2] ?? ""
+      if (marker && !(marker.startsWith("`") && info.includes("`"))) {
+        flushProse()
+        fenceMarker = { char: marker[0], length: marker.length }
+        fence += line
+        continue
+      }
+      prose += line
+      continue
+    }
+    fence += line
+    const closing = new RegExp(`^ {0,3}(${fenceMarker.char === "`" ? "`" : "~"}{${fenceMarker.length},})[ \\t]*$`)
+    if (closing.test(line.trimEnd())) {
+      fenceMarker = null
+      flushFence()
+    }
+  }
+  flushProse()
+  flushFence()
+  return segments
+}
+
 export function stripDashboardOnlyMarkers(text: string): string {
   if (
     !text.includes("[CONFIG:")
@@ -110,11 +166,12 @@ export function stripDashboardOnlyMarkers(text: string): string {
   ) {
     return text
   }
-  return degradeWidgetBlocks(text)
-    .replace(DASHBOARD_CONFIG_MARKER_RE, "")
-    .replace(DASHBOARD_CONNECTOR_MARKER_RE, "")
-    .replace(DASHBOARD_BACKGROUND_MARKER_RE, "")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+  const segments = splitCodeFences(text)
+  if (!segments.some((segment) => segment.fenced)) {
+    return stripMarkersFromProse(text).trim()
+  }
+  const rendered = segments.map((segment) =>
+    segment.fenced ? segment.text : stripMarkersFromProse(segment.text),
+  )
+  return rendered.join("").trim()
 }
