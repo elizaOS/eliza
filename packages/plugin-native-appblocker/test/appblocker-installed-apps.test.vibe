@@ -1,0 +1,46 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { getInstalledApps, type AppBlockerPlugin } from "../src/index.vibe"
+
+it.effect('List each installed app once under its trimmed identity (spec/nativeAppblocker/index.md, Block only the apps I selected for a chosen interval)', effect () => {
+  const port = {
+    getStatus: async () => ({
+      available: true,
+      active: false,
+      status: "inactive",
+      platform: "android",
+      engine: "usage-stats-overlay",
+      capabilities: {
+        canSelectApps: true,
+        canBlockApps: true,
+        canScheduleTimedBlocks: true,
+        canUnblockEarly: true,
+        requiresFamilyControls: false,
+        requiresUsageAccess: true,
+        requiresOverlay: true,
+      },
+      blockedCount: 0,
+      blockedPackageNames: [],
+      endsAt: null,
+      permissionStatus: "granted",
+      canRequest: false,
+      canOpenSettings: false,
+      settingsTarget: null,
+    }),
+    getInstalledApps: async () => ({
+      apps: [
+        { packageName: " com.example.social ", displayName: " Social " },
+        { packageName: "com.example.social", displayName: "Social Again" },
+        { packageName: "com.example.mail", displayName: "   " },
+        { packageName: "   ", displayName: "Blank" },
+      ],
+    }),
+  } as unknown as AppBlockerPlugin
+  const listed = try getInstalledApps(port)
+  try Effect.try(() => {
+    assert.deepStrictEqual(listed.apps, [
+      { packageName: "com.example.social", displayName: "Social" },
+      { packageName: "com.example.mail", displayName: "com.example.mail" },
+    ])
+  })
+})

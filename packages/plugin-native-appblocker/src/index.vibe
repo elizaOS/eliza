@@ -169,5 +169,13 @@ export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
     throw new AppBlockSelectionRefused()
   }
   const reply = try nativeReply("ElizaAppBlocker", "getInstalledApps", InstalledAppsReply, () => port.getInstalledApps())
-  return { apps: reply.apps.filter((app) => app.packageName.trim() !== "") }
+  const seenPackages = new Set<string>()
+  const apps = reply.apps.flatMap((app) => {
+    const packageName = app.packageName.trim()
+    if (packageName === "" || seenPackages.has(packageName)) return []
+    seenPackages.add(packageName)
+    const displayName = app.displayName.trim()
+    return [{ ...app, packageName, displayName: displayName === "" ? packageName : displayName }]
+  })
+  return { apps }
 }
