@@ -1,0 +1,14 @@
+// spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"
+import { assert, it } from "@effect/vitest"
+import { ReplyFrame } from "../src/client/reply-frame.schema.vibe"
+
+it.effect("A reply frame name or acknowledgment that is only whitespace names nothing (spec/agent/conversation/replyStream.md, \"The frames written rebuild exactly the text the client holds\")", () => effect {
+  const decode = (value: unknown) => Schema.decodeUnknownOption(ReplyFrame)(value)._tag
+  const done = { type: "done", fullText: "Hi", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [] }
+  assert.deepStrictEqual(
+    [decode({ type: "acknowledgment", text: "   " }), decode({ type: "acknowledgment", text: "On it" }),
+     decode({ ...done, messageId: " " }), decode(done),
+     decode({ type: "error", code: " ", message: "No" }), decode({ type: "tool", name: "VIEWS", label: "  " })],
+    ["None", "Some", "None", "Some", "None", "None"],
+  )
+})
