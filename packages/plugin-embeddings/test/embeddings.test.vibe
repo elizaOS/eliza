@@ -523,12 +523,14 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
         res.end(JSON.stringify({ data: [{ index: 2, embedding: vectorOf(384, 1) }] }))
       } else if (mode === "wrong-count") {
         res.end(JSON.stringify({ data: [] }))
+      } else if (mode === "bad-usage") {
+        res.end(JSON.stringify({ data: [{ index: 0, embedding: vectorOf(384, 9) }], usage: { prompt_tokens: -5, total_tokens: 1.5 } }))
       } else if (mode === "wrong-width") {
         res.end(JSON.stringify({ data: [{ index: 0, embedding: vectorOf(512, 1) }] }))
       }
     })
     try {
-      const { runtime } = makeRuntime({
+      const { runtime, events } = makeRuntime({
         EMBEDDING_BASE_URL: server.baseUrl,
         EMBEDDING_DIMENSIONS: "384",
         EMBEDDING_FALLBACK_BASE_URL: "",
@@ -548,6 +550,12 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
       mode = "wrong-width"
       const widthErr = await expectRejects(() => handleTextEmbedding(runtime, "a"))
       assert.ok(widthErr instanceof Error && widthErr.message.includes("dimension mismatch: got 512, expected 384"))
+
+      mode = "bad-usage"
+      const served = await handleTextEmbedding(runtime, "a")
+      await flushMicrotasks()
+      assert.strictEqual(served[0], 9)
+      assert.deepStrictEqual((events.at(-1)!.payload as { tokens: unknown }).tokens, { prompt: 0, completion: 0, total: 0 })
 
       mode = "not-json"
       const jsonErr = await expectRejects(() => handleTextEmbedding(runtime, "a"))
