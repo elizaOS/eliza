@@ -666,12 +666,32 @@ async function handleSpawnAgent(
   }
 }
 
+function currentPromptTask(tasks: OrchestratorTaskService | undefined, session: SessionInfo | undefined, message: Memory): OrchestratorTaskDocument | undefined {
+  if (!session?.taskId || session.metadata.managedTask !== true || session.ownerEntityId !== message.entityId
+    || !implicitTargetReachable(session.roomId ?? "", message.roomId)) return undefined
+  const doc = tasks?.getTask(session.taskId)
+  if (!doc || doc.task.id !== session.taskId || doc.task.roomId !== message.roomId || doc.task.ownerUserId !== message.entityId
+    || doc.task.lifecycle.generation !== session.metadata.taskGeneration
+    || !doc.sessions.some((entry) => entry.sessionId === session.id)) return undefined
+  return doc
+}
+
+function sentOutput(tasks: OrchestratorTaskService | undefined, session: SessionInfo | undefined, message: Memory, raw: string) {
+  const task = currentPromptTask(tasks, session, message)?.task
+  const output = cleanForChat(raw)
+  return {
+    text: task ? `Task ${task.id} is ${task.status}.\n${output}` : output,
+    data: { output, ...(task ? { taskId: task.id, taskStatus: task.status } : {}) },
+  }
+}
+
 async function handleChildDirective(
   runtime: IAgentRuntime,
   acp: AcpService,
   message: Memory,
   text: string,
-  request: { op: "send"; input: string } | { op: "stop_agent" | "cancel"; tasks: OrchestratorTaskService | undefined },
+  request: { op: "send"; input: string } | { op: "stop_agent" | "cancel" },
+  tasks: OrchestratorTaskService | undefined,
 ): Promise<ActionResult> {
   const { op } = request
   const routed = await runPromise(effect {
@@ -685,7 +705,7 @@ async function handleChildDirective(
   if (routed.length === 0) return failResult(op, "SESSION_NOT_FOUND", op === "send"
     ? "No subagent in this room is addressed: name it, @-mention it, or pass sessionId."
     : "No running subagent in this room is addressed by this request.")
-  return directiveResult(acp, op, routed, request.op === "send" ? undefined : request.tasks)
+  return directiveResult(acp, op, routed, message, tasks)
 }
 
 type DirectiveAttempt = ChildDirectiveOutcome & { readonly queued?: boolean }
@@ -694,6 +714,7 @@ function directiveResult(
   acp: AcpService,
   op: "send" | "stop_agent" | "cancel",
   routed: readonly DirectiveAttempt[],
+  message: Memory,
   tasks?: OrchestratorTaskService,
 ): ActionResult {
   const failedCode = op === "send" ? "SEND_FAILED" : "STOP_FAILED"
@@ -701,15 +722,14 @@ function directiveResult(
   const cancelledQueueIds: string[] = []
   const notStoppedSessionIds: string[] = []
   const notCancelledQueueIds: string[] = []
-  const outputs: Array<{ sessionId: string; output: string }> = []
+  const outputs: Array<{ sessionId: string; output: string; taskId?: string; taskStatus?: OrchestratorTaskStatus }> = []
+  const replies: string[] = []
   const failures: Array<{ sessionId: string; reason: string; acceptance: "unknown" | "rejected" }> = []
   const effectReceipts: EffectReceipt[] = []
   for (const result of routed) {
     const { sessionId } = result
-    if (tasks && !result.queued) {
-      const live = acp.getSession(sessionId)
-      if (live) tasks.syncSessionStatus(sessionId, live.status)
-    }
+    const live = result.queued ? undefined : acp.getSession(sessionId)
+    if (op !== "send" && live) tasks?.syncSessionStatus(sessionId, live.status)
     if ("failure" in result) {
       const acceptance = result.failure.acceptance ?? "unknown"
       if (result.queued) notCancelledQueueIds.push(sessionId)
@@ -721,9 +741,12 @@ function directiveResult(
     if (result.queued) cancelledQueueIds.push(sessionId)
     else sessionIds.push(sessionId)
     effectReceipts.push(buildReceipt(op, sessionId, "applied"))
-    if (op === "send") outputs.push({ sessionId, output: cleanForChat(result.output ?? "") })
+    if (op === "send") {
+      const sent = sentOutput(tasks, live, message, result.output ?? "")
+      outputs.push({ sessionId, ...sent.data })
+      replies.push(`${live?.label ?? sessionId}: ${sent.text}`)
+    }
   }
-  const replies = outputs.map((o) => `${acp.getSession(o.sessionId)?.label ?? o.sessionId}: ${o.output}`)
   if (op !== "send" && sessionIds.length) replies.push(`Stopped the current turn of ${sessionIds.length} session(s): ${sessionIds.join(", ")}`)
   if (cancelledQueueIds.length) replies.push(`Cancelled ${cancelledQueueIds.length} queued spawn(s): ${cancelledQueueIds.join(", ")}`)
   for (const failure of failures) replies.push(`${failure.sessionId}: ${failure.reason}`)
@@ -740,7 +763,7 @@ function directiveResult(
   }
 }
 
-async function handleSend(runtime: IAgentRuntime, acp: AcpService, bag: Bag, message: Memory, requestText: string): Promise<ActionResult> {
+async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: OrchestratorTaskService | undefined, bag: Bag, message: Memory, requestText: string): Promise<ActionResult> {
   if ((strParam(bag, "taskId") || strParam(bag, "threadId")) && !strParam(bag, "sessionId")) {
     return failResult("send", "SESSION_ID_REQUIRED", "Provide sessionId explicitly when targeting a session.")
   }
@@ -748,21 +771,21 @@ async function handleSend(runtime: IAgentRuntime, acp: AcpService, bag: Bag, mes
   const input = strParam(bag, "input") ?? strParam(bag, "task")
   if (!input) return failResult("send", "INPUT_REQUIRED", "Provide input to send.")
   const sessionId = strParam(bag, "sessionId")
-  if (!sessionId) return handleChildDirective(runtime, acp, message, requestText, { op: "send", input })
+  if (!sessionId) return handleChildDirective(runtime, acp, message, requestText, { op: "send", input }, tasks)
   const target = acp.getSession(sessionId)
   if (!target) return failResult("send", "SESSION_NOT_FOUND", `Session ${sessionId} not found.`)
   const sent = await runPromise(effect {
     return deliverChildPrompt(acp, target.id, input) catch (failure) => ({ failure })
   })
   if ("failure" in sent) return failResult("send", "SEND_FAILED", `Session ${target.id}: ${sent.failure.reason}`, sent.failure)
-  const output = cleanForChat(sent.output)
+  const output = sentOutput(tasks, target, message, sent.output)
   return {
     success: true,
-    text: output,
+    text: output.text,
     effectReceipts: [buildReceipt("send", target.id, "applied")],
-    promptData: { op: "send", sessionId: target.id, status: sent.status, stopReason: sent.stopReason, output },
+    promptData: { op: "send", sessionId: target.id, status: sent.status, stopReason: sent.stopReason, ...output.data },
     promptDataMode: "replace-data",
-    data: { result: { ...sent, output } },
+    data: { result: { ...sent, ...output.data } },
   }
 }
 
@@ -800,7 +823,7 @@ async function handleStopOrCancel(
     }
   }
   if (!sessionId && !allFlag && !taskId && !search) {
-    return handleChildDirective(runtime, acp, message, requestText, { op, tasks })
+    return handleChildDirective(runtime, acp, message, requestText, { op }, tasks)
   }
   const roomLive = acp.listSessions().filter((s) => implicitTargetReachable(s.roomId ?? "", message.roomId) && !isSessionTerminal(s.status))
   const targets = allFlag
@@ -839,7 +862,7 @@ async function handleStopOrCancel(
     const result = await runPromise(effect { return endChildSession(acp, s.id, op) catch (failure) => ({ failure }) })
     attempts.push({ childId: s.id, sessionId: s.id, ...(result ?? { output: undefined }) })
   }
-  return directiveResult(acp, op, attempts, tasks)
+  return directiveResult(acp, op, attempts, message, tasks)
 }
 
 function matchesHistoryWindow(lastActivityAt: number, window: string | undefined, nowMs: number): boolean {
@@ -979,6 +1002,7 @@ async function handleControl(
       if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
     }
   }
+  let current: OrchestratorTaskDocument | undefined = updated
   if ((controlAction === "resume" || controlAction === "continue") && instruction && resumeSessionId) {
     const resumed = await runPromise(effect { return deliverChildPrompt(acp, resumeSessionId, instruction) catch (failure) => ({ failure }) })
     const live = acp.getSession(resumeSessionId)
@@ -987,14 +1011,15 @@ async function handleControl(
       const failure = failResult(op, "RESUME_SEND_FAILED", `Task ${updated.task.id} resumed. ${resumed.failure.reason}`, resumed.failure)
       return { ...failure, effectReceipts: [buildReceipt(op, updated.task.id, "applied"), ...(failure.effectReceipts ?? [])] }
     }
+    current = live?.taskId === updated.task.id ? currentPromptTask(tasks, live, message) : undefined
   }
   return {
     success: true,
-    text: `Task ${updated.task.id} is now ${updated.task.status}.`,
+    text: current ? `Task ${taskId} is now ${current.task.status}.` : `Task ${taskId} resumed. Its current status is unavailable.`,
     effectReceipts: [buildReceipt(op, updated.task.id, "applied")],
-    promptData: { op, controlAction, taskId: updated.task.id, status: updated.task.status },
+    promptData: { op, controlAction, taskId, ...(current ? { status: current.task.status } : { statusUnavailable: true }) },
     promptDataMode: "replace-data",
-    data: { task: toTaskThread(updated) },
+    data: current ? { task: toTaskThread(current) } : { taskId, statusUnavailable: true },
   }
 }
 
@@ -1373,7 +1398,7 @@ export const tasksAction: Action = {
       switch (op) {
         case "create": return handleCreate(runtime, acp, tasks, bag, message, requestText)
         case "spawn_agent": return handleSpawnAgent(runtime, acp, tasks, bag, message)
-        case "send": return handleSend(runtime, acp, bag, message, requestText)
+        case "send": return handleSend(runtime, acp, tasks, bag, message, requestText)
         case "stop_agent":
         case "cancel": return handleStopOrCancel(runtime, acp, tasks, op, bag, message, requestText)
         case "list_agents": return handleListAgents(acp)

@@ -778,7 +778,7 @@ it.effect('A spawn held by the worker cap reports that it queued instead of clai
   })
 })
 
-it.effect('A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
+it.effect('A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', effect () => {
   const dir = initTempGitRepo(makeTempDir("orch-acp-agent-"))
   const command = writeFakeAcpAgent(dir)
   const transport = new NativeStdioAcpTransport()
@@ -855,11 +855,19 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     writeTempFile(retryDir, "README.md", "owner edit")
     writeTempFile(retryDir, "notes.ts", "owner notes")
     const draft = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
-      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: retryDir },
+      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: retryDir, label: "Cart" },
     }))
     assert.deepStrictEqual([draft.success, draft.promptData?.taskStatus], [true, "active"])
     const beforeRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
     assert.ok(beforeRetry.text?.includes("+export const implemented = false"))
+    const addressed = try tryPromise(() => tasksAction.handler(launched, makeMessage("@Cart revise"), undefined, {
+      parameters: { action: "send", input: "lane-one draft" },
+    }))
+    const otherRoom = makeMessage("revise", { roomId: "00000000-0000-0000-0000-000000000099" as UUID })
+    const explicit = try tryPromise(() => tasksAction.handler(launched, otherRoom, undefined, {
+      parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one draft" },
+    }))
+    assert.deepStrictEqual([explicit.success, explicit.promptData?.status, explicit.promptData?.taskId, explicit.promptData?.taskStatus], [true, "ready", undefined, undefined])
     const corrected = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct"), undefined, {
       parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one" },
     }))
@@ -867,6 +875,28 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const afterRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
     assert.deepStrictEqual((afterRetry.data?.recentCodingChanges as { changedFiles: readonly string[] })?.changedFiles, ["one.ts"])
     assert.ok(afterRetry.text?.includes("+export const implemented = true"))
+    const nextDir = initTempGitRepo(makeTempDir("resume-", realPath(dir)))
+    const started = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
+      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: nextDir },
+    }))
+    const resumeId = String(started.promptData?.taskId)
+    const paused = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
+      parameters: { action: "control", controlAction: "pause", taskId: resumeId },
+    }))
+    assert.strictEqual(paused.success, true)
+    const continued = try tryPromise(() => tasksAction.handler(launched, makeMessage("continue"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: resumeId, instruction: "lane-one" },
+    }))
+    const [member] = (addressed.promptData?.outputs ?? []) as { taskId?: string; taskStatus?: string }[]
+    assert.deepStrictEqual({
+      addressed: [addressed.success, member?.taskId, member?.taskStatus],
+      direct: [corrected.promptData?.taskId, corrected.promptData?.taskStatus, corrected.promptData?.status],
+      resumed: [continued.success, continued.promptData?.status, (continued.data?.task as { status?: string })?.status, durable.getTask(resumeId)?.task.status],
+    }, {
+      addressed: [true, draft.promptData?.taskId, "active"],
+      direct: [draft.promptData?.taskId, "done", "completed"],
+      resumed: [true, "done", "done", "done"],
+    })
   }, Effect.promise(() => resumed.stop()))
   const pool = new AcpService(launched)
   try Effect.ensuring(effect {
