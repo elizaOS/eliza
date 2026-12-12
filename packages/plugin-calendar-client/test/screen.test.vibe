@@ -8,7 +8,7 @@ import {
   agentEventFields, androidWindowOf, boundIn, calendarCapabilities, calendarOperation, calendarOperationWords, calendarSubjectOf, changeRequestAsAsked, changeRequestComplete,
   changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, deletionScope, eventFormOf, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
   filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
-  sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
+  EventRecord, sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
 } from "../src/index.vibe"
 
 module node {
@@ -733,5 +733,19 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       CalendarSharing.deleteConfirmed(true, "Question", true),
       CalendarSharing.deleteConfirmed(false, "Yes", true),
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
+  })
+})
+
+describe("Stored calendar event records", () => {
+  it("refuses a stored event naming no event or no calendar", () => {
+    const event = {
+      id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "google", side: "owner", calendarId: "primary",
+      title: "Dentist", description: "", location: "", status: "confirmed", startAt: "2026-12-13T09:00:00.000Z",
+      endAt: "2026-12-13T10:00:00.000Z", isAllDay: false, timezone: null, htmlLink: null, conferenceLink: null,
+      organizer: null, attendees: [], metadata: {}, syncedAt: "2026-12-12T00:00:00.000Z", updatedAt: "2026-12-12T00:00:00.000Z",
+    }
+    expect(Schema.decodeUnknownOption(EventRecord)(event)._tag).toBe("Some")
+    expect(Schema.decodeUnknownOption(EventRecord)({ ...event, id: "   " })._tag).toBe("None")
+    expect(Schema.decodeUnknownOption(EventRecord)({ ...event, calendarId: "" })._tag).toBe("None")
   })
 })
