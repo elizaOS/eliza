@@ -72,7 +72,12 @@ export const BillingSettings = Schema.Struct({
   secretKeyEnv: SecretName,
   webhookSecretEnv: SecretName,
   publishableKey: pattern(/^pk_(?:live|test)_[A-Za-z0-9]{1,250}$/),
-  plans: Schema.Struct({ plus_monthly: PlanBinding, pro_monthly: Schema.optionalKey(PlanBinding) }),
+  plans: Schema.Struct({ plus_monthly: PlanBinding, pro_monthly: Schema.optionalKey(PlanBinding) })
+    .check(Schema.makeFilter((plans: {
+      readonly plus_monthly: { readonly priceId: string; readonly productId: string }
+      readonly pro_monthly?: { readonly priceId: string; readonly productId: string }
+    }) => plans.pro_monthly === undefined
+      || (plans.pro_monthly.priceId !== plans.plus_monthly.priceId && plans.pro_monthly.productId !== plans.plus_monthly.productId))),
   planIncludesUsage: Schema.optionalKey(Schema.Boolean),
   lifetimeProEmailDomain: Schema.optionalKey(pattern(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/)),
 });

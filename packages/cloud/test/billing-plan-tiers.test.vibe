@@ -1,0 +1,17 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { BillingSettings } from "../src/profile/profile.schema.ts"
+it.effect("Billing tiers naming the same price or product are refused (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", effect () => {
+  const read = Schema.decodeUnknownOption(BillingSettings, { onExcessProperty: "error" })
+  const settings = (plans: Record<string, unknown>) => ({
+    apiUrl: "https://api.stripe.com", secretKeyEnv: "STRIPE_SECRET", webhookSecretEnv: "STRIPE_WEBHOOK",
+    publishableKey: "pk_live_abc123", plans,
+  })
+  const plus = { priceId: "price_plus", productId: "prod_plus" }
+  try Effect.try(() => assert.deepStrictEqual([
+    read(settings({ plus_monthly: plus }))._tag,
+    read(settings({ plus_monthly: plus, pro_monthly: { priceId: "price_pro", productId: "prod_pro" } }))._tag,
+    read(settings({ plus_monthly: plus, pro_monthly: { priceId: "price_plus", productId: "prod_pro" } }))._tag,
+    read(settings({ plus_monthly: plus, pro_monthly: { priceId: "price_pro", productId: "prod_plus" } }))._tag,
+  ], ["Some", "Some", "None", "None"]))
+})
