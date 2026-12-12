@@ -5,7 +5,7 @@ import {
 } from "@elizaos/core"
 import {
   DRIVE_MIME_TYPES, buildDocInsertText, buildSheetAddTab, chooseDriveUploadMode, driveAccountIsWritable,
-  isPermissionTargetValid, isValidDriveId, parseBoundedSheetRange,
+  isPermissionTargetValid, isValidDriveId, parseBoundedSheetRange, workspaceBatchIssue,
   type DrivePermissionRole, type DrivePermissionType, type ManagedDriveClient,
 } from "@elizaos/plugin-drive-client"
 import type { MaybeFlag, MaybeText, MaybeTexts } from "../../gen/core__actionInput.effect.vibe"
@@ -27,7 +27,8 @@ const noCloudText = "Google Drive is available only when this agent is linked to
 const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
 const changesOffText = "Google Drive edits and changes are turned off in Agent Access settings."
 
-const decodeJsonArray = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))))
+const workspaceEdits = Schema.Array(Schema.Record(Schema.String, Schema.Unknown))
+const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(workspaceEdits))
 const decodeSheetValues = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Array(Schema.NullOr(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))))))
 
 const validPermTypes = new Set<DrivePermissionType>(["user", "group", "domain", "anyone"])
@@ -39,6 +40,13 @@ function base64ByteLength(base64: string): number {
   if (cleaned === "") return 0
   const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0
   return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding)
+}
+
+function workspaceBatch(json: string): { readonly value: typeof workspaceEdits.Type } | Refused {
+  const decoded = decodeEdits(json)
+  if (decoded._tag === "None") return { refused: "operationsJson must be a JSON array of Docs or Slides edit requests." }
+  const issue = workspaceBatchIssue(decoded.value)
+  return issue ? { refused: issue.detail, ...toldOwner(issue.detail) } : decoded
 }
 
 function invalidIdRefusal(field: string): Refused {
@@ -248,8 +256,8 @@ export const driveEditAction = defineAction(driveEdit, {
 
     EditDoc: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      const decoded = decodeJsonArray(asked.operationsJson)
-      if (decoded._tag === "None" || decoded.value.length === 0) return { refused: "operationsJson must be a non-empty JSON array of Google Docs batchUpdate requests." }
+      const decoded = workspaceBatch(asked.operationsJson)
+      if ("refused" in decoded) return decoded
       if (asked.requiredRevisionId.trim() === "") return { refused: "requiredRevisionId is required to edit a Google Doc safely." }
       const gate = await gateDriveWrite(runtime, message, state, "OpChange", asked, {
         operation: "edit_doc", highRisk: false, fileId: asked.fileId,
@@ -290,8 +298,8 @@ export const driveEditAction = defineAction(driveEdit, {
 
     EditSlide: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      const decoded = decodeJsonArray(asked.operationsJson)
-      if (decoded._tag === "None" || decoded.value.length === 0) return { refused: "operationsJson must be a non-empty JSON array of Google Slides batchUpdate requests." }
+      const decoded = workspaceBatch(asked.operationsJson)
+      if ("refused" in decoded) return decoded
       const requiredRevisionId = asked.requiredRevisionId
       if (requiredRevisionId.trim() === "") return { refused: "requiredRevisionId is required to edit a Google Slides presentation safely." }
       const gate = await gateDriveWrite(runtime, message, state, "OpChange", asked, {

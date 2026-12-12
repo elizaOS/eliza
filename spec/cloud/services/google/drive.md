@@ -518,9 +518,14 @@ carry no reusable credential. A URL check alone can only validate the location.
 The worker requires trusted evidence of the exact content's size, dimensions
 and format. The current edit routes receive only caller-supplied JSON, so
 they reject unverified image insertions, replacements and background fills
-before contacting Google. The worker never probes an arbitrary URL.
+before contacting Google. The managed client rejects the entire batch before
+submission and the assistant explains how to remove the image operation
+before requesting approval. Both check nested fields, ignoring case and
+underscores in field names. The worker never probes an arbitrary URL.
 
 ```quint
+pure val externalImageFields: Set[str] = Set("insertinlineimage", "createimage", "replaceimage", "replaceallshapeswithimage", "stretchedpicturefill")
+pure def requiresVerifiedImage(normalizedField: str): bool = externalImageFields.contains(normalizedField)
 type ExternalImageLocation = {
   isHttps: bool,
   hasHost: bool,

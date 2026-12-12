@@ -8,6 +8,7 @@ import {
   DriveChangesDisabled,
   DriveProtocolFailed,
   DriveUnreachable,
+  buildDocInsertInlineImage,
   buildDocInsertText,
   buildDocUpdateParagraphStyle,
   buildDocUpdateTextStyle,
@@ -15,6 +16,7 @@ import {
   buildSheetAddTab,
   buildSheetFreezeRows,
   buildSlideCreate,
+  buildSlideCreateImage,
   buildSlideInsertText,
   chooseDriveUploadMode,
   classifyDriveError,
@@ -266,6 +268,16 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
 
   const doc = try client.getDoc("file_123", { grantId: "conn-1" })
   assert.equal(extractDocPlainText(doc), "Hello Drive")
+  const imageUrl = "https://example.com/image.png"
+  const writesBefore = calls.length
+  const blockedDoc = try Effect.flip(client.batchUpdateDoc("file_123", "rev_1", [
+    buildDocInsertText(1, "Updated "),
+    buildDocInsertInlineImage(1, imageUrl),
+  ]))
+  assert.equal(blockedDoc._tag, "DriveValidationFailed")
+  const blockedSlide = try Effect.flip(client.batchUpdateSlide("deck_1", "rev_1", [buildSlideCreateImage("slide_1", imageUrl)]))
+  assert.equal(blockedSlide._tag, "DriveValidationFailed")
+  assert.equal(calls.length, writesBefore)
   const updated = try client.batchUpdateDoc("file_123", "rev_1", [
     buildDocInsertText(1, "Updated "),
     buildDocUpdateTextStyle(1, 8, { bold: true }),

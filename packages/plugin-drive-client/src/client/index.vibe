@@ -17,7 +17,7 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -1031,7 +1031,8 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveDocBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const rev = try present("requiredRevisionId", requiredRevisionId)
-      if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
+      const issue = workspaceBatchIssue(requests)
+      if (issue) throw issue
       const raw = try decoded(DriveDocBatchUpdateWire, try call(`${driveBase}/docs/${id}/batch-update`, {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
@@ -1206,7 +1207,8 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveSlideBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const rev = try present("requiredRevisionId", requiredRevisionId)
-      if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
+      const issue = workspaceBatchIssue(requests)
+      if (issue) throw issue
       const raw = try decoded(DriveSlideBatchUpdateWire, try call(`${driveBase}/slides/${id}/batch-update`, {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },

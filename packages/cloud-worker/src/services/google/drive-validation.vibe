@@ -10,6 +10,7 @@ import {
   previewCapBytes,
   previewFits,
   rangeValid,
+  requiresVerifiedImage,
   resumableChunkQuantum,
   sheetReadAllowed,
   sheetWritePayloadFits,
@@ -370,8 +371,6 @@ export effect function assertSheetWriteBytes(payloadBytes: number): void!Refused
   if (!sheetWritePayloadFits(payloadBytes)) throw refused("ContentTooLarge")
 }
 
-const unverifiedImageFields = new Set(["insertinlineimage", "createimage", "replaceimage", "replaceallshapeswithimage", "stretchedpicturefill"])
-
 export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>): void!Refused {
   const pending: object[] = []
   for (const request of requests) {
@@ -382,7 +381,7 @@ export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>)
     const current = pending.pop()
     if (current === undefined) break
     for (const [key, value] of Object.entries(current)) {
-      if (unverifiedImageFields.has(key.replaceAll("_", "").toLowerCase())) throw refused("InvalidRequest")
+      if (requiresVerifiedImage(key.replaceAll("_", "").toLowerCase())) throw refused("InvalidRequest")
       if (typeof value === "object" && value !== null) pending.push(value)
     }
   }
