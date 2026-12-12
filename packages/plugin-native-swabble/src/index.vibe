@@ -61,6 +61,10 @@ schema PermissionPayload {
   readonly speechRecognition: "granted" | "denied" | "prompt" | "not_supported"
 }
 
+function validConfidence(value: number | undefined): boolean {
+  return value === undefined || (Number.isFinite(value) && value >= 0 && value <= 1)
+}
+
 export error SwabbleLeaseRefused
 export error SwabbleBridgeError { method: string; cause: unknown }
 
@@ -162,7 +166,7 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
       const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0 || !validConfidence(report.confidence)) return
       if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
     })), (listener) => effect {
       retired = true
@@ -179,6 +183,7 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       const parsed = Schema.decodeUnknownOption(Transcript)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
+      if (!validConfidence(report.confidence) || report.segments.some((segment) => !Number.isFinite(segment.start) || segment.start < 0 || !Number.isFinite(segment.duration) || segment.duration < 0)) return
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
       if (mayReportWakeObservation(lease(), leaseId, observation)) {
         forward({ ...report, segments: report.segments.map((segment) => ({ ...segment })) })
