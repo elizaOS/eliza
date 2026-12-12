@@ -160,7 +160,7 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(
       webSearchSourceUrls(
         `${JSON.stringify({ results: [{ url: "https://example.com/a" }, { url: "https://www.google.com/search?q=a" }] })}\n` +
-          "Source: https://news.example.org/story). Ignore https://u:p@example.net/private and https://www.google.com/preferences and https://google.com/advanced_search and https://www.google.com/url?q=https%3A%2F%2Fnews.example.org%2Fstory",
+          "Source: https://news.example.org/story). Ignore https://u:p@example.net/private and https://www.google.com/preferences and https://google.com/advanced_search and https://www.google.com/url?q=https%3A%2F%2Fnews.example.org%2Fstory and https://www.google.co.id/search?q=trains and https://google.com.au/preferences",
       ),
     ).toEqual(["https://example.com/a", "https://news.example.org/story"])
 
@@ -422,6 +422,8 @@ describe("Authorized browser-first web search", () => {
       { href: "https://google.com/url?url=https%3A%2F%2Frail.example%2Ffares", heading: "Rail Fares" },
       { href: "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fevil.example", heading: "Nested Redirect" },
       { href: "https://google.com/search?q=next", heading: "Bare Domain Search" },
+      { href: "https://www.google.co.id/url?q=https%3A%2F%2Frail.example%2Fschedules", heading: "Country Redirect" },
+      { href: "https://www.google.co.uk/search?q=next", heading: "Country Search" },
       { href: "https://www.google.com/url?q=http%3A%2F%2Flocalhost%2Fadmin", heading: "Localhost Admin" },
       { href: "https://www.google.com/url?q=http%3A%2F%2F127.0.0.1%2Fsecret", heading: "Loopback Secret" },
       { href: "https://www.google.com/search?q=next", heading: "Next page" },
