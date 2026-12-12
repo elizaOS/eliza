@@ -84,17 +84,18 @@ module node {
   type TaskRow = Row & { task_id: string; idempotency_key: string | null; owner_visible: boolean }
 
   const Text = Schema.String
+  const InstantMs = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
   const Details = Schema.Struct({
     displayName: Text, instructions: Text, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Text,
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
   const Run = Schema.Struct({
-    startedAt: Schema.Number, finishedAt: Schema.Number,
+    startedAt: InstantMs, finishedAt: InstantMs,
     status: Schemas.RunStatus,
     source: Schemas.RunSource,
-    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
-  })
+    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(InstantMs),
+  }).check(Schema.makeFilter((run) => run.finishedAt >= run.startedAt))
   const TaskDetails = Schema.Struct({
     kind: Text, promptInstructions: Text,
     trigger: Schema.Union([
@@ -103,7 +104,7 @@ module node {
       Schema.Struct({ kind: Schema.Literal("manual") }),
     ]),
     metadata: Schema.Record(Schema.String, Schema.Unknown),
-    firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(Text),
+    firedAt: Schema.optionalKey(InstantMs), lastDecisionLog: Schema.optionalKey(Text),
   })
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)

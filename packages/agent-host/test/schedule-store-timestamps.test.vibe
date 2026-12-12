@@ -1,0 +1,34 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"
+import { assert, it } from "@effect/vitest"
+import { initial as waitingTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { appendTriggerRun, createScheduledTask, type NewScheduledTask } from "../src/schedule/store.vibe"
+import { closeTestStore as closed, openTestStore as open, scratch } from "./support/kernel.vibe"
+
+const task = (taskId: string, firedAt?: number): NewScheduledTask => ({
+  taskId, ownerVisible: true, state: waitingTask,
+  details: {
+    kind: "reminder", promptInstructions: "Stretch", trigger: { kind: "manual" }, metadata: {},
+    ...(firedAt === undefined ? {} : { firedAt }),
+  },
+})
+
+it.effect('A stored run or task naming an impossible instant is refused (spec/agent/schedule/triggers.md, "The run history keeps the last 100 records")', effect () => {
+  const state = try scratch("schedule-store-timestamps")
+  const { adapter } = try open(state.file("memory"), false)
+  const run = { status: "RunSuccess" as const, source: "RunNow" as const }
+  for (const impossible of [
+    { ...run, startedAt: -5, finishedAt: 1 },
+    { ...run, startedAt: 1.5, finishedAt: 2 },
+    { ...run, startedAt: 10, finishedAt: 5 },
+    { ...run, startedAt: 1, finishedAt: 2, missedOccurrenceAt: -1 },
+  ]) {
+    assert.isTrue(Exit.isFailure(try exit(appendTriggerRun(adapter, "trigger-1", impossible))))
+  }
+  assert.strictEqual(try appendTriggerRun(adapter, "trigger-1", { ...run, startedAt: 1, finishedAt: 2 }), false)
+  for (const firedAt of [-1, 1.5]) {
+    assert.isTrue(Exit.isFailure(try exit(createScheduledTask(adapter, task(`task-${firedAt}`, firedAt)))))
+  }
+  const created = try createScheduledTask(adapter, task("task-1", 100))
+  assert.strictEqual(created.kind, "created")
+  try closed(adapter)
+})
