@@ -107,7 +107,7 @@ function joinRuns(runs: readonly TextRun[]): string {
 
 function hasHeader(input: Uint8Array): boolean {
   const header = [37, 80, 68, 70, 45]
-  return input.subarray(0, 1024).some((_byte, offset) => header.every((byte, i) => input[offset + i] === byte))
+  return input.subarray(0, 1024).some((_byte, offset) => offset + header.length <= 1024 && header.every((byte, i) => input[offset + i] === byte))
 }
 
 effect function ensureCurrent(options: PdfReadOptions) {
