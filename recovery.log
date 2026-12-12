@@ -685,3 +685,33 @@ The 538e62434a acceptance attempt did not record sign-off. Its two non-review fa
 673d866ac4. A competing IPv4 listener could be selected while the console served the app on IPv6. This reproduced the no-actions error. The original failure lacked the chosen origin. A separate session exposed state loss under server.restart().
 The console now pins its own address. The port collision fixture recorded zero requests to the unrelated service. All three console tests passed concurrently with 317 Bombadil actions in 60 seconds. The next plugin swap preserved the conversation after restart and the final close removed its private directory.
 This head has the same 167 reviewed items and story coverage as 5830d63a7e. All 104 coding-related stories have trace links. No sign-off result is implied by coverage.
+ad3d93d41e. Output from 21 installed CLI invocations passed through the previous and corrected receipt classifiers. Sixteen prior passing results were unwarranted. Two selectors lost an actual pass and failure. A quiet pytest collection had been treated as a failed test. The two remaining control cases retained their correct statuses.
+pnpm exec tsc --showconfig -p packages/plugin-coding-tools/tsconfig.json (exit 0)  passed -> no receipt
+pnpm exec tsc -showConfig -p packages/plugin-coding-tools/tsconfig.json (exit 0)  passed -> no receipt
+pnpm exec tsc --VERSION (exit 0)  passed -> no receipt
+pnpm exec tsc -version (exit 0)  passed -> no receipt
+pnpm exec tsc --B --D packages/plugin-coding-tools/tsconfig.json (exit 0)  passed -> no receipt
+pnpm exec tsc --noCheck --noEmit -p packages/plugin-coding-tools/tsconfig.json (exit 0)  passed -> no receipt
+node --test --test-reporter=junit (exit 0)  passed -> no_tests
+node --test --test-reporter=dot (exit 0)  passed -> no receipt
+pnpm typecheck -v (exit 0)  passed -> no receipt
+pnpm typecheck --showconfig (exit 0)  passed -> no receipt
+pnpm exec eslint spec/console/index.md (exit 0)  passed -> no receipt
+pnpm --dir=. exec eslint apps/console/src/main.tsx (exit 0)  no receipt -> passed
+pnpm --filter=@repo/console exec node --test missing-agent-probe.test.js (exit 1)  no receipt -> failed
+pnpm --filter @repo/console exec vibelang -v (exit 0)  passed -> no receipt
+pnpm exec eslint --no-config-lookup --no-error-on-unmatched-pattern absent.js (exit 0)  passed -> no receipt
+node_modules/.bin/eslint --no-warn-ignored -f json packages/plugin-coding-tools/test/drivers/codingTools__shellSession.ts (exit 0)  passed -> passed
+pnpm exec eslint --no-config-lookup --no-error-on-unmatched-pattern -f json absent.js (exit 0)  passed -> no receipt
+pnpm exec eslint --no-config-lookup --no-warn-ignored absent.js (exit 2)  failed -> failed
+python3 -m pytest -p no:cacheprovider --markers (exit 0)  passed -> no receipt
+python3 -m pytest -p no:cacheprovider -VV (exit 0)  passed -> no receipt
+python3 -m pytest -p no:cacheprovider -qq (exit 5)  failed -> no_tests
+e687e9a315. The native prompt returned success while the task remained validating without an evaluator. A malformed reply now consumes one verification attempt without recording a verdict, decision or acceptance evidence. A later valid review can complete. Deliberately releasing an older malformed reply left the newer validation attempt intact.
+e5ea0ee555. At concurrency one the coordinator closed after the first lane. Correcting the second lane previously made zero verification attempts. The recheck now rejects an external change to the first file, then accepts the restored file and the corrected second file. It preserves owner changes and both workers leave the pool.
+a44ea86c16. Putting the draft first left the task active even though the responsible worker had closed. It now becomes blocked with no verdict or retry debit. Archiving and reopening let a fresh coordinator complete in the next generation.
+The coding tools package passed 90 tests. The orchestrator passed 81 tests. Package builds, type checks and scoped ESLint passed.
+VibeStack e17812d1c4. All 49 local tasks passed. Upstream #474 was already merged. Neither tracked file contents nor paths in b9f3589602 matched the product name.
+spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts" passed uncached in 48862 ms including discovery.
+spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result" passed uncached in 53401 ms including discovery.
+3e9fd003df. The 167 reviewed entries and 104 linked coding-related stories remained unchanged on integration. The ongoing sign-off attempt at 673d866ac4 predates the four newest coding commits. No result from it constitutes full verification of this later code.
