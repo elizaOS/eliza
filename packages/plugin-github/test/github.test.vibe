@@ -162,6 +162,7 @@ describe(`List pull requests and triage notifications under the selected account
       "GET /user": { login: "octo" },
       "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
       "GET /notifications": [{ id: "mine", reason: "mention", subject: { title: "Private review", type: "PullRequest" }, repository: { full_name: "octo/private" }, updated_at: "2026-12-04T12:00:00Z" }],
+      "GET /search/issues": { items: [{ number: 8, title: "Authored elsewhere", html_url: "https://github.com/octo/other/pull/8", state: "open", repository_url: "https://api.github.com/repos/octo/other" }] },
     }))
     const secretReads: string[] = []
     const runtime = try ownerRuntime({ secretReads })
@@ -184,6 +185,8 @@ describe(`List pull requests and triage notifications under the selected account
         { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
       ],
     }))
+    const blankRepo = try run(runtime, member, { parameters: { action: "pr_list", repo: "  ", author: "me" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual(outcome(blankRepo), { success: true, text: "- #8 Authored elsewhere (open) https://github.com/octo/other/pull/8" }))
   })
 })
 
