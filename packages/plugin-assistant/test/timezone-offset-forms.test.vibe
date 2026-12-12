@@ -1,0 +1,13 @@
+// spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it('Read a stated GMT or UTC offset as that offset zone (spec/assistant/timezone.md, stated zone)', () => {
+  assert.strictEqual(resolveZone("GMT+7"), "+07:00")
+  assert.strictEqual(resolveZone("UTC+07:00"), "+07:00")
+  assert.strictEqual(resolveZone("gmt-05:30"), "-05:30")
+  assert.strictEqual(resolveZone("UTC+14"), "+14:00")
+  assert.isUndefined(resolveZone("GMT+15"))
+  assert.isUndefined(resolveZone("GMT+14:30"))
+  assert.isUndefined(resolveZone("GMT+7:99"))
+})

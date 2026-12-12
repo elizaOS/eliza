@@ -30,6 +30,12 @@ export function resolveZone(named: string): string | undefined {
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
   if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(plain)) return ianaZone(plain)
+  const offset = /^(?:gmt|utc)([+-])(\d{1,2})(?::?([0-5]\d))?$/iu.exec(plain)
+  if (offset !== null) {
+    const hours = Number(offset[2])
+    if (hours > 14 || (hours === 14 && offset[3] !== undefined && offset[3] !== "00")) return undefined
+    return ianaZone(`${offset[1]}${String(hours).padStart(2, "0")}:${offset[3] ?? "00"}`)
+  }
   return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/u.test(plain) ? ianaZone(plain) : undefined
 }
 
