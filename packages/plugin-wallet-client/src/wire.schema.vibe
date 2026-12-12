@@ -1,15 +1,18 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const CanonicalUnits = Schema.String.check(Schema.isPattern(/^(?:0|[1-9][0-9]*)$/))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
 
 export schema WalletAccount {
   readonly family: WalletFamilyName
-  readonly address: string
+  readonly address: NonBlank
   readonly connected: boolean
   readonly chainId: string
   readonly network: string
-  readonly nativeSymbol: string
+  readonly nativeSymbol: NonBlank
   readonly nativeDecimals: number
   readonly canSend: boolean
 }
@@ -81,11 +84,11 @@ export schema WalletNativeImportFinished {
 
 export schema WalletHolding {
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly asset: string
+  readonly chainId: NonBlank
+  readonly asset: NonBlank
   readonly symbol: string
   readonly decimals: number
-  readonly atomicUnits: string
+  readonly atomicUnits: CanonicalUnits
 }
 
 export schema WalletHoldings {
@@ -120,16 +123,16 @@ export schema WalletRequests {
 
 export schema WalletQuote {
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly network: string
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
+  readonly chainId: NonBlank
+  readonly network: NonBlank
+  readonly account: NonBlank
+  readonly recipient: NonBlank
+  readonly asset: NonBlank
   readonly symbol: string
   readonly decimals: number
-  readonly atomicUnits: string
-  readonly maximumFee: string
-  readonly feeSymbol: string
+  readonly atomicUnits: CanonicalUnits
+  readonly maximumFee: CanonicalUnits
+  readonly feeSymbol: NonBlank
   readonly feeDecimals: number
 }
 
