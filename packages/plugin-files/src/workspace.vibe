@@ -12,13 +12,13 @@ module node {
     return path.join(stateDirectory, "workspace")
   }
 
-  export async function resolveExisting(root: string, relative: string): Promise<{ readonly target: string; readonly facts: Resolved }> {
+  export async function resolveExisting(root: string, relative: string): Promise<{ readonly target: string; readonly base: string; readonly facts: Resolved }> {
     await mkdir(root, { recursive: true })
     const [base, target] = await Promise.all([realpath(root), realpath(path.join(root, relative))])
-    return { target, facts: { realInside: inside(base, target), parentIsLink: false, parentIsFile: false, leafIsLink: false } }
+    return { target, base, facts: { realInside: inside(base, target), parentIsLink: false, parentIsFile: false, leafIsLink: false } }
   }
 
-  export async function prepareWrite(root: string, relative: string): Promise<{ readonly target: string; readonly facts: Resolved }> {
+  export async function prepareWrite(root: string, relative: string): Promise<{ readonly target: string; readonly base: string; readonly facts: Resolved }> {
     await mkdir(root, { recursive: true })
     const base = await realpath(root)
     const parts = relative.split("/")
@@ -37,14 +37,14 @@ module node {
     }
     const target = path.join(current, parts[parts.length - 1] ?? "")
     const leaf = await lstat(target).catch(() => undefined)
-    return { target, facts: { realInside: inside(base, current), parentIsLink, parentIsFile, leafIsLink: leaf?.isSymbolicLink() === true } }
+    return { target, base, facts: { realInside: inside(base, current), parentIsLink, parentIsFile, leafIsLink: leaf?.isSymbolicLink() === true } }
   }
 
   export async function readTarget(target: string, encoding: "utf8" | "base64"): Promise<string> {
     return readFile(target, encoding)
   }
 
-  export async function writeTarget(target: string, content: string, encoding: "utf8" | "base64"): Promise<void> {
+  export async function writeTarget(target: string, content: string, encoding: "utf8" | "base64", base: string): Promise<void> {
     const flags = constants.O_WRONLY | constants.O_NOFOLLOW
     const handle = await open(target, flags).catch((error: unknown) => code(error) === "ENOENT"
       ? open(target, flags | constants.O_CREAT | constants.O_EXCL).catch((raced: unknown) => code(raced) === "EEXIST" ? open(target, flags) : Promise.reject(raced))
@@ -54,6 +54,8 @@ module node {
       // inode as a file outside the workspace: truncating it would write
       // through the link. A workspace file with another link is refused.
       if ((await handle.stat()).nlink > 1) throw new Error("workspace write target has another link")
+      const real = await realpath(`/proc/self/fd/${handle.fd}`).catch(() => undefined)
+      if (real !== undefined && !inside(base, real)) throw new Error("workspace write target is outside the workspace")
       await handle.truncate(0)
       await handle.writeFile(content, encoding)
     } finally {
@@ -96,27 +98,27 @@ effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRe
   return relative
 }
 
-effect function resolved(input: string, call: WorkspaceCall, resolve: () => Promise<{ readonly target: string; readonly facts: { realInside: boolean; parentIsLink: boolean; parentIsFile: boolean; leafIsLink: boolean } }>) {
-  const { target, facts } = try tryPromise({ try: resolve, catch: () => new WorkspaceRefused({ path: input, reason: "not_found" }) })
+effect function resolved(input: string, call: WorkspaceCall, resolve: () => Promise<{ readonly target: string; readonly base: string; readonly facts: { realInside: boolean; parentIsLink: boolean; parentIsFile: boolean; leafIsLink: boolean } }>) {
+  const { target, base, facts } = try tryPromise({ try: resolve, catch: () => new WorkspaceRefused({ path: input, reason: "not_found" }) })
   if (!touches(call, facts)) throw new WorkspaceRefused({ path: input, reason: "outside_workspace" })
-  return target
+  return { target, base }
 }
 
 export function workspace(root: string) {
   return {
     effect read(input: string, encoding: FileEncoding = "utf8"): string!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceRead")
-      const target = try resolved(input, "WorkspaceRead", () => resolveExisting(root, relative))
+      const { target } = try resolved(input, "WorkspaceRead", () => resolveExisting(root, relative))
       return try tryPromise({ try: () => readTarget(target, encoding), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
     effect write(input: string, content: string, encoding: FileEncoding = "utf8"): void!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceWrite")
-      const target = try resolved(input, "WorkspaceWrite", () => prepareWrite(root, relative))
-      try tryPromise({ try: () => writeTarget(target, content, encoding), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
+      const { target, base } = try resolved(input, "WorkspaceWrite", () => prepareWrite(root, relative))
+      try tryPromise({ try: () => writeTarget(target, content, encoding, base), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
     effect list(input: string): readonly DirectoryEntry[]!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceList")
-      const target = try resolved(input, "WorkspaceList", () => resolveExisting(root, relative))
+      const { target } = try resolved(input, "WorkspaceList", () => resolveExisting(root, relative))
       return try tryPromise({ try: () => listTarget(target), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
   }
