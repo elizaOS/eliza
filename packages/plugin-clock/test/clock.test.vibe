@@ -465,3 +465,20 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`An adopted timer never keeps more remaining time than its duration (${stories.timers})`, async (dir) => {
+  const earlier = keep(dir, "earlier-clock.json", JSON.stringify({
+    version: 7, updatedAtMs: morning, alarms: [], world: [], deletedAlarmIds: [], deletedTimerIds: [],
+    timers: [
+      { id: "timer-over", label: "Overstated", durationMs: minute, remainingMs: 120 * minute, status: "paused", startedAtMs: null, endAtMs: null, ringStartedAtMs: null, revision: 1, updatedAtMs: morning },
+      { id: "timer-ok", label: "Ordinary", durationMs: 30 * minute, remainingMs: 12 * minute, status: "paused", startedAtMs: null, endAtMs: null, ringStartedAtMs: null, revision: 1, updatedAtMs: morning },
+    ],
+  }))
+  const agent = await startAgent(dir, earlier)
+  try {
+    assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => [timer.label, timer.status, timer.durationMs, timer.remainingMs]), [
+      ["Overstated", "Paused", minute, minute],
+      ["Ordinary", "Paused", 30 * minute, 12 * minute],
+    ])
+  } finally { await agent.stop() }
+})
