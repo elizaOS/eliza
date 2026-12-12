@@ -1,6 +1,7 @@
 // spec/core/runtime.md, "Story: Initialize an explicit host composition"
 import type { Character } from "./types/agent.vibe"
 import { processEnv } from "./utils/environment.vibe"
+import { defineOwnValue } from "./utils/type-guards.vibe"
 
 export function flattenRuntimeSettings(
   character: Character,
@@ -9,7 +10,7 @@ export function flattenRuntimeSettings(
   const out: Record<string, string> = {}
 
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && key) out[key] = value
+    if (value !== undefined && key) defineOwnValue(out, key, value)
   }
 
   const settings = character.settings && typeof character.settings === "object"
@@ -18,13 +19,13 @@ export function flattenRuntimeSettings(
   for (const [key, value] of Object.entries(settings)) {
     if (value === undefined || value === null) continue
     if (key === "secrets" && typeof value === "object") continue
-    out[key] = String(value)
+    defineOwnValue(out, key, String(value))
   }
 
   for (const secrets of [settings.secrets, character.secrets]) {
     if (!secrets || typeof secrets !== "object") continue
     for (const [key, value] of Object.entries(secrets)) {
-      if (value !== undefined && value !== null) out[key] = String(value)
+      if (value !== undefined && value !== null) defineOwnValue(out, key, String(value))
     }
   }
 
