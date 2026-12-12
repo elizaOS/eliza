@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { providerRetryAfterMs } from "../src/utils/model-retry.vibe"
+
+it.effect('providerRetryAfterMs reads only decimal delay-seconds and delay-milliseconds, not hex, exponent, or fractional text (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const now = 1_700_000_000_000
+  const read = (headers: Record<string, string>) => providerRetryAfterMs({ responseHeaders: headers }, now)
+  try Effect.try(() => assert.deepStrictEqual([
+    read({ "retry-after": "7" }), read({ "retry-after-ms": "1250" }),
+    read({ "retry-after": "0x10" }), read({ "retry-after": "1e3" }),
+    read({ "retry-after": "1.5" }), read({ "retry-after": "+7" }),
+    read({ "retry-after-ms": "0x10" }), read({ "retry-after-ms": "12.5" }),
+    read({ "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" }),
+  ], [7_000, 1_250, undefined, undefined, undefined, undefined, undefined, undefined, 0]))
+})
