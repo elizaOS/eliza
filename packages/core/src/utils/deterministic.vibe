@@ -97,24 +97,31 @@ export function getDeterministicNames(
 }
 
 export function stableStringify(value: unknown): string {
-  return JSON.stringify(sortStable(value))
+  return JSON.stringify(sortStable(value, new WeakSet()))
 }
 
-function sortStable(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((entry) => sortStable(entry))
-  }
-
+function sortStable(value: unknown, ancestors: WeakSet<object>): unknown {
   if (value instanceof Date) {
     return value
   }
 
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, nestedValue]) => [key, sortStable(nestedValue)]),
-    )
+  if (Array.isArray(value) || (value && typeof value === "object")) {
+    if (ancestors.has(value)) {
+      throw new TypeError("Cannot stable stringify circular structures")
+    }
+    ancestors.add(value)
+    try {
+      if (Array.isArray(value)) {
+        return value.map((entry) => sortStable(entry, ancestors))
+      }
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .map(([key, nestedValue]) => [key, sortStable(nestedValue, ancestors)]),
+      )
+    } finally {
+      ancestors.delete(value)
+    }
   }
 
   return value
