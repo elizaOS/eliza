@@ -42,9 +42,10 @@ module node {
     boundaryAt: Count, textDigest: Schema.String, copies: Count,
   })
   const Kept = Schema.Struct({ forks: Schema.Array(StoredFork) })
+  const Named = Schema.String.check(Schema.makeFilter((value: string) => value.trim().length > 0))
   const Request = Schema.Struct({
-    messageId: Schema.String.check(Schema.isMinLength(1)),
-    requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    messageId: Named,
+    requestId: Named.check(Schema.isMaxLength(200)),
     expectedText: Schema.String,
   })
   const kept = Schema.decodeUnknownOption(Kept)

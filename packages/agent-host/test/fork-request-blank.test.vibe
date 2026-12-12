@@ -1,0 +1,12 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"
+import { assert, it } from "@effect/vitest"
+import { forkRoutes } from "../src/conversation/fork.vibe"
+
+it.effect("a fork request with blank names is refused before any fork work (spec/agent/conversation/conversations.md, 'Story: Fork a conversation at a message without changing the original')", () =>
+  effect {
+    const store = { find: async () => ({ id: "c1", roomId: "r1", title: "Chat", createdAt: 1, updatedAt: 1, publication: "Published" }) }
+    const route = forkRoutes({} as never, store as never, "owner" as never)[0]
+    const ask = (body: unknown) => (route?.handler as (input: unknown) => Promise<{ status: number }>)({ parameters: new Map([["id", "c1"]]), body })
+    assert.strictEqual((try promise(() => ask({ messageId: "   ", requestId: "req-1", expectedText: "hi" }))).status, 400)
+    assert.strictEqual((try promise(() => ask({ messageId: "m1", requestId: "  ", expectedText: "hi" }))).status, 400)
+  })
