@@ -171,6 +171,7 @@ export effect function observeTaskWakes(
       const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const wake = decoded.value
+      if (!Number.isSafeInteger(wake.firedAtMs)) return
       const kind = wakeKinds[wake.kind]
       const updated = runSync(Effect.orElseSucceed(scheduler.send({
         type: "recordWake",
