@@ -1,4 +1,6 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+
 export schema ReminderListColor = "accent" | "blue" | "green" | "amber" | "rose" | "violet"
 
 export schema ReminderListIcon = "list" | "home" | "work" | "shopping" | "heart" | "star" | "bookmark" | "bolt"
@@ -13,7 +15,7 @@ export schema ReminderListRemoval = "reassign" | "cascade"
 
 export schema ReminderList {
   readonly id: string
-  readonly name: string
+  readonly name: NonBlank
   readonly color: ReminderListColor
   readonly icon: ReminderListIcon
   readonly isDefault: boolean
@@ -23,8 +25,8 @@ export schema ReminderList {
 }
 
 export schema ReminderSubtask {
-  readonly id: string
-  readonly title: string
+  readonly id: NonBlank
+  readonly title: NonBlank
   readonly done: boolean
 }
 
