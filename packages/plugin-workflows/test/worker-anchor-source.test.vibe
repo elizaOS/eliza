@@ -1,0 +1,17 @@
+// spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run"
+import { assert, it } from "@effect/vitest"
+import { ParentLine } from "../src/worker/messages.schema.vibe"
+
+it.effect('Refuse a worker start anchored at no real instant, or a check carrying no source (spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run")', effect () => {
+  const decode = Schema.decodeUnknownOption(ParentLine, { onExcessProperty: "error" })
+  const start = { type: "start", runId: "run-1", spec: {}, specDigest: "abc123", anchorAt: "2026-12-13T00:00:00.000Z", values: {}, results: [], next: 0, allowed: true }
+  try Effect.try(() => {
+    assert.equal(decode(start)._tag, "Some")
+    assert.equal(decode({ ...start, anchorAt: "not-a-date" })._tag, "None")
+    assert.equal(decode({ ...start, anchorAt: "2026-02-30T00:00:00.000Z" })._tag, "None")
+    assert.equal(decode({ type: "check", source: "return 1" })._tag, "Some")
+    assert.equal(decode({ type: "check", source: "  " })._tag, "None")
+    assert.equal(decode({ type: "startGenerated", runId: "run-1", js: "return 1", jsDigest: "abc123", input: null, journal: [] })._tag, "Some")
+    assert.equal(decode({ type: "startGenerated", runId: "run-1", js: "", jsDigest: "abc123", input: null, journal: [] })._tag, "None")
+  })
+})
