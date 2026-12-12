@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
-import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+import { sanitizeUploadFileName, validMediaPayloadBytes } from "../src/account/media-validation.vibe"
 
 it.effect("upload file names with control or bidi format characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
@@ -21,4 +21,12 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName("dir/file.pdf"))
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
+})
+
+it.effect("a JSON media payload must actually parse as JSON (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  const bytes = (text: string) => new TextEncoder().encode(text)
+  assert.isTrue(validMediaPayloadBytes("application/json", bytes("{\"ok\":true}")))
+  assert.isFalse(validMediaPayloadBytes("application/json", bytes("{not json")))
+  assert.isFalse(validMediaPayloadBytes("application/json", bytes("{\"ok\":true} trailing")))
+  assert.isTrue(validMediaPayloadBytes("text/plain", bytes("{not json")))
 })

@@ -70,8 +70,16 @@ export function validMediaPayloadBytes(mime: TelegramSendMediaMime, bytes: Uint8
     case "image/webp": return isWebpBytes(bytes)
     case "application/pdf": return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
     case "text/plain":
-    case "text/csv":
-    case "application/json": return !bytes.includes(0)
+    case "text/csv": return !bytes.includes(0)
+    case "application/json": {
+      if (bytes.includes(0)) return false
+      try {
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+        return true
+      } catch {
+        return false
+      }
+    }
     case "audio/ogg":
     case "audio/opus": return bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
     case "audio/mpeg": return (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
