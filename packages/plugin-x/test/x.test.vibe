@@ -348,7 +348,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 countTwitterWeightedLength(`${"a".repeat(256)} https://example.com.`),
                 281,
               )
-              assert.strictEqual(isDuplicateTweetText("gm frens", ["GM ☀️"]), true)
+              assert.strictEqual(isDuplicateTweetText("gm frens", ["GM ☀️"]), false)
+              assert.strictEqual(isDuplicateTweetText("gm frens", ["GM frens!"]), true)
               assert.strictEqual(
                 isDuplicateTweetText("Ahead: shift, paradigm!", ["Paradigm shift ahead."]),
                 true,
