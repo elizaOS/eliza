@@ -572,6 +572,7 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
       deltaSecondsOf("bad"),
       cacheDirectivesOf("public, max-age=3600, stale-while-revalidate=60, must-revalidate"),
       cacheDirectivesOf("no-store, max-age=3600"),
+      cacheDirectivesOf('private="Set-Cookie, max-age=86400, must-revalidate"'),
     ],
     refusals: [
       mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "NoRoute", reason: "NoReason" }, cause: "" })),
@@ -589,6 +590,7 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
       120,
       0,
       { maxAge: 3600, staleWhileRevalidate: 60, mustRevalidate: true },
+      { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false },
       { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false },
     ],
     refusals: ["NoRoute", "UnsupportedMode", "UnsupportedRegion", "ProviderInvalidResponse", undefined],
