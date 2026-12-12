@@ -69,6 +69,11 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
     const invalidPath = try exit(normalizeControlPath(["billing", "   "]))
     try Effect.try(() => assert.strictEqual(Exit.isFailure(invalidPath), true))
 
+    for (const name of ["billing..zip", ".billing", "billing."]) {
+      const emptySegment = try exit(resolveFormDefinition({ formId: "empty-segment", controls: [{ name }] }))
+      try Effect.try(() => assert.strictEqual(Exit.isFailure(emptySegment), true))
+    }
+
     const intakeDefinition: FormDefinitionInput = {
       formId: "onboarding",
       title: "Customer onboarding",
@@ -150,6 +155,20 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
     ],
   }))
   try Effect.try(() => assert.strictEqual(Exit.isFailure(parentThenLeaf), true))
+
+    const protoNamed = try resolveFormDefinition({
+      formId: "proto-named",
+      controls: [
+        { name: "__proto__", required: true },
+        { name: "after", dependsOn: ["__proto__"] },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(protoNamed.order, ["__proto__", "after"])
+      assert.strictEqual(Object.hasOwn(protoNamed.ranks, "__proto__"), true)
+      assert.strictEqual(protoNamed.ranks["__proto__"], 0)
+      assert.strictEqual(protoNamed.ranks["after"], 1)
+    })
   })
 })
 

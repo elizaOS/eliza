@@ -669,9 +669,15 @@ function walletSpend(base: WalletCustody) {
 function walletOperations(
   base: WalletCustody,
   ensureSpendFits: ReturnType<typeof walletSpend>["ensureSpendFits"],
+  policyAllows: ReturnType<typeof walletTerms>["policyAllows"],
   submit: (open: OpenReview, chain: ChainSigner) => WalletDecided!(WalletRefused | WalletUnreachable),
 ) {
   const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore } = base
+
+  function operationPolicyAllows(net: NetworkPlan, terms: WalletOperationTerms, quoted: TransferQuote): boolean {
+    const asset: WalletAsset = terms.asset === "native" ? { kind: "native" } : { kind: "token", address: terms.asset }
+    return policyAllows(net, { asset, recipient: terms.recipient, atomicUnits: terms.atomicUnits }, quoted)
+  }
 
   effect function previewOperation(terms: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
     const state = try serving()
@@ -714,8 +720,8 @@ function walletOperations(
       const quoted = terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
         ? try reach(() => host.remoteSigner!.quote(intent, terms))
         : { maximumFee: net.feeCap }
-      if (!atMostAtomic(digits(quoted.maximumFee), digits(net.feeCap))) {
-        throw new WalletRefused({ reason: "The operation network fee exceeds this wallet's fee cap." })
+      if (!operationPolicyAllows(net, terms, quoted)) {
+        throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
       }
       const marketQuote = { quotedIntent: intent, venueId: terms.venueId ?? (terms.backend === "RemoteSigner" ? "remote-signer" : "chain"), observedAt: now }
       const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
@@ -750,8 +756,12 @@ function walletOperations(
         provide machine(open.run) {
           const operation = try Machine
           const now = try Clock.currentTimeMillis
+          const authorized = effect () => (try reach(host.ownerPresent)) && operationPolicyAllows(open.net, open.terms, open.quoted) && (try Clock.currentTimeMillis) <= open.run.quoteUntil
           try allowed(operation.send({ type: "approveWallet", intentId: intent.intentId, commitment: intent.commitment, wallTime: now, ownerConfirmed: true }), "This wallet review expired.")
           try ensureSpendFits(state, open.net, open.terms.asset, open.terms.atomicUnits, open.service, now)
+          if (!operationPolicyAllows(open.net, open.terms, open.quoted)) {
+            throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
+          }
           const preflight = try reach(() => remote.preflight(intent, open.terms))
           if (!preflight.allowed) throw new WalletRefused({ reason: preflight.reason ?? "The remote signer preflight refused this operation." })
           try reach(() => openJournal(journal))
@@ -765,10 +775,11 @@ function walletOperations(
           if (!(try reach(() => reserveWalletSigning(journal, reservation, ownershipSeal)))) {
             throw new WalletRefused({ reason: "Another attempt already reserved this wallet operation." })
           }
+          if (!(try authorized())) throw new WalletRefused({ reason: "The transfer authority changed before signing." })
           const signed = try reach(() => remote.sign(intent, open.terms, open.quoted))
           const dispatch = try allowed(operation.send({
             type: "dispatchWallet", intentId: intent.intentId, commitment: intent.commitment, operationRef: signed.operationRef,
-            wallTime: try Clock.currentTimeMillis, policyAllows: preflight.allowed,
+            wallTime: try Clock.currentTimeMillis, policyAllows: preflight.allowed && operationPolicyAllows(open.net, open.terms, open.quoted),
           }), "This wallet review expired.")
           if (!(try reach(() => claimDispatch(journal, dispatch)))) {
             throw new WalletRefused({ reason: "The wallet submission claim disappeared." })
@@ -975,7 +986,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     })
   }
 
-  const operations = walletOperations(base, ensureSpendFits, submit)
+  const operations = walletOperations(base, ensureSpendFits, policyAllows, submit)
   return { quote, ask, requests, review, decide, journalEntry, spendRoom, admitAutonomousTrade, ...operations }
 }
 

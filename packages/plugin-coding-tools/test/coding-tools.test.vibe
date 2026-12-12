@@ -53,6 +53,7 @@ import {
   writeAction,
 } from "../src/index.vibe"
 import { createWebSearchAction } from "../src/actions/web-ops.vibe"
+import { fallbackGrepWalkNode } from "../src/services/services.vibe"
 
 module node {
   import { execFileSync, spawnSync } from "node:child_process"
@@ -1456,6 +1457,22 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(compressedSchemaChars < 8_500, true)
         assert.equal(piCoreChars < 4_000, true)
         assert.equal(detectSecrets("ghp_123456789012345678901234567890123456").length, 1)
+        const githubPatToken = ["github_pat_11ABCDEFGH_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcdefghij"].join("")
+        const githubRefreshToken = `ghr_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const githubRefreshToken76 = ["ghr_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "aBcD"].join("")
+        const npmToken = `npm_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const awsSessionKey = `ASIA${"ABCDEFGHIJKLMNOP"}`
+        const stripeWebhookSecret = `whsec_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ01234567"}`
+        assert.equal(detectSecrets(`token ${githubPatToken}`).some((match) => match.name === "github_fine_grained_pat"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken76}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(redactShellText(undefined, `token ${githubRefreshToken76}`).includes(githubRefreshToken76), false)
+        assert.equal(detectSecrets(`token ${npmToken}`).some((match) => match.name === "npm_token"), true)
+        assert.equal(detectSecrets(`key ${awsSessionKey}`).some((match) => match.name === "aws_access_key"), true)
+        assert.equal(detectSecrets(`secret ${stripeWebhookSecret}`).some((match) => match.name === "stripe_webhook"), true)
+        assert.equal(redactShellText(undefined, `token ${githubPatToken}`).includes(githubPatToken), false)
+        assert.equal(detectSecrets("plain word npm").length, 0)
+        assert.equal(detectSecrets("plain word ASIA").length, 0)
         const slackXoxoToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
         const slackXoxeToken = ["xoxe-1-", "abcdefghij", "1234567890"].join("")
         const slackXoxbToken = ["xoxb-1-", "abcdefghij", "1234567890"].join("")
@@ -2319,4 +2336,56 @@ it('Shell wrappers and chained find -exec clauses cannot bypass forbidden or des
       xargsMaxCharsForbidden: "rm -rf /",
     },
   )
+})
+
+it.effect('A ripgrep fallback search honours a path glob against the path relative to the search root (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-glob-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "a.test.ts"), "const needle = 1\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "b.ts"), "const needle = 2\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "axb.ts"), "const needle = 6\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "nested", "c.ts"), "const needle = 5\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "top.test.ts"), "const needle = 3\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "other.txt"), "needle\n"))
+  const admit = async (_filePath: string) => true
+  const search = (glob: string) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit,
+    regex: /needle/,
+    glob,
+    mode: "content",
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const starStar = try search("**/*.test.ts")
+  const srcStar = try search("src/*.ts")
+  const bareStar = try search("*.ts")
+  const question = try search("src/?.ts")
+  const questionName = try search("src/a?b.ts")
+  const questionSlash = try search("src?nested/c.ts")
+  try check(() => {
+    assert.match(starStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(starStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(starStar.stdout, /b\.ts/)
+    assert.notMatch(starStar.stdout, /other\.txt/)
+    assert.match(srcStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(srcStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(srcStar.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(srcStar.stdout, /src\/nested\/c\.ts/)
+    assert.notMatch(srcStar.stdout, /top\.test\.ts/)
+    assert.notMatch(srcStar.stdout, /other\.txt/)
+    assert.match(question.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.notMatch(question.stdout, /axb\.ts/)
+    assert.notMatch(question.stdout, /a\.test\.ts/)
+    assert.match(questionName.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(questionSlash.stdout, /needle/)
+    assert.match(bareStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(bareStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(bareStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(bareStar.stdout, /other\.txt/)
+  })
+  try tryPromise(() => removeDir(root))
 })
