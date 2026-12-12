@@ -1,0 +1,26 @@
+// spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it"
+import { assert, it } from "@effect/vitest"
+import { approvalQueue, type ApprovalsHost } from "../src/approvals/queue.vibe"
+
+it.effect("A stored approval whose expiry names no instant is unreadable, not unexpiring (spec/agent/approvals.md, \"A passed expiry changes no phase and no revision until a decision meets it\")", effect () => {
+  let stored: { details: Array<{ expiresAt: string }> } | undefined
+  const host: ApprovalsHost = {
+    getCache: () => Promise.resolve(stored),
+    setCache: (_key, value) => {
+      stored = value as typeof stored
+      return Promise.resolve(true)
+    },
+    executor: () => undefined,
+    logger: { error: () => undefined },
+    now: Effect.succeed(1_800_000_000_000),
+  }
+  const queue = approvalQueue(host)
+  const record = try queue.request({
+    id: "req-1", subjectUserId: "user-1", requestedBy: "agent-1", action: "other",
+    payload: {}, reason: "check", expiresAt: new Date(1_800_000_600_000).toISOString(),
+  })
+  try Effect.try(() => assert.strictEqual(record.state, "pending"))
+  if (stored === undefined) throw new Error("the approval was not stored")
+  stored.details[0].expiresAt = "never"
+  assert.isTrue(Exit.isFailure(try exit(queue.observeFollowups([]))))
+})
