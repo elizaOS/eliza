@@ -1,0 +1,12 @@
+// spec/cloud/shared/types.md, "Story: Speak one refusal language"
+import { assert, it } from "@effect/vitest"
+import { refusalBody, refused, wireName } from "../src/http/refusal.vibe"
+
+it.effect("a refusal carries no retry instant that is not an instant (spec/cloud/shared/types.md, 'Story: Speak one refusal language')", () =>
+  effect {
+    assert.strictEqual(wireName("HTTPError"), "http_error")
+    assert.strictEqual(wireName("ServiceUnavailable"), "service_unavailable")
+    assert.strictEqual(refusalBody(refused("ServiceUnavailable", "NoReason", Number.POSITIVE_INFINITY).refusal).retryAt, undefined)
+    assert.strictEqual(refusalBody(refused("ServiceUnavailable", "NoReason", Number.NaN).refusal).retryAt, undefined)
+    assert.strictEqual(refusalBody(refused("ServiceUnavailable", "NoReason", 1800000000000).refusal).retryAt, 1800000000000)
+  })
