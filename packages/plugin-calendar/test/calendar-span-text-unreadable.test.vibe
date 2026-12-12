@@ -1,0 +1,9 @@
+// spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"
+import { assert, it } from "@effect/vitest"
+import { openingText, spanText } from "../src/plugin/free-time.vibe"
+
+it('Keep a free-time span readable when its instants are not real (spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar")', () => {
+  assert.strictEqual(spanText({ begin: Number.NaN, finish: 1000 }, "UTC"), "")
+  assert.strictEqual(openingText({ begin: 0, finish: Number.POSITIVE_INFINITY }, "UTC"), "")
+  assert.notStrictEqual(spanText({ begin: Date.UTC(2026, 0, 1, 9), finish: Date.UTC(2026, 0, 1, 10) }, "UTC"), "")
+})

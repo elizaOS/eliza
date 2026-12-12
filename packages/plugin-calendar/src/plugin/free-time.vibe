@@ -87,6 +87,7 @@ export function openings(window: TimeWindow, durationMs: number, busy: TimeWindo
 }
 
 export function openingText(span: TimeWindow, timeZone: string): string {
+  if (!Number.isFinite(span.begin) || !Number.isFinite(span.finish)) return ""
   try {
     const day = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric" })
     const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" })
@@ -100,6 +101,7 @@ export function openingText(span: TimeWindow, timeZone: string): string {
 }
 
 export function spanText(span: TimeWindow, timeZone: string): string {
+  if (!Number.isFinite(span.begin) || !Number.isFinite(span.finish)) return ""
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
       .formatRange(new Date(span.begin), new Date(span.finish))
