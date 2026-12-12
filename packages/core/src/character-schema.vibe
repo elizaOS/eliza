@@ -166,14 +166,14 @@ const settingsKnownKeys = new Set([
 export const settingsSchema = z
   .object({
     shouldRespondModel: z.string().optional(),
-    providersTotalTimeoutMs: z.number().int().optional(),
+    providersTotalTimeoutMs: z.number().int().positive().optional(),
     alwaysRespondChannels: z.string().optional(),
     alwaysRespondSources: z.string().optional(),
-    defaultTemperature: z.number().optional(),
+    defaultTemperature: z.number().finite().optional(),
 
     maxReplyTokens: z.never().optional(),
-    defaultFrequencyPenalty: z.number().optional(),
-    defaultPresencePenalty: z.number().optional(),
+    defaultFrequencyPenalty: z.number().finite().optional(),
+    defaultPresencePenalty: z.number().finite().optional(),
     extra: z.record(z.string(), jsonValueSchema).optional(),
   })
   .passthrough()

@@ -1,0 +1,12 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { validateCharacter } from "../src/character-schema.vibe"
+
+it.effect("character settings need a positive provider timeout and finite sampling numbers (spec/core/runtime.md, "Story: Initialize an explicit host composition")", () =>
+  effect {
+    assert.strictEqual(validateCharacter({ name: "Eliza", settings: { providersTotalTimeoutMs: 5000, defaultTemperature: 0.7 } }).success, true)
+    assert.strictEqual(validateCharacter({ name: "Eliza", settings: { providersTotalTimeoutMs: -5 } }).success, false)
+    assert.strictEqual(validateCharacter({ name: "Eliza", settings: { providersTotalTimeoutMs: 0 } }).success, false)
+    assert.strictEqual(validateCharacter({ name: "Eliza", settings: { defaultTemperature: Number.POSITIVE_INFINITY } }).success, false)
+    assert.strictEqual(validateCharacter({ name: "Eliza", settings: { defaultFrequencyPenalty: Number.NEGATIVE_INFINITY } }).success, false)
+  })
