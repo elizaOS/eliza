@@ -1,0 +1,41 @@
+// spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import { filesClient, listDeviceFiles, type ElizaFilesPlugin } from "../src/index.vibe"
+
+it.effect('Keep a relative root and an absolute path from counting as the same place (spec/nativeFilesystem/index.md, A native request stays within the selected root)', effect () => {
+  const calls = { list: 0 }
+  const plugin: ElizaFilesPlugin = {
+    storageState: async () => ({
+      status: "ready", access: "granted",
+      volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+    }),
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async () => { calls.list += 1; return { status: "ready", entries: [], truncated: false } },
+    storageCategory: async () => ({ status: "ready", entries: [], count: 0, bytes: 0, truncated: false, folders: [] }),
+    storageQuery: async () => ({ status: "ready", entries: [] }),
+    storageReviewedIdentities: async () => ({ status: "ready", reviewed: [] }),
+    storageTransfer: async () => ({ status: "ready", outcomes: [] }),
+    storageRename: async (input) => ({ status: "ready", path: input.path }),
+    storageCreateFolder: async (input) => ({ status: "ready", path: `${input.parent}/${input.name}` }),
+    storageTrash: async () => ({ status: "ready", outcomes: [] }),
+    storageTrashList: async () => ({ status: "ready", items: [] }),
+    storageRestore: async () => ({ status: "ready", outcomes: [] }),
+    storageEmptyTrash: async () => ({ status: "ready", count: 0 }),
+    storageShare: async () => ({ status: "opened", count: 1 }),
+    storageOpen: async () => ({ status: "opened", count: 1 }),
+    storageSelect: async () => ({ status: "missing" }),
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  const client = filesClient(plugin)
+  const relativeRoot = try listDeviceFiles({ rootPath: "Documents", path: "/Documents/notes.txt" }, client)
+  const relativeTarget = try listDeviceFiles({ rootPath: "/Documents", path: "Documents/notes.txt" }, client)
+  const filesystemRoot = try listDeviceFiles({ rootPath: "/", path: "/Documents" }, client)
+  try Effect.try(() => {
+    assert.strictEqual(relativeRoot.outcome, "FileDenied")
+    assert.strictEqual(relativeTarget.outcome, "FileDenied")
+    assert.strictEqual(filesystemRoot.outcome, "FileApplied")
+    assert.strictEqual(calls.list, 1)
+  })
+})
