@@ -280,6 +280,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     setFlagsDescription: setFlags?.properties.flags?.description,
     setFlagsEmptyDescription: setFlags?.properties.empty?.description,
     topLevelBooleans,
+    tupleItemsDescription: tupleItems,
     deepUnion,
     nestRootDescription: nest?.properties.root?.description,
     nestExactDescription: nest?.properties.exact?.description,
