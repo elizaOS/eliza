@@ -166,6 +166,8 @@ it.effect('Clock event mappers and alert projections drive alarms, timers, and r
 
 it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately (spec/clock/world.md, "Story: Track times around the world"; spec/clock/stopwatch.md, "Story: Time laps with the stopwatch")', () => effect {
   const nyc = findCity("nyc")
+  const spacedNyc = findCity("New  York")
+  const spacedSearch = searchCities("hong\tkong")
   const tokyo = cityById(118)
   const byZone = cityForZone("Europe/London", "London")
   const results = searchCities("japan")
@@ -186,6 +188,8 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
     try Effect.try(() => {
       assert.isAbove(cities.length, 100)
       assert.strictEqual(nyc?.city, "New York")
+      assert.strictEqual(spacedNyc?.city, "New York")
+      assert.isTrue(spacedSearch.some((entry) => entry.city === "Hong Kong"))
       assert.strictEqual(tokyo?.timeZone, "Asia/Tokyo")
       assert.strictEqual(byZone?.city, "London")
       assert.isTrue(results.some((entry) => entry.city === "Tokyo"))
