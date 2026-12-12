@@ -18,6 +18,9 @@ module node {
   import * as fs from "node:fs/promises"
   import { homedir } from "node:os"
   import * as path from "node:path"
+  import { stripVTControlCharacters } from "node:util"
+
+  export const plainTerminalText = stripVTControlCharacters
 
   export function osHomeDir(): string {
     return homedir()
@@ -108,6 +111,7 @@ import {
   pathRelative,
   pathResolve,
   pathSep,
+  plainTerminalText,
   randomTokenBase64Url,
   readFileBytesNode,
   readLinkSafeNode,
@@ -1339,16 +1343,20 @@ export interface ShellVerificationReceipt {
 }
 
 function verificationKind(command: string): string | undefined {
-  if (/[;&|<>#$`\r\n]/.test(command)) return undefined
+  if (/[;&|<>#$`\r\n]/.test(command) || /^\s*\S*["']/.test(command)) return undefined
   const tokens = splitShellArgs(command)
-  if (!tokens?.length || tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|collect-only|showConfig|show-config|if-present|passWithNoTests)|-[hV])$/.test(token))) return undefined
+  if (!tokens?.length || tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|listFilesOnly|collect-?only|print-config|showConfig|show-config|if-present|passWithNoTests|no-run)(?:=|$)|-[hV]$)/.test(token))) return undefined
   let index = 0
   const runner = commandBaseName(tokens[index])
   const managed = runner === "pnpm" || runner === "npm"
   let packageScript = false
   if (managed) {
     index++
-    while (["--filter", "-F", "--dir", "-C", "--prefix", "--workspace", "-w"].includes(tokens[index])) index += 2
+    while (index < tokens.length) {
+      if (runner === "pnpm" && ["-w", "--workspace-root"].includes(tokens[index])) index++
+      else if (["--filter", "-F", "--dir", "-C", "--prefix", "--workspace", "-w"].includes(tokens[index])) index += 2
+      else break
+    }
     packageScript = tokens[index] !== "exec"
     if (tokens[index] === "run" || tokens[index] === "exec") index++
   } else if (/^python[3]?$/.test(runner) && tokens[1] === "-m") {
@@ -1358,6 +1366,8 @@ function verificationKind(command: string): string | undefined {
   const subcommand = tokens[index + 1]
   if (packageScript && ["test", "typecheck", "lint", "build"].includes(executable)) return executable
   if (executable === "vitest" && ["list", "init"].includes(subcommand)) return undefined
+  if (executable === "tsc" && tokens.some((token) => token === "-v" || token === "--init")) return undefined
+  if (executable === "go" && tokens.some((token) => /^--?(?:c|list|n)(?:=|$)/.test(token))) return undefined
   if (["cargo", "go"].includes(executable) && (subcommand === "test" || subcommand === "build")) return subcommand
   if (executable === "vite" && subcommand === "build") return "build"
   if (["vitest", "jest", "pytest"].includes(executable) || (executable === "node" && subcommand === "--test")) return "test"
@@ -1368,6 +1378,31 @@ function verificationKind(command: string): string | undefined {
   return undefined
 }
 
+function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
+  let completed: boolean | undefined
+  let discovered: boolean | undefined
+  for (const [raw] of output.matchAll(/[^\r\n]+/g)) {
+    const line = (raw.includes("\x1b") ? plainTerminalText(raw) : raw).trim()
+    if (/^(?:[#ℹ]\s+fail\s+[1-9]\d*\b|test result: FAILED\.)/i.test(line)) return "failed"
+    const pytest = /^=*\s*\d+\s+(?:passed|skipped|failed|deselected|errors?)\b.*\bin [\d.]+s\b/i.test(line)
+    if (pytest || /^(?:Tests|Test Files|Test Suites):?\s+\d+\s+(?:failed|passed|skipped|todo)\b/i.test(line)) {
+      if (/\b[1-9]\d*\s+(?:failed|errors?)\b/i.test(line)) return "failed"
+      if (pytest || /^Tests\b/i.test(line)) completed ||= /\b[1-9]\d*\s+passed\b/i.test(line)
+      continue
+    }
+    if (/\b(?:no test files found|no tests (?:found|ran|collected))\b|\[(?:no test files|no tests to run)\]/i.test(line)) {
+      discovered ??= false
+      continue
+    }
+    if (/^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s|$)/.test(line)) completed = true
+    const passed = /^(?:[#ℹ]\s+pass\s+(\d+)\b|(?:test result: ok\.\s+)?(\d+)(?:\s+tests?)?\s+passed\b)/i.exec(line)
+    if (passed) completed ||= Number(passed[1] ?? passed[2]) > 0
+    const count = /^(?:[#ℹ]\s+)?tests\s+(\d+)\b|\b(\d+)\s+tests?\b/i.exec(line)
+    if (count) discovered ||= Number(count[1] ?? count[2]) > 0
+  }
+  return (completed ?? discovered) === false ? "no_tests" : undefined
+}
+
 export function shellVerificationReceipt(args: {
   readonly command: string
   readonly exitCode: number
@@ -1375,11 +1410,11 @@ export function shellVerificationReceipt(args: {
 }): ShellVerificationReceipt | undefined {
   const kind = verificationKind(args.command)
   if (!kind) return undefined
-  const noTests = kind === "test" && /\b(?:no test files found|no tests (?:found|ran|collected)|0 tests?)\b/i.test(args.output)
+  const problem = kind === "test" ? testSummaryProblem(args.output) : undefined
   return {
     kind,
     family: kind,
-    status: noTests ? "no_tests" : args.exitCode === 0 ? "passed" : "failed",
+    status: problem ?? (args.exitCode === 0 ? "passed" : "failed"),
     exitCode: args.exitCode,
   }
 }

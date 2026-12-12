@@ -909,6 +909,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         }),
       )
       assert.deepEqual([build.success, build.verification?.status], [true, "passed"])
+      const emptySuite = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test" }))
+      assert.deepEqual([emptySuite.success, emptySuite.verification?.status], [true, "no_tests"])
 
       const exactLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: "node -e \"for (let i = 1; i <= 300; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
@@ -1023,6 +1025,37 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       assert.equal(shellVerificationReceipt({ command: "pnpm exec vitest list", exitCode: 0, output: "one test" }), undefined)
       assert.equal(shellVerificationReceipt({ command: "pnpm exec test -e index.ts", exitCode: 0, output: "" }), undefined)
       assert.equal(shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "0 tests" })?.status, "no_tests")
+      const reports = [
+        ["node --test", "# tests 0", 0, "no_tests"],
+        ["node --test", "\x1b[34mℹ tests 0\x1b[39m", 0, "no_tests"],
+        ["node --test", "ℹ tests 3\nℹ pass 0\nℹ skipped 3", 0, "no_tests"],
+        ["pnpm test", "# tests 3\n# pass 2\n# fail 1", 0, "failed"],
+        ["pnpm test", "Ran 0 tests in 0.001s\nOK", 0, "no_tests"],
+        ["pnpm exec vitest run", "Tests  28 skipped (28)", 0, "no_tests"],
+        ["pnpm exec vitest run", "Test Files  1 failed | 1 skipped (2)\nTests  28 skipped (28)", 1, "failed"],
+        ["pnpm exec jest", "Tests:  5 skipped, 2 passed, 7 total", 0, "passed"],
+        ["go test ./...", "? \tproject/a\t[no test files]\nok\tproject/b\t0.002s [no tests to run]", 0, "no_tests"],
+        ["go test ./...", "ok\tproject/a\t(cached)\n? \tproject/b\t[no test files]", 0, "passed"],
+        ["cargo test", "running 3 tests\ntest result: ok. 0 passed; 0 failed; 3 ignored", 0, "no_tests"],
+        ["cargo test", "running 0 tests\ntest result: ok. 0 passed; 0 failed\nrunning 4 tests\ntest result: ok. 4 passed; 0 failed", 0, "passed"],
+        ["cargo test", "running 0 tests\ntest result: FAILED. 1 passed; 1 failed", 101, "failed"],
+        ["pytest", "no tests ran in 0.01s", 5, "no_tests"],
+        ["pytest -q", "1 skipped in 0.01s", 0, "no_tests"],
+        ["pytest", "=== 3 skipped, 10 deselected in 0.07s ===", 0, "no_tests"],
+        ["pytest", "=== 2 passed, 1 skipped in 0.19s ===", 0, "passed"],
+        ["pnpm -w test", "Tests  4 passed (4)\nNo test files found", 0, "passed"],
+        ["npm -w client test", "3 tests passed", 1, "failed"],
+      ] as const
+      for (const [command, output, exitCode, status] of reports) {
+        assert.equal(shellVerificationReceipt({ command, exitCode, output })?.status, status, command)
+      }
+      for (const command of [
+        '"pnpm" test', "cargo test --no-run", "cargo test -- --list", "go test -c", "go test -list=.",
+        "pnpm exec tsc --listFilesOnly", "pnpm exec jest --listTests=true", "go test -n ./...",
+        "tsc -v", "tsc --init", "eslint --print-config main.ts", "pytest --collectonly",
+      ]) {
+        assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: "" }), undefined)
+      }
 
       try check(() => {
         assert.equal(forbidden.success, false)

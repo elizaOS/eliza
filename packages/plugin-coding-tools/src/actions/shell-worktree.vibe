@@ -480,8 +480,8 @@ export const shellAction: Action = gatedCodingAction(defineAction(shellTool, {
   cacheScope: "agent",
   toolSchemaStrict: true,
   similes: ["BASH", "RUN_COMMAND", "EXEC", "TERMINAL"],
-  description: "Run shell commands with bounded tail output and artifact paging, manage background jobs, or view/clear shell history.",
-  descriptionCompressed: "Run commands, page artifacts, manage background jobs and history.",
+  description: "Run shell commands, page output artifacts, manage background jobs and review or clear history. Check changes after the last edit. Claim a check passed only when it succeeded and verification.status is passed. If no tests ran, try a relevant suite or report the gap.",
+  descriptionCompressed: "Run commands, page artifacts, manage jobs and history. Verify after edits. Only verification.status passed confirms a check.",
   assumed: "Run",
   aliases: {
     exec: "Run",
