@@ -320,9 +320,10 @@ effect function recentCalls(plugin: PhoneNativePlugin, ask: RecentCallsAsk) {
 effect function phoneInfo(plugin: PhoneNativePlugin): PhoneInfo!(BridgeUnavailable | NativeRejection | MalformedReply) {
   const info = try reply("phoneInfo", Info, () => plugin.phoneInfo())
   const subscriptions = new Set(info.lines.map((line) => line.subscriptionId))
+  const slots = new Set(info.lines.map((line) => line.slot))
   const ordered = info.lines.every((line, index) => index === 0 || (info.lines[index - 1]?.slot ?? 0) <= line.slot)
   const followed = linesFollowAccess({ ...info.access }, info.lines.map((line) => ({ hasNumber: line.number !== null, hasIccid: line.iccid !== null, hasImei: line.imei !== null })))
-  if (subscriptions.size !== info.lines.length || !ordered || !followed) {
+  if (subscriptions.size !== info.lines.length || slots.size !== info.lines.length || !ordered || !followed) {
     try malformed("phoneInfo", "The lines do not follow the access Android granted")
   }
   return { access: { ...info.access }, lines: info.lines.map((line) => ({ ...line })) }

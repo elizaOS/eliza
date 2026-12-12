@@ -1,0 +1,13 @@
+// spec/os/android/phone.md, "Story: See my SIM lines without guesses"
+import { assert, it } from "@effect/vitest"
+import { phoneClient } from "../src/bridges/phone.vibe"
+
+it.effect("two lines cannot sit in one SIM slot (spec/os/android/phone.md, 'Story: See my SIM lines without guesses')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const line = (subscriptionId: number, slot: number) => ({ subscriptionId, slot, displayName: "SIM", carrierName: "Carrier", number: null, countryIso: null, networkType: "unknown", roaming: null, signalLevel: null, embedded: false, iccid: null, imei: null })
+    const client = (lines: unknown) => phoneClient({ phoneInfo: async () => ({ access: { phoneState: false, phoneNumbers: false, deviceIdentifiers: false }, lines }) } as never, {} as never)
+    assert.strictEqual(try promise(() => failureOf(client([line(1, 0), line(2, 0)]).phoneInfo())), "MalformedReply")
+    const kept = try promise(() => client([line(1, 0), line(2, 1)]).phoneInfo())
+    assert.strictEqual(kept.lines.length, 2)
+  })
