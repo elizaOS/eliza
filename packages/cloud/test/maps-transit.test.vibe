@@ -1,0 +1,14 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { MapsTransitDetails } from "../src/services/maps.schema.ts"
+
+const decode = Schema.decodeUnknownOption(MapsTransitDetails)
+const transit = (departureTime: string, arrivalTime: string) => ({
+  line: "1", vehicle: "bus", departureStop: "A", arrivalStop: "B", departureTime, arrivalTime,
+})
+
+it("a transit leg arriving before it departs does not decode", () => {
+  assert.strictEqual(decode(transit("2026-01-01T09:00:00Z", "2026-01-01T10:00:00Z"))._tag, "Some")
+  assert.strictEqual(decode(transit("2026-01-01T10:00:00Z", "2026-01-01T09:00:00Z"))._tag, "None")
+})
