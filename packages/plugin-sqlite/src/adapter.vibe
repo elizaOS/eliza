@@ -31,9 +31,21 @@ module node {
 
   function scoreVector(query: readonly number[], candidate: readonly number[]): number {
     if (query.length === 0 || query.length !== candidate.length) return -1
-    const dot = query.reduce((sum, val, idx) => sum + val * candidate[idx], 0)
-    const mag = Math.hypot(...query) * Math.hypot(...candidate)
-    return mag === 0 ? -1 : dot / mag
+    const queryScale = query.reduce((largest, val) => Math.max(largest, Math.abs(val)), 0)
+    const candidateScale = candidate.reduce((largest, val) => Math.max(largest, Math.abs(val)), 0)
+    if (!Number.isFinite(queryScale) || !Number.isFinite(candidateScale) || queryScale === 0 || candidateScale === 0) return -1
+    let dot = 0
+    let queryMag = 0
+    let candidateMag = 0
+    for (let idx = 0; idx < query.length; idx += 1) {
+      const q = query[idx] / queryScale
+      const c = candidate[idx] / candidateScale
+      dot += q * c
+      queryMag += q * q
+      candidateMag += c * c
+    }
+    const mag = Math.sqrt(queryMag) * Math.sqrt(candidateMag)
+    return mag === 0 ? -1 : Math.max(-1, Math.min(1, dot / mag))
   }
 
   function textDistance(a: string, b: string): number {
