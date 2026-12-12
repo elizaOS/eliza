@@ -1749,7 +1749,6 @@ if [ -f "${advisory}" ]; then echo "RUSTSEC-2026-1234"; exit 1; fi
     const realHome = origHome || os.homedir();
     const realCargo = execFileSync("which", ["cargo"], { encoding: "utf8" }).trim();
     const realRustc = execFileSync("which", ["rustc"], { encoding: "utf8" }).trim();
-    const realClippy = spawnSync("which", ["cargo-clippy"], { encoding: "utf8" });
 
     try {
       process.env.CARGO_HOME = path.join(mockHome, ".cargo");
@@ -1758,7 +1757,10 @@ if [ -f "${advisory}" ]; then echo "RUSTSEC-2026-1234"; exit 1; fi
 
       fs.symlinkSync(realCargo, path.join(mockBinDir, "cargo"));
       fs.symlinkSync(realRustc, path.join(mockBinDir, "rustc"));
-      if (realClippy.status === 0) fs.symlinkSync(realClippy.stdout.trim(), path.join(mockBinDir, "cargo-clippy"));
+      for (const tool of ["cargo-clippy", "clippy-driver"]) {
+        const binary = spawnSync("which", [tool], { encoding: "utf8" });
+        if (binary.status === 0) fs.symlinkSync(binary.stdout.trim(), path.join(mockBinDir, tool));
+      }
       process.env.PATH = `${mockBinDir}${path.delimiter}/usr/bin${path.delimiter}/bin`;
 
       const missingFmt = await rustTarget.typecheck({
