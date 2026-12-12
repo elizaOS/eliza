@@ -26,6 +26,7 @@ import {
 import { writeEvidenceBundle } from "./evidence.ts";
 import {
   assertionFailure,
+  DEFAULT_QA_TIMEOUT_MS,
   detectMissingPrebuildRemediation,
   matchAssertionToTestName,
   resolvePolyglotStoryTests,
@@ -59,6 +60,8 @@ Story-driven cached QA engine keyed to spec/**/*.md stories.
       Execute polyglot QA runners (Vitest, Cargo/nextest, pytest, Foundry, Swift, Gradle)
       only on test files linked to selected non-cached stories, recording pass/fail receipts
       in .cache/qa/receipts.json and writing structured failure evidence bundles under .cache/qa/evidence/.
+      For long runs, set VIBESTACK_QA_TIMEOUT_MS to the limit per runner process in milliseconds
+      (default ${DEFAULT_QA_TIMEOUT_MS}). Individual test deadlines still apply.
 
   record --story <id-or-query> --status <pass|fail> [--evidence <path>] [--note <text>] [--branch <name>] [--json]
       Record an exploratory or visual QA receipt keyed to the story's current fingerprint.
@@ -756,15 +759,17 @@ async function executeQaRun(
       const batch = batchByFile.get(testFile);
       if (batch?.remediation) runnerRemediations.add(batch.remediation);
       const fileRes = allFileResults.get(testFile);
-      if (!fileRes) {
+      if (!fileRes || batch?.timedOut) {
         storyPassed = false;
         const runnerLabel = !batch || batch.runnerId === "vitest" ? "Vitest" : batch.runnerId;
         const fallbackMsg = `${batch?.stderr ?? ""}\n${batch?.stdout ?? ""}`.trim().slice(-2000);
         const prefix = batch?.timedOut
-          ? `${runnerLabel} batch timed out (${testFile})`
+          ? `${runnerLabel} batch timed out after ${batch.timeoutMs}ms. For longer runs, increase VIBESTACK_QA_TIMEOUT_MS per process (${testFile})`
           : `test file was not executed by ${runnerLabel} (${testFile})`;
-        storyMessages.push(fallbackMsg ? `${prefix}: ${fallbackMsg}` : prefix);
-        continue;
+        const message = fallbackMsg ? `${prefix}: ${fallbackMsg}` : prefix;
+        if (batch?.timedOut) storyMessages.unshift(message);
+        else storyMessages.push(message);
+        if (!fileRes) continue;
       }
 
       const attributed = attributeStoryFileOutcome(
@@ -783,8 +788,8 @@ async function executeQaRun(
         storyPassed = false;
         storyMessages.push(...attributed.messages);
       }
-      if (batch && (batch.timedOut || batch.exitCode !== 0 || batch.reportSuccess === false)
-        && (batch.timedOut || ![...batch.fileResults.values()].some((result) => !result.passed))) {
+      if (batch && !batch.timedOut && (batch.exitCode !== 0 || batch.reportSuccess === false)
+        && ![...batch.fileResults.values()].some((result) => !result.passed)) {
         storyPassed = false;
         const tail = `${batch.stderr}\n${batch.stdout}`.trim().slice(-2000);
         const prefix = `${batch.runnerId} batch exited with code ${batch.exitCode} (${testFile})`;
