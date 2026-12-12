@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { MalformedReply } from "../../src/bridges/bridge.vibe"
 import { CloudRefused, cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
 import { SignInRefused, signInClient, signInCode } from "../../src/bridges/sign-in.vibe"
-import type { CredentialId, EnvironmentName, SignInAttempt, SignInRequest } from "../../src/bridges/definitions/sign-in.ts"
+import type { CredentialId, EnvironmentName, SignInAttempt, SignInRequest, SignInVerdict } from "../../src/bridges/definitions/sign-in.ts"
 
 module android {
   import { CapacitorException } from "@capacitor/core"
@@ -188,11 +188,16 @@ it.live("Sign in with a code, Google or a second factor (spec/os/signIn/flow.md,
 it.live('Report Google consent separately from a successful sign-in (spec/os/signIn/flow.md, "A Google refusal never fails the sign-in, and a scoped picker sign-in always says what became of Google")', () => effect {
   const phone = device()
   const client = signInClient(androidSignIn(phone))
-  const outcomes: unknown[] = []
-  try promise(() => client.addListener("signInSettled", (event) => { outcomes.push(event.verdict) }))
+  const outcomes: SignInVerdict[] = []
+  const reported = Promise.withResolvers<void>()
+  const handle = try promise(() => client.addListener("signInSettled", (event) => {
+    outcomes.push(event.verdict)
+    if (outcomes.length === 2) reported.resolve()
+  }))
   announce(phone, "signInSettled", { request: 1, attempt: 1, verdict: "signed-in-as", credentialId: "key-1", google: "refused" })
   announce(phone, "signInSettled", { request: 2, attempt: 2, verdict: "signed-in-as", credentialId: "key-2", google: "connected" })
-  try sleep("10 millis")
+  try promise(() => reported.promise)
+  try promise(() => handle.remove())
   assert.deepStrictEqual(outcomes, [
     { kind: "SignedInAs", credentialId: "key-1", google: "GoogleRefused" },
     { kind: "SignedInAs", credentialId: "key-2", google: "GoogleConnected" },

@@ -1,3 +1,4 @@
+// spec/os/browser/surface/profiles.md, "Story: Keep two sites' storage apart unless I share a profile"; spec/os/browser/surface/profiles.md, "Story: Sign the device out of websites"
 package ai.eliza.plugins.browsersurface;
 
 import java.util.ArrayList;
