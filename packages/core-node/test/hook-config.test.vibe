@@ -1,0 +1,13 @@
+// spec/core/hookService.md, "Eligibility returns every failure in source order and caches successful binary probes"
+import { assert, it } from "@effect/vitest"
+import { HookService } from "../src/services/hook.vibe"
+
+it.live("A hook config requirement is met only by a value the config itself carries (spec/core/hookService.md, \"Eligibility returns every failure in source order and caches successful binary probes\")", () => effect {
+  const hooks = new HookService()
+  for (const path of ["constructor", "toString", "nested.constructor", "__proto__"]) {
+    const result = hooks.checkRequirements({ config: [path] }, { nested: {} })
+    assert.isFalse(result.eligible, path)
+  }
+  assert.isTrue(hooks.checkRequirements({ config: ["nested.enabled"] }, { nested: { enabled: true } }).eligible)
+  assert.isFalse(hooks.checkRequirements({ config: ["nested.enabled"] }, { nested: { enabled: false } }).eligible)
+})
