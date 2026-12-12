@@ -21,6 +21,7 @@ import {
   appendCodingFeedback,
   appendCodingIteration,
   availableToolsProvider,
+  capTranscriptForChat,
   classifyDestructiveCommand,
   classifyStdinTarget,
   codingToolsPlugin,
@@ -44,6 +45,7 @@ import {
   shellHistoryProvider,
   shellVerificationReceipt,
   splitShellArgs,
+  summarizeShellCommand,
   truncateHead,
   truncateTail,
   type CommandHistoryEntry,
@@ -1495,6 +1497,16 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepEqual([longTail.shownLines, longTail.startLine, longTail.endLine], [1, 1, 1])
         assert.equal(longLastLine.text, "x".repeat(63) + "\n")
         assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
+        assert.equal(capTranscriptForChat("a".repeat(5_000), 1_500).length <= 1_500, true)
+        for (let offset = 900; offset <= 1_050; offset += 1) {
+          const capped = capTranscriptForChat("a".repeat(offset) + "\u{1F600}" + "b".repeat(3_000), 1_500)
+          assert.equal(capped.length <= 1_500 && capped.isWellFormed(), true)
+        }
+        for (let tail = 450; tail <= 600; tail += 1) {
+          const capped = capTranscriptForChat("a".repeat(3_000) + "\u{1F600}" + "b".repeat(tail), 1_500)
+          assert.equal(capped.length <= 1_500 && capped.isWellFormed(), true)
+        }
+        assert.equal(summarizeShellCommand("x".repeat(76) + "\u{1F600}" + "y".repeat(20))?.isWellFormed(), true)
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)

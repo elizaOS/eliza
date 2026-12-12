@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
 import type { ActionResult, Handled, IAgentRuntime, ProviderDataRecord, Refused } from "@elizaos/core"
-import { toWellFormedUnicode } from "@elizaos/core"
+import { tailWellFormed, toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
 import { projectOutput } from "../../gen/codingTools.effect.vibe"
 import { FAILURE_TEXT_PREFIX, type ActionResultData, type ToolFailure } from "../types.vibe"
 
@@ -159,11 +159,15 @@ export function fencePreformatted(text: string): string {
 }
 
 export function capTranscriptForChat(text: string, maxChars = 1500): string {
-  if (text.length <= maxChars) return text
-  const headBudget = Math.floor(maxChars * 0.65)
-  const tailBudget = maxChars - headBudget
-  const head = text.slice(0, headBudget)
-  const tail = text.slice(-tailBudget)
+  const budget = Math.floor(maxChars)
+  if (text.length <= budget) return text
+  const markerReserve = `\n... [${text.split("\n").length} lines omitted] ...\n`.length
+  const contentBudget = budget - markerReserve
+  if (contentBudget <= 0) return truncateWellFormed(text, budget)
+  const headBudget = Math.floor(contentBudget * 0.65)
+  const tailBudget = contentBudget - headBudget
+  const head = truncateWellFormed(text, headBudget)
+  const tail = tailWellFormed(text, tailBudget)
   const headEnd = head.lastIndexOf("\n")
   const tailStart = tail.indexOf("\n")
   const headPart = headEnd > 0 ? head.slice(0, headEnd) : head
@@ -262,7 +266,7 @@ export function summarizeFileOperation(params: Record<string, unknown>): string 
 export function summarizeShellCommand(redactedCommand: unknown): string | undefined {
   if (typeof redactedCommand !== "string" || redactedCommand.trim().length === 0) return undefined
   const compact = preserveSummaryText(redactedCommand)
-  const clipped = compact.length > 80 ? `${compact.slice(0, 77)}...` : compact
+  const clipped = compact.length > 80 ? `${truncateWellFormed(compact, 77)}...` : compact
   return `ran \`${clipped}\``
 }
 
