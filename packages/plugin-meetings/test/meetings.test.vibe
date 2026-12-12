@@ -503,7 +503,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
     },
   )
 
-  it.effect('Enforce byte limits, atomic validation before media persistence, and bounded transcript windows (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () =>
+  it.effect('Enforce byte limits, atomic validation before media persistence, and bounded transcript windows (spec/meetings/import.md, \"Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows\")', () =>
     effect {
       const stateDir = try Effect.try(() => createTempStateDir())
       const vttBody = [
@@ -1150,4 +1150,22 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.tryPromise(() => service.stop())
     },
   )
+})
+
+it.effect("Merge Zoom participants whose ids and names carry surrounding spaces (spec/meetings/import.md, \"Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows\")", () => effect {
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+  const imported = try tryPromise(() => importZoomCloudMeeting({
+    meetingId: "123456789",
+    accessToken: "tok-secret-123",
+    apiBaseUrl: "https://zoom.example.test/v2",
+    fetchImpl: async (input) => {
+      const url = String(input)
+      if (url.includes("/participants")) return json({ participants: [{ id: " u1 ", name: " Alice " }, { id: "u1", name: "Alice" }] })
+      if (url.endsWith("/recordings")) return json({ id: "123456789", recording_files: [] })
+      return json({ id: "123456789", uuid: "uuid-123", topic: "Sync" })
+    },
+  }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(imported.artifact.platformParticipants.map((participant) => [participant.id, participant.displayName]), [["u1", "Alice"]])
+  })
 })
