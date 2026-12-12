@@ -1,0 +1,56 @@
+import { assert, describe, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+
+const agentId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+const rows = [1, 2, 3, 4, 5].map((n) => ({
+  id: `00000000-0000-4000-8000-00000000000${n}`,
+  channel: "telegram",
+  senderId: `sender-${n}`,
+  code: `CODE${n}`,
+  createdAt: new Date(Date.now() - (6 - n) * 1000),
+  lastSeenAt: new Date(),
+  agentId,
+}))
+const entries = rows.map(({ code: _code, lastSeenAt: _lastSeenAt, ...entry }) => entry)
+
+function page<T extends { createdAt: Date }>(items: T[], query: { limit?: number; offset?: number; order?: string; createdAfter?: Date }) {
+  let out = [...items]
+  if (query.createdAfter) out = out.filter((item) => item.createdAt.getTime() > query.createdAfter!.getTime())
+  if (query.order === "newest") out.reverse()
+  const offset = query.offset ?? 0
+  return out.slice(offset, query.limit === undefined ? undefined : offset + query.limit)
+}
+
+const runtime = {
+  agentId,
+  logger: { info: () => {}, warn: () => {} },
+  getPairingRequests: async (queries: never[]) =>
+    queries.map((query: never) => ({ channel: "telegram", agentId, requests: page(rows, query) })),
+  getPairingAllowlists: async (queries: never[]) =>
+    queries.map((query: never) => ({ channel: "telegram", agentId, entries: page(entries, query) })),
+}
+
+describe("pairing page pagination", () => {
+  it("returns the second page and reports more rows", async () => {
+    const service = new PairingService(runtime as never)
+    const first = await service.listPendingRequestsPage("telegram" as never, { limit: 2, offset: 0 })
+    assert.deepStrictEqual(first.items.map((item) => item.senderId), ["sender-5", "sender-4"])
+    assert.strictEqual(first.hasMore, true)
+    assert.strictEqual(first.nextOffset, 2)
+    const second = await service.listPendingRequestsPage("telegram" as never, { limit: 2, offset: 2 })
+    assert.deepStrictEqual(second.items.map((item) => item.senderId), ["sender-3", "sender-2"])
+    assert.strictEqual(second.hasMore, true)
+    assert.strictEqual(second.nextOffset, 4)
+    const last = await service.listPendingRequestsPage("telegram" as never, { limit: 2, offset: 4 })
+    assert.deepStrictEqual(last.items.map((item) => item.senderId), ["sender-1"])
+    assert.strictEqual(last.hasMore, false)
+    assert.strictEqual(last.nextOffset, null)
+  })
+
+  it("pages the allowlist the same way", async () => {
+    const service = new PairingService(runtime as never)
+    const second = await service.getAllowlistPage("telegram" as never, { limit: 2, offset: 2 })
+    assert.deepStrictEqual(second.items.map((item) => item.senderId), ["sender-3", "sender-2"])
+    assert.strictEqual(second.hasMore, true)
+  })
+})
