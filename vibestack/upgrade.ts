@@ -545,11 +545,22 @@ function updateGitignore(root: string, dryRun = false, warn: (message: string) =
 
 function toolchainPins(assets: PackageAssets): Record<string, string> {
   const pkg = assets.packageJson as Record<string, Record<string, string> | undefined>;
-  return {
+  const pins = {
     ...(pkg.dependencies ?? {}),
     ...(pkg.peerDependencies ?? {}),
     ...(pkg.devDependencies ?? {}),
   };
+  const catalog = [...ALIGNED_PINS, "@types/node"].filter((name) => fromDefaultCatalog(pins[name]));
+  if (catalog.length) {
+    const file = path.join(assets.pkgRoot, "pnpm-workspace.yaml");
+    const workspace = blockStyleCatalog(fs.readFileSync(file, "utf8"));
+    for (const name of catalog) {
+      const version = workspace && yamlPin(workspace, "catalog", name)?.value;
+      if (!version || version.startsWith("catalog:")) throw new Error(`Missing concrete pin for ${name} in ${file}`);
+      pins[name] = version;
+    }
+  }
+  return pins;
 }
 
 const NON_JS_TARGETS = new Set<TargetLang>(["rust", "python", "solidity", "solana", "swift", "kotlin", "specs-only"]);
@@ -963,17 +974,24 @@ function blockStyleCatalog(content: string): string | undefined {
 /** How a change to pnpm-workspace.yaml's default catalog is named: after the way the file writes it. */
 const catalogName = (content: string) => yamlBlock(content.split(/\r?\n/), "catalog")?.parent === undefined ? "catalog" : "catalogs.default";
 
-function replaceYamlPin(content: string, section: "catalog" | "overrides", pkg: string, nextValue: string | undefined): { text: string; changed: boolean; found: boolean } {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+function yamlPin(content: string, section: "catalog" | "overrides", pkg: string) {
   const lines = content.split(/\r?\n/);
   const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const keyPattern = new RegExp(`^(\\s+)(["']?${escaped}["']?):\\s*(.+?)\\s*$`);
   const block = yamlBlock(lines, section);
   const at = block ? lines.findIndex((line, i) => i > block.header && i < block.end && keyPattern.test(line)) : -1;
-  if (!block || at < 0) return { text: content, changed: false, found: false };
+  if (!block || at < 0) return undefined;
   const match = keyPattern.exec(lines[at]!)!;
+  return { lines, block, at, match, value: match[3]!.replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "") };
+}
+
+function replaceYamlPin(content: string, section: "catalog" | "overrides", pkg: string, nextValue: string | undefined): { text: string; changed: boolean; found: boolean } {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const pin = yamlPin(content, section, pkg);
+  if (!pin) return { text: content, changed: false, found: false };
+  const { lines, block, at, match, value } = pin;
   if (nextValue !== undefined) {
-    if (match[3]!.replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "") === nextValue) return { text: content, changed: false, found: true };
+    if (value === nextValue) return { text: content, changed: false, found: true };
     lines[at] = `${match[1]}${match[2]}: ${formatYamlScalar(nextValue)}`;
     return { text: lines.join(eol), changed: true, found: true };
   }
