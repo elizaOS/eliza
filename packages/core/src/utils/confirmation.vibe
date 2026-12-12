@@ -183,7 +183,7 @@ function buildCacheKey(
   actionName: string,
   pendingKey: string,
 ): string {
-  return `confirmation:${roomId}:${userId}:${actionName}:${pendingKey}`
+  return `confirmation:${JSON.stringify([roomId, userId, actionName, pendingKey])}`
 }
 
 export function isAffirmativeConfirmationReply(message: Memory): boolean {
