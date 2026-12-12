@@ -75,6 +75,14 @@ effect function registerRegistryEntry(entry: RegistryEntry) {
     ? normalizeConnectorAuth(parsed.data)
     : parsed.data
   const entries = runtimeEntries()
+  if (normalized.npmName) {
+    const clash = entries.find((e) => e.id !== normalized.id && e.npmName === normalized.npmName)
+    if (clash !== undefined) {
+      throw new InvalidRegistryEntry({
+        message: `registerRegistryEntry: duplicate npmName "${normalized.npmName}" claimed by both ${clash.id} and ${normalized.id}`,
+      })
+    }
+  }
   const idx = entries.findIndex((e) => e.id === normalized.id)
   const position = idx >= 0 ? idx : entries.length
   entries[position] = normalized
