@@ -27,6 +27,9 @@ function isValidDomain(domain: string): boolean {
   if (labels.length < 2) return false
   const tld = labels[labels.length - 1] ?? ""
   if (tld.length < 2 || tld.length > 63) return false
+  // A top-level domain is never all-numeric; without this an address
+  // like ana@example.123 (or a dotted-quad fragment) reads as a mailbox.
+  if (/^[0-9]+$/.test(tld)) return false
   return labels.every((label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"))
 }
 
