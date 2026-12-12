@@ -1,5 +1,5 @@
 {
-  "revision": "91b8e07a0b8b80c714868f8bdc20965c8e26dd80",
+  "revision": "39f5d0e60a9919bfb5f570e0c6dd77cf76494fee",
   "command": "node vibestack/spec.ts qa trace --json",
   "exitCode": 1,
   "summary": {
@@ -9,7 +9,7 @@
     "modelOnly": 1,
     "incomplete": 8
   },
-  "scope": "Agent, coding tools and orchestrator plus all unlinked stories across the workspace. These links measure discovery. A new checkout has no execution receipts.",
+  "scope": "Agent, coding tools and orchestrator plus all unlinked stories across the workspace. These links measure discovery. Execution receipts are counted separately from links.",
   "stories": [
     {
       "id": "spec/agent/access/auth.md, \"Story: Admit only the supervising host\"",

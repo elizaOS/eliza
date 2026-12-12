@@ -257,3 +257,80 @@ Integrated bundle QA after all build tasks passed on the tree shared by 5eeedbfd
 node vibestack/spec.ts qa run --no-cache --changed --base 5a82791646c9fffbf434915565d12320f1f9b21e --story 'Ship one agent bundle whose contents and actions are known' --json
 Files: packages/agent-host/test/bundle-smoke.test.vibe, packages/agent-host/test/bundle.test.vibe
 Vitest batch timed out after 300 seconds. Total including planning and cleanup was 400967 ms. No passing receipt. No surviving process in the original test process group.
+
+Eliza f70aadc35f, separate unfiltered test run before moving the citations
+pnpm -C packages/agent-host test test/bundle.test.vibe test/bundle-smoke.test.vibe --maxWorkers=2
+Test Files  2 passed (2)
+Tests  10 passed (10)
+
+Static template titles, VibeStack e5eacc4 to ef9d0b7
+pnpm --filter vibestack test src/qa/test/qa.test.ts --maxWorkers=1 -t "uses surgical Vitest|runs the exact sibling|dynamic titles"
+AssertionError: expected undefined to be '^alpha flow > ' // Object.is equality
+Test Files  1 passed (1)
+Tests  3 passed | 40 skipped (43)
+Full package QA: pnpm --filter vibestack test src/qa/test --maxWorkers=1
+Test Files  2 passed (2)
+Tests  64 passed | 16 skipped (80)
+The template passed pnpm check and all four stories passed the uncached QA run.
+
+Eliza bundle selection before
+Story: Ship one agent bundle whose contents and actions are known
+packages/agent-host/test/bundle-smoke.test.vibe whole file [
+  'A product plugin that fails init fails the loa',
+  'The bundle entry runs the smoke command over t',
+  'The load smoke loads the listed and product pl'
+]
+packages/agent-host/test/bundle.test.vibe whole file [
+  'A build from the source root ships the product',
+  'A build that lists the product plugin among th',
+  'The payload refuses weights, addons and, witho',
+  'test at line 131'
+]
+Story: Start the agent from my own entry with my device's services
+packages/agent-host/test/bundle.test.vibe whole file [ 'test at line 131', 'test at line 145' ]
+After
+Story: Ship one agent bundle whose contents and actions are known
+packages/agent-host/test/bundle-smoke.test.vibe whole file [
+  'A product plugin that fails init fails the loa',
+  'The bundle entry runs the smoke command over t',
+  'The load smoke loads the listed and product pl'
+]
+packages/agent-host/test/bundle.test.vibe filtered [
+  'A build from the source root ships the product',
+  'A build that lists the product plugin among th',
+  'A consumer entry inside a named source package',
+  'The payload refuses weights, addons and, witho'
+]
+Story: Start the agent from my own entry with my device's services
+packages/agent-host/test/bundle.test.vibe filtered [
+  'A consumer entry inside a named source package',
+  "A consumer entry's host services are built ove"
+]
+All six file-level citations remain attached to their specific tests.
+The Eliza port and generic selector patch share Git patch id 2d6827c34ea892bf079d0753efb8b35263d7ac39.
+Eliza a54a8f4d47
+pnpm exec vitest run vibestack/qa/test --maxWorkers=1
+First run. The shared UI bindings journey hit the 120-second deadline. Full retry at the original deadline.
+Test Files  2 passed (2)
+Tests  68 passed | 15 skipped (83)
+ESLint passed on both QA files and the bundle journey. The bundle trace linked the one selected story. Its command exited 1 because the project contains other incomplete stories.
+
+Selection on the source tree of 39f5d0e60a while HEAD still pointed to f70aadc35f. The integration commit contains exactly these file contents and the reviewed manifest heading.
+node vibestack/spec.ts qa run --no-cache --changed --base f70aadc35fe4f7aeb93973d459263ca9de6d38d2 --story "Ship one agent bundle whose contents and actions are known" --json
+Status fail, total 368871 ms including discovery and receipt preparation.
+packages/agent-host/test/bundle-smoke.test.vibe
+packages/agent-host/test/bundle.test.vibe
+UnknownError: An error occurred in Effect.try
+The first run also logged a timeout for bundle.test.vibe in the story evidence before the next run replaced the summary.
+Status fail, total 372991 ms including discovery and receipt preparation.
+packages/agent-host/test/bundle-smoke.test.vibe
+packages/agent-host/test/bundle.test.vibe
+Vitest batch timed out in bundle.test.vibe
+
+Promotion diagnostics on f8a592697f
+https://github.com/elizaOS/eliza/actions/runs/48939904926
+Jobs 150581773239, 150581773372 and 150581773270 reported TS2304 at packages/plugin-elizacloud/src/models.vibe:94. The combined branch uses the shared encoder.
+
+Focused direct proof rerun on 69a07f1fbe
+pnpm test vibestack/targets/test/dafny-direct.test.ts --maxWorkers=1 --maxConcurrency=1 -t "verifies existing repo .proof.dfy|verifies examples/fullstack server.proof.dfy"
+Both examples hit the original 180-second limit.
