@@ -1891,6 +1891,7 @@ describe("WP3 Provider events (spec/cloud/billing/providerEvents.md, \"Story: Ap
     for (let hour = 2; hour <= 26; hour += 2) {
       try cloud.inside(drainProviderEvents(started + hour * 3_600_000))
     }
+    // spec/cloud/billing/providerEvents.md, "Story: Keep an event that cannot be applied until the provider sends it again"
     const deadLettered = try eventRow(cloud, failing.id)
     const revived = try deliver(cloud, failing)
     const pending = try eventRow(cloud, failing.id)

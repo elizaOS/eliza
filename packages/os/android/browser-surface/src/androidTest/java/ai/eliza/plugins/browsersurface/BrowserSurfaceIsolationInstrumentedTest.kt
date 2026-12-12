@@ -2,6 +2,7 @@
  * Proves on a real device or emulator that native Browser surfaces keep storage
  * isolated and yield rounded paint/input regions to host-rendered chrome.
  */
+// spec/os/browser/surface/profiles.md, "Two surfaces share a profile only when it is the keyed profile of their owner and key"; spec/os/browser/surface/lifecycle.md, "A page draws only inside its outer clip and takes input only where it draws, while shown, running and told the host's rects, and never on a rounded host rect"
 package ai.eliza.plugins.browsersurface
 
 import android.content.Context

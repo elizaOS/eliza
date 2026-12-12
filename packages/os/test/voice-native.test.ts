@@ -1,8 +1,39 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { expect, it } from "vitest";
+import { orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts";
 import { driver as indicatorLease } from "./drivers/os__voice__indicatorLease.ts";
 import { driver as invocation } from "./drivers/os__voice__invocation.ts";
 import { driver as microphone } from "./drivers/os__voice__microphone.ts";
 import { driver as speechOutput } from "./drivers/os__voice__speechOutput.ts";
+
+async function nativeVoice(journey: "listener" | "batch"): Promise<unknown> {
+  const main = "ai.eliza.voice.VoiceBoundaryJourney";
+  const classes = await orgJsonAdapterClasspath(main, [
+    "test/fixtures/voice", "android/sense/src/main/java", "android/voice-io/src/main/java",
+    "android/local-inference/speech-bridge/src/main/java",
+  ]);
+  const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java";
+  return JSON.parse(execFileSync(java, ["-cp", classes, main, journey], { encoding: "utf8", timeout: 120_000 }));
+}
+
+it('Stop capture when SystemUI fails to attribute recording and require a new start (spec/os/voice/listener.md, "Story: Listen only while the indicator shows it")', async () => {
+  expect(await nativeVoice("listener")).toEqual([
+    ["NONE", "LISTENING", true, true],
+    ["NONE", "LISTENING", true, true],
+    ["UNATTRIBUTED", "STOPPED_INDICATOR_LOST", false, false],
+    ["NONE", "STOPPED_INDICATOR_LOST", false, false],
+  ]);
+}, 180_000);
+
+it('Settle a recording or spoken reply once across throttling and key rotation (spec/os/voice/cloudSpeech.md, "Each batch transcription or synthesis settles once, and a refusal keeps its retry time"; spec/os/voice/cloudSpeech.md, "An open session and every waiting batch request run under the current key, and a key change ends them")', async () => {
+  expect(await nativeVoice("batch")).toEqual([
+    { tag: "BatchSettled", requestId: 1, verdict: { tag: "BatchFailed", failure: "RequestFailed", wait: { tag: "RetryAt", retryAtMs: 5000 } } },
+    { tag: "BatchSettled", requestId: 2, verdict: { tag: "BatchDone" } },
+    { tag: "BatchSettled", requestId: 3, verdict: { tag: "BatchFailed", failure: "AccountIneligible", wait: { tag: "NoWait" } } },
+    { tag: "BatchSettled", requestId: 4, verdict: { tag: "BatchCancelled" } },
+  ]);
+}, 180_000);
 
 it('Start voice from the current trusted gesture once (spec/os/voice/invocation.md, "Story: Start voice from a trusted gesture, once")', async () => {
   await using voice = invocation;

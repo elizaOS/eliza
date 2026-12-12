@@ -272,6 +272,7 @@ export effect function ensureServiceStarted(serviceType: ServiceTypeName | strin
     return first
   }
 
+  // spec/core/serviceAcquisitionResult.md, "Story: Explain a service acquisition failure with every original cause"
   const cause = new AggregateError(
     settled.flatMap((settledStart) => Result.isFailure(settledStart) ? [settledStart.failure.cause] : []),
     `All implementations of service ${serviceType} failed`,

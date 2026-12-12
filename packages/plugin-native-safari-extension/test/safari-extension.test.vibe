@@ -140,7 +140,7 @@ module node {
         })
         const button = document.querySelector(`button#${popupScripts.control}[data-story='spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"'][data-quint="mayCaptureSafariPage"]`)
         const question = document.querySelector("input")
-        if (!button || !question) throw new Error("Missing Safari capture control")
+        if (!(button instanceof page.HTMLButtonElement) || !question) throw new Error("Missing Safari capture control")
         if (popupScripts.control === "askBtn") question.value = "What is on this page?"
         button.click()
         await page.happyDOM.waitUntilComplete()

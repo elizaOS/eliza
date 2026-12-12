@@ -402,6 +402,7 @@ describe("Calendar screen navigation, presentation, isolation and refresh", () =
       const screen = try CalendarScreen.Machine
       const asked = try screen.send({ type: "askAccess" })
       expect(asked.out).toEqual([{ tag: "AskAccess" }])
+      // spec/core/permission.md, "Story: Ask for access"
       const denied = try screen.send({ type: "accessAnswered", grant: "Denied" })
       expect(CalendarScreen.canOpenSettings(denied.state)).toBe(true)
       expect((try screen.send({ type: "openSettings" })).out).toEqual([{ tag: "OpenCalendarSettings" }])

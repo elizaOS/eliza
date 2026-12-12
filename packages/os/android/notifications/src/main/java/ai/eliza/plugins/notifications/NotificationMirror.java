@@ -1,3 +1,4 @@
+// spec/os/android/notificationMirror.md, "A notice is admitted only from another app of my user, posted under its own UID, selected and with its current signer"
 package ai.eliza.plugins.notifications;
 
 import android.app.KeyguardManager;

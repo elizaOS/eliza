@@ -1,3 +1,6 @@
+import { driver as actors } from "./drivers/core__internalActors.ts";
+import { inferenceTimingRegistry } from "../src/inference-timing.vibe";
+import { TurnControllerRegistry } from "../src/runtime/turn-controller.vibe";
 import { expect, it } from "vitest";
 import { AgentRuntime } from "../src/runtime.vibe";
 import { ContextRegistry } from "../src/runtime/context-registry.vibe";
@@ -103,4 +106,51 @@ it("keeps the oldest matching channel adapter ahead of its fallback", () => {
   expect(registry.resolve?.("dm", "elsewhere", undefined)).toBe(fallback);
   registry.unregister("dm");
   expect(registry.list()).toEqual([]);
+});
+
+// spec/core/internalActors.md, "Story: Keep an internal actor registered while any owner still uses it"
+it("retains internal trust through one owner's repeated disposal but revokes the last reference", async () => {
+  await actors.reset();
+  const register = { type: "register", runtime: "runtime1", actor: "actor1" } as const;
+  expect(await actors.dispatch("app", register, "ExternalCaller")).toBe("refused");
+  expect(await actors.dispatch("app", register, "ManagedRuntime")).toBe("accepted");
+  expect(await actors.dispatch("app", register, "ManagedRuntime")).toBe("accepted");
+  for (const token of [1, 1, 2]) {
+    expect(await actors.dispatch("app", { type: "dispose", token }, "ManagedRuntime")).toBe("accepted");
+    expect((await actors.observe("app")).trustedPairs).toEqual(token === 1 ? ["runtime1\0actor1"] : []);
+  }
+});
+
+// spec/core/timingRegistry.md, "Story: Retain recent telemetry with explicit missing measurements"
+it("keeps missing timings out of latency histograms without dropping their turns", () => {
+  inferenceTimingRegistry.reset();
+  try {
+    const turn = {
+      turnId: "first", traceId: null, label: "read", roomId: null, modelProvider: null, t0EpochMs: 0,
+      closedAtEpochMs: null, totalMs: null, timeToFirstTokenMs: null, timeToFirstVisibleMs: null,
+      timeToReplyMs: null, timeToResponseFinalizedMs: null, spans: [], marks: [], byName: {}, anomalies: [],
+    };
+    inferenceTimingRegistry.record(turn);
+    inferenceTimingRegistry.record({ ...turn, turnId: "second", totalMs: 12 });
+    expect(inferenceTimingRegistry.recentTurns(2).map((item) => item.totalMs)).toEqual([null, 12]);
+    expect(inferenceTimingRegistry.recentTurns(1).map((item) => item.turnId)).toEqual(["second"]);
+    expect(inferenceTimingRegistry.derivedSummaries().totalMs).toMatchObject({ count: 1, min: 12, max: 12 });
+  } finally {
+    inferenceTimingRegistry.reset();
+  }
+});
+
+// spec/core/turnControllers.md, "Story: Observe lifecycle events without changing results"
+it("isolates a failing listener and stops delivery after unsubscription", async () => {
+  const turns = new TurnControllerRegistry();
+  const seen: string[] = [];
+  const remove = turns.onEvent(() => { throw new Error("observer failed"); });
+  const unsubscribe = turns.onEvent((event) => seen.push(event.type));
+  expect(await turns.runWith("room", async () => "reply")).toBe("reply");
+  expect(seen).toEqual(["started", "completed"]);
+  expect(turns.hasActiveTurn("room")).toBe(false);
+  remove();
+  unsubscribe();
+  await turns.runWith("room", async () => "again");
+  expect(seen).toEqual(["started", "completed"]);
 });
