@@ -484,8 +484,8 @@ export class TrajectoryLoggerService extends Service {
         llmCallCount += step.llmCalls?.length ?? 0
         providerAccessCount += step.providerAccesses?.length ?? 0
         for (const call of step.llmCalls ?? []) {
-          totalPromptTokens += call.promptTokens ?? 0
-          totalCompletionTokens += call.completionTokens ?? 0
+          totalPromptTokens += typeof call.promptTokens === "number" && Number.isFinite(call.promptTokens) && call.promptTokens > 0 ? call.promptTokens : 0
+          totalCompletionTokens += typeof call.completionTokens === "number" && Number.isFinite(call.completionTokens) && call.completionTokens > 0 ? call.completionTokens : 0
         }
       }
       return {
