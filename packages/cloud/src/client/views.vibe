@@ -121,21 +121,27 @@ const planChangeReviewSchema = Schema.Struct({
 })
 
 const paymentContinuationSchema = Schema.Struct({ url: Schema.String })
+const checkoutUrl = Schema.String.check(Schema.makeFilter((value) => {
+  if (!URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === "https:" && url.hostname !== ""
+}))
+const checkoutSecret = Schema.String.check(Schema.isPattern(/\S/))
 
 const checkoutStartSchema = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("open"), commandId: id, checkoutUrl: Schema.String, sessionId: id, expiresAt: millis }),
+  Schema.Struct({ status: Schema.Literal("open"), commandId: id, checkoutUrl, sessionId: id, expiresAt: millis }).check(Schema.makeFilter((checkout) => checkout.expiresAt > Date.now())),
   Schema.Struct({
     status: Schema.Literal("open"),
     commandId: id,
     uiMode: Schema.Literal("embedded"),
     sessionId: id,
-    clientSecret: Schema.String,
-    publishableKey: Schema.String,
+    clientSecret: checkoutSecret,
+    publishableKey: checkoutSecret,
     amountDueCents: cents,
     currency: Schema.Literal("usd"),
     interval: Schema.Literal("month"),
     expiresAt: millis
-  }),
+  }).check(Schema.makeFilter((checkout) => checkout.expiresAt > Date.now())),
   Schema.Struct({ status: Schema.Literals(["completed", "expired", "stale_intent"]), commandId: id })
 ])
 
