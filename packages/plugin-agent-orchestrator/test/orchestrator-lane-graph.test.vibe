@@ -1,0 +1,16 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { validateLaneDependencyGraph, type LaneSpec } from "../src/routing.vibe"
+
+it('Refuse a lane plan naming one lane twice (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', () => {
+  const lane = (id: string, extra: Partial<LaneSpec> = {}): LaneSpec => ({
+    id, task: "Do it", dependencies: [], scopePaths: [], branchName: `orch/${id}`, estimatedCostCents: 1, ...extra,
+  })
+  assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("b", { dependencies: ["a"] })]).valid, true)
+  assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("a")]).valid, false)
+  assert.strictEqual(validateLaneDependencyGraph([lane(" ")]).valid, false)
+  assert.strictEqual(validateLaneDependencyGraph([lane("a", { task: "  " })]).valid, false)
+  assert.strictEqual(validateLaneDependencyGraph([lane("a", { branchName: "" })]).valid, false)
+  assert.strictEqual(validateLaneDependencyGraph([lane("a", { estimatedCostCents: Number.NaN })]).valid, false)
+  assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("b", { dependencies: ["a", "a"] })]).valid, false)
+})
