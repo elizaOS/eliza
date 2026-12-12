@@ -1,0 +1,28 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { checkoutFromResponse, CloudError } from "../src/index.vibe"
+
+it.effect("An open checkout naming no real session page or secret, or already expired, is refused (spec/cloud/client.md, \"Story: Tell an account that needs attention from a failing service\")", effect () => {
+  const future = Date.now() + 600_000
+  const hosted = try checkoutFromResponse({ status: "open", commandId: "chk-1", checkoutUrl: "https://checkout.stripe.com/c/pay/cs_1", sessionId: "cs_1", expiresAt: future })
+  const embedded = try checkoutFromResponse({
+    status: "open", commandId: "chk-2", uiMode: "embedded", sessionId: "cs_2",
+    clientSecret: "cs_secret", publishableKey: "pk_test", amountDueCents: 100,
+    currency: "usd", interval: "month", expiresAt: future,
+  })
+  const refused = []
+  for (const body of [
+    { status: "open", commandId: "chk-1", checkoutUrl: "not a url", sessionId: "cs_1", expiresAt: future },
+    { status: "open", commandId: "chk-1", checkoutUrl: "http://checkout.example.com/pay", sessionId: "cs_1", expiresAt: future },
+    { status: "open", commandId: "chk-1", checkoutUrl: "https://checkout.stripe.com/c/pay/cs_1", sessionId: "cs_1", expiresAt: Date.now() - 1 },
+    { status: "open", commandId: "chk-2", uiMode: "embedded", sessionId: "cs_2", clientSecret: " ", publishableKey: "", amountDueCents: 100, currency: "usd", interval: "month", expiresAt: future },
+  ]) {
+    const { cause } = try flip(checkoutFromResponse(body))
+    refused.push(cause instanceof CloudError ? "refused" : cause)
+  }
+  try Effect.try(() => {
+    assert.strictEqual(hosted.status, "open")
+    assert.strictEqual(embedded.status, "open")
+    assert.deepStrictEqual(refused, ["refused", "refused", "refused", "refused"])
+  })
+})
