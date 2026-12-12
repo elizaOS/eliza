@@ -48,7 +48,7 @@ const snapshotSubscriptionSchema = Schema.Struct({
   dunningEndsAt: Schema.NullOr(millis),
   revision,
   control: Schema.Struct({ action: wireControlActionSchema, eligible: Schema.Boolean, expectedSubscriptionRevision: revision })
-})
+}).check(Schema.makeFilter((subscription) => subscription.periodEnd >= subscription.periodStart))
 
 const snapshotGrantSchema = Schema.Struct({
   id,
@@ -57,7 +57,7 @@ const snapshotGrantSchema = Schema.Struct({
   effectiveFrom: millis,
   effectiveUntil: Schema.NullOr(millis),
   revoked: Schema.Boolean
-})
+}).check(Schema.makeFilter((grant) => grant.effectiveUntil === null || grant.effectiveUntil >= grant.effectiveFrom))
 
 const snapshotAllowanceSchema = Schema.Struct({
   state: wireAllowanceStateSchema,
@@ -70,7 +70,7 @@ const snapshotAllowanceSchema = Schema.Struct({
   clawedBack: micros,
   periodStart: millis,
   resetsAt: millis
-})
+}).check(Schema.makeFilter((allowance) => allowance.resetsAt >= allowance.periodStart))
 
 const billingSnapshotSchema = Schema.Struct({
   schemaVersion: Schema.Literal(3),
@@ -117,7 +117,7 @@ const planChangeReviewSchema = Schema.Struct({
     recurringEstimate: Schema.Struct({ amountDueCents: cents }),
     effectiveAt: millis,
     expiresAt: millis
-  })
+  }).check(Schema.makeFilter((review) => review.expiresAt >= review.effectiveAt))
 })
 
 const paymentContinuationSchema = Schema.Struct({ url: Schema.String })
