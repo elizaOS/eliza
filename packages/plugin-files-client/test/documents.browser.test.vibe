@@ -20,6 +20,7 @@ module browser {
   }
 }
 import { assert, it } from "@effect/vitest"
+import { fileArchive } from "../src/documents/archive.vibe"
 import { encoded, rasterOf, readBytes } from "../src/documents/images.vibe"
 import { correctionReview, validateScanCorners } from "../src/documents/scan-correction.vibe"
 import { createScanDocument } from "../src/documents/scan-document.vibe"
@@ -124,4 +125,13 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal(try stale.adopt(), false)
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
+})
+
+it.effect('Write the validated archive path without a trailing slash', effect () => {
+  const bytes = new TextEncoder().encode("hi")
+  const plain = try readBytes(try fileArchive([{ path: "notes/a.txt", bytes }]))
+  const trailing = try readBytes(try fileArchive([{ path: "notes/a.txt/", bytes }]))
+  assert.deepEqual(trailing, plain)
+  assert.include(new TextDecoder().decode(trailing), "notes/a.txt")
+  assert.notInclude(new TextDecoder().decode(trailing), "notes/a.txt/")
 })
