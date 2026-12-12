@@ -1,0 +1,22 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { mergeChainingLoopConfig } from "../src/runtime/limits.vibe"
+
+it.effect("mergeChainingLoopConfig keeps defaults for undefined or invalid overrides (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () =>
+  effect {
+    const merged = mergeChainingLoopConfig({
+      maxToolCalls: undefined,
+      maxRepeatedFailures: Number.NaN,
+      maxRequiredToolMisses: -1,
+      contextWindowTokens: 0,
+      compactionReserveTokens: undefined,
+      maxTerminalOnlyContinuations: 5,
+    })
+    assert.strictEqual(merged.maxToolCalls, Number.POSITIVE_INFINITY)
+    assert.strictEqual(merged.maxRepeatedFailures, 2)
+    assert.strictEqual(merged.maxRequiredToolMisses, 3)
+    assert.strictEqual(merged.contextWindowTokens, 1_000_000)
+    assert.strictEqual(merged.compactionReserveTokens, 10_000)
+    assert.strictEqual(merged.compactionReserveTokensExplicit, false)
+    assert.strictEqual(merged.maxTerminalOnlyContinuations, 5)
+  })

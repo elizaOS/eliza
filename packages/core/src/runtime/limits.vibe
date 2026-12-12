@@ -81,11 +81,24 @@ export class TrajectoryLimitExceeded extends Data.TaggedError("TrajectoryLimitEx
 export function mergeChainingLoopConfig(
   config?: Partial<ChainingLoopConfig>,
 ): ChainingLoopConfig {
+  const pick = (value: number | undefined, fallback: number): number =>
+    value !== undefined && !Number.isNaN(value) && value >= 0 ? value : fallback
+  const d = DEFAULT_CHAINING_LOOP_CONFIG
   return {
-    ...DEFAULT_CHAINING_LOOP_CONFIG,
-    ...config,
+    maxToolCalls: pick(config?.maxToolCalls, d.maxToolCalls),
+    maxRepeatedFailures: pick(config?.maxRepeatedFailures, d.maxRepeatedFailures),
+    maxRequiredToolMisses: pick(config?.maxRequiredToolMisses, d.maxRequiredToolMisses),
+    maxUnavailableToolCallRetries: pick(config?.maxUnavailableToolCallRetries, d.maxUnavailableToolCallRetries),
+    maxTerminalOnlyContinuations: pick(config?.maxTerminalOnlyContinuations, d.maxTerminalOnlyContinuations),
+    maxRepeatedToolCalls: pick(config?.maxRepeatedToolCalls, d.maxRepeatedToolCalls),
+    maxMemorySearchRounds: pick(config?.maxMemorySearchRounds, d.maxMemorySearchRounds),
+    contextWindowTokens: config?.contextWindowTokens !== undefined && config.contextWindowTokens > 0 ? config.contextWindowTokens : d.contextWindowTokens,
+    contextWindowModelName: config?.contextWindowModelName,
+    compactionReserveTokens: pick(config?.compactionReserveTokens, d.compactionReserveTokens),
     compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
+      && !Number.isNaN(config.compactionReserveTokens) && config.compactionReserveTokens >= 0
       || config?.compactionReserveTokensExplicit === true,
+    maxTrajectoryPromptTokens: pick(config?.maxTrajectoryPromptTokens, d.maxTrajectoryPromptTokens),
   }
 }
 
