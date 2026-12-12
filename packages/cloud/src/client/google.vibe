@@ -13,7 +13,7 @@ const optionalText = Schema.NullOr(Schema.String)
 const googleStatusSchema = Schema.Struct({
   provider: Schema.Literal("google"),
   side: Schema.Literal("owner"),
-  mode: Schema.String,
+  mode: Schema.Literal("cloud_managed"),
   configured: Schema.Boolean,
   connected: Schema.Boolean,
   reason: Schema.Literals(["connected", "disconnected", "config_missing", "token_missing", "needs_reauth"]),
@@ -25,7 +25,13 @@ const googleStatusSchema = Schema.Struct({
   connectionId: optionalText,
   linkedAt: optionalText,
   lastUsedAt: optionalText
-})
+}).check(Schema.makeFilter((status) =>
+  status.connected === (status.reason === "connected")
+  && status.configured === (status.reason !== "config_missing")
+  && (status.configured || (status.identity === null && status.connectionId === null
+    && status.grantedCapabilities.length === 0 && status.grantedScopes.length === 0))
+  && new Set(status.grantedCapabilities).size === status.grantedCapabilities.length
+  && new Set(status.grantedScopes).size === status.grantedScopes.length))
 export type GoogleStatus = typeof googleStatusSchema.Type
 
 export const mailCardSchema = Schema.Struct({
