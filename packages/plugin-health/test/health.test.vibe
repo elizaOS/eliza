@@ -480,3 +480,29 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 })
+
+describe("Unknown sleep values (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("does not fabricate sleep from an unrecognized Apple or Google Fit sleep value", effect () => {
+    const start = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const end = Date.UTC(2026, 2, 10, 4, 0, 0)
+    const apple = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "banana", startDate: start, endDate: end, sourceName: "Watch" },
+        { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "asleepDeep", startDate: start, endDate: end, sourceName: "Watch" },
+      ],
+    })
+    const google = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.sleep.segment",
+        point: [
+          { startTimeMillis: start, endTimeMillis: end, dataTypeName: "com.google.sleep.segment", value: [{ intVal: 99 }] },
+          { startTimeMillis: start, endTimeMillis: end, dataTypeName: "com.google.sleep.segment", value: [{ intVal: 5 }] },
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(apple.observations.length, 1)
+      assert.strictEqual(google.observations.length, 1)
+    })
+  })
+})
