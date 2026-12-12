@@ -17,18 +17,20 @@ import {
   ConfidentialInferenceOperation,
   runWithConfidentialInference,
 } from "../security/confidential-inference.vibe"
-import { GuardedStreamScanner } from "../security/guarded-stream.vibe"
+import { GuardedStreamScanner, transformGuardedText } from "../security/guarded-stream.vibe"
 import {
   describeModelCallError,
   isModelProviderFallbackError,
   isModelProviderRetryBudgetExhaustedError,
 } from "../security/model-failure.vibe"
 import {
+  collectPiiPromptLeaves,
   collectPiiPromptText,
-  learnPseudonyms,
+  learnPseudonymsFromLeaves,
   type PseudonymSession,
   substitutePseudonymsInValue,
 } from "../security/pii-pseudonymizer.vibe"
+import { PII_ENTITY_RECOGNIZER_SERVICE } from "../security/entity-recognizer.vibe"
 import { admitProcessing, type ProcessingPolicy } from "../security/processing-policy.vibe"
 import { type SecretSwapSession, substituteSecretsInValue, substituteSecretText } from "../security/secret-swap.vibe"
 import { getModelAttemptLease, getStreamingContext, runInsideModelStreamChunkDelivery } from "../streaming-context.vibe"
@@ -895,7 +897,7 @@ export function logModelCall(
     spanMeta.reasoningTokens = reasoningTokens
   }
   recordInferenceSpan(`model:${modelType}`, elapsedTime, spanMeta)
-  if (modelType !== ModelType.TEXT_EMBEDDING) {
+  if (modelType !== ModelType.TEXT_EMBEDDING && modelType !== ModelType.PII_SCRUB) {
     setInferenceModelProvider(resolvedProvider)
   }
   const responseValue = Array.isArray(response) && response.every((x) => typeof x === "number")
@@ -911,8 +913,8 @@ export function logModelCall(
       body: {
         modelType,
         modelKey,
-        prompt: promptContent ?? undefined,
-        systemPrompt,
+        prompt: modelType === ModelType.PII_SCRUB ? undefined : (promptContent ?? undefined),
+        systemPrompt: modelType === ModelType.PII_SCRUB ? undefined : systemPrompt,
         runId: core.runtime.getCurrentRunId(),
         timestamp: Date.now(),
         executionTime: elapsedTime,
@@ -1243,8 +1245,10 @@ effect function startAttempt(run: DispatchRun, model: ResolvedModelRegistration,
 effect function prepareModelParams(run: DispatchRun, attempt: Attempt) {
   const { core, params } = run
   const resolvedModelKey = attempt.model.modelKey
+  const isLocalPiiScrub = resolvedModelKey === ModelType.PII_SCRUB && attempt.model.metadata?.local === true
   const substituteSecrets = core.host.isSecretSwapEnabled()
     && !SECRET_SWAP_SKIP_MODEL_TYPES.has(resolvedModelKey)
+    && !isLocalPiiScrub
   const secretsInPromptOnly = resolvedModelKey === ModelType.IMAGE
   const substitutePii = core.host.isPiiSwapEnabled()
     && !PII_SWAP_SKIP_MODEL_TYPES.has(resolvedModelKey)
@@ -1309,6 +1313,7 @@ effect function substituteSecretsFor(session: SecretSwapSession, value: unknown,
 }
 
 effect function maskValue(stream: StreamDelivery, value: unknown) {
+  if (typeof value === "object" && value !== null && isTextStreamResult(value)) return value
   const secretMasked = stream.secret ? (try substituteSecretsInValue(stream.secret, value)) ?? value : value
   return stream.pii ? (try substitutePseudonymsInValue(stream.pii, secretMasked)) ?? secretMasked : secretMasked
 }
@@ -1574,19 +1579,26 @@ effect function protectModelParams(
     modelParams = try substituteSecretsFor(session, modelParams, prepared.secretsInPromptOnly)
     systemPrompt = systemPrompt === undefined ? undefined : try substituteSecretText(session, systemPrompt)
   }
-  let piiSubstitutedText = ""
+  let piiSubstitutedLeaves = new Set<string>()
   if (prepared.substitutePii) {
     const trajectoryCtx = getTrajectoryContext()
+    if (!trajectoryCtx?.piiSwapSession && !core.host.initializationPending()) {
+      foreign(() => core.host._ensureServiceStarted(PII_ENTITY_RECOGNIZER_SERVICE)) catch () => undefined
+    }
     const session = trajectoryCtx?.piiSwapSession ?? core.host.createPiiSwapSession(trajectoryCtx?.roomId as string | undefined)
     stream.pii = session
     if (trajectoryCtx && !trajectoryCtx.piiSwapSession) {
       trajectoryCtx.piiSwapSession = session
     }
-    const promptText = try collectPiiPromptText(modelParams, systemPrompt)
-    try learnPseudonyms(session, stream.secret?.maskReferencesForPiiRecognition(promptText) ?? promptText)
+    const leaves = try collectPiiPromptLeaves(modelParams, systemPrompt)
+    const routedSecrets = try learnPseudonymsFromLeaves(session, leaves, stream.secret)
+    if (routedSecrets && stream.secret) {
+      modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
+      systemPrompt = systemPrompt === undefined ? undefined : try substituteSecretText(stream.secret, systemPrompt)
+    }
     modelParams = try substitutePseudonymsInValue(session, modelParams)
     systemPrompt = systemPrompt === undefined ? undefined : session.substituteText(systemPrompt)
-    piiSubstitutedText = try collectPiiPromptText(modelParams, systemPrompt)
+    piiSubstitutedLeaves = new Set(try collectPiiPromptLeaves(modelParams, systemPrompt))
   }
   const hookedParams = modelParams
   try foreign(() =>
@@ -1610,9 +1622,17 @@ effect function protectModelParams(
       : try substituteSecretText(stream.secret, postHookSystemPrompt)
   }
   if (stream.pii) {
-    const postHookText = try collectPiiPromptText(modelParams, systemPrompt)
-    if (postHookText !== piiSubstitutedText) {
-      try learnPseudonyms(stream.pii, stream.secret?.maskReferencesForPiiRecognition(postHookText) ?? postHookText)
+    const postHookLeaves = try collectPiiPromptLeaves(modelParams, systemPrompt)
+    const changedLeaves = postHookLeaves.filter((leaf) => !piiSubstitutedLeaves.has(leaf))
+    if (changedLeaves.length > 0) {
+      const routedSecrets = try learnPseudonymsFromLeaves(stream.pii, changedLeaves, stream.secret)
+      if (routedSecrets && stream.secret) {
+        modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
+        const recheckedSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+        systemPrompt = recheckedSystemPrompt === undefined
+          ? undefined
+          : try substituteSecretText(stream.secret, recheckedSystemPrompt)
+      }
     }
     modelParams = try substitutePseudonymsInValue(stream.pii, modelParams)
     const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
@@ -1693,7 +1713,11 @@ effect function admitModelParams(run: DispatchRun, attempt: Attempt, modelParams
     }
     freezeAdmittedModelRequest(modelParams)
   }
-  if (!SECRET_SWAP_SKIP_MODEL_TYPES.has(resolvedModelKey) && resolvedModelKey !== ModelType.IMAGE) {
+  if (
+    !SECRET_SWAP_SKIP_MODEL_TYPES.has(resolvedModelKey)
+    && resolvedModelKey !== ModelType.IMAGE
+    && !(resolvedModelKey === ModelType.PII_SCRUB && model.metadata?.local === true)
+  ) {
     core.runtime.logger.trace(
       {
         src: "agent",
@@ -1919,7 +1943,7 @@ effect function finishCallbackStream(
     result.current,
     request.modelParams,
   )
-  if (String(modelType) !== ModelType.TEXT_EMBEDDING) {
+  if (String(modelType) !== ModelType.TEXT_EMBEDDING && String(modelType) !== ModelType.PII_SCRUB) {
     try recordUseModelTrajectory(core, {
       ...trajectoryOf(run, attempt, request, elapsedTime),
       result: result.current,
@@ -1990,7 +2014,7 @@ effect function finishResult(
   const undeliveredStream = stream.shouldStream
     && !stream.handlerDelivered
     && isTextStreamResult(result.current as object)
-  if (String(modelType) !== ModelType.TEXT_EMBEDDING && !undeliveredStream) {
+  if (String(modelType) !== ModelType.TEXT_EMBEDDING && String(modelType) !== ModelType.PII_SCRUB && !undeliveredStream) {
     try recordUseModelTrajectory(core, {
       ...trajectoryOf(run, attempt, request, elapsedTime),
       result: result.current,
@@ -2003,7 +2027,7 @@ effect function finishResult(
     && !stream.handlerDelivered
     && isTextStreamResult(result.current as object)
   ) {
-    result.current = wrapUndeliveredStream(run, attempt, {
+    result.current = wrapUndeliveredStream(run, attempt, stream, {
       ...trajectoryOf(run, attempt, request, elapsedTime),
       providerRecorded: false,
     }, result.current as TextStreamResult)
@@ -2078,6 +2102,7 @@ effect function recordStreamFailure(record: StreamRecord, error: unknown) {
 interface StreamIteration {
   phase: "fresh" | "open" | "closed"
   inner: AsyncIterator<string> | undefined
+  scanner: GuardedStreamScanner | null
 }
 
 effect function closeStreamIteration(record: StreamRecord, iteration: StreamIteration) {
@@ -2108,17 +2133,34 @@ effect function nextStreamChunk(
     iteration.phase = "open"
   }
   const inner = iteration.inner
+  const scanner = iteration.scanner
   const pulled = try exit(effect {
-    const step = try foreign(() => runInModelCallRecordingScope(record.recording, () => inner!.next()))
-    try abortCheck(run.signal)
-    if (step.done) {
-      try foreign(() => checkedFinishReason)
-      return undefined
+    while (true) {
+      const step = try foreign(() => runInModelCallRecordingScope(record.recording, () => inner!.next()))
+      try abortCheck(run.signal)
+      if (step.done) {
+        try foreign(() => checkedFinishReason)
+        if (scanner) {
+          const flushed = try Effect.try({ try: () => scanner.flush(), catch: (cause) => new Foreign({ cause }) })
+          if (flushed.safe.length > 0) record.chunks.push(flushed.safe)
+          if (flushed.visible.length > 0) return { chunk: flushed.visible, doneAfter: true }
+        }
+        return undefined
+      }
+      if (scanner) {
+        const out = try Effect.try({ try: () => scanner.push(step.value), catch: (cause) => new Foreign({ cause }) })
+        if (out.safe.length > 0) record.chunks.push(out.safe)
+        if (out.visible.length > 0) return { chunk: out.visible, doneAfter: false }
+        continue
+      }
+      record.chunks.push(step.value)
+      return { chunk: step.value, doneAfter: false }
     }
-    record.chunks.push(step.value)
-    return { chunk: step.value }
   })
-  if (Exit.isSuccess(pulled) && pulled.value) return { done: false, value: pulled.value.chunk }
+  if (Exit.isSuccess(pulled) && pulled.value) {
+    if (pulled.value.doneAfter) try closeStreamIteration(record, iteration)
+    return { done: false, value: pulled.value.chunk }
+  }
   if (Exit.isSuccess(pulled)) {
     try closeStreamIteration(record, iteration)
   } else {
@@ -2144,24 +2186,29 @@ effect function endStreamIteration(
 
 effect function streamText(
   run: DispatchRun,
+  stream: StreamDelivery,
   source: TextStreamResult,
   checkedFinishReason: Promise<string | undefined>,
   record: StreamRecord,
 ) {
   try abortCheck(run.signal)
-  const text = try foreign(() => source.text)
+  const rawText = try foreign(() => source.text)
   try abortCheck(run.signal)
   try foreign(() => checkedFinishReason)
+  const guarded = stream.secret || stream.pii
+    ? try transformGuardedText(stream.secret, stream.pii, rawText)
+    : { safe: rawText, visible: rawText }
   record.chunks.length = 0
-  record.chunks.push(text)
+  record.chunks.push(guarded.safe)
   try recordStreamOnce(record)
   try abortCheck(run.signal)
-  return text
+  return guarded.visible
 }
 
 function wrapUndeliveredStream(
   run: DispatchRun,
   attempt: Attempt,
+  stream: StreamDelivery,
   args: StreamRecord["args"],
   source: TextStreamResult,
 ): TextStreamResult {
@@ -2181,11 +2228,17 @@ function wrapUndeliveredStream(
       return undefined
     }
     if (settled && record.chunks.length === 0 && settled.text) {
-      record.chunks.push(settled.text)
+      const safe = stream.secret || stream.pii
+        ? (try transformGuardedText(stream.secret, stream.pii, settled.text)).safe
+        : settled.text
+      record.chunks.push(safe)
     }
     if (settled) try recordStreamOnce(record)
   })
-  const iteration: StreamIteration = { phase: "fresh", inner: undefined }
+  const scanner = stream.secret || stream.pii
+    ? new GuardedStreamScanner({ secretSession: stream.secret, piiSession: stream.pii })
+    : null
+  const iteration: StreamIteration = { phase: "fresh", inner: undefined, scanner }
   const serial = Semaphore.makeUnsafe(1).withPermits(1)
   const textStream: AsyncIterableIterator<string> = {
     [Symbol.asyncIterator]: () => textStream,
@@ -2200,7 +2253,7 @@ function wrapUndeliveredStream(
     get text() {
       return Promise.resolve(
         runInModelCallRecordingScope(attempt.recording, () =>
-          runDetached(streamText(run, source, checkedFinishReason, record))),
+          runDetached(streamText(run, stream, source, checkedFinishReason, record))),
       )
     },
   } satisfies TextStreamResult

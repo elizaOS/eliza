@@ -8,7 +8,6 @@ export const DEFAULT_CLOUD_LARGE_MODEL = "gpt-4.1"
 export const DEFAULT_CLOUD_EMBEDDING_MODEL = "text-embedding-3-small"
 const DEFAULT_CLOUD_IMAGE_MODEL = "gpt-image-1"
 const DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"
-export const DEFAULT_CLOUD_TTS_VOICE = "alloy"
 const DEFAULT_CLOUD_TRANSCRIPTION_MODEL = "whisper-1"
 
 const QUALIFIED_PREFIXES = ["openai/", "anthropic/", "google/", "meta-llama/", "elizaos/", "eliza/", "deepseek/", "x-ai/"] as const

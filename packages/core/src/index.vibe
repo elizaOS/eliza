@@ -233,6 +233,7 @@ export {
   PseudonymMapStoreError,
 } from "./security/pii-pseudonym-map-store.vibe"
 export {
+  collectPiiPromptLeavesOrThrow as collectPiiPromptLeaves,
   collectPiiPromptTextOrThrow as collectPiiPromptText,
   DEFAULT_PSEUDONYM_BLOCKLIST,
   isPiiPseudonymUnbounded,
@@ -240,6 +241,7 @@ export {
   MAX_PII_PSEUDONYM_WALK_BYTES,
   MAX_PII_PSEUDONYM_WALK_DEPTH,
   MAX_PII_PSEUDONYM_WALK_NODES,
+  mintSurrogate,
   parsePiiSwapList,
   PII_PSEUDONYM_UNBOUNDED,
   PII_SWAP_DISABLED_KINDS_SETTING,

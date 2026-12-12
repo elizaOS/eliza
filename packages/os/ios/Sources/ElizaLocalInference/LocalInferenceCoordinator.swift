@@ -167,11 +167,14 @@ public final class LocalInferenceCoordinator {
     private let downloader: LocalModelDownloader
     private let chatEngine: any LocalInferenceBackend
     private let embeddingEngine: any LocalInferenceBackend
+    private let piiEngine: any LocalInferenceBackend
 
     private var activeModelInfo: LoadedLlamaModelInfo?
     private var loadedEmbeddingInfo: LoadedLlamaModelInfo?
+    private var loadedPiiInfo: LoadedLlamaModelInfo?
     private var activeStatusLabel: String = "idle"
     private var activeEmbeddingStatusLabel: String = "idle"
+    private var activePiiStatusLabel: String = "idle"
     private var lastErrorMessage: String?
     private var activeStreams: [String: (flag: LlamaAbortFlag, task: Task<Void, Never>?)] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
@@ -186,17 +189,24 @@ public final class LocalInferenceCoordinator {
         loadedEmbeddingInfo?.modelId
     }
 
+    /// Identifier of the currently loaded concurrent on-device PII model (e.g. `nym-pii-multilingual-small`), if any.
+    public var activePiiModelId: String? {
+        loadedPiiInfo?.modelId
+    }
+
     public init(
         baseDirectory: URL? = nil,
         downloader: LocalModelDownloader? = nil,
         chatEngine: LlamaMetalEngine = LlamaMetalEngine(),
-        embeddingEngine: LlamaMetalEngine = LlamaMetalEngine()
+        embeddingEngine: LlamaMetalEngine = LlamaMetalEngine(),
+        piiEngine: LlamaMetalEngine = LlamaMetalEngine()
     ) {
         let root = baseDirectory ?? LocalLlmCatalog.defaultModelsDirectory()
         self.baseDirectory = root
         self.downloader = downloader ?? LocalModelDownloader(baseDirectory: root)
         self.chatEngine = chatEngine
         self.embeddingEngine = embeddingEngine
+        self.piiEngine = piiEngine
         installMemoryWarningObserver()
     }
 
@@ -204,13 +214,15 @@ public final class LocalInferenceCoordinator {
         baseDirectory: URL? = nil,
         downloader: LocalModelDownloader? = nil,
         chatBackend: any LocalInferenceBackend,
-        embeddingBackend: any LocalInferenceBackend
+        embeddingBackend: any LocalInferenceBackend,
+        piiBackend: any LocalInferenceBackend = LlamaMetalEngine()
     ) {
         let root = baseDirectory ?? LocalLlmCatalog.defaultModelsDirectory()
         self.baseDirectory = root
         self.downloader = downloader ?? LocalModelDownloader(baseDirectory: root)
         self.chatEngine = chatBackend
         self.embeddingEngine = embeddingBackend
+        self.piiEngine = piiBackend
         installMemoryWarningObserver()
     }
 
@@ -311,7 +323,10 @@ public final class LocalInferenceCoordinator {
         let recommendedCtx = LocalLlmCatalog.recommendedContextTokens(for: entry, totalRamMb: ramMb)
 
         do {
-            let engine: any LocalInferenceBackend = entry.role == .embedding ? embeddingEngine : chatEngine
+            let isPiiRole = (entry.role == .piiRouter || entry.role == .piiDetector)
+            let engine: any LocalInferenceBackend = entry.role == .embedding
+                ? embeddingEngine
+                : (isPiiRole ? piiEngine : chatEngine)
             let loaded = try await engine.loadModel(
                 path: fileURL.path,
                 modelId: entry.id,
@@ -323,6 +338,9 @@ public final class LocalInferenceCoordinator {
             if entry.role == .embedding {
                 loadedEmbeddingInfo = loaded
                 activeEmbeddingStatusLabel = "ready"
+            } else if isPiiRole {
+                loadedPiiInfo = loaded
+                activePiiStatusLabel = "ready"
             } else {
                 activeModelInfo = loaded
                 activeStatusLabel = "ready"
@@ -338,6 +356,8 @@ public final class LocalInferenceCoordinator {
         } catch {
             if entry.role == .embedding {
                 activeEmbeddingStatusLabel = "failed"
+            } else if entry.role == .piiRouter || entry.role == .piiDetector {
+                activePiiStatusLabel = "failed"
             } else {
                 activeStatusLabel = "failed"
             }
@@ -385,10 +405,42 @@ public final class LocalInferenceCoordinator {
         activeEmbeddingStatusLabel = "idle"
     }
 
-    /// Aborts any active generation streams and unloads BOTH resident chat and embedding models from unified memory.
+    /// Ensures the dedicated PII detector slot is loaded if installed on disk,
+    /// without disturbing the active chat or embedding model.
+    @discardableResult
+    public func ensurePiiModelLoaded(modelId: String? = nil, verifyChecksum: Bool = false) async -> Bool {
+        if let loaded = loadedPiiInfo, modelId == nil || loaded.modelId == modelId {
+            return true
+        }
+        let candidates: [LocalLlmCatalogEntry]
+        if let requested = modelId, let entry = LocalLlmCatalog.entry(id: requested),
+           entry.role == .piiDetector || entry.role == .piiRouter {
+            candidates = [entry]
+        } else {
+            candidates = LocalLlmCatalog.entries.filter { $0.role == .piiDetector }
+        }
+        for candidate in candidates {
+            if LocalLlmCatalog.isInstalled(candidate, baseDirectory: baseDirectory) {
+                if (try? await activate(modelId: candidate.id, verifyChecksum: verifyChecksum)) != nil {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Unloads ONLY the dedicated PII model, keeping any active chat or embedding model resident.
+    public func unloadPii() async {
+        await piiEngine.unload()
+        loadedPiiInfo = nil
+        activePiiStatusLabel = "idle"
+    }
+
+    /// Aborts any active generation streams and unloads resident chat, embedding, and PII models from unified memory.
     public func unload() async {
         await unloadChat()
         await unloadEmbedding()
+        await unloadPii()
     }
 
     /// Unloads (if active in its corresponding slot) and deletes an installed or partially downloaded model from disk.
@@ -401,6 +453,9 @@ public final class LocalInferenceCoordinator {
         }
         if loadedEmbeddingInfo?.modelId == entry.id {
             await unloadEmbedding()
+        }
+        if loadedPiiInfo?.modelId == entry.id {
+            await unloadPii()
         }
         try await downloader.delete(modelId: entry.id)
     }
