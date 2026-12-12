@@ -276,6 +276,10 @@ function richTextLeafText(node: unknown): string {
   if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
   if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
   if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
+  if (obj["type"] === "emoji" && typeof obj["name"] === "string" && obj["name"] !== "") return `:${obj["name"]}:`
+  if (obj["type"] === "usergroup" && typeof obj["usergroup_id"] === "string" && obj["usergroup_id"] !== "") return `<!subteam^${obj["usergroup_id"]}>`
+  if (obj["type"] === "broadcast" && (obj["range"] === "channel" || obj["range"] === "here" || obj["range"] === "everyone")) return `<!${obj["range"]}>`
+  if (obj["type"] === "date" && typeof obj["fallback"] === "string") return obj["fallback"]
   const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
   return nested.map(richTextLeafText).join("")
 }
