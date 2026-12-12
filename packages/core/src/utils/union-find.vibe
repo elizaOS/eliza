@@ -1,4 +1,8 @@
 // spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"; spec/core/identityGroups.md, "Every registered identity belongs to one registered canonical root"
+function sameValue<T>(left: T, right: T): boolean {
+  return left === right || (left !== left && right !== right)
+}
+
 export class UnionFind<T> {
   private readonly parent = new Map<T, T>()
 
@@ -24,12 +28,12 @@ export class UnionFind<T> {
     this.add(value)
     let root = value
     let next = this.parent.get(root) ?? root
-    while (next !== root) {
+    while (!sameValue(next, root)) {
       root = next
       next = this.parent.get(root) ?? root
     }
     let node = value
-    while (node !== root) {
+    while (!sameValue(node, root)) {
       const parent = this.parent.get(node) ?? root
       this.parent.set(node, root)
       node = parent
@@ -40,7 +44,7 @@ export class UnionFind<T> {
   union(left: T, right: T): void {
     const leftRoot = this.find(left)
     const rightRoot = this.find(right)
-    if (leftRoot !== rightRoot) {
+    if (!sameValue(leftRoot, rightRoot)) {
       this.parent.set(rightRoot, leftRoot)
     }
   }
@@ -49,7 +53,7 @@ export class UnionFind<T> {
     if (!this.has(left) || !this.has(right)) {
       return false
     }
-    return this.find(left) === this.find(right)
+    return sameValue(this.find(left), this.find(right))
   }
 
   get size(): number {
@@ -81,7 +85,7 @@ export class UnionFind<T> {
     const root = this.find(value)
     const members: T[] = []
     for (const candidate of this.parent.keys()) {
-      if (this.find(candidate) === root) {
+      if (sameValue(this.find(candidate), root)) {
         members.push(candidate)
       }
     }
