@@ -1,14 +1,26 @@
 // spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews"
 import { assert, it } from "@effect/vitest"
-import { SignalLinkedDevicesWire, SignalReactionWire } from "../src/wire.schema.vibe"
+import { SignalReactionWire, SignalStatusWire } from "../src/wire.schema.vibe"
 
 it.effect('Refuse a Signal status naming one linked device twice or two primaries, or a reaction counted by nobody (spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews")', effect () => {
   const device = { deviceId: 1, name: "Phone", isPrimary: true, createdAt: 1700000000000, lastSeenAt: 1700000001000 }
   const devices = [device, { ...device, deviceId: 2, name: "Desktop", isPrimary: false }]
+  const profile = { aci: "aci-1", displayName: "Alice", about: "", aboutEmoji: "", deviceId: 1, deviceName: "Phone", mode: "PrimaryDevice", regLock: false }
+  const auth = {
+    stage: "Authenticated", mode: "PrimaryDevice", work: "Idle", ticket: 1, credentialRev: 1,
+    aciSet: true, deviceId: 1, floodUntil: 0, resendAt: 0, qrExpiresAt: 0,
+    pinTriesLeft: 10, transferMethod: "NoTransfer", sasPending: false,
+    companionReview: { revision: 0, shown: 0, showing: false }, companionUri: "",
+    companionOp: { id: 0, outcome: "Planned" },
+    unlinkReview: { revision: 0, shown: 0, showing: false }, unlinkTarget: 0,
+    unlinkOp: { id: 0, outcome: "Planned" }, linkedDevices: 2, clock: 1700000001000, trouble: "Fine",
+  }
+  const status = { configured: true, auth, now: 1700000001000, profile, linkedDevices: devices }
   try Effect.try(() => {
-    assert.equal(Schema.decodeUnknownOption(SignalLinkedDevicesWire)(devices)._tag, "Some")
-    assert.equal(Schema.decodeUnknownOption(SignalLinkedDevicesWire)([device, device])._tag, "None")
-    assert.equal(Schema.decodeUnknownOption(SignalLinkedDevicesWire)([device, { ...device, deviceId: 2 }])._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalStatusWire)(status)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SignalStatusWire)({ ...status, linkedDevices: [device, device] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalStatusWire)({ ...status, linkedDevices: [device, { ...device, deviceId: 2 }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalStatusWire)({ ...status, linkedDevices: [{ ...device, deviceId: 2, isPrimary: false }] })._tag, "None")
     assert.equal(Schema.decodeUnknownOption(SignalReactionWire)({ emoji: "👍", count: 1, chosen: true })._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(SignalReactionWire)({ emoji: "👍", count: 0, chosen: true })._tag, "None")
   })
