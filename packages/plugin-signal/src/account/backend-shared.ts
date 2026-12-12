@@ -110,12 +110,19 @@ export function normalizeAttachmentMime(raw: string | undefined): SignalAttachme
 
 export function normalizeWireChatId(raw: string): string {
   const trimmed = raw.trim()
-  if (trimmed.startsWith("aci:")) {
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith("aci:")) {
     const bare = trimmed.slice(4)
     if (BARE_UUID_RE.test(bare)) return `aci:${bare.toLowerCase()}`
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(bare)) return `aci:${bare}`
   }
+  if (lower.startsWith("group:") && /^[A-Za-z0-9_-]{1,64}$/.test(trimmed.slice(6))) return `group:${trimmed.slice(6)}`
+  if (lower === "note:self") return "note:self"
   if (WIRE_CHAT_ID_RE.test(trimmed)) return trimmed
   if (BARE_UUID_RE.test(trimmed)) return `aci:${trimmed.toLowerCase()}`
+  const phone = trimmed.replace(/[\s().-]/g, "")
+  if (/^\+[1-9][0-9]{6,14}$/.test(phone)) return phone
+  if (/^00[1-9][0-9]{6,14}$/.test(phone)) return `+${phone.slice(2)}`
   const cleaned = trimmed.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
   return `aci:${cleaned !== "" ? cleaned : "unknown"}`
 }
