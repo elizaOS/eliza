@@ -802,8 +802,8 @@ module node {
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
         await client.query(
-          "UPDATE eliza_components SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
+          "UPDATE eliza_components SET entity_id = $1, room_id = $2, world_id = $3, source_entity_id = $4, type = $5, created_at = $6, data = $7::jsonb WHERE tenant_id = $8 AND agent_id = $9 AND id = $10",
+          [comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
         )
       }
     }
