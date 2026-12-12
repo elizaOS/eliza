@@ -34,7 +34,7 @@ function decisionReason(
 export function resolveTrajectoryGate(
   env: NodeJS.ProcessEnv = processEnv(),
 ): TrajectoryGateDecision {
-  const hardDisabled = env.ELIZA_DISABLE_TRAJECTORY_LOGGING === "1"
+  const hardDisabled = TRUTHY.has((env.ELIZA_DISABLE_TRAJECTORY_LOGGING ?? "").trim().toLowerCase())
   const explicit = hardDisabled ? "Unspecified" : loggingChoice(env.ELIZA_TRAJECTORY_LOGGING)
   const protectedProfile = !hardDisabled && explicit === "Unspecified"
     && (env.ELIZA_PROTECTED_PROFILE ?? "").trim() !== ""
