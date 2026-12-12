@@ -14,6 +14,7 @@ import {
 import type {
   FireResult, KeyedRequest, ScheduledTaskPort, ScheduledTaskRow, TaskEdit, TaskTrigger, VerbReceipt, VerbRequest, VerbResult,
 } from "./scheduled-task-routes.vibe"
+import { isIsoInstant } from "./trigger-routes.vibe"
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -88,7 +89,7 @@ function view(row: StoredTask): ScheduledTaskView {
 function usable(trigger: TaskTrigger): string | undefined {
   switch (trigger.kind) {
     case "manual": return undefined
-    case "once": return Number.isSafeInteger(Date.parse(trigger.atIso)) ? undefined : "The one-time trigger has no valid instant"
+    case "once": return isIsoInstant(trigger.atIso) ? undefined : "The one-time trigger has no valid instant"
     case "cron":
       if (parseCronExpression(trigger.expression) === null) return "The cron expression is not five valid fields"
       return knownTimeZone(trigger.tz) ? undefined : "The cron time zone is unknown"
