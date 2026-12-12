@@ -1,0 +1,17 @@
+// spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"
+import { assert, it } from "@effect/vitest"
+import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
+
+it.effect('Speech segments do not end at a lowercase or Latin abbreviation (spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once")', effect () => {
+  try Effect.try(() => assert.deepStrictEqual([
+    speechSegmentsWithSource("dr. smith is here. Next one.").map((segment) => segment.text),
+    speechSegmentsWithSource("Use fruit, e.g. apples and pears. Next one.").map((segment) => segment.text),
+    speechSegmentsWithSource("That is, i.e. the red one. Next one.").map((segment) => segment.text),
+    speechSegmentsWithSource("Dr. Smith is here. Next one.").map((segment) => segment.text),
+  ], [
+    ["dr. smith is here.", "Next one."],
+    ["Use fruit,", "e.g. apples and pears.", "Next one."],
+    ["That is,", "i.e. the red one.", "Next one."],
+    ["Dr. Smith is here.", "Next one."],
+  ]))
+})
