@@ -1,6 +1,6 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { failingAs, thrown } from "../edge.vibe"
-import { uuidFromString } from "./uuid.vibe"
+import { legacyUuidFromString, uuidCandidatesFromString, uuidFromString } from "./uuid.vibe"
 
 module platform {
   import { sha1Digest } from "./crypto-primitives.vibe"
@@ -17,3 +17,15 @@ export effect function stringToUuid(target: string | number) {
 }
 
 export const stringToUuidOrThrow = thrown(failingAs(TypeError, stringToUuid))
+
+export effect function legacyStringToUuid(target: string | number) {
+  return try legacyUuidFromString(target, sha1)
+}
+
+export const legacyStringToUuidOrThrow = thrown(failingAs(TypeError, legacyStringToUuid))
+
+export effect function stringToUuidCandidates(target: string | number) {
+  return try uuidCandidatesFromString(target, sha1)
+}
+
+export const stringToUuidCandidatesOrThrow = thrown(failingAs(TypeError, stringToUuidCandidates))

@@ -1,0 +1,33 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  legacyStringToUuidOrThrow,
+  stringToUuidCandidatesOrThrow,
+  stringToUuidOrThrow,
+} from "../src/utils/string-to-uuid.vibe"
+import { validateUuid } from "../src/utils/uuid.vibe"
+
+it("name-derived UUIDs carry version 5 and the RFC variant (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const uuid = stringToUuidOrThrow("alice")
+  assert.strictEqual(uuid, "522b276a-356b-5f39-813d-fabea2cd43e1")
+  assert.strictEqual(uuid[14], "5")
+  assert.include(["8", "9", "a", "b"], uuid[19])
+  assert.strictEqual(validateUuid(uuid), uuid)
+  assert.strictEqual(stringToUuidOrThrow("alice"), uuid)
+  assert.strictEqual(
+    stringToUuidOrThrow("522b276a-356b-5f39-813d-fabea2cd43e1"),
+    "522b276a-356b-5f39-813d-fabea2cd43e1",
+  )
+})
+
+it("an id persisted under the legacy version-0 derivation is still found via candidates", () => {
+  const legacy = legacyStringToUuidOrThrow("alice")
+  assert.strictEqual(legacy, "522b276a-356b-0f39-813d-fabea2cd43e1")
+  assert.strictEqual(validateUuid(legacy), legacy)
+  const stored = new Map([[legacy, "stored-row"]])
+  const candidates = stringToUuidCandidatesOrThrow("alice")
+  assert.deepEqual(candidates, ["522b276a-356b-5f39-813d-fabea2cd43e1", legacy])
+  const found = candidates.map((id) => stored.get(id)).find((row) => row !== undefined)
+  assert.strictEqual(found, "stored-row")
+  assert.deepEqual(stringToUuidCandidatesOrThrow(legacy), [legacy])
+})
