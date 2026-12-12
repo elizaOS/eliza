@@ -1,0 +1,21 @@
+// spec/agent/voice/session.md, "A turn is sent once, and a half-duplex turn only after the capture confirmed its close"
+import { assert, it } from "@effect/vitest"
+import { voiceNetworkPorts, VoiceRouteRefused, type JsonRequest } from "../src/voice/agent-ports.vibe"
+import type { VoiceTurn } from "../src/voice/ports.vibe"
+
+it('A voice reply naming no message or action kind is refused (spec/agent/voice/session.md, "A turn is sent once, and a half-duplex turn only after the capture confirmed its close")', async () => {
+  const turn: VoiceTurn = { text: "hello", channelType: "DM", metadata: {}, clientMessageId: "client-1" }
+  const answering = (body: unknown): JsonRequest => async () => ({ status: 200, body })
+  const accepted = await voiceNetworkPorts("conversation-1", answering({ messageId: "reply-1", text: "ok", action: { kind: "open", validatedCard: true } }))
+    .turns.send(turn, new AbortController().signal)
+  assert.deepStrictEqual(accepted, { messageId: "reply-1", text: "ok", action: { kind: "open", validatedCard: true } })
+  for (const body of [
+    { messageId: "  ", text: "ok" },
+    { messageId: "", text: "ok" },
+    { messageId: "reply-1", text: "ok", action: { kind: " ", validatedCard: true } },
+  ]) {
+    const refused = await voiceNetworkPorts("conversation-1", answering(body)).turns.send(turn, new AbortController().signal)
+      .then(() => "accepted", (cause: unknown) => cause instanceof VoiceRouteRefused ? "refused" : cause)
+    assert.deepStrictEqual(refused, "refused")
+  }
+})
