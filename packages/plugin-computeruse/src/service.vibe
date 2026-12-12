@@ -1234,7 +1234,7 @@ export class ComputerUseService extends Service {
           if (!current.includes(params.oldText)) {
             return { success: false, error: "oldText not found in file" }
           }
-          await writeNativeFile(canonical, current.replace(params.oldText, params.newText))
+          await writeNativeFile(canonical, current.replace(params.oldText, () => params.newText ?? ""))
           return { success: true, message: `Edited ${canonical}.`, path: canonical }
         }
         case "delete": {
