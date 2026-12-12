@@ -20,7 +20,8 @@ function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>
   const parsed = parseTelegramUrl(trimmed)
   if (parsed === undefined || !protocols.has(parsed.protocol)) return undefined
   if (httpProtocols.has(parsed.protocol) && parsed.hostname === "") return undefined
-  if (parsed.protocol === "mailto:" && !/^[^@\s]+(?:@|%40)[^@\s]+$/i.test(parsed.pathname)) return undefined
+  if (parsed.protocol === "mailto:"
+    && !parsed.pathname.split(",").every((address) => /^[^@\s]+(?:@|%40)[^@\s]+$/i.test(address))) return undefined
   if (parsed.protocol === "tg:" && parsed.hostname === "" && parsed.pathname.replace(/^\/+/, "") === "") return undefined
   return trimmed
 }
