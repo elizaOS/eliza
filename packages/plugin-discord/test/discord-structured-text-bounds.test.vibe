@@ -1,0 +1,11 @@
+// spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordMessageText } from "../src/messaging.vibe"
+
+it('Keep structured message text readable under unreadable bounds (spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on")', () => {
+  const structured = { parts: [{ text: "hello" }, { text: "world" }] }
+  assert.strictEqual(normalizeDiscordMessageText(structured), "hello\nworld")
+  assert.strictEqual(normalizeDiscordMessageText(structured, Number.NaN, Number.NaN), "hello\nworld")
+  assert.strictEqual(normalizeDiscordMessageText(structured, -1, -1), "hello\nworld")
+  assert.strictEqual(normalizeDiscordMessageText(structured, 32, 1), "")
+})

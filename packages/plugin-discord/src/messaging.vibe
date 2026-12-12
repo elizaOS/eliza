@@ -270,16 +270,22 @@ export function normalizeDiscordMessageText(
   if (typeof input === "string") return toWellFormedUnicode(input)
   if (input === null || input === undefined) return ""
 
+  const depthBound = Number.isFinite(maxDepth) && maxDepth >= 0
+    ? Math.min(Math.floor(maxDepth), MAX_DISCORD_STRUCTURED_TEXT_DEPTH)
+    : MAX_DISCORD_STRUCTURED_TEXT_DEPTH
+  const nodeBound = Number.isFinite(maxNodes) && maxNodes >= 0
+    ? Math.floor(maxNodes)
+    : MAX_DISCORD_STRUCTURED_TEXT_NODES
   const visited = new WeakSet<object>()
   const parts: string[] = []
   let nodesSeen = 0
 
   const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: input, depth: 0 }]
-  while (stack.length > 0 && nodesSeen < maxNodes) {
+  while (stack.length > 0 && nodesSeen < nodeBound) {
     const current = stack.pop()
     if (!current) break
     const { value, depth } = current
-    if (depth > maxDepth) continue
+    if (depth > depthBound) continue
     nodesSeen += 1
 
     if (typeof value === "string") {
