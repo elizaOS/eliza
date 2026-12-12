@@ -66,7 +66,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function countOptionalParams(schema: unknown): number {
+  return countOptionalParamsWithin(schema, new Set(), 0)
+}
+
+function countOptionalParamsWithin(schema: unknown, ancestors: Set<object>, depth: number): number {
   if (!isRecord(schema)) return 0
+  if (depth > 512 || ancestors.has(schema)) return Number.POSITIVE_INFINITY
+  ancestors.add(schema)
   let count = 0
   const properties = isRecord(schema.properties) ? schema.properties : undefined
   if (properties) {
@@ -75,24 +81,25 @@ export function countOptionalParams(schema: unknown): number {
     )
     for (const [key, child] of Object.entries(properties)) {
       if (!required.has(key)) count += 1
-      count += countOptionalParams(child)
+      count += countOptionalParamsWithin(child, ancestors, depth + 1)
     }
   }
-  if (isRecord(schema.items)) count += countOptionalParams(schema.items)
+  if (isRecord(schema.items)) count += countOptionalParamsWithin(schema.items, ancestors, depth + 1)
   if (Array.isArray(schema.items)) {
-    for (const item of schema.items) count += countOptionalParams(item)
+    for (const item of schema.items) count += countOptionalParamsWithin(item, ancestors, depth + 1)
   }
   for (const key of NESTED_SCHEMA_KEYS) {
-    count += countOptionalParams(schema[key])
+    count += countOptionalParamsWithin(schema[key], ancestors, depth + 1)
   }
   for (const key of NESTED_SCHEMA_COLLECTION_KEYS) {
     const child = schema[key]
     if (Array.isArray(child)) {
-      for (const item of child) count += countOptionalParams(item)
+      for (const item of child) count += countOptionalParamsWithin(item, ancestors, depth + 1)
     } else if (isRecord(child)) {
-      for (const item of Object.values(child)) count += countOptionalParams(item)
+      for (const item of Object.values(child)) count += countOptionalParamsWithin(item, ancestors, depth + 1)
     }
   }
+  ancestors.delete(schema)
   return count
 }
 
