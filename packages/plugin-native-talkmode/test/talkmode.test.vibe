@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import type { PluginListenerHandle } from "@capacitor/core"
 import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
 import {
+  TalkBridgeError,
   TalkSessionRefused,
   forwardBrowserTalkSpeech,
   isCapturingTalkAudioFrames,
@@ -255,4 +256,20 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     forwardedTranscripts: ["check calendar"],
     missingRecognizer: undefined,
   })
+})
+
+it.effect('Refuses a transcript confidence outside 0-1 and a speak reply interrupted before the epoch (spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording")', effect () => {
+  const { port, emitTranscript } = createFakeTalkMode()
+  const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const forwarded: TalkModeTranscriptEvent[] = []
+  try scoped(effect {
+    try observeTalkTranscript(() => session, (event) => { forwarded.push(event) }, port)
+    emitTranscript({ transcript: "overconfident", isFinal: true, confidence: 1.5 })
+    emitTranscript({ transcript: "measured", isFinal: true, confidence: 0.5 })
+  })
+  const interrupted = speakTalkMode(session, { text: "hello" }, {
+    ...port,
+    speak: async () => ({ completed: false, interrupted: true, interruptedAt: -5, usedSystemTts: false }),
+  }) catch (error) => error instanceof TalkBridgeError ? error.method : "unexpected"
+  try equal({ forwarded: forwarded.map((event) => event.transcript), interrupted }, { forwarded: ["measured"], interrupted: "speak" })
 })
