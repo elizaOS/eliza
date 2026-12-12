@@ -1,5 +1,6 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
 const Text = Schema.String
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Texts = Schema.Array(Schema.String)
 const Kind = Schema.Literals(["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar"])
 
@@ -39,13 +40,13 @@ const messageFields = {
 export const MessageWire = Schema.Struct(messageFields)
 
 export const ThreadWire = Schema.Struct({
-  version: Schema.Literal(1), threadId: Text, historyId: Text, total: Schema.Number, offset: Schema.Number, nextOffset: Schema.NullOr(Schema.Number),
+  version: Schema.Literal(1), threadId: Text, historyId: Text, total: Count, offset: Count, nextOffset: Schema.NullOr(Count),
   messages: Schema.Array(Schema.Struct({ ...messageFields, historyId: Schema.NullOr(Text) })),
 })
 
 export const CapabilitiesWire = Schema.Struct({
   version: Schema.Literal(1), from: Text, kinds: Schema.Array(Kind),
-  attachmentPolicy: Schema.Struct({ mimeTypes: Texts, maxBytes: Schema.Number }),
+  attachmentPolicy: Schema.Struct({ mimeTypes: Texts, maxBytes: Count }),
 })
 
 export const AttachmentWire = Schema.Struct({
@@ -61,7 +62,7 @@ export const DraftsWire = Schema.Struct({
 
 export const DraftWire = Schema.Struct({
   version: Schema.Literal(1), id: Text, messageId: Text, providerDigest: Text,
-  content: Schema.Struct({ to: Texts, cc: Texts, bcc: Texts, subject: Text, bodyText: Text, plainText: Schema.Boolean, threaded: Schema.Boolean, attachmentCount: Schema.Number }),
+  content: Schema.Struct({ to: Texts, cc: Texts, bcc: Texts, subject: Text, bodyText: Text, plainText: Schema.Boolean, threaded: Schema.Boolean, attachmentCount: Count }),
 })
 
 export const ReceiptWire = Schema.Struct({
