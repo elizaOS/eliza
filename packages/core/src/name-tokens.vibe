@@ -11,7 +11,7 @@ export function replaceIndexedNameTokens(
 ): string {
   if (!text) return text
   return text.replace(
-    /\{\{\s*(?:name|user)(\d+)\s*\}\}/g,
+    /\{\{\s*(?:name|user)([1-9]\d*)\s*\}\}/g,
     (match, slot: string) => {
       const name = names[Number(slot) - 1]
       return name === undefined ? match : name
