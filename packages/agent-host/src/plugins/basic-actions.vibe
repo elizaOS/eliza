@@ -46,8 +46,26 @@ function ratio(left: bigint, right: bigint): number {
   const a = (left < 0n ? -left : left).toString()
   const b = (right < 0n ? -right : right).toString()
   const head = (text: string) => Number(text.slice(0, 17))
-  const exponent = (a.length - Math.min(17, a.length)) - (b.length - Math.min(17, b.length))
-  return (left < 0n) === (right < 0n) ? head(a) / head(b) * 10 ** exponent : -(head(a) / head(b) * 10 ** exponent)
+  let exponent = (a.length - Math.min(17, a.length)) - (b.length - Math.min(17, b.length))
+  // Normalize the head ratio into [1, 10) and apply the exponent in chunks:
+  // a single 10 ** exponent overflows to Infinity for exponent > 308 even
+  // when a head ratio below 1 keeps the true quotient finite.
+  let mantissa = head(a) / head(b)
+  const shift = Math.floor(Math.log10(mantissa))
+  mantissa /= 10 ** shift
+  exponent += shift
+  let scaled = mantissa
+  while (exponent > 0) {
+    const step = Math.min(300, exponent)
+    scaled *= 10 ** step
+    exponent -= step
+  }
+  while (exponent < 0) {
+    const step = Math.min(300, -exponent)
+    scaled /= 10 ** step
+    exponent += step
+  }
+  return (left < 0n) === (right < 0n) ? scaled : -scaled
 }
 
 function skip(cursor: Cursor): string | undefined {
