@@ -773,6 +773,9 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(astral.omittedChars).toBe(12)
     expect(bounded.truncated).toBe(true)
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
+    const lined = formatBoundedTail("one\ntwo\nthree\n", 100, 2)
+    expect(lined.omittedChars).toBe(4)
+    expect(lined.text).toBe("[Truncated 4 earlier chars]\ntwo\nthree\n")
     expect(bounded.text.length).toBeLessThan(1_100)
 
     const firstRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
