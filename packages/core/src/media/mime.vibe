@@ -64,7 +64,7 @@ export function getFileExtension(filePath?: string | null): string | undefined {
   }
   const dotIndex = base.lastIndexOf(".")
   if (dotIndex <= 0) return undefined
-  const ext = (base.slice(dotIndex + 1).split(/[?#]/, 1)[0] ?? "").toLowerCase()
+  const ext = (base.slice(dotIndex + 1).split(/[?#;\s]/, 1)[0] ?? "").toLowerCase()
   return ext ? `.${ext}` : undefined
 }
 
