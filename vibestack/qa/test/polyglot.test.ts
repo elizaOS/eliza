@@ -563,6 +563,7 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
       "ios/Sources/Core/Counter.swift": "struct Counter {}\n",
       "ios/Tests/CoreTests/CounterTests.swift": "final class CounterTests {}\n",
       "android/build.gradle.kts": "",
+      "android/src/main/java/Step.java": "class Step {}\n",
       "android/src/main/kotlin/Counter.kt": "class Counter\n",
       "android/src/test/kotlin/CounterTest.kt": "class CounterTest\n",
       "spec/index.md": [
@@ -607,7 +608,10 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(swiftTest.files).toEqual(["ios/Sources/Core/Counter.swift"]);
 
     const ktTest = extractDirectImports(realRoot, path.join(realRoot, "android/src/test/kotlin/CounterTest.kt"), "");
-    expect(ktTest.files).toEqual(["android/src/main/kotlin/Counter.kt"]);
+    const javaFile = "android/src/main/java/Step.java";
+    const kotlinFile = "android/src/main/kotlin/Counter.kt";
+    expect(ktTest.files).toEqual([javaFile, kotlinFile]);
+    expect(extractDirectImports(realRoot, path.join(realRoot, javaFile), "").files).toEqual([kotlinFile]);
 
     expect(QA_SCHEMA_VERSION).toBe(1);
     expect(QA_INDEX_VERSION).toBe(6);
@@ -620,6 +624,15 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     const stories = discoverStories(root);
     expect(stories).toHaveLength(1);
     expect(stories[0]!.testFiles).toEqual(["tests/calc.rs"]);
+
+    const native = { ...stories[0]!, srcFiles: [javaFile], testFiles: ["android/src/test/kotlin/CounterTest.kt"] };
+    const mobile = computeStoryFingerprint(root, native);
+    expect(mobile.closureFiles).toEqual(expect.arrayContaining([javaFile, kotlinFile]));
+    fs.writeFileSync(path.join(root, javaFile), "class Step { int n; }");
+    const updated = computeStoryFingerprint(root, native);
+    expect(updated.fingerprint).not.toBe(mobile.fingerprint);
+    fs.writeFileSync(path.join(root, "android/src/main/java/New.java"), "class New {}");
+    expect(computeStoryFingerprint(root, native).fingerprint).not.toBe(updated.fingerprint);
 
     const fp1 = computeStoryFingerprint(root, stories[0]!);
     expect(fp1.closureFiles).toContain("src/math.rs");

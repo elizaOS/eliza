@@ -811,6 +811,14 @@ function directImportIdsOf(root: string, id: number, memo: QaFingerprintMemo): r
   let ids = memo.idToDirectIds[id];
   if (ids !== undefined) return ids;
   const file = memo.idToFile[id];
+  const ext = path.extname(file);
+  if (ext === ".kt" || ext === ".java" || ext === ".swift") {
+    const sources = targetModuleSources(root, path.join(root, file), ext, memo);
+    ids = sources.map((target) => internFileId(root, target, memo));
+    for (const member of ids) memo.idToDirectIds[member] = ids;
+    memo.idToDirectIds[id] = ids;
+    return ids;
+  }
   const targets = directImportsOf(root, file, memo);
   ids = targets.map((target) => internFileId(root, target, memo));
   if (file.endsWith(".rs") || file.endsWith("Cargo.toml")) {
@@ -1368,7 +1376,7 @@ function extractSolidityImports(
 function listTargetSourceFiles(
   root: string,
   targetDir: string,
-  ext: ".swift" | ".kt",
+  ext: ".swift" | ".kt" | ".java",
   memo: QaFingerprintMemo,
 ): readonly string[] {
   memo.targetModuleFiles ??= new Map();
@@ -1393,31 +1401,21 @@ function listTargetSourceFiles(
   return out;
 }
 
-function extractTargetModuleClosure(
+function targetModuleSources(
   root: string,
   absFile: string,
-  ext: ".swift" | ".kt",
+  ext: ".swift" | ".kt" | ".java",
   memo: QaFingerprintMemo,
-  found: Set<string>,
-): void {
-  const selfRel = toRelWithinRoot(root, absFile);
+): readonly string[] {
   if (ext === ".swift") {
-    const swiftPkgDir = findEnclosingManifestDir(root, absFile, "Package.swift") ?? root;
-    const sourcesDir = path.join(swiftPkgDir, "Sources");
-    for (const file of listTargetSourceFiles(root, sourcesDir, ".swift", memo)) {
-      if (file !== selfRel) found.add(file);
-    }
-    return;
+    const dir = findEnclosingManifestDir(root, absFile, "Package.swift") ?? root;
+    return listTargetSourceFiles(root, path.join(dir, "Sources"), ".swift", memo);
   }
-  const gradleDir =
-    findEnclosingManifestDir(root, absFile, "build.gradle.kts")
+  const dir = findEnclosingManifestDir(root, absFile, "build.gradle.kts")
     ?? findEnclosingManifestDir(root, absFile, "build.gradle")
     ?? root;
-  for (const sub of ["src/main/kotlin", "src/main/java"]) {
-    for (const file of listTargetSourceFiles(root, path.join(gradleDir, sub), ".kt", memo)) {
-      if (file !== selfRel) found.add(file);
-    }
-  }
+  return ["src/main/kotlin", "src/main/java"].flatMap((sub) =>
+    ([".kt", ".java"] as const).flatMap((suffix) => listTargetSourceFiles(root, path.join(dir, sub), suffix, memo)));
 }
 
 /** Extract direct local/workspace/module dependencies of a source or test file across all supported languages. */
@@ -1464,8 +1462,11 @@ export function extractDirectImports(
     hasUnresolvedImport = extractPythonImports(resolvedRoot, absFile, text, activeMemo, found, aliases);
   } else if (ext === ".sol") {
     extractSolidityImports(resolvedRoot, absFile, text, activeMemo, found);
-  } else if (ext === ".swift" || ext === ".kt") {
-    extractTargetModuleClosure(resolvedRoot, absFile, ext, activeMemo, found);
+  } else if (ext === ".swift" || ext === ".kt" || ext === ".java") {
+    const self = toRelWithinRoot(resolvedRoot, absFile);
+    for (const file of targetModuleSources(resolvedRoot, absFile, ext, activeMemo)) {
+      if (file !== self) found.add(file);
+    }
   } else {
     const { map: workspaceMap } = getWorkspaceMap(resolvedRoot, activeMemo);
     for (const pattern of [FROM_IMPORT_RE, SIDE_EFFECT_IMPORT_RE, CALL_IMPORT_RE]) {
@@ -1618,6 +1619,7 @@ function collectImportClosure(
     return marks;
   };
 
+  const expanded = new Set<readonly number[]>();
   const queueIds: number[] = [];
   const queueDepths: number[] = [];
   const visitedIds: number[] = [];
@@ -1640,7 +1642,10 @@ function collectImportClosure(
     const id = queueIds[i];
     const depth = queueDepths[i];
     if (depth >= maxDepth) continue;
-    for (const targetId of directImportIdsOf(root, id, memo)) {
+    const targets = directImportIdsOf(root, id, memo);
+    if (!targets.length || expanded.has(targets)) continue;
+    expanded.add(targets);
+    for (const targetId of targets) {
       const marks = ensureCapacity(targetId);
       if (marks[targetId] !== epoch) {
         marks[targetId] = epoch;
