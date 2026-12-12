@@ -38,6 +38,8 @@ import {
   assertResumableChunk,
   assertResumableUploadSize,
   assertRevisionCheckedEdit,
+  assertSheetBatchFormulasSafe,
+  assertSheetValuesSafe,
   assertSheetWriteBytes,
   assertTrashRequest,
   assertValidMimeType,
@@ -1031,6 +1033,7 @@ effect function updateSheetValuesRoute(context: RouteContext) {
     values: body.values
   }
   try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
+  if (body.valueInputOption !== "RAW") try assertSheetValuesSafe(body.values)
   const { grant } = try resolveGrant(context, "google.drive.write", body)
   const params = new URLSearchParams({ valueInputOption: body.valueInputOption ?? "USER_ENTERED" })
   const raw = try asRecord(try driveJson(grant.accessToken, "PUT", `/v4/spreadsheets/${fileId}/values/${encodeURIComponent(body.range)}?${params}`, {
@@ -1059,6 +1062,7 @@ effect function appendSheetValuesRoute(context: RouteContext) {
     values: body.values
   }
   try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
+  if (body.valueInputOption !== "RAW") try assertSheetValuesSafe(body.values)
   const { grant } = try resolveGrant(context, "google.drive.write", body)
   const params = new URLSearchParams({
     valueInputOption: body.valueInputOption ?? "USER_ENTERED",
@@ -1101,6 +1105,7 @@ effect function batchUpdateSheetRoute(context: RouteContext) {
   const body = try jsonBody(context, sheetBatchUpdateBody)
   const payload = { requests: body.requests }
   try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
+  try assertSheetBatchFormulasSafe(body.requests, 0)
   const { grant } = try resolveGrant(context, "google.drive.write", body)
   const raw = try asRecord(try driveJson(grant.accessToken, "POST", `/v4/spreadsheets/${fileId}:batchUpdate`, {
     service: "sheets",
