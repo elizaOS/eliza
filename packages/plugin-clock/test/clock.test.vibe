@@ -313,6 +313,9 @@ journey(`Keep the alarms, timers and cities an earlier store held, once, and kee
   assert.deepStrictEqual(deviceAlerts(first).alerts.map((alert) => [alert.remoteId, alert.at, alert.ringing, alert.kind === "alarm" ? alert.zone : ""]), [
     ["alarm-1", Date.UTC(2026, 11, 1, 7, 0), false, "UTC"], ["alarm-3", morning + 5 * minute, false, "UTC"], ["timer-2", morning + 6 * minute, false, ""], ["timer-3", morning - minute, true, ""],
   ])
+  const runningAt = (endAt: number) => deviceAlerts({ ...first, alarms: { ...first.alarms, items: [] }, timers: { issued: 7, items: [{ id: 7, durationMs: minute, remainingMs: minute, status: "Running", startedAt: 0, endAt, ringStartedAt: 0, revision: 1, label: "Tea" }] } })
+  assert.deepStrictEqual([runningAt(0).alerts, runningAt(0).known], [[], [{ kind: "timer", remoteId: "timer-7" }]])
+  assert.deepStrictEqual(runningAt(morning + minute).alerts.map((alert) => [alert.remoteId, alert.at, alert.ringing]), [["timer-7", morning + minute, false]])
   assert.deepStrictEqual(first.world.cities.map((id) => cityById(id)?.city), ["Tokyo"])
   keep(dir, "earlier-clock.json", "{")
   const second = await adopted()
