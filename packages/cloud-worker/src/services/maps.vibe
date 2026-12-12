@@ -2,7 +2,7 @@
 import { answerKeptFor, closestFirst, courseOf, entryOf, idempotencyRequired, keepsAnswer, limitOf, mapsHoldKey, mayDispatch, providerQuote, searchLimitDefault, searchPageSize, searchRankAccepted, settlementOf, stillKept, tilesLimit, type MapsOperation, type MapsOutcome, type MapsSettlement, type SearchRank, type TileCaching, type TravelMode as SpecMode } from "../../gen/cloud__services__maps.effect.vibe"
 import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
-import { mapsFundingOf, readPolicy, type MapsFunding } from "../billing/policy.vibe"
+import { laneFor, mapsFundingOf, readPolicy, type MapsFunding } from "../billing/policy.vibe"
 import { Refused, refused } from "../http/refusal.vibe"
 import { recheckAccessIn, signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
@@ -230,7 +230,8 @@ effect function openAndDispatch(tx: Tx, context: RouteContext, entered: Entered,
   if (opened.kind === "prior") return opened
   const ticket = opened.ticket
   try recheckAccessIn(tx, context.request.headers.authorization, entered.caller, "ServiceAccess")
-  if (!mayDispatch(true, true, true)) throw refused("BillingStateConflict")
+  const lane = try laneFor(tx, entered.caller.organizationId, ticket.hold.key.service, now, entered.caller.userId, entered.funding)
+if (!mayDispatch(true, true, lane === ticket.lane)) throw refused("BillingStateConflict")
   try markDispatchedIn(tx, ticket.key, now, !ticket.hold.sponsored)
   return opened
 }
