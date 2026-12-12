@@ -39,8 +39,11 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
   return {
     state: () => machine.get(),
     step,
-    issue: (rawIdentity, body, chatText, title) => effect {
+    issue: (rawIdentity, rawBody, rawChatText, rawTitle) => effect {
       const identity = rawIdentity.trim()
+      const body = rawBody.normalize("NFC")
+      const chatText = rawChatText.normalize("NFC")
+      const title = rawTitle.normalize("NFC")
       const bodyPresent = body.trim() !== "" && identity !== ""
       const titlePresent = title.trim() !== ""
       const startsWithBody = chatText.normalize("NFC").startsWith(body.normalize("NFC"))
@@ -53,7 +56,7 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       return Object.freeze({ identity, body, chatText, title })
     },
     isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity.trim())),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity.trim(), chatText)),
+    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity.trim(), chatText.normalize("NFC"))),
   }
 }
 

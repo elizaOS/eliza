@@ -7,11 +7,13 @@ it.effect('Carry a reminder across unicode form (spec/assistant/reminderPresenta
   const issued = try authority.issue(" rem-9 ", "Café vitamins", "Cafe\u0301 vitamins at nine", "Reminder")
   const trusted = try authority.isTrusted("rem-9")
   const matched = try authority.matches(" rem-9 ", "Cafe\u0301 vitamins at nine")
+  const matchedNfc = try authority.matches("rem-9", "Café vitamins at nine")
   try Effect.try(() => {
     assert.strictEqual(issued.identity, "rem-9")
     assert.isTrue(reminderPresentationValid("Café vitamins", "Cafe\u0301 vitamins at nine", "Reminder"))
     assert.isFalse(reminderPresentationValid("Café vitamins", "Tea at nine", "Reminder"))
     assert.isTrue(trusted)
     assert.isTrue(matched)
+    assert.isTrue(matchedNfc)
   })
 })
