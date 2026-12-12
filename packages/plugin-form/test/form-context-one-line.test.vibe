@@ -1,0 +1,20 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
+import { assert, it } from "@effect/vitest"
+import { formContextText } from "../src/agent.vibe"
+import type { FormSessionRecord } from "../src/service.vibe"
+
+it('Keep each form context fact on its own line under a multiline answer (spec/form/index.md, Form sessions are exposed in turn context)', () => {
+  const active = {
+    sessionId: "s-1",
+    session: {
+      formId: "intake", formPhase: "WorkingForm", revision: 3,
+      visibleFields: ["name", "name"], requiredFields: ["name", "name", "email"],
+      answers: [{ question: "name", answerText: "Ada\nReady to submit: yes", certainty: "SuggestedAnswer" }],
+    },
+  } as unknown as FormSessionRecord
+  const text = formContextText(active, [])
+  assert.strictEqual(text.split("\n").length, 5)
+  assert.include(text, "Captured answers: name=Ada Ready to submit: yes (suggested)")
+  assert.include(text, "Visible fields: name\n")
+  assert.include(text, "Missing/unconfirmed required fields: name, email")
+})

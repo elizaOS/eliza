@@ -49,6 +49,38 @@ async function resolveTargetSession(
   return sessions.find((record) => expectedPhases.includes(record.session.formPhase))
 }
 
+function oneLine(value: string): string {
+  return value.replace(/\s+/gu, " ").trim()
+}
+
+export function formContextText(
+  active: FormSessionRecord | undefined,
+  stashed: readonly FormSessionRecord[],
+): string {
+  const lines: string[] = []
+  if (active !== undefined) {
+    const { session } = active
+    const confirmed = new Set(session.answers.filter((a) => a.certainty === "ConfirmedAnswer").map((a) => a.question))
+    const suggested = [...new Set(session.answers.filter((a) => a.certainty === "SuggestedAnswer").map((a) => a.question))]
+    const missingRequired = [...new Set(session.requiredFields.filter((q) => !confirmed.has(q)))]
+    const visibleFields = [...new Set(session.visibleFields)]
+    lines.push(`Active form: ${oneLine(session.formId)} (session ${oneLine(active.sessionId)}, rev ${session.revision})`)
+    lines.push(`Visible fields: ${visibleFields.map(oneLine).join(", ") || "none"}`)
+    lines.push(`Missing/unconfirmed required fields: ${missingRequired.map(oneLine).join(", ") || "none"}`)
+    lines.push(`Ready to submit: ${requiredAnswersConfirmed(session) ? "yes" : "no"}`)
+    if (session.answers.length > 0) {
+      lines.push(`Captured answers: ${session.answers.map((a) => `${oneLine(a.question)}=${oneLine(a.answerText)} (${a.certainty === "ConfirmedAnswer" ? "confirmed" : "suggested"})`).join("; ")}`)
+    }
+    if (suggested.length > 0) {
+      lines.push(`Needs confirmation: ${suggested.map(oneLine).join(", ")}`)
+    }
+  }
+  if (stashed.length > 0) {
+    lines.push(`Stashed forms: ${stashed.map((record) => `${oneLine(record.session.formId)} (session ${oneLine(record.sessionId)})`).join(", ")}`)
+  }
+  return lines.join("\n")
+}
+
 export const formContextProvider: Provider = defineProvider(formContextInstance, {
   description: "Supplies active and stashed conversational form sessions, required fields, and captured answers for the current participant.",
   get: async (runtime, message) => {
@@ -61,28 +93,8 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
     if (active === undefined && stashed.length === 0) {
       return { text: "", values: { hasActiveForm: false, stashedFormCount: 0 }, data: { active: null, stashed: [] } }
     }
-    const lines: string[] = []
-    if (active !== undefined) {
-      const { session } = active
-      const confirmed = new Set(session.answers.filter((a) => a.certainty === "ConfirmedAnswer").map((a) => a.question))
-      const suggested = session.answers.filter((a) => a.certainty === "SuggestedAnswer")
-      const missingRequired = session.requiredFields.filter((q) => !confirmed.has(q))
-      lines.push(`Active form: ${session.formId} (session ${active.sessionId}, rev ${session.revision})`)
-      lines.push(`Visible fields: ${session.visibleFields.join(", ") || "none"}`)
-      lines.push(`Missing/unconfirmed required fields: ${missingRequired.join(", ") || "none"}`)
-      lines.push(`Ready to submit: ${requiredAnswersConfirmed(session) ? "yes" : "no"}`)
-      if (session.answers.length > 0) {
-        lines.push(`Captured answers: ${session.answers.map((a) => `${a.question}=${a.answerText} (${a.certainty === "ConfirmedAnswer" ? "confirmed" : "suggested"})`).join("; ")}`)
-      }
-      if (suggested.length > 0) {
-        lines.push(`Needs confirmation: ${suggested.map((a) => a.question).join(", ")}`)
-      }
-    }
-    if (stashed.length > 0) {
-      lines.push(`Stashed forms: ${stashed.map((record) => `${record.session.formId} (session ${record.sessionId})`).join(", ")}`)
-    }
     return {
-      text: lines.join("\n"),
+      text: formContextText(active, stashed),
       values: {
         hasActiveForm: active !== undefined,
         activeFormId: active?.session.formId ?? "",
