@@ -257,10 +257,10 @@ type Resolved = { readonly kind: "place"; readonly place: Place; readonly attrib
 const holds = (text: string, key: string) => ` ${text} `.includes(` ${key} `)
 
 function inNamedLocality(query: string, places: readonly Place[]): readonly Place[] | undefined {
-  const qualifiers = [/^([^,]+),\s*(.+)$/u.exec(query), /^(.+)\s+in\s+(.+)$/iu.exec(query)].flatMap((match) => {
+  const qualifiers = [/^([^,]+),\s*(.+)$/u.exec(query), /^(.+)\s+in\s+(.+)$/iu.exec(query)].flatMap((match, index) => {
     const name = placeKey(match?.[1] ?? "")
-    const locality = placeKey(match?.[2] ?? "")
-    return name !== "" && locality !== "" ? [{ name, locality }] : []
+    const parts = (index === 0 ? (match?.[2] ?? "").split(",") : [match?.[2] ?? ""]).map(placeKey).filter((part) => part !== "")
+    return name !== "" && parts.length > 0 ? [{ name, parts }] : []
   })
   if (qualifiers.length === 0) return undefined
   const whole = placeKey(query)
@@ -268,7 +268,8 @@ function inNamedLocality(query: string, places: readonly Place[]): readonly Plac
     const name = placeKey(place.name)
     const address = place.address ?? ""
     const locality = placeKey(address.replace(/^\s*\d[^,]*,\s*/u, ""))
-    return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name) && holds(locality, qualifier.locality))
+    return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name)
+      && qualifier.parts.every((part, index) => holds(index === qualifier.parts.length - 1 ? locality : placeKey(address), part)))
   })
 }
 
