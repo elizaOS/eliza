@@ -1,0 +1,25 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  lookupProviderCatalogContexts,
+  resolveActionContexts,
+  resolveProviderContexts,
+} from "../src/utils/context-catalog.vibe"
+
+it.effect("prototype-named providers resolve to the general context and catalog arrays are not shared (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  for (const name of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf"]) {
+    assert.strictEqual(lookupProviderCatalogContexts(name), undefined)
+    assert.deepStrictEqual(resolveProviderContexts({ name, contexts: [] }), ["general"])
+  }
+  const providerContexts = resolveProviderContexts({ name: "time", contexts: [] })
+  providerContexts.push("wallet")
+  assert.deepStrictEqual(resolveProviderContexts({ name: "time", contexts: [] }), ["general"])
+  const actionContexts = resolveActionContexts(
+    { name: "WALLET" } as Parameters<typeof resolveActionContexts>[0],
+  )
+  actionContexts.push("admin")
+  assert.deepStrictEqual(
+    resolveActionContexts({ name: "WALLET" } as Parameters<typeof resolveActionContexts>[0]),
+    ["wallet"],
+  )
+})
