@@ -1,14 +1,12 @@
 // spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
 import { assert, it } from "@effect/vitest"
 import { processEnv } from "../src/utils/environment.vibe"
-import { _resetActionRolePolicyCacheForTests } from "../src/runtime/action-role-policy.vibe"
 import { actionGateFailureOrThrow as actionGateFailure } from "../src/runtime/action-gate.vibe"
 
 function withPolicyRole<T>(run: () => T): T {
   const env = processEnv()
   const previous = env.ACTION_ROLE_POLICY
   env.ACTION_ROLE_POLICY = JSON.stringify({ "gated-action": "MEMBER" })
-  _resetActionRolePolicyCacheForTests()
   try {
     return run()
   } finally {
@@ -17,7 +15,6 @@ function withPolicyRole<T>(run: () => T): T {
     } else {
       env.ACTION_ROLE_POLICY = previous
     }
-    _resetActionRolePolicyCacheForTests()
   }
 }
 
@@ -38,6 +35,8 @@ it('A policy role still allows the action outside the excluded context (spec/cor
       { userRoles: ["MEMBER"], activeContexts: ["calendar"] },
     )
     assert.isUndefined(failure)
+    processEnv().ACTION_ROLE_POLICY = JSON.stringify({ "gated-action": "OWNER" })
+    assert.isDefined(actionGateFailure({ name: "gated-action" }, { userRoles: ["MEMBER"] }))
   })
 })
 

@@ -1,7 +1,7 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
-import { truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
-import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
+import { truncateWellFormed, utf8ByteLength, type GenerateTextParams, type ToolCall } from "@elizaos/core"
+import { carriesARecord, maxTranscriptBytes, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
@@ -75,7 +75,6 @@ const decodeRecord = Schema.decodeUnknownOption(StoredToolRecord)
 const cueName = "cue"
 const maxRecordedDepth = 4
 const maxRecordedLeaves = 16
-const maxTranscriptBytes = 16_384
 
 const outcomeWords: Readonly<Record<RecordedOutcome, string>> = {
   RecordedDone: "done",
@@ -179,37 +178,19 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   return value
 }
 
-function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExchange[] {
-  const kept: RecordedExchange[] = []
+function transcriptFits(transcript: readonly RecordedExchange[]): boolean {
   let bytes = 2
   for (const exchange of transcript) {
-    const raw = JSON.stringify(exchange)
-    if (bytes + raw.length <= maxTranscriptBytes) {
-      kept.push(exchange)
-      bytes += raw.length + 1
-      continue
-    }
-    const remaining = Math.max(256, maxTranscriptBytes - bytes)
-    const perResult = Math.max(128, Math.floor(remaining / Math.max(1, exchange.toolResults.length + 1)))
-    const trimmed: RecordedExchange = {
-      content: exchange.content === null ? null : exchange.content.slice(0, perResult),
-      toolCalls: exchange.toolCalls,
-      toolResults: exchange.toolResults.map((result) => ({
-        ...result,
-        content: result.content.length > perResult ? `${result.content.slice(0, perResult - 1)}\u2026` : result.content,
-      })),
-    }
-    const trimmedRaw = JSON.stringify(trimmed)
-    if (bytes + trimmedRaw.length <= maxTranscriptBytes || kept.length === 0) {
-      kept.push(trimmed)
-    }
-    break
+    const json = JSON.stringify(exchange)
+    if (json.length > maxTranscriptBytes - bytes) return false
+    bytes += utf8ByteLength(json) + (bytes === 2 ? 0 : 1)
+    if (bytes > maxTranscriptBytes) return false
   }
-  return kept
+  return true
 }
 
 export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonly RecordedExchange[]): ToolRecord | undefined {
-  const hasTranscript = transcript !== undefined && transcript.length > 0
+  const hasTranscript = transcript !== undefined && transcript.length > 0 && transcriptFits(transcript)
   if (!carriesARecord(true, false, steps.length) && !hasTranscript) return undefined
   const kept = steps.slice(0, recordedSteps(steps.length))
   return {
@@ -217,7 +198,7 @@ export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonl
       action, args: [[cueName, cutCue(plainOf(cue))], ...argsOf(params)], outcome: recordedOutcome(outcomes.map(({ outcome }) => outcome), (result.effectReceipts ?? []).length > 0),
     })),
     more: steps.length - kept.length,
-    ...(hasTranscript ? { transcript: boundedTranscript(transcript) } : {}),
+    ...(hasTranscript ? { transcript: [...transcript] } : {}),
   }
 }
 

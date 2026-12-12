@@ -8,7 +8,7 @@ This specification defines deterministic coding-backend selection, Pi-agent cred
 
 ### Backend routing follows strict precedence while honoring operator allow-lists
 
-Explicit user selection, character policy, environment policy, pinned adapter, and planner guess are evaluated in precedence order. Whenever an operator `allow` lock-list is configured, no candidate outside the allow-list can ever be selected.
+Explicit user selection, character policy, environment policy, pinned adapter, and planner guess are evaluated in precedence order. An operator allow-list applies even when character preferences are configured. If both supply allow-lists, the selected candidate must be in both.
 
 ```quint
 type BackendId = BackendNone | BackendElizaOs | BackendPiAgent | BackendClaude | BackendCodex | BackendKimi | BackendGrok
@@ -61,7 +61,7 @@ pure val allowSetValues = Set(Set(), Set(BackendPiAgent), Set(BackendElizaOs, Ba
 
 ### Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps
 
-A wave tracks active lanes, completed lanes, spent budget, and budget ceiling. A lane is ready only when all its dependencies are satisfied and its file scope does not collide with another active lane. A launched lane counts as satisfied only once its agent ended its turn itself; a lane that was queued, refused or cut off stays active for scope checks, and the lanes waiting on it are reported as not launched. Launching a lane requires available concurrency headroom and remaining budget; every lane a create launches goes through the wave supervisor, whose budget is the owner's `budgetCents` when given and otherwise the plan's estimated cost, and a lane that would exceed it is reported as refused, not launched. A lane whose session could not be started fails and gives its concurrency slot back; it is not completed, so the lanes waiting on it are not launched. A lane that waits for a free concurrency slot is reported as held by the wave's concurrency cap. A wave lives only as long as the create that opened it: once that create has reported every lane, the wave supervisor forgets the wave.
+A wave tracks active lanes, completed lanes, spent budget, and budget ceiling. The plan sets the lane count and concurrency limit independently from one through eight. The initial four-lane plan with three slots is one valid example. No wave can exceed twenty cents of estimated lane cost. A lane is ready only when all its dependencies are satisfied and its file scope does not collide with another active lane. A launched lane counts as satisfied only once its agent ended its turn itself; a lane that was queued, refused or cut off stays active for scope checks, and the lanes waiting on it are reported as not launched. Launching a lane requires available concurrency headroom and remaining budget; every lane a create launches goes through the wave supervisor, whose budget is the owner's `budgetCents` when given and otherwise the plan's estimated cost, and a lane that would exceed it is reported as refused, not launched. A lane whose session could not be started fails and gives its concurrency slot back; it is not completed, so the lanes waiting on it are not launched. If a session starts and its first prompt fails after dispatch, the owner retains the task and session identifiers and sees that delivery is unconfirmed. The lane still blocks dependent and overlapping work. A mixed result identifies which lanes started and which were refused or have unknown delivery. The owner can inspect changes before retrying. A lane that waits for a free concurrency slot is reported as held by the wave's concurrency cap. A wave lives only as long as the create that opened it: once that create has reported every lane, the wave supervisor forgets the wave.
 
 ```quint
 type LaneReadyState = LaneReady | LaneWaitingDeps | LaneScopeCollision | LaneDoneState
@@ -74,15 +74,16 @@ type WaveState = {
   spentCents: int,
   budgetCapCents: int
 }
-pure val initial: WaveState = {
+pure def newWave(parallelism: int, lanes: int, budget: int): WaveState = {
   activeLanes: 0,
-  maxParallel: 3,
+  maxParallel: parallelism,
   completedLanes: 0,
   failedLanes: 0,
-  totalLanes: 4,
+  totalLanes: lanes,
   spentCents: 0,
-  budgetCapCents: 10
+  budgetCapCents: if (budget > 20) 20 else budget
 }
+pure val initial: WaveState = newWave(3, 4, 10)
 pure def evaluateLaneReadiness(done: bool, depsSatisfied: bool, scopeOverlaps: bool): LaneReadyState =
   if (done) LaneDoneState
   else if (not(depsSatisfied)) LaneWaitingDeps
@@ -105,7 +106,10 @@ pure def canApproveBudget(w: WaveState, extraCents: int): bool =
 pure def approveBudget(w: WaveState, extraCents: int): WaveState =
   { ...w, budgetCapCents: w.budgetCapCents + extraCents }
 pure def alwaysWaveBoundsHold(w: WaveState): bool =
-  w.activeLanes >= 0 and w.activeLanes <= w.maxParallel and w.maxParallel == 3 and w.completedLanes >= 0 and w.failedLanes >= 0 and w.activeLanes + w.completedLanes + w.failedLanes <= w.totalLanes and w.totalLanes == 4 and w.spentCents >= 0 and w.spentCents <= w.budgetCapCents and w.budgetCapCents <= 20
+  w.activeLanes >= 0 and w.activeLanes <= w.maxParallel and w.maxParallel >= 1 and w.maxParallel <= 8 and w.completedLanes >= 0 and w.failedLanes >= 0 and w.activeLanes + w.completedLanes + w.failedLanes <= w.totalLanes and w.totalLanes >= 1 and w.totalLanes <= 8 and w.spentCents >= 0 and w.spentCents <= w.budgetCapCents and w.budgetCapCents <= 20
+pure def lawPlannedWaveStartsInBounds(parallelism: int, lanes: int, budget: int): bool =
+  (parallelism >= 1 and parallelism <= 8 and lanes >= 1 and lanes <= 8 and budget >= 0)
+    implies alwaysWaveBoundsHold(newWave(parallelism, lanes, budget))
 pure def lawOverlappingScopeNeverReady(depsSatisfied: bool): bool =
   evaluateLaneReadiness(false, depsSatisfied, true) != LaneReady
 pure def sometimesParallelLanesRunning(w: WaveState): bool =

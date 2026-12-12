@@ -1,8 +1,13 @@
+// spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
+// spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+// spec/core/actionPlanning.md, "A promoted subaction is checked by its own name and its umbrella's, so allowing an umbrella allows none of its subactions and refusing it refuses them all"; spec/core/actionPlanning.md, "An empty, malformed or stale allowlist stops boot"
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { relatedActionNames } from "../actions/promote-subactions.vibe"
 import { audienceAdmissionGateFailure } from "../access-control/audience-disclosure.vibe"
 import { type Foreign, foreignSync, promised, thrown, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
-import { checkSenderRole } from "../roles.vibe"
+import { checkSenderRole, resolveConfiguredOwnerIdForMessage } from "../roles.vibe"
+import { validateUuid } from "../utils/uuid.vibe"
 import { disclosureGateFailure, getTrustedDeliveryAudience } from "../security/trusted-delivery-audience.vibe"
 import type { Action } from "../types/components.vibe"
 import type { AgentContext, RoleGateRole } from "../types/contexts.vibe"
@@ -28,6 +33,7 @@ export interface ActionGateContext {
   userRoles?: readonly RoleGateRole[]
   activeContexts?: readonly AgentContext[]
 
+  plannedParameters?: Record<string, unknown>
   skipPrivateGate?: boolean
 }
 
@@ -43,22 +49,25 @@ interface ActionGateRejection {
 }
 
 module node {
+  import { getAmbientSingleton } from "../ambient-context.vibe"
   import { createAsyncContextStorage } from "../utils/async-context-storage.vibe"
   import type { ActionGateContext, GateableAction } from "./action-gate.vibe"
 
   type ActionGatePolicy = (action: GateableAction, context: ActionGateContext) => string | undefined
 
-  const requestPolicy = createAsyncContextStorage<ActionGatePolicy>()
+  const requestPolicyKey = Symbol.for("elizaos.actionGatePolicyStorage")
+  const requestPolicy = () => getAmbientSingleton(requestPolicyKey, () => createAsyncContextStorage<ActionGatePolicy>())
 
   /** @throws {never} */
   export function currentRequestPolicy(): ActionGatePolicy | undefined {
-    return requestPolicy.getStore()
+    return requestPolicy().getStore()
   }
 
   /** @throws {never} */
   export function withActionGatePolicy<T>(policy: ActionGatePolicy, run: () => Promise<T>): Promise<T> {
-    const inherited = requestPolicy.getStore()
-    return requestPolicy.run(
+    const storage = requestPolicy()
+    const inherited = storage.getStore()
+    return storage.run(
       (action, context) => inherited?.(action, context) ?? policy(action, context),
       run,
     )
@@ -93,7 +102,8 @@ effect function readActionAllowlist(
   })
   if (
     !Array.isArray(parsed)
-    || !parsed.every((name) => typeof name === "string" && name.length > 0)
+    || parsed.length === 0
+    || !parsed.every((name) => typeof name === "string" && name.trim().length > 0)
   ) {
     throw new ElizaError(
       "ELIZA_ACTION_ALLOWLIST must be a JSON array of action names",
@@ -106,7 +116,7 @@ effect function readActionAllowlist(
 
 export const readActionAllowlistOrThrow = thrown(readActionAllowlist)
 
-effect function assertActionAllowlistMatchesActions(
+export effect function assertActionAllowlistMatchesActions(
   actions: readonly Pick<Action, "name">[],
 ): void!ElizaError {
   const allowlist = try readActionAllowlist()
@@ -134,6 +144,29 @@ effect function actionGateRejection(
   action: GateableAction,
   ctx: ActionGateContext,
 ): (ActionGateRejection | undefined)!(ElizaError | Foreign) {
+  const allowlist = try readActionAllowlist()
+  const policy = currentRequestPolicy()
+  if (allowlist || policy) {
+    const related = relatedActionNames(action, ctx.plannedParameters)
+    if (allowlist && (!allowlist.has(action.name) || related.some((name) => !allowlist.has(name)))) {
+      return {
+        kind: "context",
+        reason: `Action ${action.name} is not available in this product`,
+      }
+    }
+    if (policy) {
+      const requestFailure = try foreignSync(() => {
+        const rejection = policy(action, ctx)
+        if (rejection) return rejection
+        for (const name of related) {
+          const reason = policy({ name }, ctx)
+          if (reason) return reason
+        }
+      })
+      if (requestFailure) return { kind: "context", reason: requestFailure }
+    }
+  }
+
   if (
     !ctx.skipPrivateGate
     && !privateActionAllowedOnTurn(action, ctx.message)
@@ -157,17 +190,6 @@ effect function actionGateRejection(
       reason: `Action ${action.name} is not allowed: ${disclosureFailure}`,
     }
   }
-
-  const allowlist = try readActionAllowlist()
-  if (allowlist && !allowlist.has(action.name)) {
-    return {
-      kind: "context",
-      reason: `Action ${action.name} is not available in this product`,
-    }
-  }
-
-  const requestFailure = try foreignSync(() => currentRequestPolicy()?.(action, ctx))
-  if (requestFailure) return { kind: "context", reason: requestFailure }
 
   const policyRole = try resolveActionRolePolicyRole(action)
   const contextGateRole = action.contextGate?.roleGate
@@ -225,7 +247,12 @@ export effect function resolveActionCallerRoles(
     return ["OWNER"]
   }
 
-  const result = checkSenderRole(runtime, message) catch effect (failure) => {
+  const role = effect {
+    const result = try checkSenderRole(runtime, message)
+    if (result) return result.role
+    const owner = try resolveConfiguredOwnerIdForMessage(runtime, message)
+    return owner !== null && owner === message.entityId && validateUuid(owner) ? "OWNER" as const : "GUEST" as const
+  } catch effect (failure) => {
     throw new ElizaError("Failed to resolve the tool caller's role", {
       code: "ACTION_CALLER_ROLE_LOOKUP_FAILED",
       cause: thrownValue(failure),
@@ -236,7 +263,7 @@ export effect function resolveActionCallerRoles(
       },
     })
   }
-  return result?.role ? [result.role] : ["GUEST"]
+  return [role]
 }
 
 export const resolveActionCallerRolesPromise = promised(resolveActionCallerRoles)
@@ -262,11 +289,8 @@ export effect function resolveActionGateFailure(
 ): (string | undefined)!(ElizaError | Foreign) {
   const gated: GateableAction = ctx.evaluateContexts === false
     ? {
-      name: action.name,
-      tags: action.tags,
-      private: action.private,
-      roleGate: action.roleGate,
-      disclosureGate: action.disclosureGate,
+      ...action,
+      contexts: undefined,
       contextGate: action.contextGate?.roleGate
         ? { roleGate: action.contextGate.roleGate }
         : undefined,

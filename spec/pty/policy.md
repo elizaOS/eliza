@@ -113,6 +113,9 @@ pure def lawVendorDefaultsClosed(interactiveFlag: FlagState): bool =
 Under `staging-default` or `offline` launcher authority, Eliza Cloud PTY
 sessions are disabled regardless of body or runtime inputs. Explicit launcher
 authorities freeze the launcher-provided Cloud tuple and ignore caller overrides.
+The Eliza Code child runs on Node by default. Extra environment entries
+cannot replace the selected endpoint, credential, coding mode, model tiers
+or workspace and shell roots. Blank model overrides use the default tier.
 
 ```quint
 type CloudAuthority = NoAuthority | StagingDefault | Offline | StagingExplicit | ProductionExplicit

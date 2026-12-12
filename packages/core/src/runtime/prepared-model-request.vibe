@@ -204,8 +204,9 @@ effect function countPreparedInputTokens(
 }
 
 effect function createPreparedModelRequestGuard(
-  args: CreatePreparedModelRequestGuardArgs,
+  options: CreatePreparedModelRequestGuardArgs,
 ): PreparedModelRequestGuard!(ElizaError | Foreign) {
+  const args = { ...options }
   const provider = args.provider.trim()
   const model = args.model.trim()
   if (!provider || !model) {

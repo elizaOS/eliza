@@ -1,7 +1,7 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { assert, it } from "@effect/vitest"
-import { offeredActions } from "@elizaos/agent-host"
-import { actionToTool, AgentRuntime, Service, type Content, type IAgentRuntime, type Memory, processEnv, type State, type UUID, validateToolArgs } from "@elizaos/core"
+import { configurePlannerProfile, offeredActions, turnNotes } from "@elizaos/agent-host"
+import { actionToTool, Service, type Action, type AgentRuntime, type Content, executePlannedToolCall, type IAgentRuntime, type Memory, processEnv, type State, type UUID, validateToolArgs, withActionGatePolicy } from "@elizaos/core"
 import {
   BACKGROUND_SHELL_SERVICE,
   BackgroundShellService,
@@ -60,12 +60,12 @@ module node {
   import * as fs from "node:fs/promises"
   import { tmpdir } from "node:os"
   import * as path from "node:path"
-  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+  import { AgentRuntime as CoreAgentRuntime } from "@elizaos/core"
 
   /** @throws {never} */
-  export function makeBaseRuntime(): CoreIAgentRuntime {
+  export function makeBaseRuntime(settings: Record<string, string>): CoreAgentRuntime {
     const character = { name: "CodingToolsTest", bio: [] as string[] }
-    return new CoreAgentRuntime({ character, logLevel: "fatal" })
+    return new CoreAgentRuntime({ character, settings, logLevel: "fatal" })
   }
 
   export async function makeTempWorkspace(prefix: string): Promise<string> {
@@ -196,14 +196,16 @@ class MockDeviceFilesystemService extends Service {
   }
 }
 
+const workspaceOwner = "1db1b84f-3ba4-4e7b-876c-9e63c9cae0e0"
+const workspaceGuest = "74a08f33-5eec-469a-8d62-fface8d9815c"
+
 async function createTestRuntime(settings: Record<string, string>): Promise<{
-  readonly runtime: IAgentRuntime
+  readonly runtime: AgentRuntime
   readonly services: Map<string, Service>
   readonly stopAll: () => Promise<void>
 }> {
   const services = new Map<string, Service>()
-  const runtime = makeBaseRuntime()
-  runtime.getSetting = (key: string) => settings[key] ?? null
+  const runtime = makeBaseRuntime({ ELIZA_ADMIN_ENTITY_ID: workspaceOwner, ...settings })
   runtime.redactSecrets = (text: string) => text
   runtime.getService = <T extends Service = Service>(type: string): T | null => (services.get(type) as T | undefined) ?? null
   runtime.getRoom = async () => null
@@ -226,7 +228,7 @@ async function createTestRuntime(settings: Record<string, string>): Promise<{
   }
 }
 
-function makeMessage(roomId = "room-1", entityId = "owner-1", id = "msg-1", text = "run coding tools"): Memory {
+function makeMessage(roomId = "room-1", entityId = workspaceOwner, id = "msg-1", text = "run coding tools"): Memory {
   return {
     id: id as UUID,
     roomId: roomId as UUID,
@@ -313,6 +315,7 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
   const outside = try tryPromise(() => makeTempWorkspace("ct-outside-"))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
   const msg = makeMessage("room-file-journey")
+  const fileSession = { runtime: env.runtime, conversationId: String(msg.roomId) }
   const artifacts: string[] = []
   try Effect.ensuring(
     effect {
@@ -320,6 +323,52 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
       const bPath = joinFs(root, "src", "beta.ts")
       const outsideFile = joinFs(outside, "secret.txt")
       const escapeLink = joinFs(root, "escape.txt")
+      const unicodePath = joinFs(root, "unicode.txt")
+      const delivery = ownerChannel()
+      const planned = (action: Action, params: Record<string, unknown>) => tryPromise(() => executePlannedToolCall(env.runtime,
+        { message: msg, state: emptyState, activeContexts: ["code"], callback: delivery.callback },
+        { name: action.name, params }, { actions: [action] }))
+      const relative = { file_path: "relative/note.txt" }
+      const forged = try planned(writeAction, { ...relative, content: "spoof", readOnlyOperation: true })
+      assert.equal(forged.success, false)
+      assert.equal(try tryPromise(() => pathExists(joinFs(root, relative.file_path))), false)
+      const plannedWrite = try planned(writeAction, { ...relative, content: "planned text" })
+      const plannedRead = try planned(readAction, relative)
+      const plannedDelete = try planned(editAction, { ...relative, old_string: "planned ", new_string: "" })
+      const reread = try planned(readAction, relative)
+      const guest = makeMessage("room-file-journey", workspaceGuest)
+      const guestRead = try tryPromise(() => readAction.handler(env.runtime, guest, emptyState, relative))
+      const guestWrite = try tryPromise(() => writeAction.handler(env.runtime, guest, emptyState, { ...relative, content: "changed", overwrite: true }))
+      assert.deepEqual([guestRead.success, guestWrite.success], [false, false])
+      assert.deepEqual([plannedWrite.success, plannedRead.text, plannedDelete.success, reread.text], [true, "planned text", true, "text"])
+      assert.deepEqual([plannedWrite.data?.readOnlyOperation, plannedRead.data?.readOnlyOperation, plannedDelete.data?.readOnlyOperation], [undefined, true, undefined])
+      assert.equal(try tryPromise(() => readDiskFile(joinFs(root, relative.file_path))), "text")
+      assert.deepEqual(delivery.sent, [plannedWrite.userFacingText, plannedDelete.userFacingText])
+      try tryPromise(() => writeDiskFile(unicodePath, "\uFEFFa🌱 foo bar end"))
+      const bytePage = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: unicodePath, unit: "byte", limit: 6 }))
+      const byteNext = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: unicodePath, unit: "byte", offset: Number(bytePage.data?.end), limit: 4 }))
+      const invalidBoundary = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: unicodePath, unit: "byte", offset: 5 }))
+      assert.deepEqual([bytePage.data?.end, byteNext.data?.end, byteNext.text?.startsWith("🌱"), invalidBoundary.success], [4, 8, true, false])
+      const deletion = { file_path: unicodePath, old_string: "foo " }
+      const absentReplacement = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, deletion))
+      const malformedReplacement = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { ...deletion, new_string: null }))
+      const deleteOne = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { ...deletion, new_string: "" }))
+      const deleteTwo = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { action: "edit", file_path: unicodePath, old_string: "bar ", new_string: "" }))
+      assert.deepEqual([absentReplacement.success, malformedReplacement.success, deleteOne.success, deleteTwo.success], [false, false, true, true])
+      assert.equal(try tryPromise(() => readDiskFile(unicodePath)), "\uFEFFa🌱 end")
+      const racePath = joinFs(root, "race.txt")
+      const competingWrites = try tryPromise(() => Promise.all(["first", "second"].map((content) =>
+        writeAction.handler(env.runtime, makeMessage(content), emptyState, { file_path: racePath, content })
+      )))
+      assert.equal(competingWrites.filter(({ success }) => success).length, 1)
+      assert.equal(try tryPromise(() => readDiskFile(racePath)), competingWrites[0].success ? "first" : "second")
+      const credential = "csk-" + "a".repeat(48)
+      const secretBlocked = try tryPromise(() => writeAction.handler(env.runtime, msg, emptyState, { file_path: joinFs(root, "private.txt"), content: credential }))
+      assert.equal(secretBlocked.success, false)
+      try tryPromise(() => writeDiskFile(joinFs(root, "private.txt"), `key=${credential}\nnext`))
+      const masked = try planned(readAction, { file_path: "private.txt" })
+      const maskedPage = try planned(readAction, { file_path: "private.txt", unit: "byte", offset: 10 })
+      assert.deepEqual([masked.text, maskedPage.text], [`key=${"*".repeat(credential.length)}\nnext`, `${"*".repeat(credential.length - 6)}\nnext`])
       try tryPromise(() => writeDiskFile(aPath, "const a = 1\nconst b = 2\nconst c = 3\n"))
       try tryPromise(() => writeDiskFile(bPath, "export const beta = 'hello'\n"))
       try tryPromise(() => writeDiskFile(outsideFile, "outside-data"))
@@ -577,7 +626,7 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
       })
     },
     Effect.ignore(effect {
-      try tryPromise(() => Promise.all(artifacts.map((handle) => deleteShellOutputArtifact({ conversationId: String(msg.roomId), handle }))))
+      try tryPromise(() => Promise.all(artifacts.map((handle) => deleteShellOutputArtifact({ ...fileSession, handle }))))
       try tryPromise(() => env.stopAll())
       try tryPromise(() => removeDir(root))
       try tryPromise(() => removeDir(outside))
@@ -591,6 +640,10 @@ it.effect('Report an incomplete glob when its workspace scan reaches the file li
   const msg = makeMessage("room-file-glob-cap")
   try Effect.ensuring(effect {
     try tryPromise(() => writeEmptyFiles(joinFs(root, "many"), 5001))
+    const partial = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "touch added.txt" }))
+    assert.equal(partial.success, true)
+    assert.deepEqual(partial.data?.workspace_delta, { complete: false, created: [], modified: [], deleted: [] })
+    assert.equal(try tryPromise(() => pathExists(joinFs(root, "added.txt"))), true)
     const result = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
       action: "glob",
       pattern: "many/*.csv",
@@ -614,6 +667,7 @@ it.effect('Page a redacted grep snapshot in the conversation that searched (spec
   const root = try tryPromise(() => makeTempWorkspace("ct-search-page-"))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
   const msg = makeMessage("room-file-search-output")
+  const searchSession = { runtime: env.runtime, conversationId: String(msg.roomId) }
   let artifactHandle = ""
   try Effect.ensuring(effect {
     const matchFile = joinFs(root, "matches.txt")
@@ -631,6 +685,12 @@ it.effect('Page a redacted grep snapshot in the conversation that searched (spec
       assert.notInclude(searched.text ?? "", seed)
     })
     const request = { action: "read_search_output", reference: artifactHandle }
+    const isolated = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+    const otherRuntime = try Effect.ensuring(
+      tryPromise(() => fileAction.handler(isolated.runtime, msg, emptyState, request)),
+      Effect.ignore(tryPromise(() => isolated.stopAll())),
+    )
+    assert.equal(otherRuntime.success, false)
     const deniedPage = try tryPromise(() => fileAction.handler(env.runtime, makeMessage("other-grep-room"), emptyState, request))
     const pastSearchOutput = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { ...request, offset: 1_000_000 }))
     const wrongToolPage = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "read_output_artifact", handle: artifactHandle }))
@@ -662,7 +722,7 @@ it.effect('Page a redacted grep snapshot in the conversation that searched (spec
       assert.deepEqual(restored.split("\n").map((line) => line.slice(line.indexOf("needle"))), matchLines.map((line) => line.replace(seed, "[REDACTED:aws_access_key]")))
     })
   }, Effect.ignore(effect {
-    if (artifactHandle.length > 0) try tryPromise(() => deleteShellOutputArtifact({ conversationId: String(msg.roomId), handle: artifactHandle }))
+    if (artifactHandle.length > 0) try tryPromise(() => deleteShellOutputArtifact({ ...searchSession, handle: artifactHandle }))
     try tryPromise(() => env.stopAll())
     try tryPromise(() => removeDir(root))
   }))
@@ -672,10 +732,9 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
   const root = try tryPromise(() => makeTempWorkspace("ct-shell-"))
   const env = try tryPromise(() => createTestRuntime({
     CODING_TOOLS_WORKSPACE_ROOTS: root,
-    ELIZA_ADMIN_ENTITY_ID: "owner-1",
     OPENAI_API_KEY: "sk-proj-supersecretvalue1234567890",
   }))
-  const msg = makeMessage("room-shell-journey", "owner-1", "msg-shell-1")
+  const msg = makeMessage("room-shell-journey", workspaceOwner, "msg-shell-1")
   try Effect.ensuring(
     effect {
       const forbidden = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "rm -rf /" }))
@@ -683,20 +742,47 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       try tryPromise(() => writeDiskFile(joinFs(targetDir, "tmp.txt"), "bye"))
 
       const owner = ownerChannel()
+      const invalidCommand = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "printf invalid\0input" }))
+      assert.equal(invalidCommand.success, false)
+      const cancelled = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "printf cancelled", abortSignal: AbortSignal.abort() }))
+      assert.equal(cancelled.success, false)
+      const plannedChannel = ownerChannel()
+      const plannedApproval = try tryPromise(() => executePlannedToolCall(env.runtime, {
+        message: msg, state: emptyState, activeContexts: ["code"], userRoles: ["OWNER"], callback: plannedChannel.callback,
+      }, { name: shellAction.name, params: { command: `rm -rf "${targetDir}"` } }, { actions: [shellAction] }))
+      const deliveredChallenge = challengeFrom(plannedChannel.sent[0])
+      assert.match(deliveredChallenge, /^ct_confirm_[A-Za-z0-9_-]{24}$/)
+      assert.equal(plannedApproval.data?.needsOwnerConfirmation, true)
+      assert.notInclude(JSON.stringify(plannedApproval), deliveredChallenge)
       const noChannel = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: `rm -rf "${targetDir}"` }))
       const needsConfirm = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: `rm -rf "${targetDir}"` }, owner.callback))
       const challenge = challengeFrom(owner.sent[0])
+      assert.equal(needsConfirm.data?.needsOwnerConfirmation, true)
       const selfConfirmed = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: `rm -rf "${targetDir}"`,
         confirm: true,
         confirmation_challenge: challenge,
       }, owner.callback))
-      const ownerReply = makeMessage("room-shell-journey", "owner-1", "msg-shell-2", `confirm ${challenge}`)
-      const strangerReply = makeMessage("room-shell-journey", "stranger-1", "msg-shell-3", `confirm ${challenge}`)
+      const ownerReply = makeMessage("room-shell-journey", workspaceOwner, "msg-shell-2", `confirm ${challenge}`)
+      const strangerReply = makeMessage("room-shell-journey", workspaceGuest, "msg-shell-3", `confirm ${challenge}`)
       const confirmOpts = { command: `rm -rf "${targetDir}"`, confirm: true, confirmation_challenge: challenge }
       const strangerConfirmed = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, confirmOpts, owner.callback))
+      const declined = makeMessage("room-shell-journey", workspaceOwner, "msg-declined", `do not confirm ${challenge}`)
+      const declineResult = try tryPromise(() => shellAction.handler(env.runtime, declined, emptyState, confirmOpts, owner.callback))
+      assert.equal(declineResult.success, false)
+      const note = turnNotes.get(shellAction)
+      assert.include(note?.(env.runtime, ownerReply), targetDir)
+      assert.notInclude(note?.(env.runtime, ownerReply), challenge)
+      assert.equal(note?.(env.runtime, strangerReply), undefined)
+      assert.equal(note?.(env.runtime, declined), undefined)
+      const switchedOperation = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, { ...confirmOpts, action: "start_background" }, owner.callback))
+      assert.equal(switchedOperation.success, false)
+      const unauthorized = ownerChannel()
+      const guestRequest = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, { command: confirmOpts.command }, unauthorized.callback))
+      assert.deepEqual([guestRequest.success, unauthorized.sent], [false, []])
       const survivedSelfConfirm = try tryPromise(() => pathExists(targetDir))
-      const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, confirmOpts, owner.callback))
+      const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, { command: confirmOpts.command, confirm: true }, owner.callback))
+      assert.equal(note?.(env.runtime, ownerReply), undefined)
       const replayBlocked = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, confirmOpts, owner.callback))
       const keptDir = joinFs(root, "kept")
       try tryPromise(() => writeDiskFile(joinFs(keptDir, "k.txt"), "keep"))
@@ -782,10 +868,49 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }))
 
       const historyView = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "view_history" }))
-      const otherRoom = makeMessage("room-shell-elsewhere", "owner-1", "msg-shell-other")
+      const insideSecret = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: floodHandle, stdout_offset: floodPadding + 5 }))
+      assert.equal(JSON.stringify(insideSecret).includes("A".repeat(20)), false)
+      const invalidPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: floodHandle, stdout_offset: -1 }))
+      assert.equal(invalidPoll.success, false)
+      const otherRoom = makeMessage("room-shell-elsewhere", workspaceOwner, "msg-shell-other")
       const otherHistoryView = try tryPromise(() => shellAction.handler(env.runtime, otherRoom, emptyState, { action: "view_history" }))
       const historyProviderRes = try tryPromise(() => shellHistoryProvider.get(env.runtime, msg, emptyState))
+      const guestHistory = try tryPromise(() => shellHistoryProvider.get(env.runtime, strangerReply, emptyState))
+      const guestView = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, { action: "view_history" }))
+      const guestClear = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, { action: "clear_history" }))
+      const guestSessions = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, { action: "list_background" }))
+      const guestOutput = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, { action: "poll_background", handle: floodHandle }))
+      const guestShell = try tryPromise(() => shellAction.handler(env.runtime, strangerReply, emptyState, { command: "touch should-not-run" }))
+      assert.deepEqual([guestSessions.success, guestOutput.success, guestShell.success], [false, false, false])
+      assert.equal(try tryPromise(() => pathExists(joinFs(root, "should-not-run"))), false)
+      const guestPlanned = try tryPromise(() => executePlannedToolCall(env.runtime, { message: strangerReply, state: emptyState, activeContexts: ["code"], userRoles: ["GUEST"] }, { name: shellAction.name, params: { action: "view_history" } }, { actions: [shellAction] }))
+      assert.deepEqual([guestView.success, guestClear.success, guestPlanned.success], [false, false, false])
+      const restrictedHistory = try tryPromise(() => withActionGatePolicy(() => "disabled", async () => shellHistoryProvider.get(env.runtime, msg, emptyState)))
+      assert.deepEqual([guestHistory, restrictedHistory], [{ text: "" }, { text: "" }])
       const historyClear = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "clear_history" }))
+
+      try tryPromise(() => writeDiskFile(joinFs(root, "package.json"), JSON.stringify({
+        name: "coding-tools-build-fixture", private: true, scripts: {
+          test: 'node -e "process.exitCode = process.env.CT_TEST_API_KEY || process.env.SOURCE_DATE_EPOCH !== \'42\' ? 1 : 0"',
+        },
+      })))
+      const hostEnv = processEnv()
+      const previousKey = hostEnv.CT_TEST_API_KEY
+      const previousEpoch = hostEnv.SOURCE_DATE_EPOCH
+      hostEnv.CT_TEST_API_KEY = "synthetic"
+      hostEnv.SOURCE_DATE_EPOCH = "42"
+      const build = try Effect.ensuring(
+        tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "pnpm test" })),
+        Effect.sync(() => {
+          if (previousKey === undefined) delete hostEnv.CT_TEST_API_KEY
+          else hostEnv.CT_TEST_API_KEY = previousKey
+          if (previousEpoch === undefined) delete hostEnv.SOURCE_DATE_EPOCH
+          else hostEnv.SOURCE_DATE_EPOCH = previousEpoch
+        }),
+      )
+      assert.deepEqual([build.success, build.verification?.status], [true, "passed"])
+      const emptySuite = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test" }))
+      assert.deepEqual([emptySuite.success, emptySuite.verification?.status], [true, "no_tests"])
 
       const exactLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: "node -e \"for (let i = 1; i <= 300; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
@@ -797,6 +922,10 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         command: "node -e \"process.stdout.write('123456789' + '\\u{1F600}' + 'x'.repeat(20000))\"",
       }))
       const astralHandle = String((astral.data as Record<string, unknown>).output_artifact_handle)
+      const badOffsets = try tryPromise(() => Promise.all([-1, 10, 100000].map((artifact_offset) => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "read_output_artifact", handle: astralHandle, artifact_stream: "stdout", artifact_offset,
+      }))))
+      assert.deepEqual(badOffsets.map((result) => result.success), [false, false, false])
       const astralPage1 = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "read_output_artifact",
         handle: astralHandle,
@@ -824,10 +953,35 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       const overflow = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: "node -e \"for (let i = 1; i <= 200000; i++) console.log('overflow-line-' + i + '-' + 'x'.repeat(100))\"",
       }))
+      const worker = (name: string) => `sh -c 'touch ${name}.ready; for i in 1 2 3 4 5 6 7 8 9 10; do if test -f release; then touch ${name}.late; exit; fi; sleep 1; done'; :`
+      const background = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "start_background", command: worker("background") }))
+      assert.equal(background.success, true)
+      const interrupt = new AbortController()
+      const pending = try Effect.sync(() => shellAction.handler(env.runtime, msg, emptyState, { command: worker("cancelled"), abortSignal: interrupt.signal }))
+      for (const name of ["background", "cancelled"]) {
+        const ready = joinFs(root, name + ".ready")
+        for (let attempt = 0; attempt < 40 && !(try tryPromise(() => pathExists(ready))); attempt++) {
+          try tryPromise(() => waitBriefly(100))
+        }
+        assert.equal(try tryPromise(() => pathExists(ready)), true)
+      }
+      interrupt.abort()
+      const interrupted = try tryPromise(() => pending)
+      assert.equal(interrupted.success, false)
+      assert.match(interrupted.text ?? "", /cancelled/)
+      const stopped = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
+        action: "kill_background", handle: String((background.data as Record<string, unknown>).handle),
+      }))
+      assert.equal(stopped.success, true)
       const timedOut = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
-        command: "printf 'partial-before-timeout\\n'; sleep 5",
+        command: "printf 'partial-before-timeout\\n'; " + worker("timeout"),
         timeout: 500,
       }))
+      assert.equal(try tryPromise(() => pathExists(joinFs(root, "timeout.ready"))), true)
+      try tryPromise(() => writeDiskFile(joinFs(root, "release"), "go"))
+      try tryPromise(() => waitBriefly(1300))
+      const lateWrites = try tryPromise(() => Promise.all(["background", "cancelled", "timeout"].map((name) => pathExists(joinFs(root, name + ".late")))))
+      assert.deepEqual(lateWrites, [false, false, false])
       const bgSignal = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
         command: "kill -USR1 $$",
@@ -864,7 +1018,69 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }))
 
       const diag = extractCompactFailureDiagnostics("src/a.ts(4,1): error TS2322: Type 'string' is not assignable to type 'number'")
-      const verif = shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "5 passed" })
+      const verif = shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "10 tests passed" })
+      const echoed = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "printf 'pnpm test'" }))
+      assert.equal(echoed.verification, undefined)
+      assert.equal(shellVerificationReceipt({ command: "pnpm test || true", exitCode: 0, output: "failed" }), undefined)
+      assert.equal(shellVerificationReceipt({ command: "pnpm exec vitest list", exitCode: 0, output: "one test" }), undefined)
+      assert.equal(shellVerificationReceipt({ command: "pnpm exec test -e index.ts", exitCode: 0, output: "" }), undefined)
+      assert.equal(shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "0 tests" })?.status, "no_tests")
+      const unmatched = 'No projects matched the filters in "/repo"'
+      const partial = 'No projects matched the filters "absent" in "/repo"'
+      const scope = "Scope: 2 of 4 workspace projects"
+      for (const kind of ["test", "build", "lint", "typecheck"]) {
+        const command = "pnpm --filter absent run " + kind
+        assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: unmatched }), undefined)
+        assert.equal(shellVerificationReceipt({ command, exitCode: 1, output: unmatched })?.status, "failed")
+        const output = kind === "test" ? "" : 'None of the selected packages has a "' + kind + '" script'
+        assert.equal(shellVerificationReceipt({ command: "pnpm -F empty " + kind, exitCode: 0, output }), undefined)
+        assert.equal(shellVerificationReceipt({ command: "pnpm -F absent -F empty " + kind, exitCode: 0, output: partial + "\n" + output }), undefined)
+        const selected = "pnpm -F one -F two run " + kind
+        assert.equal(shellVerificationReceipt({ command: selected, exitCode: 0, output: scope + "\n" + output }), undefined)
+        assert.equal(shellVerificationReceipt({ command: selected, exitCode: 0, output: partial + "\r\n\x1b[33m" + scope + "\x1b[0m\r\n" + output }), undefined)
+        assert.equal(shellVerificationReceipt({ command: selected, exitCode: 1, output: scope + "\n" + output })?.status, "failed")
+      }
+      assert.equal(shellVerificationReceipt({ command: "pnpm --filter missing exec vitest run", exitCode: 0, output: "\x1b[33m" + unmatched + "\x1b[0m" }), undefined)
+      assert.equal(shellVerificationReceipt({ command: "pnpm -F active exec tsc", exitCode: 0, output: "" })?.status, "passed")
+      const reports = [
+        ["pnpm -F absent -F active test", partial + "\nTests  2 passed", 0, "passed"],
+        ["pnpm -F absent -F active exec tsc", partial, 0, "passed"],
+        ["pnpm -F one -F two test", scope + "\nitems/one test: Tests 3 skipped (3)\nitems/two test: Tests 4 skipped (4)", 0, "no_tests"],
+        ["pnpm -F one -F two test", scope + "\nitems/one test: No test files found\nitems/two test: Tests 4 passed (4)", 0, "passed"],
+        ["pnpm -F one -F two test", scope + "\nitems/one test: Tests 3 failed (3)\nitems/two test: Tests 4 passed (4)", 0, "failed"],
+        ["pnpm -F one -F two test", "Scope: all 2 workspace projects\nitems/one test$ echo no tests found\nitems/two test: Tests 2 passed", 0, "passed"],
+        ["node --test", "# tests 0", 0, "no_tests"],
+        ["node --test", "\x1b[34mℹ tests 0\x1b[39m", 0, "no_tests"],
+        ["node --test", "ℹ tests 3\nℹ pass 0\nℹ skipped 3", 0, "no_tests"],
+        ["pnpm test", "# tests 3\n# pass 2\n# fail 1", 0, "failed"],
+        ["pnpm test", "Ran 0 tests in 0.001s\nOK", 0, "no_tests"],
+        ["pnpm test --maxWorkers=1 test/missing.ts", "> project@3.0.1 test /repo\n> vitest run --maxWorkers=1 test/missing.ts\nNo test files found, exiting with code 0", 0, "no_tests"],
+        ["pnpm test", "Running 2 tests\nNo tests collected", 0, "no_tests"],
+        ["pnpm exec vitest run", "Tests  28 skipped (28)", 0, "no_tests"],
+        ["pnpm exec vitest run", "Test Files  1 failed | 1 skipped (2)\nTests  28 skipped (28)", 1, "failed"],
+        ["pnpm exec jest", "Tests:  5 skipped, 2 passed, 7 total", 0, "passed"],
+        ["go test ./...", "? \tproject/a\t[no test files]\nok\tproject/b\t0.002s [no tests to run]", 0, "no_tests"],
+        ["go test ./...", "ok\tproject/a\t(cached)\n? \tproject/b\t[no test files]", 0, "passed"],
+        ["cargo test", "running 3 tests\ntest result: ok. 0 passed; 0 failed; 3 ignored", 0, "no_tests"],
+        ["cargo test", "running 0 tests\ntest result: ok. 0 passed; 0 failed\nrunning 4 tests\ntest result: ok. 4 passed; 0 failed", 0, "passed"],
+        ["cargo test", "running 0 tests\ntest result: FAILED. 1 passed; 1 failed", 101, "failed"],
+        ["pytest", "no tests ran in 0.01s", 5, "no_tests"],
+        ["pytest -q", "1 skipped in 0.01s", 0, "no_tests"],
+        ["pytest", "=== 3 skipped, 10 deselected in 0.07s ===", 0, "no_tests"],
+        ["pytest", "=== 2 passed, 1 skipped in 0.19s ===", 0, "passed"],
+        ["pnpm -w test", "Tests  4 passed (4)\nNo test files found", 0, "passed"],
+        ["npm -w client test", "3 tests passed", 1, "failed"],
+      ] as const
+      for (const [command, output, exitCode, status] of reports) {
+        assert.equal(shellVerificationReceipt({ command, exitCode, output })?.status, status, command)
+      }
+      for (const command of [
+        '"pnpm" test', "cargo test --no-run", "cargo test -- --list", "go test -c", "go test -list=.",
+        "pnpm exec tsc --listFilesOnly", "pnpm exec jest --listTests=true", "go test -n ./...",
+        "tsc -v", "tsc --init", "eslint --print-config main.ts", "pytest --collectonly",
+      ]) {
+        assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: "" }), undefined)
+      }
 
       try check(() => {
         assert.equal(forbidden.success, false)
@@ -1000,6 +1216,21 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
         cleanup: true,
       }))
       const restoredCwd = cwdSvc.getCwd("room-wt-journey")
+      const reentered = try tryPromise(() => worktreeAction.handler(env.runtime, msg, emptyState, {
+        action: "enter", branch: "feature/approval", path: wtDir,
+      }))
+      assert.equal(reentered.success, true)
+      try tryPromise(() => writeDiskFile(scratch, "keep until approved"))
+      const channel = ownerChannel()
+      const force = { action: "exit", cleanup: true, force: true }
+      const pending = try tryPromise(() => worktreeAction.handler(env.runtime, msg, emptyState, force, channel.callback))
+      const token = challengeFrom(channel.sent[0])
+      assert.equal(pending.data?.needsOwnerConfirmation, true)
+      assert.equal(try tryPromise(() => readDiskFile(scratch)), "keep until approved")
+      const approved = makeMessage("room-wt-journey", workspaceOwner, "msg-wt-confirm", `confirm ${token}`)
+      const removed = try tryPromise(() => worktreeAction.handler(env.runtime, approved, emptyState, { ...force, confirm: true }, channel.callback))
+      assert.equal(removed.success, true)
+      assert.deepEqual([cwdSvc.getCwd("room-wt-journey"), try tryPromise(() => pathExists(wtDir))], [repo, false])
 
       try check(() => {
         assert.equal(entered.success, true)
@@ -1089,8 +1320,16 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       })
 
       const blockedHttp = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "http://example.com" }))
+      const guestFetch = try tryPromise(() => mockFetchAction.handler(env.runtime, makeMessage("room-web", workspaceGuest), emptyState, { url: "https://example.com" }))
+      assert.equal(guestFetch.success, false)
       const blockedPrivate = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://127.0.0.1/admin" }))
       const blockedQuerySecret = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://example.com/?api_key=123" }))
+      const credential = "csk-" + "x".repeat(48)
+      const hiddenQuerySecret = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: `https://example.com/?q=${credential}` }))
+      const hiddenPathSecret = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: `https://example.com/${credential.replace("-", "%2d")}` }))
+      assert.equal(hiddenPathSecret.success, false)
+      const cancelledFetch = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://example.com", abortSignal: AbortSignal.abort() }))
+      assert.deepEqual([hiddenQuerySecret.success, cancelledFetch.success], [false, false])
       const sensitiveQueryKeys = [
         "api-key", "x-api-key", "access-token", "refresh_token", "id_token", "session_token",
         "auth_token", "auth", "authorization", "bearer", "client_secret", "api_secret",
@@ -1167,6 +1406,19 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const wideSearch = try search("wide")
       const shortSearch = try search("short")
       const emptySearch = try search("empty")
+      const secretSearch = try search(credential)
+      const cancelledSearch = try tryPromise(() => searchAction.handler(env.runtime, msg, emptyState, { query: "short", abortSignal: AbortSignal.abort() }))
+      assert.deepEqual([secretSearch.success, cancelledSearch.success], [false, false])
+      env.runtime.setSetting("ELIZA_WEB_FETCH", false)
+      env.runtime.setSetting("ELIZA_INLINE_WEB_SEARCH", "0")
+      const refusedFetch = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: ordinaryQueryUrl }))
+      const refusedSearch = try search("short")
+      assert.deepEqual([refusedFetch.success, refusedSearch.success, queryRequests, searchQueries], [
+        false, false, [ordinaryQueryUrl], ["long", "wide", "short", "empty"],
+      ])
+      assert.equal(try tryPromise(() => edgeAction.validate(env.runtime, msg, emptyState)), false)
+      env.runtime.setSetting("ELIZA_WEB_FETCH", null)
+      env.runtime.setSetting("ELIZA_INLINE_WEB_SEARCH", null)
 
       const p1 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
       const p2 = try tryPromise(() => availableToolsProvider.get(env.runtime, msg, emptyState))
@@ -1181,6 +1433,12 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         120,
       )
       const schemaOk = Schema.is(CodingAgentContextSchema)(ctx)
+      const exhausted = appendCodingIteration({ ...ctx, maxIterations: 2 }, { ...ctx.iterations[0], index: 1, startedAt: 130 }, 140)
+      assert.equal(exhausted.active, false)
+      assert.equal(appendCodingFeedback(exhausted, ctx.allFeedback[0], 150), exhausted)
+      assert.equal(appendCodingIteration(exhausted, { ...ctx.iterations[0], index: 2, startedAt: 150 }, 160), exhausted)
+      assert.throws(() => appendCodingIteration(ctx, { ...ctx.iterations[0], index: 1, completedAt: 99 }, 130))
+      assert.throws(() => createCodingAgentContext({ sessionId: "s2", taskDescription: "fix", workingDirectory: "/work", maxIterations: 0 }))
 
       const schemaCharCount = (actions: typeof codingToolsPlugin.actions) =>
         (actions ?? []).reduce(
@@ -1205,6 +1463,14 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const execSvc = env.runtime.getService(EXEC_APPROVAL_SERVICE) as ExecApprovalService
       execSvc.addAllowlistEntry("pnpm test")
       const analysis = execSvc.analyzeCommand("pnpm test")
+      const byteRoot = try tryPromise(() => makeTempWorkspace("ct-byte-"))
+      const policyFile = joinFs(byteRoot, "approvals.json")
+      try tryPromise(() => execSvc.persistAllowlist(policyFile))
+      try tryPromise(() => execSvc.loadAllowlist(policyFile))
+      assert.deepEqual(["pnpm test", "pnpm testing", "pnpm test && pwd"].map((cmd) => execSvc.analyzeCommand(cmd).allowlisted), [true, false, false])
+      try tryPromise(() => writeDiskFile(policyFile, '{"allowlist":[null]}'))
+      try tryPromise(() => execSvc.loadAllowlist(policyFile))
+      assert.equal(execSvc.analyzeCommand("pnpm test").allowlisted, false)
 
       const summaryRedacted = shellAction.summarize?.({ success: true, text: "ok" }, { command: "curl -H 'Bearer sk-proj-supersecretvalue1234567890' https://example.com" }) ?? ""
       const sseParsed = parseKeylessSearchResponse(
@@ -1231,7 +1497,6 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         "application/json",
       )
 
-      const byteRoot = try tryPromise(() => makeTempWorkspace("ct-byte-"))
       const bigPath = joinFs(byteRoot, "big.txt")
       try tryPromise(() => writeDiskFile(bigPath, "a".repeat(60_000)))
       const byteEnv = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: byteRoot }))
@@ -1273,6 +1538,21 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const deviceSlashRead = try deviceFile({ action: "write", file_path: "/sub/f-9.txt", content: "slash replaced", overwrite: true })
       const afterSlashRead = deviceFiles.get("sub/f-9.txt")
       const deviceBig = try deviceFile({ action: "read", file_path: "big.b64", encoding: "base64", offset: 6 })
+      const deviceSecret = try deviceFile({ action: "write", file_path: "private.txt", encoding: "base64", content: btoa(credential) })
+      assert.equal(deviceSecret.success, false)
+      assert.equal(deviceFiles.has("private.txt"), false)
+      deviceFiles.set("private.txt", credential)
+      const deviceMasked = try deviceFile({ action: "read", file_path: "private.txt" })
+      const deviceEncoded = try deviceFile({ action: "read", file_path: "private.txt", encoding: "base64" })
+      const deviceHidden = try deviceFile({ action: "write", file_path: ".ssh/config", content: "hidden" })
+      assert.deepEqual([deviceMasked.text, deviceEncoded.success, deviceHidden.success], ["*".repeat(credential.length), false, false])
+      deviceFiles.delete("private.txt")
+      deviceFiles.set("unicode.txt", "🌱".repeat(12000))
+      const deviceUnicode = try deviceFile({ action: "read", file_path: "unicode.txt" })
+      assert.equal(deviceUnicode.text?.isWellFormed(), true)
+      assert.ok(new TextEncoder().encode(deviceUnicode.text).byteLength <= 16384)
+      assert.equal(Number(deviceUnicode.data?.nextOffset) % 2, 0)
+      deviceFiles.delete("unicode.txt")
       deviceFailing = true
       const deviceBridgeError = try deviceFile({ action: "read", file_path: "f-1.txt" })
       deviceFailing = false
@@ -1508,14 +1788,16 @@ it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside f
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
-  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Coding search", bio: [] } }))
+  const savedFetch = liveEnv.ELIZA_WEB_FETCH
+  const savedPolicy = liveEnv.ACTION_ROLE_POLICY
+  const { runtime, stopAll } = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web-kill-switch")
   runtime.registerAction(webSearchAction)
   const observeSearch = async () => {
     const catalog = await availableToolsProvider.get(runtime, msg, emptyState)
     const codingTools = catalog.data?.codingTools
     return {
-      offered: offeredActions(runtime, msg, () => undefined).map(({ name }) => name),
+      offered: offeredActions(runtime, msg, () => undefined, true).map(({ name }) => name),
       validated: await webSearchAction.validate(runtime, msg, emptyState),
       mentioned: catalog.text?.includes(webSearchAction.name) === true,
       listed: Array.isArray(codingTools) && codingTools.includes(webSearchAction.name),
@@ -1542,7 +1824,30 @@ it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside f
       const withCanonical = try tryPromise(observeSearch)
       runtime.unregisterAction("WEB_SEARCH")
       const afterRemovingCanonical = try tryPromise(observeSearch)
+      runtime.registerAction(webFetchAction)
+      runtime.setSetting("ELIZA_WEB_FETCH", true)
+      liveEnv.ELIZA_WEB_FETCH = "off"
+      const disabledFetch = try tryPromise(() => availableToolsProvider.get(runtime, msg, emptyState))
+      assert.deepEqual(disabledFetch.data?.codingTools, [webSearchAction.name])
+      assert.deepEqual(offeredActions(runtime, msg, () => undefined), [])
+      assert.deepEqual(offeredActions(runtime, msg, () => undefined, true).map(({ name }) => name), [webSearchAction.name])
+      configurePlannerProfile(runtime, { coreTools: [webFetchAction.name] })
+      assert.deepEqual(offeredActions(runtime, msg, () => undefined, true).map(({ name }) => name), [webSearchAction.name])
+      liveEnv.ELIZA_WEB_FETCH = "on"
+      const fetchOnly = try tryPromise(() => withActionGatePolicy(({ name }) => name === webSearchAction.name ? "disabled" : undefined, async () => availableToolsProvider.get(runtime, msg, emptyState)))
+      assert.deepEqual(fetchOnly.data?.codingTools, [webFetchAction.name])
+      runtime.setSetting("ELIZA_WEB_FETCH", " Off ")
+      runtime.setSetting("ELIZA_WEB_SEARCH", "false")
+      const disabled = try tryPromise(observeSearch)
+      const validatedFetch = try tryPromise(() => webFetchAction.validate(runtime, msg, emptyState))
+      runtime.registerAction(readAction)
+      liveEnv.ACTION_ROLE_POLICY = JSON.stringify({ READ: "OWNER" })
+      const owner = try tryPromise(() => availableToolsProvider.get(runtime, msg, emptyState))
+      const guest = try tryPromise(() => availableToolsProvider.get(runtime, makeMessage("room-web-kill-switch", workspaceGuest), emptyState))
       const hidden = { offered: [], validated: false, mentioned: false, listed: false }
+      assert.deepEqual({ disabled, validatedFetch, owner: owner.data?.codingTools, guest: guest.data?.codingTools }, {
+        disabled: hidden, validatedFetch: false, owner: ["READ"], guest: [],
+      })
       const fallback = { offered: ["CODING_WEB_SEARCH"], validated: true, mentioned: true, listed: true }
       assert.deepStrictEqual({ observed, withCanonical, afterRemovingCanonical }, {
         observed: [hidden, hidden, hidden, fallback],
@@ -1555,6 +1860,11 @@ it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside f
       else liveEnv.ELIZA_WEB_SEARCH = savedSearch
       if (savedInline === undefined) delete liveEnv.ELIZA_INLINE_WEB_SEARCH
       else liveEnv.ELIZA_INLINE_WEB_SEARCH = savedInline
+      if (savedFetch === undefined) delete liveEnv.ELIZA_WEB_FETCH
+      else liveEnv.ELIZA_WEB_FETCH = savedFetch
+      if (savedPolicy === undefined) delete liveEnv.ACTION_ROLE_POLICY
+      else liveEnv.ACTION_ROLE_POLICY = savedPolicy
+      try tryPromise(stopAll)
       try tryPromise(() => runtime.stop())
     }),
   )
@@ -1683,8 +1993,8 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
 
 it.effect('SHELL write_background sends stdin to anything but a known data sink only after the command policy and the owner confirm that exact text (spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {
   const root = try tryPromise(() => makeTempWorkspace("ct-stdin-"))
-  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root, ELIZA_ADMIN_ENTITY_ID: "owner-1" }))
-  const msg = makeMessage("room-stdin", "owner-1", "msg-stdin-1")
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  const msg = makeMessage("room-stdin", workspaceOwner, "msg-stdin-1")
   try Effect.ensuring(
     effect {
       const victim = joinFs(root, "victim")
@@ -1700,7 +2010,7 @@ it.effect('SHELL write_background sends stdin to anything but a known data sink 
       try tryPromise(() => waitBriefly(300))
       const victimSurvives = try tryPromise(() => pathExists(victim))
       const markerWritten = try tryPromise(() => pathExists(marker))
-      const ownerReply = makeMessage("room-stdin", "owner-1", "msg-stdin-2", `confirm ${challenge}`)
+      const ownerReply = makeMessage("room-stdin", workspaceOwner, "msg-stdin-2", `confirm ${challenge}`)
       const confirmed = try tryPromise(() => shellAction.handler(env.runtime, ownerReply, emptyState, {
         action: "write_background",
         handle,
@@ -1858,6 +2168,8 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.equal(netZeroRead.success, true)
         assert.equal((netZeroRead.data as Record<string, unknown>).revision, (editShown.data as Record<string, unknown>).revision)
         assert.equal(longLineRead.success, true)
+        assert.equal(longLineRead.data?.readOnlyOperation, true)
+        assert.notEqual(editShown.data?.readOnlyOperation, true)
         assert.match(longLineRead.text ?? "", /Line 1 was cut at byte 16384 of 20004/)
         assert.match(longLineRead.text ?? "", /Continue with unit=byte offset=16384/)
         assert.equal((longLineRead.text ?? "").includes("TAIL"), false)
@@ -2025,7 +2337,7 @@ it.effect('FILE glob and ls translate wildcards inside brace alternations withou
     CODING_TOOLS_WORKSPACE_ROOTS: workspace,
     CODING_TOOLS_BLOCKED_PATHS: `${workspace}/${blockedDirectory}`,
   }))
-  const message = makeMessage("room-file-ops", "owner-file-ops", "msg-file-ops", "file ops check")
+  const message = makeMessage("room-file-ops", workspaceOwner, "msg-file-ops", "file ops check")
   try Effect.ensuring(
     effect {
       const tsFile = joinFs(workspace, "src/alpha.ts")
@@ -2159,7 +2471,7 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
 it.effect('EDIT blocks secrets assembled across existing prefixes or multiple edits (spec/codingTools/fileSession.md, "Editing or overwriting requires a fresh read, unambiguous match, and clean content")', effect () => {
   const workspace = try tryPromise(() => makeTempWorkspace("eliza-file-secrets-"))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: workspace }))
-  const message = makeMessage("room-file-secrets", "owner-file-secrets", "msg-file-secrets", "file secrets check")
+  const message = makeMessage("room-file-secrets", workspaceOwner, "msg-file-secrets", "file secrets check")
   try Effect.ensuring(
     effect {
       const target = joinFs(workspace, "config.ts")
@@ -2214,6 +2526,8 @@ it.effect('EDIT blocks secrets assembled across existing prefixes or multiple ed
         assert.match(splitEdit.text ?? "", /refusing to .*secrets/)
         assert.strictEqual(splitAfter, 'export const a = "PLACEHOLDER_A"\nexport const b = "PLACEHOLDER_B"\n')
         assert.strictEqual(readLegacy.success, true)
+        assert.notInclude(JSON.stringify(readLegacy), existingKey)
+        assert.notInclude(JSON.stringify(readLegacy), fileMarker)
         assert.strictEqual(unrelatedEdit.success, false)
         assert.strictEqual(legacyUnchanged, original)
         assert.strictEqual(removed.success, true)
@@ -2236,7 +2550,7 @@ it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbo
     CODING_TOOLS_WORKSPACE_ROOTS: workspace,
     CODING_TOOLS_BLOCKED_PATHS: `${workspace}/${blockedDirectory}`,
   }))
-  const message = makeMessage("room-file-blocked", "owner-file-blocked", "msg-file-blocked", "file blocked check")
+  const message = makeMessage("room-file-blocked", workspaceOwner, "msg-file-blocked", "file blocked check")
   try Effect.ensuring(
     effect {
       const blockedFile = joinFs(workspace, `${blockedDirectory}/entry.txt`)
@@ -2251,6 +2565,15 @@ it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbo
       const deniedDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedDotDotFile }))
       const ordinary = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryFile }))
       const ordinaryDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryDotDotFile }))
+      const managed = joinFs(workspace, "managed")
+      try tryPromise(() => writeDiskFile(joinFs(managed, "entry.txt"), "managed"))
+      const pinned = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: managed }))
+      try Effect.ensuring(effect {
+        try tryPromise(() => removeDir(managed))
+        try tryPromise(() => createSymlink(joinFs(workspace, "docs"), managed))
+        const redirected = try tryPromise(() => readAction.handler(pinned.runtime, message, undefined, { file_path: "entry.txt" }))
+        assert.equal(redirected.success, false)
+      }, Effect.ignore(tryPromise(() => pinned.stopAll())))
       const pseudoPaths = [
         "/proc/self/environ",
         "/proc/1/mem",

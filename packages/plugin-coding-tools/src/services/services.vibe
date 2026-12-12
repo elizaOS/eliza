@@ -1,5 +1,6 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling"; spec/codingTools/worktree.md, "Entering and exiting a worktree keeps the directory stack and dynamic sandbox roots in lockstep"
-import { Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import { Service, serviceContractKey, serviceOf, truncateWellFormed, type IAgentRuntime } from "@elizaos/core"
+import { Option, Schema } from "effect"
 import { mayEditFile, mayReadFile, pathAllowed, type WorkspaceAccess } from "../../gen/codingTools.effect.vibe"
 import {
   canContinueRead,
@@ -54,7 +55,7 @@ import {
   initial as initialWorktreeSession,
   type WorktreeSession,
 } from "../../gen/codingTools__worktree.effect.vibe"
-import { invalidateFileReadReferences } from "../lib/artifacts.vibe"
+import { clearRuntimeOutputs, invalidateFileReadReferences } from "../lib/artifacts.vibe"
 import { DEFAULT_OUTPUT_MAX_BYTES, DEFAULT_OUTPUT_MAX_LINES, readStringSetting, truncateHead } from "../lib/format.vibe"
 import {
   currentProcessCwd,
@@ -62,6 +63,7 @@ import {
   expandHome,
   isAbsolutePath,
   isBlockedPseudoPath,
+  isProtectedSegment,
   isUncPath,
   isWithin,
   newUuid,
@@ -91,7 +93,8 @@ import {
 } from "../types.vibe"
 
 module node {
-  import { execFile, spawn, type ChildProcess } from "node:child_process"
+  import { sanitizeSpawnEnv } from "@elizaos/core"
+  import { spawn } from "node:child_process"
   import { constants } from "node:fs"
   import * as fs from "node:fs/promises"
   import * as path from "node:path"
@@ -132,7 +135,28 @@ module node {
     }
   }
 
-  export type ExecOutcome = "exited" | "timed_out" | "spawn_failed" | "output_overflow" | "signaled"
+  export type ExecOutcome = "exited" | "cancelled" | "timed_out" | "spawn_failed" | "output_overflow" | "signaled"
+
+  const buildEnvKeys = [
+    "SystemRoot", "WINDIR", "PATHEXT", "COMSPEC", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+    "TERM", "COLORTERM", "FORCE_COLOR", "NO_COLOR", "CI", "NODE_ENV", "SOURCE_DATE_EPOCH",
+    "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "MAKEFLAGS", "SDKROOT",
+    "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME",
+  ]
+
+  function buildEnvironment(cwd: string): NodeJS.ProcessEnv {
+    const env = sanitizeSpawnEnv(Object.fromEntries(buildEnvKeys.map((key) => [key, process.env[key]])))
+    const systemRoot = env.SystemRoot ?? "C:\\Windows"
+    const systemBins = process.platform === "win32"
+      ? [systemRoot, path.join(systemRoot, "System32"), path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0")]
+      : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    const bins = [path.dirname(process.execPath), ...systemBins]
+    for (const home of [env.JAVA_HOME, env.GOROOT, env.CARGO_HOME]) {
+      if (home && path.isAbsolute(home)) bins.push(path.join(home, "bin"))
+    }
+    return { ...env, PATH: bins.join(path.delimiter), PWD: cwd }
+  }
 
   export interface ExecProcessOutput {
     readonly outcome: ExecOutcome
@@ -144,68 +168,96 @@ module node {
     readonly errorCode?: string
   }
 
+  const windows = process.platform === "win32"
+
+  function shellCommand(command: string) {
+    return windows
+      ? { executable: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", command] }
+      : { executable: "/bin/sh", args: ["-c", command] }
+  }
+
+  function startChild(executable: string, args: readonly string[], cwd: string) {
+    const child = spawn(executable, args, { cwd, env: buildEnvironment(cwd), stdio: "pipe", detached: !windows, windowsHide: true })
+    const kill = () => {
+      const pid = child.pid
+      if (pid === undefined || pid <= 1) return false
+      if (windows) return child.kill("SIGKILL")
+      try {
+        return process.kill(-pid, "SIGKILL")
+      } catch (error) {
+        return error instanceof Error && "code" in error && error.code === "ESRCH"
+      }
+    }
+    return { child, kill }
+  }
+
   export function execFileNode(
     executable: string,
     args: readonly string[],
-    options: { readonly cwd: string; readonly timeoutMs: number; readonly maxBuffer?: number },
+    options: { readonly cwd: string; readonly timeoutMs: number; readonly maxBuffer?: number; readonly signal?: AbortSignal },
   ): Promise<ExecProcessOutput> {
     return new Promise((resolve) => {
-      execFile(
-        executable,
-        [...args],
-        {
-          cwd: options.cwd,
-          timeout: options.timeoutMs,
-          maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) => {
-          if (!error) {
-            resolve({ outcome: "exited", exitCode: 0, stdout: String(stdout), stderr: String(stderr), timedOut: false, signal: null })
-            return
-          }
-          const killed = Boolean((error as { killed?: boolean }).killed)
-          const signal = (error as { signal?: string | null }).signal ?? null
-          const rawCode = (error as { code?: unknown }).code
-          const errorCode = typeof rawCode === "string" ? rawCode : undefined
-          const timedOut = killed && signal === "SIGTERM" && errorCode === undefined
-          const outcome: ExecOutcome = typeof rawCode === "number"
-            ? "exited"
-            : errorCode === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
-              ? "output_overflow"
-              : timedOut
-                ? "timed_out"
-                : errorCode !== undefined
-                  ? "spawn_failed"
-                  : "signaled"
-          resolve({
-            outcome,
-            exitCode: typeof rawCode === "number" ? rawCode : errorCode === "ENOENT" ? 127 : errorCode === "EACCES" ? 126 : -1,
-            stdout: String(stdout),
-            stderr: String(stderr || error.message),
-            timedOut,
-            signal,
-            ...(errorCode === undefined ? {} : { errorCode }),
-          })
-        },
-      )
+      if (options.signal?.aborted) {
+        resolve({ outcome: "cancelled", exitCode: -1, stdout: "", stderr: "", signal: null, timedOut: false, errorCode: "ABORT_ERR" })
+        return
+      }
+      const deadline = AbortSignal.timeout(options.timeoutMs)
+      const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline
+      const { child, kill } = startChild(executable, args, options.cwd)
+      child.stdin?.end()
+      let failure: { outcome: "cancelled" | "timed_out" | "output_overflow" | "spawn_failed"; errorCode?: string; message?: string } | undefined
+      const stop = (reason: NonNullable<typeof failure>) => {
+        if (failure) return
+        failure = reason
+        kill()
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+      }
+      const capture = (stream: typeof child.stdout) => {
+        let remaining = options.maxBuffer ?? 8 * 1024 * 1024
+        const chunks: Buffer[] = []
+        stream?.on("data", (chunk: Buffer) => {
+          if (failure) return
+          chunks.push(chunk.subarray(0, remaining))
+          remaining -= chunk.length
+          if (remaining < 0) stop({ outcome: "output_overflow", errorCode: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" })
+        })
+        return () => Buffer.concat(chunks).toString("utf8")
+      }
+      const stdout = capture(child.stdout)
+      const stderr = capture(child.stderr)
+      signal.onabort = () => stop(deadline.aborted ? { outcome: "timed_out" } : { outcome: "cancelled", errorCode: "ABORT_ERR" })
+      child.once("error", (err: NodeJS.ErrnoException) => {
+        failure ??= { outcome: "spawn_failed", errorCode: err.code, message: err.message }
+      })
+      child.once("close", (code, sig) => {
+        signal.onabort = null
+        const errorCode = failure?.errorCode
+        resolve({
+          outcome: failure?.outcome ?? (code === null ? "signaled" : "exited"),
+          exitCode: failure ? errorCode === "ENOENT" ? 127 : errorCode === "EACCES" ? 126 : -1 : code ?? -1,
+          stdout: stdout(),
+          stderr: stderr() || failure?.message || "",
+          timedOut: failure?.outcome === "timed_out",
+          signal: sig,
+          ...(errorCode === undefined ? {} : { errorCode }),
+        })
+      })
     })
   }
 
   export function runShellProcessNode(
     command: string,
-    options: { readonly cwd: string; readonly timeoutMs: number },
+    options: { readonly cwd: string; readonly timeoutMs: number; readonly signal?: AbortSignal },
   ): Promise<ExecProcessOutput> {
-    const shell = process.platform === "win32" ? "powershell.exe" : (process.env.SHELL?.endsWith("fish") ? "/bin/bash" : (process.env.SHELL || "/bin/sh"))
-    const shellArgs = process.platform === "win32" ? ["-NoProfile", "-NonInteractive", "-Command", command] : ["-c", command]
-    return execFileNode(shell, shellArgs, { cwd: options.cwd, timeoutMs: options.timeoutMs, maxBuffer: 16 * 1024 * 1024 })
+    const { executable, args } = shellCommand(command)
+    return execFileNode(executable, args, { ...options, maxBuffer: 16 * 1024 * 1024 })
   }
 
   export interface SpawnedBgChild {
     readonly pid: number | undefined
     readonly writeStdin: (text: string) => boolean
-    readonly kill: (sig?: NodeJS.Signals) => boolean
-    readonly exited: () => boolean
+    readonly kill: () => boolean
   }
 
   export function spawnBgShellNode(
@@ -215,13 +267,14 @@ module node {
     onStderr: (chunk: string) => void,
     onExit: (code: number | null, signal: string | null) => void,
   ): SpawnedBgChild {
-    const shell = process.platform === "win32" ? "powershell.exe" : "/bin/sh"
-    const shellArgs = process.platform === "win32" ? ["-NoProfile", "-NonInteractive", "-Command", command] : ["-c", command]
-    const child: ChildProcess = spawn(shell, shellArgs, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true })
+    const { executable, args } = shellCommand(command)
+    const { child, kill } = startChild(executable, args, cwd)
     let hasExited = false
-    child.stdout?.on("data", (chunk: Buffer) => onStdout(chunk.toString("utf8")))
-    child.stderr?.on("data", (chunk: Buffer) => onStderr(chunk.toString("utf8")))
+    child.stdout?.setEncoding("utf8").on("data", onStdout)
+    child.stderr?.setEncoding("utf8").on("data", onStderr)
+    child.stdin?.on("error", (err) => onStderr(err.message))
     child.on("close", (code, sig) => {
+      if (hasExited) return
       hasExited = true
       onExit(code, sig)
     })
@@ -233,14 +286,11 @@ module node {
     return {
       pid: child.pid,
       writeStdin: (text: string) => {
-        if (hasExited || !child.stdin || !child.stdin.writable) return false
-        return child.stdin.write(text, "utf8")
+        if (hasExited || !child.stdin?.writable || child.stdin.writableNeedDrain) return false
+        child.stdin.write(text, "utf8")
+        return true
       },
-      kill: (sig?: NodeJS.Signals) => {
-        if (hasExited) return true
-        return child.kill(sig ?? "SIGTERM")
-      },
-      exited: () => hasExited,
+      kill: () => hasExited || kill(),
     }
   }
 
@@ -369,7 +419,7 @@ module node {
 
   export async function writeJsonFileSafeNode(filePath: string, content: string): Promise<void> {
     await fs.mkdir(path.dirname(filePath), { recursive: true })
-    await fs.writeFile(filePath, content, "utf8")
+    await fs.writeFile(filePath, content, { encoding: "utf8", mode: 0o600 })
   }
 }
 
@@ -405,11 +455,6 @@ export type SandboxValidation =
 
 export function workspaceAccess(root: string, ownerConfirmed = false): WorkspaceAccess {
   return { authorizedRoot: root, ownerConfirmed, canWrite: true, canRunCommands: true }
-}
-
-function isProtectedSegment(segment: string): boolean {
-  const folded = segment.toLowerCase()
-  return folded === ".git" || folded === ".ssh" || folded === ".env" || folded.startsWith(".env.")
 }
 
 export class SandboxService extends Service {
@@ -485,7 +530,7 @@ export class SandboxService extends Service {
     const resolved = await resolveRealPathNode(expanded)
     const blockedPseudo = isBlockedPseudoPath(expanded) || isBlockedPseudoPath(resolved)
     const blockedConfigured = this.blockedPaths.some((root) => isWithin(root, resolved))
-    const activeRoots = await Promise.all(this.getAllowedRoots(conversationId).map((r) => resolveRealPathNode(r)))
+    const activeRoots = this.getAllowedRoots(conversationId)
     const hasAllowRoots = activeRoots.length > 0
     const root = activeRoots.filter((candidate) => isWithin(candidate, resolved)).sort((a, b) => b.length - a.length)[0]
     const withinAllowedRoot = root !== undefined
@@ -509,7 +554,7 @@ export class SandboxService extends Service {
             : `no workspace root is configured (CODING_TOOLS_WORKSPACE_ROOTS); refusing ${inputPath}`,
       }
     }
-    const protectedPath = pathRelative(root, resolved).split(/[\\/]/).some(isProtectedSegment)
+    const protectedPath = [expanded, resolved].some((path) => path.split(/[\\/]/).some(isProtectedSegment))
     if (!mayReadFile(workspaceAccess(root), { workspaceKey: root, fileKey: resolved, revision: "", protectedPath })) {
       return { ok: false, reason: "blocked", message: `path is protected (.env, .git, .ssh): ${inputPath}` }
     }
@@ -606,7 +651,7 @@ export class FileStateService extends Service {
     } else {
       nextSession = stepReadFile(initialFileSession)
     }
-    invalidateFileReadReferences(conversationId, absPath)
+    invalidateFileReadReferences(conversationId, absPath, this.runtime)
     return this.saveEntry(map, absPath, stat, revision, nextSession)
   }
 
@@ -698,11 +743,12 @@ export class FileStateService extends Service {
 
   invalidate(conversationId: string, absPath: string): void {
     this.sessions.get(conversationId)?.delete(absPath)
-    invalidateFileReadReferences(conversationId, absPath)
+    invalidateFileReadReferences(conversationId, absPath, this.runtime)
   }
 
   clearConversation(conversationId: string): void {
     this.sessions.delete(conversationId)
+    invalidateFileReadReferences(conversationId, undefined, this.runtime)
   }
 }
 
@@ -750,6 +796,8 @@ export class SessionCwdService extends Service {
   setCwd(conversationId: string, absPath: string): void {
     const resolved = pathResolve(expandHome(absPath))
     const current = this.sessionFor(conversationId)
+    const sandbox = serviceOf(this.runtime, sandboxServiceKey)
+    for (const root of current.stack) sandbox?.removeRoot(conversationId, root)
     this.worktrees.set(conversationId, { ...current, baseCwd: resolved, stack: [] })
   }
 
@@ -921,7 +969,8 @@ export class RipgrepService extends Service {
     for (const name of PROTECTED_SEARCH_GLOBS) args.push("--glob", `!${name}`)
     for (const blocked of sandbox.blockedPaths) {
       if (blocked !== options.path && isWithin(options.path, blocked)) {
-        args.push("--glob", `!/${pathRelative(options.path, blocked).replace(/\\/g, "/")}/**`)
+        const relative = pathRelative(options.path, blocked).replace(/\\/g, "/")
+        args.push("--glob", `!/${relative}`, "--glob", `!/${relative}/**`)
       }
     }
     args.push("-e", options.pattern, options.path)
@@ -1016,6 +1065,7 @@ interface InternalBgSession {
   historyRecorded: boolean
   stdoutBuf: string
   stderrBuf: string
+  redacted?: { readonly stdout: string; readonly stderr: string }
   stdoutDropped: number
   stderrDropped: number
   specState: ShellSession
@@ -1023,7 +1073,8 @@ interface InternalBgSession {
 
 function appendBounded(current: string, chunk: string): { readonly buf: string; readonly dropped: number } {
   const room = Math.max(0, MAX_BG_BUFFER_CHARS - current.length)
-  return { buf: current + chunk.slice(0, room), dropped: Math.max(0, chunk.length - room) }
+  const kept = truncateWellFormed(chunk, room)
+  return { buf: current + kept, dropped: chunk.length - kept.length }
 }
 
 export class BackgroundShellService extends Service {
@@ -1042,7 +1093,7 @@ export class BackgroundShellService extends Service {
     this.stopped = true
     for (const session of this.sessions.values()) {
       if (session.status === "running") {
-        session.child.kill("SIGTERM")
+        session.child.kill()
         session.status = "killed"
       }
     }
@@ -1127,6 +1178,7 @@ export class BackgroundShellService extends Service {
         (chunk) => {
           const next = appendBounded(session.stdoutBuf, chunk)
           session.stdoutBuf = next.buf
+          session.redacted = undefined
           session.stdoutDropped += next.dropped
           const delta = Math.min(Math.max(1, chunk.length), 1000)
           if (canAppendBgOutput(session.specState, delta)) {
@@ -1136,6 +1188,7 @@ export class BackgroundShellService extends Service {
         (chunk) => {
           const next = appendBounded(session.stderrBuf, chunk)
           session.stderrBuf = next.buf
+          session.redacted = undefined
           session.stderrDropped += next.dropped
         },
         (code, sig) => {
@@ -1155,7 +1208,7 @@ export class BackgroundShellService extends Service {
               cwd: session.cwd,
               exitCode: code ?? -1,
               timestamp: session.endedAt,
-              stdoutPreview: redactShellText(this.runtime, session.stdoutBuf).slice(0, 200),
+              stdoutPreview: truncateWellFormed(this.streams(session).stdout, 200),
             })
           }
         },
@@ -1175,14 +1228,23 @@ export class BackgroundShellService extends Service {
     })
   }
 
-  private pageStream(buf: string, requestedOffset: number | undefined, maxLines: number, maxBytes: number): BackgroundShellStreamPage {
-    const offset = Math.max(0, Math.min(Math.floor(requestedOffset ?? 0), buf.length))
+  private streams(session: InternalBgSession) {
+    return session.redacted ??= {
+      stdout: redactShellText(this.runtime, session.stdoutBuf),
+      stderr: redactShellText(this.runtime, session.stderrBuf),
+    }
+  }
+
+  private pageStream(buf: string, requestedOffset: number | undefined, maxLines: number, maxBytes: number): BackgroundShellStreamPage | undefined {
+    const offset = requestedOffset ?? 0
+    const code = buf.charCodeAt(offset)
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > buf.length || (code >= 0xdc00 && code <= 0xdfff)) return undefined
     const raw = buf.slice(offset)
     const window = truncateHead(raw, maxLines, maxBytes)
     const consumed = window.text.length + (window.truncated && raw[window.text.length] === "\n" ? 1 : 0)
     const nextOffset = window.truncated ? offset + consumed : buf.length
     return {
-      text: redactShellText(this.runtime, window.text),
+      text: window.text,
       offset,
       nextOffset,
       totalChars: buf.length,
@@ -1210,8 +1272,10 @@ export class BackgroundShellService extends Service {
     const found = this.lookupSession(args.conversationId, args.handle)
     if (!found.ok) return found
     const { session } = found
-    const stdout = this.pageStream(session.stdoutBuf, args.stdoutOffset, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-    const stderr = this.pageStream(session.stderrBuf, args.stderrOffset, 80, 4096)
+    const streams = this.streams(session)
+    const stdout = this.pageStream(streams.stdout, args.stdoutOffset, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+    const stderr = this.pageStream(streams.stderr, args.stderrOffset, 80, 4096)
+    if (!stdout || !stderr) return { ok: false, message: "use a valid background output offset from the preceding poll" }
     const specOffset = Math.min(stdout.offset, session.specState.bgStdoutTotal)
     if (canPollBackground(session.specState, specOffset)) {
       session.specState = pollBackground(session.specState, specOffset)
@@ -1253,7 +1317,7 @@ export class BackgroundShellService extends Service {
   kill(args: { readonly conversationId: string; readonly handle: string }) {
     return this.withSession(args, (session) => {
       if (session.status === "running") {
-        session.child.kill("SIGTERM")
+        if (!session.child.kill()) return { ok: false as const, message: `could not terminate background session ${args.handle}` }
         session.status = "killed"
         session.endedAt = Date.now()
         if (canKillBackground(session.specState)) {
@@ -1283,8 +1347,8 @@ export class BackgroundShellService extends Service {
       ...(session.endedAt === undefined ? {} : { endedAt: session.endedAt }),
       exitCode: session.exitCode,
       signal: session.signal,
-      stdoutTotalChars: session.stdoutBuf.length,
-      stderrTotalChars: session.stderrBuf.length,
+      stdoutTotalChars: this.streams(session).stdout.length,
+      stderrTotalChars: this.streams(session).stderr.length,
       stdoutDroppedChars: session.stdoutDropped,
       stderrDroppedChars: session.stderrDropped,
     }
@@ -1296,11 +1360,14 @@ export const DEFAULT_SAFE_BINS: readonly string[] = [
   "pwd", "rg", "sed", "sort", "stat", "tail", "tr", "uniq", "wc", "which",
 ]
 
-export interface ExecAllowlistEntry {
-  readonly id: string
-  readonly pattern: string
-  readonly addedAt: number
-}
+const ExecEntry = Schema.Struct({
+  id: Schema.NonEmptyString,
+  pattern: Schema.NonEmptyString,
+  addedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+
+const readAllowlist = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ allowlist: Schema.Array(ExecEntry) })))
+export type ExecAllowlistEntry = typeof ExecEntry.Type
 
 export interface ExecCommandAnalysis {
   readonly executable: string
@@ -1324,7 +1391,10 @@ export class ExecApprovalService extends Service {
   }
 
   addAllowlistEntry(pattern: string): ExecAllowlistEntry {
-    const entry: ExecAllowlistEntry = { id: newUuid(), pattern: pattern.trim(), addedAt: Date.now() }
+    const trimmed = pattern.trim()
+    const existing = this.allowlist.find((entry) => entry.pattern === trimmed)
+    if (existing) return existing
+    const entry = ExecEntry.make({ id: newUuid(), pattern: trimmed, addedAt: Date.now() })
     this.allowlist.push(entry)
     return entry
   }
@@ -1337,8 +1407,8 @@ export class ExecApprovalService extends Service {
     const tokens = splitShellArgs(command, platformShellDialect()) ?? []
     const executable = (tokens[0] ?? "").split("/").pop() ?? ""
     const args = tokens.slice(1)
-    const safeBin = DEFAULT_SAFE_BINS.includes(executable)
-    const allowlisted = this.allowlist.some((entry) => command.trim().startsWith(entry.pattern))
+    const safeBin = tokens[0] === executable && DEFAULT_SAFE_BINS.includes(executable) && !/[;&|<>$`\r\n]/.test(command)
+    const allowlisted = tokens.length > 0 && this.allowlist.some((entry) => command.trim() === entry.pattern)
     return { executable, args, safeBin, allowlisted }
   }
 
@@ -1348,13 +1418,8 @@ export class ExecApprovalService extends Service {
 
   async loadAllowlist(filePath: string): Promise<void> {
     const raw = await readJsonFileSafeNode(filePath)
-    if (!raw) return
-    try {
-      const parsed = JSON.parse(raw) as { allowlist?: ExecAllowlistEntry[] }
-      if (Array.isArray(parsed.allowlist)) this.allowlist = parsed.allowlist
-    } catch {
-      return
-    }
+    const decoded = readAllowlist(raw)
+    this.allowlist = Option.isSome(decoded) ? [...decoded.value.allowlist] : []
   }
 }
 
@@ -1378,6 +1443,7 @@ export class ShellService extends Service {
 
   override async stop(): Promise<void> {
     this.history = undefined
+    await clearRuntimeOutputs(this.runtime)
   }
 
   recordHistory(conversationId: string, entry: CommandHistoryEntry): void {
@@ -1388,7 +1454,7 @@ export class ShellService extends Service {
       ...entry,
       command: redactShellText(this.runtime, entry.command),
       cwd: redactShellText(this.runtime, entry.cwd),
-      stdoutPreview: redactShellText(this.runtime, entry.stdoutPreview).slice(0, 400),
+      stdoutPreview: truncateWellFormed(redactShellText(this.runtime, entry.stdoutPreview), 400),
     })
     if (list.length > 50) list.splice(0, list.length - 50)
     history.set(conversationId, list)
