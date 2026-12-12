@@ -143,7 +143,7 @@ export effect function assertValidMimeType(raw: string): string!Refused {
   return trimmed
 }
 
-export function escapeDriveQueryValue(value: string): string {
+function escapeDriveQueryValue(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
 }
 
@@ -259,7 +259,7 @@ export effect function assertCorpora(raw: string | null, driveId: string | undef
   return raw
 }
 
-export function workspaceMimeOf(mime: string): WorkspaceMime {
+function workspaceMimeOf(mime: string): WorkspaceMime {
   return workspaceMimeMap[mime] ?? "MimeBinaryFile"
 }
 
