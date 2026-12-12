@@ -1,0 +1,17 @@
+// spec/agent/client/runtimeClient.md, "A refusal is a non-2xx status, and keeps retry advice only from a 429 with a safe whole number of seconds"
+import { assert, it } from "@effect/vitest"
+import { RefusedRequest } from "../src/client/stream-reader.vibe"
+
+it.effect("A runtime refusal names a non-2xx status and a real message (spec/agent/client/runtimeClient.md, \"A refusal is a non-2xx status, and keeps retry advice only from a 429 with a safe whole number of seconds\")", effect () => {
+  const read = Schema.decodeUnknownOption(RefusedRequest)
+  const refusal = (fields: Record<string, unknown>) => ({ name: "RuntimeRequestError", status: 429, message: "The agent is busy", code: "AGENT_BUSY", ...fields })
+  const answers = [
+    refusal({}),
+    refusal({ status: 200 }),
+    refusal({ status: 0 }),
+    refusal({ status: 600 }),
+    refusal({ message: "   " }),
+    refusal({ code: "" }),
+  ].map((value) => Option.isSome(read(value)))
+  assert.deepStrictEqual(answers, [true, false, false, false, false, false])
+})
