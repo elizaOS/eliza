@@ -1,0 +1,24 @@
+// spec/agent/client/runtimeClient.md, "Story: Understand why the runtime refused"
+import { assert, it } from "@effect/vitest"
+import { createRuntimeJsonClient, RuntimeRequestError, type RuntimeJsonBridge } from "../src/client/index.vibe"
+
+it('A refusal naming a negative retry wait carries no retry advice (spec/agent/client/runtimeClient.md, "Story: Understand why the runtime refused")', async () => {
+  const waits: Record<string, number> = { "/negative": -5, "/fractional": 1.5, "/zero": 0, "/later": 30 }
+  const bridge: RuntimeJsonBridge = {
+    status: () => Promise.resolve({ available: true, state: "running" }),
+    start: () => Promise.resolve({ available: true, state: "running" }),
+    restart: () => Promise.resolve({ available: true, state: "running" }),
+    request: ({ path }) => Promise.resolve({ status: 429, data: { error: "busy", code: "RUNTIME_BUSY", retryAfter: waits[path] } }),
+  }
+  const client = createRuntimeJsonClient({ bridge: () => bridge, startupTimeoutMs: 1000, pollMs: 5, requestTimeoutMs: 1000 })
+  const refused = async (path: string) => client.request(path).then(
+    () => "answered",
+    (cause: unknown) => cause instanceof RuntimeRequestError
+      ? { status: cause.status, code: cause.code, retryAfter: cause.retryAfter }
+      : cause,
+  )
+  assert.deepStrictEqual(await refused("/negative"), { status: 429, code: "RUNTIME_BUSY", retryAfter: undefined })
+  assert.deepStrictEqual(await refused("/fractional"), { status: 429, code: "RUNTIME_BUSY", retryAfter: undefined })
+  assert.deepStrictEqual(await refused("/zero"), { status: 429, code: "RUNTIME_BUSY", retryAfter: 0 })
+  assert.deepStrictEqual(await refused("/later"), { status: 429, code: "RUNTIME_BUSY", retryAfter: 30 })
+})

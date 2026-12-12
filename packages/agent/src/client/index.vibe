@@ -132,7 +132,7 @@ module node {
   function retryOf(data: unknown): RetryAdvice {
     const said = refusal(data)
     const retryAfter = said._tag === "Some" ? said.value.retryAfter : undefined
-    return typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) ? { tag: "RetryAfter", seconds: retryAfter } : { tag: "NoAdvice" }
+    return typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) && retryAfter >= 0 ? { tag: "RetryAfter", seconds: retryAfter } : { tag: "NoAdvice" }
   }
 
   function parsedOrNull(text: string): unknown {
