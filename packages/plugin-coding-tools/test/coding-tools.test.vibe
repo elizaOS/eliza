@@ -19,6 +19,7 @@ import {
   SessionCwdService,
   ShellService,
   appendCodingFeedback,
+  basename,
   appendCodingIteration,
   availableToolsProvider,
   classifyDestructiveCommand,
