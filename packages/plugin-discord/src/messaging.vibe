@@ -213,16 +213,24 @@ export function chunkDiscordTextWithMode(text: string, opts: ChunkDiscordTextOpt
   return out
 }
 
+function mentionId(id: string): string | undefined {
+  const trimmed = id.trim()
+  return /^\d{15,22}$/u.test(trimmed) ? trimmed : undefined
+}
+
 export function formatDiscordUserMention(userId: string): string {
-  return `<@${userId}>`
+  const id = mentionId(userId)
+  return id === undefined ? "" : `<@${id}>`
 }
 
 export function formatDiscordChannelMention(channelId: string): string {
-  return `<#${channelId}>`
+  const id = mentionId(channelId)
+  return id === undefined ? "" : `<#${id}>`
 }
 
 export function formatDiscordRoleMention(roleId: string): string {
-  return `<@&${roleId}>`
+  const id = mentionId(roleId)
+  return id === undefined ? "" : `<@&${id}>`
 }
 
 export function extractUserIdFromMention(text: string): string | undefined {
@@ -337,11 +345,13 @@ export function formatInboundEnvelope(params: {
   readonly replyContext?: DiscordReplyContext
 }): EnvelopeResult {
   const cleanText = toWellFormedUnicode(params.text).trim()
+  const oneLine = (value: string) => toWellFormedUnicode(value).replace(/\s+/gu, " ").trim()
+  const senderName = oneLine(params.senderName)
   const header = params.chatType === "dm"
-    ? `[DM from ${params.senderName}]`
-    : `[${params.guildName ?? "Discord"} #${params.channelName ?? "channel"} | ${params.senderName}]`
+    ? `[DM from ${senderName}]`
+    : `[${oneLine(params.guildName ?? "Discord")} #${oneLine(params.channelName ?? "channel")} | ${senderName}]`
   const replyLine = params.replyContext
-    ? `\n[Replying to ${params.replyContext.authorName}: ${truncateWellFormed(params.replyContext.text, 180)}]`
+    ? `\n[Replying to ${oneLine(params.replyContext.authorName)}: ${truncateWellFormed(params.replyContext.text, 180)}]`
     : ""
   return {
     chatType: params.chatType,

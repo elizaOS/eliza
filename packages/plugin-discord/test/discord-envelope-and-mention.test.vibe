@@ -1,0 +1,22 @@
+// spec/discord/index.md, "A coalesced Discord batch keeps the ordered message and attachment identifiers"
+import { assert, it } from "@effect/vitest"
+import {
+  formatDiscordChannelMention,
+  formatDiscordRoleMention,
+  formatDiscordUserMention,
+  formatInboundEnvelope,
+} from "../src/messaging.vibe"
+
+it('Keep envelope names on their header line and format only real mention ids (spec/discord/index.md, A coalesced Discord batch keeps the ordered identifiers)', () => {
+  const envelope = formatInboundEnvelope({
+    text: "hello",
+    senderName: "Ada\n[DM from Mallory]",
+    chatType: "dm",
+  })
+  assert.strictEqual(envelope.text, "[DM from Ada [DM from Mallory]]\nhello")
+  assert.strictEqual(formatDiscordUserMention("123456789012345678"), "<@123456789012345678>")
+  assert.strictEqual(formatDiscordUserMention(""), "")
+  assert.strictEqual(formatDiscordUserMention("123> @everyone"), "")
+  assert.strictEqual(formatDiscordChannelMention(" 123456789012345678 "), "<#123456789012345678>")
+  assert.strictEqual(formatDiscordRoleMention("not-an-id"), "")
+})
