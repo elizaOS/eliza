@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { modelProviderErrorDetail } from "../src/utils/model-errors.vibe"
+
+it("the provider error excerpt stays whole at its bound (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const detail = modelProviderErrorDetail({ status: 500, responseBody: `${"x".repeat(399)}\u{1F600}tail` })
+  assert.strictEqual(detail?.responseBodyExcerpt, "x".repeat(399))
+  assert.strictEqual(modelProviderErrorDetail({ status: 500, responseBody: "short body" })?.responseBodyExcerpt, "short body")
+})
