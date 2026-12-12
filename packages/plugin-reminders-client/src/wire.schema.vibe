@@ -58,12 +58,23 @@ export schema ReminderItem {
   readonly updatedAtMs: number
 }
 
+const CoherentReminderLists = Schema.Array(ReminderList).check(Schema.makeFilter((lists: ReadonlyArray<{ readonly id: string; readonly isDefault: boolean; readonly createdAtMs: number; readonly updatedAtMs: number }>) =>
+  new Set(lists.map((list) => list.id)).size === lists.length &&
+  lists.filter((list) => list.isDefault).length <= 1 &&
+  lists.every((list) => list.updatedAtMs >= list.createdAtMs)))
+const CoherentReminderItems = Schema.Array(ReminderItem).check(Schema.makeFilter((items: ReadonlyArray<{ readonly id: string; readonly dueDate: string | null; readonly dueMinute: number | null; readonly alertMinutes: number | null; readonly completed: boolean; readonly completedAtMs: number | null; readonly createdAtMs: number; readonly updatedAtMs: number }>) =>
+  new Set(items.map((item) => item.id)).size === items.length &&
+  items.every((item) => item.updatedAtMs >= item.createdAtMs &&
+    item.completed === (item.completedAtMs !== null) &&
+    (item.dueDate !== null || (item.dueMinute === null && item.alertMinutes === null)))))
+const CoherentDeletedTaskIds = Schema.Array(Schema.String.check(Schema.isPattern(/\S/))).check(Schema.isUnique())
+
 export schema RemindersSnapshot {
   readonly version: number
   readonly updatedAtMs: number
-  readonly lists: readonly ReminderList[]
-  readonly items: readonly ReminderItem[]
-  readonly deletedAgentTaskIds?: readonly string[]
+  readonly lists: CoherentReminderLists
+  readonly items: CoherentReminderItems
+  readonly deletedAgentTaskIds?: CoherentDeletedTaskIds
 }
 
 export schema ReminderItemAnswer {

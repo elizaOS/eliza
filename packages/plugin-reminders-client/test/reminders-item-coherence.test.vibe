@@ -1,0 +1,17 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { RemindersSnapshot } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a reminder completed with no completion time, timed with no due date, or updated before it was created (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  const list = { id: "default", name: "Reminders", color: "accent", icon: "list", isDefault: true, order: 0, createdAtMs: 1700000000000, updatedAtMs: 1700000000000 }
+  const item = { id: "rem-1", listId: "default", title: "Pay rent", notes: "", dueDate: "2026-12-01", dueMinute: 540, alertMinutes: 0, recurrence: "monthly", priority: "high", flagged: true, subtasks: [], completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: null, revision: 2, createdAtMs: 1700000000000, updatedAtMs: 1700000002000 }
+  const snapshot = { version: 3, updatedAtMs: 1700000002000, lists: [list], items: [item] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)(snapshot)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, items: [{ ...item, completed: true }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, items: [{ ...item, completedAtMs: 1700000001000 }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, items: [{ ...item, dueDate: null }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, items: [{ ...item, updatedAtMs: item.createdAtMs - 1 }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, lists: [{ ...list, updatedAtMs: list.createdAtMs - 1 }] })._tag, "None")
+  })
+})
