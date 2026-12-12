@@ -1,0 +1,29 @@
+// spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { signInClient } from "../src/bridges/sign-in.vibe"
+
+const statusOf = (environment: unknown, userId: unknown, credentialId: unknown) => ({
+  environment, methodsKnown: true, email: true, sms: false, google: true, googleMode: "browser",
+  account: { signedIn: true, userId, organizationId: "org-1", credentialId, keyExpiresAt: 1900000000000 },
+})
+const clientOf = (status: unknown) => signInClient({ status: async () => status } as never)
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("A sign-in status naming no environment, account, or credential is refused (spec/os/signIn/readiness.md, \"Story: Show only the methods the cloud is ready for\")", effect () => {
+  const status = try tryPromise(() => clientOf(statusOf("production", "user-1", "key-1")).status({ environment: "production" as never }))
+  try Effect.try(() => assert.deepStrictEqual(
+    status.account.kind === "signedIn" ? [status.readiness.environment, status.account.userId, status.account.credentialId] : [],
+    ["production", "user-1", "key-1"],
+  ))
+  const refusedReplies = [
+    try refused(() => clientOf(statusOf("  ", "user-1", "key-1")).status({ environment: "production" as never })),
+    try refused(() => clientOf(statusOf("production", "   ", "key-1")).status({ environment: "production" as never })),
+    try refused(() => clientOf(statusOf("production", "user-1", " ")).status({ environment: "production" as never })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["malformed", "malformed", "malformed"]))
+})
