@@ -1,0 +1,14 @@
+// spec/computerUse/approvals.md, "Approval policy maps mode and command risk to an unambiguous verdict"
+import { assert, it } from "@effect/vitest"
+import { classifyCommandRisk } from "../src/approvals.vibe"
+
+it.effect('Classify a destructive command by its name past case, spacing, and hyphen spelling (spec/computerUse/approvals.md, "Approval policy maps mode and command risk to an unambiguous verdict")', effect () => {
+  try Effect.try(() => {
+    assert.equal(classifyCommandRisk("file_delete"), "Destructive")
+    assert.equal(classifyCommandRisk(" File_Delete "), "Destructive")
+    assert.equal(classifyCommandRisk("FILE-DELETE"), "Destructive")
+    assert.equal(classifyCommandRisk("terminal execute"), "Destructive")
+    assert.equal(classifyCommandRisk(" Screenshot "), "ReadOnly")
+    assert.equal(classifyCommandRisk("type_text"), "Mutating")
+  })
+})
