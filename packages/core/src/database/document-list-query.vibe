@@ -170,11 +170,17 @@ module listing {
     }
     if (
       params.scopedToEntityId
-      && metadata.scopedToEntityId !== params.scopedToEntityId
+      && (typeof metadata.scopedToEntityId !== "string"
+        || metadata.scopedToEntityId.toLowerCase()
+          !== params.scopedToEntityId.toLowerCase())
     ) {
       return false
     }
-    if (params.addedBy && metadata.addedBy !== params.addedBy) return false
+    if (
+      params.addedBy
+      && (typeof metadata.addedBy !== "string"
+        || metadata.addedBy.toLowerCase() !== params.addedBy.toLowerCase())
+    ) return false
 
     const timestamp = typeof metadata.timestamp === "number"
       ? metadata.timestamp
@@ -652,7 +658,15 @@ function readUuidMetadata(
   key: string,
 ): UUID | undefined {
   const value = metadata[key]
-  return isUuid(value) ? value : undefined
+  return isUuid(value) ? (value.toLowerCase() as UUID) : undefined
+}
+
+function sameUuid(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase()
+}
+
+function includesUuid(values: readonly string[], target: string): boolean {
+  return values.some((value) => sameUuid(value, target))
 }
 
 function readDirectGrantEntityIds(
@@ -741,8 +755,8 @@ export function readDocumentMutationSnapshot(
   return {
     ...(pinState !== undefined ? { pinState } : {}),
     scope: scope as DocumentMutationSnapshot["scope"],
-    roomId: memory.roomId,
-    entityId: memory.entityId,
+    roomId: memory.roomId.toLowerCase() as UUID,
+    entityId: memory.entityId.toLowerCase() as UUID,
     revision,
     ...(ingestionAttemptId ? { ingestionAttemptId } : {}),
     ...(hasIngestionLifecycle
@@ -892,21 +906,23 @@ export function isDocumentVisibleToRequester(
   }
   if (
     snapshot.scope !== "agent-private"
-    && snapshot.directGrantEntityIds?.includes(params.requesterEntityId)
+    && snapshot.directGrantEntityIds !== undefined
+      && includesUuid(snapshot.directGrantEntityIds, params.requesterEntityId)
   ) {
     return true
   }
   if (params.requesterRole === "GUEST") {
     return (
-      params.requesterRoomIds.includes(snapshot.roomId)
+      includesUuid(params.requesterRoomIds, snapshot.roomId)
       && snapshot.scope === "global"
     )
   }
-  if (!params.requesterRoomIds.includes(snapshot.roomId)) return false
+  if (!includesUuid(params.requesterRoomIds, snapshot.roomId)) return false
   if (snapshot.scope === "global") return true
   if (snapshot.scope !== "user-private") return false
   if (params.requesterRole === "ADMIN") return true
-  return snapshot.scopedToEntityId === params.requesterEntityId
+  return snapshot.scopedToEntityId !== undefined
+      && sameUuid(snapshot.scopedToEntityId, params.requesterEntityId)
 }
 
 export function canRequesterMutateDocument(
@@ -928,11 +944,12 @@ export function canRequesterMutateDocument(
   if (params.requesterRole === "AGENT" || params.requesterRole === "RUNTIME") {
     return snapshot.scope === "agent-private"
   }
-  if (!params.requesterRoomIds.includes(snapshot.roomId)) return false
+  if (!includesUuid(params.requesterRoomIds, snapshot.roomId)) return false
   if (snapshot.scope !== "user-private") return false
   return (
     params.requesterRole === "ADMIN"
-    || snapshot.scopedToEntityId === params.requesterEntityId
+    || snapshot.scopedToEntityId !== undefined
+      && sameUuid(snapshot.scopedToEntityId, params.requesterEntityId)
   )
 }
 
@@ -945,7 +962,7 @@ export function canRequesterManageDocumentDirectGrants(
   if (params.requesterRole === "OWNER") return true
   if (params.requesterRole !== "ADMIN") return false
   return (
-    params.requesterRoomIds.includes(snapshot.roomId)
+    includesUuid(params.requesterRoomIds, snapshot.roomId)
     && (snapshot.scope === "global" || snapshot.scope === "user-private")
   )
 }
@@ -959,16 +976,25 @@ export function documentMutationSnapshotMatches(
     actual !== null
     && actual.scope === expected.scope
     && actual.pinState === expected.pinState
-    && actual.roomId === expected.roomId
-    && actual.entityId === expected.entityId
+    && sameUuid(actual.roomId, expected.roomId)
+    && sameUuid(actual.entityId, expected.entityId)
     && uuidArraysEqual(
       actual.directGrantEntityIds,
       expected.directGrantEntityIds,
     )
-    && actual.scopedToEntityId === expected.scopedToEntityId
-    && actual.addedBy === expected.addedBy
+    && (actual.scopedToEntityId === undefined
+      ? expected.scopedToEntityId === undefined
+      : expected.scopedToEntityId !== undefined
+        && sameUuid(actual.scopedToEntityId, expected.scopedToEntityId))
+    && (actual.addedBy === undefined
+      ? expected.addedBy === undefined
+      : expected.addedBy !== undefined
+        && sameUuid(actual.addedBy, expected.addedBy))
     && actual.revision === expected.revision
-    && actual.ingestionAttemptId === expected.ingestionAttemptId
+    && (actual.ingestionAttemptId === undefined
+      ? expected.ingestionAttemptId === undefined
+      : expected.ingestionAttemptId !== undefined
+        && sameUuid(actual.ingestionAttemptId, expected.ingestionAttemptId))
     && actual.ingestionState === expected.ingestionState
   )
 }
@@ -978,7 +1004,7 @@ function uuidArraysEqual(left?: UUID[], right?: UUID[]): boolean {
   const normalizedRight = right ?? []
   return (
     normalizedLeft.length === normalizedRight.length
-    && normalizedLeft.every((value, index) => value === normalizedRight[index])
+    && normalizedLeft.every((value, index) => sameUuid(value, normalizedRight[index]))
   )
 }
 
