@@ -1,0 +1,67 @@
+// spec/core/models.md, "Eligible text failures advance only to registrations with remaining budget"
+import { assert, describe, it } from "@effect/vitest"
+import { ModelType, type ModelHandler } from "../src/types/model.vibe"
+import { resolveChain, type ActionModelRoutingStrategy } from "../src/runtime/action-model-routing.vibe"
+
+const textSmallStrategy: ActionModelRoutingStrategy = {
+  chain: [
+    { modelType: ModelType.TEXT_SMALL },
+    { modelType: ModelType.TEXT_LARGE },
+  ],
+}
+
+function handlerFor(provider: string): ModelHandler {
+  return {
+    provider,
+    handler: (async () => ({})) as ModelHandler["handler"],
+  }
+}
+
+function chainKeys(strategy: ActionModelRoutingStrategy, lookup: (modelType: string) => readonly ModelHandler[] | undefined): string[] {
+  return resolveChain(strategy, lookup).map((resolved) => `${resolved.modelType}:${resolved.provider}`)
+}
+
+describe("resolveChain same-type provider failover", () => {
+  it("keeps every registered provider per model type, in registration order", () => {
+    const lookup = (modelType: string): readonly ModelHandler[] | undefined => {
+      if (modelType === ModelType.TEXT_SMALL) {
+        return [handlerFor("openai"), handlerFor("anthropic")]
+      }
+      if (modelType === ModelType.TEXT_LARGE) {
+        return [handlerFor("openai")]
+      }
+      return undefined
+    }
+    assert.deepStrictEqual(chainKeys(textSmallStrategy, lookup), [
+      "TEXT_SMALL:openai",
+      "TEXT_SMALL:anthropic",
+      "TEXT_LARGE:openai",
+    ])
+  })
+
+  it("still applies the step provider filter", () => {
+    const localStrategy: ActionModelRoutingStrategy = {
+      chain: [{
+        modelType: ModelType.TEXT_SMALL,
+        providerFilter: (candidate) => candidate.provider === "ollama",
+      }],
+      requireChainMatch: true,
+    }
+    const lookup = (): readonly ModelHandler[] => [handlerFor("openai"), handlerFor("ollama")]
+    assert.deepStrictEqual(chainKeys(localStrategy, lookup), ["TEXT_SMALL:ollama"])
+  })
+
+  it("still dedupes a repeated modelType:provider pair", () => {
+    const lookup = (modelType: string): readonly ModelHandler[] | undefined => {
+      if (modelType === ModelType.TEXT_SMALL) {
+        return [handlerFor("openai"), handlerFor("openai")]
+      }
+      return undefined
+    }
+    assert.deepStrictEqual(chainKeys(textSmallStrategy, lookup), ["TEXT_SMALL:openai"])
+  })
+
+  it("returns an empty chain when no handlers are registered", () => {
+    assert.deepStrictEqual(chainKeys(textSmallStrategy, () => undefined), [])
+  })
+})

@@ -126,7 +126,6 @@ export function resolveChain(
         modelType: step.modelType,
         provider: handler.provider,
       })
-      break
     }
   }
   return resolved
