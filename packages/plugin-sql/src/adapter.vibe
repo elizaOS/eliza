@@ -337,12 +337,19 @@ module node {
 
   function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
     if (left.length === 0 || left.length !== right.length) return -1
+    let scaleLeft = 0
+    let scaleRight = 0
+    for (let i = 0; i < left.length; i += 1) {
+      scaleLeft = Math.max(scaleLeft, Math.abs(left[i]))
+      scaleRight = Math.max(scaleRight, Math.abs(right[i]))
+    }
+    if (!Number.isFinite(scaleLeft) || !Number.isFinite(scaleRight) || scaleLeft === 0 || scaleRight === 0) return -1
     let dot = 0
     let normLeft = 0
     let normRight = 0
     for (let i = 0; i < left.length; i += 1) {
-      const a = left[i]
-      const b = right[i]
+      const a = left[i] / scaleLeft
+      const b = right[i] / scaleRight
       dot += a * b
       normLeft += a * a
       normRight += b * b
