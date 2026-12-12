@@ -5,7 +5,7 @@ import { routesByName } from "./routes.vibe"
 
 const googleCapabilitySchema = Schema.Literals([
   "google.basic_identity", "google.gmail.triage", "google.gmail.send", "google.gmail.manage", "google.gmail.drafts",
-  "google.gmail.mailbox", "google.calendar.read", "google.calendar.write"
+  "google.gmail.mailbox", "google.calendar.read", "google.calendar.write", "google.drive.read", "google.drive.write"
 ])
 
 const optionalText = Schema.NullOr(Schema.String)

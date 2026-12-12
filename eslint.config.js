@@ -459,6 +459,8 @@ if (import.meta.main) {
       "packages/plugin-calendar-client",
       "packages/plugin-clock",
       "packages/plugin-clock-client",
+      "packages/plugin-drive",
+      "packages/plugin-drive-client",
       "packages/plugin-files",
       "packages/plugin-files-client",
       "packages/plugin-inbox",
