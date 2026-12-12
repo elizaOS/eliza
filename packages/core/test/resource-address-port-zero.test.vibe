@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseWebResourceAddress } from "../src/utils/resource-address.vibe"
+
+it("a web resource address on port zero is refused (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(parseWebResourceAddress("https://example.com:0/page"), undefined)
+  assert.strictEqual(parseWebResourceAddress("example.com:0/page"), undefined)
+  assert.strictEqual(parseWebResourceAddress("https://example.com:8443/page")?.port, "8443")
+  assert.strictEqual(parseWebResourceAddress("https://example.com/page")?.hostname, "example.com")
+})
