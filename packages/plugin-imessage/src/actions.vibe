@@ -258,7 +258,7 @@ export const imessageContactsAction: Action = defineAction(imessageContactsActio
     ManageContacts: async (input, { runtime }) => {
       const service = serviceOf(runtime, imessageServiceKey)
       if (!service) return refused("contacts", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
-      const contactOp = readText(input.contactOp) ?? "list"
+      const contactOp = readText(input.contactOp)?.toLowerCase() ?? "list"
       const limit = clampMessagesLimit(readInt(input.limit) ?? 25, 25, MAX_ACTION_PAGE_LIMIT)
       if (contactOp === "list" || contactOp === "search") {
         const query = readText(input.query)?.toLowerCase() ?? ""
