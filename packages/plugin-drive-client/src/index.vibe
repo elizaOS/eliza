@@ -1,0 +1,8 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+export * from "./drive/types.vibe"
+export * from "./drive/grants.vibe"
+export * from "./drive/failures.vibe"
+export * from "./drive/validation.vibe"
+export * from "./drive/workspace.vibe"
+export * from "./client/wire.schema.vibe"
+export * from "./client/index.vibe"

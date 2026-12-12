@@ -111,7 +111,7 @@ function authorizeUrl(google: GoogleProfile, callback: string, state: string, ve
   return `${google.accountsUrl}?${new URLSearchParams({
     client_id: google.clientId, redirect_uri: callback, response_type: "code", state,
     code_challenge: s256(verifier), code_challenge_method: "S256", scope: scopes.join(" "),
-    access_type: "offline", include_granted_scopes: "false", prompt: "consent select_account"
+    access_type: "offline", include_granted_scopes: "true", prompt: "consent select_account"
   })}`
 }
 
