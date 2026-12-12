@@ -6,6 +6,7 @@ export {
   FocusBackend,
   FocusBackendFailed,
   FocusIdentityMissing,
+  FocusTargetsMissing,
   reconcileFocus,
   type FocusRequest,
 } from "./focus.vibe"
