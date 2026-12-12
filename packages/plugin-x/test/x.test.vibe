@@ -46,6 +46,7 @@ import {
   resolveCloudApiKeyForXEndpoint,
   resolveTwitterAccountConfig,
   resolveTwitterDmPolicy,
+  sanitizeTopic,
   sealXCredential,
   sendTextAsTweetThread,
   shouldEnableX,
@@ -472,6 +473,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(brokerCreds.kind, "oauth2")
               assert.strictEqual(media.length, 1)
               assert.strictEqual(media[0]?.mediaType, "image/png")
+              assert.strictEqual(sanitizeTopic(`${"a".repeat(63)}\uD83D\uDE00`), "a".repeat(63))
               assert.strictEqual(unknownAcct.TWITTER_API_KEY, "")
               assert.strictEqual(
                 resolveCloudApiKeyForXEndpoint("https://evil.example/api/v1/x", "secret-cloud-key"),
