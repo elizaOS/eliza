@@ -707,6 +707,16 @@ failure from its provenance, typed data or effect receipts. A receipt
 with unknown acceptance also prevents repeating the operation. A different operation or
 corrected arguments still go through the usual admission checks.
 
+A direct coding check also depends on the revision of its working directory.
+After a fresh, versioned local write or edit commits under that directory,
+a later response can explicitly request the check on the new revision.
+The earlier call must have one fresh applied foreground shell receipt,
+a successful exit and a test, build, lint or typecheck result. An owner
+confirmation cannot be reused. Other commands stay settled. A device write,
+a failed or replayed edit and a write outside the directory leave the check
+settled. Every new request goes through normal admission. Nothing reruns
+automatically and duplicate calls within the same response still count once.
+
 ```quint
 type ToolSettlement = ToolOpen | ToolSucceeded | ToolNonretryable
 type ToolDispatch = FreshCall | DuplicateInBatch | AlreadySettled | RetryRefused
