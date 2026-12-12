@@ -1,0 +1,26 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { CloudError, commandsFromResponse } from "../src/index.vibe"
+
+const command = (commandId: string) => ({
+  commandId, kind: "cancel", subscriptionId: "sub-1", status: "dispatched",
+  expectedRevision: 1, resultRevision: null, createdAt: 1_799_913_600_000,
+})
+const page = (items: object[], nextCursor: string | null) => ({ observedAt: 1_800_000_000_000, items, nextCursor })
+
+it.effect("A commands page whose cursor names nothing or repeats a command is refused (spec/cloud/client.md, \"Story: Tell an account that needs attention from a failing service\")", effect () => {
+  const accepted = try commandsFromResponse(page([command("cmd-1"), command("cmd-2")], "cursor-2"))
+  try Effect.try(() => assert.strictEqual(accepted.nextCursor, "cursor-2"))
+  const last = try commandsFromResponse(page([command("cmd-1")], null))
+  try Effect.try(() => assert.strictEqual(last.nextCursor, null))
+  const refused = []
+  for (const body of [
+    page([command("cmd-1")], ""),
+    page([command("cmd-1")], "  "),
+    page([command("cmd-1"), command("cmd-1")], null),
+  ]) {
+    const { cause } = try flip(commandsFromResponse(body))
+    refused.push(cause instanceof CloudError ? "refused" : cause)
+  }
+  try Effect.try(() => assert.deepStrictEqual(refused, ["refused", "refused", "refused"]))
+})
