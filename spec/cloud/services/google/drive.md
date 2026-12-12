@@ -628,7 +628,8 @@ pure def lawPermanentWipeRequiresOwnerConfirmation(req: TrashRequest): bool =
 `user` and `group` require an `emailAddress`, `domain` requires a `domain`, and
 `anyone` requires neither and is always marked public. Granting `anyone`
 (public link) or sharing to an external recipient always requires explicit
-owner confirmation. An unconfirmed request is refused `403 access_denied`.
+owner confirmation. An otherwise valid public or external share without
+confirmation is refused with `403 access_denied`.
 Neither operation transfers ownership. A request for the `owner` role returns
 `400 invalid_request` for every target, even with confirmation.
 

@@ -284,7 +284,8 @@ The presented generation must be current or offered and its access token
 unexpired (`S::sessionRefusal`). The account must be active and the bound
 grant must remain unended at the person's current device epoch. Expiry of
 the key alone does not end the lease. Refusals use the credential reasons
-of a session. Every other route refuses the lease with `403 access_denied`.
+of a session. Another protected route refuses an otherwise valid lease
+with `403 access_denied`. Public and signature routes ignore it.
 The caller's credential ends with the presented access token.
 
 ```quint
