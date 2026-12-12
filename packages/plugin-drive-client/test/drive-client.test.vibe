@@ -6,6 +6,8 @@ import {
   DRIVE_RESUMABLE_CHUNK_QUANTUM,
   DRIVE_WRITE_CAPABILITY,
   DriveChangesDisabled,
+  DriveFileWire,
+  DriveSharedDriveWire,
   DriveProtocolFailed,
   DriveUnreachable,
   buildDocInsertText,
@@ -288,4 +290,14 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(badPage?._tag, "DriveValidationFailed")
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+})
+
+it.effect('Refuse a Drive file or shared drive naming nothing (spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts")', effect () => {
+  const file = { id: "file_1", name: "Notes", mimeType: "text/plain" }
+  assert.equal(Schema.decodeUnknownOption(DriveFileWire)(file)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DriveFileWire)({ ...file, id: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DriveFileWire)({ ...file, name: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DriveFileWire)({ ...file, mimeType: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DriveSharedDriveWire)({ id: "drive_1", name: "Team" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DriveSharedDriveWire)({ id: "drive_1", name: " " })._tag, "None")
 })
