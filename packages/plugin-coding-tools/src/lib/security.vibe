@@ -1366,13 +1366,13 @@ function verificationKind({ command, output, exitCode }: ShellReport): string | 
     packageScript = tokens[index] !== "exec"
     if (tokens[index] === "run" || tokens[index] === "exec") index++
     if (runner === "pnpm" && exitCode === 0) {
-      const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token === "-F")
       const script = tokens[index]
+      const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token === "-F")
       if (filtered && packageScript && script === "test" && !output.trim()) return undefined
       if (output.includes("No projects") || output.includes("None of the selected packages")) {
-        const report = plainTerminalText(output).trim()
-        if (/^No projects (?:matched the filters|found) in "[^\r\n]+"$/.test(report)) return undefined
-        if (packageScript && report === `None of the selected packages has a "${script}" script`) return undefined
+        const lines = plainTerminalText(output).trim().split(/[\r\n]+/)
+        if (lines.every((line) => /^No projects (?:matched the filters(?: ".+")?|found) in ".+"$/.test(line)
+          || (packageScript && line === `None of the selected packages has a "${script}" script`))) return undefined
       }
     }
   } else if (/^python[3]?$/.test(runner) && tokens[1] === "-m") {
