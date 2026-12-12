@@ -23,7 +23,8 @@ export interface ReminderPresentationAuthority {
 }
 
 export function reminderPresentationValid(body: string, chatText: string, title: string): boolean {
-  return body.trim() !== "" && title.trim() !== "" && chatText.startsWith(body)
+  return body.trim() !== "" && title.trim() !== "" &&
+    chatText.normalize("NFC").startsWith(body.normalize("NFC"))
 }
 
 export effect function reminderPresentationAuthority(): ReminderPresentationAuthority!! {
@@ -38,10 +39,11 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
   return {
     state: () => machine.get(),
     step,
-    issue: (identity, body, chatText, title) => effect {
-      const bodyPresent = body.trim() !== ""
+    issue: (rawIdentity, body, chatText, title) => effect {
+      const identity = rawIdentity.trim()
+      const bodyPresent = body.trim() !== "" && identity !== ""
       const titlePresent = title.trim() !== ""
-      const startsWithBody = chatText.startsWith(body)
+      const startsWithBody = chatText.normalize("NFC").startsWith(body.normalize("NFC"))
       const current = try machine.get()
       if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
@@ -50,8 +52,8 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       return Object.freeze({ identity, body, chatText, title })
     },
-    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
+    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity.trim())),
+    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity.trim(), chatText)),
   }
 }
 
