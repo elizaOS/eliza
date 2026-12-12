@@ -26,6 +26,7 @@ const ROOM_2 = "00000000-0000-0000-0000-000000000121" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000130" as UUID
 const ENTITY_2 = "00000000-0000-0000-0000-000000000131" as UUID
 const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
+const COMP_2 = "00000000-0000-0000-0000-000000000141" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000150" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000151" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000160" as UUID
@@ -264,5 +265,20 @@ it.effect(`upsertComponents moves a component to its new entity and world instea
     assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).length, 0)
     assert.strictEqual((await adapter.getComponentsByNaturalKeys([{ entityId: ENTITY_2, type: "profile", worldId: WORLD_2, sourceEntityId: ENTITY_2 }]))[0]?.id, COMP_1)
     assert.strictEqual((await adapter.getComponentsByIds([COMP_1]))[0]?.entityId, ENTITY_2)
+  }), orDie(tryPromise(() => adapter.close())))
+})
+
+it.effect(`upsertComponents moves created_at with the row on conflict instead of leaving the old ordering behind (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createComponents([
+      { id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1000, data: { visits: 1 } },
+      { id: COMP_2, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1500, data: { visits: 1 } },
+    ])
+    assert.deepStrictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).map((c) => c.id), [COMP_1, COMP_2])
+
+    await adapter.upsertComponents([{ id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 2000, data: { visits: 2 } }])
+    assert.deepStrictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).map((c) => c.id), [COMP_2, COMP_1])
+    assert.strictEqual((await adapter.getComponentsByIds([COMP_1]))[0]?.createdAt, 2000)
   }), orDie(tryPromise(() => adapter.close())))
 })
