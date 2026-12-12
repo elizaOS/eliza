@@ -276,8 +276,13 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 function closingList(closing: readonly BrowserTabLine[]): string {
   const named = closing.filter((tab) => tab.private !== true)
   const hidden = closing.length - named.length
+  const oneLine = (value: string) => value.replace(/[\s\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()
   return [
-    ...named.map((tab) => `• ${tab.title}${tab.host !== undefined && tab.host !== tab.title ? ` (${tab.host})` : ""}`),
+    ...named.map((tab) => {
+      const title = oneLine(tab.title)
+      const host = tab.host === undefined ? "" : oneLine(tab.host)
+      return `• ${title === "" ? host : title}${host !== "" && host !== title ? ` (${host})` : ""}`
+    }),
     ...(hidden > 0 ? [`• ${plural(hidden, "private tab")}`] : []),
   ].join("\n")
 }
