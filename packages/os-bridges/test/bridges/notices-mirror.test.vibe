@@ -1,0 +1,29 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+effect function refused(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { crossAppStatus: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.mirrorStatus()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+const app = (preview: boolean) => ({ packageName: "com.example.chat", label: "Chat", preview, available: true })
+const mirror = (apps: unknown[]) => ({
+  revision: "r1", enabled: true, accessGranted: true, connected: true, paused: false,
+  history: false, historyUnavailable: false, apps,
+})
+
+it.live("A mirror listing names each package once (spec/os/android/notificationMirror.md, \"Story: Mirror only the notifications I allowed\")", () => effect {
+  assert.strictEqual(try refused(mirror([app(true), app(false)])), "malformed")
+  const client = noticesClient({ name: "TestNotices", plugin: { crossAppStatus: async () => mirror([app(true)]) } as never })
+  assert.strictEqual((try promise(() => client.mirrorStatus())).apps.length, 1)
+  const choices = noticesClient({
+    name: "TestNotices",
+    plugin: { notificationApps: async () => ({ apps: [{ packageName: "com.example.chat", label: "Chat" }, { packageName: "com.example.chat", label: "Chat again" }] }) } as never,
+  })
+  const { cause } = try flip(tryPromise(() => choices.mirrorChoices()))
+  assert.instanceOf(cause, MalformedReply)
+})
+
