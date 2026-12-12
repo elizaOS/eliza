@@ -38,7 +38,7 @@ import { decodeRegistration, disableClient, readClient, registerClient, updateCl
 import { deviceKey, openAccount, printed } from "./support/operator.vibe"
 import { operator } from "./support/operator.vibe"
 import { chooseFor } from "../src/services/models.vibe"
-import { forwardScript, forwardScriptHash } from "../src/pages/forward-script.vibe"
+import { fillPageSlots, forwardScript, forwardScriptHash } from "../src/pages/forward-script.vibe"
 import {
   Deployment, deploymentLayer, parseProfile, accountUsable, checkEntitlement, CLEF_DECISIONS_PATH, CloudError, createCloudClient, creditFromSnapshot, deviceRoutes, EntitlementInvalid, httpVerb, lookupPath, MapsPlacesResponse, MapsRoutesResponse, parseEntitlementKeys, verifyEntitlement as verifyOnDevice, type AuthClass, type CloudClient, type DeviceRoute, unlistedRoutes,
 } from "@elizaos/cloud"
@@ -6548,3 +6548,11 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
     },
   ))
 }, 120_000)
+
+it.effect('A return page shows slot values as written (spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open")', effect () => {
+  const source = "<h1>{{deploymentName}}</h1><p>{{displayName}}</p>"
+  assert.strictEqual(
+    fillPageSlots(source, { deploymentName: "Save $& {{displayName}}", displayName: "A $' B $$ <C>" }),
+    "<h1>Save $&amp; {{displayName}}</h1><p>A $&#39; B $$ &lt;C&gt;</p>"
+  )
+})
