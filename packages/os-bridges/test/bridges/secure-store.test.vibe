@@ -58,3 +58,18 @@ it.live("Persist a value without losing a newer edit (spec/os/android/secureStor
   assert.strictEqual(try failure(() => store.set({ key: "draft", value: "{}" })), "malformed set")
   assert.isFalse(slots.has("draft"))
 })
+
+it.live("A write is confirmed only by its own outcome (spec/os/android/secureStore.md, \"A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone\")", () => effect {
+  const crossed = {
+    get: async () => ({ ok: false, error: "not_found" } as const),
+    set: async () => ({ ok: true, outcome: "Removed" } as const),
+    remove: async () => ({ ok: true, outcome: "Written" } as const),
+    compareAndExchange: async () => ({ ok: true, outcome: "Written" } as const),
+    status: async () => ({ ok: true, available: true, backend: "android_keystore", accessibility: "credential_encrypted_device_only", synchronized: false, accessGroup: "app_only" } as const),
+  }
+  const store = secureStoreClient(crossed, "TestSecureStore")
+  assert.strictEqual(try failure(() => store.set({ key: "draft", value: "{}" })), "malformed set")
+  assert.strictEqual(try failure(() => store.remove({ key: "draft" })), "malformed remove")
+  assert.strictEqual(try failure(() => store.compareAndExchange({ key: "draft", expected: "{}", value: null })), "malformed compareAndExchange")
+  assert.deepStrictEqual(try promise(() => store.compareAndExchange({ key: "draft", expected: null, value: "{}" })), { ok: true, outcome: "Written" })
+})
