@@ -144,11 +144,12 @@ module node {
             const hits = []
             for (const memory of messages) {
               const view = await messageView(runtime, memory)
-              if (view.text !== privateNotice && view.text.toLowerCase().includes(needle)) hits.push({ record, memory, view })
+              if (view.text !== privateNotice && view.text.toLowerCase().replace(/\s+/gu, " ").includes(needle)) hits.push({ record, memory, view })
             }
             return hits
           }))
-          const hits = found.flat()
+          // The same message reached through two conversations is one match.
+          const hits = [...new Map(found.flat().map((hit) => [String(hit.memory.id), hit])).values()]
           const byMessage = new Map(hits.map((hit) => [String(hit.memory.id), hit]))
           const newestFirst = ordered(hits.map(({ memory }) => memory)).placed.toReversed()
           const page = pageOf(newestFirst.map((_, index) => index), countOf(offset), searchSize(countOf(limit)))

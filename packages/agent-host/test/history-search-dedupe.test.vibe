@@ -1,0 +1,15 @@
+// spec/agent/conversation/conversations.md, "A search page is a slice of the complete set of visible matches"
+import { assert, it } from "@effect/vitest"
+import { historyRoutes } from "../src/conversation/history.vibe"
+
+it.effect("history search lists one message once (spec/agent/conversation/conversations.md, 'A search page is a slice of the complete set of visible matches')", () =>
+  effect {
+    const memory = { id: "m1", entityId: "user-1", roomId: "room-1", createdAt: 1000, content: { text: "hello   world" } }
+    const runtime = { agentId: "agent-1", adapter: { getMemories: async () => [memory] } }
+    const record = (id: string) => ({ id, roomId: "room-1", title: id, createdAt: 1, updatedAt: 2, seq: 1, publication: "Published" })
+    const store = { list: async () => [record("c1"), record("c2")] }
+    const route = historyRoutes(runtime as never, store as never).find((entry) => entry.path.endsWith("/search"))
+    assert.isDefined(route)
+    const answer = try promise(() => route?.handler({ query: new Map([["q", "hello world"]]), parameters: new Map(), headers: new Headers() } as never) ?? Promise.resolve(undefined))
+    assert.strictEqual((answer as { body: { count: number } }).body.count, 1)
+  })
