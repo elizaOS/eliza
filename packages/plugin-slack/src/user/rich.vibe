@@ -95,7 +95,7 @@ const commandMap: Readonly<Record<string, SlackSlashCommand>> = {
 
 export function parseSlackSlashCommand(raw: string): SlackSlashCommand {
   const normalized = raw.trim().replace(/^\/+/, "").toLowerCase()
-  return commandMap[normalized] ?? "SlackCmdUnknown"
+  return Object.hasOwn(commandMap, normalized) ? commandMap[normalized]! : "SlackCmdUnknown"
 }
 
 export function decideSlackCommand(command: SlackSlashCommand, channel: string, text: string): SlackCommandEffect {
