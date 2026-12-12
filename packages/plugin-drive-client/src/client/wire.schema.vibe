@@ -18,7 +18,11 @@ export const DriveConnectionWire = Schema.Struct({
   connectionId: Schema.NullOr(Text),
 })
 
-export const DriveAccountsWire = Schema.Array(DriveConnectionWire)
+export const DriveAccountsWire = Schema.Array(DriveConnectionWire).check(Schema.makeFilter((accounts: ReadonlyArray<{ readonly connectionId: string | null; readonly identity: { readonly email: string } | null }>) => {
+  const connections = accounts.map((account) => account.connectionId).filter((id) => id !== null)
+  const emails = accounts.map((account) => account.identity?.email).filter((email) => email !== undefined)
+  return new Set(connections).size === connections.length && new Set(emails).size === emails.length
+}))
 
 export const DriveConnectWire = Schema.Struct({ authUrl: Text })
 
@@ -56,7 +60,7 @@ export const DriveFileWire = Schema.Struct({
   name: Text,
   mimeType: Text,
   size: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
-  parents: Schema.optionalKey(Texts),
+  parents: Schema.optionalKey(Texts.check(Schema.isUnique())),
   driveId: OptNullText,
   starred: OptBool,
   trashed: OptBool,
@@ -75,7 +79,10 @@ export const DriveFileWire = Schema.Struct({
   thumbnailLink: OptNullText,
   hasThumbnail: OptBool,
   quotaBytesUsed: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
-  owners: Schema.optionalKey(Schema.Array(DriveUserWire)),
+  owners: Schema.optionalKey(Schema.Array(DriveUserWire).check(Schema.makeFilter((owners: ReadonlyArray<{ readonly emailAddress?: string | null; readonly me?: boolean }>) => {
+    const emails = owners.map((owner) => owner.emailAddress).filter((email) => email !== undefined && email !== null)
+    return new Set(emails).size === emails.length && owners.filter((owner) => owner.me === true).length <= 1
+  }))),
   lastModifyingUser: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
   capabilities: Schema.optionalKey(Schema.NullOr(DriveFileCapabilitiesWire)),
   shortcutDetails: Schema.optionalKey(Schema.NullOr(DriveShortcutDetailsWire)),
@@ -168,7 +175,7 @@ export const DriveAccessProposalWire = Schema.Struct({
   rolesAndViews: Schema.optionalKey(Schema.Array(Schema.Struct({
     role: PermissionRoleWire,
     view: OptNullText,
-  }))),
+  })).check(Schema.makeFilter((roles: ReadonlyArray<{ readonly role: string }>) => new Set(roles.map((entry) => entry.role)).size === roles.length))),
 })
 
 export const DriveAccessProposalsListWire = Schema.Struct({
@@ -203,7 +210,7 @@ export const DriveCommentWire = Schema.Struct({
   modifiedTime: OptNullText,
   resolved: OptBool,
   deleted: OptBool,
-  replies: Schema.optionalKey(Schema.Array(DriveReplyWire)),
+  replies: Schema.optionalKey(Schema.Array(DriveReplyWire).check(Schema.makeFilter((replies: ReadonlyArray<{ readonly id: string }>) => new Set(replies.map((reply) => reply.id)).size === replies.length))),
 })
 
 export const DriveCommentEnvelopeWire = Schema.Struct({ comment: DriveCommentWire })
@@ -303,18 +310,23 @@ export const DriveSheetValueRangeWire = Schema.Struct({
 
 export const DriveSheetValuesGetWire = Schema.Struct({
   spreadsheetId: Schema.optionalKey(Text),
-  valueRanges: Schema.optionalKey(Schema.Array(DriveSheetValueRangeWire)),
+  valueRanges: Schema.optionalKey(Schema.Array(DriveSheetValueRangeWire).check(Schema.makeFilter((ranges: ReadonlyArray<{ readonly range: string }>) => new Set(ranges.map((entry) => entry.range)).size === ranges.length))),
   range: Schema.optionalKey(Text),
   values: Schema.optionalKey(Schema.Array(Schema.Array(SheetCellWire))),
 })
 
+const SheetCount = Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))))
 export const DriveSheetValuesUpdateWire = Schema.Struct({
   spreadsheetId: Text,
   updatedRange: OptNullText,
-  updatedRows: OptNum,
-  updatedColumns: OptNum,
-  updatedCells: OptNum,
-})
+  updatedRows: SheetCount,
+  updatedColumns: SheetCount,
+  updatedCells: SheetCount,
+}).check(Schema.makeFilter((update: { readonly updatedRows?: number | null; readonly updatedColumns?: number | null; readonly updatedCells?: number | null }) =>
+  update.updatedRows === undefined || update.updatedRows === null ||
+  update.updatedColumns === undefined || update.updatedColumns === null ||
+  update.updatedCells === undefined || update.updatedCells === null ||
+  update.updatedCells === update.updatedRows * update.updatedColumns))
 
 export const DriveSheetValuesAppendWire = Schema.Struct({
   spreadsheetId: Text,
@@ -347,7 +359,7 @@ export const DriveSlideThumbnailWire = Schema.Struct({
   sha256: Text,
   issuedAt: Schema.Number,
   expiresAt: Schema.Number,
-})
+}).check(Schema.makeFilter((thumbnail: { readonly issuedAt: number; readonly expiresAt: number }) => thumbnail.expiresAt > thumbnail.issuedAt))
 
 export const DriveSlideBatchUpdateWire = Schema.Struct({
   presentationId: Text,

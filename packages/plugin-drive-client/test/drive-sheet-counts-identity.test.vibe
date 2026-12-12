@@ -1,0 +1,21 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"
+import { assert, it } from "@effect/vitest"
+import { DriveAccountsWire, DriveCommentWire, DriveSheetValuesUpdateWire, DriveSlideThumbnailWire } from "../src/client/wire.schema.vibe"
+
+it.effect('Refuse a Drive sheet update counting cells its rows and columns cannot hold, or accounts naming one connection twice (spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts")', effect () => {
+  const connection = { configured: true, connected: true, reason: "", identity: { email: "a@example.com" }, grantedCapabilities: ["read"], connectionId: "conn-1" }
+  const update = { spreadsheetId: "sheet-1", updatedRange: "Sheet1!A1:C2", updatedRows: 2, updatedColumns: 3, updatedCells: 6 }
+  const reply = { id: "reply-1", content: "Done" }
+  const thumbnail = { fileId: "file-1", pageObjectId: "page-1", size: 100, mimeType: "image/png", width: 10, height: 10, dataBase64: "aGk=", sha256: "a".repeat(64), issuedAt: 1700000000000, expiresAt: 1700003600000 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(DriveSheetValuesUpdateWire)(update)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveSheetValuesUpdateWire)({ ...update, updatedCells: 7 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveSheetValuesUpdateWire)({ ...update, updatedRows: -1 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveAccountsWire)([connection])._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveAccountsWire)([connection, connection])._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveCommentWire)({ id: "comment-1", content: "Hi", replies: [reply] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveCommentWire)({ id: "comment-1", content: "Hi", replies: [reply, reply] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveSlideThumbnailWire)(thumbnail)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveSlideThumbnailWire)({ ...thumbnail, expiresAt: thumbnail.issuedAt })._tag, "None")
+  })
+})
