@@ -20,9 +20,11 @@ import {
   ReminderUndo,
   reminderWriteRequest,
   writeReminder,
-  type ReminderItem,
+  ReminderItem,
+  RemindersSnapshot,
+  type ReminderItem as ReminderItemView,
   type ReminderList,
-  type RemindersSnapshot,
+  type RemindersSnapshot as RemindersSnapshotView,
   type ReminderWrite,
 } from "../src/index.vibe"
 
@@ -48,7 +50,7 @@ const workList: ReminderList = {
   updatedAtMs: 1_700_000_001_000,
 }
 
-const sampleItem: ReminderItem = {
+const sampleItem: ReminderItemView = {
   id: "rem-1",
   listId: "default",
   title: "Pay rent",
@@ -70,7 +72,7 @@ const sampleItem: ReminderItem = {
   updatedAtMs: 1_700_000_002_000,
 }
 
-const sampleSnapshot: RemindersSnapshot = {
+const sampleSnapshot: RemindersSnapshotView = {
   version: 3,
   updatedAtMs: 1_700_000_002_000,
   lists: [sampleList, workList],
@@ -195,7 +197,7 @@ it.effect("readReminders and writeReminder decode list, item, refusal, and unans
       return { status: 201, body: { list: workList, snapshot: sampleSnapshot } }
     }
     if (request.method === "POST" && url.pathname === "/api/reminders/items/rem-1/complete") {
-      const nextItem: ReminderItem = { ...sampleItem, dueDate: "2027-01-01", revision: 3 }
+      const nextItem: ReminderItemView = { ...sampleItem, dueDate: "2027-01-01", revision: 3 }
       return { status: 200, body: { item: sampleItem, nextItem, snapshot: sampleSnapshot } }
     }
     if (request.method === "DELETE" && url.pathname === "/api/reminders/items/rem-1") {
@@ -397,4 +399,13 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
     assert.strictEqual(listDeletion, false)
     assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
   })
+})
+
+it.effect('Refuse a reminder with no title or an agent task naming nothing (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(ReminderItem)(sampleItem)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ReminderItem)({ ...sampleItem, title: "  " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReminderItem)({ ...sampleItem, agentTaskId: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReminderItem)({ ...sampleItem, agentTaskId: null })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...sampleSnapshot, deletedAgentTaskIds: ["task-9"] })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...sampleSnapshot, deletedAgentTaskIds: [" "] })._tag, "None")
 })
