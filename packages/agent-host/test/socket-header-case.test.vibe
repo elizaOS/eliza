@@ -1,0 +1,12 @@
+// spec/agent/access/transport.md, "Story: Answer each local request exactly once"
+import { assert, it } from "@effect/vitest"
+import { parseFrame } from "../src/access/socket.vibe"
+const frame = (headers: Record<string, string>) => new TextEncoder().encode(JSON.stringify({
+  id: "req-1", method: "http_request", payload: { path: "/api/status", method: "GET", headers },
+}))
+it("a socket frame naming one header in two cases is unreadable (spec/agent/access/transport.md, \"Story: Answer each local request exactly once\")", () => {
+  assert.strictEqual(parseFrame(frame({ "x-elizaos-client-id": "one" })).kind, "request")
+  assert.strictEqual(parseFrame(frame({ "X-Elizaos-Client-Id": "one", "x-elizaos-client-id": "two" })).kind, "unreadable")
+  assert.strictEqual(parseFrame(frame({ "": "one" })).kind, "unreadable")
+  assert.strictEqual(parseFrame(frame({ "x-note": "a\r\nb" })).kind, "unreadable")
+})

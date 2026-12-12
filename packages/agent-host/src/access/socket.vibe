@@ -48,8 +48,12 @@ module node {
     | { readonly kind: "unreadable"; readonly id: string | undefined }
 
   function authorizationOf(headers: Readonly<Record<string, string>>): { readonly value: string | undefined } | undefined {
-    const found = Object.entries(headers).filter(([key]) => key.toLowerCase() === "authorization")
-    return found.length > 1 ? undefined : { value: found[0]?.[1] }
+    const entries = Object.entries(headers)
+    const names = entries.map(([key]) => key.toLowerCase())
+    if (new Set(names).size !== names.length) return undefined
+    if (entries.some(([key, value]) => !/^[!#$%&'*+.^_`|~0-9a-z-]+$/i.test(key) || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(value))) return undefined
+    const found = entries.filter(([key]) => key.toLowerCase() === "authorization")
+    return { value: found[0]?.[1] }
   }
 
   export function parseFrame(frame: Uint8Array): Parsed {
