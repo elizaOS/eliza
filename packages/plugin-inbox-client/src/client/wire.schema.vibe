@@ -1,5 +1,7 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
 const Text = Schema.String
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Texts = Schema.Array(Schema.String)
 const Kind = Schema.Literals(["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar"])
 
@@ -25,7 +27,7 @@ export const SearchWire = Schema.Struct({
   messages: Schema.Array(MailCardWire), nextPageToken: Schema.NullOr(Text), syncedAt: Text, mailboxHistoryId: Text, supportsSpamTrash: Schema.Boolean,
 })
 
-export const AttachmentDescriptorWire = Schema.Struct({ partId: Text, name: Text, mimeType: Text, size: Schema.Number, supported: Schema.Boolean })
+export const AttachmentDescriptorWire = Schema.Struct({ partId: NonBlank, name: Text, mimeType: Text, size: Count, supported: Schema.Boolean })
 
 const messageFields = {
   message: MailCardWire,
