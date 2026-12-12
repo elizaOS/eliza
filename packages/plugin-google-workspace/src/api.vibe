@@ -263,9 +263,12 @@ export effect function driveUploadFile(
     throw new DriveUploadRefused({ reason: "Google Drive upload MIME type contains control characters." })
   }
   const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
-  let boundary = "eliza_workspace_drive_boundary"
+  // Fixed-length (48 chars, within RFC 2046's 70-char limit) per-request
+  // boundary; regenerate on the improbable collision instead of extending,
+  // which was O(n^2) on crafted content and could exceed the limit.
+  let boundary = `eliza_drive_${crypto.randomUUID()}`
   while (metadata.includes(boundary) || file.mimeType.includes(boundary) || file.content.includes(boundary)) {
-    boundary = `${boundary}_x`
+    boundary = `eliza_drive_${crypto.randomUUID()}`
   }
   const multipart = [
     `--${boundary}`,
