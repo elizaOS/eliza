@@ -1,0 +1,18 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { validateSafeLinkUrl } from "../src/account/rich-content.vibe"
+
+it.effect(`safe links name a target (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => effect {
+  assert.strictEqual(validateSafeLinkUrl("https://example.com/page"), "https://example.com/page")
+  assert.strictEqual(validateSafeLinkUrl("mailto:owner@example.com"), "mailto:owner@example.com")
+  assert.strictEqual(
+    validateSafeLinkUrl("mailto:a@example.com,b@example.com"),
+    "mailto:a@example.com,b@example.com",
+  )
+  assert.isUndefined(validateSafeLinkUrl("mailto:a@example.com,not-an-address"))
+  assert.strictEqual(validateSafeLinkUrl("tg://resolve?domain=eliza"), "tg://resolve?domain=eliza")
+  assert.isUndefined(validateSafeLinkUrl("mailto:"))
+  assert.isUndefined(validateSafeLinkUrl("mailto:?subject=hello"))
+  assert.isUndefined(validateSafeLinkUrl("tg:"))
+  assert.isUndefined(validateSafeLinkUrl("tg://"))
+})
