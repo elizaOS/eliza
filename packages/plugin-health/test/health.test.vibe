@@ -321,6 +321,34 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Starts a local day at its first instant when DST skips midnight (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const dayBefore = localDayWindow("2024-09-07", "America/Santiago")
+    const skippedMidnight = localDayWindow("2024-09-08", "America/Santiago")
+    const overnight: HealthObservation = {
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: {
+        fromMs: Date.UTC(2024, 8, 8, 2, 0, 0),
+        untilMs: Date.UTC(2024, 8, 8, 6, 0, 0),
+      },
+    }
+    const slices = splitObservationByLocalDay(overnight, "America/Santiago")
+
+    try Effect.try(() => {
+      assert.ok(dayBefore !== undefined)
+      assert.ok(skippedMidnight !== undefined)
+      assert.strictEqual(dayBefore.untilMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.fromMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.untilMs - skippedMidnight.fromMs, 23 * 3_600_000)
+      assert.deepStrictEqual(slices.map((slice) => slice.day), ["2024-09-07", "2024-09-08"])
+      assert.strictEqual(
+        slices.reduce((sum, slice) => sum + (slice.observation.span.untilMs - slice.observation.span.fromMs), 0),
+        4 * 3_600_000,
+      )
+    })
+  })
+
   it.effect("Runs HEALTH_SUMMARY action, health-summary provider, and HTTP routes end-to-end (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\"; spec/health/index.md, \"The owner's recent health summary is offered in the health and screen-time contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createHealthPlugin()

@@ -130,3 +130,27 @@ it.effect(`Persist, reload, merge with CAS, and reject corrupt data via makeData
     assert.include(corrupt.reason, "schema validation")
   })
 })
+
+it.effect(`Serialize concurrent database graph mutations so neither update is lost (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: async <T,>(keys: string[]) => {
+      await Promise.resolve()
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const store = makeDatabaseGraphStore(adapter, "test:graph-concurrent")
+  try Effect.all([
+    store.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" }),
+    store.mutate({ type: "addEntity", space: "owner", entityId: "grace", entityName: "Grace" }),
+  ], { concurrency: "unbounded" })
+  const snap = try store.snapshot("owner")
+  try Effect.try(() => {
+    assert.strictEqual(snap.entities.length, 2)
+    assert.strictEqual(snap.revision, 2)
+  })
+})
