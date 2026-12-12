@@ -31,7 +31,7 @@ type GatewaySubscription = {
   [K in keyof GatewayListenerMap]: [name: K, fn: (event: GatewayListenerMap[K]) => void]
 }[keyof GatewayListenerMap]
 
-function makeFakeGatewayPort() {
+function makeFakeGatewayPort(endpointChanges: Partial<GatewayEndpoint> = {}) {
   let activeUrl: string | null = null
   let activeSession: string | null = null
   let disconnects = 0
@@ -44,6 +44,7 @@ function makeFakeGatewayPort() {
     port: 3000,
     tlsEnabled: false,
     isLocal: true,
+    ...endpointChanges,
   }
   async function addListener(...args: GatewaySubscription): Promise<PluginListenerHandle> {
     if (args[0] === "gatewayEvent") {
@@ -109,6 +110,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
   provide gatewayMachine() {
     const discovered = try discoverGateways({ timeout: 500 }, port)
     const listed = try listDiscoveredGateways(port)
+    const impossiblePort = discoverGateways({ timeout: 500 }, makeFakeGatewayPort({ port: 99999 }).port) catch () => "refused"
+    const fractionalPort = discoverGateways({ timeout: 500 }, makeFakeGatewayPort({ gatewayPort: 3000.5 }).port) catch () => "refused"
     try stopGatewayDiscovery(port)
     const beforeConnect = try currentGatewayConnection()
 
@@ -143,6 +146,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     try equal({
       discoveredCount: discovered.gateways.length,
       listedCount: listed.gateways.length,
+      impossiblePort: typeof impossiblePort === "string" ? impossiblePort : "accepted",
+      fractionalPort: typeof fractionalPort === "string" ? fractionalPort : "accepted",
       beforePhase: beforeConnect.phase,
       blankRefused,
       rpcOk,
@@ -159,6 +164,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     }, {
       discoveredCount: 1,
       listedCount: 1,
+      impossiblePort: "refused",
+      fractionalPort: "refused",
       beforePhase: "NoGateway",
       blankRefused: "blank-refused",
       rpcOk: true,
