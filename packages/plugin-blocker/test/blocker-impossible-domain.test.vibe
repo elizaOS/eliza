@@ -1,0 +1,22 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { enableFocus, FocusBackend } from "../src/focus.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+it.effect('Drop a website target that names no possible domain instead of storing it as a block (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const applied: string[][] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { applied.push([...block.targets]); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: ["https://example.com:443/path", "a..b.com", "-bad-.com", "under_score.com", "news.example.org"], deadline: 30 * 60_000 })
+    try Effect.try(() => {
+      assert.deepStrictEqual(block.targets, ["example.com", "news.example.org"])
+      assert.deepStrictEqual(applied, [["example.com", "news.example.org"]])
+    })
+  }
+})
