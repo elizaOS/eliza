@@ -1,0 +1,14 @@
+// spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"
+import { assert, it } from "@effect/vitest"
+import { composeMessage } from "../src/services/google/mail-compose.vibe"
+
+it.effect("one recipient cannot be named twice across to, cc, and bcc (spec/cloud/services/google/mailOperations.md, 'Story: Change or send from my mailbox once, as I reviewed it')", () =>
+  effect {
+    const context = { from: "me@example.com", requestId: "1B2C3D4E-5F60-4A7B-8C9D-0E1F2A3B4C5D", grant: { accessToken: "t" }, forwarded: undefined }
+    const ok = try composeMessage({ kind: "send", mode: "compose", to: ["ada@example.org"], cc: ["grace@example.org"], subject: "Hi", bodyText: "ok" }, context as never)
+    assert.strictEqual(ok.review.cc.length, 1)
+    const dup = composeMessage({ kind: "send", mode: "compose", to: ["ada@example.org"], cc: ["ADA@example.org"], subject: "Hi", bodyText: "ok" }, context as never) catch (failure) => failure.refusal.code
+    assert.strictEqual(dup, "InvalidRequest")
+    const dupBcc = composeMessage({ kind: "send", mode: "compose", to: ["ada@example.org", "ada@example.org"], subject: "Hi", bodyText: "ok" }, context as never) catch (failure) => failure.refusal.code
+    assert.strictEqual(dupBcc, "InvalidRequest")
+  })

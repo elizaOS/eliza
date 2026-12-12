@@ -325,6 +325,7 @@ export effect function composeMessage(raw: unknown, context: ComposeContext) {
   const bcc = proposal.bcc ?? []
   const count = to.length + cc.length + bcc.length
   if (count > maxRecipients || (proposal.kind === "send" && count === 0)) throw refused("InvalidRequest")
+  if (new Set([...to, ...cc, ...bcc].map((address) => address.toLowerCase())).size !== count) throw refused("InvalidRequest")
   if (binding !== undefined && !to.some((address) => sameAddress(address, binding.target))) throw refused("InvalidRequest")
   const local: File[] = []
   for (const file of proposal.attachments ?? []) local.push(try localFile(file))
