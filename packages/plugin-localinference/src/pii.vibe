@@ -154,6 +154,10 @@ export function createLocalPiiController(
   let runtimeResolved = false
   let explicitlyToggled = options.enabled !== undefined
   let pending: Promise<void> = Promise.resolve()
+  const inFlight = new Set<Promise<EntitySpan[]>>()
+  const drainInFlight = async (): Promise<void> => {
+    while (inFlight.size > 0) await Promise.allSettled([...inFlight])
+  }
 
   const serialize = (work: () => Promise<void>): Promise<void> => {
     const run = pending.then(work, work)
@@ -191,7 +195,13 @@ export function createLocalPiiController(
         InferenceEngine,
         engine,
       )
-      return runPromise(work)
+      const run = runPromise(work)
+      inFlight.add(run)
+      void run.then(
+        () => inFlight.delete(run),
+        () => inFlight.delete(run),
+      )
+      return run
     },
   }
 
@@ -238,6 +248,7 @@ export function createLocalPiiController(
         if (!next) {
           enabled = false
           boundRuntime?.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, false)
+          await drainInFlight()
           recognizer.clear()
           await runPromise(engine.unloadPii())
           return
@@ -266,6 +277,7 @@ export function createLocalPiiController(
     stop(): Promise<void> {
       return serialize(async () => {
         enabled = false
+        await drainInFlight()
         recognizer.clear()
         await runPromise(engine.unloadPii())
       })
