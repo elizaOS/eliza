@@ -118,16 +118,19 @@ schema Photo {
 }
 schema Video { path: string; duration: number; width: number; height: number; fileSize: number; mimeType: string }
 schema RecordingState { isRecording: boolean; duration: number; fileSize: number }
+const SettingsZoom = Schema.Finite.check(Schema.isGreaterThan(0))
+const IsoSensitivity = Schema.Int.check(Schema.isGreaterThan(0))
+const ShutterSeconds = Schema.Finite.check(Schema.isGreaterThan(0))
 schema Settings {
   settings: {
     flash: "auto" | "on" | "off" | "torch"
-    zoom: number
+    zoom: SettingsZoom
     focusMode: "auto" | "continuous" | "manual"
     exposureMode: "auto" | "continuous" | "manual"
-    exposureCompensation: number
+    exposureCompensation: Schema.Finite
     whiteBalance: "auto" | "daylight" | "cloudy" | "tungsten" | "fluorescent"
-    iso?: number
-    shutterSpeed?: number
+    iso?: IsoSensitivity
+    shutterSpeed?: ShutterSeconds
   }
 }
 schema CameraAccess { camera: "granted" | "denied" | "prompt" }
