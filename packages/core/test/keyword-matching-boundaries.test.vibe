@@ -32,4 +32,13 @@ describe("keyword-matching word boundaries and longest-match ordering", () => {
       "rockin'",
     )
   })
+
+  it("applies word boundaries to ASCII terms containing underscores or dots (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+    assert.strictEqual(textIncludesKeywordTerm("@agent_1x ping", "agent_1"), false)
+    assert.strictEqual(textIncludesKeywordTerm("@agent_1 ping", "agent_1"), true)
+    assert.strictEqual(textIncludesKeywordTerm("xagent_1", "agent_1"), false)
+    assert.strictEqual(textIncludesKeywordTerm("use node.jsx", "node.js"), false)
+    assert.strictEqual(textIncludesKeywordTerm("use node.js.", "node.js"), true)
+    assert.strictEqual(textIncludesKeywordTerm("anode.js", "node.js"), false)
+  })
 })
