@@ -1,0 +1,19 @@
+// spec/browser/screen/address.md, "Back and forward move through the tab's own pages"
+import { assert, it } from "@effect/vitest"
+import { WebFrames } from "../src/screen/frames.vibe"
+
+it.effect("navigating to the shown address again does not push a duplicate history entry (spec/browser/screen/address.md, \"Back and forward move through the tab's own pages\")", () =>
+  effect {
+    const frames = new WebFrames(() => undefined)
+    frames.create("t1", false)
+    assert.strictEqual(frames.navigate("t1", 1, "https://example.com/"), true)
+    assert.strictEqual(frames.navigate("t1", 2, "https://example.com/"), true)
+    assert.strictEqual(frames.move("t1", 3, "Backward"), false)
+    assert.strictEqual(frames.address("t1"), "https://example.com/")
+
+    assert.strictEqual(frames.navigate("t1", 4, "https://example.org/"), true)
+    assert.strictEqual(frames.move("t1", 5, "Backward"), true)
+    assert.strictEqual(frames.navigate("t1", 6, "https://example.com/"), true)
+    assert.strictEqual(frames.move("t1", 7, "Onward"), true)
+    assert.strictEqual(frames.address("t1"), "https://example.org/")
+  })
