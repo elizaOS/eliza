@@ -526,9 +526,8 @@ effect function perform(
   const ask = try asking(runtime, message, try ownerWords(message), nowMs)
   if (ask.answer === "declined" && ask.pending !== undefined && op !== "remove" && op !== "rename" && op !== "activate" && op !== "modify") {
     try consumeConfirmation(ask)
-    if (!READ_OPS.includes(op)) return unconfirmedChange()
   }
-  if (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs) && ask.answer !== "none" && !READ_OPS.includes(op)
+  if (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs) && ask.answer !== "none" && ask.answer !== "declined" && !READ_OPS.includes(op)
     && op !== "remove" && op !== "rename" && op !== "activate" && op !== "modify") return unconfirmedChange()
   switch (op) {
     case "list":
