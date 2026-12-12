@@ -1,0 +1,18 @@
+// spec/agent/conversation/conversations.md, "Story: Create and find my conversations"
+import { assert, describe, it } from "@effect/vitest"
+import { conversationView, recordOf } from "../src/conversation/conversations.vibe"
+
+const room = (createdAt: number, updatedAt: number) => ({
+  id: "room-1", name: "Chat",
+  metadata: { deviceConversation: { id: "conv-1", createdAt, updatedAt, seq: 1, publication: "Published" } },
+}) as never
+
+describe('stored conversation instants (spec/agent/conversation/conversations.md, "Story: Create and find my conversations")', () => {
+  it("reads a stored conversation whose instants no date can name as absent", () => {
+    const kept = recordOf(room(1_800_000_000_000, 1_800_000_060_000))
+    assert.isDefined(kept)
+    assert.strictEqual(kept === undefined ? "" : conversationView(kept).createdAt, new Date(1_800_000_000_000).toISOString())
+    assert.isUndefined(recordOf(room(9_007_199_254_740_991, 1_800_000_060_000)))
+    assert.isUndefined(recordOf(room(1_800_000_000_000, 9_007_199_254_740_991)))
+  })
+})
