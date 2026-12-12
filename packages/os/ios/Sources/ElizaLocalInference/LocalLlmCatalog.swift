@@ -5,12 +5,16 @@ public enum LocalModelFamily: String, Codable, Sendable, CaseIterable {
     case gemma4
     case qwen35
     case embedding
+    case modernBert
+    case bert
 }
 
 /// Primary capability role of a catalog entry.
 public enum LocalModelRole: String, Codable, Sendable, CaseIterable {
     case chat
     case embedding
+    case piiRouter
+    case piiDetector
 }
 
 /// Device memory classification matching AOSP `AlphaLocalLlmCatalog`.
@@ -193,6 +197,12 @@ public enum LocalLlmCatalog {
     /// Default on-device embedding model identifier.
     public static let defaultEmbeddingId = "bge-small-en-v1.5"
 
+    /// Default on-device multilingual PII detector model identifier.
+    public static let defaultPiiDetectorId = "nym-pii-multilingual-small"
+
+    /// Optional on-device PII router model identifier (disabled by default until clean-negative trained).
+    public static let defaultPiiRouterId = "bert-tiny-pii-router"
+
     /// Minimum usable RAM (MiB) separating constrained 6 GB devices from 8 GB standard devices.
     public static let standardRamThresholdMb: Int64 = 7_168
 
@@ -292,6 +302,40 @@ public enum LocalLlmCatalog {
             optionalArtifacts: [],
             description: "Compact 384-dimensional CLS embedding model matching Alpha Cloud vector space for offline memory search."
         ),
+        LocalLlmCatalogEntry(
+            id: defaultPiiRouterId,
+            displayName: "BERT Tiny PII Router (Q8_0)",
+            family: .bert,
+            role: .piiRouter,
+            license: "Apache-2.0",
+            repo: "pinialt/bert-tiny-pii-router",
+            fileName: "bert-tiny-pii-router-q8_0.gguf",
+            url: URL(string: "https://huggingface.co/elizaos/pii-models-gguf/resolve/main/bert-tiny-pii-router-q8_0.gguf")!,
+            sizeBytes: 12_933_824,
+            sha256: "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294",
+            minRamMb: 2_048,
+            contextLength: 512,
+            recommended: false,
+            optionalArtifacts: [],
+            description: "Optional 4-layer BERT-Mini PII classifier (Q8_0, 12 MiB) for gated routing when configured."
+        ),
+        LocalLlmCatalogEntry(
+            id: defaultPiiDetectorId,
+            displayName: "Nym PII Multilingual Small (Q8_0-emb/F16-body)",
+            family: .modernBert,
+            role: .piiDetector,
+            license: "MIT",
+            repo: "Wismut/nym-pii-multilingual-small",
+            fileName: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf",
+            url: URL(string: "https://huggingface.co/elizaos/pii-models-gguf/resolve/main/nym-pii-multilingual-small-q8_0-emb-f16-body.gguf")!,
+            sizeBytes: 154_836_832,
+            sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
+            minRamMb: 2_048,
+            contextLength: 512,
+            recommended: true,
+            optionalArtifacts: [],
+            description: "Multilingual ModernBERT 40-class BIO token classifier for on-device PII detection before cloud inference."
+        ),
     ]
 
     private static let byIdIndex: [String: LocalLlmCatalogEntry] = Dictionary(
@@ -311,6 +355,16 @@ public enum LocalLlmCatalog {
     /// Returns the default embedding model entry.
     public static var defaultEmbeddingModel: LocalLlmCatalogEntry {
         byIdIndex[defaultEmbeddingId]!
+    }
+
+    /// Returns the default on-device PII detector model entry.
+    public static var defaultPiiDetectorModel: LocalLlmCatalogEntry {
+        byIdIndex[defaultPiiDetectorId]!
+    }
+
+    /// Returns the optional on-device PII router model entry.
+    public static var defaultPiiRouterModel: LocalLlmCatalogEntry {
+        byIdIndex[defaultPiiRouterId]!
     }
 
     /// Total physical RAM of the current Apple device in MiB.
@@ -345,7 +399,7 @@ public enum LocalLlmCatalog {
 
     /// Computes recommended resident LLM context tokens for the device RAM tier.
     public static func recommendedContextTokens(for entry: LocalLlmCatalogEntry, totalRamMb: Int64) -> Int {
-        if entry.role == .embedding {
+        if entry.role == .embedding || entry.role == .piiRouter || entry.role == .piiDetector {
             return entry.contextLength
         }
         let byTier: Int

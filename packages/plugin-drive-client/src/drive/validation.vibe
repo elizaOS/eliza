@@ -1,0 +1,290 @@
+// spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"; spec/cloud/services/google/drive.md, "Binary downloads enforce streaming Range bounds, preview size caps, and default-false owner-only abuse acknowledgement"; spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"; spec/cloud/services/google/drive.md, "Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks"; spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"; spec/cloud/services/google/drive.md, "External image URLs for Docs and Slides block SSRF and enforce Google's media limits"; spec/cloud/services/google/drive.md, "Sharing validates permission targets by type and requires explicit owner confirmation for public or external shares"
+import {
+  driveListAdmission, driveListPageValid, drivePageSizeDefault, drivePageSizeMax, drivePageTokenMaxUnits,
+  exportMimeAllowed, externalImageUrlAllowed, multipartMaxBytes, permissionShapeValid, previewCapBytes,
+  previewFits, rangeChunkMaxBytes, rangeValid, resumableChunkMax, resumableChunkQuantum, resumableMaxBytes,
+  sheetPageMaxCols, sheetPageMaxRows, sheetPayloadMaxBytes, sheetReadAllowed, slideThumbTtlMs, uploadModeFor,
+  validDriveId, validResumableChunk, workspaceExportMaxBytes,
+  type ExportMime, type PermissionRole, type PermissionType, type PreviewKind, type WorkspaceMime,
+} from "../../gen/cloud__services__google__drive.effect.vibe"
+import { DriveValidationFailed } from "./failures.vibe"
+import { DRIVE_MIME_TYPES, type DriveListFilter, type DrivePermissionRole, type DrivePermissionType } from "./types.vibe"
+
+export const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/
+export const DRIVE_PAGE_SIZE_DEFAULT = drivePageSizeDefault
+export const DRIVE_PAGE_SIZE_MAX = drivePageSizeMax
+export const DRIVE_PAGE_TOKEN_MAX_LENGTH = drivePageTokenMaxUnits
+export const DRIVE_MULTIPART_MAX_BYTES = multipartMaxBytes
+export const DRIVE_RESUMABLE_MAX_BYTES = resumableMaxBytes
+export const DRIVE_RESUMABLE_CHUNK_QUANTUM = resumableChunkQuantum
+export const DRIVE_RESUMABLE_CHUNK_MAX = resumableChunkMax
+export const DRIVE_RANGE_CHUNK_MAX_BYTES = rangeChunkMaxBytes
+export const DRIVE_WORKSPACE_EXPORT_MAX_BYTES = workspaceExportMaxBytes
+export const DRIVE_SHEET_MAX_ROWS = sheetPageMaxRows
+export const DRIVE_SHEET_MAX_COLS = sheetPageMaxCols
+export const DRIVE_SHEET_MAX_PAYLOAD_BYTES = sheetPayloadMaxBytes
+export const DRIVE_SLIDE_THUMBNAIL_TTL_MS = slideThumbTtlMs
+export const DRIVE_AGENT_TEXT_MAX_BYTES = previewCapBytes("PreviewAgentText")
+
+export function isValidDriveId(value: string): boolean {
+  return validDriveId({ idUnits: value.length, idValidAlphabet: DRIVE_ID_PATTERN.test(value) })
+}
+
+export effect function assertValidDriveId(field: string, value: string): string!DriveValidationFailed {
+  if (!isValidDriveId(value)) {
+    throw new DriveValidationFailed({ field, detail: `${field} must match ^[A-Za-z0-9_-]{1,256}$` })
+  }
+  return value
+}
+
+export function escapeDriveQueryLiteral(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
+}
+
+export function buildDriveQuery(filter: DriveListFilter): string {
+  const clauses: string[] = []
+  const trashed = filter.trashed ?? false
+  clauses.push(`trashed = ${trashed ? "true" : "false"}`)
+  const parentId = filter.parentId ?? filter.folderId
+  if (parentId !== undefined) {
+    clauses.push(`'${escapeDriveQueryLiteral(parentId)}' in parents`)
+  }
+  if (filter.starred !== undefined) {
+    clauses.push(`starred = ${filter.starred ? "true" : "false"}`)
+  }
+  if (filter.sharedWithMe === true) {
+    clauses.push("sharedWithMe = true")
+  }
+  if (filter.mimeType !== undefined && filter.mimeType.trim() !== "") {
+    clauses.push(`mimeType = '${escapeDriveQueryLiteral(filter.mimeType.trim())}'`)
+  }
+  if (filter.excludeFolders === true || filter.excludeFolder === true) {
+    clauses.push(`mimeType != '${DRIVE_MIME_TYPES.folder}'`)
+  }
+  if (filter.nameContains !== undefined && filter.nameContains.trim() !== "") {
+    clauses.push(`name contains '${escapeDriveQueryLiteral(filter.nameContains.trim())}'`)
+  }
+  if (filter.fullTextContains !== undefined && filter.fullTextContains.trim() !== "") {
+    clauses.push(`fullText contains '${escapeDriveQueryLiteral(filter.fullTextContains.trim())}'`)
+  }
+  if (filter.modifiedAfter !== undefined && filter.modifiedAfter.trim() !== "") {
+    clauses.push(`modifiedTime > '${escapeDriveQueryLiteral(filter.modifiedAfter.trim())}'`)
+  }
+  if (filter.modifiedBefore !== undefined && filter.modifiedBefore.trim() !== "") {
+    clauses.push(`modifiedTime < '${escapeDriveQueryLiteral(filter.modifiedBefore.trim())}'`)
+  }
+  if (filter.ownerEmail !== undefined && filter.ownerEmail.trim() !== "") {
+    clauses.push(`'${escapeDriveQueryLiteral(filter.ownerEmail.trim())}' in owners`)
+  }
+  if (filter.writerEmail !== undefined && filter.writerEmail.trim() !== "") {
+    clauses.push(`'${escapeDriveQueryLiteral(filter.writerEmail.trim())}' in writers`)
+  }
+  if (filter.readerEmail !== undefined && filter.readerEmail.trim() !== "") {
+    clauses.push(`'${escapeDriveQueryLiteral(filter.readerEmail.trim())}' in readers`)
+  }
+  return clauses.join(" and ")
+}
+
+export effect function validateDriveListPagination(pageSize: number | undefined, pageToken: string | undefined): { readonly pageSize: number; readonly pageToken: string | undefined }!DriveValidationFailed {
+  const outcome = driveListAdmission({
+    pageSizeGiven: pageSize !== undefined,
+    pageSize: pageSize ?? 0,
+    hasPageToken: pageToken !== undefined,
+    pageTokenUnits: pageToken?.length ?? 0,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+    usesEscaper: true,
+  })
+  if (outcome.tag === "ListRefused") {
+    throw new DriveValidationFailed({ field: "pagination", detail: "pageSize must be 1..50 and pageToken 1..4096 characters" })
+  }
+  return { pageSize: outcome.acceptedPageSize, pageToken }
+}
+
+export function isDrivePageResponseValid(askedToken: string | undefined, nextToken: string | null, returnedCount: number, acceptedPageSize: number): boolean {
+  return driveListPageValid(askedToken ?? "", nextToken ?? "", returnedCount, acceptedPageSize)
+}
+
+const workspaceMimeMap: ReadonlyMap<string, WorkspaceMime> = new Map<string, WorkspaceMime>([
+  [DRIVE_MIME_TYPES.doc, "MimeGoogleDoc"],
+  [DRIVE_MIME_TYPES.sheet, "MimeGoogleSheet"],
+  [DRIVE_MIME_TYPES.slide, "MimeGoogleSlide"],
+  [DRIVE_MIME_TYPES.drawing, "MimeGoogleDrawing"],
+])
+
+const exportMimeMap: ReadonlyMap<string, ExportMime> = new Map<string, ExportMime>([
+  [DRIVE_MIME_TYPES.pdf, "ExportPdf"],
+  [DRIVE_MIME_TYPES.docx, "ExportDocx"],
+  [DRIVE_MIME_TYPES.plainText, "ExportPlainText"],
+  [DRIVE_MIME_TYPES.markdown, "ExportMarkdown"],
+  [DRIVE_MIME_TYPES.html, "ExportHtml"],
+  [DRIVE_MIME_TYPES.odt, "ExportOdt"],
+  [DRIVE_MIME_TYPES.xlsx, "ExportXlsx"],
+  [DRIVE_MIME_TYPES.csv, "ExportCsv"],
+  [DRIVE_MIME_TYPES.tsv, "ExportTsv"],
+  [DRIVE_MIME_TYPES.pptx, "ExportPptx"],
+  [DRIVE_MIME_TYPES.png, "ExportPng"],
+  [DRIVE_MIME_TYPES.jpeg, "ExportJpeg"],
+  [DRIVE_MIME_TYPES.svg, "ExportSvg"],
+])
+
+export function isWorkspaceMimeType(mimeType: string): boolean {
+  return workspaceMimeMap.has(mimeType)
+}
+
+export function isExportPairSupported(sourceMimeType: string, targetMimeType: string): boolean {
+  const src = workspaceMimeMap.get(sourceMimeType) ?? "MimeBinaryFile"
+  const target = exportMimeMap.get(targetMimeType)
+  if (target === undefined) return false
+  return exportMimeAllowed(src, target)
+}
+
+export function supportedExportMimesFor(sourceMimeType: string): readonly string[] {
+  const src = workspaceMimeMap.get(sourceMimeType)
+  if (src === undefined) return []
+  const result: string[] = []
+  for (const [mime, tag] of exportMimeMap.entries()) {
+    if (exportMimeAllowed(src, tag)) result.push(mime)
+  }
+  return result
+}
+
+export function chooseDriveUploadMode(totalBytes: number): "multipart" | "resumable" | "refused" {
+  switch (uploadModeFor(totalBytes)) {
+    case "ModeMultipart": return "multipart"
+    case "ModeResumable": return "resumable"
+    case "ModeUploadRefused": return "refused"
+  }
+}
+
+export function isResumableChunkValid(uploadedBytes: number, chunkBytes: number, totalBytes: number): boolean {
+  return validResumableChunk(uploadedBytes, chunkBytes, totalBytes)
+}
+
+export function isByteRangeValid(rangeStart: number, rangeEnd: number, totalBytes: number): boolean {
+  return rangeValid({ rangeStart, rangeEnd, totalBytes })
+}
+
+export function isPreviewSizeAllowed(kind: PreviewKind, bytes: number): boolean {
+  return previewFits(kind, bytes)
+}
+
+const a1CellPattern = /^(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_ ]+)!)?\$?([A-Za-z]{1,4})\$?(\d{1,7})(?::\$?([A-Za-z]{1,4})\$?(\d{1,7}))?$/
+
+function columnLettersToIndex(letters: string): number {
+  let result = 0
+  const upper = letters.toUpperCase()
+  for (let i = 0; i < upper.length; i += 1) {
+    result = result * 26 + (upper.charCodeAt(i) - 64)
+  }
+  return result
+}
+
+export function parseBoundedSheetRange(range: string): { readonly rows: number; readonly cols: number } | null {
+  const trimmed = range.trim()
+  const match = a1CellPattern.exec(trimmed)
+  if (match === null) return null
+  const startCol = columnLettersToIndex(match[1])
+  const startRow = Number(match[2])
+  const endCol = match[3] ? columnLettersToIndex(match[3]) : startCol
+  const endRow = match[4] ? Number(match[4]) : startRow
+  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol) {
+    return null
+  }
+  const rows = endRow - startRow + 1
+  const cols = endCol - startCol + 1
+  return sheetReadAllowed({ explicitRange: true, rows, cols, payloadBytes: 0 }) ? { rows, cols } : null
+}
+
+const blockedImageHosts = new Set(["localhost", "metadata.google.internal", "metadata.goog", "169.254.169.254", "0.0.0.0"])
+
+function isPrivateIpv4Octets(a: number, b: number, c: number): boolean {
+  return a === 0
+    || a === 10
+    || a === 127
+    || a >= 224
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 0 && (c === 0 || c === 2))
+    || (a === 192 && b === 168)
+    || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113)
+}
+
+function isPrivateOrBlockedIpv6(raw: string): boolean {
+  if (!raw.includes(":")) return false
+  if (raw === "::" || raw === "::1") return true
+  const mappedV4 = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(raw)
+  if (mappedV4 !== null) return isPrivateIpv4Octets(Number(mappedV4[1]), Number(mappedV4[2]), Number(mappedV4[3]))
+  const mappedHex = /^(?:::ffff:|::|64:ff9b::|64:ff9b:1::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(raw)
+  if (mappedHex !== null) {
+    const hi = parseInt(mappedHex[1], 16)
+    const lo = parseInt(mappedHex[2], 16)
+    return isPrivateIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff)
+  }
+  if (raw.startsWith("fc") || raw.startsWith("fd") || raw.startsWith("ff")) return true
+  if (/^fe[89ab][0-9a-f]:/.test(raw)) return true
+  if (raw.startsWith("64:ff9b:") || raw.startsWith("100::") || raw.startsWith("2001:db8:") || raw.startsWith("0:") || raw.startsWith("::")) return true
+  return false
+}
+
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+  if (lower === "" || blockedImageHosts.has(lower) || lower.endsWith(".localhost") || lower.endsWith(".local") || lower.endsWith(".internal")) return true
+  if (isPrivateOrBlockedIpv6(lower)) return true
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower)
+  if (ipv4 === null) return false
+  return isPrivateIpv4Octets(Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]))
+}
+
+export function isExternalImageUrlSafe(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim()
+  const parsed = URL.parse(trimmed)
+  if (parsed === null) return false
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+  return externalImageUrlAllowed({
+    isHttps: parsed.protocol === "https:",
+    hasHost: hostname !== "",
+    hasCredentials: parsed.username !== "" || parsed.password !== "",
+    blockedHost: blockedImageHosts.has(hostname),
+    privateIp: isPrivateOrLoopbackHost(hostname),
+    urlUnits: trimmed.length,
+    imageBytes: 1,
+    imageMegapixels: 1,
+    supportedFormat: true,
+  })
+}
+
+const permTypeMap: Readonly<Record<DrivePermissionType, PermissionType>> = {
+  user: "PermUser",
+  group: "PermGroup",
+  domain: "PermDomain",
+  anyone: "PermAnyone",
+}
+
+const permRoleMap: Readonly<Record<DrivePermissionRole, PermissionRole>> = {
+  reader: "PermReader",
+  commenter: "PermCommenter",
+  writer: "PermWriter",
+  fileOrganizer: "PermFileOrganizer",
+  organizer: "PermOrganizer",
+  owner: "PermOwner",
+}
+
+export function isPermissionTargetValid(input: {
+  readonly type: DrivePermissionType
+  readonly role: DrivePermissionRole
+  readonly emailAddress?: string
+  readonly domain?: string
+}): boolean {
+  return permissionShapeValid({
+    permType: permTypeMap[input.type],
+    permRole: permRoleMap[input.role],
+    hasEmail: (input.emailAddress?.trim() ?? "") !== "",
+    hasDomain: (input.domain?.trim() ?? "") !== "",
+    externalRecipient: false,
+    ownerConfirmed: true,
+  })
+}
