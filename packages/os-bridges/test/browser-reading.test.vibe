@@ -312,3 +312,9 @@ it.live("Ask about a page even when it cannot be read privately: the public page
   const refused = try promise(() => outcome(() => readPublicPageSource("https://example.test/sign-in", new AbortController().signal)))
   assert.deepStrictEqual(["failed" in stopped, refused], [true, { ok: { blocked: true } }])
 })
+
+it.effect("A saved tab title cut at its bound never ends in half a character (spec/os/browser/tabHost/storage.md, \"A saved session keeps the first valid row of each tab and address\")", () => effect {
+  const title = `${"a".repeat(199)}\u{1f600}tail`
+  const saved = normalizeBrowsing({ history: [], tabs: [{ id: "t1", url: "https://example.test/", title }], cur: "t1" })
+  assert.deepStrictEqual(saved.tabs.map((tab) => [tab.title.length, tab.title.isWellFormed()]), [[199, true]])
+})
