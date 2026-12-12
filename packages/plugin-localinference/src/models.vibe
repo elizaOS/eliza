@@ -244,11 +244,7 @@ function isPiiSlotModel(state: LocalModels, id: CatalogId): boolean {
   return assignedTo(state, "PiiDetectorSlot") === id || assignedTo(state, "PiiRouterSlot") === id
 }
 
-export effect function openLocalModels(stateDirectory: string, catalog: Catalog = curatedModels) {
-  const fs = try FileSystem.FileSystem
-  const path = try Path.Path
-  const http = try HttpClient.HttpClient
-  const engine = try InferenceEngine
+effect function recoverModelStore(fs: FileSystem.FileSystem, path: Path.Path, stateDirectory: string, catalog: Catalog) {
   const root = path.join(stateDirectory, "local-inference")
   const modelsDirectory = path.join(root, "models")
   const installedFile = path.join(root, "installed.json")
@@ -257,15 +253,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
 
   const files = new Map<CatalogId, readonly InstalledFile[]>()
   const kept = new Map<CatalogId, { readonly evalsPassed: boolean; readonly files: readonly InstalledFile[] }>()
-  const fibers = new Map<CatalogId, Fiber.Fiber<void, never>>()
-  let loading: Fiber.Fiber<void, never> | undefined = undefined
-  const lock = Semaphore.makeUnsafe(1)
-  const piiListeners = new Set<() => void>()
-  const notifyPiiChange = () => {
-    for (const listener of piiListeners) listener()
-  }
   const directoryOf = (model: CatalogModel) => model.source.kind === "pinned" ? modelsDirectory : path.join(modelsDirectory, model.name)
-
   const readText = (file: string) => read(fs.readFileString(file))
 
   const installedText = store.kind === "unreadable" ? store : try readText(installedFile)
@@ -293,6 +281,27 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   const assignmentsText = storeUnreadable === undefined ? try readText(assignmentsFile) : installedText
   const recorded = assignmentsText.kind === "absent" ? {} : assignmentsText.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(assignmentsText.value), (record) => record.assignments)) : undefined
   start = installedRecord !== undefined && recorded !== undefined ? withRecorded(start, recorded, catalog) : assignmentsUnreadable(start)
+  return {
+    start, recorded, assignmentsAbsent: assignmentsText.kind === "absent", storeUnreadable, unreadable,
+    installedFile, assignmentsFile, directoryOf, readText, files, kept,
+  }
+}
+
+export effect function openLocalModels(stateDirectory: string, catalog: Catalog = curatedModels) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const http = try HttpClient.HttpClient
+  const engine = try InferenceEngine
+  const recovered = try recoverModelStore(fs, path, stateDirectory, catalog)
+  const { start, recorded, installedFile, assignmentsFile, directoryOf, readText, files, kept } = recovered
+  let unreadable = recovered.unreadable
+  const fibers = new Map<CatalogId, Fiber.Fiber<void, never>>()
+  let loading: Fiber.Fiber<void, never> | undefined = undefined
+  const lock = Semaphore.makeUnsafe(1)
+  const piiListeners = new Set<() => void>()
+  const notifyPiiChange = () => {
+    for (const listener of piiListeners) listener()
+  }
   const models = try machineOf(try orDie(decodeState(start)))
 
   const keptSlots = (state: LocalModels): Recorded => Object.fromEntries(Object.entries(recorded ?? {}).filter(([, name]) => {
@@ -306,7 +315,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       ...[...files].filter(([id]) => installed(state, id)).map(([id, list]) => ({ id, evalsPassed: modelOf(state, id).evalsPassed, files: list })),
       ...[...kept].filter(([id]) => modelOf(state, id).install === "Unreadable").map(([id, entry]) => ({ id, ...entry })),
     ]
-    if (storeUnreadable === undefined) try orDie(writeAtomically(fs, installedFile, { version: 1, models: record }))
+    if (recovered.storeUnreadable === undefined) try orDie(writeAtomically(fs, installedFile, { version: 1, models: record }))
     if (state.assignmentsReadable) try orDie(writeAtomically(fs, assignmentsFile, { version: 1, assignments: { ...keptSlots(state), ...recordOf(state, catalog) } }))
   }
 
@@ -394,7 +403,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     const state = try models.get()
     if (assignedTo(state, slot) !== "") return
     const model = Object.values(catalog).find((entry) => matches(entry) && canAssignModel(state, slot, entry.id))
-    if (model === undefined || (assignmentsText.kind !== "absent" && installed(start, model.id))) return
+    if (model === undefined || (!recovered.assignmentsAbsent && installed(start, model.id))) return
     change({ type: "assignModel", slot, modelId: model.id }) catch () => undefined
   }
 
