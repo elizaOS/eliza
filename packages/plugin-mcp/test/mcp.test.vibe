@@ -4,6 +4,7 @@ import { type Action, type ActionParameters, actionToTool, AgentRuntime, service
 import defaultMcpPlugin, {
   callMcpTool,
   createMcpConnectionPolicy,
+  createMcpInvocationSession,
   createMcpPlugin,
   filterMcpEnv,
   listMcpTools,
@@ -590,3 +591,52 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('A tool schema with string formats still accepts and invokes valid arguments (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  const invoked: Array<Readonly<Record<string, unknown>>> = []
+  const session = try createMcpInvocationSession("peer", {
+    type: "object",
+    properties: {
+      url: { type: "string", format: "uri" },
+      at: { type: "string", format: "date-time" },
+      contact: { type: "string", format: "email" },
+    },
+    required: ["url"],
+    additionalProperties: false,
+  }, effect (args) => {
+    invoked.push(args)
+    return { content: [{ type: "text", text: "done" }] }
+  })
+  const submitted = try session.submitArguments({ url: "https://example.com/mcp", at: "2026-12-12T00:00:00Z", contact: "owner@example.com" })
+  const result = try session.authorizeAndInvoke()
+  try Effect.try(() => {
+    assert.strictEqual(submitted.phase, "ReadyToInvoke")
+    assert.deepStrictEqual(invoked, [{ url: "https://example.com/mcp", at: "2026-12-12T00:00:00Z", contact: "owner@example.com" }])
+    assert.deepStrictEqual(result, { content: [{ type: "text", text: "done" }] })
+  })
+})
+
+it.effect('A tool schema with string formats rejects arguments that break a format before invocation (spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt")', effect () => {
+  const invoked: Array<Readonly<Record<string, unknown>>> = []
+  const session = try createMcpInvocationSession("peer", {
+    type: "object",
+    properties: {
+      url: { type: "string", format: "uri" },
+      contact: { type: "string", format: "email" },
+    },
+    required: ["url"],
+    additionalProperties: false,
+  }, effect (args) => {
+    invoked.push(args)
+    return { content: [{ type: "text", text: "done" }] }
+  })
+  const badUri = try session.submitArguments({ url: "not a uri" })
+  const badEmail = try session.submitArguments({ url: "https://example.com/mcp", contact: "nope" })
+  const invokedExit = try Effect.exit(session.authorizeAndInvoke())
+  try Effect.try(() => {
+    assert.strictEqual(badUri.phase, "NeedsArguments")
+    assert.strictEqual(badEmail.phase, "NeedsArguments")
+    assert.strictEqual(invokedExit._tag, "Failure")
+    assert.deepStrictEqual(invoked, [])
+  })
+})
