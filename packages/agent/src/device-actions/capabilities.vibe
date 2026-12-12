@@ -6,7 +6,9 @@ export const capabilitiesHeader = "x-eliza-device-capabilities"
 export function negotiation(liveEnrollment: boolean, header: string | undefined): Negotiation {
   if (header === undefined) return negotiate(liveEnrollment, [])
   if (/[\r\n]/.test(header)) return { tag: "Refused" }
-  return negotiate(liveEnrollment, header.split(",").map((name) => name.trim()))
+  const names = header.split(",").map((name) => name.trim())
+  if (names.some((name) => name === "") || new Set(names).size !== names.length) return { tag: "Refused" }
+  return negotiate(liveEnrollment, names)
 }
 
 const viewNames = {
@@ -54,6 +56,7 @@ export function readViewProfileChange(body: unknown, negotiated: Negotiation): V
   const found = decodeChange(body)
   if (found._tag === "None") return undefined
   const { expectedRevision, views } = found.value
+  if (expectedRevision !== null && expectedRevision.trim() === "") return undefined
   const wanted = views.flatMap((name) => deviceView(name) ?? [])
   return viewsOffered(negotiated, wanted) ? {
     read: expectedRevision === null ? { tag: "NoRevisionRead" } : { tag: "ReadAt", revision: expectedRevision },

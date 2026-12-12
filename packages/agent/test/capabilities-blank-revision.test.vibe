@@ -1,0 +1,11 @@
+// spec/agent/deviceActions/capabilities.md, "A request negotiates exactly the capabilities its header names, and only on a live enrollment"
+import { assert, it } from "@effect/vitest"
+import { negotiation, readViewProfileChange } from "../src/device-actions/capabilities.vibe"
+
+it.effect("a profile change is read at a real revision and the header names each capability once (spec/agent/deviceActions/capabilities.md, 'A request negotiates exactly the capabilities its header names, and only on a live enrollment')", () =>
+  effect {
+    assert.strictEqual(negotiation(true, "home,,notes").tag, "Refused")
+    assert.strictEqual(negotiation(true, "home,home").tag, "Refused")
+    const negotiated = negotiation(true, "home")
+    assert.strictEqual(readViewProfileChange({ version: 1, expectedRevision: " ", views: ["home"] }, negotiated), undefined)
+  })
