@@ -35,10 +35,16 @@ const environments: Readonly<Record<string, Environment | undefined>> = { produc
 const wireEnvironment: Readonly<Record<Environment, "production" | "staging">> = { Production: "production", Staging: "staging" }
 const columns = "client_id, environment, display_name, android_package, cert_fingerprints, sign_in_return, billing_return, connect_return, credential_ttl_ms, native_google, enabled"
 
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+function hostCanExist(hostname: string): boolean {
+  return hostname.startsWith("[") || (hostname.length <= 253 && hostname.split(".").every((label) => hostLabel.test(label)))
+}
+
 export function parseReturn(raw: string): ReturnUrl | undefined {
   if (raw.length > 1024 || raw.includes("*") || !URL.canParse(raw)) return undefined
   const url = new URL(raw)
-  const exact = url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && url.origin + url.pathname === raw
+  const exact = url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && hostCanExist(url.hostname) && url.origin + url.pathname === raw
   return exact ? { origin: url.origin, path: url.pathname } : undefined
 }
 
