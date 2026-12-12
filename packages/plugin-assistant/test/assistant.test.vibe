@@ -25,7 +25,7 @@ import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
 import { personalAssistantPlugin } from "../src/index.vibe"
-import { civilDate, dayStart, longDate, nextDate } from "../src/time.vibe"
+import { civilDate, dayStart, longDate, minuteOf, nextDate } from "../src/time.vibe"
 import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
 
 const check = (answer: object) => JSON.stringify({ requested: true, clock: "utc", destination: null, alert: "alert", important: false, ...answer })
@@ -1806,7 +1806,9 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
 it.effect('A routine occurrence whose delivery never left is not shown, cannot be answered, and is the one the retry delivers (spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails")', effect () => {
   const seen = ports()
   provide portsLayer(seen) {
-    const made = try createRoutine({ idempotencyKey: "retry:stretch", title: "Stretch", times: ["07:00"] })
+    assert.strictEqual(minuteOf("7:30"), 450)
+    assert.strictEqual(minuteOf("24:30"), undefined)
+    const made = try createRoutine({ idempotencyKey: "retry:stretch", title: "Stretch", times: ["7:00"] })
     const [row] = rowsOf(seen, routineKind)
     seen.presentFailures.push("NothingSent")
     const first = try deliverRoutine(row)
