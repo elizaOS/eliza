@@ -1,10 +1,13 @@
 // spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
 import type {
   SignalAccountProfile,
+  SignalAttachment,
   SignalAttachmentData,
   SignalChat,
   SignalDevice,
+  SignalGroupInviteLink,
   SignalMessage,
+  SignalPrivacySettings,
   SignalSafetyNumber,
 } from "@elizaos/plugin-signal-client"
 import {
@@ -24,6 +27,7 @@ export interface SignalFakeOptions {
   readonly expectedPassphrase?: string
   readonly expectedSas?: string
   readonly floodWaitSeconds?: number
+  readonly resendAfterSeconds?: number
 }
 
 export interface SignalFakeHandle {
@@ -31,25 +35,47 @@ export interface SignalFakeHandle {
   seedChat(chat: SignalChat): void
   seedMessage(message: SignalMessage): void
   injectInbound(message: SignalMessage, isPendingRequest?: boolean): void
+  injectTyping(chat: string, typing: boolean): void
+  injectRevoked(): void
   rotateSafetyNumber(chat: string): void
   setNextSendUnknown(unknown: boolean): void
   setRequireCaptcha(require: boolean): void
 }
 
+function parseOffset(cursor: string): number {
+  const m = /^p:([0-9]+)$/.exec(cursor.trim())
+  return m === null ? 0 : Number(m[1])
+}
+
+function pageOf<T>(items: readonly T[], cursor: string, limit: number): { readonly items: readonly T[]; readonly cursor: string } {
+  const start = parseOffset(cursor)
+  const slice = items.slice(start, start + limit)
+  const next = start + slice.length
+  return { items: slice, cursor: next < items.length ? `p:${next}` : "" }
+}
+
 export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHandle {
   let requireCaptcha = options.requireCaptcha === true
   const expectedCode = options.expectedCode ?? "123456"
-  const expectedPin = options.expectedPin ?? "2468"
+  let currentPin = options.expectedPin ?? "2468"
   const expectedPassphrase = options.expectedPassphrase ?? "11111-22222-33333-44444-55555-66666"
   const expectedSas = options.expectedSas ?? "482910"
   let nextSendUnknown = false
   let profile: SignalAccountProfile | undefined
+  let privacy: SignalPrivacySettings = {
+    readReceipts: true,
+    typingIndicators: true,
+    linkPreviews: true,
+    sealedSender: true,
+    defaultDisappearingSeconds: 0,
+    phoneNumberSharing: "contacts",
+  }
   let devices: SignalDevice[] = []
   let nextMsgId = 100
   let point = 1
   const chats = new Map<string, SignalChat>()
   const messages = new Map<string, SignalMessage[]>()
-  const attachments = new Map<string, SignalAttachmentData>()
+  const attachments = new Map<string, { readonly data: SignalAttachmentData; readonly size: number }>()
   const safetyMap = new Map<string, SignalSafetyNumber>()
   const listeners = new Set<(update: SignalAccountUpdate) => void>()
 
@@ -87,13 +113,30 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
     return { profile: p, linkedDevices: [...devices], session: JSON.stringify({ profile: p }) }
   }
 
+  function resolveAtts(ids: readonly string[]): SignalAttachment[] | undefined {
+    const out: SignalAttachment[] = []
+    for (const id of ids) {
+      const entry = attachments.get(id)
+      if (entry === undefined) return undefined
+      out.push({
+        id: entry.data.id,
+        mime: entry.data.mime,
+        size: entry.size,
+        ...(entry.data.fileName === undefined ? {} : { fileName: entry.data.fileName }),
+        ...(entry.data.voiceNote === true ? { voiceNote: true } : {}),
+        ...(entry.data.caption === undefined ? {} : { caption: entry.data.caption }),
+      })
+    }
+    return out
+  }
+
   const api: SignalUserApi = {
     async registerStart(phone) {
       if (normalizeE164Phone(phone) === undefined) throw new SignalWireError(400, "INVALID_PHONE", "Invalid E.164 phone.")
       if (options.floodWaitSeconds !== undefined && options.floodWaitSeconds > 0) {
         throw Object.assign(new SignalWireError(429, "FLOOD_WAIT", "Rate limited"), { retryAfter: options.floodWaitSeconds })
       }
-      return { sessionId: "sess-1", needsCaptcha: requireCaptcha, resendAfterSeconds: 30 }
+      return { sessionId: "sess-1", needsCaptcha: requireCaptcha, resendAfterSeconds: options.resendAfterSeconds ?? 30 }
     },
     async registerCaptcha(token) {
       if (!token.startsWith("signalcaptcha://")) throw new SignalWireError(400, "CAPTCHA_REQUIRED", "Invalid captcha token.")
@@ -109,7 +152,8 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
     async registerIdentity() {
       return
     },
-    async saveProfilePin(displayName, _pin, regLock) {
+    async saveProfilePin(displayName, pin, regLock) {
+      currentPin = pin
       return authOf({ aci: "aci:owner-1", pni: "pni:owner-1", phone: "+15550100", displayName, deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock })
     },
     async startLinkQr() {
@@ -137,23 +181,24 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       emit({ kind: "devices" })
       return [...devices]
     },
-    async submitSvr2Pin(pin) {
-      if (pin !== expectedPin) throw new SignalWireError(403, "PIN_MISMATCH", "PIN mismatch.")
-      return authOf({ aci: "aci:owner-1", phone: "+15550100", displayName: "Recovered Owner", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: true })
+    async submitSvr2Pin(pin, phone) {
+      if (pin !== currentPin) throw new SignalWireError(403, "PIN_MISMATCH", "PIN mismatch.")
+      return authOf({ aci: "aci:owner-1", phone: phone ?? "+15550100", displayName: "Alice", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: true })
     },
     async startTransferSession() {
       return { transferId: "tx-1", sasCode: expectedSas, qrUri: "sgnl://transfer?id=tx-1" }
     },
     async applyTransfer() {
-      return authOf({ aci: "aci:owner-1", phone: "+15550100", displayName: "Transferred Owner", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: false })
+      return authOf({ aci: "aci:owner-1", phone: "+15550100", displayName: "Alice", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: false })
     },
     async abortTransfer() {
       return
     },
     async importBackup(passphrase, payload, mac) {
+      if (mac.trim() === "") throw new SignalWireError(400, "BACKUP_CORRUPT", "Missing backup MAC.")
       if (passphrase !== expectedPassphrase) throw new SignalWireError(403, "BACKUP_CORRUPT", "Wrong passphrase.")
-      if (mac !== "" && computeBackupMac(payload, passphrase) !== mac) throw new SignalWireError(403, "BACKUP_CORRUPT", "Tampered backup MAC.")
-      return authOf({ aci: "aci:owner-1", phone: "+15550100", displayName: "Backup Owner", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: false })
+      if (computeBackupMac(payload, passphrase) !== mac) throw new SignalWireError(403, "BACKUP_CORRUPT", "Tampered backup MAC.")
+      return authOf({ aci: "aci:owner-1", phone: "+15550100", displayName: "Alice", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: false })
     },
     async cancelOnboarding() {
       return
@@ -162,6 +207,32 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       const parsed = JSON.parse(session) as { profile?: SignalAccountProfile }
       if (parsed.profile === undefined) throw new SignalWireError(401, "SESSION_REVOKED", "Bad session.")
       return authOf(parsed.profile)
+    },
+    async updateProfile(update) {
+      if (profile === undefined) throw new SignalWireError(401, "UNAUTHORIZED", "Not signed in.")
+      profile = { ...profile, ...update }
+      return profile
+    },
+    async privacy() {
+      return { ...privacy }
+    },
+    async updatePrivacy(update) {
+      privacy = { ...privacy, ...update }
+      return { ...privacy }
+    },
+    async updatePin(input) {
+      if (input.currentPin !== undefined && input.currentPin !== currentPin) {
+        throw new SignalWireError(403, "PIN_MISMATCH", "Current PIN did not match.")
+      }
+      if (input.removePin === true) {
+        currentPin = ""
+        if (profile !== undefined) profile = { ...profile, regLock: false }
+        return { pinSet: false, regLock: false }
+      }
+      if (input.pin !== undefined) currentPin = input.pin
+      const regLock = input.regLock ?? profile?.regLock ?? false
+      if (profile !== undefined) profile = { ...profile, regLock }
+      return { pinSet: currentPin !== "", regLock }
     },
     async signOut() {
       profile = undefined
@@ -177,7 +248,14 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       listeners.clear()
     },
     trouble(cause) {
-      if (cause instanceof SignalWireError) return { code: cause.code, seconds: "retryAfter" in cause && typeof (cause as { retryAfter?: unknown }).retryAfter === "number" ? (cause as { retryAfter: number }).retryAfter : 0 }
+      if (cause instanceof SignalWireError) {
+        return {
+          code: cause.code,
+          seconds: "retryAfter" in cause && typeof (cause as { retryAfter?: unknown }).retryAfter === "number" ? (cause as { retryAfter: number }).retryAfter : 0,
+          status: cause.status,
+          message: cause.message,
+        }
+      }
       return { code: "UNREACHABLE", seconds: 0 }
     },
     async chats(query) {
@@ -194,7 +272,8 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       })
       const unread = all.reduce((s, c) => s + (c.archived || c.muted ? 0 : c.unread), 0)
       const requests = all.filter((c) => c.requestState === "PendingRequest").length
-      return { chats: filtered.slice(0, query.limit), cursor: "", found: filtered.length, unread, requests, now: Date.now() }
+      const paged = pageOf(filtered, query.cursor, query.limit)
+      return { chats: paged.items, cursor: paged.cursor, found: paged.items.length, unread, requests, now: Date.now() }
     },
     async chat(chat) {
       return chats.get(chat)
@@ -212,7 +291,7 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
         blocked: false,
         requestState: "Accepted",
         safetyState: "Verified",
-        disappearingSeconds: 0,
+        disappearingSeconds: privacy.defaultDisappearingSeconds,
         isMember: true,
         isAdmin: id.startsWith("group:"),
         adminOnly: false,
@@ -224,13 +303,39 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       const c = chats.get(chat)
       if (c !== undefined) chats.set(chat, { ...c, pinned })
     },
-    async muteChat(chat, muted) {
+    async muteChat(chat, muted, mutedUntil) {
       const c = chats.get(chat)
-      if (c !== undefined) chats.set(chat, { ...c, muted })
+      if (c !== undefined) chats.set(chat, { ...c, muted, ...(mutedUntil === undefined ? {} : { mutedUntil }) })
     },
     async archiveChat(chat, archived) {
       const c = chats.get(chat)
       if (c !== undefined) chats.set(chat, { ...c, archived })
+    },
+    async blockChat(chat, blocked) {
+      const c = chats.get(chat)
+      if (c !== undefined) chats.set(chat, { ...c, blocked, requestState: blocked ? "Blocked" : "Accepted" })
+    },
+    async clearChat(chat) {
+      messages.set(chat, [])
+      const c = chats.get(chat)
+      if (c !== undefined) {
+        const { lastMessage: _dropped, ...rest } = c
+        chats.set(chat, { ...rest, unread: 0 })
+      }
+    },
+    async deleteChat(chat) {
+      chats.delete(chat)
+      messages.delete(chat)
+    },
+    async pinMessage(chat, message, pinnedUntil) {
+      const c = chats.get(chat)
+      if (c === undefined) throw new SignalWireError(404, "CHAT_NOT_FOUND", "Chat not found.")
+      if (message === null) {
+        const { pinnedMessageId: _pid, pinnedUntil: _pu, ...rest } = c
+        chats.set(chat, rest)
+      } else {
+        chats.set(chat, { ...c, pinnedMessageId: message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
+      }
     },
     async respondRequest(chat, decision) {
       const c = chats.get(chat)
@@ -243,11 +348,12 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       const c = chats.get(chat)
       if (c !== undefined) chats.set(chat, { ...c, disappearingSeconds: seconds })
     },
-    async history(chat, _cursor, limit) {
+    async history(chat, cursor, limit) {
       const rows = (messages.get(chat) ?? []).filter((m) => m.deletedForMe !== true)
-      return { messages: rows.slice(0, limit), cursor: "", unread: chats.get(chat)?.unread ?? 0, readUpTo: rows[0]?.id ?? 0 }
+      const paged = pageOf(rows, cursor, limit)
+      return { messages: paged.items, cursor: paged.cursor, unread: chats.get(chat)?.unread ?? 0, readUpTo: rows[0]?.id ?? 0 }
     },
-    async search(text, chat, _cursor, limit) {
+    async search(text, chat, cursor, limit) {
       const needle = text.toLowerCase()
       const hits: SignalMessage[] = []
       for (const [id, rows] of messages.entries()) {
@@ -256,30 +362,78 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
           if (m.text.toLowerCase().includes(needle)) hits.push(m)
         }
       }
-      return { messages: hits.slice(0, limit), chats: [...chats.values()], cursor: "" }
+      const paged = pageOf(hits, cursor, limit)
+      return { messages: paged.items, chats: [...chats.values()], cursor: paged.cursor }
     },
-    async send(chat, text, _key, _attachmentIds, _signal, observeReceipt) {
+    async send(chat, text, _key, attachmentIds, _signal, observeReceipt) {
       if (nextSendUnknown) {
         nextSendUnknown = false
-        throw new SignalWireError(504, "TIMEOUT", "Timeout after send")
+        throw new SignalWireError(504, "UNREACHABLE", "Timeout after send")
       }
       const c = chats.get(chat)
       if (c?.safetyState === "Changed") throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed.")
       if (c?.requestState === "PendingRequest" || c?.requestState === "Blocked") throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", "Request not accepted.")
+      const resolved = resolveAtts(attachmentIds)
+      if (resolved === undefined) throw new SignalWireError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
       const id = nextMsgId++
       observeReceipt?.(id)
-      const msg: SignalMessage = { id, chat, senderId: profile?.aci ?? "aci:owner-1", senderName: profile?.displayName ?? "Owner", timestamp: Date.now(), text, out: true, reactions: [], receiptStatus: "sent" }
+      const msg: SignalMessage = {
+        id,
+        chat,
+        senderId: profile?.aci ?? "aci:owner-1",
+        senderName: profile?.displayName ?? "Owner",
+        timestamp: Date.now(),
+        text,
+        out: true,
+        reactions: [],
+        ...(resolved.length > 0 ? { attachments: resolved } : {}),
+        receiptStatus: "sent",
+      }
       messages.set(chat, [msg, ...(messages.get(chat) ?? [])])
       if (c !== undefined) chats.set(chat, { ...c, lastMessage: msg })
       return msg
     },
-    async reply(chat, replyTo, text, _key, _signal, observeReceipt) {
+    async reply(chat, replyTo, text, _key, attachmentIds, _signal, observeReceipt) {
       const c = chats.get(chat)
       if (c?.safetyState === "Changed") throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed.")
+      const resolved = resolveAtts(attachmentIds)
+      if (resolved === undefined) throw new SignalWireError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
       const id = nextMsgId++
       observeReceipt?.(id)
-      const msg: SignalMessage = { id, chat, senderId: profile?.aci ?? "aci:owner-1", timestamp: Date.now(), text, out: true, replyTo, reactions: [], receiptStatus: "sent" }
+      const msg: SignalMessage = {
+        id,
+        chat,
+        senderId: profile?.aci ?? "aci:owner-1",
+        timestamp: Date.now(),
+        text,
+        out: true,
+        replyTo,
+        reactions: [],
+        ...(resolved.length > 0 ? { attachments: resolved } : {}),
+        receiptStatus: "sent",
+      }
       messages.set(chat, [msg, ...(messages.get(chat) ?? [])])
+      return msg
+    },
+    async forward(fromChat, toChat, message) {
+      const src = (messages.get(fromChat) ?? []).find((m) => m.id === message)
+      if (src === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
+      const id = nextMsgId++
+      const msg: SignalMessage = {
+        id,
+        chat: toChat,
+        senderId: profile?.aci ?? "aci:owner-1",
+        timestamp: Date.now(),
+        text: src.text,
+        out: true,
+        reactions: [],
+        ...(src.attachments === undefined ? {} : { attachments: src.attachments }),
+        receiptStatus: "sent",
+        forwarded: true,
+      }
+      messages.set(toChat, [msg, ...(messages.get(toChat) ?? [])])
+      const target = chats.get(toChat)
+      if (target !== undefined) chats.set(toChat, { ...target, lastMessage: msg })
       return msg
     },
     async react(chat, message, emoji) {
@@ -315,15 +469,24 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
     async sendTyping() {
       return
     },
-    async uploadAttachment(mime, base64, fileName) {
-      const att: SignalAttachmentData = { id: `att-${nextMsgId++}`, mime, base64, ...(fileName === undefined ? {} : { fileName }) }
-      attachments.set(att.id, att)
+    async uploadAttachment(mime, base64, fileName, opts) {
+      const att: SignalAttachmentData = {
+        id: `att-${nextMsgId++}`,
+        mime,
+        base64,
+        ...(fileName === undefined ? {} : { fileName }),
+        ...(opts?.voiceNote === true ? { voiceNote: true } : {}),
+        ...(opts?.caption === undefined ? {} : { caption: opts.caption }),
+      }
+      const stripped = base64.replace(/[\r\n\s]+/g, "")
+      const pad = stripped.endsWith("==") ? 2 : stripped.endsWith("=") ? 1 : 0
+      attachments.set(att.id, { data: att, size: Math.max(0, Math.floor((stripped.length * 3) / 4) - pad) })
       return att
     },
     async getAttachment(id) {
       const att = attachments.get(id)
       if (att === undefined) throw new SignalWireError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
-      return att
+      return att.data
     },
     async createGroup(title, members, disappearingSeconds, adminOnly) {
       const id = `group:g-${nextMsgId++}`
@@ -352,7 +515,16 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       const c = chats.get(id)
       if (c === undefined) throw new SignalWireError(404, "GROUP_NOT_FOUND", "Group not found.")
       if (c.adminOnly && !c.isAdmin) throw new SignalWireError(403, "ADMIN_REQUIRED", "Admin required.")
-      const updated: SignalChat = { ...c, title: update.title ?? c.title, adminOnly: update.adminOnly ?? c.adminOnly }
+      const updated: SignalChat = {
+        ...c,
+        title: update.title ?? c.title,
+        ...(update.description !== undefined ? { description: update.description } : {}),
+        adminOnly: update.adminOnly ?? c.adminOnly,
+        members: (c.members ?? []).map((m) =>
+          update.promoteAdmin === m.aci ? { ...m, role: "admin" as const }
+            : update.demoteAdmin === m.aci ? { ...m, role: "member" as const }
+              : m),
+      }
       chats.set(id, updated)
       return updated
     },
@@ -375,6 +547,41 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
     async leaveGroup(id) {
       const c = chats.get(id)
       if (c !== undefined) chats.set(id, { ...c, isMember: false })
+    },
+    async setGroupInviteLink(id, input) {
+      const c = chats.get(id)
+      if (c === undefined) throw new SignalWireError(404, "GROUP_NOT_FOUND", "Group not found.")
+      const link: SignalGroupInviteLink = {
+        chat: id,
+        inviteLink: input.enabled ? `https://signal.group/#${id}` : "",
+        enabled: input.enabled,
+        requiresApproval: input.requiresApproval === true,
+      }
+      chats.set(id, { ...c, inviteLink: link.inviteLink, inviteLinkEnabled: link.enabled, inviteLinkRequiresApproval: link.requiresApproval })
+      return link
+    },
+    async joinGroupByLink(inviteLink) {
+      const id = `group:joined-${nextMsgId++}`
+      const joined: SignalChat = {
+        chat: id,
+        title: "Joined Group",
+        kind: "GroupV2",
+        unread: 0,
+        pinned: false,
+        muted: false,
+        archived: false,
+        blocked: false,
+        requestState: "Accepted",
+        safetyState: "Verified",
+        disappearingSeconds: 0,
+        isMember: true,
+        isAdmin: false,
+        adminOnly: false,
+        inviteLink,
+        inviteLinkEnabled: true,
+      }
+      chats.set(id, joined)
+      return joined
     },
     async safetyNumber(chat) {
       const existing = safetyMap.get(chat)
@@ -416,6 +623,12 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       const c = chats.get(message.chat)
       if (c !== undefined) chats.set(message.chat, { ...c, unread: c.unread + 1, lastMessage: message })
       emit({ kind: "message", update: { point, message, kind: c?.kind ?? "DirectChat", isPendingRequest } })
+    },
+    injectTyping(chat, typing) {
+      emit({ kind: "typing", chat, typing })
+    },
+    injectRevoked() {
+      emit({ kind: "revoked" })
     },
     rotateSafetyNumber(chat) {
       const c = chats.get(chat)
