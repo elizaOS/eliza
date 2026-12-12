@@ -1,0 +1,16 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"
+import { assert, it } from "@effect/vitest"
+import { registerRegistryEntry } from "../src/index.vibe"
+
+it("refuses a runtime registration sharing another entry's npmName (spec/core/catalog.md, \"Story: Discover and register first-party capabilities\")", () => {
+  const entry = (id: string) => ({
+    id, name: id, kind: "plugin", subtype: "feature",
+    npmName: "@elizaos/plugin-run255-same", render: { group: "g" },
+  }) as never
+  registerRegistryEntry(entry("run255-registry-a"))
+  assert.throws(
+    () => registerRegistryEntry(entry("run255-registry-b")),
+    /duplicate npmName/,
+  )
+  registerRegistryEntry(entry("run255-registry-a"))
+})
