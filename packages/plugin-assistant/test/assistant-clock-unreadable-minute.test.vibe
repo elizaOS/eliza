@@ -1,0 +1,12 @@
+// spec/assistant/reminders.md, "The written reminder keeps the planned clock"
+import { assert, it } from "@effect/vitest"
+import { civilDate, hhmm, nextDate } from "../src/time.vibe"
+
+it('Keep a planned clock readable under an unreadable minute or instant (spec/assistant/reminders.md, "The written reminder keeps the planned clock")', () => {
+  assert.strictEqual(hhmm(Number.NaN), "00:00")
+  assert.strictEqual(hhmm(-1), "00:00")
+  assert.strictEqual(hhmm(9 * 60 + 5), "09:05")
+  assert.strictEqual(civilDate(Number.NaN, "UTC"), "1970-01-01")
+  assert.strictEqual(nextDate("2026-02-30", 1), "2026-02-30")
+  assert.strictEqual(nextDate("2026-01-31", 1), "2026-02-01")
+})

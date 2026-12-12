@@ -18,7 +18,9 @@ module node {
 
   /** @throws {never} */
   export function nextDate(date: string, days: number): string {
-    return civilDate(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000, "UTC")
+    const at = Date.parse(`${date}T12:00:00Z`)
+    if (!Number.isFinite(at) || !Number.isFinite(days) || new Date(at).toISOString().slice(0, 10) !== date) return date
+    return civilDate(at + Math.trunc(days) * 86_400_000, "UTC")
   }
 
   function wallMinute(date: string, time: string): number | undefined {
@@ -122,6 +124,7 @@ module node {
 
   /** @throws {never} */
   export function civilDate(instant: number, zone: string): string {
+    if (!Number.isFinite(instant)) return "1970-01-01"
     try {
       return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant))
     } catch {
@@ -151,6 +154,9 @@ export function minuteOf(text: string): number | undefined {
   return clock === null ? undefined : Number(clock[1]) * 60 + Number(clock[2])
 }
 
-export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
+export const hhmm = (minute: number) => {
+  const bounded = Number.isFinite(minute) ? Math.max(0, Math.min(1439, Math.floor(minute))) : 0
+  return `${String(Math.floor(bounded / 60)).padStart(2, "0")}:${String(bounded % 60).padStart(2, "0")}`
+}
 
 export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, phoneWallTime, zonedInstant } from node
