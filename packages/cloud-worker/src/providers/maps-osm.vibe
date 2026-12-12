@@ -44,10 +44,23 @@ function boundedText(value: unknown, max: number): string | undefined {
   return text.length > 0 && text.length <= max && !/[^\x20-\uffff]/.test(text) ? text : undefined
 }
 
+const decimalText = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+
 function finiteNumber(value: unknown): number | undefined {
-  if (typeof value === "string" && value.trim() === "") return undefined
-  const number = typeof value === "string" ? Number(value) : value
+  // Provider numbers are decimal text; Number() would also coerce hex/binary
+  // spellings like "0x10" into a coordinate the provider never sent.
+  if (typeof value === "string" && !decimalText.test(value.trim())) return undefined
+  const number = typeof value === "string" ? Number(value.trim()) : value
   return typeof number === "number" && Number.isFinite(number) ? number : undefined
+}
+
+export function osmCoordinateOf(latitude: unknown, longitude: unknown): Coordinate | undefined {
+  return coordinateOf(latitude, longitude)
+}
+
+export function osmViewbox(near: Coordinate): string {
+  const clamp = (value: number, bound: number) => Math.min(bound, Math.max(-bound, value))
+  return [clamp(near.longitude - 0.1, 180), clamp(near.latitude + 0.1, 90), clamp(near.longitude + 0.1, 180), clamp(near.latitude - 0.1, 90)].join(",")
 }
 
 function coordinateOf(latitude: unknown, longitude: unknown): Coordinate | undefined {
@@ -263,7 +276,7 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
       q: request.query,
       limit: String(request.limit ?? 10),
       ...(addressesOnly ? { layer: "address" } : {}),
-      ...(near === undefined ? {} : { viewbox: [near.longitude - 0.1, near.latitude + 0.1, near.longitude + 0.1, near.latitude - 0.1].join(",") }),
+      ...(near === undefined ? {} : { viewbox: osmViewbox(near) }),
     }))
     const found = reply(outcome, (json) => candidatesOf(json, false), (candidates) => candidates)
     if (found.kind !== "answered") return found

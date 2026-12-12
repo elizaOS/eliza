@@ -1,0 +1,12 @@
+// spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB"
+import { assert, it } from "@effect/vitest"
+import { osmCoordinateOf, osmViewbox } from "../src/providers/maps-osm.vibe"
+
+it.effect("a hex-spelled coordinate is refused and a polar viewbox stays within the map (spec/cloud/services/maps.md, 'A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB')", () =>
+  effect {
+    assert.deepStrictEqual(osmCoordinateOf("52.5170365", "13.3888599"), { latitude: 52.5170365, longitude: 13.3888599 })
+    assert.strictEqual(osmCoordinateOf("0x10", "13.3888599"), undefined)
+    assert.strictEqual(osmCoordinateOf("52.5170365", "0b101"), undefined)
+    assert.strictEqual(osmViewbox({ latitude: 89.99, longitude: 179.99 }), "179.89,90,180,89.89")
+    assert.strictEqual(osmViewbox({ latitude: -89.99, longitude: -179.99 }), "-180,-89.89,-179.89,-90")
+  })
