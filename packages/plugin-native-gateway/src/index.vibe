@@ -51,15 +51,17 @@ schema ReplySchema {
   readonly error?: ReplyErrorSchema
 }
 
+const Port = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))
+
 schema GatewayEndpointSchema {
   readonly stableId: string
   readonly name: string
   readonly host: string
-  readonly port: number
+  readonly port: Port
   readonly lanHost?: string
   readonly tailnetDns?: string
-  readonly gatewayPort?: number
-  readonly canvasPort?: number
+  readonly gatewayPort?: Port
+  readonly canvasPort?: Port
   readonly tlsEnabled: boolean
   readonly tlsFingerprintSha256?: string
   readonly isLocal: boolean
