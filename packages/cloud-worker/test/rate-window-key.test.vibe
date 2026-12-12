@@ -1,0 +1,10 @@
+// spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"
+import { assert, it } from "@effect/vitest"
+import { windowKey } from "../src/shared/rate-limit.vibe"
+
+it.effect("rate-limit window keys cannot collide across the name/subject boundary (spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time")", () =>
+  effect {
+    const rule = (name: string) => ({ name, limit: 1, windowMs: 60000 }) as never
+    assert.notStrictEqual(windowKey({ subject: "c", rule: rule("a|b") }), windowKey({ subject: "b|c", rule: rule("a") }))
+    assert.strictEqual(windowKey({ subject: "c", rule: rule("a") }), windowKey({ subject: "c", rule: rule("a") }))
+  })
