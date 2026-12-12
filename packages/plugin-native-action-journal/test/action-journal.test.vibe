@@ -175,3 +175,44 @@ it.effect('A reserved entry can finish directly as cancelled or unknown but neve
     try equal({ prematureSuccess, cancelledTag: cancelled.tag }, { prematureSuccess: "refused", cancelledTag: "Terminal" })
   }
 })
+
+it.effect('Retrying the same applying attempt after the durable client fails re-drives the client write instead of refusing (spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts")', effect () => {
+  const { client, calls } = makeFakeJournalClient()
+  let markAttempts = 0
+  const flakyClient: ActionJournalClient = {
+    ...client,
+    async markApplying(input) {
+      markAttempts += 1
+      if (markAttempts === 1) throw new Error("durable store unavailable")
+      return client.markApplying(input)
+    },
+  }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(sampleReservation, flakyClient)
+    const firstAttempt = markJournalEntryApplying("attempt-1", flakyClient) catch (error) => error instanceof ActionJournalRefused ? "refused" : "client-failed"
+    const retried = try markJournalEntryApplying("attempt-1", flakyClient)
+    const otherAttempt = markJournalEntryApplying("attempt-2", flakyClient) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const current = try currentJournalEntry()
+
+    try equal({
+      firstAttempt,
+      retriedTag: retried.tag,
+      otherAttempt,
+      currentTag: current.tag,
+      currentAttemptId: current.tag === "Applying" ? current.attemptId : null,
+      markAttempts,
+      calls,
+    }, {
+      firstAttempt: "client-failed",
+      retriedTag: "Applying",
+      otherAttempt: "refused",
+      currentTag: "Applying",
+      currentAttemptId: "attempt-1",
+      markAttempts: 2,
+      calls: [
+        "reserve:owner-1:prop-42",
+        "markApplying:attempt-1",
+      ],
+    })
+  }
+})
