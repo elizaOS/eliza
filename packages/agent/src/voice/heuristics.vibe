@@ -141,7 +141,7 @@ const neverSentenceFinal: ReadonlySet<string> = new Set(["a", "an", "the", "and"
 const trailingContinuations: ReadonlySet<string> = new Set(["am", "is", "are", "was", "were", "be", "being", "been", "do", "does",
   "did", "have", "has", "had", "can", "could", "will", "would", "shall", "should", "may", "might", "must"])
 const numberBeforePoint = /^(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?|hundred|thousand|million|billion)$/
-const questionTags = ["right?", "yeah?", "ok?", "okay?", "correct?", "hm?", "huh?", "eh?", "right", "yeah", "correct"]
+const questionTag = /(?:^|[\s,–—])(?:right\?|yeah\?|ok\?|okay\?|correct\?|hm\?|huh\?|eh\?|right|yeah|correct)$/
 
 function unfinishedDecimal(words: readonly string[], fullStop: boolean): boolean {
   const beforeLast = words.at(-2) ?? ""
@@ -155,7 +155,7 @@ function utteranceEnding(transcript: string): UtteranceEnding {
   if (/(\.{2,}|…)$/.test(text)) return "TrailsOff"
   if (/[!?]$/.test(text)) return "AsksOrExclaims"
   const lower = text.toLowerCase()
-  if (questionTags.some((tag) => lower.endsWith(tag))) return "QuestionTag"
+  if (questionTag.test(lower)) return "QuestionTag"
   const fullStop = text.endsWith(".")
   const body = fullStop ? text.slice(0, -1).trimEnd() : text
   if (/(\d,|\$)$/.test(body)) return "OpenAmount"
