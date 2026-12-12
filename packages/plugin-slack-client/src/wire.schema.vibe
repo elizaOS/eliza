@@ -1,6 +1,8 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
 export const slackUploadMaxBodyBytes = 6_291_456
@@ -26,7 +28,7 @@ export const SlackConversationWire = Schema.Struct({
 })
 export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
 
-export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
+export const SlackReactionWire = Schema.Struct({ name: NonBlank, count: Positive, mine: Schema.Boolean })
 export const SlackBlockConfirmWire = Schema.Struct({ title: Text, text: Text, confirm: Text, deny: Text })
 export const SlackBlockButtonWire = Schema.Struct({
   type: Schema.Literal("button"),
@@ -158,7 +160,7 @@ export const SlackUploadedFileWire = Schema.Struct({
 })
 export const SlackEditWire = Schema.Struct({ channel: Text, ts: Text, text: Text })
 export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
-export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: Text, add: Schema.Boolean })
+export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: NonBlank, add: Schema.Boolean })
 export const SlackMarkWire = Schema.Struct({ ts: Text })
 export const SlackMuteWire = Schema.Struct({ muted: Schema.Boolean })
 export const SlackOpenDirectWire = Schema.Struct({ user: Text })
