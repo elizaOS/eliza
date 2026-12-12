@@ -1,5 +1,7 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
+const NamedText = Schema.String.check(Schema.isPattern(/\S/))
+const uniqueBy = (key: string) => Schema.makeFilter((entries: ReadonlyArray<Record<string, string>>) => new Set(entries.map((entry) => entry[key])).size === entries.length)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
@@ -9,7 +11,7 @@ export const SlackSectionName = Schema.Literals(["all", "unread", "mentions", "c
 export const SlackConversationKind = Schema.Literals(["channel", "private", "direct", "group"])
 
 export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
-export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
+export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire).check(uniqueBy("accountId")), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
 export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
 export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
@@ -24,7 +26,7 @@ export const SlackConversationWire = Schema.Struct({
   purpose: Schema.optionalKey(Text),
   memberCount: Schema.optionalKey(Count),
 })
-export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
+export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire).check(uniqueBy("id")), nextCursor: Schema.optionalKey(Text) })
 
 export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
 export const SlackBlockConfirmWire = Schema.Struct({ title: Text, text: Text, confirm: Text, deny: Text })
@@ -48,30 +50,30 @@ export const SlackBlockContextElementWire = Schema.Union([
 ])
 export const SlackBlockAccessoryWire = Schema.Union([SlackBlockButtonWire, SlackBlockImageElementWire])
 export const SlackBlockWire = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("header"), blockId: Schema.optionalKey(Text), text: Text }),
+  Schema.Struct({ type: Schema.Literal("header"), blockId: Schema.optionalKey(NamedText), text: Text }),
   Schema.Struct({
     type: Schema.Literal("section"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(NamedText),
     text: Schema.optionalKey(Text),
     fields: Schema.optionalKey(Schema.Array(Text)),
     accessory: Schema.optionalKey(SlackBlockAccessoryWire),
   }),
-  Schema.Struct({ type: Schema.Literal("divider"), blockId: Schema.optionalKey(Text) }),
+  Schema.Struct({ type: Schema.Literal("divider"), blockId: Schema.optionalKey(NamedText) }),
   Schema.Struct({
     type: Schema.Literal("context"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(NamedText),
     elements: Schema.Array(SlackBlockContextElementWire),
   }),
   Schema.Struct({
     type: Schema.Literal("image"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(NamedText),
     imageUrl: Text,
     altText: Text,
     title: Schema.optionalKey(Text),
   }),
   Schema.Struct({
     type: Schema.Literal("actions"),
-    blockId: Schema.optionalKey(Text),
+    blockId: Schema.optionalKey(NamedText),
     elements: Schema.Array(SlackBlockButtonWire),
   }),
 ])
@@ -125,12 +127,12 @@ export const SlackUserWire = Schema.Struct({
   realName: Text,
   image: Schema.optionalKey(Text),
   deactivated: Schema.optionalKey(Schema.Boolean),
-  title: Schema.optionalKey(Text),
-  statusText: Schema.optionalKey(Text),
-  statusEmoji: Schema.optionalKey(Text),
+  title: Schema.optionalKey(NamedText),
+  statusText: Schema.optionalKey(NamedText),
+  statusEmoji: Schema.optionalKey(NamedText),
   isBot: Schema.optionalKey(Schema.Boolean),
 })
-export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire) })
+export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire).check(uniqueBy("id")) })
 export const SlackSearchWire = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),
   total: Count,
@@ -176,7 +178,7 @@ export const SlackDraftWire = Schema.Struct({
   id: Text, accountId: Text, teamName: Text, channel: Text, destination: Text, threadTs: Schema.optionalKey(Text),
   text: Text, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), phase: SlackDraftPhase, ts: Schema.optionalKey(Text),
 })
-export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWire) })
+export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWire).check(uniqueBy("id")) })
 export const SlackReviseWire = Schema.Struct({ text: Text })
 export const SlackApproveWire = Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })
 
@@ -187,8 +189,8 @@ export const SlackActivityWire = Schema.Struct({
 export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
 
 export const SlackCommandName = Schema.Literals(["me", "shrug", "topic", "leave", "mute", "unmute"])
-export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: Text, description: Text })
-export const SlackCommandsWire = Schema.Struct({ commands: Schema.Array(SlackCommandCatalogEntryWire) })
+export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: NamedText, description: NamedText })
+export const SlackCommandsWire = Schema.Struct({ commands: Schema.Array(SlackCommandCatalogEntryWire).check(uniqueBy("name")) })
 export const SlackRunCommandWire = Schema.Struct({
   channel: Text,
   command: Text,

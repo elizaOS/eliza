@@ -1,0 +1,17 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackBlockWire, SlackCommandsWire, SlackUserWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Slack user, block, or command naming nothing, or a catalog naming one command twice (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+  const user = { id: "U1", name: "owner", realName: "Owner", title: "Lead", statusText: "Busy", statusEmoji: ":no_entry:" }
+  const commands = { commands: [{ name: "me", usage: "/me <text>", description: "Act" }, { name: "shrug", usage: "/shrug", description: "Shrug" }] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(SlackUserWire)(user)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackUserWire)({ ...user, statusText: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackBlockWire)({ type: "divider", blockId: "b1" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackBlockWire)({ type: "divider", blockId: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackCommandsWire)(commands)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackCommandsWire)({ commands: [commands.commands[0], commands.commands[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackCommandsWire)({ commands: [{ name: "me", usage: "", description: "Act" }] })._tag, "None")
+  })
+})
