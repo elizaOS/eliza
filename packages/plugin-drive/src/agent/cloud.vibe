@@ -1,0 +1,136 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { cloudServiceType, type CloudLinkService } from "@elizaos/agent-host"
+import { serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import {
+  DriveChangesDisabled, DriveProtocolFailed, DriveUnreachable, driveAccountGrantTier, driveAccountIsReadable,
+  driveAccountIsWritable, extractCloudRefusalDetails, managedDriveClient,
+  type DriveAccount, type DriveAccountTier, type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
+  type ManagedDriveTransport,
+} from "@elizaos/plugin-drive-client"
+
+const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudLinkService>(
+  cloudServiceType,
+  (found): found is CloudLinkService =>
+    typeof found === "object" && found !== null && "request" in found && typeof found.request === "function"
+    && "admitGoogle" in found && typeof found.admitGoogle === "function",
+)
+
+export function cloudLinkOf(runtime: IAgentRuntime): CloudLinkService | undefined {
+  return serviceOf(runtime, cloudLinkKey) ?? undefined
+}
+
+export function driveChangesAdmitted(runtime: IAgentRuntime): boolean {
+  const link = cloudLinkOf(runtime)
+  if (link === undefined) return false
+  return link.admitGoogle("drive_change").kind === "admitted"
+}
+
+export function cloudLinkTransport(link: CloudLinkService): ManagedDriveTransport {
+  return {
+    effect request(path, options) {
+      const method = options.method ?? (options.body === undefined ? "GET" : "POST")
+      const range = options.headers?.Range ?? options.headers?.range
+      const reply = try tryPromise({
+        try: (signal) => link.request({
+          method,
+          path,
+          ...(options.body === undefined ? {} : { body: options.body }),
+          ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
+          ...(options.ifMatch === undefined ? {} : { ifMatch: options.ifMatch }),
+          ...(range === undefined ? {} : { range }),
+          signal,
+        }),
+        catch: (cause) => new DriveUnreachable({ cause }),
+      })
+      switch (reply.kind) {
+        case "answered": return reply.body
+        case "changes-off": throw new DriveChangesDisabled({ detail: "Google Drive changes are turned off in owner settings." })
+        case "refused": {
+          const details = extractCloudRefusalDetails(reply.body)
+          throw new DriveProtocolFailed({
+            code: "http",
+            status: reply.status,
+            errorCode: details.errorCode,
+            reason: details.reason,
+            ...(details.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: details.retryAfterSeconds }),
+          })
+        }
+      }
+    },
+  }
+}
+
+export function agentDriveClient(runtime: IAgentRuntime): ManagedDriveClient | undefined {
+  const link = cloudLinkOf(runtime)
+  return link === undefined ? undefined : managedDriveClient(cloudLinkTransport(link))
+}
+
+export type ReadableDriveAccount = DriveAccount & { readonly connectionId: string }
+
+function isReadableAccount(account: DriveAccount): account is ReadableDriveAccount {
+  return driveAccountIsReadable(account)
+}
+
+function highestGrantTier(grants: readonly ReadableDriveAccount[]): DriveAccountTier {
+  if (grants.length === 0) return "none"
+  return grants.some((account) => driveAccountGrantTier(account) === "write") ? "write" : "readonly"
+}
+
+export interface DriveGrantObservation {
+  readonly grants: readonly ReadableDriveAccount[]
+  readonly writableGrants: readonly ReadableDriveAccount[]
+  readonly tier: DriveAccountTier
+}
+
+export effect function observeDriveGrants(client: ManagedDriveClient): DriveGrantObservation!DriveFailure {
+  const grants = (try client.driveAccounts("owner")).filter(isReadableAccount)
+  const writableGrants = grants.filter((account) => driveAccountIsWritable(account))
+  return { grants, writableGrants, tier: highestGrantTier(grants) }
+}
+
+export function matchDriveAccount(grants: readonly ReadableDriveAccount[], requested: string | undefined): ReadableDriveAccount | undefined {
+  if (grants.length === 0) return undefined
+  const needle = requested?.trim() ?? ""
+  if (needle === "") return grants[0]
+  const lower = needle.toLowerCase()
+  return grants.find(
+    (grant) => grant.connectionId === needle
+      || (grant.email !== null && grant.email.trim().toLowerCase() === lower)
+      || grant.label.trim().toLowerCase() === lower,
+  )
+}
+
+export type VerifiedDriveOutcome<A> =
+  | { readonly kind: "ok"; readonly grant: ReadableDriveAccount; readonly value: A }
+  | { readonly kind: "refused"; readonly reason: "not-connected" | "write-not-granted" | "account-not-found" | "grant-revoked"; readonly accounts?: readonly string[] }
+  | { readonly kind: "failed"; readonly error: DriveFailure }
+
+export effect function withVerifiedDriveGrant<A>(
+  client: ManagedDriveClient,
+  requestedAccount: string | undefined,
+  requireWrite: boolean,
+  run: (scope: DriveScopeContext, grant: ReadableDriveAccount) => A!DriveFailure,
+): VerifiedDriveOutcome<A>!! {
+  const before = try Effect.result(observeDriveGrants(client))
+  if (Result.isFailure(before)) return { kind: "failed", error: before.failure }
+  const { grants } = before.success
+  if (grants.length === 0) return { kind: "refused", reason: "not-connected" }
+  const target = matchDriveAccount(grants, requestedAccount)
+  if (target === undefined) {
+    return { kind: "refused", reason: "account-not-found", accounts: grants.map((g) => g.label).filter((l) => l !== "") }
+  }
+  if (requireWrite && !driveAccountIsWritable(target)) {
+    return { kind: "refused", reason: "write-not-granted" }
+  }
+  const scope: DriveScopeContext = { grantId: target.connectionId, side: "owner" }
+  const answer = try Effect.result(run(scope, target))
+  if (Result.isFailure(answer)) return { kind: "failed", error: answer.failure }
+
+  const after = try Effect.result(observeDriveGrants(client))
+  if (Result.isFailure(after)) return { kind: "failed", error: after.failure }
+  const stillHeld = after.success.grants.find((g) => g.connectionId === target.connectionId)
+  if (stillHeld === undefined || (requireWrite && !driveAccountIsWritable(stillHeld))) {
+    return { kind: "refused", reason: "grant-revoked" }
+  }
+  return { kind: "ok", grant: stillHeld, value: answer.success }
+}

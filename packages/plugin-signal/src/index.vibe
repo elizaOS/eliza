@@ -29,10 +29,13 @@ export {
   signalContext,
   signalInboundTriageEvaluator,
   signalInboundTriageEvaluatorName,
+  signalOpLabel,
   signalThreadContextProvider,
   signalThreadContextProviderName,
   SignalProposalRefused,
   type SignalAgent,
+  type SignalAgentOptions,
+  type SignalPolicyStorage,
   type SignalProposalNotices,
   type SignalProposed,
 } from "./account/agent.vibe"
@@ -46,7 +49,12 @@ export {
   type SignalNotices,
 } from "./account/service.vibe"
 export { signalAccountRoutes } from "./account/routes.vibe"
-export { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "./account/backends.ts"
+export {
+  createAndroidLoopbackSignalApi,
+  createSignalServiceHttpApi,
+  type SignalBackendStorage,
+  type SignalStoreCipher,
+} from "./account/backends.ts"
 export {
   androidLoopbackSignalApi,
   deriveProvisionFingerprint,
@@ -76,6 +84,7 @@ export {
   decodeProvisionMessage,
   decodeSignalContent,
   decodeSignalEnvelope,
+  decodeValidatedBase64,
   encodeProvisionEnvelope,
   encodeProvisionMessage,
   encodeSignalEnvelope,
@@ -91,6 +100,7 @@ export {
   verifyBearerConstantTime,
   type DecodedProvisionEnvelope,
   type DecodedProvisionMessage,
+  type DecodedSignalAttachment,
   type DecodedSignalContent,
   type DecodedSignalEnvelope,
   type DecodedSignalQuote,
