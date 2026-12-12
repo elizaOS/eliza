@@ -466,23 +466,31 @@ export function wrapCerebrasRootUnion(schema: unknown): WrappedRootUnion | undef
   if (root.$schema !== undefined && root.$schema !== "https://json-schema.org/draft/2020-12/schema") {
     return undefined
   }
-  const queue: unknown[] = [root]
-  const visited = new Set<object>()
+  const queue: { node: unknown; exit: boolean }[] = [{ node: root, exit: false }]
+  const onPath = new Set<object>()
   while (queue.length > 0) {
-    const node = queue.pop()
+    const frame = queue.pop() as { node: unknown; exit: boolean }
+    const node = frame.node
     if (typeof node === "boolean") continue
     if (!node || typeof node !== "object" || Array.isArray(node)) return undefined
-    if (visited.has(node)) return undefined
-    visited.add(node)
+    if (frame.exit) {
+      onPath.delete(node)
+      continue
+    }
+    if (onPath.has(node)) return undefined
+    onPath.add(node)
+    queue.push({ node, exit: true })
     const record = node as Record<string, unknown>
     if (record !== root && Object.hasOwn(record, "$schema")) return undefined
     if (Object.keys(record).some((key) => !ROOT_UNION_ALLOWED_KEYS.has(key))) return undefined
+    const children: unknown[] = []
     if (record.properties && typeof record.properties === "object") {
-      queue.push(...Object.values(record.properties as Record<string, unknown>))
+      children.push(...Object.values(record.properties as Record<string, unknown>))
     }
-    if (record.items !== undefined) queue.push(record.items)
-    if (record.additionalProperties !== undefined) queue.push(record.additionalProperties)
-    if (Array.isArray(record.anyOf)) queue.push(...record.anyOf)
+    if (record.items !== undefined) children.push(record.items)
+    if (record.additionalProperties !== undefined) children.push(record.additionalProperties)
+    if (Array.isArray(record.anyOf)) children.push(...record.anyOf)
+    for (const child of children) queue.push({ node: child, exit: false })
   }
   const envelopeKey = "__eliza_response"
   const { $schema, ...valueSchema } = root

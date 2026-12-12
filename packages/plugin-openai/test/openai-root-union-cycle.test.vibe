@@ -9,6 +9,8 @@ it('Refuse a cyclic root-union schema (spec/openai/index.md, "Story: Use an Open
   const cyclic: Record<string, unknown> = { anyOf: [{ type: "string" }] }
   ;(cyclic.anyOf as unknown[]).push(cyclic)
   assert.strictEqual(wrapCerebrasRootUnion(cyclic), undefined)
+  const shared = { type: "string" }
+  assert.notStrictEqual(wrapCerebrasRootUnion({ anyOf: [shared, shared] }), undefined)
   const tracker = createStructuredOutputProgressTracker()
   const stalled = tracker.observe(`${" ".repeat(5000)}"open`)
   assert.strictEqual(stalled.stalled, true)
