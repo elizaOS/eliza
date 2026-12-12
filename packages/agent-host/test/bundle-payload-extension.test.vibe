@@ -1,0 +1,11 @@
+// spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon"
+import { assert, describe, it } from "@effect/vitest"
+import { fileExtension, payloadFile } from "../src/bundle/payload.vibe"
+
+describe("bundle payload file extensions", () => {
+  it("sees through trailing dots and spaces that filesystems strip", () => {
+    assert.strictEqual(fileExtension("weights.gguf."), "gguf")
+    assert.strictEqual(fileExtension("addon.node "), "node")
+    assert.strictEqual(payloadFile("lib/libfoo.so.1 ").extension, "so")
+  })
+})
