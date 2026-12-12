@@ -1,0 +1,11 @@
+// spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"
+import { assert, it } from "@effect/vitest"
+import { expandCatalogAliases, normalizeCloudModelIdentifier } from "../src/catalog.vibe"
+
+it('Refuse a qualified model identifier naming no provider or no model (spec/elizaCloud/index.md, The model request and readiness lookup use the same configured identity)', () => {
+  assert.strictEqual(normalizeCloudModelIdentifier("openai::gpt-4.1"), "gpt-4.1")
+  assert.strictEqual(normalizeCloudModelIdentifier("::gpt-4.1"), "")
+  assert.strictEqual(normalizeCloudModelIdentifier("openai::"), "")
+  assert.strictEqual(normalizeCloudModelIdentifier("  ::  "), "")
+  assert.deepStrictEqual(expandCatalogAliases(["::gpt-4.1", "openai/gpt-4.1"]), ["openai/gpt-4.1", "gpt-4.1"])
+})

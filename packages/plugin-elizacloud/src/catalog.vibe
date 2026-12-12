@@ -30,8 +30,13 @@ export function normalizeCloudModelIdentifier(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed === "") return ""
   const colonAt = trimmed.indexOf("::")
-  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
-  return withoutProviderColon.toLowerCase()
+  if (colonAt >= 0) {
+    const provider = trimmed.slice(0, colonAt).trim()
+    const model = trimmed.slice(colonAt + 2).trim()
+    if (provider === "" || model === "") return ""
+    return model.toLowerCase()
+  }
+  return trimmed.toLowerCase()
 }
 
 export function expandCatalogAliases(identifiers: readonly string[]): string[] {
