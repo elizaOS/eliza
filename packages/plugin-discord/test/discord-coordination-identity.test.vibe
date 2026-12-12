@@ -1,0 +1,17 @@
+// spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
+import { assert, it } from "@effect/vitest"
+import { compareDiscordSnowflake, DiscordGroupCoordinator, speakerLeaseId } from "../src/coordination.vibe"
+
+it('Order snowflakes by value and keep lease ids unambiguous (spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy")', () => {
+  assert.strictEqual(compareDiscordSnowflake("001", "2"), -1)
+  assert.strictEqual(compareDiscordSnowflake("010", "2"), 1)
+  assert.strictEqual(compareDiscordSnowflake("007", "7"), 0)
+  assert.notStrictEqual(speakerLeaseId("a:b", "c", "d"), speakerLeaseId("a", "b:c", "d"))
+  const coordinator = new DiscordGroupCoordinator()
+  const claimed = coordinator.claimLease("slot", "bot", Number.NaN, 1_000)
+  assert.strictEqual(claimed.outcome, "won")
+  assert.isTrue((claimed.lease?.expiresAt ?? 0) > 1_000)
+  coordinator.claimLease("slot2", "bot", 1_000, 1_000)
+  assert.strictEqual(coordinator.recentReceipts(Number.NaN).length, 1)
+  assert.strictEqual(coordinator.recentReceipts(1.9).length, 1)
+})

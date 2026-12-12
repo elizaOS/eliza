@@ -64,7 +64,7 @@ export function getGroupCoordinationConfig(runtime: IAgentRuntime): GroupCoordin
 }
 
 export function speakerLeaseId(accountId: string, channelId: string, anchorMessageId: string): string {
-  return `${accountId}:${channelId}:${anchorMessageId}`
+  return `${accountId.length}:${accountId}:${channelId.length}:${channelId}:${anchorMessageId}`
 }
 
 export function deterministicDiscordNonce(seed: string): string {
@@ -72,8 +72,8 @@ export function deterministicDiscordNonce(seed: string): string {
 }
 
 export function compareDiscordSnowflake(a: string, b: string): number {
-  const cleanA = a.trim()
-  const cleanB = b.trim()
+  const cleanA = a.trim().replace(/^0+(?=\d)/, "")
+  const cleanB = b.trim().replace(/^0+(?=\d)/, "")
   if (cleanA.length !== cleanB.length) return cleanA.length < cleanB.length ? -1 : 1
   if (cleanA < cleanB) return -1
   if (cleanA > cleanB) return 1
@@ -126,6 +126,7 @@ export class DiscordGroupCoordinator {
   }
 
   claimLease(slotKey: string, contender: string, leaseMs = DEFAULT_SPEAKER_LEASE_MS, now = Date.now()): SpeakerLeaseClaimResult {
+    if (!Number.isFinite(leaseMs) || leaseMs <= 0) leaseMs = DEFAULT_SPEAKER_LEASE_MS
     const existingLease = this.leases.get(slotKey)
     if (existingLease && existingLease.expiresAt <= now) {
       this.stepMachine(slotKey, { type: "expireLease" })
@@ -198,6 +199,6 @@ export class DiscordGroupCoordinator {
   }
 
   recentReceipts(limit = 20): readonly CoordinationReceipt[] {
-    return this.receipts.slice(-Math.max(1, limit))
+    return this.receipts.slice(-Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 1))
   }
 }
