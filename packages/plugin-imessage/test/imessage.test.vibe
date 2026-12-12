@@ -48,6 +48,7 @@ import {
   MAX_CONTEXT_MESSAGES,
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
+  normalizeIMessageTarget,
   openChatDb,
   parseChatsFromAppleScript,
   parseContactsOutput,
@@ -674,6 +675,9 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
     assert.isTrue(isEmail("Alice@Example.com"))
+    assert.isFalse(isEmail("alice@.example.com"))
+    assert.strictEqual(normalizeIMessageTarget("chat_id:"), null)
+    assert.strictEqual(normalizeIMessageTarget("chat_id:chat123"), "chat_id:chat123")
     assert.isTrue(isAllowlistedHandle(["1 (555) 123-4567"], "+15551234567"))
     assert.strictEqual(normalizeContactHandle("Alice@Example.com"), "alice@example.com")
     assert.strictEqual(resolveHeartbeatIntervalMs(undefined), 60_000)
