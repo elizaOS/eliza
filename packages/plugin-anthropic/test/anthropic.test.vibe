@@ -27,6 +27,8 @@ import {
 import {
   AnthropicFailed,
   AnthropicVisionProvider,
+  assertAnthropicResponseSchemaBudget,
+  countOptionalParams,
   clearTokenCache,
   createAnthropicSession,
   handleActionPlanner,
@@ -1189,5 +1191,18 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+
+  it('refuses a cyclic response schema instead of overflowing the optional-parameter walk (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+    const cyclic: Record<string, unknown> = { type: "object", properties: { name: { type: "string" } } }
+    ;(cyclic.properties as Record<string, unknown>).self = cyclic
+    assert.strictEqual(countOptionalParams(cyclic), Number.POSITIVE_INFINITY)
+    let refused = ""
+    try {
+      assertAnthropicResponseSchemaBudget(cyclic)
+    } catch (error) {
+      refused = error instanceof Error ? error.message : String(error)
+    }
+    assert.ok(refused.includes("optional-parameter limit"))
   })
 })
