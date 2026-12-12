@@ -467,10 +467,13 @@ export function wrapCerebrasRootUnion(schema: unknown): WrappedRootUnion | undef
     return undefined
   }
   const queue: unknown[] = [root]
+  const visited = new Set<object>()
   while (queue.length > 0) {
     const node = queue.pop()
     if (typeof node === "boolean") continue
     if (!node || typeof node !== "object" || Array.isArray(node)) return undefined
+    if (visited.has(node)) return undefined
+    visited.add(node)
     const record = node as Record<string, unknown>
     if (record !== root && Object.hasOwn(record, "$schema")) return undefined
     if (Object.keys(record).some((key) => !ROOT_UNION_ALLOWED_KEYS.has(key))) return undefined
@@ -521,6 +524,7 @@ export function createStructuredOutputProgressTracker(): ProgressTracker {
   let whitespace = 0
   return {
     observe(chunk: string) {
+      let stalledAt = 0
       for (const character of chunk) {
         if (insideString) {
           if (escaped) escaped = false
@@ -530,15 +534,17 @@ export function createStructuredOutputProgressTracker(): ProgressTracker {
         }
         if (character === " " || character === "\t" || character === "\r" || character === "\n") {
           whitespace += 1
-          if (whitespace > MAX_CONSECUTIVE_JSON_WHITESPACE) {
-            return { stalled: true, consecutiveWhitespace: whitespace }
+          if (whitespace > MAX_CONSECUTIVE_JSON_WHITESPACE && stalledAt === 0) {
+            stalledAt = whitespace
           }
         } else {
           whitespace = 0
           if (character === '"') insideString = true
         }
       }
-      return { stalled: false, consecutiveWhitespace: whitespace }
+      return stalledAt > 0
+        ? { stalled: true, consecutiveWhitespace: stalledAt }
+        : { stalled: false, consecutiveWhitespace: whitespace }
     },
   }
 }

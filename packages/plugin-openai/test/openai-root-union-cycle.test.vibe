@@ -1,0 +1,17 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { createStructuredOutputProgressTracker, wrapCerebrasRootUnion } from "../src/schema.vibe"
+
+it('Refuse a cyclic root-union schema (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  const wrapped = wrapCerebrasRootUnion({ anyOf: [{ type: "string" }, { type: "number" }] })
+  assert.isTrue(wrapped !== undefined)
+  assert.strictEqual(wrapped?.restoreText(JSON.stringify({ __eliza_response: "x" })), JSON.stringify("x"))
+  const cyclic: Record<string, unknown> = { anyOf: [{ type: "string" }] }
+  ;(cyclic.anyOf as unknown[]).push(cyclic)
+  assert.strictEqual(wrapCerebrasRootUnion(cyclic), undefined)
+  const tracker = createStructuredOutputProgressTracker()
+  const stalled = tracker.observe(`${" ".repeat(5000)}"open`)
+  assert.strictEqual(stalled.stalled, true)
+  const inside = tracker.observe(" ".repeat(5000))
+  assert.strictEqual(inside.stalled, false)
+})
