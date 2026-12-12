@@ -1,4 +1,7 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const CustodyText = Schema.String.check(Schema.isPattern(/\S/))
+const ExpiryInstant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -30,17 +33,17 @@ export schema WalletStatus {
 // spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
 export schema WalletNativeExport {
   readonly family: WalletFamilyName
-  readonly address: string
-  readonly requestId: string
-  readonly expiresAt: number
-  readonly proof: string
+  readonly address: CustodyText
+  readonly requestId: CustodyText
+  readonly expiresAt: ExpiryInstant
+  readonly proof: CustodyText
 }
 
 const NativePrivateKey = Schema.RedactedFromValue(Schema.String)
 
 export schema WalletNativeExported {
   readonly family: WalletFamilyName
-  readonly address: string
+  readonly address: CustodyText
   readonly privateKey: NativePrivateKey
 }
 
@@ -48,35 +51,35 @@ export schema WalletNativeExported {
 export schema WalletNativeImportPreview {
   readonly family: WalletFamilyName
   readonly privateKey: NativePrivateKey
-  readonly keyDigest: string
-  readonly requestId: string
-  readonly expiresAt: number
-  readonly proof: string
+  readonly keyDigest: CustodyText
+  readonly requestId: CustodyText
+  readonly expiresAt: ExpiryInstant
+  readonly proof: CustodyText
 }
 
 export schema WalletNativeImportPreviewed {
-  readonly previewId: string
+  readonly previewId: CustodyText
   readonly family: WalletFamilyName
-  readonly address: string
-  readonly keyDigest: string
-  readonly expiresAt: number
+  readonly address: CustodyText
+  readonly keyDigest: CustodyText
+  readonly expiresAt: ExpiryInstant
 }
 
 export schema WalletNativeImportFinish {
   readonly action: "commit" | "cancel" | "recover"
-  readonly previewId: string
+  readonly previewId: CustodyText
   readonly family: WalletFamilyName
-  readonly address: string
-  readonly keyDigest: string
-  readonly requestId: string
-  readonly expiresAt: number
-  readonly proof: string
+  readonly address: CustodyText
+  readonly keyDigest: CustodyText
+  readonly requestId: CustodyText
+  readonly expiresAt: ExpiryInstant
+  readonly proof: CustodyText
 }
 
 export schema WalletNativeImportFinished {
   readonly kind: "added" | "alreadyHeld" | "cancelled"
   readonly family: WalletFamilyName
-  readonly address: string
+  readonly address: CustodyText
 }
 
 export schema WalletHolding {

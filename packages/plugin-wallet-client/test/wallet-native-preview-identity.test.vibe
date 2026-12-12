@@ -1,0 +1,20 @@
+// spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
+import { assert, it } from "@effect/vitest"
+import { WalletNativeExport, WalletNativeImportFinish, WalletNativeImportPreviewed } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a native key export or import preview naming no account, request, proof, or expiry (spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once")', effect () => {
+  const previewed = { previewId: "preview-1", family: "evm", address: "0x0000000000000000000000000000000000000001", keyDigest: "digest-1", expiresAt: 1_800_000_000_000 }
+  const exported = { family: "evm", address: previewed.address, requestId: "request-1", expiresAt: previewed.expiresAt, proof: "proof-1" }
+  const finish = { action: "commit", previewId: "preview-1", family: "evm", address: previewed.address, keyDigest: "digest-1", requestId: "request-1", expiresAt: previewed.expiresAt, proof: "proof-1" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(WalletNativeImportPreviewed)(previewed)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeImportPreviewed)({ ...previewed, previewId: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeImportPreviewed)({ ...previewed, keyDigest: "" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeImportPreviewed)({ ...previewed, expiresAt: -1 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeExport)(exported)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeExport)({ ...exported, proof: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeExport)({ ...exported, expiresAt: 1.5 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeImportFinish)(finish)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletNativeImportFinish)({ ...finish, address: "" })._tag, "None")
+  })
+})
