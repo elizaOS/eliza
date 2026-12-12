@@ -1,0 +1,30 @@
+// spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { surfaceState } from "../src/bridges/surface.vibe"
+
+const realm = { owner: "owner-1", session: "session-1", epoch: 1 }
+const shown = {
+  exists: true, foregrounded: true, currentUrl: "https://example.test/", process: "isolated",
+  storage: "isolated", owner: realm.owner, session: realm.session, epoch: realm.epoch,
+}
+
+effect function refused(reply: unknown) {
+  const plugin = { getSurfaceState: async () => reply } as never
+  const { cause } = try flip(tryPromise(() => surfaceState(realm, "browser-tab:a", plugin)))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("A surface state with an impossible text zoom or page scale is refused (spec/os/browser/surface/lifecycle.md, \"A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model\")", effect () => {
+  const plugin = { getSurfaceState: async () => ({ ...shown, textZoom: 100, pageScale: 1 }) } as never
+  const accepted = try tryPromise(() => surfaceState(realm, "browser-tab:a", plugin))
+  try Effect.try(() => assert.strictEqual(accepted.pageScale, 1))
+  const refusedCases = [
+    try refused({ ...shown, textZoom: 0 }),
+    try refused({ ...shown, textZoom: -50 }),
+    try refused({ ...shown, textZoom: 100.5 }),
+    try refused({ ...shown, pageScale: 0 }),
+    try refused({ ...shown, pageScale: -1 }),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedCases, ["malformed", "malformed", "malformed", "malformed", "malformed"]))
+})
