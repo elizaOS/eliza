@@ -60,6 +60,8 @@ module node {
     readonly cacheDir: string
     readonly localClip: string
     readonly dotDotClip: string
+    readonly rewriteLocalClip: (bytes: string) => Promise<void>
+    readonly removeLocalClip: () => Promise<void>
     readonly ffmpegCalls: () => Promise<number>
     readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
     readonly listCacheEntries: () => Promise<readonly string[]>
@@ -96,6 +98,12 @@ module node {
         cacheDir,
         localClip,
         dotDotClip,
+        rewriteLocalClip: async (bytes: string) => {
+          await writeFile(localClip, Buffer.from(bytes))
+        },
+        removeLocalClip: async () => {
+          await rm(localClip, { force: true })
+        },
         ffmpegCalls: async () => {
           try {
             return Number((await readFile(countFile, "utf8")).trim())
@@ -273,6 +281,19 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         } finally {
           await secondService.stop()
         }
+
+        await env.rewriteLocalClip("replacement-mp4-payload")
+        const redownloaded = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(redownloaded), "replacement-mp4-payload")
+        const reconverted = await service.convertMedia(env.localClip, "wav")
+        assert.strictEqual(new TextDecoder().decode(reconverted), "RIFFreplacement-mp4-payload")
+        const retranscribed = await service.transcribe(env.localClip)
+        assert.strictEqual(retranscribed, "Local clip spoken transcript")
+        assert.strictEqual(modelCalls, 2)
+
+        await env.removeLocalClip()
+        const removedState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
+        assert.strictEqual(removedState?.phase, "VideoArtifactReady")
 
         const outsideRefused = await service.downloadVideo("/etc/hosts").catch((err: unknown) => err)
         assert.ok(outsideRefused instanceof VideoFailure)

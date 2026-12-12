@@ -81,6 +81,11 @@ module node {
   }
 
   /** @throws {never} */
+  export function bytesHash(bytes: Uint8Array): string {
+    return createHash("sha256").update(bytes).digest("hex")
+  }
+
+  /** @throws {never} */
   export function artifactCacheKey(sourceRef: string, job: string, formatName: string): string {
     return createHash("sha256").update(JSON.stringify([sourceRef, job, formatName])).digest("hex")
   }
@@ -163,6 +168,7 @@ import {
   approvedVideoSource,
   artifactCacheKey,
   audioFromVideo,
+  bytesHash,
   convertMediaBytes,
   createTempCacheDir,
   ensureDir,
@@ -342,6 +348,7 @@ effect function transcribeResolvedSource(
   url: URL | undefined,
   source: string,
   allowedLocalRoot?: string,
+  localBytes?: Uint8Array,
 ) {
   let text: string
   if (url !== undefined && supportedVideoPage(url)) {
@@ -353,6 +360,8 @@ effect function transcribeResolvedSource(
     }
   } else if (url !== undefined) {
     text = try transcribeMedia(runtime, try readRemoteVideo(url.href, "DirectVideo"))
+  } else if (localBytes !== undefined) {
+    text = try transcribeMedia(runtime, localBytes)
   } else {
     const local = try readLocalVideo(source, allowedLocalRoot)
     text = try transcribeMedia(runtime, local.bytes)
@@ -457,6 +466,9 @@ export class VideoService extends Service {
   readonly #committedBytes = new Map<string, Uint8Array>()
   readonly #inFlight = new Map<string, Promise<Uint8Array>>()
   readonly #sessions = new Map<string, VideoRunSession>()
+  // Last content-hashed sourceRef seen per local path, so getRunState can
+  // still find a session after the source file is moved or deleted.
+  readonly #localSourceRefs = new Map<string, string>()
 
   constructor(runtime?: IAgentRuntime, options: VideoServiceOptions = {}) {
     super(runtime)
@@ -543,6 +555,16 @@ export class VideoService extends Service {
     }
   }
 
+  // Content keying means a cache hit still reads (and hashes) the local
+  // file first; the bytes handed to the producer are exactly the hashed ones.
+  async #loadLocal(source: string): Promise<{ readonly sourceRef: string; readonly bytes: Uint8Array }> {
+    const loaded = await runPromise(readLocalVideo(source, this.#allowedLocalRoot))
+    const sourceRef = `${loaded.sourceRef}#sha256=${bytesHash(loaded.bytes)}`
+    this.#localSourceRefs.set(canonicalSourceKey(source), sourceRef)
+    this.#localSourceRefs.set(loaded.sourceRef, sourceRef)
+    return { sourceRef, bytes: loaded.bytes }
+  }
+
   async getVideoInfo(source: string, signal?: AbortSignal): Promise<VideoInfo> {
     const url = approvedVideoSource(source)
     if (url === undefined || !supportedVideoPage(url)) {
@@ -576,11 +598,12 @@ export class VideoService extends Service {
     if (localPath === undefined) {
       throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
     }
+    const loaded = await this.#loadLocal(source)
     return this.#runCachedBytes(
-      localPath,
+      loaded.sourceRef,
       "DownloadOriginal",
       "binary",
-      () => map(readLocalVideo(source, this.#allowedLocalRoot), (loaded) => loaded.bytes),
+      () => effect { return loaded.bytes },
       signal,
     )
   }
@@ -591,7 +614,8 @@ export class VideoService extends Service {
     if (url === undefined && localPath === undefined) {
       throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
     }
-    const sourceRef = url !== undefined ? url.href : localPath!
+    const loaded = url === undefined ? await this.#loadLocal(source) : undefined
+    const sourceRef = url !== undefined ? url.href : loaded!.sourceRef
     const limit = requestedDownloadLimit(url !== undefined ? "DirectVideo" : "LocalVideo")
     return this.#runCachedBytes(
       sourceRef,
@@ -600,7 +624,7 @@ export class VideoService extends Service {
       () => effect {
         const rawBytes = url !== undefined
           ? try readRemoteVideo(url.href, "DirectVideo")
-          : (try readLocalVideo(source, this.#allowedLocalRoot)).bytes
+          : loaded!.bytes
         const converted = try tryPromise({
           try: (innerSignal) => convertMediaBytes(rawBytes, format, limit, innerSignal),
           catch: (cause) => new VideoFailure({ reason: "The media could not be converted.", cause }),
@@ -618,13 +642,14 @@ export class VideoService extends Service {
     if (url === undefined && localPath === undefined) {
       throw new VideoFailure({ reason: "A video URL must use HTTPS." })
     }
-    const sourceRef = url !== undefined ? url.href : localPath!
+    const loaded = url === undefined ? await this.#loadLocal(source) : undefined
+    const sourceRef = url !== undefined ? url.href : loaded!.sourceRef
     const bytes = await this.#runCachedBytes(
       sourceRef,
       "BuildTranscript",
       "text",
       () => effect {
-        const text = try transcribeResolvedSource(this.runtime, url, source, this.#allowedLocalRoot)
+        const text = try transcribeResolvedSource(this.runtime, url, source, this.#allowedLocalRoot, loaded?.bytes)
         return new TextEncoder().encode(text)
       },
       signal,
@@ -633,7 +658,17 @@ export class VideoService extends Service {
   }
 
   async getRunState(source: string, job: VideoJob, formatName: string): Promise<VideoRun | undefined> {
-    const key = artifactCacheKey(canonicalSourceKey(source), job, formatName)
+    let sourceRef = canonicalSourceKey(source)
+    if (approvedVideoSource(source) === undefined && parseLocalVideoPath(source) !== undefined) {
+      try {
+        sourceRef = (await this.#loadLocal(source)).sourceRef
+      } catch {
+        // File moved/deleted/unreadable: fall back to the last content-hashed
+        // ref recorded for this path so a finished session stays findable.
+        sourceRef = this.#localSourceRefs.get(canonicalSourceKey(source)) ?? canonicalSourceKey(source)
+      }
+    }
+    const key = artifactCacheKey(sourceRef, job, formatName)
     const session = this.#sessions.get(key)
     return session === undefined ? undefined : session.state()
   }
@@ -643,6 +678,7 @@ export class VideoService extends Service {
       await session.dispose()
     }
     this.#sessions.clear()
+    this.#localSourceRefs.clear()
     this.#committedBytes.clear()
     this.#inFlight.clear()
     if (this.#ephemeralCacheDir !== undefined) {
