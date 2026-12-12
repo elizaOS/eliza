@@ -191,7 +191,7 @@ function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "in
 }
 
 function isGoogleHost(hostname: string): boolean {
-  return hostname === "www.google.com" || hostname === "google.com"
+  return /^(?:www\.)?google\.(?:[a-z]{2}|com(?:\.[a-z]{2})?|co\.[a-z]{2}|cat)$/.test(hostname)
 }
 
 function extractResultLinks(page: PageFrame): Array<{ title: string; url: string }> {
