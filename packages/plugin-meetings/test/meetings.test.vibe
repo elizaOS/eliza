@@ -23,6 +23,7 @@ import {
   classifyZoomImportError,
   classifyZoomPage,
   concatFloat32,
+  countGoogleParticipants,
   createMeetingTranscriptionPipeline,
   createMsTeamsStrategies,
   delayMs,
@@ -75,7 +76,7 @@ import {
   removeTempDir,
   startLoopbackZoomServer,
 } from "./support/zoom-server.ts"
-import { fakeMeetStatePage } from "./support/fake-meet-state-page.ts"
+import { fakeGoogleParticipantPage, fakeMeetStatePage } from "./support/fake-meet-state-page.ts"
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
@@ -1081,6 +1082,62 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       )
       try Effect.try(() => assert.deepStrictEqual(parenthesisedBotName?.names, ["Eliza", "Bob"]))
       try Effect.try(() => assert.deepStrictEqual(parenthesisedBotName?.speaking, []))
+    },
+  )
+
+  it.effect('Count only other participants when the bot is alone in a Google Meet, without dropping another participant whose tile carries a name label (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const alone = try Effect.tryPromise(() =>
+        countGoogleParticipants(
+          fakeGoogleParticipantPage([{ name: "Eliza Notetaker", participantId: "self-1" }]) as never,
+          "Eliza Notetaker",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(alone, 0))
+      const suffixedSelf = try Effect.tryPromise(() =>
+        countGoogleParticipants(
+          fakeGoogleParticipantPage([{ name: "Eliza Notetaker (Guest)", participantId: "self-1" }]) as never,
+          "Eliza Notetaker",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(suffixedSelf, 0))
+      const withOther = try Effect.tryPromise(() =>
+        countGoogleParticipants(
+          fakeGoogleParticipantPage([
+            { name: "Eliza Notetaker", participantId: "self-1" },
+            { name: "Bob", participantId: "bob-1" },
+          ]) as never,
+          "Eliza Notetaker",
+        ),
+      )
+      try Effect.try(() => assert.ok(withOther !== null && withOther > 0))
+      const otherLabelOnly = try Effect.tryPromise(() =>
+        countGoogleParticipants(
+          fakeGoogleParticipantPage([
+            { name: "Eliza Notetaker", participantId: "self-1" },
+            { name: "Bob", labelOnly: true },
+          ]) as never,
+          "Eliza Notetaker",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(otherLabelOnly, 1))
+      const substringOther = try Effect.tryPromise(() =>
+        countGoogleParticipants(
+          fakeGoogleParticipantPage([
+            { name: "Eliza Notetaker", participantId: "self-1" },
+            { name: "Eliza", labelOnly: true },
+          ]) as never,
+          "Eliza Notetaker",
+        ),
+      )
+      try Effect.try(() => assert.strictEqual(substringOther, 1))
+      const unnamedBot = try Effect.tryPromise(() =>
+        countGoogleParticipants(
+          fakeGoogleParticipantPage([{ name: "Eliza Notetaker", participantId: "self-1" }]) as never,
+          "",
+        ),
+      )
+      try Effect.try(() => assert.ok(unnamedBot !== null && unnamedBot > 0))
     },
   )
 
