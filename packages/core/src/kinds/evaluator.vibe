@@ -22,10 +22,22 @@ export type EvaluatorShell<B extends EvaluatorBound, P> = Omit<Evaluator<InputOf
 }
 
 function described(schema: ActionParameterSchema): JSONSchema {
+  const enumValues = schema.enum ?? schema.enumValues
   return {
     ...(schema.type === undefined ? {} : { type: schema.type }),
-    ...(schema.enum === undefined ? {} : { enum: schema.enum }),
+    ...(enumValues === undefined ? {} : { enum: enumValues }),
     ...(schema.items === undefined ? {} : { items: described(schema.items) }),
+    ...(schema.properties === undefined
+      ? {}
+      : { properties: Object.fromEntries(Object.entries(schema.properties).map(([name, property]) => [name, described(property)])) }),
+    ...(schema.required === undefined ? {} : { required: schema.required }),
+    ...(schema.additionalProperties === undefined
+      ? {}
+      : {
+        additionalProperties: typeof schema.additionalProperties === "boolean"
+          ? schema.additionalProperties
+          : described(schema.additionalProperties),
+      }),
   }
 }
 
