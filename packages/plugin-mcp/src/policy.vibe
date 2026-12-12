@@ -128,7 +128,7 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
   const env: Record<string, string> = {}
   const blocked: string[] = []
   for (const [key, value] of Object.entries(declared)) {
-    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0")) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || value.includes("\0")) {
       blocked.push(key)
       continue
     }
@@ -154,11 +154,13 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
   const loopback = isLoopbackHost(host)
   if (parsed.protocol === "http:") {
     if (!allowLocalHttp || !loopback) return { reason: "MCP HTTP transport requires HTTPS" }
+    parsed.hash = ""
     return { url: parsed }
   }
   if (parsed.protocol !== "https:") return { reason: `unsupported MCP transport protocol "${parsed.protocol}"` }
   if (loopback && !allowLocalHttp) return { reason: "loopback MCP HTTP endpoints require explicit opt-in" }
   if (!loopback && isPrivateOrMetadataHost(host)) return { reason: "private or metadata MCP HTTP hosts are blocked" }
+  parsed.hash = ""
   return { url: parsed }
 }
 

@@ -1,0 +1,11 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { filterMcpEnv, validateMcpHttpUrl } from "../src/policy.vibe"
+
+it('Block a malformed stdio env name and strip the http url fragment (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => {
+  const filtered = filterMcpEnv({ "A=B": "x", "A B": "y", "1ABC": "z", GOOD_NAME: "ok" })
+  assert.deepStrictEqual(filtered.env, { GOOD_NAME: "ok" })
+  assert.deepStrictEqual([...filtered.blocked].sort(), ["1ABC", "A B", "A=B"])
+  const checked = validateMcpHttpUrl("https://mcp.example.com/rpc#section")
+  assert.strictEqual("url" in checked ? checked.url.href : "refused", "https://mcp.example.com/rpc")
+})
