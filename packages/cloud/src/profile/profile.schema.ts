@@ -23,7 +23,7 @@ export const HttpsUrl = pattern(/^https:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
 export const ProviderUrl = pattern(/^https?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
 export const SecretName = pattern(/^[A-Z][A-Z0-9_]{1,63}$/);
 export const Digest = pattern(/^[0-9a-f]{64}$/);
-export const MailAddress = pattern(/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/);
+export const MailAddress = pattern(/^(?=[A-Za-z0-9._%+-]{1,64}@)[A-Za-z0-9_%'-]+(?:\.[A-Za-z0-9_%'-]+)*(?:\+[A-Za-z0-9_%'+-]+)?@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/);
 export const Audience = pattern(/^[A-Za-z0-9._-]{1,128}$/);
 export const Identifier = pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const CatalogModel = Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/));
