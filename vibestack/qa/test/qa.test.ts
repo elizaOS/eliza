@@ -882,6 +882,51 @@ describe("qa CLI commands", () => {
     ]);
   });
 
+  it("runs the selected journeys in a mixed changed plan but never passes or records its untested story", async () => {
+    const root = makeTwoStoryProject();
+    const missing = cite("spec/index.md", "Story: Export report");
+    writeFile(root, "src/export.ts", "// " + missing + "\nexport const report = () => 'report';\n");
+    const explicit = await invoke(["run", "--story", "spec/index.md", "--changed", "--json"], root);
+    expect(explicit.code).toBe(1);
+    expect(JSON.parse(explicit.stdout)).toMatchObject({ error: expect.stringContaining(missing), ranTestFiles: [], recorded: [] });
+    const args = ["run", "--changed", "--branch", "preview", "--summary", "--json"];
+    const mixed = await invoke(args, root);
+    expect(mixed.code).toBe(1);
+    expect(JSON.parse(mixed.stdout)).toMatchObject({
+      ok: false, skipped: false, error: expect.stringContaining(missing),
+      next: expect.stringContaining("qa run --changed --branch=preview"),
+      ranTestFiles: ["test/create.test.ts", "test/delete.test.ts"],
+      recorded: [
+        { storyId: cite("spec/index.md", "Story: Create item"), status: "pass" },
+        { storyId: cite("spec/index.md", "Story: Delete item"), status: "pass" },
+      ],
+    });
+    expect(Object.keys(readQaReceipts(root).branches.preview)).toHaveLength(2);
+    expect(planQa(root, { branch: "preview" }).summary).toMatchObject({ cached: 2, uncovered: 1 });
+    const cached = await invoke(args, root);
+    expect(cached.code).toBe(1);
+    expect(JSON.parse(cached.stdout)).toMatchObject({ error: expect.stringContaining(missing), ranTestFiles: [], recorded: [] });
+  });
+
+  it("reports both a broken journey and a missing journey in the default mixed changed plan", async () => {
+    const root = makeTwoStoryProject();
+    const broken = cite("spec/index.md", "Story: Create item");
+    const missing = cite("spec/index.md", "Story: Export report");
+    writeFile(root, "src/export.ts", "// " + missing + "\nexport const report = () => 'report';\n");
+    writeFile(root, "src/create.ts", "// " + broken + "\nexport const createItem = (title: string) => title;\n");
+    const mixed = await invoke(["run", "--branch", "preview"], root);
+    expect(mixed.code).toBe(1);
+    expect(mixed.stderr).toContain(missing);
+    expect(mixed.stderr).toContain(broken);
+    expect(mixed.stdout).toContain("evidence:");
+    expect(mixed.stdout).toContain("qa trace --branch=preview");
+    expect(mixed.stdout).toContain("qa run --changed --branch=preview");
+    const receipts = readQaReceipts(root).branches.preview;
+    expect(receipts[broken].status).toBe("fail");
+    expect(receipts[cite("spec/index.md", "Story: Delete item")].status).toBe("pass");
+    expect(receipts[missing]).toBeUndefined();
+  });
+
   it("requires a qualified citation for repeated rule headings and maps it to only the owning story", () => {
     const root = makeTwoStoryProject();
     const file = path.join(root, "spec/index.md");

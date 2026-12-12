@@ -8,7 +8,7 @@ import { withCargoLock } from "../targets/shared.ts";
 import { polyglotTestNames } from "../testing/check.ts";
 import { rustTestModule } from "../testing/rust-lex.ts";
 import { parseJunitXml, type ParsedJunitTestCase } from "../testing/junit.ts";
-import { fileCitations, findCodeBraceBlockEnd, readRawCargoPackageName, scanRustTestFns } from "../util.ts";
+import { fileCitations, findCodeBraceBlockEnd, jvmSource, readRawCargoPackageName, scanRustTestFns } from "../util.ts";
 import { gradleTarget, type QaStory } from "./stories.ts";
 
 export type QaRunnerId = "vitest" | "cargo" | "pytest" | "foundry" | "swift" | "gradle";
@@ -1801,13 +1801,67 @@ export const swiftRunner: QaRunner = {
 // 6. Gradle Runner (`./gradlew test --tests <fqcn>`)
 // ---------------------------------------------------------------------------
 
-function gradleReports(root: string, moduleDir: string) {
-  const dir = path.join(moduleDir, "build", "test-results", "test");
+function gradleReports(root: string, dir: string) {
   if (!fs.existsSync(dir)) return [];
   assertPathWithinRoot(root, path.relative(root, dir));
   return fs.readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && /^TEST-.*\.xml$/.test(entry.name))
     .map((entry) => path.join(dir, entry.name)).sort();
+}
+
+export function gradleProjectPrefix(root: string, file: string, fallback: string): string {
+  assertPathWithinRoot(root, file);
+  for (let dir = path.posix.dirname(file); dir !== "."; dir = path.posix.dirname(dir)) {
+    if (["settings.gradle", "settings.gradle.kts"].some((name) => fs.existsSync(path.join(root, dir, name)))) return dir + "/";
+  }
+  return fallback;
+}
+
+export function gradleTestTasks(req: QaBatchRequest) {
+  const tasks = new Map<string, Set<string>>();
+  const reports = new Set<string>();
+  const classes = new Map<string, string>();
+  let missing: string | undefined;
+  for (const file of req.testFiles) {
+    const abs = assertPathWithinRoot(req.root, file);
+    const local = path.relative(fs.realpathSync(req.ownerDir), abs).replaceAll("\\", "/");
+    if (local.startsWith("..") || path.isAbsolute(local)) throw new Error("Test outside Gradle project: " + file);
+    const module = /^(?:(.+)\/)?src\/test\//.exec(local)?.[1] ?? "";
+    const dir = path.join(req.ownerDir, module);
+    const android = ["build.gradle.kts", "build.gradle"].some((name) => {
+      const build = path.join(dir, name);
+      return fs.existsSync(build) && /["']com\.android\.(?:application|library)["']/.test(fs.readFileSync(build, "utf8"));
+    });
+    const name = android ? "testDebugUnitTest" : "test";
+    const task = module ? ":" + module.replaceAll("/", ":") + ":" + name : ":" + name;
+    const filters = tasks.get(task) ?? new Set<string>();
+    const stories = req.storiesByFile.get(file) ?? [];
+    const methods = resolvePolyglotStoryTests(abs, "gradle", stories, req.specDir);
+    if (!methods?.size) {
+      missing ??= file;
+      if (!stories.length) {
+        const code = jvmSource(fs.readFileSync(abs, "utf8")).code;
+        const pkg = /^\s*package\s+([\w.]+)/m.exec(code)?.[1];
+        const cls = /\bclass\s+(\w+)/.exec(code)?.[1];
+        if (cls) filters.add(pkg ? pkg + "." + cls : cls);
+      }
+    } else {
+      for (const names of methods.values()) {
+        for (const method of names) {
+          const cls = method.slice(0, method.lastIndexOf("."));
+          if (!SAFE_GRADLE_FILTER_RE.test(cls) || (classes.has(cls) && classes.get(cls) !== file)) {
+            throw new Error("Ambiguous or invalid Gradle test class: " + cls);
+          }
+          classes.set(cls, file);
+          filters.add(SAFE_GRADLE_FILTER_RE.test(method) ? method : cls);
+        }
+      }
+    }
+    tasks.set(task, filters);
+    reports.add(path.join(dir, "build", "test-results", name));
+  }
+  const args = [...tasks].flatMap(([task, filters]) => [task, "--rerun", ...[...filters].flatMap((name) => ["--tests", name])]);
+  return { args, reports, classes, missing };
 }
 
 export const gradleRunner: QaRunner = {
@@ -1818,6 +1872,13 @@ export const gradleRunner: QaRunner = {
   },
   async runBatch(req: QaBatchRequest): Promise<QaBatchOutcome> {
     for (const relFile of req.testFiles) assertPathWithinRoot(req.root, relFile);
+    if (req.testFiles.some((file) => /(?:^|\/)src\/androidTest\//.test(file))) {
+      return missingToolOutcome(
+        "gradle",
+        "Android instrumentation needs a connected device and a consuming Android host.",
+        "Run the connectedAndroidTest task on a device from the Android host. JVM unit tests cannot verify instrumentation journeys.",
+      );
+    }
     const gradlew = resolveSafeGradlewPath(req.root, req.ownerDir);
     const gradleBin = gradlew ?? onPath("gradle");
     if (!gradleBin) {
@@ -1830,29 +1891,16 @@ export const gradleRunner: QaRunner = {
 
     const target = gradleTarget(req.root, req.testFiles[0] ?? "");
     if (!target || target.dir !== req.ownerDir) throw new Error("No matching Gradle project for this test batch");
-    const classes = new Map<string, string>();
-    const filters = new Set<string>();
     for (const file of req.testFiles) {
       if (gradleTarget(req.root, file)?.moduleDir !== target.moduleDir) throw new Error("Mixed Gradle test modules");
-      const stories = req.storiesByFile.get(file) ?? [];
-      const methods = resolvePolyglotStoryTests(path.join(req.root, file), "gradle", stories, req.specDir);
-      if (!methods?.size) return missingToolOutcome("gradle", "No active Gradle test in " + file, "Cite an active @Test method.");
-      for (const names of methods.values()) {
-        for (const name of names) {
-          const cls = name.slice(0, name.lastIndexOf("."));
-          if (!SAFE_GRADLE_FILTER_RE.test(cls) || (classes.has(cls) && classes.get(cls) !== file)) {
-            throw new Error("Ambiguous or invalid Gradle test class: " + cls);
-          }
-          classes.set(cls, file);
-          filters.add(SAFE_GRADLE_FILTER_RE.test(name) ? name : cls);
-        }
-      }
     }
-    const reports = () => gradleReports(req.root, target.moduleDir);
-    for (const staleXml of reports()) fs.unlinkSync(staleXml);
-    const args = [target.task, ...[...filters].flatMap((filter) => ["--tests", filter]), "--continue"];
-    return await runClassJunitRunner("gradle", gradleBin, args, req, performance.now(),
-      () => reports().map((file) => fs.readFileSync(file, "utf8")), classes);
+    const { args, reports, classes, missing } = gradleTestTasks(req);
+    if (missing) return missingToolOutcome("gradle", "No active Gradle test in " + missing, "Cite an active @Test method.");
+    const xmlFiles = () => [...reports].flatMap((dir) => gradleReports(req.root, dir));
+    const before = new Map(xmlFiles().map((file) => [file, fs.statSync(file, { bigint: true }).ctimeNs]));
+    return await runClassJunitRunner("gradle", gradleBin, [...args, "--continue"], req, performance.now(), () => xmlFiles()
+      .filter((file) => before.get(file) !== fs.statSync(file, { bigint: true }).ctimeNs)
+      .map((file) => fs.readFileSync(file, "utf8")), classes);
   },
 };
 

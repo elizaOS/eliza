@@ -25,7 +25,9 @@ import {
   cargoRunner,
   detectMissingPrebuildRemediation,
   foundryRunner,
+  gradleProjectPrefix,
   gradleRunner,
+  gradleTestTasks,
   parseCargoArtifactExecutables,
   parseCargoNextestJson,
   parseCargoTestOutput,
@@ -256,6 +258,35 @@ describe("qa/runners parsers and selection", () => {
 
     fs.chmodSync(gradlewPath, 0o755);
     expect(resolveSafeGradlewPath(root, path.join(root, "android"))).toBe(fs.realpathSync(gradlewPath));
+  });
+
+  it("uses the nested Gradle wrapper and scopes Android tasks, filters and reports to their modules", async () => {
+    const owner = "apps/phone/android/";
+    const source = owner + "modules/inbox/src/test/kotlin/InboxTest.kt";
+    const plain = owner + "core/src/test/kotlin/CoreTest.kt";
+    const device = owner + "modules/inbox/src/androidTest/kotlin/DeviceTest.kt";
+    const root = makeProject({
+      [owner + "settings.gradle.kts"]: 'include(":modules:inbox", ":core")',
+      [owner + "modules/inbox/build.gradle.kts"]: 'plugins { id("com.android.application") }',
+      [source]: "package mobile\nclass InboxTest",
+      [plain]: "package local\nclass CoreTest",
+      [device]: "class DeviceTest",
+    });
+    expect(gradleProjectPrefix(root, source, "apps/phone/")).toBe(owner);
+    const ownerDir = path.join(root, owner);
+    const req = { root, ownerDir, ownerRelPrefix: owner, testFiles: [source, plain], storiesByFile: new Map(), specDir: "spec" };
+    const { args, reports } = gradleTestTasks(req);
+    expect(args).toEqual([
+      ":modules:inbox:testDebugUnitTest", "--rerun", "--tests", "mobile.InboxTest",
+      ":core:test", "--rerun", "--tests", "local.CoreTest",
+    ]);
+    expect([...reports]).toEqual([
+      path.join(ownerDir, "modules/inbox/build/test-results/testDebugUnitTest"),
+      path.join(ownerDir, "core/build/test-results/test"),
+    ]);
+    const result = await gradleRunner.runBatch({ ...req, testFiles: [device] });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.remediation).toContain("connectedAndroidTest");
   });
 
   it("resolves Cargo workspace package names, targets, compiled artifacts, and pytest PYTHONPYCACHEPREFIX env", () => {
