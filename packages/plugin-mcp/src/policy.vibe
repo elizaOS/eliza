@@ -103,6 +103,12 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
   return undefined
 }
 
+function positionalArgs(args: readonly string[]): string[] {
+  return args.map((arg) => arg.trim()).filter((arg) => arg === "-" || (arg !== "" && !arg.startsWith("-")))
+}
+
+const STDIN_SCRIPT_COMMANDS = new Set(["node", "bun", "python", "python3", "deno"])
+
 export function validateStdioArgs(command: string, args: readonly string[]): string | undefined {
   for (const arg of args) {
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
@@ -112,6 +118,11 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   if (blockedFlags !== undefined) {
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
+  }
+  if (STDIN_SCRIPT_COMMANDS.has(normalized)) {
+    const positionals = positionalArgs(args)
+    const script = positionals[0] === "run" && (normalized === "deno" || normalized === "bun") ? positionals[1] : positionals[0]
+    if (script === "-") return `stdio argument "-" reads the program from stdin for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
