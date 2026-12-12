@@ -20,7 +20,7 @@ import {
   type SlackChannelRecord,
   type SlackConnection,
 } from "../src/index.vibe"
-import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { isAllowedSlackUploadUrl, waitOf } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -1086,6 +1086,12 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
+        assert.strictEqual(waitOf(""), 1)
+        assert.strictEqual(waitOf("  "), 1)
+        assert.strictEqual(waitOf("0x10"), 1)
+        assert.strictEqual(waitOf("1e2"), 1)
+        assert.strictEqual(waitOf("0"), 0)
+        assert.strictEqual(waitOf("90"), 60)
 
         const fakePort = new URL(slack.origin).port
         for (const rogueUrl of [
