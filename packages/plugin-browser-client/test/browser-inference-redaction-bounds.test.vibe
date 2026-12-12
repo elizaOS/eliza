@@ -1,0 +1,11 @@
+// spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"
+import { assert, it } from "@effect/vitest"
+import { prepareInferenceContent, redactTextValue } from "../src/inference.vibe"
+
+it('Keep inference redaction bounded and complete under malformed context (spec/browser/inference.md, "Story: Send each model call through my account\'s route with private text removed, and drop stale results")', () => {
+  let deep: Record<string, unknown> = { leaf: "x" }
+  for (let i = 0; i < 64; i += 1) deep = { next: deep }
+  assert.strictEqual(prepareInferenceContent("user", deep, { maxDepth: Number.NaN }).ok, false)
+  assert.strictEqual(redactTextValue("a b c", { rememberedTexts: [" "] }), "a b c")
+  assert.strictEqual(redactTextValue("secret and secret", { secretPatterns: [/secret/] }), "[REDACTED] and [REDACTED]")
+})

@@ -35,13 +35,15 @@ const MAX_WALK_DEPTH = 32
 
 export function redactTextValue(text: string, context: RedactionContext = {}): string {
   let out = text
-  const remembered = (context.rememberedTexts ?? []).filter((entry) => entry.length > 0).toSorted((a, b) => b.length - a.length)
+  const remembered = (context.rememberedTexts ?? []).filter((entry) => entry.trim().length > 0).toSorted((a, b) => b.length - a.length)
   for (const snippet of remembered) {
     if (out.includes(snippet)) out = out.split(snippet).join("[REDACTED]")
   }
   const patterns = context.secretPatterns ?? DEFAULT_SECRET_PATTERNS
   for (const pattern of patterns) {
-    out = out.replace(pattern, "[REDACTED]")
+    const global = pattern.global ? pattern : new RegExp(pattern.source, `${pattern.flags}g`)
+    global.lastIndex = 0
+    out = out.replace(global, "[REDACTED]")
   }
   return out
 }
@@ -100,7 +102,10 @@ export function prepareInferenceContent(role: "system" | "user" | "assistant" | 
     return { ok: true, contentKind: "PlainText", redaction: classifyContentRedaction("PlainText"), value: redactTextValue(value, context) }
   }
   if (typeof value === "object") {
-    const walked = walkStructured(value, context, new Set(), 0, context.maxDepth ?? MAX_WALK_DEPTH)
+    const maxDepth = context.maxDepth !== undefined && Number.isFinite(context.maxDepth) && context.maxDepth >= 0
+      ? Math.min(Math.floor(context.maxDepth), MAX_WALK_DEPTH)
+      : MAX_WALK_DEPTH
+    const walked = walkStructured(value, context, new Set(), 0, maxDepth)
     if (!walked.ok) return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: walked.reason }
     return { ok: true, contentKind: "StructuredText", redaction: classifyContentRedaction("StructuredText"), value: walked.value }
   }
