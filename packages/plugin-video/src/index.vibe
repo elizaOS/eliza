@@ -273,6 +273,14 @@ effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
   return loaded
 }
 
+// Numeric entities decode only to printable text: no C0/C1/DEL controls,
+// no surrogates, and no bidi format controls that could spoof the transcript.
+function printableEntity(code: number): boolean {
+  return code >= 32 && code <= 0x10ffff && !(code >= 0x7f && code <= 0x9f)
+    && !(code >= 0xd800 && code <= 0xdfff) && !(code >= 0x202a && code <= 0x202e)
+    && !(code >= 0x2066 && code <= 0x2069)
+}
+
 export function normalizeCaptionText(text: string): string {
   const blocks: string[][] = []
   let block: string[] = []
@@ -301,11 +309,11 @@ export function normalizeCaptionText(text: string): string {
         .replace(/\{\\[^}]*\}/g, "")
         .replace(/&#(\d+);/g, (entity, digits) => {
           const code = Number(digits)
-          return code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+          return printableEntity(code) ? String.fromCodePoint(code) : entity
         })
         .replace(/&#[xX]([0-9a-fA-F]+);/g, (entity, digits) => {
           const code = Number.parseInt(digits, 16)
-          return code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+          return printableEntity(code) ? String.fromCodePoint(code) : entity
         })
         .replace(/&nbsp;/g, " ")
         .replace(/&lt;/g, "<")
