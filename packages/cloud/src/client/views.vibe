@@ -48,7 +48,7 @@ const snapshotSubscriptionSchema = Schema.Struct({
   dunningEndsAt: Schema.NullOr(millis),
   revision,
   control: Schema.Struct({ action: wireControlActionSchema, eligible: Schema.Boolean, expectedSubscriptionRevision: revision })
-})
+}).check(Schema.makeFilter((subscription) => subscription.dunningEndsAt === null || subscription.dunningEndsAt >= subscription.periodStart))
 
 const snapshotGrantSchema = Schema.Struct({
   id,
@@ -104,7 +104,7 @@ const subscriptionCommandSchema = Schema.Struct({
   createdAt: millis
 })
 
-const commandsPageSchema = Schema.Struct({ observedAt: millis, items: Schema.Array(subscriptionCommandSchema), nextCursor: Schema.NullOr(Schema.String) })
+const commandsPageSchema = Schema.Struct({ observedAt: millis, items: Schema.Array(subscriptionCommandSchema), nextCursor: Schema.NullOr(Schema.String) }).check(Schema.makeFilter((page) => page.items.every((item) => item.createdAt <= page.observedAt)))
 
 const cents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
