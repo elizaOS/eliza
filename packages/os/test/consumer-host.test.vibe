@@ -5,26 +5,17 @@ import { ANDROID_ARM64_CPU_ARCH, ANDROID_ARM64_CPU_ARCH_I8MM, ANDROID_ARM64_KLEI
 import { consumerBuildNames, consumerImageNames, consumerPathNames, consumerPaths, withdrawnFromConsumers } from "../gen/os.effect.vibe"
 import * as buildEntry from "../src/build/index.vibe"
 import * as imageEntry from "../src/image/index.vibe"
-import { androidTools } from "./support/android-tools.ts"
+import { androidTools, capacitorDependencies } from "./support/android-tools.ts"
 import { scratch, writeTree } from "./support/scratch.vibe"
 
 module node {
   import { execFileSync } from "node:child_process"
-  import { createRequire } from "node:module"
   import path from "node:path"
   import { orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
 
   const ACCOUNT_JOURNEY = "ai.eliza.plugins.securestore.nativeonly.CloudDeviceAccountJourney"
   const ACCOUNT_SOURCES = ["android/secure-store/src/main/java", "test/fixtures/cloud-account", "test/drivers/java/media-checks/android-stubs"]
   const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java"
-
-  export function capacitorDependencies(source: string): string {
-    const resolve = createRequire(source).resolve
-    const android = resolve("@capacitor/android/package.json")
-    if (createRequire(android).resolve("@capacitor/core/package.json") !== resolve("@capacitor/core/package.json"))
-      throw new Error("The consumer must use the same Capacitor core as its Android module")
-    return path.resolve(android, "../../..")
-  }
 
   export function runNativeSuites(project: string, sdk: string, suites: readonly { name: string; suite: string }[]): void {
     const wrapper = process.platform === "win32" ? "gradlew.bat" : "gradlew"
@@ -39,7 +30,7 @@ module node {
     return JSON.parse(execFileSync(java, ["-cp", classpath, ACCOUNT_JOURNEY], { encoding: "utf8", timeout: 120_000 }))
   }
 }
-import { capacitorDependencies, runNativeSuites, walkDeviceAccount } from node
+import { runNativeSuites, walkDeviceAccount } from node
 
 interface ConsumerHost {
   readonly generateAndroidConsumerHost: (options: Readonly<Record<string, unknown>>) => void
@@ -199,7 +190,7 @@ it.effect.skipIf(nativeTools.kind === "missing")('Reject retired call updates an
     const path = try Path.Path
     const consumer = try scratch("native")
     const modules = nativeSuites.map(({ name }) => ({ name, source: { root: "upstream", path: `packages/os/android/${name}` } }))
-    const dependencies = try Effect.try(() => capacitorDependencies(import.meta.url))
+    const dependencies = try Effect.try(() => capacitorDependencies())
     assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules: [CAPACITOR, ...modules] }), "generated")
     const project = path.join(consumer, "android")
     if (nativeTools.kind === "present") try Effect.try(() => runNativeSuites(project, nativeTools.sdk, nativeSuites))
