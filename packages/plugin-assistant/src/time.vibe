@@ -144,7 +144,7 @@ module node {
   }
 }
 
-const clockText = /^([01]\d|2[0-3]):([0-5]\d)$/u
+const clockText = /^([01]?\d|2[0-3]):([0-5]\d)$/u
 
 export function minuteOf(text: string): number | undefined {
   const clock = clockText.exec(text.trim())
