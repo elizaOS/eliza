@@ -24,7 +24,12 @@ export function parseWebResourceAddress(value: string): URL | undefined {
   }
   if (
     !url.hostname.startsWith("[")
-    && labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/iu.test(label))
+    && (url.hostname.length > 253
+      || labels.some(
+        (label) =>
+          label.length > 63
+          || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/iu.test(label),
+      ))
   ) {
     return
   }
@@ -33,7 +38,7 @@ export function parseWebResourceAddress(value: string): URL | undefined {
 
 export function containsResourceAddress(text: string): boolean {
   return (
-    /\b[a-z][a-z0-9+.-]*:\/\/\S*/iu.test(text)
+    /\bhttps?:\/\/\S*/iu.test(text)
     || text
       .split(/\s+/u)
       .some(

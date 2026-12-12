@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { containsResourceAddress, parseWebResourceAddress } from "../src/utils/resource-address.vibe"
+
+it.effect("only http(s) addresses count as web resource addresses, with DNS-sized labels (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")", () =>
+  effect {
+    assert.notStrictEqual(parseWebResourceAddress("example.com/path"), undefined)
+    assert.strictEqual(parseWebResourceAddress(`https://${"a".repeat(64)}.example.com`), undefined)
+    assert.strictEqual(containsResourceAddress("see https://example.com/x"), true)
+    assert.strictEqual(containsResourceAddress("see file:///etc/passwd"), false)
+    assert.strictEqual(containsResourceAddress("see ftp://example.com/x"), false)
+  })
