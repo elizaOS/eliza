@@ -165,7 +165,7 @@ const WireStaged = Schema.Struct({
 function recordOf(row: typeof WireEntry.Type): string | null {
   if (!isStagedRecordKind(row.kind)) return null
   const key = row.kind === "thread" ? row.target?.threadId : row.target?.id
-  return typeof key === "string" && key.length <= 64 ? key : null
+  return typeof key === "string" && key.length > 0 && key.length <= 64 ? key : null
 }
 
 function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
@@ -199,7 +199,7 @@ export effect function parseStagedDeletion(plugin: string, method: string, kind:
 
 export function hiddenRecords(entries: readonly DeferredDeletionEntry[], kind: StagedRecordKind): ReadonlySet<string> {
   const wanted = KINDS[kind]
-  return new Set(entries.flatMap((entry) => (entry.kind === wanted && entry.record !== null && hiddenFromList(entry.phase, entry.window) ? [entry.record] : [])))
+  return new Set(entries.flatMap((entry) => (entry.kind === wanted && entry.record !== null && entry.record !== "" && hiddenFromList(entry.phase, entry.window) ? [entry.record] : [])))
 }
 
 export function noticeOf(entry: DeferredDeletionEntry): DeletionNotice {
