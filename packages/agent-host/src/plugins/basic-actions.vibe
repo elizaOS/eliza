@@ -41,6 +41,33 @@ const float = (value: number): Num => ({ kind: "Float", value })
 const toFloat = (n: Num): number => n.kind === "Int" ? Number(n.value) : n.value
 const digits = (value: bigint): number => (value < 0n ? -value : value).toString().length
 
+function ratio(left: bigint, right: bigint): number {
+  if (left === 0n) return 0
+  const a = (left < 0n ? -left : left).toString()
+  const b = (right < 0n ? -right : right).toString()
+  const head = (text: string) => Number(text.slice(0, 17))
+  let exponent = (a.length - Math.min(17, a.length)) - (b.length - Math.min(17, b.length))
+  // Normalize the head ratio into [1, 10) and apply the exponent in chunks:
+  // a single 10 ** exponent overflows to Infinity for exponent > 308 even
+  // when a head ratio below 1 keeps the true quotient finite.
+  let mantissa = head(a) / head(b)
+  const shift = Math.floor(Math.log10(mantissa))
+  mantissa /= 10 ** shift
+  exponent += shift
+  let scaled = mantissa
+  while (exponent > 0) {
+    const step = Math.min(300, exponent)
+    scaled *= 10 ** step
+    exponent -= step
+  }
+  while (exponent < 0) {
+    const step = Math.min(300, -exponent)
+    scaled /= 10 ** step
+    exponent += step
+  }
+  return (left < 0n) === (right < 0n) ? scaled : -scaled
+}
+
 function skip(cursor: Cursor): string | undefined {
   while (cursor.pos < cursor.src.length && /\s/.test(cursor.src[cursor.pos] ?? "")) cursor.pos++
   return cursor.src[cursor.pos]
@@ -112,6 +139,9 @@ effect function product(cursor: Cursor): Num!ExpressionRefused {
     } else if (left.kind === "Int" && right.kind === "Int" && op === "%") {
       if (right.value === 0n) throw refused(cursor, { kind: "DivisionByZero" })
       left = try integer(cursor, left.value % right.value)
+    } else if (left.kind === "Int" && right.kind === "Int" && op === "/") {
+      if (right.value === 0n) throw refused(cursor, { kind: "DivisionByZero" })
+      left = left.value % right.value === 0n ? try integer(cursor, left.value / right.value) : float(ratio(left.value, right.value))
     } else {
       const divisor = toFloat(right)
       if (divisor === 0) throw refused(cursor, { kind: "DivisionByZero" })
