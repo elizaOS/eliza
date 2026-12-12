@@ -1,0 +1,36 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { resolveRetryConfig } from "../src/utils/retry.vibe"
+
+it("retry config defaults are clamped and NaN defaults resolve to safe values (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    {
+      nanAttempts: resolveRetryConfig({ attempts: Number.NaN, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 }),
+      nanDelaysAndJitter: resolveRetryConfig({ attempts: 4, minDelayMs: Number.NaN, maxDelayMs: Number.NaN, jitter: Number.NaN }),
+      nanMaxDelay: resolveRetryConfig({ attempts: 4, minDelayMs: 300, maxDelayMs: Number.NaN, jitter: 0 }),
+      jitterAboveRange: resolveRetryConfig({ attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 5 }),
+      jitterInfinite: resolveRetryConfig({ attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: Number.POSITIVE_INFINITY }),
+      jitterBelowRange: resolveRetryConfig({ attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: -1 }),
+      ordinary: resolveRetryConfig({ attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 }),
+      overrides: resolveRetryConfig(
+        { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
+        { attempts: 2, jitter: 0.5 },
+      ),
+      nanOverride: resolveRetryConfig(
+        { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
+        { attempts: Number.NaN, jitter: 2 },
+      ),
+    },
+    {
+      nanAttempts: { attempts: 1, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
+      nanDelaysAndJitter: { attempts: 4, minDelayMs: 0, maxDelayMs: 0, jitter: 0 },
+      nanMaxDelay: { attempts: 4, minDelayMs: 300, maxDelayMs: 300, jitter: 0 },
+      jitterAboveRange: { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 1 },
+      jitterInfinite: { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 1 },
+      jitterBelowRange: { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
+      ordinary: { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
+      overrides: { attempts: 2, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0.5 },
+      nanOverride: { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 1 },
+    },
+  )
+})
