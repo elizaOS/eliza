@@ -86,7 +86,7 @@ const run = async () => {
   if (whole && process.argv[process.argv.indexOf("--model") + 1] !== "claude-sonnet-4.6") process.exit(9)
   const write = (record) => new Promise((resolve) => process.stdout.write(JSON.stringify(record) + "\n", resolve))
   if (whole) {
-    await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn" })
+    await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn", modelUsage: { "claude-sonnet-4-6": { inputTokens: 10, outputTokens: 5 }, "claude-haiku-4-5": { inputTokens: 2, outputTokens: 3 } } })
     return
   }
   const event = (payload) => write({ type: "stream_event", event: payload })
@@ -106,7 +106,7 @@ const run = async () => {
   const text = part.repeat(96)
   await event({ type: "message_stop" })
   await write({ type: "assistant", message: { content: [{ type: "text", text }] } })
-  await write({ type: "result", subtype: "success", result: text, stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 84000 } } })
+  await write({ type: "result", subtype: "success", result: text, stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 10, outputTokens: 80000 }, "claude-haiku-4-5": { inputTokens: 2, outputTokens: 4000 } } })
 }
 void run()
 `, { mode: 0o755 })
@@ -393,8 +393,14 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
 describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive")', () => {
   it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     await withClaudeFixture(async () => {
-      const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
+      const events: Array<{ type: string; payload: unknown }> = []
+      const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" }, events)
       assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000 }), "whole reply")
+      await Promise.resolve()
+      assert.deepStrictEqual(
+        events.map((event) => (event.payload as { tokens?: unknown }).tokens),
+        [{ prompt: 12, completion: 8, total: 20 }],
+      )
       const aboveCapacity = await handleTextSmall(runtime, {
         prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_001,
       }).then(() => undefined, (error: unknown) => error)
