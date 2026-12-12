@@ -1,0 +1,14 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { scoreInboxMessages } from "../src/inbox/priority-scoring.vibe"
+
+it.effect('Bound priority scoring concurrency and model name to readable values (spec/inbox/triage.md, Triage cross-channel messages once)', effect () => {
+  const runtime = {
+    agentId: "agent-1",
+    useModel: async () => JSON.stringify({ scores: [{ id: "m1", score: 92, category: "important", flags: ["urgent"] }] }),
+  } as never
+  const scores = try scoreInboxMessages(runtime, [
+    { id: "m1", senderName: "Alice", channel: "gmail", snippet: "Urgent invoice" },
+  ], { concurrency: Number.NaN, model: "  " })
+  try Effect.try(() => assert.strictEqual(scores.get("m1")?.score, 92))
+})

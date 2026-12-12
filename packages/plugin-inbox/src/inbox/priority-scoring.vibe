@@ -149,7 +149,8 @@ export effect function scoreInboxMessages(
 ): Map<string, PriorityScore | null>!! {
   const results = new Map<string, PriorityScore | null>()
   if (messages.length === 0) return results
-  const modelId = opts.model ?? "TEXT_SMALL"
+  const namedModel = opts.model?.trim()
+  const modelId = namedModel ? namedModel : "TEXT_SMALL"
   const uncached: PriorityScoringMessage[] = []
   for (const msg of messages) {
     const cached = cacheGet(runtime, cacheKey(runtime, msg, modelId, opts))
@@ -161,7 +162,9 @@ export effect function scoreInboxMessages(
   for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
     batches.push(uncached.slice(i, i + BATCH_SIZE))
   }
-  const concurrency = Math.max(1, Math.min(8, Math.floor(opts.concurrency ?? DEFAULT_CONCURRENCY)))
+  const concurrency = opts.concurrency !== undefined && Number.isFinite(opts.concurrency)
+    ? Math.max(1, Math.min(8, Math.floor(opts.concurrency)))
+    : DEFAULT_CONCURRENCY
   const scoredBatches = try Effect.forEach(batches, (batch) => scoreBatch(runtime, batch, modelId, opts), { concurrency })
   for (const map of scoredBatches) {
     for (const [id, score] of map) results.set(id, score)
