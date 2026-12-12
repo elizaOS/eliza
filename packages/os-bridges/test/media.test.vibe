@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { MalformedReply } from "../src/bridges/bridge.vibe"
 import { photosClient, photosPlugin, selectedDocumentsClient, UnconfirmedRow } from "../src/bridges/media.vibe"
+import { AlbumList } from "../src/bridges/media.schema.vibe"
 
 module android {
   import type { PhotosPlugin, SelectedDocumentsPlugin } from "../src/bridges/definitions/media.ts"
@@ -297,4 +298,13 @@ it.live("Page my photos with a cursor, trash two, delete only the confirmed tras
       unregistered: "unavailable DevicePhotos.albums",
     },
   ))
+})
+
+it.effect("Refuse an album listing whose count or members disagree with themselves (spec/os/android/media/albums.md, \"There are at most 24 albums of at most 200 members, each key once\")", () => effect {
+  const album = (count: number, memberIds: string[]) => ({ items: [{ id: "a1", name: "Trip", revision: "r1", count, memberIds }] })
+  const decode = (value: unknown) => Schema.decodeUnknownOption(AlbumList)(value)._tag
+  assert.deepStrictEqual(
+    [decode(album(2, ["m1"])), decode(album(2, ["m1", "m1"])), decode(album(2, ["m1", "m2"])), decode(album(0, []))],
+    ["None", "None", "Some", "Some"],
+  )
 })
