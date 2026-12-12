@@ -123,7 +123,13 @@ module node {
     '      if (text === "fix the bug") { writeFileSync("README.md", "fixed"); execFileSync("git", ["add", "README.md"]); writeFileSync("fresh.ts", "export const added = true") }',
     '      if (text === "invalid-object") { send({ jsonrpc: "2.0", id: msg.id }); return }',
     '      if (text === "crash") process.exit(3)',
-    '      if (text === "stderr_exit") { process.stderr.write("fatal adapter failure\\n"); process.exit(42) }',
+    '      if (text === "stderr_exit") {',
+    '        writeFileSync(2, "fatal adapter failure\\n")',
+    '        if (process.platform === "win32") process.exit(42)',
+    '        const child = spawn("/bin/sh", ["-c", "echo ready; exec sleep 5"], { stdio: ["ignore", "pipe", "inherit"] })',
+    '        child.stdout.once("data", () => process.exit(42))',
+    '        return',
+    '      }',
     '      if (text === "garbage") { process.stdout.write("not-json-at-all\\n"); return }',
     '      if (text === "hang") return',
     '      if (text === "resist") {',
@@ -866,11 +872,16 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   }, Effect.promise(() => rejectedPool.stop()))
   assert.strictEqual(rejectedPool.getCapacity().activeWorkers, 0)
   removeTempDir(outside)
-  const missing = transport.spawn({ ...session, id: "sess-missing" }, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
+  const absent = { ...session, id: "sess-missing" }
+  acp.store.create(absent)
+  try acp.admissionStep({ type: "spawnWorker" })
+  const missing = transport.spawn(absent, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
   const missingFailure = try Effect.flip(tryPromise({
-    try: () => transport.prompt({ ...session, id: "sess-missing" }, "hello"),
+    try: () => transport.prompt(absent, "hello"),
     catch: (cause) => new ChildSessionFailure({ childId: "sess-missing", reason: cause instanceof Error ? cause.message : String(cause) }),
   }))
+  try tryPromise(() => transport.close(absent))
+  assert.strictEqual(acp.getSession(absent.id)?.status, "errored")
   removeTempDir(dir)
   try Effect.try(() => {
     assert.strictEqual(done.output, "did: fix the bug")
@@ -1430,7 +1441,7 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       try spawnReal("sess-exit42")
       const exitErr = try Effect.flip(acp.sendPromptEffect("sess-exit42", "stderr_exit"))
       const afterExit = acp.getSession("sess-exit42")
-      const capAfterExit = acp.getCapacity().activeWorkers
+      assert.strictEqual(acp.getCapacity().activeWorkers, 0)
 
       try spawnReal("sess-garbage")
       const garbageErr = try Effect.flip(acp.sendPromptEffect("sess-garbage", "garbage"))
@@ -1473,7 +1484,6 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
         assert.ok(exitErr.reason.includes("code 42"))
         assert.ok(exitErr.reason.includes("fatal adapter failure"))
         assert.strictEqual(afterExit?.status, "errored")
-        assert.strictEqual(capAfterExit, 0)
         assert.ok(garbageErr.reason.includes("not JSON-RPC"))
         assert.strictEqual(afterGarbage?.status, "errored")
         assert.strictEqual(capAfterGarbage, 0)

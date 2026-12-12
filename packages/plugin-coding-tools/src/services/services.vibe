@@ -204,19 +204,19 @@ module node {
       const deadline = AbortSignal.timeout(options.timeoutMs)
       const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline
       const { child, kill } = startChild(executable, args, options.cwd)
-      child.stdin.end()
+      child.stdin?.end()
       let failure: { outcome: "cancelled" | "timed_out" | "output_overflow" | "spawn_failed"; errorCode?: string; message?: string } | undefined
       const stop = (reason: NonNullable<typeof failure>) => {
         if (failure) return
         failure = reason
         kill()
-        child.stdout.destroy()
-        child.stderr.destroy()
+        child.stdout?.destroy()
+        child.stderr?.destroy()
       }
       const capture = (stream: typeof child.stdout) => {
         let remaining = options.maxBuffer ?? 8 * 1024 * 1024
         const chunks: Buffer[] = []
-        stream.on("data", (chunk: Buffer) => {
+        stream?.on("data", (chunk: Buffer) => {
           if (failure) return
           chunks.push(chunk.subarray(0, remaining))
           remaining -= chunk.length
@@ -270,9 +270,9 @@ module node {
     const { executable, args } = shellCommand(command)
     const { child, kill } = startChild(executable, args, cwd)
     let hasExited = false
-    child.stdout.setEncoding("utf8").on("data", onStdout)
-    child.stderr.setEncoding("utf8").on("data", onStderr)
-    child.stdin.on("error", (err) => onStderr(err.message))
+    child.stdout?.setEncoding("utf8").on("data", onStdout)
+    child.stderr?.setEncoding("utf8").on("data", onStderr)
+    child.stdin?.on("error", (err) => onStderr(err.message))
     child.on("close", (code, sig) => {
       if (hasExited) return
       hasExited = true
@@ -286,7 +286,7 @@ module node {
     return {
       pid: child.pid,
       writeStdin: (text: string) => {
-        if (hasExited || !child.stdin.writable || child.stdin.writableNeedDrain) return false
+        if (hasExited || !child.stdin?.writable || child.stdin.writableNeedDrain) return false
         child.stdin.write(text, "utf8")
         return true
       },
