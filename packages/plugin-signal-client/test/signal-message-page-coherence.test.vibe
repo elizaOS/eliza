@@ -1,0 +1,18 @@
+// spec/signal/chats.md, "The chat list holds the credential revision, selection, ticketed read, pagination cursors, mutation attempt, chat sets and counts"
+import { assert, it } from "@effect/vitest"
+import { SignalDeviceWire, SignalMessagePageWire, SignalMessageWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Signal message edited before it was sent or naming one reaction twice, and a page naming one message twice (spec/signal/chats.md, "The chat list holds the credential revision, selection, ticketed read, pagination cursors, mutation attempt, chat sets and counts")', effect () => {
+  const message = { id: 1, chat: "note:self", senderId: "aci-1", timestamp: 200, text: "hello", out: false, reactions: [{ emoji: "heart", count: 1, chosen: false }] }
+  const device = { deviceId: 1, name: "Phone", isPrimary: true, createdAt: 1000, lastSeenAt: 2000 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(SignalMessageWire)(message)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SignalMessageWire)({ ...message, reactions: [message.reactions[0], message.reactions[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalMessageWire)({ ...message, editedAt: 100 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalMessageWire)({ ...message, replyTo: 9, quote: { id: 8, author: "aci-2", text: "earlier" } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalDeviceWire)(device)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SignalDeviceWire)({ ...device, lastSeenAt: 500 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalMessagePageWire)({ messages: [message], cursor: "", unread: 0, readUpTo: 1 })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SignalMessagePageWire)({ messages: [message, message], cursor: "", unread: 0, readUpTo: 1 })._tag, "None")
+  })
+})

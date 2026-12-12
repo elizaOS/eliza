@@ -94,7 +94,11 @@ export const SignalMessageWire = Schema.Struct({
   deletedForMe: Schema.optionalKey(Schema.Boolean),
   deletedForEveryone: Schema.optionalKey(Schema.Boolean),
   forwarded: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((message: { readonly timestamp: number; readonly replyTo?: number; readonly quote?: { readonly id: number }; readonly editedAt?: number; readonly reactions: ReadonlyArray<{ readonly emoji: string }>; readonly attachments?: ReadonlyArray<{ readonly id: string }> }) =>
+  new Set(message.reactions.map((reaction) => reaction.emoji)).size === message.reactions.length &&
+  new Set((message.attachments ?? []).map((attachment) => attachment.id)).size === (message.attachments ?? []).length &&
+  (message.editedAt === undefined || message.editedAt >= message.timestamp) &&
+  (message.quote === undefined || message.replyTo === undefined || message.quote.id === message.replyTo)))
 
 export const SignalGroupMemberWire = Schema.Struct({
   aci: Text,
@@ -131,7 +135,10 @@ export const SignalChatWire = Schema.Struct({
   members: Schema.optionalKey(Schema.Array(SignalGroupMemberWire)),
   typing: Schema.optionalKey(Schema.Boolean),
   lastMessage: Schema.optionalKey(SignalMessageWire),
-})
+}).check(Schema.makeFilter((chat: { readonly chat: string; readonly isMember: boolean; readonly isAdmin: boolean; readonly memberCount?: number; readonly members?: ReadonlyArray<unknown>; readonly lastMessage?: { readonly chat: string } }) =>
+  (!chat.isAdmin || chat.isMember) &&
+  (chat.memberCount === undefined || chat.members === undefined || chat.memberCount >= chat.members.length) &&
+  (chat.lastMessage === undefined || chat.lastMessage.chat === chat.chat)))
 
 export const SignalDeviceWire = Schema.Struct({
   deviceId: Positive,
@@ -139,7 +146,7 @@ export const SignalDeviceWire = Schema.Struct({
   isPrimary: Schema.Boolean,
   createdAt: Count,
   lastSeenAt: Count,
-})
+}).check(Schema.makeFilter((device: { readonly createdAt: number; readonly lastSeenAt: number }) => device.lastSeenAt >= device.createdAt))
 
 export const SignalSafetyNumberWire = Schema.Struct({
   chat: SignalChatIdWire,
@@ -205,20 +212,25 @@ export const SignalChatPageWire = Schema.Struct({
   unread: Count,
   requests: Count,
   now: Count,
-})
+}).check(Schema.makeFilter((page: { readonly chats: ReadonlyArray<{ readonly chat: string }>; readonly found: number }) =>
+  page.found >= page.chats.length &&
+  new Set(page.chats.map((chat) => chat.chat)).size === page.chats.length))
 
 export const SignalMessagePageWire = Schema.Struct({
   messages: Schema.Array(SignalMessageWire),
   cursor: Text,
   unread: Count,
   readUpTo: Count,
-})
+}).check(Schema.makeFilter((page: { readonly messages: ReadonlyArray<{ readonly chat: string; readonly id: number }> }) =>
+  new Set(page.messages.map((message) => JSON.stringify([message.chat, message.id]))).size === page.messages.length))
 
 export const SignalSearchPageWire = Schema.Struct({
   messages: Schema.Array(SignalMessageWire),
   chats: Schema.Array(SignalChatWire),
   cursor: Text,
-})
+}).check(Schema.makeFilter((page: { readonly messages: ReadonlyArray<{ readonly chat: string; readonly id: number }>; readonly chats: ReadonlyArray<{ readonly chat: string }> }) =>
+  new Set(page.messages.map((message) => JSON.stringify([message.chat, message.id]))).size === page.messages.length &&
+  new Set(page.chats.map((chat) => chat.chat)).size === page.chats.length))
 
 export const SignalOutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
 
