@@ -1,0 +1,11 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import { boundedBytes } from "../src/providers/bounded-body.vibe"
+
+it.effect("a NaN or negative provider body cap is refused before reading (spec/cloud/index.md, "Story: Connect Google mail and calendar")", () =>
+  effect {
+    const refused = boundedBytes({ headers: {} } as never, Number.NaN) catch (failure) => failure._tag
+    assert.strictEqual(refused, "ProviderBodyTooLarge")
+    const negative = boundedBytes({ headers: {} } as never, -1) catch (failure) => failure._tag
+    assert.strictEqual(negative, "ProviderBodyTooLarge")
+  })
