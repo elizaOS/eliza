@@ -196,9 +196,11 @@ schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; conn
 schema Choice { packageName: string; label: string }
 schema Choices { apps: Choice[] }
 schema HistoryRow { id: string; appLabel: string; at: number; state: string }
-schema History { items: HistoryRow[] }
+const UniqueHistory = Schema.mutable(Schema.Array(HistoryRow)).check(Schema.makeFilter((items) => new Set(items.map((item) => item.id)).size === items.length))
+schema History { items: UniqueHistory }
 schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
-schema Rows { items: Row[]; scope: string }
+const UniqueRows = Schema.mutable(Schema.Array(Row)).check(Schema.makeFilter((items) => new Set(items.map((item) => item.id)).size === items.length))
+schema Rows { items: UniqueRows; scope: string }
 schema Outcome { id: string; status: "requested" | "unavailable" }
 schema Outcomes { outcomes: Outcome[] }
 const Done = Schema.Unknown
