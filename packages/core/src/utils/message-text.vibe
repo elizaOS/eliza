@@ -50,10 +50,11 @@ export function getUserMessageText(
   const contentObject = content && typeof content === "object"
     ? (content as { currentMessageText?: unknown; text?: unknown })
     : null
+  const currentMessageText = contentObject?.currentMessageText
   const raw = typeof content === "string"
     ? content
-    : typeof contentObject?.currentMessageText === "string"
-    ? contentObject.currentMessageText
+    : typeof currentMessageText === "string" && currentMessageText.trim()
+    ? currentMessageText
     : typeof contentObject?.text === "string"
     ? contentObject.text
     : ""

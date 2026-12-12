@@ -1,0 +1,20 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getUserMessageText } from "../src/utils/message-text.vibe"
+
+it('getUserMessageText falls through a blank currentMessageText to the message text (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(
+    getUserMessageText({ content: { currentMessageText: "   ", text: "hello" } }),
+    "hello",
+  )
+  assert.strictEqual(
+    getUserMessageText({ content: { currentMessageText: "", text: "hi" } }),
+    "hi",
+  )
+  assert.strictEqual(
+    getUserMessageText({ content: { currentMessageText: " real ", text: "other" } }),
+    "real",
+  )
+  assert.strictEqual(getUserMessageText({ content: { text: "only" } }), "only")
+  assert.strictEqual(getUserMessageText({ content: { currentMessageText: "  " } }), "")
+})
