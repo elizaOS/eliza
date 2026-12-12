@@ -187,7 +187,9 @@ schema Status { status: string }
 schema Presentation { protocol: number }
 schema Route { scope: string; origin: string; ownerId: string; agentId: string; workflowId: string; runId: string; versionId: string }
 schema Suspended { id: string; bindingHash: string; expiresAt: number; route: Route }
-schema OwnerFence { withdrawn: number; suspended: Suspended[] }
+const Withdrawn = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const UniqueSuspended = Schema.mutable(Schema.Array(Suspended)).check(Schema.makeFilter((notices) => new Set(notices.map((notice) => notice.id)).size === notices.length))
+schema OwnerFence { withdrawn: Withdrawn; suspended: UniqueSuspended }
 const Tap = Schema.Record(Schema.String, Schema.Unknown)
 schema Channel { id: string; name: string; importance: number; blocked: boolean; groupBlocked: boolean }
 schema Delivery { appEnabled: boolean; permissionGranted: boolean; interruption: "all" | "priority" | "alarms" | "none" | "unknown"; channels: Channel[]; scope: string }
