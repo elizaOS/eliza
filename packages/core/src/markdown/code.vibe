@@ -191,7 +191,7 @@ export function unwrapWholeCodeFence(
   const spans = value.includes("\n") ? parseClosedFenceSpans(value) : []
   if (spans.length > 1) return {}
   const span = spans[0]
-  if (span && (span.start !== 0 || span.end !== value.length)) return {}
+  if (span && (span.start !== 0 || !/^\r?\n?$/.test(value.slice(span.end)))) return {}
 
   let formalBody: string | undefined
   if (span) {
