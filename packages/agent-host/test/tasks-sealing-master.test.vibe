@@ -1,0 +1,14 @@
+// spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account"
+import { assert, it } from "@effect/vitest"
+import { deriveTaskKeys } from "../src/tasks/sealing.vibe"
+
+it.effect('An all-zero task storage master key is refused, including a wiped buffer reused for a second scope (spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account")', effect () => {
+  const scope = { account: "owner-1", namespace: "tasks" }
+  const master = new Uint8Array(32).fill(7)
+  const outcomes = [
+    (() => { try { deriveTaskKeys(master, scope); return "derived" } catch { return "refused" } })(),
+    (() => { try { deriveTaskKeys(master, scope); return "derived" } catch { return "refused" } })(),
+    (() => { try { deriveTaskKeys(new Uint8Array(32), scope); return "derived" } catch { return "refused" } })(),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(outcomes, ["derived", "refused", "refused"]))
+})
