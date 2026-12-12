@@ -453,6 +453,32 @@ journey(`An alarm set during the repeated hour can still ring at the upcoming oc
   }
 })
 
+journey(`Dismissing or missing a repeating alarm on the fall-back night advances past the repeated hour, not into its second pass (${stories.manage}; ${stories.ring})`, async (dir) => {
+  const due = Date.UTC(2026, 9, 25, 0, 30)
+  const nextDay = Date.UTC(2026, 9, 26, 1, 30)
+  const agent = await startAgent(dir, undefined, Date.UTC(2026, 9, 24, 12, 0), "Europe/Berlin")
+  try {
+    const set = await run(agent.phone.alarm({ type: "create", hour: 2, minute: 30, daysMask: 127, snoozeMinutes: 10, vibrate: true, label: "Daily", sound: "Radar" }))
+    assert.deepInclude(set.alarms.items[0], { phase: "Idle", fireAt: due })
+    agent.at(due)
+    assert.deepInclude((await run(agent.phone.snapshot())).alarms.items[0], { phase: "Ringing", fireAt: due })
+    agent.at(due + 5 * minute)
+    const dismissed = await run(agent.phone.alarm({ type: "dismiss", id: 1 }))
+    assert.deepInclude(dismissed.alarms.items[0], { enabled: true, phase: "Idle", fireAt: nextDay })
+  } finally {
+    await agent.stop()
+  }
+
+  const missed = await startAgent(`${dir}/missed`, undefined, Date.UTC(2026, 9, 24, 12, 0), "Europe/Berlin")
+  try {
+    await run(missed.phone.alarm({ type: "create", hour: 2, minute: 30, daysMask: 127, snoozeMinutes: 10, vibrate: true, label: "Daily", sound: "Radar" }))
+    missed.at(due + 10 * minute)
+    assert.deepInclude((await run(missed.phone.snapshot())).alarms.items[0], { enabled: true, phase: "Idle", missed: true, fireAt: nextDay })
+  } finally {
+    await missed.stop()
+  }
+})
+
 journey(`A kept Clock file that cannot be read is set aside, and the agent starts with Clock all the same (${stories.manage})`, async (dir) => {
   const torn = keepIn(dir, "clock", "alarms.json", '{"issued": 2, "items": [')
   const agent = await startAgent(dir)
