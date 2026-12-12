@@ -1,0 +1,14 @@
+// spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"
+import { assert, it } from "@effect/vitest"
+import { explainedGapIdentity, parseBrowserActivity } from "../src/manual-activity.vibe"
+
+it('Read only a uuid-shaped gap id as a manual-activity gap (spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser\'s record leaves it uncertain")', () => {
+  const parsed = parseBrowserActivity({
+    events: [],
+    overflow: false,
+    captureGap: true,
+    gapIds: ["------------------------------------", "a".repeat(36), "123e4567-e89b-12d3-a456-426614174000"],
+  })
+  assert.deepStrictEqual(parsed.record.gapIds.map((gap) => gap.lowerHexOrHyphen), [false, false, true])
+  assert.notStrictEqual(explainedGapIdentity(1, "a:b", "c"), explainedGapIdentity(1, "a", "b:c"))
+})
