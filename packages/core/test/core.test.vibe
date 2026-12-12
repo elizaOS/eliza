@@ -1508,6 +1508,40 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       [consumerPending.first, consumerPending.thrown !== undefined, failedResponses().length, successResponses().length],
       ["partial", true, 4, 0],
     ))
+    const slowTextGate = Promise.withResolvers<string>()
+    const slowStream = () => ({
+      textStream: (async function* (): AsyncGenerator<string> {
+        yield "one"
+        yield "two"
+        yield "three"
+      })(),
+      text: slowTextGate.promise,
+      usage: Promise.resolve(undefined),
+      finishReason: Promise.resolve("stop"),
+    })
+    try host(() => runtime.registerPlugin({ name: "j03-slow-consumer", description: "j03", priority: 0, models: { [ModelType.TEXT_LARGE]: async () => slowStream() } }))
+    const slowConsumed = try host(() => Promise.resolve(runWithTrajectoryContext(
+      { trajectoryId: "j03-slow-consumer", trajectoryStepId: "j03-slow-consumer-step" },
+      async () => {
+        const result = await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "slow consumer", stream: true } as never, "j03-slow-consumer") as {
+          textStream: AsyncIterable<string>
+        }
+        const chunks: string[] = []
+        for await (const chunk of result.textStream) {
+          chunks.push(chunk)
+          if (chunks.length === 1) slowTextGate.resolve("onetwothree")
+          await Effect.runPromise(Effect.sleep("25 millis"))
+        }
+        return { chunks }
+      },
+    )))
+    answered.push(`useModel:${ModelType.TEXT_LARGE}`)
+    try sleep("50 millis")
+    try Effect.try(() => assert.deepStrictEqual(
+      [slowConsumed.chunks, truncatedResponses().filter((response) => response === "onetwothree").length, truncatedResponses().filter((response) => response === "one" || response === "onetwo").length],
+      [["one", "two", "three"], 1, 0],
+    ))
+    try host(() => runtime.unloadPlugin("j03-slow-consumer"))
     try host(() => runtime.unloadPlugin("j03-truncated"))
     try host(() => runtime.unloadPlugin("j03-broken-stream"))
     try host(() => runtime.unloadPlugin("j03-consumer-throw"))

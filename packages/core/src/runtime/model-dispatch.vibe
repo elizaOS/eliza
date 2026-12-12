@@ -2172,6 +2172,7 @@ function wrapUndeliveredStream(
     return finishReason
   })
   const record: StreamRecord = { core: run.core, args, recording: attempt.recording, chunks: [], done: false }
+  const iteration: StreamIteration = { phase: "fresh", inner: undefined }
   runFork(effect {
     const settled = map(
       all([foreign(() => source.text), foreign(() => checkedFinishReason)], { concurrency: "unbounded" }),
@@ -2180,12 +2181,13 @@ function wrapUndeliveredStream(
       try recordStreamFailure(record, thrownValue(failure))
       return undefined
     }
-    if (settled && record.chunks.length === 0 && settled.text) {
-      record.chunks.push(settled.text)
+    if (settled && iteration.phase !== "open") {
+      if (record.chunks.length === 0 && settled.text) {
+        record.chunks.push(settled.text)
+      }
+      try recordStreamOnce(record)
     }
-    if (settled) try recordStreamOnce(record)
   })
-  const iteration: StreamIteration = { phase: "fresh", inner: undefined }
   const serial = Semaphore.makeUnsafe(1).withPermits(1)
   const textStream: AsyncIterableIterator<string> = {
     [Symbol.asyncIterator]: () => textStream,
