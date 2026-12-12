@@ -116,6 +116,7 @@ export effect function openModelBinding() {
     const parsed = decodePush(body)
     if (parsed._tag !== "Some") return { status: 400, body: { error: "malformed" } }
     const { version, credential, expiresAt, account } = parsed.value
+    if (expiresAt <= Date.now()) return { status: 400, body: { error: "malformed" } }
     const owner = { tag: "SignedIn", userId: account.userId, organizationId: account.organizationId } as const
     const verdict = pushVerdict(try models.get(), version, owner)
     if (verdict !== "PushAccepted") return { status: 409, body: { error: "credential_refused", reason: refusals[verdict] } }
