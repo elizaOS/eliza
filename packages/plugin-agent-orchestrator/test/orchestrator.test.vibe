@@ -77,18 +77,18 @@ module node {
   }
 
   /** @throws {never} */
-  export function createDeferredPrompt(): {
-    promise: Promise<{ readonly output: string; readonly stopReason: string }>
-    release: (value: { readonly output: string; readonly stopReason: string }) => void
-    fail: (cause: Error) => void
-  } {
-    let release!: (value: { readonly output: string; readonly stopReason: string }) => void
-    let fail!: (cause: Error) => void
-    const promise = new Promise<{ readonly output: string; readonly stopReason: string }>((resolve, reject) => {
-      release = resolve
-      fail = reject
-    })
-    return { promise, release, fail }
+  export function createDeferredPrompt() {
+    const started = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<{ readonly output: string; readonly stopReason: string }>()
+    return {
+      started: started.promise,
+      wait() {
+        started.resolve()
+        return reply.promise
+      },
+      release: reply.resolve,
+      fail: reply.reject,
+    }
   }
 
   const FAKE_ACP_AGENT = [
@@ -289,7 +289,7 @@ const rooms: Readonly<Record<string, readonly ChildSession[]>> = {
 function childSessions(heard: string[]) {
   return Layer.succeed(ChildAgentSessions, {
     effect list(roomId: string) { return [...(rooms[roomId] ?? [])] },
-    effect send(sessionId: string, text: string) { heard.push(`send ${sessionId}: ${text}`) },
+    effect send(sessionId: string, text: string) { heard.push(`send ${sessionId}: ${text}`); return "" },
     effect cancel(sessionId: string) { heard.push(`cancel ${sessionId}`) },
     effect evidence(taskKey: string) { throw new ChildSessionFailure({ childId: taskKey, reason: "no evidence in this journey" }) },
   })
@@ -363,7 +363,8 @@ it.effect('Stop or direct only the subagents a message names or @-mentions, and 
   for (const [roomId, directive, text] of asked) {
     const heard: string[] = []
     provide childSessions(heard) {
-      outcomes.push({ touched: try sendChildDirective(roomId, { directive, text }), heard })
+      const routed = try sendChildDirective(roomId, { directive, text })
+      outcomes.push({ touched: routed.filter((result) => "output" in result).map((result) => result.childId), heard })
     }
   }
   try Effect.try(() => assert.deepStrictEqual(outcomes, [
@@ -443,7 +444,7 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
   let evidenceCheck: string = ""
   provide Layer.succeed(ChildAgentSessions, {
     effect list() { return [] },
-    effect send() { return },
+    effect send() { return "" },
     effect cancel() { return },
     effect evidence(taskKey: string, generation: number) {
       return { taskId: taskKey, evaluatedGeneration: generation, provedCriteria: ["tests"], executionSucceeded: true }
@@ -1393,25 +1394,29 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
   )
 })
 
-it.effect('Cancelling a running coding session keeps it cancelled when its in-flight turn ends (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
-  const turn: { release?: (value: { readonly output: string, readonly stopReason: string }) => void, fail?: (cause: Error) => void } = {}
+it.effect('Cancelling a running coding session keeps it cancelled when its in-flight turn ends (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it"; spec/agentOrchestrator/index.md, "A named target receives the directive without affecting other subagents")', effect () => {
+  let turn = createDeferredPrompt()
+  const carolTurn = createDeferredPrompt()
+  const danTurn = createDeferredPrompt()
   const gatedTransport = {
     id: "gated",
     spawn() { return { ok: true } },
     prompt(_session: SessionInfo, input: string) {
       if (input === "overlapping") return Promise.resolve({ output: "unexpected", stopReason: "end_turn" })
-      const deferred = createDeferredPrompt()
-      turn.release = deferred.release
-      turn.fail = deferred.fail
-      return deferred.promise
+      if (input === "recheck") return Promise.resolve({ output: "checked", stopReason: "end_turn" })
+      if (input === "disconnected") return Promise.reject(new Error("private transport details"))
+      if (input === "in flight") return _session.label === "Carol" ? carolTurn.wait() : danTurn.wait()
+      return turn.wait()
     },
-    async cancel() { return },
+    async cancel(session: SessionInfo) {
+      if (session.label === "Carol") throw new Error("private transport details")
+    },
     async close() { return },
   }
   const acp = new AcpService(undefined, { transport: gatedTransport })
   const ada = try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label: "Ada" })
   const adaSend = try Effect.try(() => acp.sendPrompt(ada.sessionId, "long task"))
-  while (turn.release === undefined) try tryPromise(() => Promise.resolve())
+  try tryPromise(() => turn.started)
   assert.strictEqual(acp.getSession(ada.sessionId)?.status, "busy")
   const concurrentSend = try Effect.flip(acp.sendPromptEffect(ada.sessionId, "overlapping", { timeoutMs: 10 }))
   assert.match(concurrentSend.reason, /not promptable/u)
@@ -1419,23 +1424,78 @@ it.effect('Cancelling a running coding session keeps it cancelled when its in-fl
   assert.strictEqual(duplicateStop, false)
   assert.strictEqual(adaCancelled, true)
   assert.strictEqual(acp.getSession(ada.sessionId)?.status, "cancelled")
-  turn.release?.({ output: "late output", stopReason: "end_turn" })
+  try Effect.try(() => turn.release({ output: "late output", stopReason: "end_turn" }))
   const adaSent = try tryPromise(() => adaSend)
   assert.strictEqual(adaSent.status, "cancelled")
   assert.deepStrictEqual([adaSent.stopReason, acp.lastTurnOutput(ada.sessionId)], ["cancelled", ""])
   assert.strictEqual(acp.getSession(ada.sessionId)?.status, "cancelled")
   assert.strictEqual(acp.getCapacity().activeWorkers, 0)
   const bob = try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label: "Bob" })
-  turn.release = undefined
+  turn = createDeferredPrompt()
   const bobSend = try Effect.try(() => acp.sendPrompt(bob.sessionId, "long task"))
-  while (turn.release === undefined) try tryPromise(() => Promise.resolve())
+  try tryPromise(() => turn.started)
   assert.strictEqual(acp.getSession(bob.sessionId)?.status, "busy")
   const bobCancelled = try tryPromise(() => acp.cancelSession(bob.sessionId))
   assert.strictEqual(bobCancelled, true)
-  turn.fail?.(new Error("agent exited after cancel"))
+  try Effect.try(() => turn.fail(new Error("agent exited after cancel")))
   try tryPromise(() => bobSend.catch(() => undefined))
   assert.strictEqual(acp.getSession(bob.sessionId)?.status, "cancelled")
   assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+  const runtime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp })
+  const message = makeMessage("@Ada @Bob recheck")
+  for (const label of ["Ada", "Bob"]) {
+    try acp.spawnSessionEffect({ agentType: "pi-agent", workdir: "/tmp/cancel-running", label, metadata: { roomId: message.roomId } })
+  }
+  const peers = acp.listSessions().filter((peer) => peer.roomId === message.roomId)
+  assert.strictEqual(peers.length, 2)
+  for (const busy of peers) {
+    const ready = peers.find((peer) => peer.id !== busy.id)!
+    turn = createDeferredPrompt()
+    const running = try Effect.try(() => acp.sendPrompt(busy.id, "long task"))
+    try tryPromise(() => turn.started)
+    const mixed = try tryPromise(() => tasksAction.handler(runtime, message, undefined, { parameters: { action: "send", input: "recheck" } }))
+    try Effect.try(() => turn.release({ output: "long task done", stopReason: "end_turn" }))
+    try tryPromise(() => running)
+    assert.strictEqual(mixed.success, false)
+    assert.strictEqual(mixed.error, "SEND_PARTIAL")
+    assert.deepStrictEqual(mixed.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" ? r.failure.acceptance : r.outcome]),
+      peers.map((peer) => [peer.id, peer.id === busy.id ? "rejected" : "applied"]))
+    assert.deepStrictEqual(mixed.promptData?.outputs, [{ sessionId: ready.id, output: "checked" }])
+    assert.strictEqual(acp.lastTurnOutput(ready.id), "checked")
+  }
+  const disconnected = try tryPromise(() => tasksAction.handler(runtime, message, undefined, { parameters: { action: "send", input: "disconnected" } }))
+  assert.strictEqual(disconnected.success, false)
+  assert.strictEqual(disconnected.error, "SEND_FAILED")
+  assert.deepStrictEqual(disconnected.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" && r.failure.acceptance]),
+    peers.map((peer) => [peer.id, "unknown"]))
+  assert.ok(!JSON.stringify(disconnected).includes("private transport details"))
+  assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+  const active = { agentType: "pi-agent", workdir: "/tmp/cancel-running", metadata: { roomId: message.roomId } } as const
+  const carol = try acp.spawnSessionEffect({ ...active, label: "Carol" })
+  const dan = try acp.spawnSessionEffect({ ...active, label: "Dan" })
+  const running = try Effect.try(() => Promise.all([carol, dan].map((s) => acp.sendPrompt(s.sessionId, "in flight"))))
+  try tryPromise(() => Promise.all([carolTurn.started, danTurn.started]))
+  const stopped = try tryPromise(() => tasksAction.handler(runtime, makeMessage("@Carol @Dan stop"), undefined, { parameters: { action: "stop_agent" } }))
+  try Effect.try(() => carolTurn.release({ output: "late", stopReason: "end_turn" }))
+  try Effect.try(() => danTurn.release({ output: "late", stopReason: "end_turn" }))
+  try tryPromise(() => running)
+  assert.strictEqual(stopped.success, false)
+  assert.strictEqual(stopped.error, "STOP_PARTIAL")
+  assert.deepStrictEqual(stopped.promptData?.stoppedSessionIds, [dan.sessionId])
+  assert.deepStrictEqual(stopped.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" ? r.failure.acceptance : r.outcome]),
+    [carol.sessionId, dan.sessionId].sort().map((id) => [id, id === carol.sessionId ? "unknown" : "applied"]))
+  assert.ok(!JSON.stringify(stopped).includes("private transport details"))
+  assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+  for (const action of ["send", "cancel"]) {
+    const { sessionId } = try acp.spawnSessionEffect({ ...active, label: "Carol" })
+    const explicit = try tryPromise(() => tasksAction.handler(runtime, makeMessage(action), undefined, {
+      parameters: { action, sessionId, ...(action === "send" ? { input: "disconnected" } : {}) },
+    }))
+    assert.strictEqual(explicit.success, false)
+    assert.deepStrictEqual(explicit.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" && r.failure.acceptance]), [[sessionId, "unknown"]])
+    assert.ok(!JSON.stringify(explicit).includes("private transport details"))
+    assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+  }
 })
 
 effect function createPausedErroredTask(slug: string) {

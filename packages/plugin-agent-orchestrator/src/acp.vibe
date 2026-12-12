@@ -265,7 +265,7 @@ export const ACP_SUBPROCESS_SERVICE_TYPE = "ACP_SUBPROCESS_SERVICE"
 
 export service ChildAgentSessions {
   list(roomId: string): ChildSession[]!ChildSessionFailure
-  send(sessionId: string, text: string): void!ChildSessionFailure
+  send(sessionId: string, text: string): string!ChildSessionFailure
   cancel(sessionId: string): void!ChildSessionFailure
   evidence(taskKey: string, generation: number): Evidence!ChildSessionFailure
 }
@@ -286,6 +286,11 @@ function resolvePeerAddress(text: string, peers: readonly ChildSession[]) {
   )
 }
 
+export type ChildDirectiveOutcome = { readonly childId: string; readonly sessionId: string } & (
+  | { readonly output: string | void }
+  | { readonly failure: ChildSessionFailure }
+)
+
 export effect function sendChildDirective(roomId: string, input: {
   readonly directive: PeerDirective
   readonly text: string
@@ -294,19 +299,36 @@ export effect function sendChildDirective(roomId: string, input: {
   const sessions = try ChildAgentSessions
   const peers = try sessions.list(roomId)
   const address = resolvePeerAddress(input.text, peers)
-  const touched: string[] = []
+  const outcomes: ChildDirectiveOutcome[] = []
   for (const peer of peers) {
     const decision = routeDirective(address, input.directive, peer.childId, peers.length, peer.running)
     if (decision === "NoPeerAction") continue
-    if (decision === "CancelTurn") try sessions.cancel(peer.sessionId)
-    else try sessions.send(peer.sessionId, input.payload ?? input.text)
-    touched.push(peer.childId)
+    const result = decision === "CancelTurn"
+      ? sessions.cancel(peer.sessionId) catch (failure) => ({ failure })
+      : sessions.send(peer.sessionId, input.payload ?? input.text) catch (failure) => ({ failure })
+    const target = { childId: peer.childId, sessionId: peer.sessionId }
+    outcomes.push(typeof result === "object" ? { ...target, ...result } : { ...target, output: result })
   }
-  return touched
+  return outcomes
 }
 
 export interface AcceptanceEvidenceSource {
   acceptanceEvidence(taskId: string, generation: number): Evidence | undefined
+}
+
+export effect function deliverChildPrompt(acp: AcpService, sessionId: string, text: string): PromptResult!ChildSessionFailure {
+  return acp.sendPromptEffect(sessionId, text) catch effect (failure) => {
+    const acceptance = failure.acceptance ?? "unknown"
+    throw new ChildSessionFailure({ childId: sessionId, acceptance, reason: acceptance === "rejected" ? "Session is not promptable." : "Message delivery could not be confirmed." })
+  }
+}
+
+export effect function endChildSession(acp: AcpService, sessionId: string, op: "stop_agent" | "cancel"): void!ChildSessionFailure {
+  const ended = try tryPromise({
+    try: () => op === "cancel" ? acp.cancelSession(sessionId) : acp.stopSession(sessionId),
+    catch: () => new ChildSessionFailure({ childId: sessionId, acceptance: "unknown", reason: "Session stop could not be confirmed." }),
+  })
+  if (!ended) throw new ChildSessionFailure({ childId: sessionId, acceptance: "rejected", reason: "Session is no longer active." })
 }
 
 export function acpChildAgentSessions(acp: AcpService, evidence?: AcceptanceEvidenceSource) {
@@ -317,17 +339,11 @@ export function acpChildAgentSessions(acp: AcpService, evidence?: AcceptanceEvid
         .map((s) => ({ childId: s.id, sessionId: s.id, label: s.label, running: s.status === "busy" }))
     },
     effect send(sessionId: string, text: string) {
-      try tryPromise({
-        try: () => acp.sendToSession(sessionId, text),
-        catch: (cause) => new ChildSessionFailure({ childId: sessionId, reason: cause instanceof Error ? cause.message : String(cause) }),
-      })
+      const sent = try deliverChildPrompt(acp, sessionId, text)
+      return sent.output
     },
     effect cancel(sessionId: string) {
-      const cancelled = try tryPromise({
-        try: () => acp.cancelSession(sessionId),
-        catch: (cause) => new ChildSessionFailure({ childId: sessionId, reason: cause instanceof Error ? cause.message : String(cause) }),
-      })
-      if (!cancelled) throw new ChildSessionFailure({ childId: sessionId, reason: "Session is no longer active." })
+      try endChildSession(acp, sessionId, "cancel")
     },
     effect evidence(taskKey: string, generation: number) {
       const found = evidence?.acceptanceEvidence(taskKey, generation)
@@ -766,6 +782,7 @@ export class AcpService extends Service {
         activeWorkers: this.poolState.activeWorkers,
         maxWorkers: this.poolState.maxWorkers,
         reason: `Session ${sessionId} is not promptable.`,
+        acceptance: "rejected",
       })
     }
     const { tasks } = target
@@ -898,10 +915,6 @@ export class AcpService extends Service {
 
   async sendPrompt(sessionId: string, input: string, opts?: SendOptions): Promise<PromptResult> {
     return runPromise(this.sendPromptEffect(sessionId, input, opts))
-  }
-
-  async sendToSession(sessionId: string, input: string, opts?: SendOptions): Promise<PromptResult> {
-    return this.sendPrompt(sessionId, input, opts)
   }
 
   releaseWorkerAndPromote(): void {
