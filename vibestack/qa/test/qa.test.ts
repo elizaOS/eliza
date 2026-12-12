@@ -1266,7 +1266,7 @@ describe("qa CLI commands", () => {
         'import fs from "node:fs";',
         "",
         `// ${cite("spec/index.md", "Story: Alpha flow")}`,
-        'describe("alpha flow", () => {',
+        'describe(`al\\u0070ha flow`, () => {',
         '  describe("nested", () => { it("passes alpha", () => { expect(1 + 1).toBe(2); }); });',
         "});",
         "",
@@ -1798,7 +1798,7 @@ describe("qa audit hardening regressions", () => {
 
     for (const dynamicBody of [
       `const titleVar = "login";\n// ${cite("spec/index.md", "Story: Login")}\nit(titleVar, () => { expect(1).toBe(1); });\nit("other", () => { expect(1).toBe(1); });\n`,
-      `// ${cite("spec/index.md", "Story: Login")}\nit(\`login\`, () => { expect(1).toBe(1); });\nit("other", () => { expect(1).toBe(1); });\n`,
+      `// ${cite("spec/index.md", "Story: Login")}\nit(\`login \${Date.now()}\`, () => { expect(1).toBe(1); });\nit("other", () => { expect(1).toBe(1); });\n`,
       `// ${cite("spec/index.md", "Story: Login")}\nit.each([1, 2])("login %s", () => { expect(1).toBe(1); });\nit("other", () => { expect(1).toBe(1); });\n`,
       `// ${cite("spec/index.md", "Story: Login")}\nit.for([1, 2])("login %s", () => { expect(1).toBe(1); });\nit("other", () => { expect(1).toBe(1); });\n`,
     ]) {
@@ -1832,6 +1832,7 @@ describe("qa audit hardening regressions", () => {
       `it('owner\\'s draft (${escaped})', () => expect(true).toBe(true));`,
       'it(`a \\`draft\\` (' + escaped + '\\',
       ')`, () => expect(true).toBe(true));',
+      'it("a `draft` error", () => expect(true).toBe(false));',
     ].join("\n");
     writeFile(root, quoted, titles);
     expect(fileCitationSpans(quoted, titles, "spec").map(({ start, end, citation }) => [citation.at, titles.slice(start, end)]))
@@ -1839,6 +1840,7 @@ describe("qa audit hardening regressions", () => {
     const [first, second] = discoverStories(root);
     expect(first.testFiles).toContain(quoted);
     expect(second.testFiles).not.toContain(quoted);
+    expect(resolveSurgicalTestFilter(path.join(root, quoted), [first])?.storyBlocks.get(first.id)).toContain("a `draft` (" + create + ")");
     expect(resolveSurgicalTestFilter(path.join(root, testFile), [first])?.pattern).toBe("^actions > right$");
     expect(resolveSurgicalTestFilter(path.join(root, testFile), [second])?.storyBlocks.get(second.id)).toEqual([`actions wrong (${remove})`]);
     const run = await invoke(["run", "--story", first.title, "--json"], root);

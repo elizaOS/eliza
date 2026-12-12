@@ -225,7 +225,9 @@ function parseTestBlocks(filePath: string, text: string, { tokens, blocks: regis
     const parent = suites.at(-1);
     const arg = tokens[open + 1];
     scanner.setText(arg?.text ?? "");
-    const title = scanner.scan() === ts.SyntaxKind.StringLiteral && [",", ")"].includes(tokens[open + 2]?.text)
+    const kind = scanner.scan();
+    const literal = kind === ts.SyntaxKind.StringLiteral || kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral;
+    const title = literal && !scanner.isUnterminated() && [",", ")"].includes(tokens[open + 2]?.text)
       ? scanner.getTokenValue() : undefined;
     const names = [...parent?.names ?? [], title ?? "test at line " + (first.line + 1)];
     const dynamic = Boolean(parent?.dynamic) || title === undefined
