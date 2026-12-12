@@ -1215,6 +1215,8 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
 
   assert.equal(stripSubjectReplyPrefixes("Re: Fwd: Re: Launch Plan"), "Launch Plan")
   assert.equal(normalizeGeneratedGmailReplyDraftBody("<think>plan</think>```text\nSubject: X\n\nSounds good!\n```"), "Sounds good!")
+  assert.equal(normalizeGeneratedGmailReplyDraftBody("Sounds good!<think>secret reasoning never closed"), "Sounds good!")
+  assert.isNull(normalizeGeneratedGmailReplyDraftBody("<think>only reasoning"))
   assert.equal(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
   assert.isNull(extractAsciiEmailAddress(".ana@example.com"))
   assert.isNull(extractAsciiEmailAddress("ana.@example.com"))
