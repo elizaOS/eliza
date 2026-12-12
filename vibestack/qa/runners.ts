@@ -1844,15 +1844,39 @@ function resolveGradleTestFilters(absFile: string, stories: readonly QaStory[], 
   return fqcn && SAFE_GRADLE_FILTER_RE.test(fqcn) ? [fqcn] : [];
 }
 
-function findGradleJunitXmlFiles(ownerDir: string): string[] {
-  const dirsToCheck = [path.join(ownerDir, "build", "test-results", "test")];
-  try {
-    for (const entry of fs.readdirSync(ownerDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "build") continue;
-      dirsToCheck.push(path.join(ownerDir, entry.name, "build", "test-results", "test"));
-    }
-  } catch { /* ignore */ }
+export function gradleProjectPrefix(root: string, file: string, fallback: string): string {
+  assertPathWithinRoot(root, file);
+  for (let dir = path.posix.dirname(file); dir !== "."; dir = path.posix.dirname(dir)) {
+    if (["settings.gradle", "settings.gradle.kts"].some((name) => fs.existsSync(path.join(root, dir, name)))) return dir + "/";
+  }
+  return fallback;
+}
 
+export function gradleTestTasks(req: QaBatchRequest): { args: string[]; reports: Set<string> } {
+  const tasks = new Map<string, Set<string>>();
+  const reports = new Set<string>();
+  for (const file of req.testFiles) {
+    const abs = assertPathWithinRoot(req.root, file);
+    const local = path.relative(fs.realpathSync(req.ownerDir), abs).replaceAll("\\", "/");
+    if (local.startsWith("..") || path.isAbsolute(local)) throw new Error("Test outside Gradle project: " + file);
+    const module = /^(?:(.+)\/)?src\/test\//.exec(local)?.[1] ?? "";
+    const dir = path.join(req.ownerDir, module);
+    const android = ["build.gradle.kts", "build.gradle"].some((name) => {
+      const build = path.join(dir, name);
+      return fs.existsSync(build) && /["']com\.android\.(?:application|library)["']/.test(fs.readFileSync(build, "utf8"));
+    });
+    const name = android ? "testDebugUnitTest" : "test";
+    const task = module ? ":" + module.replaceAll("/", ":") + ":" + name : name;
+    const filters = tasks.get(task) ?? new Set<string>();
+    for (const filter of resolveGradleTestFilters(abs, req.storiesByFile.get(file) ?? [], req.specDir)) filters.add(filter);
+    tasks.set(task, filters);
+    reports.add(path.join(dir, "build", "test-results", name));
+  }
+  const args = [...tasks].flatMap(([task, filters]) => [task, "--rerun", ...[...filters].flatMap((name) => ["--tests", name])]);
+  return { args, reports };
+}
+
+function findGradleJunitXmlFiles(dirsToCheck: Set<string>): string[] {
   const xmlFiles: string[] = [];
   for (const dir of dirsToCheck) {
     if (!fs.existsSync(dir)) continue;
@@ -1875,6 +1899,13 @@ export const gradleRunner: QaRunner = {
   },
   async runBatch(req: QaBatchRequest): Promise<QaBatchOutcome> {
     for (const relFile of req.testFiles) assertPathWithinRoot(req.root, relFile);
+    if (req.testFiles.some((file) => file.includes("/src/androidTest/"))) {
+      return missingToolOutcome(
+        "gradle",
+        "Android instrumentation needs a connected device and a consuming Android host.",
+        "Run the connectedAndroidTest task on a device from the Android host. JVM unit tests cannot verify instrumentation journeys.",
+      );
+    }
     const gradlew = resolveSafeGradlewPath(req.root, req.ownerDir);
     const gradleBin = gradlew ?? onPath("gradle");
     if (!gradleBin) {
@@ -1885,26 +1916,14 @@ export const gradleRunner: QaRunner = {
       );
     }
 
-    const testFilterArgs: string[] = [];
-    for (const relFile of req.testFiles) {
-      for (const target of resolveGradleTestFilters(
-        path.join(req.root, relFile),
-        req.storiesByFile.get(relFile) ?? [],
-        req.specDir,
-      )) {
-        testFilterArgs.push("--tests", target);
-      }
-    }
-
-    for (const staleXml of findGradleJunitXmlFiles(req.ownerDir)) {
-      try { fs.unlinkSync(staleXml); } catch { /* ignore */ }
-    }
-
+    const { args, reports } = gradleTestTasks(req);
+    const before = new Map(findGradleJunitXmlFiles(reports).map((file) => [file, fs.statSync(file, { bigint: true }).ctimeNs]));
     const started = performance.now();
-    const args = ["test", ...testFilterArgs, "--continue"];
+    args.push("--continue");
     return await runClassJunitRunner("gradle", gradleBin, args, req, started, () => {
       const xmls: string[] = [];
-      for (const xmlPath of findGradleJunitXmlFiles(req.ownerDir)) {
+      for (const xmlPath of findGradleJunitXmlFiles(reports)) {
+        if (before.has(xmlPath) && before.get(xmlPath) === fs.statSync(xmlPath, { bigint: true }).ctimeNs) continue;
         try { xmls.push(fs.readFileSync(xmlPath, "utf8")); } catch { continue; }
       }
       return xmls;

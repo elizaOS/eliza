@@ -27,6 +27,7 @@ import { writeEvidenceBundle } from "./evidence.ts";
 import {
   assertionFailure,
   detectMissingPrebuildRemediation,
+  gradleProjectPrefix,
   matchAssertionToTestName,
   resolvePolyglotStoryTests,
   selectQaRunner,
@@ -551,7 +552,7 @@ function planQaBatches(
     const ownerLang = ownerConfigFor(root, rawPrefix).lang;
     const runner = selectQaRunner(file, ownerLang);
 
-    let prefix = rawPrefix;
+    let prefix = runner.id === "gradle" ? gradleProjectPrefix(root, file, rawPrefix) : rawPrefix;
     if (runner.id === "vitest" && prefix) {
       const candidateDir = path.join(root, prefix);
       if (!hasVitestConfig(candidateDir) && rootHasVitestConfig) prefix = "";
@@ -588,7 +589,8 @@ function planQaBatches(
       }
     }
 
-    const groupKey = `${runner.id}\0${ownerDir}\0${configPath ?? ""}\0${subProject ?? "default"}`;
+    const device = runner.id === "gradle" && file.includes("/src/androidTest/");
+    const groupKey = `${runner.id}\0${ownerDir}\0${configPath ?? ""}\0${device ? "device" : subProject ?? "default"}`;
     const existing = groupedBatches.get(groupKey);
     if (existing) existing.files.push(file);
     else {
@@ -649,15 +651,19 @@ async function executeQaRun(
   const untested = plan.stories.filter((entry) => !entry.story.testFiles.length
     && (entry.story.srcFiles.length || entry.story.bindings.length)
     && ownerConfigFor(plan.root, entry.story.owner ? entry.story.owner + "/" : "").lang !== "specs-only");
-  if (untested.length || (flags.story && (!plan.stories.length || plan.stories.some((e) => !e.story.testFiles.length)))
-    || (flags.all && !plan.stories.some((entry) => entry.story.testFiles.length))) {
-    const message = "No runnable test for " + (untested.map((entry) => entry.story.id).join(", ") || flags.story || "this project") + ".";
-    const next = "Run `" + cmd.trace + "`, use an exact story and add a cited shell test for implemented behavior. Then rerun `" + cmd.run + "`.";
-    if (flags.json) out(JSON.stringify({ ok: false, error: message, next, recorded: [], ranTestFiles: [] }) + "\n");
-    else err(message + "\nnext: " + next + "\n");
+  const runnableStories = plan.selectedStories.filter((entry) => entry.story.testFiles.length > 0);
+  const missing = untested.length || (flags.story && (!plan.stories.length || plan.stories.some((e) => !e.story.testFiles.length)))
+    || (flags.all && !plan.stories.some((entry) => entry.story.testFiles.length))
+    ? {
+      error: "No runnable test for " + (untested.map((entry) => entry.story.id).join(", ") || flags.story || "this project") + ".",
+      next: "Run `" + cmd.trace + "`, use an exact story and add a cited shell test for implemented behavior. Then rerun `" + cmd.run + "`.",
+    }
+    : undefined;
+  if (missing && (flags.story || flags.all || !runnableStories.length)) {
+    if (flags.json) out(JSON.stringify({ ok: false, ...missing, recorded: [], ranTestFiles: [] }) + "\n");
+    else err(missing.error + "\nnext: " + missing.next + "\n");
     return 1;
   }
-  const runnableStories = plan.selectedStories.filter((entry) => entry.story.testFiles.length > 0);
   const testFiles = [...new Set(runnableStories.flatMap((entry) => entry.story.testFiles))].sort();
 
   const verify = "Run " + cmd.trace + " and " + cmd.check + " to verify the model and its shell.";
@@ -858,11 +864,12 @@ async function executeQaRun(
   }
   const recorded = recordQaReceipts(plan.root, receiptInputs);
   const durationMs = Math.round(performance.now() - started);
-  const ok = failedCount === 0;
-  const next = ok ? verify
-    : "Inspect the failed stories, repair their links or behavior, then rerun " + cmd.run + ".";
+  const ok = failedCount === 0 && !missing;
+  const repair = failedCount ? "Inspect the failed stories and repair their links or behavior. " : "";
+  const next = ok ? verify : repair + (missing?.next ?? "Then rerun " + cmd.run + ".");
   const payload = {
     ok, next,
+    ...(missing ? { error: missing.error } : {}),
     skipped: false,
     durationMs,
     ranTestFiles: testFiles,
@@ -875,7 +882,8 @@ async function executeQaRun(
     out(`${JSON.stringify(payload, null, 2)}\n`);
   } else {
     const passedCount = recorded.length - failedCount;
-    out(`qa run: ${passedCount}/${recorded.length} stories passed (${testFiles.length} test files, ${plan.summary.cached} cached skipped) in ${durationMs}ms\n`);
+    out(`qa run: ${passedCount}/${recorded.length + untested.length} stories passed (${testFiles.length} test files, ${plan.summary.cached} cached skipped) in ${durationMs}ms\n`);
+    if (missing) err(missing.error + "\n");
     for (const warning of plan.warnings) err(`warning: ${warning}\n`);
     for (const receipt of recorded) {
       if (receipt.status === "fail" && receipt.note) err("  ✗ " + receipt.storyId + " " + receipt.note + "\n");
