@@ -6,7 +6,7 @@ module node {
   import { storedText } from "./history.vibe"
 
   const reportBody = Schema.decodeUnknownOption(Schema.Union([
-    Schema.Struct({ heardText: Schema.String }),
+    Schema.Struct({ heardText: Schema.String.check(Schema.makeFilter((text: string) => text.trim().length > 0)) }),
     Schema.Struct({ nothingHeard: Schema.Literal(true) }),
   ]), { onExcessProperty: "error" })
   const messageId = Schema.decodeUnknownOption(Schema.String.check(Schema.isGUID()))
