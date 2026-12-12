@@ -1,0 +1,29 @@
+// spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"
+import { assert, it } from "@effect/vitest"
+import { stableStringify } from "../src/utils/deterministic.vibe"
+
+it("stableStringify rejects circular structures with a TypeError instead of overflowing the stack (spec/core/canonicalJson.md, \"Story: Hash the same snapshot safely and deterministically\")", () => {
+  const circular: Record<string, unknown> = { a: 1 }
+  circular.self = circular
+  assert.throws(
+    () => stableStringify(circular),
+    (error: unknown) => error instanceof TypeError
+      && error.message === "Cannot stable stringify circular structures",
+  )
+  const circularArray: unknown[] = []
+  circularArray.push(circularArray)
+  assert.throws(
+    () => stableStringify(circularArray),
+    (error: unknown) => error instanceof TypeError,
+  )
+  // A shared (non-circular) reference is still serialized at each use site.
+  const shared = { x: 1 }
+  assert.strictEqual(
+    stableStringify({ b: shared, a: shared }),
+    "{\"a\":{\"x\":1},\"b\":{\"x\":1}}",
+  )
+  assert.strictEqual(
+    stableStringify({ b: 1, a: [3, { d: 4, c: 2 }] }),
+    "{\"a\":[3,{\"c\":2,\"d\":4}],\"b\":1}",
+  )
+})
