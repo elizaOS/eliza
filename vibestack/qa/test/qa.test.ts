@@ -54,6 +54,13 @@ function writeFile(root: string, rel: string, content: string): void {
   fs.writeFileSync(abs, content, "utf8");
 }
 
+function settleQaIndex(root: string): void {
+  const file = path.join(root, QA_INDEX_FILE);
+  const index = JSON.parse(fs.readFileSync(file, "utf8")) as { files: Record<string, { settled: boolean }> };
+  for (const entry of Object.values(index.files)) entry.settled = true;
+  fs.writeFileSync(file, JSON.stringify(index));
+}
+
 function initGitRepo(root: string): void {
   const run = (args: string[]) => {
     const res = spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -1404,10 +1411,7 @@ describe("qa disk index, branch detection, workspace imports, and evidence edge 
   it("rechecks the target when an exact local import shadows a TypeScript fallback", () => {
     const root = makeTwoStoryProject();
     const original = planQa(root).stories[0];
-    const file = path.join(root, QA_INDEX_FILE);
-    const index = JSON.parse(fs.readFileSync(file, "utf8")) as { files: Record<string, { settled: boolean }> };
-    for (const entry of Object.values(index.files)) entry.settled = true;
-    fs.writeFileSync(file, JSON.stringify(index));
+    settleQaIndex(root);
     writeFile(root, "src/helpers/format.js", "export const normalizeTitle = (s) => s.toUpperCase();");
     const exact = planQa(root).stories[0];
     expect(exact.closureFiles).toContain("src/helpers/format.js");
@@ -1622,9 +1626,15 @@ describe("qa disk index, branch detection, workspace imports, and evidence edge 
       "packages/shared/package.json": JSON.stringify({
         name: "@repo/shared",
         type: "module",
-        exports: { ".": "./src/index.ts" },
+        exports: {
+          ".": { types: "./dist/index.d.ts", import: { "greeting-preview": "./preview/entry.ts" }, default: "./dist/index.js" },
+          "./compact": "./preview/compact.ts",
+        },
       }, null, 2),
       "packages/shared/src/index.ts": 'export const format = (s: string) => `Hello, ${s}!`;\n',
+      "packages/shared/preview/entry.ts": 'export { format } from "./greeting.js";',
+      "packages/shared/preview/greeting.ts": 'export const format = (s: string) => `Hello, ${s}!`;',
+      "packages/shared/preview/compact.ts": 'export const format = (s: string) => s;',
       "apps/app/package.json": JSON.stringify({
         name: "@repo/app",
         type: "module",
@@ -1640,6 +1650,26 @@ describe("qa disk index, branch detection, workspace imports, and evidence edge 
     expect(entry1.trackedFiles).toContain("apps/app/package.json");
     recordQaReceipt(root, { storyId: entry1.story.id, fingerprint: entry1.fingerprint, status: "pass" });
     expect(planQa(root, { changed: true }).selectedStories).toEqual([]);
+
+    settleQaIndex(root);
+    writeFile(root, "packages/shared/dist/index.d.ts", "export declare const format: (s: string) => string;");
+    writeFile(root, "packages/shared/dist/index.js", 'export const format = (s) => `Hello, ${s}!`;');
+    const built = planQa(root, { changed: true }).stories[0];
+    expect(built.status).toBe("stale");
+    expect(built.closureFiles).toEqual(expect.arrayContaining(["packages/shared/dist/index.js", "packages/shared/dist/index.d.ts"]));
+    expect(built.fingerprint).toBe(computeStoryFingerprint(root, built.story).fingerprint);
+    recordQaReceipt(root, { storyId: built.story.id, fingerprint: built.fingerprint, status: "pass" });
+    settleQaIndex(root);
+    expect(planQa(root, { changed: true }).selectedStories).toEqual([]);
+    writeFile(root, "packages/shared/preview/compact.ts", 'export const format = (s: string) => s.trim();');
+    expect(planQa(root, { changed: true }).selectedStories).toEqual([]);
+    writeFile(root, "packages/shared/preview/greeting.ts", 'export const format = (s: string) => `Welcome, ${s}!`;');
+    const preview = planQa(root, { changed: true }).stories[0];
+    expect(preview.status).toBe("stale");
+    expect(preview.closureFiles).toContain("packages/shared/preview/greeting.ts");
+    expect(preview.closureFiles).not.toContain("packages/shared/preview/compact.ts");
+    expect(preview.fingerprint).toBe(computeStoryFingerprint(root, preview.story).fingerprint);
+    recordQaReceipt(root, { storyId: preview.story.id, fingerprint: preview.fingerprint, status: "pass" });
 
     // Editing workspace package source invalidates the citing app story!
     writeFile(root, "packages/shared/src/index.ts", 'export const format = (s: string) => `Hi, ${s}!`;\n');

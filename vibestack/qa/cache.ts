@@ -148,6 +148,7 @@ export interface QaFingerprintMemo {
   readonly idToPkgIdx: number[];
   workspaceList?: WorkspacePkgInfo[];
   workspaceMap?: Map<string, WorkspacePkgInfo>;
+  workspaceImports?: Map<string, readonly string[]>;
   workspaceSig?: string;
   codeDirs?: readonly string[];
   solidityRemappings?: Map<string, readonly [string, string][]>;
@@ -323,7 +324,6 @@ const POLYGLOT_LOCK_FILES = [
   "Package.resolved",
   "gradle.lockfile",
 ] as const;
-const EXPORT_CONDITIONS = ["import", "module", "development", "node", "default", "require", "types"] as const;
 
 function toPosix(rel: string): string {
   return rel.split(path.sep).join("/");
@@ -712,7 +712,7 @@ function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<stri
     return { map: memo.workspaceMap, sig: memo.workspaceSig };
   }
   const map = new Map<string, WorkspacePkgInfo>();
-  const sigParts: string[] = ["ts-paths-v1"];
+  const sigParts: string[] = ["ts-paths-v2"];
   memo.codeDirs ??= discoverCodeDirs(root);
   for (const absDir of readWorkspacePackageDirs(root, memo.codeDirs)) {
     const relDir = toPosix(path.relative(root, absDir));
@@ -875,28 +875,18 @@ function pickExportTargets(node: unknown, out: string[]): void {
     out.push(node);
     return;
   }
-  if (Array.isArray(node)) {
-    for (const item of node) pickExportTargets(item, out);
-    return;
-  }
   if (!node || typeof node !== "object") return;
-  const rec = node as Record<string, unknown>;
-  for (const cond of EXPORT_CONDITIONS) {
-    if (Object.hasOwn(rec, cond)) pickExportTargets(rec[cond], out);
+  for (const [condition, target] of Object.entries(node)) {
+    if (!condition.startsWith(".")) pickExportTargets(target, out);
   }
 }
 
 function resolvePackageExportPaths(pkg: WorkspacePkgInfo, subpath: string): string[] {
   const targets: string[] = [];
   const exp = pkg.exports;
-  if (typeof exp === "string") {
-    if (subpath === ".") targets.push(exp);
-  } else if (exp && typeof exp === "object" && !Array.isArray(exp)) {
+  if (exp && typeof exp === "object" && Object.keys(exp).some((key) => key.startsWith("."))) {
     const rec = exp as Record<string, unknown>;
-    const hasSubpathKeys = Object.keys(rec).some((k) => k.startsWith("."));
-    if (!hasSubpathKeys) {
-      if (subpath === ".") pickExportTargets(rec, targets);
-    } else if (Object.hasOwn(rec, subpath)) {
+    if (Object.hasOwn(rec, subpath)) {
       pickExportTargets(rec[subpath], targets);
     } else {
       for (const [pattern, val] of Object.entries(rec)) {
@@ -912,7 +902,7 @@ function resolvePackageExportPaths(pkg: WorkspacePkgInfo, subpath: string): stri
         }
       }
     }
-  }
+  } else if (subpath === ".") pickExportTargets(exp, targets);
 
   if (targets.length === 0) {
     if (subpath === ".") {
@@ -1028,6 +1018,17 @@ function scriptResolver(root: string, file: string, memo: QaFingerprintMemo) {
   return resolve;
 }
 
+function bareImportTargets(root: string, file: string, name: string, memo: QaFingerprintMemo): readonly string[] {
+  const imports = memo.workspaceImports ??= new Map<string, readonly string[]>();
+  let targets = imports.get(name);
+  if (!targets) {
+    targets = resolveWorkspaceImport(root, name, getWorkspaceMap(root, memo).map, memo);
+    imports.set(name, targets);
+  }
+  const local = scriptResolver(root, file, memo)?.(name, file);
+  return local ? [local, ...targets] : targets;
+}
+
 function sameAliases(root: string, file: string, entry: QaCachedFileEntry, memo: QaFingerprintMemo): boolean {
   if (!entry.scriptAliases?.length) return true;
   if (file.endsWith(".py")) return entry.scriptAliases.every(([candidate, target]) =>
@@ -1036,7 +1037,7 @@ function sameAliases(root: string, file: string, entry: QaCachedFileEntry, memo:
   return entry.scriptAliases.every(([name, target]) => {
     const resolved = name.startsWith("./") || name.startsWith("../")
       ? resolveLocalImport(root, file, name, memo)
-      : scriptResolver(root, file, memo)?.(name, file);
+      : JSON.stringify(bareImportTargets(root, file, name, memo));
     return (resolved ?? null) === target;
   });
 }
@@ -1459,7 +1460,6 @@ export function extractDirectImports(
     const self = toRelWithinRoot(resolvedRoot, absFile);
     for (const file of targetSources(resolvedRoot, absFile, activeMemo)) if (file !== self) found.add(file);
   } else {
-    const { map: workspaceMap } = getWorkspaceMap(resolvedRoot, activeMemo);
     for (const pattern of [FROM_IMPORT_RE, SIDE_EFFECT_IMPORT_RE, CALL_IMPORT_RE]) {
       pattern.lastIndex = 0;
       for (const match of text.matchAll(pattern)) {
@@ -1471,10 +1471,9 @@ export function extractDirectImports(
           else hasUnresolvedImport = true;
         } else {
           const name = spec.split("?", 1)[0]!;
-          const local = scriptResolver(resolvedRoot, absFile, activeMemo)?.(name, absFile) ?? null;
-          aliases?.set(name, local);
-          if (local) found.add(local);
-          if (workspaceMap.size) for (const target of resolveWorkspaceImport(resolvedRoot, spec, workspaceMap, activeMemo)) found.add(target);
+          const targets = bareImportTargets(resolvedRoot, absFile, name, activeMemo);
+          aliases?.set(name, JSON.stringify(targets));
+          for (const target of targets) found.add(target);
         }
       }
     }
