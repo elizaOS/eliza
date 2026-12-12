@@ -1,0 +1,26 @@
+// spec/nativeMobileSignals/index.md, "Monitor generation stays non-negative, positive while running, and never decreases"
+import { assert, it } from "@effect/vitest"
+import {
+  MobileMonitorRefused,
+  currentMobileMonitor,
+  mobileSignalsMachine,
+  startMobileMonitor,
+  stopMobileMonitor,
+} from "../src/index.vibe"
+
+it.effect('Stop the native monitor before retiring its generation (spec/nativeMobileSignals/index.md, Monitor generation)', effect () => {
+  const port = {
+    startMonitoring: async () => ({ enabled: true, supported: true, platform: "ios", snapshot: null, healthSnapshot: null }),
+    stopMonitoring: async () => { throw new Error("native stop unavailable") },
+  } as never
+  provide mobileSignalsMachine() {
+    try startMobileMonitor(port)
+    const refused = stopMobileMonitor(port) catch (error) =>
+      error instanceof MobileMonitorRefused || error instanceof Error ? "refused" : "unexpected"
+    const after = try currentMobileMonitor()
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(after.running, true)
+    })
+  }
+})
