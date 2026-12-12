@@ -1,0 +1,22 @@
+// spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { createMemoryGoalCache, runtimeGoalDirectory } from "../src/store.vibe"
+
+it.effect('Keep goal directory check-ins apart when identifiers contain separators (spec/goals/index.md, exact owner and goal identifier)', effect () => {
+  const directory = try runtimeGoalDirectory(createMemoryGoalCache())
+  const entry = (reviewOwner: string, reviewGoal: string) => ({
+    reviewOwner, reviewGoal, recordedAt: 1000, reviewText: "ok",
+  }) as never
+  const first = try directory.recordCheckin(entry("a", "b:checkins:c"))
+  const second = try directory.recordCheckin(entry("a:checkins:b", "c"))
+  const firstHistory = try directory.checkinsForOwner("a", "b:checkins:c")
+  const secondHistory = try directory.checkinsForOwner("a:checkins:b", "c")
+  const blankOwner = try directory.listForOwner("   ")
+  try Effect.try(() => {
+    assert.strictEqual(first, true)
+    assert.strictEqual(second, true)
+    assert.strictEqual(firstHistory.length, 1)
+    assert.strictEqual(secondHistory.length, 1)
+    assert.deepStrictEqual(blankOwner, [])
+  })
+})
