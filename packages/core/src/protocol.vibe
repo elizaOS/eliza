@@ -1098,15 +1098,22 @@ export {
 export { basicEmailValid, findBasicEmailSpans, redactBasicEmails } from "./security/basic-email.vibe"
 export { isLoopbackBindHost, isWildcardBindHost, stripOptionalHostPort } from "./security/bind-host.vibe"
 export {
+  CachingEntityRecognizer,
+  type CachingEntityRecognizerOptions,
   canonicalKind,
   CompositeEntityRecognizer,
   type EntitySpan,
   GazetteerEntityRecognizer,
+  hasNonLatinScript,
+  isSecretEntityKind,
+  LOCAL_PII_REDACTION_ENABLED_SETTING,
   PII_ENTITY_RECOGNIZER_SERVICE,
+  type PiiEntityKind,
   type PiiEntityRecognizer,
   type PiiEntityRecognizerService,
   RegexEntityRecognizer,
   type RegexEntityRecognizerOptions,
+  SECRET_PII_ENTITY_KINDS,
 } from "./security/entity-recognizer.vibe"
 export {
   containsExternalEnvelopeMarkers,

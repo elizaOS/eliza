@@ -30,7 +30,7 @@ schema InstalledFileEntry {
 }
 
 schema InstalledModelEntry {
-  readonly id: "model1" | "model2"
+  readonly id: "model1" | "model2" | "model3" | "model4"
   readonly evalsPassed: boolean
   readonly files: readonly InstalledFileEntry[]
 }
@@ -44,6 +44,8 @@ schema SlotAssignments {
   readonly TEXT_SMALL?: ModelName
   readonly TEXT_LARGE?: ModelName
   readonly TEXT_EMBEDDING?: ModelName
+  readonly PII_ROUTER?: ModelName
+  readonly PII_DETECTOR?: ModelName
   readonly TEXT_TO_SPEECH?: ModelName
   readonly TRANSCRIPTION?: ModelName
 }

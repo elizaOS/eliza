@@ -1,10 +1,14 @@
 // spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
 import { assert, it } from "@effect/vitest"
 import {
+  CachingEntityRecognizer,
+  canonicalKind,
   CompositeEntityRecognizer,
   type EntitySpan,
   GazetteerEntityRecognizer,
   type IAgentRuntime,
+  isSecretEntityKind,
+  mintSurrogate,
   ModelType,
   PII_ENTITY_RECOGNIZER_SERVICE,
   type PiiEntityRecognizer,
@@ -13,6 +17,7 @@ import {
   privacyPlugin,
   RegexEntityRecognizer,
   Service,
+  type TextStreamResult,
   withOwnerReplyScope,
 } from "../src/index.vibe"
 import { host, kernel } from "./support/kernel.vibe"
@@ -258,6 +263,142 @@ it.live(
         assert.strictEqual(providerPrompt.includes("Amy Pond"), false, "span with only a start offset must still be swapped")
         assert.strictEqual(providerPrompt.includes("742 Evergreen Terrace"), false, "address must be swapped")
         assert.strictEqual(restoredReply, `ACK: ${sample}`)
+      })
+    },
+)
+
+it.live(
+  'Direct stream:true iterator without onStreamChunk restores split surrogates and redacts ML-routed credentials while CachingEntityRecognizer caches repeated leaves (spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")',
+  () =>
+    effect {
+      let recognizeCalls = 0
+      const baseRecognizer: PiiEntityRecognizer = {
+        name: "nym-like-test",
+        async recognize(text) {
+          recognizeCalls += 1
+          const spans: EntitySpan[] = []
+          const add = (kind: string, value: string) => {
+            const start = text.indexOf(value)
+            if (start >= 0) spans.push({ kind, value, start, end: start + value.length, score: 0.96 })
+          }
+          add("GIVEN_NAME", "Sora")
+          add("SSN", "321-54-9876")
+          add("IP_ADDRESS", "10.20.30.40")
+          add("IBAN", "DE89370400440532013000")
+          add("PASSWORD", "Hunter2!VerySecret")
+          return spans
+        },
+      }
+      const cached = new CachingEntityRecognizer(baseRecognizer, { maxEntries: 2 })
+
+      const seenPrompts: string[] = []
+      const streamingPlugin: Plugin = {
+        name: "er-stream-provider",
+        description: "Yields prompts split into 3-char chunks via direct TextStreamResult",
+        models: {
+          [ModelType.TEXT_LARGE]: async (_runtime, params) => {
+            const prompt = String((params as { prompt?: unknown })?.prompt ?? "")
+            seenPrompts.push(prompt)
+            const full = `STREAM: ${prompt}`
+            async function* chunks() {
+              for (let i = 0; i < full.length; i += 3) {
+                yield full.slice(i, i + 3)
+              }
+            }
+            const result: TextStreamResult = {
+              textStream: chunks(),
+              text: Promise.resolve(full),
+              usage: Promise.resolve(undefined),
+              finishReason: Promise.resolve("stop"),
+            }
+            return result
+          },
+        },
+      }
+
+      const runtime = try kernel({
+        plugins: [
+          privacyPlugin({ secretSwap: true, piiSwap: true }),
+          nerServicePlugin("er-cached-ner", cached),
+          streamingPlugin,
+        ],
+      })
+      try host(() => runtime.getServiceLoadPromise(PII_ENTITY_RECOGNIZER_SERVICE))
+
+      const prompt = "User Sora (SSN 321-54-9876, IP 10.20.30.40, IBAN DE89370400440532013000) entered Hunter2!VerySecret."
+      const streamOut = try host(() =>
+        withOwnerReplyScope("er-stream-room", async () => {
+          const streamResult = (await runtime.useModel(
+            ModelType.TEXT_LARGE,
+            { prompt, stream: true },
+            "er-stream-provider",
+          )) as TextStreamResult
+          let collected = ""
+          for await (const piece of streamResult.textStream) {
+            collected += piece
+          }
+          const finalText = await streamResult.text
+          return { collected, finalText }
+        }),
+      )
+
+      const callsAfterTurnOne = recognizeCalls
+      try host(() =>
+        withOwnerReplyScope("er-stream-room", async () => {
+          const streamResult = (await runtime.useModel(
+            ModelType.TEXT_LARGE,
+            { prompt, stream: true },
+            "er-stream-provider",
+          )) as TextStreamResult
+          for await (const piece of streamResult.textStream) {
+            void piece
+          }
+        }),
+      )
+      const callsAfterTurnTwo = recognizeCalls
+      const hitsBeforeTurnThree = cached.hits
+      try host(() =>
+        withOwnerReplyScope("er-stream-room", async () => {
+          const streamResult = (await runtime.useModel(
+            ModelType.TEXT_LARGE,
+            { prompt, stream: true },
+            "er-stream-provider",
+          )) as TextStreamResult
+          for await (const piece of streamResult.textStream) {
+            void piece
+          }
+        }),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(canonicalKind("B-GIVEN_NAME"), "person")
+        assert.strictEqual(canonicalKind("I-MEDICAL_RECORD_NUMBER"), "medical_id")
+        assert.strictEqual(isSecretEntityKind("B-CREDIT_DEBIT_CARD"), true)
+        assert.strictEqual(isSecretEntityKind("B-SSN"), false)
+        assert.match(mintSurrogate("salt", "ssn", "321-54-9876", 0), /^900-\d{2}-\d{4}$/)
+        assert.match(mintSurrogate("salt", "ip_address", "10.20.30.40", 0), /^192\.0\.2\.\d+$/)
+        assert.match(mintSurrogate("salt", "iban", "DE89370400440532013000", 0), /^XX00TEST\d{10}$/)
+        assert.match(mintSurrogate("salt", "medical_id", "MRN-1", 0), /^MRN-\d{6}$/)
+
+        const sent = seenPrompts[0]!
+        assert.strictEqual(sent.includes("Sora"), false)
+        assert.strictEqual(sent.includes("321-54-9876"), false)
+        assert.strictEqual(sent.includes("10.20.30.40"), false)
+        assert.strictEqual(sent.includes("DE89370400440532013000"), false)
+        assert.strictEqual(sent.includes("Hunter2!VerySecret"), false)
+        assert.strictEqual(sent.includes("__ELIZA_SECRET_"), true)
+
+        assert.strictEqual(streamOut.collected.includes("Sora"), true)
+        assert.strictEqual(streamOut.collected.includes("321-54-9876"), true)
+        assert.strictEqual(streamOut.collected.includes("10.20.30.40"), true)
+        assert.strictEqual(streamOut.collected.includes("DE89370400440532013000"), true)
+        assert.strictEqual(streamOut.collected.includes("Hunter2!VerySecret"), false)
+        assert.strictEqual(streamOut.collected.includes("[redacted credential]"), true)
+        assert.strictEqual(streamOut.finalText, streamOut.collected)
+
+        assert.isAtLeast(callsAfterTurnOne, 1)
+        assert.isAbove(cached.hits, hitsBeforeTurnThree)
+        assert.strictEqual(recognizeCalls, callsAfterTurnTwo)
       })
     },
 )

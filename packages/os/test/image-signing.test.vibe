@@ -1,7 +1,7 @@
 // spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { decrypt, generate, signRelease, signReleaseRequest, type SignReleaseOptions } from "../src/image/signing.vibe"
+import { decrypt, generate, packageRetainedIncremental, signRelease, signReleaseRequest, type SignReleaseOptions } from "../src/image/signing.vibe"
 import { loadReleaseRecord, releaseArtifact, releaseChannel } from "../src/image/signing-record.vibe"
 import { properties } from "../src/image/signing-archive.vibe"
 import { loadProfile } from "../src/image/source-lock.vibe"
@@ -458,6 +458,38 @@ it.live("Package field and historical updates together and retain each exact sig
       }
       const old = try retained("1")
       const original = try retained("2")
+      const originalRelease = (retained: typeof original) => ({ targets: retained.signedTarget, record: retained.releaseRecord,
+        ota: { file: path.join(path.dirname(retained.releaseRecord.file), retained.record.artifacts.ota.file), sha256: retained.record.artifacts.ota.sha256 } })
+      const otaTools = path.join(fixture.root, "retained-tools", "bin")
+      try writeTree(otaTools, { ota_from_target_files: { kind: "executable", content: try files.readFileString(path.join(tools, "ota_from_target_files")) } })
+      const otaKeys = path.join(fixture.root, "retained-ota-key")
+      try files.makeDirectory(otaKeys, { mode: 0o700 })
+      try files.copyFile(path.join(request.keysDir, "releasekey.x509.pem"), path.join(otaKeys, "releasekey.x509.pem"))
+      const privateKey = path.join(otaKeys, "releasekey.pk8")
+      const originalKey = path.join(request.keysDir, "releasekey.pk8")
+      const pair = { source: originalRelease(old), target: originalRelease(original), unsignedTarget: original.unsignedTarget,
+        channel: request.channel, keysDir: otaKeys, releasetools: otaTools, out: path.join(fixture.root, "historical-only") }
+      for (const kind of ["linked", "readable"]) {
+        if (kind === "linked") try files.symlink(originalKey, privateKey)
+        else {
+          try files.copyFile(originalKey, privateKey)
+          try files.chmod(privateKey, 0o644)
+        }
+        const failure = try Effect.flip(packageRetainedIncremental(pair))
+        assert.strictEqual(failure._tag, "SigningRefused")
+        assert.strictEqual(try files.exists(path.join(otaTools, "calls.jsonl")), false)
+        assert.strictEqual(try files.exists(pair.out), false)
+        try files.remove(privateKey)
+      }
+      try files.copyFile(originalKey, privateKey)
+      const only = try packageRetainedIncremental(pair)
+      const originalOnly = (try loadReleaseRecord(only.record, channel, "release")).record
+      assert.deepStrictEqual((try files.readDirectory(pair.out)).sort(), [path.basename(only.record), path.basename(only.ota)].sort())
+      assert.strictEqual(originalOnly.artifacts.signedTargetFiles.sha256, original.signedTarget.sha256)
+      assert.strictEqual(originalOnly.artifacts.ota.incrementalFrom?.sha256, old.signedTarget.sha256)
+      assert.deepStrictEqual(originalOnly.macPermissions, original.record.macPermissions)
+      const crossed = (packageRetainedIncremental({ ...pair, source: { ...pair.source, record: pair.target.record } }) |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.include(crossed, "original full release")
       const out = request.out
       const sources = { additionalIncrementalSources: [old.signedTarget], retainedIncremental: { source: old.signedTarget, unsignedTarget: original.unsignedTarget, signedTarget: original.signedTarget, releaseRecord: original.releaseRecord } }
       try signRelease(try signReleaseRequest({ ...request, ...sources }, false))

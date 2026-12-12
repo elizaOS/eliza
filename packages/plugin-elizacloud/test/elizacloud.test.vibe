@@ -156,17 +156,25 @@ module node {
         }
         if (req.method === "POST" && path === "/api/v1/voice/tts") {
           const raw = await readBody(req)
-          const parsed = JSON.parse(raw) as { text?: string; voice?: string }
-          const bytes = Buffer.from(`AUDIO:${parsed.voice ?? "alloy"}:${parsed.text ?? ""}`, "utf8")
+          const parsed = JSON.parse(raw) as Record<string, unknown>
+          const synthesisFields = ["text", "previousText", "nextText", "voiceId", "modelId", "format", "speed", "applyTextNormalization", "withTimestamps"]
+          if (Object.keys(parsed).some((field) => !synthesisFields.includes(field))) {
+            sendJson(res, 400, { error: "invalid_request" })
+            return
+          }
+          const bytes = Buffer.from(`AUDIO:${typeof parsed.voiceId === "string" ? parsed.voiceId : "default"}:${typeof parsed.text === "string" ? parsed.text : ""}`, "utf8")
           res.writeHead(200, { "content-type": "audio/mpeg", "content-length": String(bytes.length) })
           res.end(bytes)
           return
         }
         if (req.method === "POST" && path === "/api/v1/voice/stt") {
           const raw = await readBody(req)
-          const parsed = JSON.parse(raw) as { audioBase64?: string; audioUrl?: string }
-          const decoded = parsed.audioBase64 !== undefined ? Buffer.from(parsed.audioBase64, "base64").toString("utf8") : (parsed.audioUrl ?? "")
-          sendJson(res, 200, { text: `transcript:${decoded}` })
+          if (!(req.headers["content-type"] ?? "").startsWith("multipart/form-data") || !raw.includes('name="audio"')) {
+            sendJson(res, 400, { error: "invalid_request" })
+            return
+          }
+          const spoken = raw.includes("spoken-words") ? "spoken-words" : ""
+          sendJson(res, 200, { transcript: `transcript:${spoken}`, duration_ms: 1 })
           return
         }
         sendJson(res, 404, { error: { code: "not_found", message: path } })
