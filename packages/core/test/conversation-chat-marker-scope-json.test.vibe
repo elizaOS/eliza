@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { readDurableConversationChatMarker } from "../src/conversation-chat-marker.vibe"
 
-it.effect("a durable chat marker needs a real scope and JSON outcome fields (spec/core/protocols.md, "A store holds only values of the version it declares")", () =>
+it.effect('a durable chat marker needs a real scope and JSON outcome fields (spec/core/protocols.md, "A store holds only values of the version it declares")', () =>
   effect {
     const base = { version: 1, scope: "room", clientMessageId: "m1", fingerprint: "a".repeat(64) }
     assert.notStrictEqual(readDurableConversationChatMarker({ ...base, outcomeJson: "{\"ok\":true}" }), null)
