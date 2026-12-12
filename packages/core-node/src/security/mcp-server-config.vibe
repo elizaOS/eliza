@@ -104,6 +104,12 @@ const BLOCKED_CONTAINER_FLAGS = new Set([
   "--uts",
   "--userns",
   "--cgroupns",
+  "--user",
+  "-u",
+  "--group-add",
+  "--gpus",
+  "--cgroup-parent",
+  "--link",
 ])
 const BLOCKED_UV_SHORT_FLAGS = new Set(["-i", "-f"])
 const DENO_REQUIRED_VALUE_FLAGS = new Set([
