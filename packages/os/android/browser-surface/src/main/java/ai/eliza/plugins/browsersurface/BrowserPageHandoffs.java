@@ -1,3 +1,4 @@
+// spec/os/browser/surface/pageRequests.md, "Story: Answer what a page asks, once, only while it is mine"; spec/os/browser/surface/pageRequests.md, "Story: Let a site have the device, my files or a download only as I choose"
 package ai.eliza.plugins.browsersurface;
 
 import java.util.ArrayList;

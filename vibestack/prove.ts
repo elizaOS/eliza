@@ -315,6 +315,7 @@ interface Additions {
   proof?: { file: string; text: string };
   /** The body the tools give `step_ensures` when the proof file does not. */
   stepBody?: string;
+  python?: boolean;
   /** Lemmas the tools add: what the units this one imports proved, each in its own unit (importedAxioms), and the laws assumed of opaque functions (assumedAxioms). */
   axioms: { name: string; text: string }[];
   /** The library, added when there is a proof file. */
@@ -423,7 +424,7 @@ export function libraryFor(lib: string, proof: string): string | undefined {
  * added; nothing generated changes. Each line is recorded with the definition
  * it belongs to, so that a failure is charged to where it really is.
  */
-export function splice(gen: string, { proof, stepBody, axioms, lib }: Additions, where = "gen/proof/<unit>/<unit>.dfy", prelude: ReadonlySet<string> = new Set()): Spliced {
+export function splice(gen: string, { proof, stepBody, python, axioms, lib }: Additions, where = "gen/proof/<unit>/<unit>.dfy", prelude: ReadonlySet<string> = new Set()): Spliced {
   const lemmas = proof ? parseProofFile(proof.text, proof.file) : [];
   const empty = emptyLemmas(gen);
   const bodies = new Map<string, string>();
@@ -443,6 +444,17 @@ export function splice(gen: string, { proof, stepBody, axioms, lib }: Additions,
   if (proof) checkNames(proof, lib);
   const usedLibrary = lib && proof ? libraryFor(lib, proof.text) : undefined;
   if (stepBody && empty.has("step_ensures") && !bodies.has("step_ensures")) bodies.set("step_ensures", stepBody);
+  if (python) for (const [name, { lines }] of empty) {
+    if (!name.endsWith("_feasible_ensures") || bodies.has(name)) continue;
+    const ints = new Set(["0", "1", "-1"]);
+    for (const literal of lines.match(/\b\d{1,24}\b/g) ?? []) {
+      const n = BigInt(literal);
+      for (const i of [n, n + 1n, n - 1n, -n, -n - 1n, 1n - n]) ints.add(String(i));
+      if (ints.size >= 24) break;
+    }
+    const terms = [...ints].map((n) => `PyInt(${n})`).concat("PyBool(false)", "PyBool(true)");
+    bodies.set(name, `  assert ${terms.join(" && ")};`);
+  }
   const lines: string[] = [];
   const regions: Region[] = [];
   const add = (text: string, region: Region) => { for (const l of text.split("\n")) { lines.push(l); regions.push(region); } };
@@ -612,6 +624,27 @@ interface InflightProofLib {
 const PROOF_LIB_DOO = "proof_lib.doo";
 const proofLibBuilds = new Map<string, InflightProofLib>();
 
+function reproducibleDoo(archive: Buffer): Buffer {
+  const end = archive.length - 22;
+  if (end < 0 || archive.readUInt32LE(end) !== 0x06054b50 || archive.readUInt16LE(end + 20)) return archive;
+  const count = archive.readUInt16LE(end + 10);
+  const directory = archive.readUInt32LE(end + 16);
+  const normalized = Buffer.from(archive);
+  const zipEpoch = 0x00210000;
+  let central = directory;
+  let local = 0;
+  for (let i = 0; i < count; i++) {
+    if (central + 46 > end || archive.readUInt32LE(central) !== 0x02014b50) return archive;
+    if (local !== archive.readUInt32LE(central + 42)) return archive;
+    if (local + 30 > directory || archive.readUInt32LE(local) !== 0x04034b50) return archive;
+    normalized.writeUInt32LE(zipEpoch, local + 10);
+    normalized.writeUInt32LE(zipEpoch, central + 12);
+    local += 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28) + archive.readUInt32LE(local + 18);
+    central += 46 + archive.readUInt16LE(central + 28) + archive.readUInt16LE(central + 30) + archive.readUInt16LE(central + 32);
+  }
+  return central === end && local === directory ? normalized : archive;
+}
+
 function materializeDoo(root: string, buf: Buffer): ProofLibraryDoo {
   const key = hashText(buf);
   const dest = path.join(root, "gen", "proof", ".shared", `proof-lib-${key.slice(0, 16)}.doo`);
@@ -652,7 +685,7 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
       }, false);
       const known = recall<{ doo: string }>(sharedMemory, at);
       if (known && typeof known.doo === "string") {
-        const buf = Buffer.from(known.doo, "base64");
+        const buf = reproducibleDoo(Buffer.from(known.doo, "base64"));
         const doo = materializeDoo(sharedMemory.root, buf);
         return { ...doo, entryName: at.name, wrote: false, receipt: capturedReceipt };
       }
@@ -671,7 +704,7 @@ async function buildProofLibrary(memory: Memory, libText: string, solverPath: st
         const audited = await exec(exe, ["audit", ...TEXT_FLAGS, "--cores", "1", "proof_lib.dfy"], tmp, undefined, undefined, controller.signal, 2, { global: true, slots: 1 });
         const auditOut = `${audited.stdout}${audited.stderr}`;
         if (audited.status !== 0 || audited.stopped || !/Dafny auditor completed with 0 findings/.test(auditOut)) return undefined;
-        const buf = fs.readFileSync(dooFile);
+        const buf = reproducibleDoo(fs.readFileSync(dooFile));
         store(sharedMemory, at, { doo: buf.toString("base64") }, "dafny");
         const doo = materializeDoo(sharedMemory.root, buf);
         return { ...doo, entryName: at.name, wrote: Boolean(sharedMemory.wrote), receipt: capturedReceipt };
@@ -1263,7 +1296,7 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
   let spliced: Spliced;
   try {
     axioms = [...(importedGen ? importedAxioms(importedGen, offered.axioms) : []), ...(offered.proof ? assumedAxioms(gen, u.assumed) : [])];
-    spliced = splice(gen, { proof: offered.proof, lib: offered.proof && offered.lib, axioms, stepBody: u.transitions && stepBody(gen, u.transitions) }, where.dfy, prelude);
+    spliced = splice(gen, { proof: offered.proof, lib: offered.proof && offered.lib, axioms, stepBody: u.transitions && stepBody(gen, u.transitions), python: u.src && u.unit.endsWith(".py") }, where.dfy, prelude);
   } catch (e) {
     return result([(e as Error).message], genOut);
   }

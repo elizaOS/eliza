@@ -1,3 +1,4 @@
+// spec/os/appUpdate/install.md, "Story: Recover from an unhealthy update once"; spec/os/appUpdate/admission.md, "Recovery loads only an unrevoked recovery artifact at the current security floor"
 package ai.eliza.plugins.agent.updater;
 
 import java.io.IOException;

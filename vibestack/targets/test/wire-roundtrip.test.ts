@@ -341,13 +341,18 @@ describe("Cross-language JSON wire roundtrip and negative rejection matrix", () 
       `
     let state_json = input["stateJson"].as_str().expect("stateJson str");
     let rs_state = wire::parse_state_str(state_json).expect("Rust parse_state_str failed");
-    let rs_state_json = serde_json::to_string(&rs_state).expect("Rust serialize state failed");
+    let rs_state_json = wire::encode_state_str(&rs_state).expect("Rust encode_state_str failed");
+    let rs_state_val = wire::encode_state_value(&rs_state).expect("Rust encode_state_value failed");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&rs_state_json).expect("parse val"), rs_state_val);
 
     let ev_val = &input["eventWithExtra"];
     let rs_event = wire::parse_event(ev_val).expect("Rust parse_event failed on event with extra field");
-    let rs_event_json = serde_json::to_string(&rs_event).expect("Rust serialize event failed");
+    let rs_event_json = wire::encode_event_str(&rs_event).expect("Rust encode_event_str failed");
+    let rs_event_val = wire::encode_event_value(&rs_event).expect("Rust encode_event_value failed");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&rs_event_json).expect("parse ev val"), rs_event_val);
+    assert_eq!(rs_event.event_type(), "update");
     let rs_next = wire::step(&rs_state, &rs_event);
-    let rs_next_json = serde_json::to_string(&rs_next).expect("Rust serialize next state failed");
+    let rs_next_json = wire::encode_state_str(&rs_next).expect("Rust encode_state_str next failed");
 
     let mut neg_states = serde_json::Map::new();
     for (k, v) in input["negativeStateCases"].as_object().expect("neg states obj") {
@@ -462,4 +467,107 @@ describe("Cross-language JSON wire roundtrip and negative rejection matrix", () 
     expect(cNextRust).toBe(cNextTs);
     expect(cNextPy).toBe(cNextTs);
   }, 120_000);
+
+  it("roundtrips non-record top-level State types (List[U64], Set[int], str -> U256) with encode_state and JsonFileStore", async () => {
+    const NON_RECORD_SPECS: Record<string, string> = {
+      "spec/u64list.md": `# U64 List State
+
+## Rules
+
+### Top-level List[U64] state
+
+\`\`\`quint
+import num.* from "./num"
+
+pure val initial: List[U64] = List(0, MAX_U64)
+pure def alwaysValid(s: List[U64]): bool = s.length() >= 1
+pure def canPush(s: List[U64], v: U64): bool = isU64(v) and s.length() < 10
+pure def push(s: List[U64], v: U64): List[U64] = s.append(v)
+\`\`\`
+`,
+      "spec/setstate.md": `# Set State
+
+## Rules
+
+### Top-level Set state
+
+\`\`\`quint
+pure val initial: Set[int] = Set(-1, 0, 42)
+pure def alwaysNonEmpty(s: Set[int]): bool = s.size() >= 0
+pure def canAdd(s: Set[int], x: int): bool = x >= -100 and x <= 100
+pure def add(s: Set[int], x: int): Set[int] = s.union(Set(x))
+\`\`\`
+`,
+      "spec/mapstate.md": `# Map State
+
+## Rules
+
+### Top-level Map state
+
+\`\`\`quint
+import num.* from "./num"
+
+pure val initial: str -> U256 = Map().put("eth", MAX_U256).put("zero", 0)
+pure def alwaysValid(s: str -> U256): bool = true
+pure def canCredit(s: str -> U256, k: str, v: U256): bool = k != "" and isU256(v)
+pure def credit(s: str -> U256, k: str, v: U256): str -> U256 = s.put(k, v)
+\`\`\`
+`,
+    };
+
+    const root = makeTempDir("vs-wire-nonrec-");
+    const specs = readSpecs(root, NON_RECORD_SPECS);
+    const { models } = await compileSpecsWithQuint(specs, root, {});
+    const tsSet = await loadGeneratedTsModule(makeTempDir("vs-wire-ts-set-"), models, "setstate") as unknown as TsWireModule;
+    const tsSetParsed = tsSet.parseState([-1, 0, 42]);
+    expect(tsSetParsed).toBeDefined();
+    const tsSetInit = typeof tsSet.encodeState === "function" ? tsSet.encodeState(tsSetParsed) : wireStringify(tsSetParsed);
+
+    const rustRoot = makeTempDir("vs-wire-rs-nonrec-");
+    const namespace = "nonrec-wire";
+    const crateName = rustCrateName(namespace);
+    const genDir = emitAndPrepareRustRoot(rustRoot, specs, models, ["num", "u64list", "setstate", "mapstate"], namespace);
+    const manifest = path.join(genDir, "Cargo.toml");
+    const testSrc = `
+use ${crateName}::_machine::JsonFileStore;
+use ${crateName}::{mapstate, setstate, u64list, u64list_machine};
+
+#[test]
+fn non_record_states_roundtrip() -> Result<(), String> {
+    let u0 = u64list::initial();
+    let u0_str = u64list::encode_state_str(&u0).map_err(|e| e.to_string())?;
+    assert_eq!(u0_str, r#"["0","18446744073709551615"]"#);
+    assert_eq!(u64list::parse_state_str(&u0_str), Some(u0.clone()));
+    assert_eq!(u64list::encode_state_value(&u0).map_err(|e| e.to_string())?, serde_json::json!(["0", "18446744073709551615"]));
+    assert!(u64list::parse_state(&serde_json::json!([0, 123])).is_none());
+
+    let store_dir = std::env::temp_dir().join(format!("vs-u64-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&store_dir);
+    let store = JsonFileStore::new(&store_dir);
+    let m1 = u64list_machine::Machine::with_store(store.clone(), "acct/1");
+    let next = m1.send_push(42).map_err(|e| e.to_string())?;
+    assert_eq!(next, vec![0_u64, u64::MAX, 42_u64]);
+    let m2 = u64list_machine::Machine::open(store, "acct/1").map_err(|e| e.to_string())?;
+    assert_eq!(m2.get().map_err(|e| e.to_string())?, vec![0_u64, u64::MAX, 42_u64]);
+    let _ = std::fs::remove_dir_all(&store_dir);
+
+    let s0 = setstate::initial();
+    let s0_str = setstate::encode_state_str(&s0).map_err(|e| e.to_string())?;
+    assert_eq!(setstate::parse_state_str(&s0_str), Some(s0));
+    assert!(setstate::parse_state_str("[1,1]").is_none());
+    assert!(setstate::parse_state_str("[9007199254740992]").is_none());
+
+    let mp0 = mapstate::initial();
+    let mp0_str = mapstate::encode_state_str(&mp0).map_err(|e| e.to_string())?;
+    let mp0_val = mapstate::encode_state_value(&mp0).map_err(|e| e.to_string())?;
+    assert_eq!(mp0_val["eth"], serde_json::json!("115792089237316195423570985008687907853269984665640564039457584007913129639935"));
+    assert_eq!(mapstate::parse_state_str(&mp0_str), Some(mp0));
+    Ok(())
+}
+`;
+    fs.writeFileSync(path.join(genDir, "tests", "nonrec_roundtrip.rs"), testSrc, "utf8");
+    runCargoTestWithFallback(rustRoot, manifest, "nonrec_roundtrip", cargoTargetDir(), "Rust non-record roundtrip failed");
+    runCargoTestWithFallback(rustRoot, manifest, "properties", cargoTargetDir(), "Rust non-record properties failed");
+    expect(canonicalJson(JSON.parse(tsSetInit))).toBe(canonicalJson([-1, 0, 42]));
+  }, 150_000);
 });

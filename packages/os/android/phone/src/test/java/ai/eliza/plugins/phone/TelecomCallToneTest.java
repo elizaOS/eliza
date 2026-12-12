@@ -1,4 +1,5 @@
 /** Exercises production keypad ownership with deterministic deadlines and a recording Telecom output boundary. */
+// spec/os/android/phone.md, "A keypad tone belongs to one call, and its deadline never stops a newer tone"
 package ai.eliza.plugins.phone;
 
 import static org.junit.Assert.assertEquals;

@@ -14,6 +14,7 @@ module node {
   import { existsSync, readdirSync } from "node:fs"
   import path from "node:path"
   import { compileAdapter, orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
+  import { driver as service } from "./drivers/os__agentService__lifecycle.ts"
 
   const MAIN = "ai.eliza.os.agent.LaunchProjection"
   const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java"
@@ -104,6 +105,22 @@ module node {
     return out.trim().split("\n").map((line) => JSON.parse(line) as LifecycleStep)
   }
 
+  export async function serviceSteps(events: readonly Parameters<typeof service.dispatch>[1][]) {
+    const steps = []
+    try {
+      await service.reset()
+      for (const event of events) {
+        const outcome = await service.dispatch("device", event)
+        const state = await service.observe("device")
+        const out = await service.observeOutput?.("device")
+        steps.push({ outcome, state, out })
+      }
+      return steps
+    } finally {
+      await service[Symbol.asyncDispose]()
+    }
+  }
+
   export interface PatternField {
     readonly field: string
     readonly flags: number
@@ -129,7 +146,7 @@ module node {
     return { exit: child.status, stateCreated: existsSync(state) }
   }
 }
-import { framed, launchOutcome, lifecycle, patternFlags, project, taskStoreFiles, walkTaskKeys, type Answer, type Ask } from node
+import { framed, launchOutcome, lifecycle, patternFlags, project, serviceSteps, taskStoreFiles, walkTaskKeys, type Answer, type Ask } from node
 
 type Files = Readonly<Record<AgentFile, string>>
 
@@ -483,7 +500,7 @@ it.effect('The build reads the three agent data files from their asset names and
   }
 })
 
-it.effect('A launch that never answers ready, or exits before it does, is restarted after a growing pause, and a configuration exit still fails it (spec/os/agentService/lifecycle.md, "The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay")', effect () => {
+it.effect('A launch that never answers ready, or exits before it does, is restarted after a growing pause, and a configuration exit still fails it (spec/os/agentService/lifecycle.md, "The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay"; spec/os/agentService/health.md, "Story: Wait longer after each restart")', effect () => {
   const spawn = [{ type: "reapStale" }, { type: "launchHook", refused: false }, { type: "spawn" }]
   const steps = try Effect.try(() => lifecycle([
     { type: "credentialArrived", version: 1 }, { type: "start" }, ...spawn,
@@ -497,6 +514,56 @@ it.effect('A launch that never answers ready, or exits before it does, is restar
     ["accepted", { tag: "Starting", stage: "Checking" }, 3, 2, [{ tag: "Check", epoch: 3, account: "account-a", delayMs: 2000 }]],
     ["accepted", { tag: "Failed", cause: "Config" }, 3, 2, []],
   ])
+}, 120_000)
+
+it.effect('Renew the running agent’s key, restart after three busy probes and reject a late ready reply (spec/os/agentService/lifecycle.md, "Story: Hand a new device key of the same account to the running agent"; spec/os/agentService/health.md, "Story: Tell a busy agent from an absent one"; spec/os/agentService/lifecycle.md, "Story: Restart a crashed or unhealthy agent until it stays up")', effect () => {
+  const busy = { tag: "Probed", reply: { tag: "Unanswered", childAlive: true, socketAccepts: false } } as const
+  const ready = (epoch: number) => ({ tag: "Answered", status: 200, body: { tag: "Parsed", ready: true, runtime: "ok", agentState: "running", epoch } } as const)
+  const steps = try tryPromise(() => serviceSteps([
+    { type: "credentialArrived", version: 1, account: { userId: "u1", organizationId: "o1" } },
+    { type: "start" }, { type: "spawn", ok: true }, { type: "observeReady", reply: ready(1) },
+    { type: "credentialReplaced", version: 2 }, { type: "credentialReplaced", version: 2 },
+    { type: "holdForUpdate", target: 2 },
+    { type: "observeHealth", observed: busy }, { type: "restartUnhealthy", observed: busy },
+    { type: "observeHealth", observed: busy }, { type: "restartUnhealthy", observed: busy },
+    { type: "observeExit", code: 137 }, { type: "spawn", ok: true }, { type: "observeReady", reply: ready(1) },
+    { type: "observeReady", reply: ready(2) }, { type: "stableRun" },
+  ]))
+  assert.deepStrictEqual(steps.slice(4, 7).map(({ outcome, state, out }) => [outcome, state.phase.tag, state.epoch, state.delivered, out]), [
+    ["accepted", "Running", 1, 2, [{ tag: "PushCredential", pushEpoch: 1, version: 2 }]],
+    ["refused", "Running", 1, 2, []],
+    ["refused", "Running", 1, 2, []],
+  ])
+  assert.deepStrictEqual(steps.slice(7, 12).map(({ outcome, state, out }) => [outcome, state.watch.busyTicks, out]), [
+    ["accepted", 1, []], ["refused", 1, []], ["accepted", 2, []], ["accepted", 0, [{ tag: "KillChild" }]],
+    ["accepted", 0, [{ tag: "BeginCheck", epoch: 2, delayMs: 1000 }]],
+  ])
+  assert.deepStrictEqual(steps.slice(13).map(({ outcome, state }) => [outcome, state.phase.tag, state.epoch, state.attempt]), [
+    ["refused", "Starting", 2, 1], ["accepted", "Running", 2, 1], ["accepted", "Running", 2, 0],
+  ])
+}, 120_000)
+
+it.effect(`A persisted update hold and a storage failure each block launch until their own evidence arrives (spec/os/agentService/lifecycle.md, "Story: Hold the agent for an app update"; spec/os/agentService/lifecycle.md, "Story: Recover my agent's records after a storage failure")`, effect () => {
+  const steps = try tryPromise(() => serviceSteps([
+    { type: "holdForUpdate", target: 2 }, { type: "processRestarted" }, { type: "start" },
+    { type: "releaseUpdate", result: { tag: "Installed", artifact: 1 } },
+    { type: "releaseUpdate", result: { tag: "Installed", artifact: 2 } },
+    { type: "start" }, { type: "refuse", cause: "Storage" }, { type: "start" },
+    { type: "reviewRecovery", focused: false }, { type: "reviewRecovery", focused: true },
+    { type: "archiveRecovery", token: 2 }, { type: "archiveRecovery", token: 1 },
+    { type: "archiveFinished", token: 2, archiveSucceeded: true },
+    { type: "archiveFinished", token: 1, archiveSucceeded: true }, { type: "start" },
+  ]))
+  assert.deepStrictEqual(steps.slice(0, 5).map(({ outcome, state }) => [outcome, state.hold.tag]), [
+    ["accepted", "HeldFor"], ["accepted", "HeldFor"], ["refused", "HeldFor"], ["refused", "HeldFor"], ["accepted", "NotHeld"],
+  ])
+  assert.deepStrictEqual(steps.slice(6, 14).map(({ outcome, state, out }) => [outcome, state.phase.tag, state.review.tag, out]), [
+    ["accepted", "Failed", "NoReview", []], ["refused", "Failed", "NoReview", []],
+    ["refused", "Failed", "NoReview", []], ["accepted", "Failed", "Reviewed", []],
+    ["refused", "Failed", "Reviewed", []], ["accepted", "Failed", "Archiving", [{ tag: "ArchiveData", token: 1, archiveEpoch: 1 }]],
+    ["refused", "Failed", "Archiving", []], ["accepted", "Stopped", "NoReview", []],
+  ])
+  assert.deepStrictEqual(steps.at(-1)?.out, [{ tag: "BeginCheck", epoch: 2, delayMs: 0 }])
 }, 120_000)
 
 it.effect(`A replaced mail broker restarts a starting or running agent without counting a crash, and never changes what a stopping agent's exit decides (spec/os/agentService/lifecycle.md, "A replaced mail broker restarts a starting or running agent, and leaves a stopping agent's exit to decide what follows")`, effect () => {

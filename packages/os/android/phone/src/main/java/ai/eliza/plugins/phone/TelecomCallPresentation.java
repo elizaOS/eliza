@@ -2,6 +2,7 @@
  * What the call screen says and offers for a call, separate from how {@link TelecomCallActivity}
  * draws it. Everything here is a pure function of Telecom state, so it runs on the JVM.
  */
+// spec/os/android/phone.md, "A call offers Answer and Decline only while it rings, and each other control only when it can work"
 package ai.eliza.plugins.phone;
 
 import android.telecom.Call;

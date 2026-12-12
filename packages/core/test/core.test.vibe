@@ -1102,6 +1102,7 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
 
   // spec/core/responseEvaluation.md, "Story: Apply response evaluator decisions in priority order"; spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
   const classifierError = new Error("classifier offline")
+  // spec/core/responseEvaluation.md, "Story: Register each named response evaluator once"
   runtime.registerResponseHandlerEvaluator({ name: "z-patch", priority: 20, shouldRun: async () => true, evaluate: async () => ({ reply: "patched reply" }) })
   runtime.registerResponseHandlerEvaluator({ name: "m-broken", priority: 10, shouldRun: async () => true, evaluate: async () => {
     throw classifierError
@@ -3799,6 +3800,7 @@ console.log(JSON.stringify(diagnostic));`,
 }, 60_000)
 
 // spec/core/scheduling.md, "Story: Execute due work within its owning agent"; spec/core/scheduling.md, "Stale query results and out-of-scope tasks never become dispatchable"; spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"; spec/core/scheduling.md, "Retirement fences new admission and drains actual storage ownership"; spec/core/scheduling.md, "Story: Preserve concurrent operator metadata changes"; spec/core/scheduling.md, "Worker bookkeeping changes its keys while retaining the operator pause"; spec/core/taskServiceOwners.md, "Story: Stop admission synchronously and drain every admitted task operation"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Local timer replacement retains the earliest deadline and exact active tick"; spec/core/sharedScheduler.md, "Story: Replace scheduler storage while process tasks and safely owned queries continue"; spec/core/processScheduler.md, "Story: Reuse one timer and drain the exact disposed task"; spec/core/processScheduler.md, "Process task names are unique only while registered and stale disposers preserve replacements"; spec/core/queryDrain.md, "Story: Replace services without dispatching stale results or closing active storage"; spec/core/taskDrain.md, "Story: Reconcile a reusable drain and retire its persisted task"
+// spec/core/taskServiceOwners.md, "An orphaned task is quarantined only after the startup grace and leaves quarantine when its worker returns or a heal succeeds"
 it.live("Story: Execute due work within its owning agent, across scheduler storage replacement, stop and restart (spec/core/scheduling.md, \"Story: Execute due work within its owning agent\")", () => Effect.scoped(effect {
   // spec/core/batchProcessor.md, "Story: Process every batch item with independent outcomes"; spec/core/batchProcessor.md, "Failure releases capacity before backoff and exhaustion callbacks"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"
   const batchItem = { id: "j07-batch" }
@@ -3942,7 +3944,6 @@ it.live("Story: Execute due work within its owning agent, across scheduler stora
       ["TASK_TICK_FAILED", "ephemeral", "TASK_PREFLIGHT_FAILED", true, { reads: 2, totalReads: 2, cachedCalls: 0 }, 0],
     ]]))
 
-    // spec/core/taskServiceOwners.md, "An orphaned task is quarantined only after the startup grace and leaves quarantine when its worker returns or a heal succeeds"
     let orphanNow = 0
     const orphanService = try Effect.try(() => new TaskService(runtimeA, { now: () => orphanNow, setTimeout: () => undefined, clearTimeout: () => {} }))
     const orphanId = try host(() => runtimeA.createTask({ name: "J07_ORPHAN_ONCE", description: "one-shot whose worker is late", tags: ["manual"], metadata: {} }))
@@ -5011,6 +5012,7 @@ it.live("Connect a connector account through OAuth and send through it (spec/cor
   }
   const facade = manager.getStorage()
   // spec/core/accountValues.md, "Normalization preserves explicit values and applies only documented defaults"
+  // spec/core/connectorStorage.md, "Story: Connector account lifecycle"
   const team = try host(() => manager.upsertAccount("slack", { label: "", role: "SERVICE", purpose: ["messaging", " "] }, " team-bot "))
   // spec/core/oauth/index.md, "Persistence precedes provider initiation and failed cleanup retains both errors"
   const work = try host(() => manager.startOAuth("google", { accountId: "user-1", label: "Work", scopes: ["gmail.send"], redirectUri: "https://agent.test/oauth/callback" }))
@@ -5996,7 +5998,9 @@ console.log(JSON.stringify({
   const tsconfig = JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2024", strict: true, noEmit: true, types: ["node"] }, files: ["imports.ts"] })
   try node(consumer, WRITE, [consumer, { "imports.ts": importsTs, "tsconfig.json": tsconfig }])
   const compiled = try host(() => runNode({ file: `${consumer}/node_modules/typescript/bin/tsc`, args: ["--noEmit", "-p", consumer], cwd: consumer, timeoutMs: 300_000 }))
+  // spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"
   const consumerTypes = try record("PackedTypes", "consumer compilation", [
+    ...(required.size === 0 ? ["the consumer baseline supplied no live imports to compile"] : []),
     ...unlistedConsumerNames,
     ...compiled.stdout.split("\n").filter((line) => line.includes("error TS")),
     ...(compiled.status === 0 ? [] : [`tsc exit ${compiled.status}`]),

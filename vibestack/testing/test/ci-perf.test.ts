@@ -37,12 +37,44 @@ afterEach(() => {
 });
 
 describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache sync", () => {
+  it("tracks forwarded workspace fixtures, configuration and imports from another generated owner", () => {
+    const root = makeTempDir();
+    const write = (file: string, data: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), data);
+    };
+    write("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    write("package.json", JSON.stringify({ scripts: { test: "pnpm --filter @demo/web test" } }));
+    write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
+    write("apps/web/test/demo.test.ts", 'import { step } from "../../api/gen/counter.ts";\n');
+    const fingerprint = () => testInputs(path.join(root, "apps/web"));
+    const first = fingerprint();
+    expect(first).toBeTruthy();
+    write("test/fixtures/input.json", "123");
+    expect(fingerprint()).not.toBe(first);
+    write("package.json", "{}");
+    const independent = fingerprint();
+    write("test/fixtures/input.json", "124");
+    expect(fingerprint()).toBe(independent);
+    write("vibestack.json", "{}");
+    const configured = fingerprint();
+    expect(configured).not.toBe(independent);
+    write("apps/api/gen/counter.ts", "export const step = 1;");
+    const generated = fingerprint();
+    expect(generated).not.toBe(configured);
+    write("apps/api/gen/counter.ts", "export const step = 2;");
+    expect(fingerprint()).not.toBe(generated);
+  });
+
   it("accepts complete 1..N sharded test receipts and rejects incomplete or mismatched shards", () => {
     const dir = makeTempDir();
     const fp = "abc123fingerprint";
     expect(hasCompleteTestReceipt(dir, "normal", fp)).toBe(false);
 
     fs.mkdirSync(path.join(dir, ".cache"), { recursive: true });
+    fs.writeFileSync(testReceipt(dir), JSON.stringify({ fingerprint: fp, shard: { index: 1, count: 3 } }));
+    expect(hasCompleteTestReceipt(dir, "normal", fp)).toBe(false);
     fs.writeFileSync(testShardReceipt(dir, "normal", 1, 3), JSON.stringify({ fingerprint: fp, shard: { index: 1, count: 3 } }));
     fs.writeFileSync(testShardReceipt(dir, "normal", 2, 3), JSON.stringify({ fingerprint: fp, shard: { index: 2, count: 3 } }));
     expect(hasCompleteTestReceipt(dir, "normal", fp)).toBe(false);
@@ -55,6 +87,24 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
 
     fs.writeFileSync(testReceipt(dir, "nightly"), JSON.stringify({ fingerprint: fp }));
     expect(hasCompleteTestReceipt(dir, "nightly", fp)).toBe(true);
+  });
+
+  it("invalidates test and driver results when Node resolution or the runtime environment changes", () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, "package.json"), "{}");
+    const inputs = () => (["tests", "driver", "types"] as const).map((read) => testInputs(dir, "normal", read));
+    const before = inputs();
+    for (const key of ["NODE_ENV", "NODE_PATH", "NODE_OPTIONS", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]) {
+      const old = process.env[key];
+      try {
+        process.env[key] = key === "TZ" ? (old === "UTC" ? "America/New_York" : "UTC") : "changed";
+        expect(inputs().map((value, i) => value !== before[i]), key).toEqual([true, true, false]);
+      } finally {
+        if (old === undefined) delete process.env[key];
+        else process.env[key] = old;
+      }
+    }
+    expect(inputs()).toEqual(before);
   });
 
   it("writes and validates typecheck receipts and invalidates on source edits", () => {
@@ -182,21 +232,24 @@ describe("U2: restored CI cache stamp matching", () => {
     try {
       delete process.env.CI;
       delete process.env.GITHUB_ACTIONS;
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:42:1700000000123456789:1700000009000000000")).toBe(false);
+      const recorded = "1:100:42:1700000000123456789:1700000000123456789:384";
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000123456789:1700000009000000000:384")).toBe(false);
 
       process.env.CI = "true";
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:42:1700000000123456789:1700000009000000000")).toBe(true);
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:42:1700000000000000000:1700000009000000000")).toBe(true);
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "1:100:42:1700000000123456789:1700000009000000000")).toBe(false);
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:43:1700000000123456789:1700000009000000000")).toBe(false);
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000123456789:1700000009000000000:384")).toBe(true);
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000000000000:1700000009000000000:384")).toBe(true);
+      expect(stampsMatchRestored(recorded, "1:100:42:1700000000123456789:1700000009000000000:384")).toBe(false);
+      expect(stampsMatchRestored(recorded, "2:200:43:1700000000123456789:1700000009000000000:384")).toBe(false);
+
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000000000000:1700000009000000000:448")).toBe(false);
 
       const dir = makeTempDir();
       const file = path.join(dir, "tool.dll");
       fs.writeFileSync(file, "payload-bytes");
       const stat = fs.statSync(file, { bigint: true });
-      const shiftedStamp = `${stat.dev + 1n}:${stat.ino + 1n}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}`;
+      const shiftedStamp = `${stat.dev + 1n}:${stat.ino + 1n}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}:${stat.mode & 0o700n}`;
       expect(sameParsed(parseStamps([[file, shiftedStamp]]), true)).toBe(true);
-      const inPlaceEdited = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}`;
+      const inPlaceEdited = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}:${stat.mode & 0o700n}`;
       expect(sameParsed(parseStamps([[file, inPlaceEdited]]), true)).toBe(false);
     } finally {
       if (prevCi === undefined) delete process.env.CI;

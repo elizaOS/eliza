@@ -1,3 +1,4 @@
+// spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"
 // spec/cloud/shared/types.md, "Story: Speak one refusal language"
 import { Deployment, type SecretMissing } from "@elizaos/cloud"
 

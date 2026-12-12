@@ -286,7 +286,11 @@ function journeyServices(agent: Agent, device: WorkflowApprovalDevice.Shape = qu
 
 effect function sendRun(runs: WorkflowsRuns.Machine.Shape): void!WorkflowsRuns.Rejected {
   try ignore(runs.send({ type: "reviewRun", version: 1, removed: false }))
+  const changed = runs.send({ type: "confirmRun", version: 2, removed: false }) catch () => undefined
+  assert.equal(changed, undefined)
   try ignore(runs.send({ type: "confirmRun", version: 1, removed: false }))
+  const repeated = runs.send({ type: "confirmRun", version: 1, removed: false }) catch () => undefined
+  assert.equal(repeated, undefined)
   try ignore(runs.send({ type: "sendRun" }))
 }
 
@@ -365,6 +369,7 @@ effect function journey(agent: Agent): void!unknown!Needs {
   assert.deepStrictEqual(flipped, [{ active: true, held: true }, { active: false, held: false }])
 }
 
+// spec/core/review.md, "Story: Confirm what was shown"
 it.effect(`Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent's answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent's record settles a request with no answer: applied, never to apply, or free to send again")`, effect () => {
   const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running" }
   provide journeyServices(agent) {

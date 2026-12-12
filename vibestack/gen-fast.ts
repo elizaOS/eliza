@@ -1,3 +1,4 @@
+import { pendingNotes } from "./prototype-notes.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -5,41 +6,53 @@ import os from "node:os";
 import path from "node:path";
 import {
   cacheDirectory,
+  cargoWorkspaceMemberDirs,
   detectOwnerLang,
   isExcludedSpecPath,
   loadConfig,
   OWNER_MANIFEST_FILES,
+  ownerConfigFor,
   type ResolvedOwnerConfig,
   type ResolvedVibestackConfig,
   type TargetLang,
 } from "./config.ts";
 import { findBin, findDafny, formatStamp, onPath, tryLock, writeWhole } from "./run.ts";
 import { IN_REPO_WORKTREES, TOOL_IGNORE_DIRS } from "./skill-links.ts";
-import { pythonTarget } from "./targets/python.ts";
-import { rustTarget } from "./targets/rust.ts";
-import { solanaTarget } from "./targets/solana.ts";
-import { solidityTarget } from "./targets/solidity.ts";
-import type { TargetBackend } from "./targets/types.ts";
+import { collectTargetFastStamps, POLYGLOT_TARGET_MANIFESTS, sameEntries, targetEnvironment } from "./targets/stamps.ts";
 
-const POLYGLOT_BACKENDS: Partial<Record<TargetLang, TargetBackend>> = {
-  rust: rustTarget,
-  python: pythonTarget,
-  solidity: solidityTarget,
-  solana: solanaTarget,
+export { sameEntries };
+
+const JS_ROOT_FILES = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", "tsconfig.json", "package.json"] as const;
+const ROOT_FILES_BY_LANG: Readonly<Record<TargetLang, readonly string[]>> = {
+  vibelang: JS_ROOT_FILES,
+  ts: JS_ROOT_FILES,
+  "specs-only": JS_ROOT_FILES,
+  rust: ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"],
+  python: ["pyproject.toml", "uv.lock", ".python-version"],
+  solidity: ["foundry.toml", "remappings.txt", ".gitmodules"],
+  solana: ["Anchor.toml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "codama.json"],
+  swift: ["Package.swift", "Package.resolved"],
+  kotlin: ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "gradle.lockfile"],
 };
-
-const POLYGLOT_ROOT_FILES = [
-  "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", "tsconfig.json", "package.json",
-  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain",
-  "pyproject.toml", "uv.lock", ".python-version",
-  "foundry.toml", "remappings.txt", ".gitmodules",
-  "Anchor.toml", "codama.json",
-  "Package.swift", "Package.resolved",
-  "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "gradle.lockfile",
-] as const;
+const NON_TS_PAGE_CANDIDATES = ["static/index.html", "templates/index.html", "web/index.html", "public/index.html"] as const;
 
 const ext = path.extname(import.meta.filename);
-const TOOL_DIRS = ["", "gen", "testing", "stories", "design"] as const;
+const TOOL_DIRS = ["", "gen", "testing", "stories", "design", "targets", "qa", "emulate", "proof"] as const;
+const POLYGLOT_TOOL_FILES: Readonly<Record<string, readonly TargetLang[]>> = {
+  [`gen/rust${ext}`]: ["rust", "solana"],
+  [`gen/python${ext}`]: ["python"],
+  [`gen/solidity${ext}`]: ["solidity"],
+  [`gen/solana${ext}`]: ["solana"],
+  [`targets/rust${ext}`]: ["rust", "solana"],
+  [`targets/rust-inputs${ext}`]: ["rust", "solana"],
+  [`targets/python${ext}`]: ["python"],
+  [`targets/solidity${ext}`]: ["solidity"],
+  [`targets/solana${ext}`]: ["solana"],
+  [`targets/solana-idl${ext}`]: ["solana"],
+  [`targets/swift${ext}`]: ["swift"],
+  [`targets/kotlin${ext}`]: ["kotlin"],
+  [`lint-polyglot${ext}`]: ["rust", "python", "solidity", "solana", "swift", "kotlin"],
+};
 const SKIP_DIRS = new Set<string>([
   ...TOOL_IGNORE_DIRS.filter((dir) => dir !== "gen"),
   ...Object.values(IN_REPO_WORKTREES).map((dir) => dir.split("/")[0]),
@@ -52,7 +65,7 @@ const SKIP_DIRS = new Set<string>([
 const CHECK_ENV_KEYS = [
   "NODE_PATH", "NODE_OPTIONS", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN",
   "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "QUINT_HOME", "XDG_CACHE_HOME", "VIBESTACK_CACHE", "VIBESTACK_FORMAL_CACHE",
-  "CHROME", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE", "CI", "SPEC_TESTS", "DAFNY", "Z3", "NODE_ENV",
+  "CHROME", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE", "CI", "SPEC_TESTS", "DAFNY", "Z3", "NODE_ENV", "TZ",
 ] as const;
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -74,7 +87,7 @@ interface GenManifest {
 
 export interface Result {
   ok: boolean;
-  stage: "model" | "always" | "sometimes" | "replay" | "types" | "proof" | "tests" | "traces" | "explore" | "review" | "skipped";
+  stage: "model" | "always" | "sometimes" | "replay" | "types" | "proof" | "tests" | "traces" | "explore" | "prototype" | "review" | "skipped";
   summary: string;
   detail: string;
   where?: string;
@@ -96,10 +109,12 @@ export interface CheckManifest {
   next: string;
 }
 
-export function sameEntries(a: readonly [string, string][], b: readonly [string, string][]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
-  return true;
+function rootFilesForLangs(langs: ReadonlySet<TargetLang>): string[] {
+  const files = new Set<string>();
+  for (const lang of langs) {
+    for (const name of ROOT_FILES_BY_LANG[lang]) files.add(name);
+  }
+  return [...files];
 }
 
 function statInfo(file: string, follow = true): { stamp: string; ctimeMs: number; isFile: boolean; isDir: boolean; isLink: boolean } | undefined {
@@ -163,20 +178,16 @@ export function sameManifestOutputs(a: GenManifestOutput[], b: GenManifestOutput
   return true;
 }
 
-function manifestFilesFor(ownerCfg?: ResolvedOwnerConfig): readonly string[] {
-  if (!ownerCfg) return OWNER_MANIFEST_FILES;
+function manifestFilesFor(ownerCfg?: ResolvedOwnerConfig, activeLangs?: ReadonlySet<TargetLang>): readonly string[] {
+  const langs: Iterable<TargetLang> | undefined = ownerCfg?.targets ?? activeLangs;
+  if (!langs) return OWNER_MANIFEST_FILES;
   const files = new Set<string>();
-  for (const lang of ownerCfg.targets) {
-    const backend = POLYGLOT_BACKENDS[lang];
-    if (backend) {
-      for (const name of backend.manifestFiles) files.add(name);
+  for (const lang of langs) {
+    const manifests = POLYGLOT_TARGET_MANIFESTS[lang];
+    if (manifests) {
+      for (const name of manifests) files.add(name);
     } else if (lang === "vibelang" || lang === "ts") {
       files.add("package.json");
-    } else if (lang === "swift") {
-      files.add("Package.swift");
-    } else if (lang === "kotlin") {
-      files.add("build.gradle.kts");
-      files.add("build.gradle");
     }
   }
   return files.size > 0 ? [...files].sort() : OWNER_MANIFEST_FILES;
@@ -245,7 +256,7 @@ function fastCodeDirs(root: string, specConfig: ResolvedVibestackConfig["spec"])
   return ["", ...[...owners].sort()];
 }
 
-function toolDirStamps(includeLib: boolean, clock?: { maxCtimeMs: number }): [string, string][] {
+function toolDirStamps(includeLib: boolean, activeLangs: ReadonlySet<TargetLang>, clock?: { maxCtimeMs: number }): [string, string][] {
   const entries: [string, string][] = [];
   for (const dir of TOOL_DIRS) {
     const full = path.join(import.meta.dirname, dir);
@@ -256,6 +267,8 @@ function toolDirStamps(includeLib: boolean, clock?: { maxCtimeMs: number }): [st
       if (!name.endsWith(ext)) continue;
       const rel = dir ? `${dir}/${name}` : name;
       if (rel === `selftest${ext}` || rel === `remote-cache${ext}`) continue;
+      const requiredLangs = POLYGLOT_TOOL_FILES[rel];
+      if (requiredLangs && !requiredLangs.some((lang) => activeLangs.has(lang))) continue;
       entries.push([rel, stampOf(path.join(full, name), true, clock)]);
     }
   }
@@ -495,7 +508,12 @@ function specFileStamps(root: string, specConfig: ResolvedVibestackConfig["spec"
   return entries;
 }
 
-function containerStamps(root: string, specConfig: ResolvedVibestackConfig["spec"], clock?: { maxCtimeMs: number }): [string, string][] {
+function containerStamps(
+  root: string,
+  specConfig: ResolvedVibestackConfig["spec"],
+  activeLangs: ReadonlySet<TargetLang>,
+  clock?: { maxCtimeMs: number },
+): [string, string][] {
   const out: [string, string][] = [];
   const byDir = ownerConfigByDir(specConfig);
   const candidates = new Set<string>(Object.values(specConfig.owners).filter(Boolean));
@@ -511,7 +529,7 @@ function containerStamps(root: string, specConfig: ResolvedVibestackConfig["spec
     } catch { /* ignore */ }
   }
   for (const rel of [...candidates].sort()) {
-    const manifests = manifestFilesFor(byDir.get(rel));
+    const manifests = manifestFilesFor(byDir.get(rel), activeLangs);
     for (const file of manifests) {
       out.push([`${rel}/${file}`, stampOf(path.join(root, rel, file), true, clock)]);
     }
@@ -528,20 +546,28 @@ export function genManifestInputs(root: string): { key: string; dirs: string[]; 
   const specStamps = specFileStamps(root, config.spec, clock);
   if (!specStamps) return undefined;
   const dirs = fastCodeDirs(root, config.spec);
+  const { langs } = activeTargetOwners(root, config, dirs);
   const byDir = ownerConfigByDir(config.spec);
   const ownerStamps: [string, string][] = [];
   for (const dir of dirs) {
     const cleanDir = dir.replace(/\/+$/, "");
     const ownerCfg = cleanDir ? byDir.get(cleanDir) : config.rootOwner;
-    for (const file of manifestFilesFor(ownerCfg)) {
+    for (const file of manifestFilesFor(ownerCfg, langs)) {
       ownerStamps.push([`${dir}${file}`, stampOf(path.join(root, dir, file), true, clock)]);
     }
+    if (langs.has("rust")) {
+      for (const member of [...cargoWorkspaceMemberDirs(path.join(root, dir))].sort()) {
+        const file = path.join(root, dir, member, "Cargo.toml");
+        ownerStamps.push([path.relative(root, file), stampOf(file, true, clock)]);
+      }
+    }
   }
-  const tools = toolDirStamps(false, clock);
-  const containers = containerStamps(root, config.spec, clock);
+  const tools = toolDirStamps(false, langs, clock);
+  const containers = containerStamps(root, config.spec, langs, clock);
+  const rootFiles = rootFilesForLangs(langs);
   const configStamps: [string, string][] = [
     ["vibestack.json", stampOf(path.join(root, "vibestack.json"), true, clock)],
-    ...POLYGLOT_ROOT_FILES
+    ...rootFiles
       .filter((name) => name === "package.json" || fs.existsSync(path.join(root, name)))
       .map((name): [string, string] => [name, stampOf(path.join(root, name), true, clock)]),
   ];
@@ -603,7 +629,7 @@ function snapshotTree(dir: string, recursive: boolean, skipNames: ReadonlySet<st
   const entries: [string, string][] = [];
   const walk = (folder: string, prefix: string): boolean => {
     for (const item of fs.readdirSync(folder, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (skipNames.has(item.name) || SKIP_DIRS.has(item.name)) continue;
+      if ((prefix === "" && skipNames.has(item.name)) || SKIP_DIRS.has(item.name)) continue;
       const full = path.join(folder, item.name);
       const rel = prefix ? `${prefix}/${item.name}` : item.name;
       if (item.isSymbolicLink()) {
@@ -632,8 +658,9 @@ function skipSetFor(dir: string, root: string): ReadonlySet<string> {
   return SKIP_NONE;
 }
 
-function checkEnvKey(): string {
+function checkEnvKey(frozen: boolean): string {
   return sha(
+    frozen ? "frozen" : "normal",
     process.execPath,
     process.version,
     process.platform,
@@ -663,7 +690,35 @@ function hasRootOwnedSpec(root: string, specConfig: ResolvedVibestackConfig["spe
   return false;
 }
 
-function activeTargetOwners(root: string, config: ResolvedVibestackConfig): {
+function hasSrcIndexHtml(dir: string): boolean {
+  const srcDir = path.join(dir, "src");
+  if (!fs.existsSync(srcDir)) return false;
+  const stack = [srcDir];
+  while (stack.length) {
+    const current = stack.pop()!;
+    let items: fs.Dirent[];
+    try { items = fs.readdirSync(current, { withFileTypes: true }); } catch { continue; }
+    for (const item of items) {
+      if (item.isFile() && item.name === "index.html") return true;
+      if (item.isDirectory() && !SKIP_DIRS.has(item.name)) stack.push(path.join(current, item.name));
+    }
+  }
+  return false;
+}
+
+function ownerHasExploreSetup(ownerDir: string, owner: ResolvedOwnerConfig): boolean {
+  if (owner.stages.explore === "skip") return false;
+  if (owner.explore?.command || owner.explore?.url || owner.explore?.page) return true;
+  if (fs.existsSync(path.join(ownerDir, "index.html"))) return true;
+  if (fs.existsSync(path.join(ownerDir, "test", "bombadil.ts")) || fs.existsSync(path.join(ownerDir, "tests", "bombadil.ts"))) return true;
+  if (hasSrcIndexHtml(ownerDir)) return true;
+  if (owner.lang !== "vibelang" && owner.lang !== "ts") {
+    return NON_TS_PAGE_CANDIDATES.some((rel) => fs.existsSync(path.join(ownerDir, rel)));
+  }
+  return false;
+}
+
+function activeTargetOwners(root: string, config: ResolvedVibestackConfig, knownDirs?: readonly string[]): {
   langs: Set<TargetLang>;
   owners: { lang: TargetLang; relDir: string; absDir: string }[];
   hasExplore: boolean;
@@ -681,30 +736,43 @@ function activeTargetOwners(root: string, config: ResolvedVibestackConfig): {
   };
 
   const declared = Object.values(config.spec.ownerConfigs);
+  const byDir = ownerConfigByDir(config.spec);
   const hasExplicitRoot = declared.some((owner) => owner.dir === "");
   const hasRootManifest = hasAnyOwnerManifest(root, manifestFilesFor(config.rootOwner));
   const hasRootSpec = hasRootOwnedSpec(root, config.spec);
 
   for (const owner of declared) {
-    if (owner.stages.explore !== "skip") hasExplore = true;
+    const ownerDir = owner.dir ? path.join(root, owner.dir) : root;
+    if (!hasExplore && ownerHasExploreSetup(ownerDir, owner)) hasExplore = true;
     for (const lang of owner.targets) record(lang, owner.dir);
+  }
+  for (const dir of knownDirs ?? fastCodeDirs(root, config.spec)) {
+    const cleanDir = dir.replace(/\/+$/, "");
+    if (!cleanDir || byDir.has(cleanDir)) continue;
+    const ownerCfg = ownerConfigFor(root, dir);
+    if (!hasExplore && ownerHasExploreSetup(path.join(root, cleanDir), ownerCfg)) hasExplore = true;
+    for (const lang of ownerCfg.targets) record(lang, cleanDir);
   }
   if (declared.length === 0 || hasExplicitRoot || hasRootSpec || hasRootManifest) {
     if (declared.length === 0) {
       const detected = detectOwnerLang(root);
       if (detected) record(detected, "");
     }
-    if (config.rootOwner.stages.explore !== "skip") hasExplore = true;
+    if (!hasExplore && ownerHasExploreSetup(root, config.rootOwner)) hasExplore = true;
     for (const lang of config.rootOwner.targets) record(lang, "");
   }
   return { langs, owners, hasExplore };
 }
 
-function collectToolchainStamps(root: string, includeExplore: boolean, clock?: { maxCtimeMs: number }): [string, string][] | undefined {
+function collectToolchainStamps(
+  root: string,
+  includeExplore: boolean,
+  active: ReturnType<typeof activeTargetOwners>,
+  clock?: { maxCtimeMs: number },
+): [string, string][] | undefined {
   const quint = quintFastStamps(root, clock);
   if (!quint) return undefined;
-  const config = loadConfig(root);
-  const { langs, owners, hasExplore } = activeTargetOwners(root, config);
+  const { langs, owners, hasExplore } = active;
   const hasVibelang = langs.has("vibelang");
   const hasTsLike = hasVibelang || langs.has("ts");
 
@@ -722,14 +790,15 @@ function collectToolchainStamps(root: string, includeExplore: boolean, clock?: {
   entries.push(...dafnyFastStamps(root, clock));
   if (hasVibelang) entries.push(binFastStamp("vibelang", root, clock));
   if (hasTsLike) entries.push(binFastStamp("tsc", root, clock));
-  if (includeExplore && (hasExplore || hasTsLike)) {
+  if (includeExplore && hasExplore) {
     entries.push(binFastStamp("bombadil", root, clock), ...chromiumFastStamps(root, clock));
   }
 
   for (const { lang, relDir, absDir } of owners.sort((a, b) => a.lang.localeCompare(b.lang) || a.relDir.localeCompare(b.relDir))) {
-    const backend = POLYGLOT_BACKENDS[lang];
-    if (!backend?.fastStamps || !fs.existsSync(absDir)) continue;
-    for (const [k, v] of backend.fastStamps(root, absDir, clock)) {
+    if (!POLYGLOT_TARGET_MANIFESTS[lang] || !fs.existsSync(absDir)) continue;
+    entries.push([`target:${lang}:${relDir || "."}:environment`, targetEnvironment(lang)]);
+    const stamps = collectTargetFastStamps(lang, absDir, root, clock);
+    for (const [k, v] of stamps) {
       entries.push([`target:${lang}:${relDir || "."}:${k}`, v]);
     }
   }
@@ -737,11 +806,19 @@ function collectToolchainStamps(root: string, includeExplore: boolean, clock?: {
   return entries;
 }
 
-function collectWatchedTargets(root: string, dirs: readonly string[], specConfig: ResolvedVibestackConfig["spec"], workspaceDepDirs: readonly string[]): { trees: [string, boolean][]; extra: string[] } {
+function collectWatchedTargets(
+  root: string,
+  dirs: readonly string[],
+  specConfig: ResolvedVibestackConfig["spec"],
+  workspaceDepDirs: readonly string[],
+  activeLangs: ReadonlySet<TargetLang>,
+): { trees: [string, boolean][]; extra: string[] } {
   const specDir = specConfig.dir;
   const byDir = ownerConfigByDir(specConfig);
   const containers = containerDirsOf(root, specConfig);
   const containerSet = new Set(containers);
+  const hasCargoLang = activeLangs.has("rust") || activeLangs.has("solana");
+  const hasTsLike = activeLangs.has("vibelang") || activeLangs.has("ts");
   const trees: [string, boolean][] = [];
   const seenTrees = new Set<string>();
   const addTree = (dir: string, recursive: boolean) => {
@@ -758,18 +835,25 @@ function collectWatchedTargets(root: string, dirs: readonly string[], specConfig
   addTree(root, false);
   for (const container of containers) addTree(path.join(root, container), false);
   addTree(path.join(root, specDir), true);
-  addTree(path.join(root, "gen"), false);
+  addTree(path.join(root, "prototype"), true);
+  addTree(path.join(root, "gen"), true);
   addTree(path.join(root, "gen", "proof"), true);
   const rootSpecTop = specDir.split("/")[0];
+  const declaredOwnerDirs = new Set(Object.values(specConfig.owners).filter(Boolean));
   for (const dir of dirs) {
     const base = path.join(root, dir);
     addTree(base, false);
-    if (dir) addTree(path.join(base, "gen"), false);
+    if (dir) addTree(path.join(base, "gen"), true);
     if (fs.existsSync(base)) {
+      const cargoMembers = hasCargoLang ? cargoWorkspaceMemberDirs(base) : new Set<string>();
       for (const item of fs.readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         if (!item.isDirectory() || SKIP_DIRS.has(item.name) || item.name === "gen") continue;
         if (!dir && (containerSet.has(item.name) || item.name === rootSpecTop)) continue;
-        if (hasAnyOwnerManifest(path.join(base, item.name))) continue;
+        const relFromRoot = dir ? `${dir}${item.name}` : item.name;
+        const isCargoMember = cargoMembers.has(item.name)
+          && !declaredOwnerDirs.has(relFromRoot)
+          && !fs.existsSync(path.join(base, item.name, specDir));
+        if (!isCargoMember && hasAnyOwnerManifest(path.join(base, item.name))) continue;
         addTree(path.join(base, item.name), true);
       }
     }
@@ -784,7 +868,7 @@ function collectWatchedTargets(root: string, dirs: readonly string[], specConfig
     }
   }
   for (const candidate of [...ownerCandidates].sort()) {
-    for (const file of manifestFilesFor(byDir.get(candidate))) {
+    for (const file of manifestFilesFor(byDir.get(candidate), activeLangs)) {
       addExtra(path.join(root, candidate, file));
     }
     addExtra(path.join(root, candidate, specDir));
@@ -794,13 +878,16 @@ function collectWatchedTargets(root: string, dirs: readonly string[], specConfig
     const absDep = path.resolve(dep);
     if (absDep !== absRoot) addTree(absDep, true);
   }
+  const rootFiles = rootFilesForLangs(activeLangs);
   for (let up = path.resolve(root); ; up = path.dirname(up)) {
-    for (const name of POLYGLOT_ROOT_FILES) {
+    for (const name of rootFiles) {
       const candidate = path.join(up, name);
       if (fs.existsSync(candidate)) addExtra(candidate);
     }
-    const modYaml = path.join(up, "node_modules", ".modules.yaml");
-    if (fs.existsSync(modYaml)) addExtra(modYaml);
+    if (hasTsLike) {
+      const modYaml = path.join(up, "node_modules", ".modules.yaml");
+      if (fs.existsSync(modYaml)) addExtra(modYaml);
+    }
     if (fs.existsSync(path.join(up, ".git")) || up === path.dirname(up)) break;
   }
   return { trees, extra };
@@ -821,15 +908,18 @@ export function writeCheckManifest(
   checkStartedAtMs: number,
   extraObservedFiles: readonly string[] = [],
   includeExplore = true,
+  frozen = false,
 ): void {
   if (process.env.VIBESTACK_NO_CHECK_MANIFEST) return;
   try {
     const realRoot = fs.realpathSync(root);
+    const config = loadConfig(realRoot);
+    const active = activeTargetOwners(realRoot, config, dirs);
     const clock = { maxCtimeMs: 0 };
-    const toolStamps = toolDirStamps(true, clock);
-    const toolchainStamps = collectToolchainStamps(realRoot, includeExplore, clock);
+    const toolStamps = toolDirStamps(true, active.langs, clock);
+    const toolchainStamps = collectToolchainStamps(realRoot, includeExplore, active, clock);
     if (!toolchainStamps) return;
-    const { trees, extra } = collectWatchedTargets(realRoot, dirs, specConfig, workspaceDepDirs);
+    const { trees, extra } = collectWatchedTargets(realRoot, dirs, specConfig, workspaceDepDirs, active.langs);
     const seenExtra = new Set(extra);
     for (const f of extraObservedFiles) {
       const abs = path.resolve(f);
@@ -847,7 +937,7 @@ export function writeCheckManifest(
       version: CHECK_MANIFEST_VERSION,
       root: realRoot,
       toolDir: import.meta.dirname,
-      envKey: checkEnvKey(),
+      envKey: checkEnvKey(frozen),
       includeExplore,
       toolStamps,
       toolchainStamps,
@@ -860,8 +950,9 @@ export function writeCheckManifest(
   } catch { /* best-effort manifest write */ }
 }
 
-export function tryFastCheck(root: string): { ok: true; results: Result[]; next: string } | undefined {
+export function tryFastCheck(root: string, frozen = false): { ok: true; results: Result[]; next: string } | undefined {
   if (process.env.VIBESTACK_NO_CHECK_MANIFEST || process.env.SPEC_TESTS) return undefined;
+  if (pendingNotes(root)) return undefined;
   let cacheDir: string;
   try { cacheDir = cacheDirectory(root); } catch { return undefined; }
   const manifestPath = path.join(cacheDir, "check-manifest.json");
@@ -876,19 +967,22 @@ export function tryFastCheck(root: string): { ok: true; results: Result[]; next:
       saved.version !== CHECK_MANIFEST_VERSION
       || saved.root !== realRoot
       || saved.toolDir !== import.meta.dirname
-      || saved.envKey !== checkEnvKey()
+      || saved.envKey !== checkEnvKey(frozen)
       || typeof saved.includeExplore !== "boolean"
       || !Array.isArray(saved.toolStamps)
       || !Array.isArray(saved.toolchainStamps)
       || !Array.isArray(saved.watchedTrees)
       || !Array.isArray(saved.extraFiles)
       || !Array.isArray(saved.results)
-      || typeof saved.next !== "string"
+      || saved.results.some((r) => r?.ok !== true || typeof r.stage !== "string" || typeof r.summary !== "string" || typeof r.detail !== "string")
+      || saved.next !== "all green"
     ) return undefined;
     const clock = { maxCtimeMs: 0 };
-    const tools = toolDirStamps(true, clock);
+    const config = loadConfig(realRoot);
+    const active = activeTargetOwners(realRoot, config);
+    const tools = toolDirStamps(true, active.langs, clock);
     if (!sameEntries(saved.toolStamps, tools)) return undefined;
-    const toolchain = collectToolchainStamps(realRoot, saved.includeExplore, clock);
+    const toolchain = collectToolchainStamps(realRoot, saved.includeExplore, active, clock);
     if (!toolchain || !sameEntries(saved.toolchainStamps, toolchain)) return undefined;
     for (const [file, expected] of saved.extraFiles) {
       if (stampOf(file, true, clock) !== expected) return undefined;

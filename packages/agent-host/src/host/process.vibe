@@ -130,6 +130,7 @@ module node {
   function hostedSources(input: StartAgentInput): { bundled: ReadonlyMap<string, AgentPlugin>; modules: Map<string, ModuleFactory<never>> } | undefined {
     const bundled = input.bundled ?? new Map<string, AgentPlugin>()
     const hosted = input.hostModules ?? new Map<string, ModuleFactory<never>>()
+    // spec/agent/plugins/bundle.md, "Story: Start the agent from my own entry with my device's services"
     if (!hostModulesAdmitted([...hosted.keys()], [...bundled.keys()], builtinModules)) return undefined
     return { bundled, modules: new Map([...(input.modules ?? builtinModuleFactories), ...hosted]) }
   }

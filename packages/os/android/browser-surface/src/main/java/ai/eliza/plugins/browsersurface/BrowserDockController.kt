@@ -1,3 +1,4 @@
+// spec/os/browser/surface/dock.md, "Story: Open a website in the owned browser beside my app"
 package ai.eliza.plugins.browsersurface
 
 import android.app.Activity

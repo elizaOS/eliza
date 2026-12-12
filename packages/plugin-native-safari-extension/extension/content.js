@@ -17,6 +17,7 @@
     };
   }
 
+  // spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
   async function captureSnapshot(purpose, expectedURL = location.href) {
     if (location.href !== expectedURL) return null;
     const domain = location.hostname;

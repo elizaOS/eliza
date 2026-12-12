@@ -87,6 +87,8 @@
     "yauzl": "3.4.0"
   },
   "devDependencies": {
+    "@capacitor/android": "8.5.2",
+    "@capacitor/core": "8.5.2",
     "@effect/vitest": "4.1.1",
     "@elizaos/agent-host": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",

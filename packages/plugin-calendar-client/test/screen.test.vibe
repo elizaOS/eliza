@@ -296,6 +296,7 @@ describe("The agent's Calendar actions on the phone", () => {
       .toEqual([{ kind: "refused", code: "DEVICE_NOT_DISPATCHED" }, 0])
   })
 
+  // spec/calendar/screen/sharing.md, "Story: Choose the calendars and see the answer before it is shared"
   it.effect(`Share only the exact current Calendar information I reviewed (spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed")`, effect () => {
     const { target, complete } = try Effect.try(() => calendarSelectedReceipt(import.meta.dirname))
     const subject = { kind: "calendar-event" as const, accountId: target.sourceId, sourceRevision: target.sourceRevision, id: target.eventId, revision: target.revision }
@@ -401,6 +402,7 @@ describe("Calendar screen navigation, presentation, isolation and refresh", () =
       const screen = try CalendarScreen.Machine
       const asked = try screen.send({ type: "askAccess" })
       expect(asked.out).toEqual([{ tag: "AskAccess" }])
+      // spec/core/permission.md, "Story: Ask for access"
       const denied = try screen.send({ type: "accessAnswered", grant: "Denied" })
       expect(CalendarScreen.canOpenSettings(denied.state)).toBe(true)
       expect((try screen.send({ type: "openSettings" })).out).toEqual([{ tag: "OpenCalendarSettings" }])
@@ -615,8 +617,14 @@ describe("Calendar editor lifecycle, writing rules and deletions", () => {
       expect((try editor.get()).unreadable).toBe(false)
     }
 
+    // spec/calendar/screen/deletions.md, "Story: Undo a deletion before it is sent"
     provide CalendarDeletions.machine() {
       const deletions = try CalendarDeletions.Machine
+      try deletions.send({ type: "askDelete", id: 1, reach: "OneEvent", revision: 0 })
+      try deletions.send({ type: "confirm", now: 0 })
+      const restored = try deletions.send({ type: "undo", now: 1 })
+      expect(restored.out).toEqual([])
+      expect((try deletions.get()).waiting).toBe(0)
       try deletions.send({ type: "askDelete", id: 1, reach: "OneEvent", revision: 0 })
       try deletions.send({ type: "confirm", now: 0 })
       try deletions.send({ type: "noticeGone" })
@@ -702,6 +710,7 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       ]).toEqual(["StatusUnavailable", "StatusAwaiting", "StatusApprovalUnavailable", "StatusExpired", "StatusDeclined"])
     }
 
+    // spec/calendar/screen/link.md, "Story: Link a Google calendar I can write to, and be told it is synced only when it is"
     provide CalendarLink.machine() {
       const link = try CalendarLink.Machine
       expect([
