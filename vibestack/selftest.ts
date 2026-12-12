@@ -5804,7 +5804,18 @@ pure def left(a: int, b: int): int = a % b`);
     assert.equal(corruptViews.length, 1);
     const corruptExtra = path.join(corruptPrograms, corruptViews[0], "packages/1/index.js");
     fs.writeFileSync(corruptExtra, 'module.exports = "tampered";\n');
-    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("b")], corruptProj.root, corruptEnv);
+    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { installedProgram, recoverIsolatedProgram, verifyIsolatedProgram } from "./vibestack/cache.ts";
+      const pending = installedProgram(".", "quint");
+      ${corruptScript("b")}
+      const repaired = installedProgram(".", "quint");
+      assert.ok(repaired?.id && verifyIsolatedProgram(repaired));
+      assert.equal(verifyIsolatedProgram(pending), false);
+      const recovered = recoverIsolatedProgram(".", "quint", pending);
+      assert.equal(recovered?.id, repaired.id);
+      assert.ok(verifyIsolatedProgram(repaired), "a delayed recovery must keep the repaired program usable by the first caller");
+    `], corruptProj.root, corruptEnv);
     assert.equal(corruptSecond.status, 0, corruptSecond.stderr);
     assert.equal(JSON.parse(corruptSecond.stdout), "default", "corrupt isolated view must recover cleanly on direct act()");
     const corruptThird = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("c")], corruptProj.root, corruptEnv);

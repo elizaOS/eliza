@@ -1275,31 +1275,33 @@ export function recoverIsolatedProgram(root: string, tool: keyof typeof TOOL_PAC
     stableInstallation(false);
     throw new InstallationChanged();
   }
-  fs.rmSync(meta.index, { force: true });
-  fs.rmSync(isoIndexPath(meta.index), { force: true });
-  const viewName = meta.viewDir ? path.basename(meta.viewDir) : "";
-  if (meta.viewDir && fs.existsSync(meta.viewDir) && !activeLeasedViews(meta.cacheDir, process.pid).has(viewName)) {
-    const lockRoot = locksDir(meta.cacheDir);
-    fs.mkdirSync(lockRoot, { recursive: true });
-    const releasePrune = tryLock(path.join(lockRoot, "prune.lock"));
-    if (typeof releasePrune === "function") {
-      try {
-        if (!activeLeasedViews(meta.cacheDir, process.pid).has(viewName) && fs.existsSync(meta.viewDir)) {
-          const quarantine = path.join(path.dirname(path.dirname(meta.viewDir)), `.corrupt-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-          try {
-            fs.renameSync(meta.viewDir, quarantine);
-            fs.rmSync(quarantine, { recursive: true, force: true });
-          } catch { /* already moved or removed */ }
-        }
-      } finally {
-        releasePrune();
-      }
+  const scope = checking.getStore();
+  const key = `${tool}\0${path.resolve(root)}`;
+  scope?.programs.delete(key);
+  scope?.isolatedVerified.delete(current);
+  const lockRoot = locksDir(meta.cacheDir);
+  fs.mkdirSync(lockRoot, { recursive: true });
+  const releasePrune = tryLock(path.join(lockRoot, "prune.lock"));
+  try {
+    const refreshed = installedProgram(root, tool);
+    if (refreshed?.exe !== current.exe || (refreshed.id && refreshed.id !== current.id) || !meta.unchangedSource()) {
+      stableInstallation(false);
+      throw new InstallationChanged();
     }
+    if (refreshed.isolated && verifyIsolatedProgram(refreshed)) return refreshed;
+    if (typeof releasePrune !== "function" || activeLeasedViews(meta.cacheDir, process.pid).has(path.basename(meta.viewDir))) return refreshed;
+    fs.rmSync(meta.index, { force: true });
+    fs.rmSync(isoIndexPath(meta.index), { force: true });
+    const quarantine = path.join(path.dirname(path.dirname(meta.viewDir)), `.corrupt-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    try {
+      fs.renameSync(meta.viewDir, quarantine);
+      fs.rmSync(quarantine, { recursive: true, force: true });
+    } catch { /* already moved or removed */ }
+  } finally {
+    if (typeof releasePrune === "function") releasePrune();
   }
   latest.delete(meta.latestKey);
-  const scope = checking.getStore();
-  scope?.programs.delete(`${tool}\0${path.resolve(root)}`);
-  scope?.isolatedVerified.delete(current);
+  scope?.programs.delete(key);
   return installedProgram(root, tool);
 }
 
