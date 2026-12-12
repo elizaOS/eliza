@@ -125,7 +125,11 @@ export function scopeSetsOverlap(left: readonly string[], right: readonly string
 }
 
 export function sanitizeLaneBranchName(raw: string): string {
-  return raw.toLowerCase().replace(/[^a-z0-9._/-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 64) || "lane"
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9._/-]+/gu, "-")
+    .replace(/\.{2,}/gu, ".").replace(/\/{2,}/gu, "/")
+    .split("/").map((part) => part.replace(/^\.+|\.+$/gu, "").replace(/\.lock$/u, "")).filter((part) => part !== "").join("/")
+    .replace(/^-+/u, "").slice(0, 64).replace(/[/.-]+$/u, "")
+  return cleaned || "lane"
 }
 
 export function validateLaneDependencyGraph(lanes: readonly LaneSpec[]): { readonly valid: boolean; readonly error?: string } {
