@@ -336,7 +336,8 @@ export function splitMessageForIMessage(
       }
     }
     const head = takeAtLeastOneUnit(remaining, breakPoint)
-    chunks.push(head.trimEnd())
+    const chunk = head.trimEnd()
+    if (chunk.length > 0) chunks.push(chunk)
     remaining = remaining.slice(head.length).trimStart()
   }
   return chunks

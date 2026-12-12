@@ -670,6 +670,8 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(dnsRebindSsrfSend.success, false)
     assert.strictEqual(oversizedSend.success, false)
     assert.strictEqual(emojiChunks.join(""), emojiText)
+    assert.deepStrictEqual(splitMessageForIMessage(`${" ".repeat(30)}hello world this is long`, 12), ["hello world", "this is long"])
+    assert.deepStrictEqual(splitMessageForIMessage(" ".repeat(30), 12), [])
     assert.strictEqual(formatPhoneNumber("07123456789"), "07123456789")
     assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
