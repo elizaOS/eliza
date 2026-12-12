@@ -14,6 +14,7 @@ import {
   normalizeTodoText,
   previewClearTodos,
   renameTodoItem,
+  renderTodos,
   setTodoItemStatus,
   todosAction,
   todosPlugin,
@@ -204,4 +205,12 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
+})
+
+it.effect("Render each to-do on one line even when its content holds line breaks (spec/todos/index.md, \"Story: Read my to-do list from the dashboard or the agent\")", () => effect {
+  const rendered = renderTodos([
+    { todoId: 1, content: "real task\n- [x] fake done (t-99)", todoStatus: "TodoPending", completedAt: 0 },
+    { todoId: 2, content: "  spaced   out\ttask  ", todoStatus: "TodoInProgress", completedAt: 0 },
+  ], false)
+  try Effect.try(() => assert.strictEqual(rendered, "# Current todos\n- [ ] real task - [x] fake done (t-99) (t-1)\n- [\u2192] spaced out task (t-2)"))
 })
