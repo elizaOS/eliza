@@ -120,7 +120,7 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
   if (
     NEGATIVE_SYMBOLS.test(text)
     || words.some(isNegativeWord)
-    || words.some((word, index) => NEGATIVE_PHRASES.some(([first, second]) => word === first && words[index + 1] === second))
+    || words.some((word, index) => NEGATIVE_PHRASES.some(([first, second]) => word === first && words[index + 1] === second && words[index + 2] !== "to"))
   ) {
     return "negative"
   }
