@@ -10,6 +10,8 @@ This area governs subagent directive routing, durable task lifecycles, ACP sessi
 
 The shell selects the already-authorized workspace, adapter and child session. It resolves the labels and @-mentions in the message to the child identities of the room's subagents and submits the routing decision with the current child state. A directive with a resolved child address reaches only its targets. If an @-mention matches no child, the directive addresses every child in the room under the mention rule below. Without a mention or a label, it reaches a child only when that child is alone in the room. A stop request can end an active turn of an addressed child. The shell reports each addressed child’s result separately. A refusal or an unconfirmed delivery preserves earlier receipts and allows the shell to try the remaining targets. A stop or cancellation uses a single explicit selector or the message's implicit target. Conflicting or malformed selectors leave queued and active sessions untouched. ACP accepts a text prompt only. Raw keystrokes are refused without sending a prompt.
 
+A successful send confirms delivery. For each delivered prompt, the shell reports the current task status separately when the session belongs to the same owner, room and task generation. A resume with an instruction reports the task status after the instruction settles. If the shell can no longer confirm that attachment, it reports that the resumed task's status is unavailable.
+
 ```quint
 type PeerDirective = AmbientMessage | DirectMessage | StopTurn
 type PeerAddress = Unaddressed | NamedChildren({ namedIds: Set[str] }) | MentionedChildren({ mentionedIds: Set[str] }) | UnmappedMention
