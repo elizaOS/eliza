@@ -1,0 +1,18 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+import { assert, it } from "@effect/vitest"
+import { KeyManifestSchema } from "../src/image/signing-keys.vibe"
+it.effect("A key manifest whose review date is not a real date is refused (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
+  const read = Schema.decodeUnknownOption(KeyManifestSchema)
+  const manifest = (fields: Record<string, unknown>) => ({
+    schemaVersion: 1, reviewedAt: "2026-10-02",
+    keys: [{ name: "releasekey", kind: "x509-pk8", bits: 4096, storage: "offline-encrypted" }],
+    ...fields,
+  })
+  try Effect.try(() => assert.deepStrictEqual([
+    read(manifest({}))._tag,
+    read(manifest({ reviewedAt: "not-a-date" }))._tag,
+    read(manifest({ reviewedAt: "2026-02-30" }))._tag,
+    read(manifest({ keys: [{ name: "releasekey", kind: "x509-pk8", bits: 4096, consumer: " " }] }))._tag,
+    read(manifest({ keys: [{ name: "releasekey", kind: "x509-pk8", bits: 4096.5 }] }))._tag,
+  ], ["Some", "None", "None", "None", "None"]))
+})

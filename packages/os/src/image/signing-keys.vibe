@@ -47,24 +47,31 @@ export error SigningRefused { reason: string }
 export const keyName = /^[a-z][a-z0-9_]{0,62}$/
 const name = Schema.String.check(Schema.isPattern(keyName))
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
-const manifest = Schema.Struct({
+const reviewedDate = Schema.String.check(Schema.makeFilter((text: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+  if (match === null) return false
+  const at = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+  return at.getUTCFullYear() === Number(match[1]) && at.getUTCMonth() === Number(match[2]) - 1 && at.getUTCDate() === Number(match[3])
+}))
+const keyNote = Schema.String.check(Schema.isPattern(/\S/))
+export const KeyManifestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  reviewedAt: Schema.optionalKey(Schema.String),
+  reviewedAt: Schema.optionalKey(reviewedDate),
   keys: Schema.Array(Schema.Struct({
     name,
     kind: Schema.Literals(["x509-pk8", "avb-rsa", "ed25519"]),
-    bits: Schema.optionalKey(Schema.Number),
-    consumer: Schema.optionalKey(Schema.String),
+    bits: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+    consumer: Schema.optionalKey(keyNote),
     storage: Schema.optionalKey(Schema.Literals(["offline-encrypted", "hsm", "cloud-hsm"])),
-    rotatable: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])),
-    subject: Schema.optionalKey(Schema.String),
+    rotatable: Schema.optionalKey(Schema.Union([Schema.Boolean, keyNote])),
+    subject: Schema.optionalKey(keyNote),
     certificateSha256: Schema.optionalKey(digest),
   })),
 })
 
-export type KeyManifest = typeof manifest.Type
+export type KeyManifest = typeof KeyManifestSchema.Type
 export type KeyManifestRow = KeyManifest["keys"][number]
-const decodeManifest = Schema.decodeUnknownEffect(manifest)
+const decodeManifest = Schema.decodeUnknownEffect(KeyManifestSchema)
 
 function keyKind(key: KeyManifestRow): KeyKind {
   switch (key.kind) {
