@@ -1,0 +1,14 @@
+// spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"
+import { assert, it } from "@effect/vitest"
+import { parseDeletionsPending } from "../src/bridges/deletion-window.vibe"
+
+it.effect("a pending reply naming one deletion twice is refused whole (spec/os/android/deletionWindow.md, 'Story: Undo a reviewed deletion before it is sent')", () =>
+  effect {
+    const row = { id: "op-1", kind: "message", phase: "queued", window: "open", expiresAt: 1800000000000, target: { id: "msg-1" } }
+    const refused = (raw: unknown) => flip(parseDeletionsPending(raw))
+    assert.isTrue((try refused({ pending: [row, row] })).cause !== undefined)
+    assert.isTrue((try refused({ pending: [row], deletedNoteOrigins: [{ kind: "event", id: "e1" }, { kind: "event", id: "e1" }] })).cause !== undefined)
+    assert.isTrue((try refused({ pending: [row], deletedNoteOrigins: [{ kind: "event", id: " " }] })).cause !== undefined)
+    const kept = try parseDeletionsPending({ pending: [row, { ...row, id: "op-2" }], deletedNoteOrigins: [{ kind: "event", id: "e1" }] })
+    assert.strictEqual(kept.deletions.length, 2)
+  })
