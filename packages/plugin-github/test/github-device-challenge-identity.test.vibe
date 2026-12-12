@@ -1,0 +1,40 @@
+// spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+import { assert, it } from "@effect/vitest"
+import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  export function challengeApi(json: unknown) {
+    const client = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(json), {
+      status: 200, headers: { "content-type": "application/json" },
+    }))))
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+  /** @throws {never} */
+  export function challengeRuntime(): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "GitHubChallenge", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
+  }
+}
+import { challengeApi, challengeRuntime } from node
+
+it.effect('Refuse a device challenge naming no code, or a lifetime no flow can honour (spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry")', effect () => {
+  const runtime = challengeRuntime()
+  const base = { device_code: "dev-code", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 5 }
+  const started = try Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), challengeApi(base))
+  try Effect.try(() => assert.equal(started.userCode, "ABCD-1234"))
+  for (const bad of [
+    { ...base, device_code: " " },
+    { ...base, user_code: "  " },
+    { ...base, expires_in: 1_000_000_000 },
+    { ...base, interval: 1_000_000 },
+  ]) {
+    const error = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), challengeApi(bad)))
+    try Effect.try(() => {
+      assert.instanceOf(error, GitHubDeviceConnectionFailed)
+      assert.strictEqual(error.stage, "challenge")
+    })
+  }
+})
