@@ -1,6 +1,7 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
 export const slackUploadMaxBodyBytes = 6_291_456
@@ -18,10 +19,10 @@ export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revo
 export const SlackConversationWire = Schema.Struct({
   id: Text, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
   counted: Schema.Boolean, unread: Count, unreadAtLeast: Schema.Boolean, mentions: Count, threadReplies: Count, muted: Schema.Boolean,
-  peer: Schema.optionalKey(Text),
-  peerImage: Schema.optionalKey(Text),
-  topic: Schema.optionalKey(Text),
-  purpose: Schema.optionalKey(Text),
+  peer: Schema.optionalKey(NonBlank),
+  peerImage: Schema.optionalKey(NonBlank),
+  topic: Schema.optionalKey(NonBlank),
+  purpose: Schema.optionalKey(NonBlank),
   memberCount: Schema.optionalKey(Count),
 })
 export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
@@ -101,9 +102,9 @@ export const SlackAttachmentWire = Schema.Struct({
 export const SlackFileWire = Schema.Struct({
   id: Text,
   name: Text,
-  title: Schema.optionalKey(Text),
-  mimeType: Schema.optionalKey(Text),
-  fileType: Schema.optionalKey(Text),
+  title: Schema.optionalKey(NonBlank),
+  mimeType: Schema.optionalKey(NonBlank),
+  fileType: Schema.optionalKey(NonBlank),
   size: Schema.optionalKey(Count),
   permalink: Schema.optionalKey(Text),
   thumbUrl: Schema.optionalKey(Text),
