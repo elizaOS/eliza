@@ -1,0 +1,15 @@
+// spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB"
+import { assert, it } from "@effect/vitest"
+import { googlePlaceOf, googleTransitOf } from "../src/providers/maps.vibe"
+
+it.effect("a place website carries no credentials and a transit ride names its line and stops (spec/cloud/services/maps.md, 'A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB')", () =>
+  effect {
+    const place = googlePlaceOf({ id: "place-123456", displayName: { text: "Cafe" }, location: { latitude: 1, longitude: 2 }, websiteUri: "https://user:pass@example.test/" }, 1000)
+    assert.strictEqual(place?.website, undefined)
+    const clean = googlePlaceOf({ id: "place-123456", displayName: { text: "Cafe" }, location: { latitude: 1, longitude: 2 }, websiteUri: "https://example.test/" }, 1000)
+    assert.strictEqual(clean?.website, "https://example.test/")
+    const blank = googleTransitOf({ transitLine: { nameShort: "  " }, stopDetails: { departureStop: { name: "A" }, arrivalStop: { name: "B" } } })
+    assert.strictEqual(blank, undefined)
+    const backwards = googleTransitOf({ transitLine: { nameShort: "1" }, stopDetails: { departureStop: { name: "A" }, arrivalStop: { name: "B" }, departureTime: "2026-12-13T10:00:00Z", arrivalTime: "2026-12-13T09:00:00Z" } })
+    assert.strictEqual(backwards, undefined)
+  })

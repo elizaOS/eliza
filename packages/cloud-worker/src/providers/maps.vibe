@@ -271,16 +271,24 @@ function simplified(geometry: ReadonlyArray<Coordinate>, steps: ReadonlyArray<Ma
   return geometry.length <= 2 ? [...geometry] : pass(5)
 }
 
+export function googleTransitOf(reply: unknown): MapsTransitDetails | undefined {
+  const decoded = Schema.decodeUnknownOption(TransitReply)(reply)
+  return Option.isSome(decoded) ? transitOf(decoded.value) : undefined
+}
+
 function transitOf(reply: TransitReply | undefined): MapsTransitDetails | undefined {
   const line = reply?.transitLine?.nameShort ?? reply?.transitLine?.name
   const departureStop = reply?.stopDetails?.departureStop?.name
   const arrivalStop = reply?.stopDetails?.arrivalStop?.name
-  if (reply === undefined || line === undefined || departureStop === undefined || arrivalStop === undefined) return undefined
+  if (reply === undefined || line === undefined || line.trim() === "" || departureStop === undefined || departureStop.trim() === "" || arrivalStop === undefined || arrivalStop.trim() === "") return undefined
+  const departs = reply.stopDetails?.departureTime === undefined ? undefined : Date.parse(reply.stopDetails.departureTime)
+  const arrives = reply.stopDetails?.arrivalTime === undefined ? undefined : Date.parse(reply.stopDetails.arrivalTime)
+  if (departs !== undefined && arrives !== undefined && Number.isFinite(departs) && Number.isFinite(arrives) && arrives < departs) return undefined
   const color = reply.transitLine?.color?.toLowerCase()
   const stops = reply.stopDetails
   return {
     line, vehicle: vehicles[reply.transitLine?.vehicle?.type ?? ""] ?? "transit", departureStop, arrivalStop,
-    ...(reply.headsign === undefined ? {} : { headsign: reply.headsign }),
+    ...(reply.headsign === undefined || reply.headsign.trim() === "" ? {} : { headsign: reply.headsign }),
     ...(stops?.departureTime === undefined ? {} : { departureTime: stops.departureTime }),
     ...(stops?.arrivalTime === undefined ? {} : { arrivalTime: stops.arrivalTime }),
     ...(reply.stopCount !== undefined && Number.isInteger(reply.stopCount) && reply.stopCount >= 0 ? { stopCount: reply.stopCount } : {}),
@@ -300,8 +308,14 @@ function stepsOf(route: RouteReply, end: Coordinate): MapsRouteStep[] {
   return [...steps, { instruction: "Arrive at your destination.", coordinate: end, distanceMeters: 0, maneuver: "arrive" }]
 }
 
+export function googlePlaceOf(reply: unknown, fetchedAt: number): MapsPlace | undefined {
+  const decoded = Schema.decodeUnknownOption(GooglePlace)(reply)
+  return Option.isSome(decoded) ? placeOf(decoded.value, fetchedAt) : undefined
+}
+
 function placeOf(reply: GooglePlace, fetchedAt: number): MapsPlace | undefined {
-  const website = reply.websiteUri !== undefined && URL.canParse(reply.websiteUri) && /^https?:$/.test(new URL(reply.websiteUri).protocol) ? reply.websiteUri : undefined
+  const parsedWebsite = reply.websiteUri !== undefined && URL.canParse(reply.websiteUri) ? new URL(reply.websiteUri) : undefined
+  const website = parsedWebsite !== undefined && /^https?:$/.test(parsedWebsite.protocol) && parsedWebsite.username === "" && parsedWebsite.password === "" && parsedWebsite.hostname !== "" ? reply.websiteUri : undefined
   const phone = reply.internationalPhoneNumber !== undefined && /^[+0-9() .-]{3,80}$/.test(reply.internationalPhoneNumber) ? reply.internationalPhoneNumber : undefined
   const hours = reply.regularOpeningHours?.weekdayDescriptions?.join("; ")
   const place = {
