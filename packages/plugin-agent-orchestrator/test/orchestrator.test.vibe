@@ -755,8 +755,8 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   })
   const dagValid = validateLaneDependencyGraph(plan.lanes)
   assert.deepStrictEqual(
-    ["orch//lane-1", "orch/foo..bar", ".hidden/lane", "orch/foo.lock", `${"a".repeat(63)}/lane`].map(sanitizeLaneBranchName),
-    ["orch/lane-1", "orch/foo.bar", "hidden/lane", "orch/foo", "a".repeat(63)],
+    ["orch//lane-1", "orch/foo..bar", ".hidden/lane", "orch/foo.lock", "orch/foo.lock.lock", `${"a".repeat(59)}.lockb`, `${"a".repeat(63)}/lane`].map(sanitizeLaneBranchName),
+    ["orch/lane-1", "orch/foo.bar", "hidden/lane", "orch/foo", "orch/foo", "a".repeat(59), "a".repeat(63)],
   )
   const lane2Collision = laneReadiness(plan.lanes[1]!, new Set(), [plan.lanes[0]!])
   const lane3Waiting = laneReadiness(plan.lanes[2]!, new Set(), [plan.lanes[0]!])
