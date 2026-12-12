@@ -1,0 +1,29 @@
+// spec/agent/schedule/triggers.md, "An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events"
+import { assert, it } from "@effect/vitest"
+import type { AgentRuntime } from "@elizaos/core"
+import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
+import { host } from "./support/kernel.vibe"
+
+it.effect('No event trigger runs for a blank message id, and a blank trigger id does not mark a trigger run (spec/agent/schedule/triggers.md, "An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events")', effect () => {
+  const handlers = new Map<string, (payload: unknown) => Promise<void>>()
+  const received: Array<readonly [string, string, boolean]> = []
+  const runtime = {
+    registerEvent: (name: string, handler: (payload: unknown) => Promise<void>) => { handlers.set(name, handler) },
+    unregisterEvent: () => undefined,
+    reportError: () => undefined,
+  } as unknown as AgentRuntime
+  const events = startTriggerEvents(runtime, {
+    eventTriggers: async () => ["trigger-1"],
+    receiveEvent: async (triggerId, eventId, _name, byTrigger) => { received.push([triggerId, eventId, byTrigger]) },
+  })
+  const [handler] = handlers.values()
+  if (handler === undefined) return try die(new Error("No trigger event handler was registered"))
+  try host("raise blank and real events", async () => {
+    await handler({ message: { id: " " } })
+    await handler({ message: { id: "message-1", metadata: { triggerId: " " } } })
+    await handler({ message: { id: "message-2", metadata: { triggerId: "trigger-9" } } })
+    await events.idle()
+    await events.stop()
+  })
+  assert.deepStrictEqual(received, [["trigger-1", "message-1", false], ["trigger-1", "message-2", true]])
+})
