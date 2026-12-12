@@ -25,3 +25,23 @@ it.effect("stableJson renders sparse array holes as null instead of invalid JSON
       nested: '{"a":[null]}',
     })
   })
+
+it.effect("stableJson refuses non-plain objects instead of hashing them as empty (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () =>
+  effect {
+    const refusal = (value: unknown) => {
+      try {
+        stableJson(value)
+        return ""
+      } catch (cause) {
+        return cause instanceof Error ? cause.message : String(cause)
+      }
+    }
+    assert.deepStrictEqual(
+      [refusal({ at: new Date(0) }), refusal({ m: new Map([["a", 1]]) }), stableJson({ a: [1, { b: null }] })],
+      [
+        "Cannot stable stringify non-plain objects as JSON",
+        "Cannot stable stringify non-plain objects as JSON",
+        '{"a":[1,{"b":null}]}',
+      ],
+    )
+  })
