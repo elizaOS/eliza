@@ -2,7 +2,8 @@
 import { foreign, thrown } from "../edge.vibe"
 import { ElizaError, elizaErrorOrForeign } from "../errors.vibe"
 import { hashStringToUint32 } from "../utils/deterministic.vibe"
-import type { PiiEntityRecognizer } from "./entity-recognizer.vibe"
+import { isSecretEntityKind, type PiiEntityRecognizer } from "./entity-recognizer.vibe"
+import type { SecretSwapSession } from "./secret-swap.vibe"
 import { escapeRegExp } from "../utils/string-boundaries.vibe"
 
 export const MAX_PII_PSEUDONYM_WALK_DEPTH = 64
@@ -469,6 +470,11 @@ module walk {
 
   /** @throws {ElizaError} */
   export function collectPiiStrings(params: unknown, systemPrompt?: string): string {
+    return collectPiiLeaves(params, systemPrompt).join("\n")
+  }
+
+  /** @throws {ElizaError} */
+  export function collectPiiLeaves(params: unknown, systemPrompt?: string): string[] {
     const parts: string[] = []
     const ctx = createPiiPseudonymWalkContext()
     walkPiiPseudonymValue(params, 0, ctx, (text) => {
@@ -479,10 +485,10 @@ module walk {
       reservePiiPseudonymBytes(ctx, systemPrompt.length)
       parts.push(systemPrompt)
     }
-    return parts.join("\n")
+    return parts
   }
 }
-import { collectPiiStrings, mapPiiStrings } from walk
+import { collectPiiLeaves, collectPiiStrings, mapPiiStrings } from walk
 
 export effect function collectPiiPromptText(
   params: unknown,
@@ -492,6 +498,15 @@ export effect function collectPiiPromptText(
 }
 
 export const collectPiiPromptTextOrThrow = thrown(collectPiiPromptText)
+
+export effect function collectPiiPromptLeaves(
+  params: unknown,
+  systemPrompt?: string,
+) {
+  return try Effect.try({ try: () => collectPiiLeaves(params, systemPrompt), catch: elizaErrorOrForeign })
+}
+
+export const collectPiiPromptLeavesOrThrow = thrown(collectPiiPromptLeaves)
 
 export effect function substitutePseudonymsInValue<T>(session: PseudonymSession, value: T) {
   return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.substituteText(text)) as T, catch: elizaErrorOrForeign })
@@ -506,6 +521,40 @@ export effect function learnPseudonyms(session: PseudonymSession, text: string) 
   if (!recognizer || !text) return
   const spans = try foreign(() => recognizer.recognize(text))
   session.learnSpans(text, spans)
+}
+
+export effect function learnPseudonymsFromLeaves(
+  session: PseudonymSession,
+  leaves: readonly string[],
+  secretSession?: SecretSwapSession | null,
+) {
+  const recognizer = session["recognizer"]
+  if (!recognizer) return false
+  let routedSecrets = false
+  const seen = new Set<string>()
+  for (const leaf of leaves) {
+    if (!leaf) continue
+    const masked = secretSession ? secretSession.maskReferencesForPiiRecognition(leaf) : leaf
+    if (!masked || seen.has(masked)) continue
+    seen.add(masked)
+    const spans = try foreign(() => recognizer.recognize(masked))
+    if (secretSession) {
+      const personal = []
+      for (const span of spans) {
+        if (isSecretEntityKind(span.kind)) {
+          if (secretSession.registerSecretSpan(span.value, span.kind) !== null) {
+            routedSecrets = true
+          }
+        } else {
+          personal.push(span)
+        }
+      }
+      session.learnSpans(masked, personal)
+    } else {
+      session.learnSpans(masked, spans)
+    }
+  }
+  return routedSecrets
 }
 
 const UNSPACED_SCRIPT_CHAR =
@@ -543,6 +592,14 @@ export function compileReplacer(
   return { regex, map }
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, "0")
+}
+
+function hex2(value: number): string {
+  return (value & 0xff).toString(16).padStart(2, "0")
+}
+
 export function mintSurrogate(
   salt: string,
   kind: string,
@@ -573,7 +630,6 @@ export function mintSurrogate(
     case "email": {
       const first = pick(FIRST_NAMES, seed).toLowerCase()
       const last = pick(LAST_NAMES, seed >>> 8).toLowerCase()
-
       return `${first}.${last}@example.com`
     }
     case "phone": {
@@ -581,10 +637,69 @@ export function mintSurrogate(
       const area = 200 + (seed % 800)
       return `(${area}) 555-0${String(line).padStart(3, "0").slice(-3)}`
     }
+    case "dob": {
+      const year = 1965 + (seed % 35)
+      const month = pad2(1 + ((seed >>> 8) % 12))
+      const day = pad2(1 + ((seed >>> 16) % 28))
+      return `${year}-${month}-${day}`
+    }
+    case "date": {
+      const year = 2021 + (seed % 4)
+      const month = pad2(1 + ((seed >>> 8) % 12))
+      const day = pad2(1 + ((seed >>> 16) % 28))
+      return `${year}-${month}-${day}`
+    }
+    case "time": {
+      const hour = pad2(8 + (seed % 12))
+      const minute = pad2((seed >>> 8) % 60)
+      return `${hour}:${minute}`
+    }
+    case "age": {
+      return `${22 + (seed % 55)} years old`
+    }
+    case "gender": {
+      return `identity-${seed.toString(36).padStart(4, "0").slice(0, 4)}`
+    }
+    case "ssn": {
+      const group = pad2(10 + (seed % 89))
+      const serial = String(1000 + ((seed >>> 8) % 9000))
+      return `900-${group}-${serial}`
+    }
+    case "national_id": {
+      return `NID-${100000 + (seed % 900000)}`
+    }
+    case "iban": {
+      const body = String(10000000 + (seed % 90000000))
+      const tail = pad2((seed >>> 16) % 100)
+      return `XX00TEST${body}${tail}`
+    }
+    case "bank_account": {
+      return `ACCT-${10000000 + (seed % 90000000)}`
+    }
+    case "medical_id": {
+      return `MRN-${100000 + (seed % 900000)}`
+    }
+    case "account_id": {
+      return `USR-${100000 + (seed % 900000)}`
+    }
+    case "username": {
+      const first = pick(FIRST_NAMES, seed).toLowerCase()
+      return `${first}_${100 + ((seed >>> 16) % 900)}`
+    }
+    case "ip_address": {
+      return `192.0.2.${1 + (seed % 253)}`
+    }
+    case "mac_address": {
+      return `02:00:00:${hex2(seed)}:${hex2(seed >>> 8)}:${hex2(seed >>> 16)}`
+    }
+    case "license_plate": {
+      return `TST-${1000 + (seed % 9000)}`
+    }
+    case "url": {
+      return `https://example.invalid/ref/${seed.toString(36)}`
+    }
     default: {
-      const first = pick(FIRST_NAMES, seed)
-      const last = pick(LAST_NAMES, seed >>> 8)
-      return `${first} ${last}`
+      return `PII-${seed.toString(36)}`
     }
   }
 }
