@@ -7,7 +7,7 @@ export function regexMatches(text: string, pattern: RegExp): RegExpExecArray[] {
   )
   for (let match = scanner.exec(text); match !== null; match = scanner.exec(text)) {
     found.push(match)
-    if (match[0] === "") scanner.lastIndex += 1
+    if (match[0] === "") scanner.lastIndex += (text.codePointAt(scanner.lastIndex) ?? 0) > 0xffff ? 2 : 1
   }
   pattern.lastIndex = 0
   return found
