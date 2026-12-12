@@ -1,0 +1,30 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { agentClient } from "../src/bridges/agent.vibe"
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("An agent reply with a negative count or an impossible HTTP status is refused (spec/os/agentService/channel.md, \"Story: Ask the agent only on the routes my app allows\")", effect () => {
+  const good = agentClient({
+    getStatus: async () => ({ available: true, state: "running", epoch: 3, requestBodyLimit: 1048576 }),
+    request: async () => ({ status: 200, data: { ready: true } }),
+    reviewRecovery: async () => ({ kind: "reviewable", reviewToken: "token", retainedCount: 2 }),
+  } as never)
+  const status = try tryPromise(() => good.getStatus())
+  const answer = try tryPromise(() => good.request({ method: "GET", path: "/api/health" }))
+  const review = try tryPromise(() => good.reviewRecovery())
+  try Effect.try(() => assert.deepStrictEqual([status.epoch, answer.status, review], [3, 200, { kind: "reviewable", reviewToken: "token", retainedCount: 2 }]))
+  const refusedReplies = [
+    try refused(() => agentClient({ getStatus: async () => ({ available: true, state: "running", epoch: -1, requestBodyLimit: 1048576 }) } as never).getStatus()),
+    try refused(() => agentClient({ getStatus: async () => ({ available: true, state: "running", epoch: 3, requestBodyLimit: -5 }) } as never).getStatus()),
+    try refused(() => agentClient({ request: async () => ({ status: 99999, data: null }) } as never).request({ method: "GET", path: "/api/health" })),
+    try refused(() => agentClient({ request: async () => ({ status: 99, data: null }) } as never).request({ method: "GET", path: "/api/health" })),
+    try refused(() => agentClient({ reviewRecovery: async () => ({ kind: "reviewable", reviewToken: "token", retainedCount: -2 }) } as never).reviewRecovery()),
+    try refused(() => agentClient({ archiveRecovery: async () => ({ kind: "archived", archivedCount: -1 }) } as never).archiveRecovery({ reviewToken: "token" })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["malformed", "malformed", "malformed", "malformed", "malformed", "malformed"]))
+})
