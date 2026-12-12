@@ -1,0 +1,51 @@
+// spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"
+import { AgentRuntime, Service } from "@elizaos/core"
+import { assert, it } from "@effect/vitest"
+import { VisionService } from "../src/index.vibe"
+
+class GeometryProtectionStub extends Service {
+  static override serviceType = "screen-capture-protection"
+  override capabilityDescription = "Test screen protection stub."
+  isScreenProtected(): Promise<boolean> {
+    return Promise.resolve(false)
+  }
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+it('Drop OCR words with no area (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
+  const runtime = new AgentRuntime({
+    enableAutonomy: false,
+    logLevel: "fatal",
+    settings: { VISION_MODE: "screen" },
+  })
+  runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+  const protection = new GeometryProtectionStub()
+  const originalGetService = runtime.getService.bind(runtime)
+  runtime.getService = (<T extends Service>(name: string): T | null =>
+    name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+  const service = await VisionService.start(runtime, {
+    screenAvailable: true,
+    captureProvider: async () => ({
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      width: Number.POSITIVE_INFINITY,
+      height: 720,
+      sourceWidth: 1280,
+      sourceHeight: Number.POSITIVE_INFINITY,
+      controlTable: [
+        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+        "5\t1\t1\t1\t1\t1\t10\t20\t80\t16\t95\tSubmit",
+        "5\t1\t1\t1\t1\t2\t100\t20\t0\t16\t95\tGhost",
+        "5\t1\t1\t1\t1\t3\t200\t20\t70\t0\t95\tFlat",
+      ].join("\n"),
+    }),
+  })
+  try {
+    const read = await service.observe("ScreenSource", "ReadControls", false)
+    assert.deepStrictEqual(read.elements, [{ left: 10, top: 20, width: 80, height: 16, text: "Submit" }])
+  } finally {
+    await service.stop()
+    await runtime.stop()
+  }
+})

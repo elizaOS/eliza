@@ -267,15 +267,22 @@ function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
     if (level !== "5" || text === "" || ![left, top, width, height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return []
+    if (width === 0 || height === 0) return []
     if (typeof left !== "number" || typeof top !== "number" || typeof width !== "number" || typeof height !== "number") return []
     const scaledLeft = Math.round(left * scaleX)
     const scaledTop = Math.round(top * scaleY)
-    return [{ left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text }]
+    const scaledWidth = Math.round((left + width) * scaleX) - scaledLeft
+    const scaledHeight = Math.round((top + height) * scaleY) - scaledTop
+    if (![scaledLeft, scaledTop, scaledWidth, scaledHeight].every((value) => Number.isSafeInteger(value) && value >= 0)) return []
+    if (scaledWidth === 0 || scaledHeight === 0) return []
+    return [{ left: scaledLeft, top: scaledTop, width: scaledWidth, height: scaledHeight, text }]
   })
 }
 
 function captureScale(returned: number, source: number | undefined): number {
-  return source !== undefined && source > 0 && returned > 0 ? returned / source : 1
+  return source !== undefined && Number.isFinite(source) && source > 0 && Number.isFinite(returned) && returned > 0
+    ? returned / source
+    : 1
 }
 
 const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
