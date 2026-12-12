@@ -1,0 +1,24 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, it } from "@effect/vitest"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+function row(id: string, title: string): CalendarEvent {
+  return {
+    id, externalId: id, agentId: "agent", provider: "google", side: "owner", calendarId: "work",
+    title, description: "", location: "", status: "confirmed",
+    startAt: "2030-03-02T17:00:00.000Z", endAt: "2030-03-02T18:00:00.000Z",
+    isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null,
+    organizer: { self: true }, attendees: [], metadata: { etag: id },
+    syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z",
+    connectorAccountId: "acct", grantId: "grant",
+  }
+}
+
+it('Count each asked lookup word once however often it is repeated (spec/calendar/actions.md, A lookup finds the events that hold the most asked words)', () => {
+  const events = [row("dentist", "Dentist appointment"), row("clinic", "Clinic visit")]
+  assert.deepStrictEqual(
+    lookupMatches(events, "dentist dentist clinic").map((event) => event.id),
+    ["dentist", "clinic"],
+  )
+})
