@@ -1,0 +1,24 @@
+// spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMcpServerConfigPromise } from "../src/security/mcp-server-config.vibe"
+
+describe("container MCP host-reaching flags", () => {
+  it("rejects user, group, GPU, cgroup-parent and link flags for docker and podman", async () => {
+    for (const command of ["docker", "podman"]) {
+      for (const flag of ["--user", "-u", "--group-add", "--gpus", "--cgroup-parent", "--link"]) {
+        const err = await validateMcpServerConfigPromise({
+          type: "stdio", command, args: ["run", flag, "value", "image"],
+        })
+        assert.isNotNull(err, `${command} ${flag}`)
+      }
+      const equals = await validateMcpServerConfigPromise({
+        type: "stdio", command, args: ["run", "--user=0:0", "image"],
+      })
+      assert.isNotNull(equals)
+    }
+    const allowed = await validateMcpServerConfigPromise({
+      type: "stdio", command: "docker", args: ["run", "--rm", "-i", "image"],
+    })
+    assert.isNull(allowed)
+  })
+})
