@@ -1,0 +1,35 @@
+// spec/cloud/services/google/connection.md, "The status says connected exactly when a use of a granted capability can succeed now or after a refresh"
+import { assert, it } from "@effect/vitest"
+import { CloudError } from "../src/client/errors.vibe"
+import { googleCalls } from "../src/client/google.vibe"
+
+const status = {
+  provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true, reason: "connected",
+  identity: { email: "ada@example.com" }, grantedCapabilities: ["google.gmail.triage"],
+  grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly"], expiresAt: null, hasRefreshToken: true,
+  connectionId: "conn_1", linkedAt: "2026-06-01T00:00:00.000Z", lastUsedAt: null,
+}
+const answer = (body: unknown) => ({
+  headers: { get: () => null },
+  text: async () => JSON.stringify(body),
+  arrayBuffer: async () => new ArrayBuffer(0),
+  stream: () => new ReadableStream(),
+})
+const clientOf = (body: unknown) => googleCalls({ call: async () => answer(body) } as never)
+
+effect function refused(body: unknown) {
+  const { cause } = try flip(tryPromise(() => clientOf(body).googleStatus()))
+  return cause instanceof CloudError ? "refused" : cause
+}
+
+it.effect("A Google status whose connected, configured, and reason disagree is refused (spec/cloud/services/google/connection.md, \"The status says connected exactly when a use of a granted capability can succeed now or after a refresh\")", effect () => {
+  const accepted = try tryPromise(() => clientOf(status).googleStatus())
+  assert.strictEqual(accepted.connected, true)
+  const refusedReplies = [
+    try refused({ ...status, reason: "disconnected" }),
+    try refused({ ...status, configured: false, connected: false, reason: "config_missing" }),
+    try refused({ ...status, grantedCapabilities: ["google.gmail.triage", "google.gmail.triage"] }),
+    try refused({ ...status, mode: "anything" }),
+  ]
+  assert.deepStrictEqual(refusedReplies, ["refused", "refused", "refused", "refused"])
+})
