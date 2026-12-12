@@ -1,0 +1,26 @@
+// spec/agent/plugins/bundle.md, "A build pins the workflow worker's digest exactly when it carries the workflow plugin"
+import { assert, it } from "@effect/vitest"
+import { workflowWorkerDigest } from "../src/bundle/build.vibe"
+import { scratch } from "./support/kernel.vibe"
+
+module node {
+  import { mkdir, writeFile } from "node:fs/promises"
+  import * as path from "node:path"
+
+  export async function plantWorker(root: string, executable: string): Promise<string> {
+    const directory = path.join(root, "workflow")
+    await mkdir(path.join(directory, "dist", "sub"), { recursive: true })
+    await writeFile(path.join(directory, "dist", "workflow-worker.json"), JSON.stringify({ executable, sha256: "a".repeat(64) }))
+    return directory
+  }
+}
+import { plantWorker } from node
+
+it.live("A workflow worker naming a directory pins no digest instead of crashing the build (spec/agent/plugins/bundle.md, \"A build pins the workflow worker's digest exactly when it carries the workflow plugin\")", () => effect {
+  const state = try scratch("bundle-worker")
+  for (const executable of [".", "sub", "missing.bin"]) {
+    const directory = try promise(() => plantWorker(state.path, executable))
+    assert.deepStrictEqual(try promise(() => workflowWorkerDigest(directory)), { tag: "NoWorker" }, executable)
+  }
+  assert.deepStrictEqual(try promise(() => workflowWorkerDigest(undefined)), { tag: "NoWorker" })
+})
