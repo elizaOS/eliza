@@ -98,15 +98,19 @@ function replaceDashboardBlocks(
       searchFrom = bodyStart
       continue
     }
-    const closeStart = text.indexOf(closing, bodyStart + newlineLength)
-    if (closeStart < 0) break
-    const beforeClose = text.slice(bodyStart + newlineLength, closeStart)
-    const bodyEnd = beforeClose.endsWith("\r\n")
-      ? closeStart - 2
-      : beforeClose.endsWith("\n") || beforeClose.endsWith("\r")
-      ? closeStart - 1
-      : -1
-    if (bodyEnd < 0) {
+    let closeStart = text.indexOf(closing, bodyStart + newlineLength)
+    let bodyEnd = -1
+    while (closeStart >= 0) {
+      const beforeClose = text.slice(bodyStart + newlineLength, closeStart)
+      bodyEnd = beforeClose.endsWith("\r\n")
+        ? closeStart - 2
+        : beforeClose.endsWith("\n") || beforeClose.endsWith("\r")
+        ? closeStart - 1
+        : -1
+      if (bodyEnd >= 0) break
+      closeStart = text.indexOf(closing, closeStart + closing.length)
+    }
+    if (closeStart < 0) {
       searchFrom = bodyStart
       continue
     }
