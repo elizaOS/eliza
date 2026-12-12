@@ -11,7 +11,7 @@ import {
 
 it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases and inspect via HTTP routes (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
   const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
-  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat", metadata: { nested: { count: 1 } } })
   const stepId = service.startStep(runId, { timestamp: 1000 })
 
   service.logProviderAccess({
@@ -63,6 +63,43 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
     assert.strictEqual(payload.inspection.groups.EvaluatePhase.length, 1)
     assert.strictEqual(trajectoryLoggerPlugin.name, "@elizaos/plugin-trajectory-logger")
   })
+
+  const snapshot = service.getTrajectory(runId)
+  assert.isDefined(snapshot)
+  const originalLabel = snapshot.records[0]?.label
+  assert.isDefined(originalLabel)
+  const mutableStep = snapshot.steps[0] as {
+    llmCalls?: Array<{ promptTokens?: number }>
+    providerAccesses?: Array<{ providerName?: string }>
+    childSteps?: string[]
+    action?: { parameters: Record<string, unknown> }
+  }
+  assert.isDefined(mutableStep.llmCalls?.[0])
+  mutableStep.llmCalls[0].promptTokens = 999_999
+  mutableStep.llmCalls.push({ promptTokens: 1 })
+  assert.isDefined(mutableStep.providerAccesses?.[0])
+  mutableStep.providerAccesses[0].providerName = "tampered"
+  mutableStep.childSteps?.push("tampered-child")
+  if (mutableStep.action !== undefined) mutableStep.action.parameters.nested = { tampered: true }
+  const mutableRecord = snapshot.records[0] as { label: string; details?: Record<string, unknown> }
+  mutableRecord.label = "tampered"
+  if (mutableRecord.details !== undefined) { mutableRecord.details.tampered = true; mutableRecord.details.purpose = "tampered" }
+  ;(snapshot.metadata as { nested: { count: number } }).nested.count = 999
+  const listed = service.listTrajectories()[0]
+  assert.isDefined(listed)
+  ;(listed.steps[0] as { llmCalls?: Array<{ promptTokens?: number }> }).llmCalls![0].promptTokens = 888_888
+
+  const fresh = service.getTrajectory(runId)
+  assert.isDefined(fresh)
+  assert.strictEqual(fresh.steps[0]?.llmCalls?.length, 1)
+  assert.strictEqual(fresh.steps[0]?.llmCalls?.[0]?.promptTokens, 120)
+  assert.strictEqual(fresh.steps[0]?.providerAccesses?.[0]?.providerName, "CURRENT_TODOS")
+  assert.notInclude(fresh.steps[0]?.childSteps ?? [], "tampered-child")
+  assert.strictEqual(fresh.steps[0]?.action?.parameters.nested, undefined)
+  assert.strictEqual(fresh.records[0]?.label, originalLabel)
+  assert.strictEqual(fresh.records[0]?.details?.tampered, undefined)
+  assert.strictEqual((fresh.metadata as { nested: { count: number } }).nested.count, 1)
+  assert.strictEqual(service.listSummaries()[0]?.totalPromptTokens, 120)
 })
 
 it.effect(`Enforce bounded active and completed ring-buffer capacity with FIFO eviction (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
