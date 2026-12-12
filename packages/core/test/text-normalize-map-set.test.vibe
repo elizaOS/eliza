@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it("Map and Set values flatten to their entries (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(toMultilineTextOrThrow(new Map([["greeting", "hello"], ["count", 2]])), "greeting: hello\ncount: 2")
+  assert.strictEqual(toMultilineTextOrThrow(new Set(["alpha", "beta"])), "alpha\nbeta")
+  assert.strictEqual(toMultilineTextOrThrow({ tags: new Set(["one"]) }), "tags: one")
+})
