@@ -140,6 +140,12 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
 
   const cappedAtDefault = selectGeofenceCandidates(manyPlaces)
   const cappedAbovePlatformLimit = selectGeofenceCandidates(manyPlaces, 50)
+  const validAfterInvalid = selectGeofenceCandidates([
+    { id: "bad-latitude", latitude: 91, longitude: 0 },
+    { id: "bad-longitude", latitude: 0, longitude: -181 },
+    { id: "not-a-coordinate", latitude: Number.NaN, longitude: 0 },
+    { id: "valid-place", latitude: 37.76, longitude: -122.42 },
+  ], 1).map((place) => place.id)
   provide photoGraphMachine() {
     const armed = try armManagedPhotoGraphGeofences(port, 50)
 
@@ -150,6 +156,7 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
       armedOk: armed.ok,
       armedCount: armed.monitoredCount,
       armCalls: getArmCalls(),
+      validAfterInvalid,
     }, {
       maxGeofenceRegions: 20,
       defaultCount: 18,
@@ -157,6 +164,7 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
       armedOk: true,
       armedCount: 20,
       armCalls: 1,
+      validAfterInvalid: ["valid-place"],
     })
   }
 })
