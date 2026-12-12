@@ -113,7 +113,7 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
     normB += bv * bv
   }
   const cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB))
-  return Number.isFinite(cosine) ? cosine : 0
+  return Number.isFinite(cosine) ? Math.max(-1, Math.min(1, cosine)) : 0
 }
 
 export function scoreChunksBm25AndCosine(

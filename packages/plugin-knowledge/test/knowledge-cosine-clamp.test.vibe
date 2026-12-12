@@ -1,0 +1,13 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import { assert, it } from "@effect/vitest"
+import { cosineSimilarity } from "../src/retrieval.vibe"
+
+it('Keep cosine similarity inside the unit interval (spec/knowledge/index.md, Find and manage the documents I am allowed to use)', () => {
+  const vector = [-0.9018766283988953, -0.5473693609237671, -0.42527276277542114, 0.9940657615661621, 0.4208064079284668, 0.34276342391967773, -0.2762265205383301, -0.48734140396118164]
+  const self = cosineSimilarity(vector, vector)
+  const opposite = cosineSimilarity(vector, vector.map((value) => -value))
+  assert.isTrue(self <= 1)
+  assert.isTrue(self > 0.999999)
+  assert.isTrue(opposite >= -1)
+  assert.isTrue(opposite < -0.999999)
+})
