@@ -464,9 +464,24 @@ it.live("Package field and historical updates together and retain each exact sig
       try writeTree(otaTools, { ota_from_target_files: { kind: "executable", content: try files.readFileString(path.join(tools, "ota_from_target_files")) } })
       const otaKeys = path.join(fixture.root, "retained-ota-key")
       try files.makeDirectory(otaKeys, { mode: 0o700 })
-      for (const name of ["releasekey.x509.pem", "releasekey.pk8"]) try files.copyFile(path.join(request.keysDir, name), path.join(otaKeys, name))
+      try files.copyFile(path.join(request.keysDir, "releasekey.x509.pem"), path.join(otaKeys, "releasekey.x509.pem"))
+      const privateKey = path.join(otaKeys, "releasekey.pk8")
+      const originalKey = path.join(request.keysDir, "releasekey.pk8")
       const pair = { source: originalRelease(old), target: originalRelease(original), unsignedTarget: original.unsignedTarget,
         channel: request.channel, keysDir: otaKeys, releasetools: otaTools, out: path.join(fixture.root, "historical-only") }
+      for (const kind of ["linked", "readable"]) {
+        if (kind === "linked") try files.symlink(originalKey, privateKey)
+        else {
+          try files.copyFile(originalKey, privateKey)
+          try files.chmod(privateKey, 0o644)
+        }
+        const failure = try Effect.flip(packageRetainedIncremental(pair))
+        assert.strictEqual(failure._tag, "SigningRefused")
+        assert.strictEqual(try files.exists(path.join(otaTools, "calls.jsonl")), false)
+        assert.strictEqual(try files.exists(pair.out), false)
+        try files.remove(privateKey)
+      }
+      try files.copyFile(originalKey, privateKey)
       const only = try packageRetainedIncremental(pair)
       const originalOnly = (try loadReleaseRecord(only.record, channel, "release")).record
       assert.deepStrictEqual((try files.readDirectory(pair.out)).sort(), [path.basename(only.record), path.basename(only.ota)].sort())

@@ -441,6 +441,7 @@ export effect function packageRetainedIncremental(raw: unknown) {
     throw new SigningRefused({ reason: "The retained OTA needs an owner-only key directory outside Git" })
   }
   const releaseKey = path.join(keys, "releasekey")
+  try ownerKey(releaseKey + ".pk8")
   const pem = try files.readFile(releaseKey + ".x509.pem")
   const cert = try Effect.try({ try: () => certificate(pem), catch: refused })
   if (cert.testOnly || channel.otaCertificate.tag !== "Sha256" || cert.sha256 !== channel.otaCertificate.hex) throw new SigningRefused({ reason: "The OTA certificate differs from the production channel" })
