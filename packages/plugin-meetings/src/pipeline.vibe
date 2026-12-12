@@ -742,7 +742,7 @@ export interface RuntimeModelAsrBackendConfig {
   retryDelayMs?: number
 }
 
-const NON_SPEECH_PATTERN = /^[\s[(]*(?:blank[\s_]*audio|silence|no[\s_]*speech|inaudible|music)[\s\])]*$/i
+const NON_SPEECH_PATTERN = /^[\s[(]*(?:blank[\s_]*audio|silence|no[\s_]*speech|inaudible|music)[\s\]).!?…]*$/i
 const LOCAL_INFERENCE_PROVIDER = "eliza-local-inference"
 
 function isNonSpeech(text: string): boolean {

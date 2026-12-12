@@ -51,6 +51,7 @@ import {
   parseWebVtt,
   PulsePcmCapture,
   readTranscriptRow,
+  RuntimeModelAsrBackend,
   redactMeetingUrl,
   resolveMeetingRuntimeSupport,
   s16leToFloat32,
@@ -349,6 +350,9 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("We agreed to migrate meetings onto Vibestack."), false))
+      const nonSpeechBackend = new RuntimeModelAsrBackend({ services: new Map(), getModelRegistrations: () => [], useModel: async () => "[BLANK_AUDIO]." } as never)
+      const nonSpeech = try Effect.tryPromise(() => nonSpeechBackend.transcribe(new Uint8Array(), { purpose: "final" }))
+      try Effect.try(() => assert.strictEqual(nonSpeech.text, ""))
 
       const raw = try Effect.try(() => concatFloat32([new Float32Array([0.25, -0.5]), new Float32Array([0.75])]))
       const wav = try Effect.try(() => float32ToWav(raw, 16000))
