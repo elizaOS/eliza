@@ -1,0 +1,72 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ApprovalService, STANDARD_OPTIONS } from "../src/services/approval.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+async function rejects(run: () => Promise<unknown>): Promise<boolean> {
+  try { await run(); return false } catch { return true }
+}
+
+const roomId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID
+
+function fakeRuntime() {
+  const tasks = new Map<string, Record<string, unknown>>()
+  let next = 0
+  return {
+    tasks,
+    runtime: {
+      agentId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      registerTaskWorker: () => {},
+      createTask: async (task: Record<string, unknown>) => {
+        next += 1
+        const id = `00000000-0000-4000-8000-00000000000${next}`
+        tasks.set(id, { ...task, id })
+        return id
+      },
+      getTask: async (id: string) => tasks.get(id) ?? null,
+      deleteTask: async (id: string) => { tasks.delete(id) },
+      getTasks: async () => [...tasks.values()],
+      reportError: () => {},
+    },
+  }
+}
+
+describe("approval selection cleanup", () => {
+  it("deletes a resolved callback-free async approval so it cannot be selected again", async () => {
+    const { tasks, runtime } = fakeRuntime()
+    const service = new ApprovalService(runtime as never)
+    const taskId = await service.requestApprovalAsync({
+      name: "DEPLOY",
+      description: "Deploy?",
+      roomId,
+      options: STANDARD_OPTIONS.APPROVE_DENY,
+    })
+    await service.handleSelection(taskId, "approve")
+    assert.strictEqual(tasks.has(taskId), false)
+    assert.deepStrictEqual(await service.getAllPendingApprovals(), [])
+    await service.handleSelection(taskId, "approve")
+    assert.strictEqual(tasks.has(taskId), false)
+    assert.deepStrictEqual(await service.getAllPendingApprovals(), [])
+  })
+
+  it("refuses an option that was never offered without calling onSelect", async () => {
+    const { tasks, runtime } = fakeRuntime()
+    const service = new ApprovalService(runtime as never)
+    const seen: string[] = []
+    const decision = service.requestApproval({
+      name: "DEPLOY",
+      description: "Deploy?",
+      roomId,
+      options: STANDARD_OPTIONS.APPROVE_DENY,
+      onSelect: async (option) => { seen.push(option) },
+    })
+    const taskId = [...tasks.keys()][0] as UUID
+    assert.strictEqual(await rejects(() => service.handleSelection(taskId, "approve-everything")), true)
+    assert.deepStrictEqual(seen, [])
+    await service.handleSelection(taskId, "approve")
+    const result = await decision
+    assert.strictEqual(result.selectedOption, "approve")
+    assert.strictEqual(result.success, true)
+    assert.deepStrictEqual(seen, ["approve"])
+    assert.strictEqual(tasks.has(taskId), false)
+  })
+})

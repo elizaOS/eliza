@@ -386,6 +386,20 @@ effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOpti
     }
     const pending = approvals.pending.get(taskId)
     if (pending?.cancelling || (!pending && !isCallbackFreeAsync(task))) throw callbackUnavailable(taskId)
+    const offered = pending
+      ? pending.request.options.map((option) => option.name)
+      : (Array.isArray(task.metadata?.options)
+        ? task.metadata.options.flatMap((option) =>
+          option && typeof option === "object" && typeof (option as { name?: unknown }).name === "string"
+            ? [(option as { name: string }).name]
+            : [])
+        : [])
+    if (offered.length > 0 && !offered.includes(selectedOption)) {
+      throw new ElizaError("Approval selection is not one of the offered options", {
+        code: "APPROVAL_OPTION_UNKNOWN",
+        context: { taskId, selectedOption },
+      })
+    }
     if (pending) {
       approvals.pending.delete(taskId)
       pending.timer?.interruptUnsafe()
@@ -419,6 +433,7 @@ effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOpti
         resolvedAt: Date.now(),
       })
     }
+    try foreign(() => approvals.runtime.deleteTask(taskId))
   })
 }
 
