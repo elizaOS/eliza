@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"
 import { assert, it } from "@effect/vitest"
 import {
-  chatListScreen, conversationScreen, failureOf, isHttpsUrl, parseTelegramUrl, readAccountEvent,
+  chatListScreen, conversationScreen, failureOf, InlineButtonWire, isHttpsUrl, parseTelegramUrl, readAccountEvent, WebPageWire,
   telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot,
   TelegramAccountInvalid, TelegramAccountRefused, TelegramAccountUnreachable,
   telegramChatDeepLink, telegramProposalDeepLink,
@@ -350,4 +350,13 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
   try Effect.try(() => {
     assert.strictEqual(fronts.at(-1), "")
   })
+})
+
+it.effect('Refuse a Telegram inline button or web page preview naming no label or target (spec/telegram/conversation.md, "Read and write a Telegram conversation")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(InlineButtonWire)({ kind: "url", text: "Open", url: "https://example.test" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(InlineButtonWire)({ kind: "url", text: "Open", url: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(InlineButtonWire)({ kind: "webApp", text: " ", url: "https://example.test" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(InlineButtonWire)({ kind: "callback", text: "Go", data: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WebPageWire)({ url: "https://example.test" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(WebPageWire)({ url: "  " })._tag, "None")
 })
