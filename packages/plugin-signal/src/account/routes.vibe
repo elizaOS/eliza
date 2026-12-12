@@ -47,11 +47,18 @@ const MigrateVerifyBody = Schema.Struct({
 })
 const LinkCompanionBody = Schema.Struct({ uri: SignalLinkUriWire, confirm: Schema.optionalKey(Schema.Boolean) })
 const UnlinkDeviceBody = Schema.Struct({ deviceId: Positive, confirm: Schema.optionalKey(Schema.Boolean) })
+const maxProfileAvatarChars = 262_144
+const maxGroupMembers = 250
+const BareUuidWire = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i))
+const MemberAciWire = Schema.Union([SignalChatIdWire, BareUuidWire])
+const AttachmentIdWire = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:@=-]{1,128}$/))
+const GroupInviteLinkUrlWire = Schema.String.check(Schema.isPattern(/^https:\/\/signal\.group\/#[A-Za-z0-9._~%+=/-]{4,480}$/))
+
 const UpdateProfileBody = Schema.Struct({
   displayName: Schema.optionalKey(NameText),
   about: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
   aboutEmoji: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16))),
-  avatar: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(signalMaxAttachmentBytes))),
+  avatar: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(maxProfileAvatarChars))),
   username: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
 })
 const UpdatePrivacyBody = Schema.Struct({
@@ -91,7 +98,7 @@ const UploadAttachmentBody = Schema.Struct({
   voiceNote: Schema.optionalKey(Schema.Boolean),
   caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
 })
-const CreateGroupBody = Schema.Struct({ title: NameText, members: Schema.Array(NameText), disappearingSeconds: Schema.optionalKey(SignalDisappearingTimerWire), adminOnly: Schema.optionalKey(Schema.Boolean) })
+const CreateGroupBody = Schema.Struct({ title: NameText, members: Schema.Array(NameText).check(Schema.isMaxLength(maxGroupMembers)), disappearingSeconds: Schema.optionalKey(SignalDisappearingTimerWire), adminOnly: Schema.optionalKey(Schema.Boolean) })
 const UpdateGroupBody = Schema.Struct({
   title: Schema.optionalKey(NameText),
   description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
@@ -99,13 +106,13 @@ const UpdateGroupBody = Schema.Struct({
   promoteAdmin: Schema.optionalKey(NameText),
   demoteAdmin: Schema.optionalKey(NameText),
 })
-const AddMembersBody = Schema.Struct({ members: Schema.Array(NameText).check(Schema.isMinLength(1)) })
+const AddMembersBody = Schema.Struct({ members: Schema.Array(NameText).check(Schema.isMinLength(1), Schema.isMaxLength(maxGroupMembers)) })
 const GroupInviteLinkBody = Schema.Struct({
   enabled: Schema.Boolean,
   requiresApproval: Schema.optionalKey(Schema.Boolean),
   reset: Schema.optionalKey(Schema.Boolean),
 })
-const JoinGroupBody = Schema.Struct({ inviteLink: Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(512)) })
+schema JoinGroupBody { readonly inviteLink: GroupInviteLinkUrlWire }
 schema FrontBody { readonly chat: FrontChat }
 schema ApproveBody { readonly id: Positive; readonly revision: Positive }
 schema DeclineBody { readonly id: Positive }
@@ -133,6 +140,17 @@ effect function paramOf(input: RouteInput, name: string): string!RouteRefused {
 effect function chatParamOf(input: RouteInput, name: string): string!RouteRefused {
   const decoded = try paramOf(input, name)
   return (Schema.decodeUnknownEffect(SignalChatIdWire)(decoded) catch effect () => { throw invalid(name) })
+}
+
+effect function attachmentIdParamOf(input: RouteInput, name: string): string!RouteRefused {
+  const decoded = try paramOf(input, name)
+  if (decoded.includes("..")) throw invalid(name)
+  return (Schema.decodeUnknownEffect(AttachmentIdWire)(decoded) catch effect () => { throw invalid(name) })
+}
+
+effect function memberParamOf(input: RouteInput, name: string): string!RouteRefused {
+  const decoded = try paramOf(input, name)
+  return (Schema.decodeUnknownEffect(MemberAciWire)(decoded) catch effect () => { throw invalid(name) })
 }
 
 effect function limitQuery(input: RouteInput, fallback = 25): number!RouteRefused {
@@ -179,7 +197,7 @@ function onboardingRoutes(account: SignalAccount): LocalRoute[] {
       }),
     },
     { method: "POST", path: `${signalAccountRoot}/sign-out`, maxBodyBytes: 64, handler: () => answer(account.signOut()) },
-    { method: "PATCH", path: `${signalAccountRoot}/profile`, maxBodyBytes: 6 * 1024 * 1024, handler: (input) => answer(effect { const b = try bodyOf(UpdateProfileBody, input, "profile"); return try account.updateProfile(b) }) },
+    { method: "PATCH", path: `${signalAccountRoot}/profile`, maxBodyBytes: 512 * 1024, handler: (input) => answer(effect { const b = try bodyOf(UpdateProfileBody, input, "profile"); return try account.updateProfile(b) }) },
     { method: "GET", path: `${signalAccountRoot}/privacy`, handler: () => answer(account.privacy()) },
     { method: "PATCH", path: `${signalAccountRoot}/privacy`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(UpdatePrivacyBody, input, "privacy"); return try account.updatePrivacy(b) }) },
     { method: "POST", path: `${signalAccountRoot}/pin`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(UpdatePinBody, input, "pin"); return try account.updatePin(b) }) },
@@ -279,7 +297,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
         return try account.uploadAttachment(b.mime, b.base64, b.fileName, options)
       }),
     },
-    { method: "GET", path: `${signalAccountRoot}/attachments/{id}`, handler: (input) => answer(effect { return try account.getAttachment(try paramOf(input, "id")) }) },
+    { method: "GET", path: `${signalAccountRoot}/attachments/{id}`, handler: (input) => answer(effect { return try account.getAttachment(try attachmentIdParamOf(input, "id")) }) },
   ]
 }
 
@@ -289,7 +307,7 @@ function groupAndAgentRoutes(account: SignalAccount, agent: SignalAgent): LocalR
     { method: "POST", path: `${signalAccountRoot}/groups/join`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(JoinGroupBody, input, "join group"); return try account.joinGroupByLink(b.inviteLink) }) },
     { method: "PATCH", path: `${signalAccountRoot}/groups/{id}`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(UpdateGroupBody, input, "update group"); return try account.updateGroup(try chatParamOf(input, "id"), b) }) },
     { method: "POST", path: `${signalAccountRoot}/groups/{id}/members`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(AddMembersBody, input, "add members"); return try account.addGroupMembers(try chatParamOf(input, "id"), b.members) }) },
-    { method: "DELETE", path: `${signalAccountRoot}/groups/{id}/members/{aci}`, handler: (input) => answer(effect { return try account.removeGroupMember(try chatParamOf(input, "id"), try paramOf(input, "aci")) }) },
+    { method: "DELETE", path: `${signalAccountRoot}/groups/{id}/members/{aci}`, handler: (input) => answer(effect { return try account.removeGroupMember(try chatParamOf(input, "id"), try memberParamOf(input, "aci")) }) },
     { method: "POST", path: `${signalAccountRoot}/groups/{id}/leave`, maxBodyBytes: 256, handler: (input) => answer(effect { return try account.leaveGroup(try chatParamOf(input, "id")) }) },
     { method: "POST", path: `${signalAccountRoot}/groups/{id}/invite-link`, maxBodyBytes: 512, handler: (input) => answer(effect { const b = try bodyOf(GroupInviteLinkBody, input, "group invite link"); return try account.setGroupInviteLink(try chatParamOf(input, "id"), b) }) },
     { method: "GET", path: `${signalAccountRoot}/safety-number/{chatId}`, handler: (input) => answer(effect { return try account.safetyNumber(try chatParamOf(input, "chatId")) }) },

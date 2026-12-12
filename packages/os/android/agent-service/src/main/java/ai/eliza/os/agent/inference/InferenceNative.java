@@ -49,4 +49,22 @@ public interface InferenceNative {
 
   /** The probability that the UTF-8 transcript ends a turn. */
   float endOfTurn(long context, byte[] utf8);
+
+  /** Whether the native library includes ABI v22 on-device PII classification and NER. */
+  default boolean piiReady() {
+    return false;
+  }
+
+  /** Opens an independent PII session on a verified detector GGUF and optional router GGUF. */
+  default long openPii(String detectorFile, String routerFileOrNull) {
+    return 0L;
+  }
+
+  /** Frees a PII session. */
+  default void closePii(long session) {}
+
+  /** Scans UTF-8 text on a PII session and returns a JSON payload matching the UDS scanPii wire shape. */
+  default String scanPii(long session, byte[] utf8, float routeThreshold, float nerThreshold, boolean recallFirst) {
+    return null;
+  }
 }

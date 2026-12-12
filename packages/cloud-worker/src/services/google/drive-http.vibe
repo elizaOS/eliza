@@ -1,0 +1,384 @@
+// spec/cloud/services/google/drive.md, "Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin"; spec/cloud/services/google/drive.md, "HTTP 429 and transient 503 responses back off exponentially up to a bounded retry limit"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { Deployment } from "@elizaos/cloud"
+import { driveBackoffMaxAttempts, driveBackoffMaxMs, driveRetryDelay } from "../../../gen/cloud__services__google__drive.effect.vibe"
+import { millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
+import { refused, type Refused } from "../../http/refusal.vibe"
+import { boundedBytes, boundedText, ProviderBodyTooLarge } from "../../providers/bounded-body.vibe"
+import { assertAllowedGoogleFetchUrl, assertValidMimeType, resolveGoogleServiceBase, shouldAttachGoogleBearer, type GoogleApiService } from "./drive-validation.vibe"
+
+module node {
+  import { createHash, randomUUID } from "node:crypto"
+
+  /** @throws {never} */
+  export function randomBoundary(): string {
+    return `eliza_drive_${randomUUID().replaceAll("-", "")}`
+  }
+
+  /** @throws {never} */
+  export function bytesDigest(bytes: Uint8Array): { readonly dataBase64: string; readonly size: number; readonly sha256: string } {
+    return {
+      dataBase64: Buffer.from(bytes).toString("base64"),
+      size: bytes.byteLength,
+      sha256: createHash("sha256").update(bytes).digest("hex")
+    }
+  }
+
+  /** @throws {never} */
+  export function decodeBase64Strict(encoded: string): Uint8Array | undefined {
+    const clean = encoded.trim()
+    if (clean.length === 0 || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return undefined
+    return new Uint8Array(Buffer.from(clean, "base64"))
+  }
+
+  /** @throws {never} */
+  export function buildMultipartRelated(metadata: unknown, mimeType: string, content: Uint8Array, boundary: string): Uint8Array {
+    const preamble = Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
+      "utf8"
+    )
+    const epilogue = Buffer.from(`\r\n--${boundary}--`, "utf8")
+    return new Uint8Array(Buffer.concat([preamble, Buffer.from(content), epilogue]))
+  }
+}
+import { buildMultipartRelated, bytesDigest, decodeBase64Strict, randomBoundary } from node
+export { bytesDigest, decodeBase64Strict }
+
+export type DriveMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+
+const driveRequestTimeout = 15 * millisPerSecond
+const defaultJsonMaxBytes = 4 * 1024 * 1024
+const defaultErrorMaxBytes = 64 * 1024
+
+interface GoogleErrorDetail {
+  readonly status: string
+  readonly reason: string
+  readonly message: string
+}
+
+function parseJsonSafe(text: string): unknown {
+  if (text.trim() === "") return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+function extractGoogleError(body: unknown): GoogleErrorDetail {
+  if (typeof body !== "object" || body === null) return { status: "", reason: "", message: "" }
+  const root = body as Readonly<Record<string, unknown>>
+  const err = typeof root.error === "object" && root.error !== null ? root.error as Readonly<Record<string, unknown>> : root
+  const status = typeof err.status === "string" ? err.status : ""
+  const message = typeof err.message === "string" ? err.message : ""
+  let reason = ""
+  if (Array.isArray(err.errors)) {
+    for (const item of err.errors) {
+      if (typeof item === "object" && item !== null && typeof (item as Readonly<Record<string, unknown>>).reason === "string") {
+        reason = (item as Readonly<Record<string, unknown>>).reason as string
+        break
+      }
+    }
+  }
+  if (reason === "" && Array.isArray(err.details)) {
+    for (const item of err.details) {
+      if (typeof item === "object" && item !== null && typeof (item as Readonly<Record<string, unknown>>).reason === "string") {
+        reason = (item as Readonly<Record<string, unknown>>).reason as string
+        break
+      }
+    }
+  }
+  return { status, reason, message }
+}
+
+function retryAfterMsOf(header: string | undefined, now: number, fallbackMs: number): number {
+  if (header !== undefined) {
+    const trimmed = header.trim()
+    const seconds = Number(trimmed)
+    if (Number.isFinite(seconds) && seconds > 0) return now + Math.min(seconds, 300) * millisPerSecond
+    const dateMs = Date.parse(trimmed)
+    if (Number.isFinite(dateMs) && dateMs > now) return Math.min(dateMs, now + 300 * millisPerSecond)
+  }
+  return now + fallbackMs
+}
+
+function mapGoogleError(status: number, body: unknown, retryAfterHeader: string | undefined, now: number): Refused {
+  const detail = extractGoogleError(body)
+  if (status === 401) return refused("GoogleReauthRequired")
+  if (status === 404 || status === 410) return refused("NotFound")
+  if (status === 412 || (status === 400 && (detail.status === "FAILED_PRECONDITION" || detail.reason === "failedPrecondition"))) {
+    return refused("PreconditionFailed")
+  }
+  if (status === 413 || detail.reason === "exportSizeLimitExceeded" || detail.reason === "fileSizeLimitExceeded") {
+    return refused("ContentTooLarge")
+  }
+  if (status === 403) {
+    if (detail.reason === "insufficientPermissions" || detail.reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT") {
+      return refused("AccessDenied", "CapabilityMissing")
+    }
+    if (detail.reason === "cannotDownloadAbusiveFile" || detail.reason === "abuse") {
+      return refused("AccessDenied", "AbuseConfirmationRequired")
+    }
+    if (detail.reason === "rateLimitExceeded" || detail.reason === "userRateLimitExceeded") {
+      return refused("RateLimited", "ProviderRateLimited", retryAfterMsOf(retryAfterHeader, now, 1000))
+    }
+    return refused("AccessDenied")
+  }
+  if (status === 429) {
+    return refused("RateLimited", "ProviderRateLimited", retryAfterMsOf(retryAfterHeader, now, 1000))
+  }
+  if (status === 503) {
+    return refused("ProviderUnavailable", "NoReason", retryAfterMsOf(retryAfterHeader, now, 1000))
+  }
+  if (status >= 500) return refused("ProviderUnavailable")
+  if (status >= 400) return refused("InvalidRequest")
+  return refused("ProviderInvalidResponse")
+}
+
+effect function googleApiUrl() {
+  const google = (try Deployment).settings.google
+  if (google === undefined) throw refused("ProviderUnavailable", "GoogleNotConfigured")
+  return google.apiUrl
+}
+
+effect function sendOnce(request: HttpClientRequest.HttpClientRequest, allowResume308 = false) {
+  const executed = effect {
+    return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: allowResume308 ? "manual" : "error" }) catch effect () => {
+      throw refused("ProviderUnavailable")
+    }
+  }
+  const response = try timeoutOrElse(executed, { duration: driveRequestTimeout, orElse: () => fail(refused("ProviderUnavailable")) })
+  if (response.status >= 300 && response.status < 400) {
+    if (!allowResume308 || response.status !== 308 || response.headers["location"] !== undefined) {
+      throw refused("ProviderUnavailable")
+    }
+  }
+  return response
+}
+
+effect function executeWithRetry(buildRequest: () => HttpClientRequest.HttpClientRequest, idempotentOrRead: boolean, allowResume308 = false) {
+  let attempt = 0
+  while (true) {
+    const response = try sendOnce(buildRequest(), allowResume308)
+    if (response.status !== 429 && response.status !== 503) return response
+    const delayMs = driveRetryDelay(response.status, attempt, idempotentOrRead)
+    if (delayMs <= 0 || attempt >= driveBackoffMaxAttempts) return response
+    const retryHeader = response.headers["retry-after"]
+    let waitMs = delayMs
+    if (retryHeader !== undefined) {
+      const trimmed = retryHeader.trim()
+      const seconds = Number(trimmed)
+      if (Number.isFinite(seconds) && seconds === 0) {
+        waitMs = 1
+      } else if (Number.isFinite(seconds) && seconds > 0) {
+        waitMs = Math.min(seconds * millisPerSecond, driveBackoffMaxMs)
+      } else {
+        const now = try Clock.currentTimeMillis
+        const dateMs = Date.parse(trimmed)
+        if (Number.isFinite(dateMs) && dateMs > now) {
+          waitMs = Math.min(dateMs - now, driveBackoffMaxMs)
+        }
+      }
+    }
+    try sleep(waitMs)
+    attempt += 1
+  }
+}
+
+export interface DriveJsonOptions {
+  readonly service?: GoogleApiService
+  readonly body?: unknown
+  readonly maxBytes?: number
+  readonly idempotentOrRead?: boolean
+}
+
+export effect function driveJson(accessToken: string, method: DriveMethod, path: string, options: DriveJsonOptions = {}) {
+  const apiUrl = try googleApiUrl()
+  const base = try resolveGoogleServiceBase(apiUrl, options.service ?? "drive")
+  const url = `${base}${path}`
+  const idempotentOrRead = options.idempotentOrRead ?? (method === "GET")
+  const response = try executeWithRetry(() => {
+    let req = HttpClientRequest.make(method)(url).pipe(
+      HttpClientRequest.bearerToken(accessToken),
+      HttpClientRequest.acceptJson
+    )
+    if (options.body !== undefined) {
+      req = HttpClientRequest.bodyText(req, JSON.stringify(options.body), "application/json")
+    }
+    return req
+  }, idempotentOrRead)
+  if (response.status === 204) return null
+  const limit = response.status >= 200 && response.status < 300 ? (options.maxBytes ?? defaultJsonMaxBytes) : defaultErrorMaxBytes
+  const text = boundedText(response, limit) catch effect (failure) => {
+    if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
+    throw refused("ProviderUnavailable")
+  }
+  const parsed = parseJsonSafe(text)
+  if (response.status >= 200 && response.status < 300) {
+    if (parsed === undefined) throw refused("ProviderInvalidResponse")
+    return parsed
+  }
+  const now = try Clock.currentTimeMillis
+  throw mapGoogleError(response.status, parsed, response.headers["retry-after"], now)
+}
+
+export interface DriveBinaryResult {
+  readonly status: number
+  readonly bytes: Uint8Array
+  readonly contentType: string
+  readonly contentRange: string | undefined
+}
+
+export effect function driveBinary(accessToken: string, path: string, options: { readonly maxBytes: number; readonly range?: { readonly start: number; readonly end: number } }): DriveBinaryResult!Refused!(Deployment | HttpClient.HttpClient) {
+  const apiUrl = try googleApiUrl()
+  const base = try resolveGoogleServiceBase(apiUrl, "drive")
+  const url = `${base}${path}`
+  const response = try executeWithRetry(() => {
+    let req = HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(accessToken))
+    if (options.range !== undefined) {
+      req = HttpClientRequest.setHeader(req, "range", `bytes=${options.range.start}-${options.range.end}`)
+    }
+    return req
+  }, true)
+  if (response.status === 200 || response.status === 206) {
+    const bytes = boundedBytes(response, options.maxBytes) catch effect (failure) => {
+      if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
+      throw refused("ProviderUnavailable")
+    }
+    return {
+      status: response.status,
+      bytes,
+      contentType: response.headers["content-type"] ?? "application/octet-stream",
+      contentRange: response.headers["content-range"]
+    }
+  }
+  const errorText = boundedText(response, defaultErrorMaxBytes) catch () => ""
+  const now = try Clock.currentTimeMillis
+  throw mapGoogleError(response.status, parseJsonSafe(errorText), response.headers["retry-after"], now)
+}
+
+export effect function driveFetchTrustedBytes(targetUrl: string, options: { readonly maxBytes: number; readonly accessToken?: string }): DriveBinaryResult!Refused!(Deployment | HttpClient.HttpClient) {
+  const apiUrl = try googleApiUrl()
+  const safeUrl = try assertAllowedGoogleFetchUrl(apiUrl, targetUrl, "signed")
+  const attachBearer = options.accessToken !== undefined && shouldAttachGoogleBearer(apiUrl, safeUrl)
+  const response = try executeWithRetry(() => {
+    let req = HttpClientRequest.get(safeUrl.toString())
+    if (attachBearer && options.accessToken !== undefined) req = HttpClientRequest.bearerToken(req, options.accessToken)
+    return req
+  }, true)
+  if (response.status >= 200 && response.status < 300) {
+    const bytes = boundedBytes(response, options.maxBytes) catch effect (failure) => {
+      if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
+      throw refused("ProviderUnavailable")
+    }
+    return {
+      status: response.status,
+      bytes,
+      contentType: response.headers["content-type"] ?? "application/octet-stream",
+      contentRange: response.headers["content-range"]
+    }
+  }
+  const errorText = boundedText(response, defaultErrorMaxBytes) catch () => ""
+  const now = try Clock.currentTimeMillis
+  throw mapGoogleError(response.status, parseJsonSafe(errorText), response.headers["retry-after"], now)
+}
+
+export effect function driveMultipartUpload(accessToken: string, method: "POST" | "PATCH", path: string, metadata: unknown, mimeType: string, content: Uint8Array, idempotent: boolean) {
+  const safeMime = try assertValidMimeType(mimeType)
+  const apiUrl = try googleApiUrl()
+  const base = try resolveGoogleServiceBase(apiUrl, "drive")
+  const url = `${base}${path}`
+  const boundary = randomBoundary()
+  const payload = buildMultipartRelated(metadata, safeMime, content, boundary)
+  const response = try executeWithRetry(() => HttpClientRequest.make(method)(url).pipe(
+    HttpClientRequest.bearerToken(accessToken),
+    HttpClientRequest.acceptJson,
+    HttpClientRequest.bodyUint8Array(payload, `multipart/related; boundary=${boundary}`)
+  ), idempotent)
+  const limit = response.status >= 200 && response.status < 300 ? defaultJsonMaxBytes : defaultErrorMaxBytes
+  const text = boundedText(response, limit) catch effect (failure) => {
+    if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
+    throw refused("ProviderUnavailable")
+  }
+  const parsed = parseJsonSafe(text)
+  if (response.status >= 200 && response.status < 300) {
+    if (parsed === undefined) throw refused("ProviderInvalidResponse")
+    return parsed
+  }
+  const now = try Clock.currentTimeMillis
+  throw mapGoogleError(response.status, parsed, response.headers["retry-after"], now)
+}
+
+export effect function driveResumableStart(accessToken: string, method: "POST" | "PATCH", path: string, metadata: unknown, mimeType: string, totalBytes: number): string!Refused!(Deployment | HttpClient.HttpClient) {
+  const safeMime = try assertValidMimeType(mimeType)
+  const apiUrl = try googleApiUrl()
+  const base = try resolveGoogleServiceBase(apiUrl, "drive")
+  const url = `${base}${path}`
+  const response = try executeWithRetry(() => HttpClientRequest.make(method)(url).pipe(
+    HttpClientRequest.bearerToken(accessToken),
+    HttpClientRequest.acceptJson,
+    HttpClientRequest.setHeader("x-upload-content-type", safeMime),
+    HttpClientRequest.setHeader("x-upload-content-length", String(totalBytes)),
+    HttpClientRequest.bodyText(JSON.stringify(metadata), "application/json")
+  ), true)
+  if (response.status >= 200 && response.status < 300) {
+    const location = response.headers["location"]
+    if (location === undefined || location.trim() === "") throw refused("ProviderInvalidResponse")
+    const verified = try assertAllowedGoogleFetchUrl(apiUrl, location.trim(), "bearer")
+    return verified.toString()
+  }
+  const errorText = boundedText(response, defaultErrorMaxBytes) catch () => ""
+  const now = try Clock.currentTimeMillis
+  throw mapGoogleError(response.status, parseJsonSafe(errorText), response.headers["retry-after"], now)
+}
+
+export type ResumablePutReply =
+  | { readonly complete: false; readonly uploadedBytes: number }
+  | { readonly complete: true; readonly file: unknown }
+
+function parseResumableRangeEnd(header: string | undefined, fallbackBytes: number): number {
+  if (header === undefined) return fallbackBytes
+  const match = /^bytes=0-(\d+)$/.exec(header.trim())
+  if (match === null) return fallbackBytes
+  const end = Number(match[1])
+  return Number.isSafeInteger(end) && end >= 0 ? end + 1 : fallbackBytes
+}
+
+export effect function driveResumablePut(accessToken: string, sessionUri: string, options: {
+  readonly mimeType: string
+  readonly totalBytes: number
+  readonly offset: number
+  readonly chunk: Uint8Array | undefined
+  readonly probe: boolean
+}): ResumablePutReply!Refused!(Deployment | HttpClient.HttpClient) {
+  const safeMime = try assertValidMimeType(options.mimeType)
+  const apiUrl = try googleApiUrl()
+  const safeUrl = try assertAllowedGoogleFetchUrl(apiUrl, sessionUri, "bearer")
+  const contentRange = options.probe || options.chunk === undefined
+    ? `bytes */${options.totalBytes}`
+    : `bytes ${options.offset}-${options.offset + options.chunk.byteLength - 1}/${options.totalBytes}`
+  const response = try executeWithRetry(() => {
+    let req = HttpClientRequest.put(safeUrl.toString()).pipe(
+      HttpClientRequest.bearerToken(accessToken),
+      HttpClientRequest.setHeader("content-range", contentRange)
+    )
+    if (!options.probe && options.chunk !== undefined) {
+      req = HttpClientRequest.bodyUint8Array(req, options.chunk, safeMime)
+    }
+    return req
+  }, true, true)
+  if (response.status === 308) {
+    const uploadedBytes = parseResumableRangeEnd(response.headers["range"], options.probe ? 0 : options.offset + (options.chunk?.byteLength ?? 0))
+    return { complete: false, uploadedBytes }
+  }
+  if (response.status >= 200 && response.status < 300) {
+    const text = boundedText(response, defaultJsonMaxBytes) catch effect () => { throw refused("ProviderUnavailable") }
+    const parsed = parseJsonSafe(text)
+    if (parsed === undefined) throw refused("ProviderInvalidResponse")
+    return { complete: true, file: parsed }
+  }
+  const errorText = boundedText(response, defaultErrorMaxBytes) catch () => ""
+  const now = try Clock.currentTimeMillis
+  throw mapGoogleError(response.status, parseJsonSafe(errorText), response.headers["retry-after"], now)
+}
