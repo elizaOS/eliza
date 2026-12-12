@@ -1,0 +1,42 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { assert, it } from "@effect/vitest"
+import { CloudError } from "../src/client/errors.vibe"
+import { createCloudClient, type ChatChunk } from "../src/client/client.vibe"
+
+const clientOf = (body: unknown, stream = false) => createCloudClient({
+  baseUrl: "https://api.example.com",
+  credential: () => "eliza_mobile_test",
+  fetch: (async () => stream
+    ? new Response(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })
+    : new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })) as never,
+})
+const chunkOf = (created: unknown, index: unknown, total: unknown) => ({
+  id: "c1", object: "chat.completion.chunk", created, model: "test-chat",
+  choices: [{ index, delta: { content: "Hi" }, finish_reason: "stop" }],
+  usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: total },
+})
+const drain = async (body: unknown) => {
+  const chunks = await clientOf(body, true).chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] })
+  const items: ChatChunk[] = []
+  for await (const item of chunks) items.push(item)
+  return items
+}
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof CloudError ? "refused" : cause
+}
+
+it.effect("A cloud reply counting below zero is refused (spec/cloud/services/inference.md, \"Story: Stream a reply in the shape clients read\")", effect () => {
+  const referral = try tryPromise(() => clientOf({ code: "ABCDE12345", total_referrals: 2, is_active: true }).referral())
+  const chunks = try tryPromise(() => drain(chunkOf(1760000000, 0, 5)))
+  try Effect.try(() => assert.deepStrictEqual([referral.total_referrals, chunks[0]?.usage?.total_tokens], [2, 5]))
+  const refusedReplies = [
+    try refused(() => clientOf({ code: "ABCDE12345", total_referrals: -3, is_active: true }).referral()),
+    try refused(() => drain(chunkOf(-1, 0, 5))),
+    try refused(() => drain(chunkOf(1760000000, -2, 5))),
+    try refused(() => drain(chunkOf(1760000000, 0, -5))),
+    try refused(() => drain(chunkOf(1760000000, 0, 1.5))),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["refused", "refused", "refused", "refused", "refused"]))
+})

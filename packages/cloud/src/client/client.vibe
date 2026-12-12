@@ -31,6 +31,7 @@ export interface CloudTransport {
 }
 
 const cents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const ClientCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const optionalText = Schema.NullOr(Schema.String)
 const paidPlanKey = Schema.Literals(["plus_monthly", "pro_monthly"])
 
@@ -47,7 +48,7 @@ const accountSchema = Schema.Struct({
 })
 export type Account = typeof accountSchema.Type["data"]
 
-const referralSchema = Schema.Struct({ code: Schema.String, total_referrals: Schema.Int, is_active: Schema.Boolean })
+const referralSchema = Schema.Struct({ code: Schema.String, total_referrals: ClientCount, is_active: Schema.Boolean })
 export type Referral = typeof referralSchema.Type
 
 schema Applied { success: true }
@@ -74,17 +75,17 @@ const Models = Schema.Struct({
 export type ModelList = typeof Models.Type
 export type CloudModel = ModelList["data"][number]
 
-schema Usage { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+schema Usage { prompt_tokens: ClientCount; completion_tokens: ClientCount; total_tokens: ClientCount }
 
 const ToolCalls = Schema.optionalKey(Schema.Array(Schema.Unknown))
 
 const chatChunkSchema = Schema.Struct({
   id: Schema.String,
   object: Schema.Literal("chat.completion.chunk"),
-  created: Schema.Int,
+  created: ClientCount,
   model: Schema.String,
   choices: Schema.Array(Schema.Struct({
-    index: Schema.Int,
+    index: ClientCount,
     delta: Schema.Struct({ role: Schema.optionalKey(Schema.String), content: Schema.optionalKey(optionalText), tool_calls: ToolCalls }),
     finish_reason: Schema.optionalKey(optionalText)
   })),
