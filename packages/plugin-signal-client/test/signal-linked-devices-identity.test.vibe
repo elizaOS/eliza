@@ -1,0 +1,15 @@
+// spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews"
+import { assert, it } from "@effect/vitest"
+import { SignalLinkedDevicesWire, SignalReactionWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Signal status naming one linked device twice or two primaries, or a reaction counted by nobody (spec/signal/account.md, "Account state tracks onboarding, mode, in-flight work, timers, migration state and companion reviews")', effect () => {
+  const device = { deviceId: 1, name: "Phone", isPrimary: true, createdAt: 1700000000000, lastSeenAt: 1700000001000 }
+  const devices = [device, { ...device, deviceId: 2, name: "Desktop", isPrimary: false }]
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(SignalLinkedDevicesWire)(devices)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SignalLinkedDevicesWire)([device, device])._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalLinkedDevicesWire)([device, { ...device, deviceId: 2 }])._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SignalReactionWire)({ emoji: "👍", count: 1, chosen: true })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SignalReactionWire)({ emoji: "👍", count: 0, chosen: true })._tag, "None")
+  })
+})

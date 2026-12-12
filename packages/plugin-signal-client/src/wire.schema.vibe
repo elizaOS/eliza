@@ -63,7 +63,7 @@ export const SignalAttachmentDataWire = Schema.Struct({
 
 export const SignalReactionWire = Schema.Struct({
   emoji: Text,
-  count: Count,
+  count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   chosen: Schema.Boolean,
 })
 
@@ -196,7 +196,11 @@ export const SignalStatusWire = Schema.Struct({
   sasCode: Schema.optionalKey(Text),
   linkedDevices: Schema.optionalKey(Schema.Array(SignalDeviceWire)),
   error: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((status: { readonly profile?: { readonly deviceId: number }; readonly linkedDevices?: ReadonlyArray<{ readonly deviceId: number; readonly isPrimary: boolean }> }) =>
+  status.linkedDevices === undefined || (
+    new Set(status.linkedDevices.map((device) => device.deviceId)).size === status.linkedDevices.length &&
+    status.linkedDevices.filter((device) => device.isPrimary).length <= 1 &&
+    (status.profile === undefined || status.linkedDevices.some((device) => device.deviceId === status.profile.deviceId)))))
 
 export const SignalChatPageWire = Schema.Struct({
   chats: Schema.Array(SignalChatWire),
@@ -245,7 +249,7 @@ export const SignalProposalWire = Schema.Struct({
   id: Positive,
   opKind: AgentSchemas.OpKind,
   chat: Text,
-  title: Text,
+  title: Schema.String.check(Schema.isPattern(/\S/)),
   targetMsg: Count,
   text: Text,
   revision: Positive,
