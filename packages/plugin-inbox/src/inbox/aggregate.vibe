@@ -108,7 +108,7 @@ export function stripSubjectReplyPrefixes(value: string): string {
     const colon = value.indexOf(":", prefixStart)
     if (colon < 0) break
     const marker = value.slice(prefixStart, colon).trim().toLowerCase()
-    if (marker !== "re" && marker !== "fw" && marker !== "fwd") break
+    if (!/^(?:re|fw|fwd)\s*(?:\[\d+\])?$/.test(marker)) break
     cursor = colon + 1
     while (cursor < value.length && value[cursor]?.trim() === "") cursor += 1
   }
