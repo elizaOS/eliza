@@ -37,11 +37,16 @@ module node {
     | { readonly kind: "forked"; readonly fork: ConversationRecord }
 
   const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  const NonBlank = Schema.String.check(Schema.makeFilter((text: string) => text.trim().length > 0))
   const StoredFork = Schema.Struct({
-    forkId: Schema.String, requestId: Schema.String, boundary: Schema.String,
-    boundaryAt: Count, textDigest: Schema.String, copies: Count,
+    forkId: NonBlank,
+    requestId: Schema.String.check(Schema.isMaxLength(200), Schema.makeFilter((text: string) => text.trim().length > 0)),
+    boundary: NonBlank,
+    boundaryAt: Count, textDigest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)), copies: Count,
   })
-  const Kept = Schema.Struct({ forks: Schema.Array(StoredFork) })
+  const Kept = Schema.Struct({ forks: Schema.Array(StoredFork) }).check(Schema.makeFilter((kept) =>
+    new Set(kept.forks.map((fork) => fork.requestId)).size === kept.forks.length
+    && new Set(kept.forks.map((fork) => fork.forkId)).size === kept.forks.length))
   const Request = Schema.Struct({
     messageId: Schema.String.check(Schema.isMinLength(1)),
     requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
