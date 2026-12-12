@@ -63,6 +63,20 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
     assert.strictEqual(payload.inspection.groups.EvaluatePhase.length, 1)
     assert.strictEqual(trajectoryLoggerPlugin.name, "@elizaos/plugin-trajectory-logger")
   })
+
+  const snapshot = service.getTrajectory(runId)
+  const mutableStep = snapshot?.steps[0] as { llmCalls?: Array<{ promptTokens?: number }> } | undefined
+  if (mutableStep?.llmCalls?.[0] !== undefined) mutableStep.llmCalls[0].promptTokens = 999_999
+  mutableStep?.llmCalls?.push({ promptTokens: 1 })
+  const mutableRecord = snapshot?.records[0] as { label: string } | undefined
+  if (mutableRecord !== undefined) mutableRecord.label = "tampered"
+  try Effect.try(() => {
+    const fresh = service.getTrajectory(runId)
+    assert.strictEqual(fresh?.steps[0]?.llmCalls?.length, 1)
+    assert.strictEqual(fresh?.steps[0]?.llmCalls?.[0]?.promptTokens, 120)
+    assert.notStrictEqual(fresh?.records[0]?.label, "tampered")
+    assert.strictEqual(service.listSummaries()[0]?.totalPromptTokens, 120)
+  })
 })
 
 it.effect(`Enforce bounded active and completed ring-buffer capacity with FIFO eviction (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {

@@ -147,6 +147,29 @@ interface MutableTrajectory {
   metadata: Record<string, unknown>
 }
 
+
+function copyStep(step: TrajectoryStepRecord): TrajectoryStepRecord {
+  return {
+    ...step,
+    ...(step.llmCalls === undefined ? {} : { llmCalls: step.llmCalls.map((call) => ({ ...call })) }),
+    ...(step.providerAccesses === undefined ? {} : { providerAccesses: step.providerAccesses.map((access) => ({ ...access })) }),
+    ...(step.childSteps === undefined ? {} : { childSteps: [...step.childSteps] }),
+    ...(step.usedSkills === undefined ? {} : { usedSkills: [...step.usedSkills] }),
+    ...(step.skillInvocations === undefined ? {} : { skillInvocations: step.skillInvocations.map((invocation) => ({ ...invocation })) }),
+    ...(step.semanticStages === undefined ? {} : { semanticStages: step.semanticStages.map((stage) => ({ ...stage })) }),
+    ...(step.action === undefined ? {} : { action: { ...step.action, parameters: { ...step.action.parameters } } }),
+  }
+}
+
+function copyTrajectory(item: MutableTrajectory): CapturedTrajectory {
+  return {
+    ...item,
+    records: item.records.map((record) => ({ ...record, ...(record.details === undefined ? {} : { details: { ...record.details } }) })),
+    steps: item.steps.map(copyStep),
+    metadata: { ...item.metadata },
+  }
+}
+
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
 export class TrajectoryLoggerService extends Service {
@@ -462,16 +485,11 @@ export class TrajectoryLoggerService extends Service {
 
   getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
     const found = this.activeMap.get(trajectoryId) ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
-    return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
+    return found ? copyTrajectory(found) : undefined
   }
 
   listTrajectories(): readonly CapturedTrajectory[] {
-    return [...this.activeMap.values(), ...this.completedList].map((item) => ({
-      ...item,
-      records: [...item.records],
-      steps: [...item.steps],
-      metadata: { ...item.metadata },
-    }))
+    return [...this.activeMap.values(), ...this.completedList].map(copyTrajectory)
   }
 
   listSummaries(): readonly TrajectorySummaryRecord[] {
