@@ -1,0 +1,23 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { regexMatches } from "../src/device-actions/proposal/regex-matches.vibe"
+
+it.effect("regexMatches terminates on non-global patterns", () =>
+  Effect.gen(function* () {
+    const indexes = (text: string, pattern: RegExp) =>
+      regexMatches(text, pattern).map((match) => match.index)
+    try Effect.try(() =>
+      assert.deepStrictEqual(
+        [
+          indexes("ababa", /a/),
+          indexes("ab", /(?:)/),
+          indexes("ababa", /a/g),
+          indexes("aab", /a/y),
+          indexes("ababa", /z/),
+        ],
+        [[0, 2, 4], [0, 1, 2], [0, 2, 4], [0, 1], []],
+      ),
+    )
+  }),
+)
