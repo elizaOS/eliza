@@ -98,7 +98,7 @@
       "responses": [
         {
           "uuid": "10203040-5060-4070-8070-000000000006",
-          "body": "{\"eventId\":\"state-{{body 'until'}}\",\"previous\":\"open\",\"current\":\"traveling\",\"committedAt\":\"2026-01-01T00:00:00Z\",\"replayed\":false,\"unchanged\":false}",
+          "body": "{\"eventId\":\"state-{{body 'until'}}\",\"previous\":\"open\",\"current\":\"{{body 'state'}}\",\"committedAt\":\"2026-01-01T00:00:00Z\",\"replayed\":false,\"unchanged\":false}",
           "statusCode": 200,
           "headers": [{ "key": "Content-Type", "value": "application/json" }],
           "bodyType": "INLINE",
