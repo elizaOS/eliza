@@ -1,0 +1,31 @@
+// spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"
+import { assert, it } from "@effect/vitest"
+import { makeMemoryGraphStore } from "../src/index.vibe"
+
+it.effect('Scope graph snapshots to the requested tenant (spec/relationships/index.md, Graph mutations preserve tenant isolation)', effect () => {
+  const store = makeMemoryGraphStore({
+    revision: 4,
+    entities: [
+      { space: "owner", entityId: "ada", entityName: "Ada" },
+      { space: "other", entityId: "ada", entityName: "Other Ada" },
+    ],
+    edges: [
+      { edgeSpace: "owner", fromId: "ada", toId: "ada", relation: "self" },
+      { edgeSpace: "other", fromId: "ada", toId: "ada", relation: "self" },
+    ],
+    identities: [
+      { tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" },
+      { tenant: "other", entity: "ada", identitySource: "email", identityValue: "ada@example.com" },
+    ],
+  })
+  const owner = try store.snapshot("owner")
+  const whole = try store.snapshot("")
+  try Effect.try(() => {
+    assert.deepStrictEqual(owner.entities.map((entity) => entity.entityName), ["Ada"])
+    assert.deepStrictEqual(owner.edges.map((edge) => edge.edgeSpace), ["owner"])
+    assert.deepStrictEqual(owner.identities.map((identity) => identity.tenant), ["owner"])
+    assert.strictEqual(whole.entities.length, 2)
+    assert.strictEqual(whole.edges.length, 2)
+    assert.strictEqual(whole.identities.length, 2)
+  })
+})
