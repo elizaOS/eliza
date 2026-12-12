@@ -191,10 +191,11 @@ function startOfLocalDay(message: Memory, now: number, launchZone: string | unde
 }
 
 function utcTime(value: string): number {
-  const parsed = utcInstant.test(value) ? Date.parse(value) : Number.NaN
+  const text = value.trim()
+  const parsed = utcInstant.test(text) ? Date.parse(text) : Number.NaN
   if (!Number.isFinite(parsed)) return -1
   const iso = new Date(parsed).toISOString()
-  return value === iso || value === iso.replace(".000Z", "Z") ? parsed : -1
+  return text === iso || text === iso.replace(".000Z", "Z") ? parsed : -1
 }
 
 const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })
@@ -381,8 +382,10 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent, 
     handle: {
       ReadTelegramDay: ({ startAt, endAt }, { message, signal }) => signedIn(effect () => {
         const now = try Clock.currentTimeMillis
-        const asked = startAt.tag === "NoText" && endAt.tag === "NoText" ? undefined
-          : [startAt.tag === "SomeText" ? utcTime(startAt.given) : -1, endAt.tag === "SomeText" ? utcTime(endAt.given) : -1] as const
+        const startText = startAt.tag === "SomeText" ? startAt.given.trim() : ""
+        const endText = endAt.tag === "SomeText" ? endAt.given.trim() : ""
+        const asked = startText === "" && endText === "" ? undefined
+          : [startText === "" ? -1 : utcTime(startText), endText === "" ? -1 : utcTime(endText)] as const
         const [first, until] = asked ?? [startOfLocalDay(message, now, launchZone), now]
         if (!(try agent.readDay(first, until, now))) return refused("Give the Telegram recap a valid start and end in UTC, up to 26 hours and ending by now.", "day-bounds")
         const found = account.dayHistory({ first, until }) catch (failure) => ({ failed: failure.code })

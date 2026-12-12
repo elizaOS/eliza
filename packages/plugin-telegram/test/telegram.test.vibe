@@ -327,6 +327,8 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     assert.strictEqual(fake.asked.get("messages.getHistory"), historiesBefore)
     const recap = await agent.act("TELEGRAM_READ_DAY", day)
     assert.deepStrictEqual([recap.success, recap.data?.complete], [true, true])
+    const spacedRecap = await agent.act("TELEGRAM_READ_DAY", { startAt: ` ${day.startAt} `, endAt: ` ${day.endAt} ` })
+    assert.deepStrictEqual([spacedRecap.success, spacedRecap.data?.complete], [true, true])
     assert.include(JSON.stringify(recap.data), "[Telegram service message withheld]")
     assert.notInclude(JSON.stringify(recap), "54321")
     assert.notInclude(JSON.stringify(recap), "Catching up next month!")
@@ -497,6 +499,8 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
 
     const today = await agent.act("TELEGRAM_READ_DAY", {})
     assert.deepStrictEqual([today.success, recapRows(today.data?.messages).some(({ out, text }) => !out && text === "Hello?")], [true, true])
+    const blankToday = await agent.act("TELEGRAM_READ_DAY", { startAt: "  ", endAt: "" })
+    assert.deepStrictEqual([blankToday.success, recapRows(blankToday.data?.messages).some(({ out, text }) => !out && text === "Hello?")], [true, true])
     const recent = Date.now() - 60_000
     const recentRecap = () => agent.act("TELEGRAM_READ_DAY", { startAt: new Date(recent).toISOString(), endAt: new Date().toISOString() })
     const beforeLong = await recentRecap()
