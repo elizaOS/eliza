@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import {
   MobileMonitorRefused,
+  Snapshot,
   MobileObservationRefused,
   classifyMobileSignal,
   currentMobileMonitor,
@@ -226,4 +227,20 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       listenerRemoved: 1,
     })
   }
+})
+
+it.effect('Refuse a mobile observation from before the epoch or with impossible health readings (spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized")', effect () => {
+  const device = { source: "mobile_device", platform: "ios", observedAt: 1000, idleState: "active", idleTimeSeconds: 0 }
+  const health = {
+    source: "mobile_health", platform: "ios", state: "sleeping", observedAt: 4000, idleState: "idle", idleTimeSeconds: 120,
+    onBattery: true, healthSource: "healthkit", permissions: { sleep: true, biometrics: true },
+    sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
+    biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent: 98 },
+    warnings: [],
+  }
+  assert.equal(Schema.decodeUnknownOption(Snapshot)({ supported: true, snapshot: device, healthSnapshot: health })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(Snapshot)({ supported: true, snapshot: { ...device, observedAt: -1 }, healthSnapshot: null })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(Snapshot)({ supported: true, snapshot: { ...device, idleTimeSeconds: -5 }, healthSnapshot: null })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(Snapshot)({ supported: true, snapshot: null, healthSnapshot: { ...health, sleep: { ...health.sleep, durationMinutes: -3 } } })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(Snapshot)({ supported: true, snapshot: null, healthSnapshot: { ...health, biometrics: { ...health.biometrics, bloodOxygenPercent: 140 } } })._tag, "None")
 })
