@@ -85,8 +85,10 @@ it.effect('A website block lowercases its domains and never reads the installed 
   }
   provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
     const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" https://Social.Example./path?q=1 ", "social.example"], deadline: 30 * 60_000 })
+    const relative = try enableFocus({ ownerId: owner("owner-2"), blockKind: "WebsiteBlock", targets: ["//Video.Example/watch?v=1"], deadline: 30 * 60_000 })
+    const bareScheme = try enableFocus({ ownerId: owner("owner-3"), blockKind: "WebsiteBlock", targets: ["https:News.Example/story"], deadline: 30 * 60_000 })
     const idn = try enableFocus({ ownerId: owner("owner-idn"), blockKind: "WebsiteBlock", targets: ["https://münchen.de/path", "xn--mnchen-3ya.de"], deadline: 30 * 60_000 })
-    try equal({ phase: block.phase, targets: block.targets, idnTargets: idn.targets, asked }, { phase: "Blocking", targets: ["social.example"], idnTargets: ["xn--mnchen-3ya.de"], asked: ["apply:social.example", "apply:xn--mnchen-3ya.de"] })
+    try equal({ phase: block.phase, targets: block.targets, relativeTargets: relative.targets, bareSchemeTargets: bareScheme.targets, idnTargets: idn.targets, asked }, { phase: "Blocking", targets: ["social.example"], relativeTargets: ["video.example"], bareSchemeTargets: ["news.example"], idnTargets: ["xn--mnchen-3ya.de"], asked: ["apply:social.example", "apply:video.example", "apply:news.example", "apply:xn--mnchen-3ya.de"] })
   }
 })
 
