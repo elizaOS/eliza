@@ -1,0 +1,14 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/service.vibe"
+
+it('Keep a configured server whose id names a prototype member (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => {
+  const parsed = parseMcpServersSetting(JSON.stringify({
+    "__proto__": { type: "http", url: "https://example.com/mcp" },
+    "  ": { type: "http", url: "https://example.com/blank" },
+    " docs ": { type: "http", url: "https://example.com/docs" },
+    docs: { type: "http", url: "https://example.com/other" },
+  }))
+  assert.deepStrictEqual(Object.keys(parsed).sort(), ["__proto__", "docs"])
+  assert.strictEqual(parsed["docs"]?.transport, "HttpTransport")
+})
