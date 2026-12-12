@@ -10,6 +10,7 @@ import type {
   SignalPrivacySettings,
   SignalSafetyNumber,
 } from "@elizaos/plugin-signal-client"
+import { parseRecipientChatId } from "../src/account/backend-shared.ts"
 import {
   computeBackupMac,
   computeSafetyNumber60,
@@ -19,7 +20,6 @@ import {
   type SignalAccountUpdate,
   type SignalUserApi,
 } from "../src/index.vibe"
-import { parseRecipientChatId } from "../src/account/backend-shared.ts"
 
 export interface SignalFakeOptions {
   readonly requireCaptcha?: boolean
