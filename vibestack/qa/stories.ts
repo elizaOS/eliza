@@ -5,7 +5,7 @@ import { isPrototype, readStoryMarkup, type StoryBinding, type StoryMarkup } fro
 import { loadConfig, ownerConfigFor } from "../config.ts";
 import { readPnpmWorkspaceDirs } from "../emulate/registry.ts";
 import { heading, isKind, isStd, readSpecs, specFiles, type Rule, type Spec } from "../parse.ts";
-import { citations, citationTargets, codeDirOf, codeDirs, companions, isTestFile, owner, parseTomlStringArray, scanRustTestFns, UNREAD, workspacePackages, type Citation } from "../util.ts";
+import { citations, citationTargets, codeDirOf, codeDirs, companions, isTestFile, jvmSource, owner, parseTomlStringArray, scanRustTestFns, UNREAD, workspacePackages, type Citation } from "../util.ts";
 
 export { readPnpmWorkspaceDirs };
 
@@ -171,14 +171,21 @@ export function gradleTarget(root: string, file: string) {
   const moduleDir = path.resolve(root, match[1] ?? "");
   if (path.relative(root, moduleDir).startsWith("..")) return;
   const has = (dir: string, name: string) => fs.existsSync(path.join(dir, name));
-  if (!has(moduleDir, "build.gradle") && !has(moduleDir, "build.gradle.kts")) return;
+  const build = ["build.gradle.kts", "build.gradle"].find((name) => has(moduleDir, name));
+  if (!build) return;
   for (let dir = moduleDir;; dir = path.dirname(dir)) {
     const module = path.relative(dir, moduleDir).split(path.sep).join("/");
-    if (has(dir, "settings.gradle") || has(dir, "settings.gradle.kts")) {
+    const settings = has(dir, "settings.gradle") || has(dir, "settings.gradle.kts");
+    if (settings || (!module && (dir === root || has(dir, "gradlew") || has(dir, "gradlew.bat")))) {
       if (module && !parseGradleModules(dir).includes(module)) return;
-      return { dir, moduleDir, task: module ? ":" + module.replaceAll("/", ":") + ":test" : ":test" };
+      const script = fs.readFileSync(path.join(moduleDir, build), "utf8");
+      const { code } = jvmSource(script);
+      const android = [...script.matchAll(/\b(?:id\s*\(?|apply\s*\(?\s*plugin\s*[:=])\s*["']com\.android\.(?:application|library)["']/g)]
+        .some(({ index }) => code[index] !== " " && !/^[^\n;}]*\bapply\s+false\b/.test(code.slice(index)));
+      const name = android ? "testDebugUnitTest" : "test";
+      const task = (module ? ":" + module.replaceAll("/", ":") : "") + ":" + name;
+      return { dir, moduleDir, task, reportDir: path.join(moduleDir, "build", "test-results", name) };
     }
-    if (!module && (dir === root || has(dir, "gradlew") || has(dir, "gradlew.bat"))) return { dir, moduleDir, task: ":test" };
     if (dir === root || dir === path.dirname(dir)) return;
   }
 }

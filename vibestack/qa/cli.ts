@@ -27,7 +27,6 @@ import { writeEvidenceBundle } from "./evidence.ts";
 import {
   assertionFailure,
   detectMissingPrebuildRemediation,
-  gradleProjectPrefix,
   matchAssertionToTestName,
   resolvePolyglotStoryTests,
   selectQaRunner,
@@ -551,7 +550,7 @@ function planQaBatches(
     const runner = selectQaRunner(file, ownerLang);
 
     const gradle = runner.id === "gradle" ? gradleTarget(root, file) : undefined;
-    let prefix = runner.id === "gradle" ? gradleProjectPrefix(root, file, rawPrefix) : rawPrefix;
+    let prefix = gradle ? path.relative(root, gradle.moduleDir).split(path.sep).join("/") : rawPrefix;
     if (runner.id === "vitest" && prefix) {
       const candidateDir = path.join(root, prefix);
       if (!hasVitestConfig(candidateDir) && rootHasVitestConfig) prefix = "";
