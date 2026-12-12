@@ -3,7 +3,7 @@
 const Text = (most: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(most))
 const Minutes = (least: number, most: number) => Schema.Int.check(Schema.isBetween({ minimum: least, maximum: most }))
 
-const Weekdays = Schema.Array(Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).check(Schema.isMinLength(1), Schema.isMaxLength(7))
+const Weekdays = Schema.Array(Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).check(Schema.isMinLength(1), Schema.isMaxLength(7), Schema.isUnique())
 
 export const ReminderDue = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("in"), minutes: Minutes(1, 525_600) }),
@@ -41,7 +41,9 @@ export const ReminderAnswer = Schema.Struct({
   target: Text(200),
   minutes: Schema.optionalKey(Minutes(1, 1_440)),
   until: Schema.optionalKey(Schema.Literals(["tonight", "tomorrow_morning"])),
-})
+}).check(Schema.makeFilter((answer: { readonly op: string; readonly minutes?: number; readonly until?: string }) =>
+  answer.op === "snooze" ? answer.minutes === undefined || answer.until === undefined
+    : answer.minutes === undefined && answer.until === undefined))
 export type ReminderAnswer = typeof ReminderAnswer.Type
 
 export const EscalationStep = Schema.Struct({ channel: Text(20), afterMinutes: Minutes(1, 1_440) })
@@ -55,7 +57,9 @@ export const ReminderEscalation = Schema.Struct({
   afterMinutes: Schema.optionalKey(Minutes(1, 1_440)),
   replace: Schema.optionalKey(Schema.Boolean),
   quietHours: Schema.optionalKey(QuietHoursInput),
-})
+}).check(Schema.makeFilter((escalation: { readonly steps?: ReadonlyArray<{ readonly channel: string; readonly afterMinutes: number }>; readonly afterMinutes?: number }) =>
+  (escalation.steps === undefined || escalation.afterMinutes === undefined) &&
+  new Set((escalation.steps ?? []).map((step) => `${step.channel}:${step.afterMinutes}`)).size === (escalation.steps ?? []).length))
 export type ReminderEscalation = typeof ReminderEscalation.Type
 
 export const GoalRequest = Schema.Union([
@@ -79,8 +83,8 @@ export const TodoRequest = Schema.Union([
 ])
 export type TodoRequest = typeof TodoRequest.Type
 
-const RoutineWindows = Schema.Array(Schema.Literals(["morning", "afternoon", "evening", "night"])).check(Schema.isMinLength(1), Schema.isMaxLength(4))
-const RoutineTimes = Schema.Array(Text(5)).check(Schema.isMinLength(1), Schema.isMaxLength(8))
+const RoutineWindows = Schema.Array(Schema.Literals(["morning", "afternoon", "evening", "night"])).check(Schema.isMinLength(1), Schema.isMaxLength(4), Schema.isUnique())
+const RoutineTimes = Schema.Array(Text(5)).check(Schema.isMinLength(1), Schema.isMaxLength(8), Schema.isUnique())
 const RoutineWhen = { windows: Schema.optionalKey(RoutineWindows), times: Schema.optionalKey(RoutineTimes), days: Schema.optionalKey(Weekdays) }
 
 export const RoutineCreate = Schema.Struct({

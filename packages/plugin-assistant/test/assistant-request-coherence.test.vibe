@@ -1,0 +1,19 @@
+// spec/assistant/reminders.md, "A snooze until tonight comes at 20:00, and one until tomorrow morning at 08:00, on the owner's clock"
+import { assert, it } from "@effect/vitest"
+import { ReminderAnswer, ReminderDue, ReminderEscalation, RoutineRequest } from "../src/requests.schema.vibe"
+
+it.effect('Refuse a reminder or routine request naming one day, window, or time twice, or a snooze naming two lengths (spec/assistant/reminders.md, "A snooze until tonight comes at 20:00, and one until tomorrow morning at 08:00, on the owner\'s clock")', effect () => {
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(ReminderDue)({ kind: "repeat", time: "07:30", days: ["mon", "tue"] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReminderDue)({ kind: "repeat", time: "07:30", days: ["mon", "mon"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReminderAnswer)({ op: "snooze", target: "x", minutes: 30 })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReminderAnswer)({ op: "snooze", target: "x", minutes: 30, until: "tonight" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReminderAnswer)({ op: "complete", target: "x", minutes: 30 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReminderEscalation)({ op: "escalate", steps: [{ channel: "push", afterMinutes: 5 }] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReminderEscalation)({ op: "escalate", steps: [{ channel: "push", afterMinutes: 5 }], afterMinutes: 10 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReminderEscalation)({ op: "escalate", steps: [{ channel: "push", afterMinutes: 5 }, { channel: "push", afterMinutes: 5 }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RoutineRequest)({ op: "create", title: "Stretch", windows: ["morning"], times: ["07:30"] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(RoutineRequest)({ op: "create", title: "Stretch", windows: ["morning", "morning"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RoutineRequest)({ op: "create", title: "Stretch", times: ["07:30", "07:30"] })._tag, "None")
+  })
+})
