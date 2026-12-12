@@ -34,7 +34,7 @@ import { periodRows } from "../src/shared/metering.vibe"
 import { tokenDigest } from "../src/shared/sealing.vibe"
 import { stepRow } from "../src/store/rows.vibe"
 import { resignedEntitlement, verifyEntitlement, type PublishedKey } from "./support/entitlement.ts"
-import { decodeRegistration, disableClient, readClient, registerClient, updateClient } from "../src/native-clients/registry.vibe"
+import { decodeRegistration, disableClient, parseReturn, readClient, registerClient, updateClient } from "../src/native-clients/registry.vibe"
 import { deviceKey, openAccount, printed } from "./support/operator.vibe"
 import { operator } from "./support/operator.vibe"
 import { chooseFor } from "../src/services/models.vibe"
@@ -6548,3 +6548,17 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
     },
   ))
 }, 120_000)
+
+it.effect('A native return URL names a host that can exist (spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client")', effect () => {
+  const urls = [
+    "https://www.example.com/apps/one/sign-in",
+    "https://localhost/apps/one/sign-in",
+    "https://www..example.com/apps/one/sign-in",
+    "https://-www.example.com/apps/one/sign-in",
+    "https://www-.example.com/apps/one/sign-in",
+    "https://www_example.com/apps/one/sign-in",
+    "https://www.example.com./apps/one/sign-in",
+    `https://${"a".repeat(64)}.example.com/apps/one/sign-in`,
+  ]
+  assert.deepStrictEqual(urls.map((url) => parseReturn(url) !== undefined), [true, true, false, false, false, false, false, false])
+})
