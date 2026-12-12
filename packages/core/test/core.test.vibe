@@ -3738,6 +3738,17 @@ console.log(JSON.stringify(diagnostic));`,
   try withEnv({ SECRET_SALT: "secretsalt", NODE_ENV: "production" })
   clearSaltCache()
   const publicSalt = try failure(() => getWorldSettings(runtime, serverId))
+  try withEnv({ SECRET_SALT: "   ", NODE_ENV: "production" })
+  clearSaltCache()
+  const blankSalt = try failure(() => getWorldSettings(runtime, serverId))
+  try withEnv({ SECRET_SALT: " secretsalt\n", NODE_ENV: "production" })
+  clearSaltCache()
+  const paddedPublicSalt = try failure(() => getWorldSettings(runtime, serverId))
+  try withEnv({ SECRET_SALT: undefined, NODE_ENV: " production " })
+  clearSaltCache()
+  const paddedProduction = try failure(() => getWorldSettings(runtime, serverId))
+  try withEnv({ SECRET_SALT: "secretsalt", NODE_ENV: "production" })
+  clearSaltCache()
   try Effect.try(() => assert.deepStrictEqual(
     {
       updated,
@@ -3745,7 +3756,7 @@ console.log(JSON.stringify(diagnostic));`,
       underConfiguredSalt: decryptStringValue(ciphertext, privateSalt),
       decrypted: [decrypted?.API_TOKEN?.value, decrypted?.MODE?.value],
       tampered: [true, decryptionFailure.code, decryptionFailure.message, cause],
-      unsafe: [[(unset as Error).constructor.name, (unset as Error).message], [(publicSalt as Error).constructor.name, (publicSalt as Error).message]],
+      unsafe: [[(unset as Error).constructor.name, (unset as Error).message], [(publicSalt as Error).constructor.name, (publicSalt as Error).message], [(blankSalt as Error).constructor.name, (blankSalt as Error).message], [(paddedPublicSalt as Error).constructor.name, (paddedPublicSalt as Error).message], [(paddedProduction as Error).constructor.name, (paddedProduction as Error).message]],
     },
     {
       updated: true,
@@ -3754,6 +3765,9 @@ console.log(JSON.stringify(diagnostic));`,
       decrypted: ["tok-123", "public"],
       tampered: [true, "SETTING_DECRYPTION_FAILED", "Failed to decrypt secret setting", nativeCause],
       unsafe: [
+        ["Error", "SECRET_SALT must be set to a non-default value in production."],
+        ["Error", "SECRET_SALT must be set to a non-default value in production."],
+        ["Error", "SECRET_SALT must be set to a non-default value in production."],
         ["Error", "SECRET_SALT must be set to a non-default value in production."],
         ["Error", "SECRET_SALT must be set to a non-default value in production."],
       ],
