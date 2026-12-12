@@ -131,7 +131,15 @@ export effect function receiveGatewayEvent(input: unknown) {
 }
 
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const wideAreaDomain = options?.wideAreaDomain?.trim()
+  const timeout = options?.timeout
+  const bounded: GatewayDiscoveryOptions = {
+    ...(wideAreaDomain !== undefined && wideAreaDomain !== "" && !/\s/u.test(wideAreaDomain) ? { wideAreaDomain } : {}),
+    ...(timeout !== undefined && Number.isFinite(timeout) && timeout > 0
+      ? { timeout: Math.min(Math.floor(timeout), 300_000) }
+      : {}),
+  }
+  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(bounded))
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {

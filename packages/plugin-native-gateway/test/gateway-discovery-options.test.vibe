@@ -1,0 +1,17 @@
+// spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+import { assert, it } from "@effect/vitest"
+import { discoverGateways } from "../src/index.vibe"
+
+it.effect('Bound discovery options before asking the native bridge (spec/nativeGateway/index.md, Discovery does not create a connected gateway)', effect () => {
+  const seen: unknown[] = []
+  const port = {
+    startDiscovery: async (options: unknown) => {
+      seen.push(options)
+      return { gateways: [], status: "ready" }
+    },
+  } as never
+  try discoverGateways({ timeout: Number.NaN, wideAreaDomain: "  " }, port)
+  try discoverGateways({ timeout: 1500.9, wideAreaDomain: " example.com " }, port)
+  try discoverGateways({ timeout: 999999999, wideAreaDomain: "bad domain" }, port)
+  try Effect.try(() => assert.deepStrictEqual(seen, [{}, { wideAreaDomain: "example.com", timeout: 1500 }, { timeout: 300000 }]))
+})
