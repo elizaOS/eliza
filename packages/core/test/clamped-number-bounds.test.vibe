@@ -1,0 +1,16 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseClampedFloat, parseClampedInteger, parsePositiveFloat } from "../src/utils/number-parsing.vibe"
+
+it.effect("clamped parsers fall back on inverted or NaN bounds and positive floats stay decimal (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () =>
+  effect {
+    assert.strictEqual(parseClampedFloat("5", { min: 10, max: 0, fallback: 7 }), 7)
+    assert.strictEqual(parseClampedFloat("5", { min: Number.NaN, fallback: 7 }), 7)
+    assert.strictEqual(parseClampedInteger("5", { min: 10, max: 0, fallback: 7 }), 7)
+    assert.strictEqual(parseClampedInteger("5", { max: Number.NaN, fallback: 7 }), 7)
+    assert.strictEqual(parseClampedFloat("5", { min: 0, max: 3, fallback: 7 }), 3)
+    assert.strictEqual(parsePositiveFloat("0x10", { fallback: 7 }), 7)
+    assert.strictEqual(parsePositiveFloat("0b101", { fallback: 7 }), 7)
+    assert.strictEqual(parsePositiveFloat("1e3", { fallback: 7 }), 1000)
+    assert.strictEqual(parsePositiveFloat(".5", { fallback: 7 }), 0.5)
+  })
