@@ -38,10 +38,13 @@ const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
   [".jpeg", "image/jpeg"],
 ])
 
+const MIME_TOKEN = "[!#$%&'*+\\-.^_`|~0-9a-z]+"
+const MIME_TYPE = new RegExp(`^${MIME_TOKEN}/${MIME_TOKEN}$`)
+
 function normalizeHeaderMime(mime?: string | null): string | undefined {
   if (!mime) return undefined
   const cleaned = mime.split(";")[0].trim().toLowerCase()
-  return cleaned || undefined
+  return MIME_TYPE.test(cleaned) ? cleaned : undefined
 }
 
 export function getFileExtension(filePath?: string | null): string | undefined {

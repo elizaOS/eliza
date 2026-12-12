@@ -1,0 +1,21 @@
+// spec/core/media.md, "Story: Infer media type with the established precedence"
+import { assert, it } from "@effect/vitest"
+import { detectMimePromise, extensionForMime } from "../src/media/mime.vibe"
+
+it("a header value that is not a media type is not read as one (spec/core/media.md, \"Story: Infer media type with the established precedence\")", async () => {
+  assert.strictEqual(await detectMimePromise({ headerMime: "not a mime" }), undefined)
+  assert.strictEqual(await detectMimePromise({ headerMime: "image / png" }), undefined)
+  assert.strictEqual(await detectMimePromise({ headerMime: "image/" }), undefined)
+  assert.strictEqual(await detectMimePromise({ headerMime: "/png" }), undefined)
+  assert.strictEqual(await detectMimePromise({ headerMime: "image/png garbage" }), undefined)
+  assert.strictEqual(
+    await detectMimePromise({ headerMime: "not a mime", filePath: "/uploads/photo.png" }),
+    "image/png",
+  )
+  assert.strictEqual(await detectMimePromise({ headerMime: "IMAGE/PNG; charset=utf-8" }), "image/png")
+  assert.strictEqual(
+    await detectMimePromise({ headerMime: "application/vnd.example+zip" }),
+    "application/vnd.example+zip",
+  )
+  assert.strictEqual(extensionForMime("image/png; charset=utf-8"), ".png")
+})
