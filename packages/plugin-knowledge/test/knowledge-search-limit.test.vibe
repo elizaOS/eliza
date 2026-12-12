@@ -1,0 +1,29 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/index.vibe"
+
+describe("Knowledge search limit (spec/knowledge/index.md, \"Story: Find and manage the documents I am allowed to use\")", () => {
+  it.effect("A fractional search limit never returns more hits than the whole-number limit allows (spec/knowledge/index.md, \"Story: Find and manage the documents I am allowed to use\")", () => effect {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+      getService: () => null,
+      getServiceLoadPromise: async () => null,
+    } as unknown as IAgentRuntime
+    const service = new KnowledgeService(runtime)
+    for (const docId of ["doc-a", "doc-b", "doc-c", "doc-d"]) {
+      try service.ingestDocumentEffect({
+        docId,
+        ownerId: "owner-1",
+        title: docId,
+        content: "Distributed consensus notes.",
+        scope: "OwnerDocument",
+      })
+    }
+    const hits = try service.searchDocumentsEffect("owner-1", "consensus", { limit: 2.5 })
+    try Effect.try(() => assert.strictEqual(hits.length, 2))
+  })
+})

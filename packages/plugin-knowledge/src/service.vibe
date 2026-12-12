@@ -472,7 +472,10 @@ export class KnowledgeService extends Service {
       const scored = scoreChunksBm25AndCosine(query, candidateChunks, {
         ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
       })
-      const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
+      const requestedLimit = options?.limit
+      const limit = requestedLimit !== undefined && Number.isFinite(requestedLimit)
+        ? Math.max(1, Math.min(Math.floor(requestedLimit), 50))
+        : 10
       const hits: KnowledgeSearchHit[] = []
       for (const item of scored) {
         const lifecycle = byId.get(item.chunk.docId)
