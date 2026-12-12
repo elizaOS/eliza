@@ -25,22 +25,24 @@ const answered = {
   access: Schema.optionalKey(Schema.Literals(["granted", "denied", "unsupported"])),
   legacy: Schema.optionalKey(Schema.Boolean),
 }
-schema Volume { id: string; name: string; primary: boolean; free: number; total: number }
-schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: number; modified: number; children?: number }
-schema Folder { folder: string; count: number; latest: Entry }
-schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number; unreadable?: Schema.Undefined }
+const NonNegative = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value >= 0))
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+schema Volume { id: string; name: string; primary: boolean; free: NonNegative; total: NonNegative }
+schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: NonNegative; modified: NonNegative; children?: NonNegativeInt }
+schema Folder { folder: string; count: NonNegativeInt; latest: Entry }
+schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: NonNegative; deletedAt: NonNegative; unreadable?: Schema.Undefined }
 schema UnreadableTrashItem { id: Schema.NonEmptyString; name: string; unreadable: true }
 schema Row { path: string; status: "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed"; to?: string }
 const Answer = Schema.Struct(answered)
 const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) })
 const Listing = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), truncated: Schema.optionalKey(Schema.Boolean) })
-const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), count: Schema.optionalKey(Schema.Int), bytes: Schema.optionalKey(Schema.Int), truncated: Schema.optionalKey(Schema.Boolean), folders: Schema.optionalKey(Schema.Array(Folder)) })
+const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), count: Schema.optionalKey(NonNegativeInt), bytes: Schema.optionalKey(NonNegativeInt), truncated: Schema.optionalKey(Schema.Boolean), folders: Schema.optionalKey(Schema.Array(Folder)) })
 const Reviewed = Schema.Struct({ ...answered, reviewed: Schema.optionalKey(Schema.Array(Schema.String)) })
 const Outcomes = Schema.Struct({ ...answered, outcomes: Schema.optionalKey(Schema.Array(Row)) })
 const Placed = Schema.Struct({ ...answered, path: Schema.optionalKey(Schema.String) })
 const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) })
-const Erased = Schema.Struct({ ...answered, count: Schema.optionalKey(Schema.Int) })
-const Handoff = Schema.Union([Schema.Struct({ status: Schema.Literal("opened"), count: Schema.Int }), Answer])
+const Erased = Schema.Struct({ ...answered, count: Schema.optionalKey(NonNegativeInt) })
+const Handoff = Schema.Union([Schema.Struct({ status: Schema.Literal("opened"), count: NonNegativeInt }), Answer])
 const Selection = Schema.Union([
   Schema.Struct({ status: Schema.Literal("selected"), action: Schema.Literal("files"), selectionId: Schema.String, name: Schema.String, mimeType: Schema.String, canRename: Schema.Boolean, uri: Schema.optionalKey(Schema.String) }),
   Answer,
