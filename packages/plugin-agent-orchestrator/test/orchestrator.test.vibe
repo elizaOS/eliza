@@ -229,6 +229,7 @@ import {
   reviewDiff,
   runFastCodeEval,
   sanitizeCompletionRelay,
+  sanitizeLaneBranchName,
   sendChildDirective,
   stripAnsi,
   stripSubscriptionApiEnvironment,
