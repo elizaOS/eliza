@@ -6,6 +6,7 @@ import { Schemas as ConversationSchemas, type ChatKind, type RequestState, type 
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const signalMaxReadLimit = 50
 export const signalMaxMessageChars = 4096
@@ -135,7 +136,7 @@ export const SignalChatWire = Schema.Struct({
 
 export const SignalDeviceWire = Schema.Struct({
   deviceId: Positive,
-  name: Text,
+  name: NonBlank,
   isPrimary: Schema.Boolean,
   createdAt: Count,
   lastSeenAt: Count,
@@ -159,7 +160,7 @@ export const SignalAccountProfileWire = Schema.Struct({
   avatar: Schema.optionalKey(Text),
   username: Schema.optionalKey(Text),
   deviceId: Positive,
-  deviceName: Text,
+  deviceName: NonBlank,
   mode: AccountSchemas.AccountMode,
   regLock: Schema.Boolean,
 })
