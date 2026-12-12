@@ -931,9 +931,10 @@ effect function batchUpdateDocRoute(context: RouteContext) {
   const body = try jsonBody(context, revisionBatchUpdateBody)
   try assertBatchRequestsSafe(body.requests)
   const { grant } = try resolveGrant(context, "google.drive.write", body)
-  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType" })}`))
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType,headRevisionId" })}`))
   const mime = typeof meta.mimeType === "string" ? meta.mimeType : ""
-  try assertRevisionCheckedEdit(mime, body.requiredRevisionId)
+  const currentRevisionId = typeof meta.headRevisionId === "string" ? meta.headRevisionId : undefined
+try assertRevisionCheckedEdit(mime, body.requiredRevisionId, currentRevisionId)
   if (mime !== workspaceMimeStrings.document) throw refused("InvalidRequest")
   const reply = try asRecord(try driveJson(grant.accessToken, "POST", `/v1/documents/${fileId}:batchUpdate`, {
     service: "docs",
@@ -1158,9 +1159,10 @@ effect function batchUpdateSlideRoute(context: RouteContext) {
   const body = try jsonBody(context, revisionBatchUpdateBody)
   try assertBatchRequestsSafe(body.requests)
   const { grant } = try resolveGrant(context, "google.drive.write", body)
-  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType" })}`))
+  const meta = try asRecord(try driveJson(grant.accessToken, "GET", `/drive/v3/files/${fileId}?${new URLSearchParams({ supportsAllDrives: "true", fields: "id,mimeType,headRevisionId" })}`))
   const mime = typeof meta.mimeType === "string" ? meta.mimeType : ""
-  try assertRevisionCheckedEdit(mime, body.requiredRevisionId)
+  const currentRevisionId = typeof meta.headRevisionId === "string" ? meta.headRevisionId : undefined
+try assertRevisionCheckedEdit(mime, body.requiredRevisionId, currentRevisionId)
   if (mime !== workspaceMimeStrings.presentation) throw refused("InvalidRequest")
   const reply = try asRecord(try driveJson(grant.accessToken, "POST", `/v1/presentations/${fileId}:batchUpdate`, {
     service: "slides",

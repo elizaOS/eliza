@@ -351,6 +351,8 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(slideSsrf.status, 400)
       assert.strictEqual(slideConflict.status, 412)
       assert.strictEqual(slideOk.status, 200)
+      assert.strictEqual(drive.requests.filter((r) => r.method === "POST" && r.path === "/v1/documents/doc_1:batchUpdate").length, 1)
+      assert.strictEqual(drive.requests.filter((r) => r.method === "POST" && r.path === "/v1/presentations/slide_1:batchUpdate").length, 1)
     })
   }))
 
