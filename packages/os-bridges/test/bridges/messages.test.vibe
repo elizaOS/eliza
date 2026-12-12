@@ -391,6 +391,8 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
   phone.receipts = "none"
   phone.forge = (record) => ({ ...record, status: "sent" })
   const overclaimed = try refusal(() => client.sendSms(review, op("op-7")))
+  phone.forge = (record) => ({ ...record, status: "delivered", parts: [{ index: 0, recipientIndex: 1, partIndex: 0, sent: "success", delivery: "success" }] })
+  const skippedFirstRecipient = try refusal(() => client.sendSms(review, op("op-7b")))
   phone.forge = undefined
   phone.busy = true
   const busy = try refusal(() => client.sendSms(review, op("op-8")))
@@ -424,7 +426,7 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
     {
       review, checks, sent: brief(sent), again: again.createdAt === sent.createdAt && brief(again) === brief(sent), reused, expired, tooManyParts: brief(tooManyParts),
       pending, cancel, cancelled: brief(cancelled), refusedCancel, submitted: brief(submitted), otherCancel,
-      interrupted: brief(interrupted), failedPart: brief(failedPart), delivered: brief(delivered), overclaimed, busy, ungranted, noSms, locked, badId,
+      interrupted: brief(interrupted), failedPart: brief(failedPart), delivered: brief(delivered), overclaimed, skippedFirstRecipient, busy, ungranted, noSms, locked, badId,
       mmsDenied, mmsWithoutRole, mms: mms.status, mmsAgain: mmsAgain.status, recorded: brief(recorded),
       history: history.map((one) => `${one.operationId} ${one.status}`), handed: { outcome: handed.outcome, receipt: handed.receipt.receiptKind },
       dispatched: phone.dispatched, composed: phone.composed,
@@ -454,6 +456,7 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
       failedPart: "failed unknown/unknown,failed/unknown",
       delivered: "delivered success/success,success/success",
       overclaimed: "malformed sendSms",
+      skippedFirstRecipient: "malformed sendSms",
       busy: "not attempted busy",
       ungranted: "send refused PermissionRequired",
       noSms: "send refused DeviceUnsupported",
@@ -464,9 +467,9 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
       mms: "submitted",
       mmsAgain: "submitted",
       recorded: "sent success/unknown,success/unknown",
-      history: ["op-1 sent", "op-long denied", "op-2 cancelled", "op-3 submitted", "op-4 unknown", "op-5 failed", "op-6 delivered", "op-7 submitted"],
+      history: ["op-1 sent", "op-long denied", "op-2 cancelled", "op-3 submitted", "op-4 unknown", "op-5 failed", "op-6 delivered", "op-7 submitted", "op-7b submitted"],
       handed: { outcome: "Opened", receipt: "Preview" },
-      dispatched: ["op-1", "op-3", "op-4", "op-5", "op-6", "op-7", "mms-2", "mms-3"],
+      dispatched: ["op-1", "op-3", "op-4", "op-5", "op-6", "op-7", "op-7b", "mms-2", "mms-3"],
       composed: [["+15550100101", "5550102"]],
     },
   ))
