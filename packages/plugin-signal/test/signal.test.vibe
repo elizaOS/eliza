@@ -482,6 +482,22 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const pAdmin = (try agent.pending()).pending
   const dAdmin = pAdmin !== undefined ? try agent.approve(pAdmin.id, pAdmin.revision) : undefined
   const adminPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+  const wAdminBad = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_GROUP", {
+    chat: groupsPage.chats[0]?.chat ?? "",
+    groupAction: "set_admin_only",
+    target: " maybe ",
+  }))
+  const pAdminBad = (try agent.pending()).pending
+  const dAdminBad = pAdminBad !== undefined ? try agent.approve(pAdminBad.id, pAdminBad.revision) : undefined
+  const badAdminPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+  const wAdminOff = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_GROUP", {
+    chat: groupsPage.chats[0]?.chat ?? "",
+    groupAction: "set_admin_only",
+    target: " OFF ",
+  }))
+  const pAdminOff = (try agent.pending()).pending
+  const dAdminOff = pAdminOff !== undefined ? try agent.approve(pAdminOff.id, pAdminOff.revision) : undefined
+  const offAdminPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
 
   const wVerify = try tryPromise(() => invokeAction(actions, "SIGNAL_VERIFY_SAFETY_NUMBER", { chat: "aci:alice" }))
   const pVerify = (try agent.pending()).pending
@@ -545,6 +561,10 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(dGroup?.told, "Delivered")
     assert.strictEqual(dAdmin?.told, "Delivered")
     assert.strictEqual(adminPage.chats[0]?.adminOnly, true)
+    assert.strictEqual(dAdminBad?.told, "NotDelivered")
+    assert.strictEqual(badAdminPage.chats[0]?.adminOnly, true)
+    assert.strictEqual(dAdminOff?.told, "Delivered")
+    assert.strictEqual(offAdminPage.chats[0]?.adminOnly, false)
     assert.strictEqual(groupsPage.chats[0]?.title, "Ops: 2026")
     assert.strictEqual(groupsPage.chats[0]?.members?.length, 2)
     assert.strictEqual(dVerify?.told, "Delivered")
