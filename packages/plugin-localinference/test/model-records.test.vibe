@@ -1,0 +1,19 @@
+// spec/localInference/models.md, "A download is installed only when every file matches its published digest"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"
+import { assert, it } from "@effect/vitest"
+import { BundleManifest, InstalledRecord } from "../src/records.schema.vibe"
+
+it.effect('Refuse a model manifest or installed record naming no model, no file, or one model twice (spec/localInference/models.md, "A download is installed only when every file matches its published digest")', effect () => {
+  const digest = "a".repeat(64)
+  const manifest = { id: "eliza-1-2b", files: { text: [{ path: "text/model.gguf", sha256: digest }], asr: [] }, evals: { textEval: { passed: true } } }
+  const installed = { version: 1, models: [{ id: "model1", evalsPassed: true, files: [{ path: "text/model.gguf", sha256: digest, bytes: 12 }] }] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(BundleManifest)(manifest)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(BundleManifest)({ ...manifest, id: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(BundleManifest)({ ...manifest, files: {} })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(BundleManifest)({ ...manifest, files: { text: manifest.files.text, voice: manifest.files.text } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(InstalledRecord)(installed)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(InstalledRecord)({ version: 1, models: [] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(InstalledRecord)({ ...installed, models: [...installed.models, ...installed.models] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(InstalledRecord)({ version: 1, models: [{ id: "model1", evalsPassed: true, files: [] }] })._tag, "None")
+  })
+})

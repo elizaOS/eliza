@@ -17,9 +17,15 @@ schema ManifestEvals {
   readonly textEval: EvalReport
 }
 
+const NamedModel = Schema.String.check(Schema.isPattern(/\S/))
+const ManifestFiles = Schema.Record(Schema.String, Schema.Array(FileEntry)).check(Schema.makeFilter((files: Readonly<Record<string, ReadonlyArray<{ readonly path: string }>>>) => {
+  const paths = Object.values(files).flat().map((entry) => entry.path)
+  return paths.length > 0 && new Set(paths).size === paths.length
+}))
+
 export schema BundleManifest {
-  readonly id: string
-  readonly files: Readonly<Record<string, readonly FileEntry[]>>
+  readonly id: NamedModel
+  readonly files: ManifestFiles
   readonly evals: ManifestEvals
 }
 
@@ -35,9 +41,13 @@ schema InstalledModelEntry {
   readonly files: readonly InstalledFileEntry[]
 }
 
+const InstalledModels = Schema.Array(InstalledModelEntry).check(Schema.makeFilter((models: ReadonlyArray<{ readonly id: string; readonly files: ReadonlyArray<{ readonly path: string }> }>) =>
+  new Set(models.map((model) => model.id)).size === models.length &&
+  models.every((model) => model.files.length > 0 && new Set(model.files.map((file) => file.path)).size === model.files.length)))
+
 export schema InstalledRecord {
   readonly version: 1
-  readonly models: readonly InstalledModelEntry[]
+  readonly models: InstalledModels
 }
 
 schema SlotAssignments {
