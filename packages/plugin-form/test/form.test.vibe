@@ -12,6 +12,7 @@ import {
   formPlugin,
   formRestoreAction,
   FormService,
+  FormStorageUnavailable,
   formServiceKey,
   formStashAction,
   formSubmitAction,
@@ -350,14 +351,18 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
 
     const savedIndex = entries.get("form:sessions:index")
     entries.set("form:sessions:index", { entries: "bogus" })
+    const corruptList = try exit(formService.listSessionsEffect(ownerId))
     const corruptIndexStart = try exit(formService.startSessionEffect(
       { ownerId, sessionId: "s-corrupt-index" },
       { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 3_000 },
     ))
     try Effect.try(() => {
-      assert.strictEqual(Exit.isFailure(corruptIndexStart), true)
+      assert.strictEqual(Exit.isFailure(corruptList) && Cause.squash(corruptList.cause) instanceof FormStorageUnavailable, true)
+      assert.strictEqual(Exit.isFailure(corruptIndexStart) && Cause.squash(corruptIndexStart.cause) instanceof FormStorageUnavailable, true)
       assert.deepStrictEqual(entries.get("form:sessions:index"), { entries: "bogus" })
     })
+    const corruptSession = try formService.readSessionEffect({ ownerId, sessionId: "s-corrupt-index" })
+    try Effect.try(() => assert.strictEqual(corruptSession.formPhase, "UnstartedForm"))
     entries.set("form:sessions:index", savedIndex)
     const writeCache = runtime.setCache
     runtime.setCache = async <T,>(k: string, v: T) => k === "form:sessions:index" ? false : writeCache(k, v)
@@ -366,7 +371,18 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 3_000 },
     ))
     runtime.setCache = writeCache
-    try Effect.try(() => assert.strictEqual(Exit.isFailure(refusedIndexStart), true))
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(refusedIndexStart) && Cause.squash(refusedIndexStart.cause) instanceof FormStorageUnavailable, true)
+      assert.deepStrictEqual(entries.get("form:sessions:index"), savedIndex)
+    })
+    const refusedSession = try formService.readSessionEffect({ ownerId, sessionId: "s-refused-index" })
+    try Effect.try(() => assert.strictEqual(refusedSession.formPhase, "UnstartedForm"))
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-refused-index" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 3_000 },
+    )
+    const listedAfterRetry = try formService.listSessionsEffect(ownerId)
+    try Effect.try(() => assert.strictEqual(listedAfterRetry.some((record) => record.sessionId === "s-refused-index"), true))
 
     try Effect.try(() => {
       assert.strictEqual(formPlugin.name, "@elizaos/plugin-form")
