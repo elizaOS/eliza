@@ -1,0 +1,16 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { delayMs, schedulePeriodic } from "../src/timing.vibe"
+
+it('Never spin or hang a session timer on an unreadable delay (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', async () => {
+  await delayMs(Number.NaN)
+  let unreadableFires = 0
+  const unreadable = schedulePeriodic(Number.NaN, () => { unreadableFires += 1 })
+  let realFires = 0
+  const real = schedulePeriodic(5, () => { realFires += 1 })
+  await delayMs(40)
+  unreadable.cancel()
+  real.cancel()
+  assert.strictEqual(unreadableFires, 0)
+  assert.ok(realFires > 0)
+})
