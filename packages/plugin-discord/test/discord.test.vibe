@@ -68,6 +68,7 @@ import {
   reconcileStrandedStatusReactions,
   removeCommand,
   renderDiscordInteractions,
+  renderTemplateString,
   resetPairRateLimitStateForTesting,
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
@@ -1245,6 +1246,15 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
       assert.strictEqual(asciiSummary?.length, 160)
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
+    })
+  })
+})
+
+describe("Guild template rendering guards (spec/discord/guildManagement.md, \"Manage only the Discord server I authorized\")", () => {
+  it.effect("Render only own template variables, never Object.prototype members", () => effect {
+    try Effect.try(() => {
+      assert.strictEqual(renderTemplateString("Hi {{name}} {{constructor}} {{toString}}", { name: "Ada" }), "Hi Ada  ")
+      assert.strictEqual(renderTemplateString("{{constructor}}", { constructor: "built" }), "built")
     })
   })
 })
