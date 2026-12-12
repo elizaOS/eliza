@@ -356,7 +356,7 @@ export function computeNextCronRunAtMs(
 
 const OFFSETLESS_ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
 
-const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?=$|[T ])/
+const ISO_DATE_PREFIX = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?=$|[T ])/
 
 function hasRealCalendarDate(value: string): boolean {
   const matched = ISO_DATE_PREFIX.exec(value.trim())

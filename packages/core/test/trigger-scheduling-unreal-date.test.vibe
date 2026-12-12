@@ -7,6 +7,11 @@ it('a scheduled time on a day that does not exist is not moved to a real day (sp
   assert.strictEqual(parseScheduledAtIso("2026-04-31T10:00:00Z"), null)
   assert.strictEqual(parseScheduledAtIso("2025-02-29T10:00:00Z"), null)
   assert.strictEqual(parseScheduledAtIso("2026-02-30"), null)
+  assert.strictEqual(parseScheduledAtIso("+002026-02-30T10:00:00Z"), null)
+  assert.strictEqual(
+    parseScheduledAtIso("+002024-02-29T10:00:00Z"),
+    Date.parse("+002024-02-29T10:00:00Z"),
+  )
   assert.strictEqual(
     parseScheduledAtIso("2024-02-29T10:00:00Z"),
     Date.parse("2024-02-29T10:00:00Z"),
