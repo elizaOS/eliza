@@ -1034,6 +1034,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       const unmatched = 'No projects matched the filters in "/repo"'
       const partial = 'No projects matched the filters "absent" in "/repo"'
       const scope = "Scope: 2 of 4 workspace projects"
+      const typecheck = "pnpm -F one -F two typecheck"
+      const compilers = scope + "\r\nitems/one typecheck$ tsc -b -v\r\n\x1b[36mitems/two\x1b[39m \x1b[96mtypecheck\x1b[39m$ vibelang --noEmit -p ."
       for (const kind of ["test", "build", "lint", "typecheck"]) {
         const command = "pnpm --filter absent run " + kind
         assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: unmatched }), undefined)
@@ -1059,6 +1061,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         ["node --test --test-reporter=junit", "<!-- tests 3 -->\n<!-- pass 2 -->\n<!-- skipped 1 -->", 0, "passed"],
         ["pnpm exec vibelang --noEmit -p .", "", 0, "passed"],
         ["pnpm typecheck", "> app@1 typecheck /repo\n> vibelang --noEmit -p .", 0, "passed"],
+        [typecheck, compilers, 0, "passed"],
+        [typecheck + " -v", compilers + " -v", 1, "failed"],
         ["node --test", "# tests 0", 0, "no_tests"],
         ["node --test", "\x1b[34mℹ tests 0\x1b[39m", 0, "no_tests"],
         ["node --test", "ℹ tests 3\nℹ pass 0\nℹ skipped 3", 0, "no_tests"],
@@ -1120,6 +1124,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       for (const [command, output] of [
         ["pnpm typecheck -v", "> app@1 typecheck /repo\n> vibelang --noEmit -p . -v\n\nVibeLang 0.0.13 (TypeScript 7.1.0-dev)"],
         ["pnpm typecheck --showconfig", "> app@1 typecheck /repo\n> tsc -p . --showconfig\n\n{}"],
+        [typecheck + " -v", scope + "\nitems/one typecheck$ vibelang --noEmit -p . -v\nitems/two typecheck$ vibelang --noEmit -p . -v\nitems/one typecheck: VibeLang 0.0.13 (TypeScript 7.1.0-dev)"],
+        [typecheck + " -v", compilers + " -v"],
         ["eslint --no-error-on-unmatched-pattern -f json absent.js", "[]"],
         ["pnpm exec eslint spec/console/index.md", "0:0 warning File ignored because no matching configuration was supplied"],
       ]) {

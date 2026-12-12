@@ -1349,6 +1349,7 @@ interface ShellReport {
 }
 
 const pnpmScope = /^Scope: (?:all \d+|\d+(?: of \d+)?)(?: workspace)? projects$/
+const compilerBanner = /(?:^(?:> [^\r\n]+[\r\n]+)?> |[\r\n][^\r\n]+ (\w+)\$ )(tsc|vibelang) ([^\r\n]+)/g
 const scriptVersionOnly = /^(?:> [^\r\n]+[\r\n]+)?> (?:vitest|jest|eslint|tsc|node(?: --test)?) (?:-v|--version)[\r\n]+(?:vitest\/|Version |v)?\d+\.\d+\.\d+(?:[-+]\S+)?(?: \S+ node-v\S+)?$/
 
 function runsCompilerCheck(compiler: string, args: readonly string[]): boolean {
@@ -1421,11 +1422,12 @@ function verificationCommand({ command, output, exitCode }: ShellReport): CheckC
   }
   if (tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|listFilesOnly|collect-?only|print-config|showConfig|show-config|if-present|passWithNoTests|no-run)(?:=|$)|-[hV]$)/.test(token))) return undefined
   if (packageScript && (executable === "test" || executable === "typecheck" || executable === "lint" || executable === "build")) {
-    if (exitCode === 0 && scriptVersionOnly.test(output.trim())) return undefined
-    const compiler = /^(?:> [^\r\n]+[\r\n]+)?> (tsc|vibelang) ([^\r\n]+)/.exec(output.trimStart())
-    if (compiler) {
-      const args = splitShellArgs(compiler[2])
-      if (!args || !runsCompilerCheck(compiler[1], args)) return undefined
+    const text = (output.includes("\x1b") ? plainTerminalText(output) : output).trim()
+    if (exitCode === 0 && scriptVersionOnly.test(text)) return undefined
+    for (const [, script, compiler, flags] of text.matchAll(compilerBanner)) {
+      if (script && (runner !== "pnpm" || script !== executable || exitCode !== 0)) continue
+      const args = splitShellArgs(flags)
+      if (!args || !runsCompilerCheck(compiler, args)) return undefined
     }
     return executable
   }

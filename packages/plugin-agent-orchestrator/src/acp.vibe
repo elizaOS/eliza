@@ -497,6 +497,10 @@ function completedReport(session: SessionInfo): CompletionEnvelope | undefined {
   return report
 }
 
+function patchHeader(file: string): string {
+  return `a/${file} b/${file}`
+}
+
 function patches(changes: WorkspaceChangeSet): Map<string, string> {
   const byHeader = new Map<string, string>()
   if (changes.truncated) return byHeader
@@ -970,13 +974,26 @@ export class AcpService extends Service {
       if (live && member.status === "ready") live.taskReview = review
     }
     const changes = captureWorkspaceChangeSet(first.workdir, review.baseline) catch () => undefined
-    if (!changes || tasks.getLifecycleState(task.id) !== task.lifecycle
+    if (tasks.getLifecycleState(task.id) !== task.lifecycle
       || members.some((member, index) => this.store.get(review.sessionIds[index]) !== member)) return
     if (this.store.list().some((session) => session.taskId === task.id && session.metadata.taskGeneration === task.lifecycle.generation
       && !isSessionTerminal(session.status) && !review.sessionIds.includes(session.id))) return
-    const retired = members.find((member) => member?.status === "completed" && !completedReport(member))
-    if (retired) {
-      const summary = `Session ${retired.id} closed without a passing completion report. Inspect the changes, archive and reopen the task, then start a new coordinator.`
+    const unavailable = new Set([...review.baseline.dirtyFiles, ...review.baseline.untrackedFiles])
+    for (const retired of members) {
+      if (retired?.status !== "completed") continue
+      const report = completedReport(retired)
+      const original = report && readChangeSet(retired)
+      const evidence = original && patches(original)
+      let reason = report ? undefined : "without a passing completion report"
+      for (const file of report?.changedFiles ?? []) {
+        if (unavailable.has(file) || !evidence?.has(patchHeader(file))) {
+          reason = "without a unique saved patch for each reported file"
+          break
+        }
+        unavailable.add(file)
+      }
+      if (!reason) continue
+      const summary = `Session ${retired.id} closed ${reason}. Inspect the changes, archive and reopen the task, then start a new coordinator.`
       const saved = tasks.transitionTask(task.id, { type: "blockTask" }, summary) catch (failure) => {
         this.runtime?.reportError("AcpService.verify", failure, { sessionId: retired.id, taskId: task.id })
         return undefined
@@ -985,7 +1002,7 @@ export class AcpService extends Service {
       try this.finishReviewSessions(review.sessionIds)
       return summary
     }
-    return try this.verifyTaskChanges(review.sessionIds, changes)
+    if (changes) return try this.verifyTaskChanges(review.sessionIds, changes)
   }
 
   private effect verifyTaskChanges(sessionIds: readonly string[], changes: WorkspaceChangeSet): (string | undefined)!! {
@@ -1008,7 +1025,7 @@ export class AcpService extends Service {
       const reported = original && patches(original)
       for (const file of report.changedFiles) {
         if (current) {
-          const header = `a/${file} b/${file}`
+          const header = patchHeader(file)
           if (claimed.has(file) || !current.has(header) || current.get(header) !== reported?.get(header)) return
         }
         claimed.add(file)

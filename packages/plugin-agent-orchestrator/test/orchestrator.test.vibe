@@ -113,10 +113,11 @@ module node {
     '      if (text.includes("Goal: lane-")) {',
     '        const file = text.includes("Goal: lane-reopen") ? "reopened.ts" : text.includes("Goal: lane-one") ? "one.ts" : "two.ts"',
     '        const draft = text.includes("Goal: lane-one draft")',
+    '        const files = text.includes("Goal: lane-one missing") ? ["missing.ts"] : text.includes("Goal: lane-one duplicate") ? [file, file] : [file]',
     '        writeFileSync(file, "export const implemented = " + !draft)',
     '        execFileSync("git", ["diff", "--check"])',
     '        const criteria = text.split("\\n").filter((line) => /^\\d+\\. /.test(line)).map((line) => ({ criterion: line.replace(/^\\d+\\. /, ""), satisfied: true, evidence: file }))',
-    '        text = "```completion-envelope\\n" + JSON.stringify({ status: draft ? "failed" : "completed", summary: "Changed " + file, changedFiles: [file], tests: [{command:"git diff --check", passed:true, exitCode:0}], criteria }) + "\\n```"',
+    '        text = "```completion-envelope\\n" + JSON.stringify({ status: draft ? "failed" : "completed", summary: "Changed " + file, changedFiles: files, tests: [{command:"git diff --check", passed:true, exitCode:0}], criteria }) + "\\n```"',
     '      }',
     '      if (text === "fix the bug" && model !== "review") process.exit(4)',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "another-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wrong session" } } } })',
@@ -911,6 +912,10 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
     judge = async () => "invalid-verdict-fixture"
     const correction = { action: "send", sessionId: contributor!.sessionId, input: "lane-one" }
+    const overlap = try tryPromise(() => tasksAction.handler(launched, makeMessage("overlap"), undefined, {
+      parameters: { ...correction, input: "lane-two" },
+    }))
+    assert.deepStrictEqual([overlap.promptData?.taskStatus, durable.getTask(waveId)?.task.lifecycle.autoVerifyAttempts, resumed.getCapacity().activeWorkers], ["active", 0, 1])
     writeTempFile(shared, "two.ts", "external edit")
     const stale = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct once"), undefined, { parameters: correction }))
     assert.deepStrictEqual([stale.promptData?.taskStatus, durable.getTask(waveId)?.task.lifecycle.autoVerifyAttempts], ["active", 0])
@@ -925,6 +930,16 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.deepStrictEqual([delivered.success, delivered.promptData?.taskStatus, finished.task.status, finished.sessions.length, resumed.getCapacity().activeWorkers],
       [true, "done", "done", 2, 0])
     assert.deepStrictEqual((resumed.getSession(coordinator!.sessionId)?.metadata.lastChangeSet as { changedFiles: string[] })?.changedFiles, ["one.ts", "two.ts"])
+    for (const issue of ["missing", "duplicate"]) {
+      const workdir = initTempGitRepo(makeTempDir("unverifiable-", realPath(dir)))
+      const invalid = try tryPromise(() => createTaskAction.handler(launched, makeMessage("check file claims"), undefined, {
+        parameters: { agents: `lane-one ${issue} | lane-two`, workdir, maxParallel: 1 },
+      }))
+      const frozen = durable.getTask(String(invalid.promptData?.taskId))!.task
+      assert.deepStrictEqual([invalid.promptData?.taskStatus, frozen.status, frozen.lifecycle.autoVerifyAttempts, frozen.metadata.acceptanceEvidence, resumed.getCapacity().activeWorkers],
+        ["blocked", "blocked", 0, undefined, 0], issue)
+      assert.ok(invalid.promptData?.verificationNote && invalid.promptData.verificationNote === frozen.summary)
+    }
     const retiredDir = initTempGitRepo(makeTempDir("retired-", realPath(dir)))
     const blocked = try tryPromise(() => createTaskAction.handler(launched, makeMessage("draft first"), undefined, {
       parameters: { agents: "lane-one draft | lane-two", workdir: retiredDir, maxParallel: 1 },
