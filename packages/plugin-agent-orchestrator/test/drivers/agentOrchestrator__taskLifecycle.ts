@@ -11,6 +11,7 @@ function ensureTask(key: string): string {
   const existing = taskIds.get(key)
   if (existing) return existing
   const created = service.createTask({ title: `task-${key}`, goal: `goal-${key}` })
+  if (!created) throw new Error("Could not persist the task for lifecycle conformance")
   taskIds.set(key, created.task.id)
   return created.task.id
 }

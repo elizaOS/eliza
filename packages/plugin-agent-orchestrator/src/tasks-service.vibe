@@ -138,6 +138,15 @@ import type { AcpService } from "./acp.vibe"
 
 export const ORCHESTRATOR_TASK_SERVICE_TYPE = "ORCHESTRATOR_TASK_SERVICE"
 
+interface TaskValidation {
+  readonly passed: boolean
+  readonly summary?: string
+  readonly evidence?: string
+  readonly verifier?: string
+  readonly humanOverride?: boolean
+  readonly missing?: readonly string[]
+}
+
 export interface TaskStore {
   saveDocument(doc: OrchestratorTaskDocument): boolean
   getDocument(taskId: string): OrchestratorTaskDocument | undefined
@@ -358,7 +367,7 @@ export class OrchestratorTaskService extends Service {
     for (const listener of this.changeListeners) listener(taskId)
   }
 
-  createTask(input: CreateTaskInput): OrchestratorTaskDocument {
+  createTask(input: CreateTaskInput): OrchestratorTaskDocument | undefined {
     const id = makeTaskId("task")
     const nowMs = Date.now()
     const nowIso = new Date(nowMs).toISOString()
@@ -414,7 +423,8 @@ export class OrchestratorTaskService extends Service {
         ? [{ id: makeTaskId("plan"), taskId: id, revision: 1, plan: input.currentPlan, createdBy: input.ownerUserId ?? "orchestrator", createdAt: nowIso }]
         : [],
     }
-    if (this.store.saveDocument(doc)) this.notifyChange(id)
+    if (!this.store.saveDocument(doc)) return undefined
+    this.notifyChange(id)
     return doc
   }
 
@@ -588,30 +598,15 @@ export class OrchestratorTaskService extends Service {
     )
   }
 
-  effect validateTaskEffect(taskId: string, input: {
-    readonly passed: boolean
-    readonly summary?: string
-    readonly evidence?: string
-    readonly verifier?: string
-    readonly humanOverride?: boolean
-    readonly missing?: readonly string[]
-  }): OrchestratorTaskDocument!TaskLifecycleError {
-    const doc = this.store.getDocument(taskId)
-    if (!doc) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
+  effect validateTaskEffect(taskId: string, input: TaskValidation): OrchestratorTaskDocument!TaskLifecycleError {
     if (input.passed && !input.humanOverride) {
-      const generation = doc.task.lifecycle.generation
-      const evidence = this.acceptanceEvidence(taskId, generation)
-      const decision = evidence
-        ? evaluateTask({ taskKey: taskId, taskGeneration: generation, requiredCriteria: [...doc.task.acceptanceCriteria] }, evidence)
-        : "EvaluationFailed"
-      if (decision !== "ReadyForReview") {
-        throw new TaskLifecycleError({
-          taskId,
-          code: "MISSING_EVIDENCE",
-          reason: `Task ${taskId} cannot pass validation: acceptance evidence for generation ${generation} is ${evidence ? decision : "not recorded"}.`,
-        })
-      }
+      if (!this.getTask(taskId)) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
+      throw new TaskLifecycleError({ taskId, code: "MISSING_EVIDENCE", reason: "Passing validation requires an independent review or an explicit override with evidence." })
     }
+    return try this.commitValidation(taskId, input)
+  }
+
+  private effect commitValidation(taskId: string, input: TaskValidation, acceptanceEvidence?: Evidence): OrchestratorTaskDocument!TaskLifecycleError {
     const actor = input.verifier ?? "verifier"
     const summary = input.summary ?? (input.passed ? "Validation passed." : "Validation failed.")
     const event: TaskLifecycleEvent = input.humanOverride
@@ -641,7 +636,7 @@ export class OrchestratorTaskService extends Service {
         task: {
           ...updated.task,
           summary,
-          metadata: { ...updated.task.metadata, attemptReflections: reflections },
+          metadata: { ...updated.task.metadata, acceptanceEvidence, attemptReflections: reflections },
         },
         decisions: [...updated.decisions, decision],
       }
@@ -681,30 +676,25 @@ export class OrchestratorTaskService extends Service {
       provedCriteria: required.filter((criterion) => verdict.satisfied.includes(criterion)),
       executionSucceeded: verdict.passed && verdict.missing.length === 0,
     }
-    this.recordAcceptanceEvidence(taskId, evidence)
     const decision = evaluateTask({ taskKey: taskId, taskGeneration: generation, requiredCriteria: [...required] }, evidence)
     const passed = verdict.passed && decision === "ReadyForReview"
     const unproved = required.filter((criterion) => !evidence.provedCriteria.includes(criterion))
     const missing = passed ? [] : [...new Set([...verdict.missing, ...unproved])]
     const summary = passed || !verdict.passed ? verdict.summary : `${verdict.summary} Acceptance gate: ${decision}; unproved criteria: ${unproved.join("; ")}.`
-    const updated = try this.validateTaskEffect(taskId, {
+    const updated = try this.commitValidation(taskId, {
       passed,
       summary,
       missing,
       verifier: `independent-verifier:${verdict.provider}`,
-    })
+    }, evidence)
     return { task: updated, verdict: { ...verdict, passed, missing, summary } }
   }
 
   acceptanceEvidence(taskId: string, generation: number): Evidence | undefined {
-    const recorded = this.store.getDocument(taskId)?.task.metadata.acceptanceEvidence
+    const task = this.getTask(taskId)?.task
+    if (!task?.lifecycle.validated || task.lifecycle.generation !== generation) return undefined
+    const recorded = task.metadata.acceptanceEvidence
     return isEvidence(recorded) && recorded.taskId === taskId && recorded.evaluatedGeneration === generation ? recorded : undefined
-  }
-
-  recordAcceptanceEvidence(taskId: string, evidence: Evidence): void {
-    const doc = this.store.getDocument(taskId)
-    if (!doc || evidence.taskId !== taskId || evidence.evaluatedGeneration !== doc.task.lifecycle.generation) return
-    this.store.saveDocument({ ...doc, task: { ...doc.task, metadata: { ...doc.task.metadata, acceptanceEvidence: evidence } } })
   }
 
   effect pauseTaskEffect(taskId: string): OrchestratorTaskDocument!TaskLifecycleError {
