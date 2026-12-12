@@ -52,7 +52,7 @@ effect function totalMeasure(values: readonly unknown[], mode: EstimationMode): 
 }
 
 export function estimateTokensFromChars(chars: number): number {
-  return Math.ceil(chars / 3.5)
+  return Number.isNaN(chars) || chars <= 0 ? 0 : Math.ceil(chars / 3.5)
 }
 
 interface ModelInput {
@@ -108,14 +108,17 @@ export effect function buildModelInputBudget(args: ModelInput & {
   reserveTokens?: number
   modelName?: string
 }): ModelInputBudget!ElizaError {
-  const explicitWindow = Number.isFinite(args.contextWindowTokens) && args.contextWindowTokens
+  const explicitWindow = Number.isFinite(args.contextWindowTokens) && args.contextWindowTokens !== undefined && args.contextWindowTokens > 0
     ? Math.max(1, Math.floor(args.contextWindowTokens))
     : undefined
 
   const contextWindowTokens = explicitWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS
-  const reserveTokens = Number.isFinite(args.reserveTokens) && args.reserveTokens !== undefined
-    ? Math.max(0, Math.floor(args.reserveTokens))
-    : DEFAULT_INPUT_RESERVE_TOKENS
+  const reserveTokens = Math.min(
+    contextWindowTokens,
+    Number.isFinite(args.reserveTokens) && args.reserveTokens !== undefined
+      ? Math.max(0, Math.floor(args.reserveTokens))
+      : DEFAULT_INPUT_RESERVE_TOKENS,
+  )
 
   const dispatchThresholdTokens = Math.max(
     1,

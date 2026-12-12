@@ -1,0 +1,13 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { buildModelInputBudgetOrThrow, estimateTokensFromChars } from "../src/runtime/model-input-budget.vibe"
+
+it.effect("a model input budget stays inside its window (spec/core/models.md, 'Admission checks the complete request without changing its source bytes')", () =>
+  effect {
+    assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+    assert.strictEqual(estimateTokensFromChars(-100), 0)
+    const budget = buildModelInputBudgetOrThrow({ contextWindowTokens: -5, reserveTokens: 999999 })
+    assert.strictEqual(budget.contextWindowTokens, 128000)
+    assert.strictEqual(budget.reserveTokens, 128000)
+    assert.strictEqual(budget.dispatchThresholdTokens, 1)
+  })
