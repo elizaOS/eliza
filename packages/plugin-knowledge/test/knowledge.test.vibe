@@ -424,6 +424,31 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     }))
     try Effect.try(() => assert.strictEqual(deletedViaRoute.status, 200))
 
+    const blankViaRoute = try promise(() => ingestRoute!.handler({
+      principalId: teammateId,
+      parameters: new Map(),
+      query: new Map(),
+      body: { docId: "blank-doc", title: "Blank Guide", content: "   ", scope: "PublicDocument" },
+    }))
+    const indexedList = try promise(() => listRoute!.handler({
+      principalId: teammateId,
+      parameters: new Map(),
+      query: new Map([["indexedOnly", "1"]]),
+      body: undefined,
+    }))
+    const allList = try promise(() => listRoute!.handler({
+      principalId: teammateId,
+      parameters: new Map(),
+      query: new Map([["indexedOnly", "false"]]),
+      body: undefined,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(blankViaRoute.status, 422)
+      assert.strictEqual(JSON.stringify(indexedList.body).includes("handbook"), true)
+      assert.strictEqual(JSON.stringify(indexedList.body).includes("blank-doc"), false)
+      assert.strictEqual(JSON.stringify(allList.body).includes("blank-doc"), true)
+    })
+
     const removed = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
       parameters: { action: "remove_knowledge", docId: "handbook" },
     }, undefined))
