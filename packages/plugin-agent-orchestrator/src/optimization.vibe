@@ -245,6 +245,25 @@ export function stripAnsi(text: string): string {
         i += text[i] === bel ? 1 : 2
         continue
       }
+      if (next === "P" || next === "X" || next === "^" || next === "_") {
+        i += 2
+        while (i < text.length && !(text[i] === esc && text[i + 1] === "\\")) i += 1
+        i += i < text.length ? 2 : 0
+        continue
+      }
+      let end = i + 1
+      while (end < text.length && text.charCodeAt(end) >= 0x20 && text.charCodeAt(end) <= 0x2f) end += 1
+      if (end > i + 1) {
+        if (end < text.length && text.charCodeAt(end) >= 0x30 && text.charCodeAt(end) <= 0x7e) end += 1
+        i = end
+        continue
+      }
+      if (next !== undefined && next.charCodeAt(0) >= 0x30 && next.charCodeAt(0) <= 0x7e) {
+        i += 2
+        continue
+      }
+      i += 1
+      continue
     }
     out += text[i] ?? ""
     i += 1
