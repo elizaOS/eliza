@@ -587,16 +587,13 @@ describe("Android loopback Signal bridge adapter", () => {
       const secondHistory = secondHistoryReply.body as { messages: Array<{ id: number; text: string }> }
       assert.strictEqual(secondHistory.messages.length, 1)
       assert.strictEqual(secondHistory.messages.some((message) => message.id === deletedId), false)
-    const pagedHistoryReply = await callRoute("GET", "/api/signal/account/history", {
-      query: [["chat", chat], ["limit", "2"]],
-    })
-    assert.strictEqual(pagedHistoryReply.status, 200)
-    const pagedHistory = pagedHistoryReply.body as {
-      messages: Array<{ id: string }>
-      cursor: string
-    }
-    assert.strictEqual(pagedHistory.messages.length, 1)
-    assert.strictEqual(pagedHistory.cursor, "1700000004000")
+      const pagedHistoryReply = await callRoute("GET", "/api/signal/account/history", {
+        query: [["chat", chat], ["limit", "2"]],
+      })
+      assert.strictEqual(pagedHistoryReply.status, 200)
+      const pagedHistory = pagedHistoryReply.body as { messages: Array<{ id: number }>; cursor: string }
+      assert.strictEqual(pagedHistory.messages.length, 1)
+      assert.strictEqual(pagedHistory.cursor, "1700000004000")
       const searchReply = await callRoute("GET", "/api/signal/account/search", {
         query: [["query", "hello"], ["chat", chat], ["limit", "25"]],
       })
