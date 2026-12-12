@@ -549,6 +549,63 @@ export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>)
   }
 }
 
+effect function assertSheetFormulaSafe(formula: string): void!Refused {
+  const fetching = /\b(?:IMAGE|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED)\s*\(/giu
+  for (const match of formula.matchAll(fetching)) {
+    let cursor = (match.index ?? 0) + match[0].length
+    while (formula[cursor] === " " || formula[cursor] === "\t") cursor += 1
+    if (formula[cursor] !== "\"") throw refused("InvalidRequest")
+    cursor += 1
+    let url = ""
+    let closed = false
+    while (cursor < formula.length) {
+      const character = formula[cursor]
+      if (character === "\"") {
+        if (formula[cursor + 1] === "\"") {
+          url += "\""
+          cursor += 2
+          continue
+        }
+        closed = true
+        cursor += 1
+        break
+      }
+      url += character
+      cursor += 1
+    }
+    if (!closed) throw refused("InvalidRequest")
+    while (formula[cursor] === " " || formula[cursor] === "\t") cursor += 1
+    if (formula[cursor] !== "," && formula[cursor] !== ")" && formula[cursor] !== ";") throw refused("InvalidRequest")
+    try assertExternalImageUrl(url)
+  }
+}
+
+export effect function assertSheetValuesSafe(values: ReadonlyArray<unknown>): void!Refused {
+  for (const row of values) {
+    if (!Array.isArray(row)) continue
+    for (const cell of row) {
+      if (typeof cell === "string" && cell.trimStart().startsWith("=")) try assertSheetFormulaSafe(cell)
+    }
+  }
+}
+
+export effect function assertSheetBatchFormulasSafe(node: unknown, depth: number): void!Refused {
+  if (depth > 12 || typeof node !== "object" || node === null) return
+  if (Array.isArray(node)) {
+    for (const item of node) try assertSheetBatchFormulasSafe(item, depth + 1)
+    return
+  }
+  const record = node as Readonly<Record<string, unknown>>
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "formulaValue") {
+      if (typeof value !== "string") throw refused("InvalidRequest")
+      try assertSheetFormulaSafe(value)
+    } else if (typeof value === "object" && value !== null) {
+      try assertSheetBatchFormulasSafe(value, depth + 1)
+    }
+  }
+}
+
 export function isExternalPermissionTarget(ownerEmail: string, type: string, emailAddress?: string, domain?: string): boolean {
   if (type === "anyone") return true
   const normalizedOwner = ownerEmail.trim().toLowerCase()

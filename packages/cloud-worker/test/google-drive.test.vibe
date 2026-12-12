@@ -308,6 +308,26 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       headers,
       json: { requests: [{ addSheet: { properties: { title: "Q2" } } }] }
     })
+    const sheetFormulaSsrf = try cloud.call(`${driveBase}/sheets/sheet_1/values/update`, {
+      method: "POST",
+      headers,
+      json: { range: "Sheet1!A1", values: [["=IMAGE(\"https://169.254.169.254/latest/meta-data\")"]], valueInputOption: "USER_ENTERED" }
+    })
+    const sheetFormulaConcat = try cloud.call(`${driveBase}/sheets/sheet_1/values/append`, {
+      method: "POST",
+      headers,
+      json: { range: "Sheet1!A1", values: [["=IMPORTDATA(\"https://example.com/\" & \"feed.csv\")"]] }
+    })
+    const sheetBatchFormulaSsrf = try cloud.call(`${driveBase}/sheets/sheet_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requests: [{ updateCells: { rows: [{ values: [{ userEnteredValue: { formulaValue: "=IMPORTXML(\"https://10.0.0.1/feed\", \"//title\")" } }] }], fields: "userEnteredValue" } }] }
+    })
+    const sheetRawFormulaText = try cloud.call(`${driveBase}/sheets/sheet_1/values/update`, {
+      method: "POST",
+      headers,
+      json: { range: "Sheet1!A1", values: [["=IMAGE(\"https://169.254.169.254/x.png\")"]], valueInputOption: "RAW" }
+    })
 
     const slideGet = try cloud.call(`${driveBase}/slides/slide_1`, { headers })
     const slideThumb = try cloud.call(`${driveBase}/slides/slide_1/pages/p1/thumbnail?size=MEDIUM`, { headers })
@@ -343,6 +363,10 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(sheetAppend.status, 200)
       assert.strictEqual(sheetClear.status, 200)
       assert.strictEqual(sheetBatch.status, 200)
+      assert.strictEqual(sheetFormulaSsrf.status, 400)
+      assert.strictEqual(sheetFormulaConcat.status, 400)
+      assert.strictEqual(sheetBatchFormulaSsrf.status, 400)
+      assert.strictEqual(sheetRawFormulaText.status, 200)
       assert.strictEqual(slideGet.status, 200)
       assert.strictEqual(slideThumb.status, 200)
       assert.notInclude(thumbJson, "contentUrl")
