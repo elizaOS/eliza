@@ -206,6 +206,7 @@ export effect function requireObjectArray(
   const value = object[key]
   if (
     Array.isArray(value)
+    && Object.keys(value).length === value.length
     && value.every((entry): entry is JsonObject => isJsonObject(entry))
   ) {
     return value
@@ -220,7 +221,8 @@ effect function decodeEntries<T>(
 ): T[]!CapabilityError {
   const decoded = new Array<T>(value.length)
   for (let index = 0; index < value.length; index += 1) {
-    if (index in value) decoded[index] = try decode(value[index], method)
+    if (!(index in value)) throw decodeError(method, "Array must not contain holes.")
+    decoded[index] = try decode(value[index], method)
   }
   return decoded
 }
@@ -277,6 +279,7 @@ effect function requireStringArray(
   const value = object[key]
   if (
     Array.isArray(value)
+    && Object.keys(value).length === value.length
     && value.every((entry) => typeof entry === "string")
   ) {
     return value

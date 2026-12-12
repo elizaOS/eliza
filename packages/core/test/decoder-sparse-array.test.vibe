@@ -1,0 +1,12 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"
+import { assert, it } from "@effect/vitest"
+import { requireFileStatArray, requireObjectArray } from "../src/capabilities/decoder.vibe"
+
+it.effect("an array with a hole in it is not decoded as if the hole were a row (spec/core/capabilityRouting.md, 'Story: Route to a local or remote runner')", () =>
+  effect {
+    const sparse = [{ a: 1 }, , { a: 2 }]
+    assert.isTrue((try flip(requireObjectArray({ rows: sparse } as never, "rows", "test"))).cause !== undefined)
+    const stat = { path: "/a.txt", name: "a.txt", kind: "file", size: 3 }
+    assert.isTrue((try flip(requireFileStatArray({ files: [stat, , stat] } as never, "files", "test"))).cause !== undefined)
+    assert.strictEqual((try requireObjectArray({ rows: [{ a: 1 }] } as never, "rows", "test")).length, 1)
+  })
