@@ -19,6 +19,7 @@ import {
   type UUID,
 } from "@elizaos/core"
 import {
+  embeddingEndpointForLog,
   embeddingsPlugin,
   getBooleanSetting,
   getEmbeddingDimensions,
@@ -325,6 +326,9 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(probe[1], 0)
     assert.strictEqual(getEmbeddingFallbackModel(configured), "custom-model")
     assert.strictEqual(getBooleanSetting(configured, "FEATURE_FLAG", false), true)
+    assert.strictEqual(embeddingEndpointForLog("https://user:pass@embedding.test/v1?api-key=abc#frag"), "https://embedding.test/v1")
+    assert.strictEqual(embeddingEndpointForLog("https://embedding.test/v1"), "https://embedding.test/v1")
+    assert.strictEqual(embeddingEndpointForLog(undefined), "(unset)")
     assert.strictEqual(getBooleanSetting(configured, "MISSING_FLAG", true), true)
     assert.strictEqual(validateEmbeddingDimension(384), 384)
 
