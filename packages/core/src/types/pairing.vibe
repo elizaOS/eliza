@@ -130,6 +130,8 @@ export interface ApprovePairingParams {
   code: string
 }
 
+export error InvalidPairingConfig { message: string }
+
 export interface PairingConfig {
   maxPendingRequests?: number
 

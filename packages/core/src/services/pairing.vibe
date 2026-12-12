@@ -1,12 +1,13 @@
 // spec/core/pairing/index.md, "Each request lookup selects the exact oldest live row for the normalized code"; spec/core/pairing/index.md, "A retained grant is captured before deletion of that request's ID"; spec/core/pairing/admission.md, "One read-check-write admission owns the captured row and exact payload"; spec/core/pairing/replies.md, "A live retained claim suppresses a reply and expired claims can rearm it"; spec/core/pairing/grants.md, "Both owner and grant-key indexes identify the same complete row"
 import { randomUuid } from "../utils/uuid.vibe"
 import { compareMemoryIds } from "../database.vibe"
-import { asLegacy, foreign, foreignSync, runDetached } from "../edge.vibe"
+import { asLegacy, failingAs, foreign, foreignSync, runDetached, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import {
   type ApprovePairingParams,
   type ApprovePairingResult,
   DEFAULT_PAIRING_CONFIG,
+  InvalidPairingConfig,
   normalizePairingPageOptions,
   PAIRING_CODE_ALPHABET,
   type PairingAllowlistEntry,
@@ -258,6 +259,26 @@ effect function removeFromAllowlist(runtime: IAgentRuntime, channel: PairingChan
   return true
 }
 
+effect function normalizePairingConfig(config?: PairingConfig): Required<PairingConfig>!InvalidPairingConfig {
+  const normalized: Required<PairingConfig> = {
+    maxPendingRequests: config?.maxPendingRequests ?? DEFAULT_PAIRING_CONFIG.maxPendingRequests,
+    requestTtlMs: config?.requestTtlMs ?? DEFAULT_PAIRING_CONFIG.requestTtlMs,
+    codeLength: config?.codeLength ?? DEFAULT_PAIRING_CONFIG.codeLength,
+  }
+  if (!Number.isSafeInteger(normalized.codeLength) || normalized.codeLength < 1) {
+    throw new InvalidPairingConfig({ message: "Pairing codeLength must be a positive integer" })
+  }
+  if (!Number.isSafeInteger(normalized.maxPendingRequests) || normalized.maxPendingRequests < 1) {
+    throw new InvalidPairingConfig({ message: "Pairing maxPendingRequests must be a positive integer" })
+  }
+  if (!Number.isFinite(normalized.requestTtlMs) || normalized.requestTtlMs <= 0) {
+    throw new InvalidPairingConfig({ message: "Pairing requestTtlMs must be a positive finite number" })
+  }
+  return normalized
+}
+
+const normalizePairingConfigOrThrow = thrown(failingAs(RangeError, normalizePairingConfig))
+
 export class PairingService extends Service {
   static serviceType = ServiceType.PAIRING
   capabilityDescription = "Manages secure DM access via pairing codes for messaging channels"
@@ -268,7 +289,7 @@ export class PairingService extends Service {
 
   constructor(runtime?: IAgentRuntime, config?: PairingConfig) {
     super(runtime)
-    this.pairing = { config: { ...DEFAULT_PAIRING_CONFIG, ...config }, admission: Semaphore.makeUnsafe(1) }
+    this.pairing = { config: normalizePairingConfigOrThrow(config), admission: Semaphore.makeUnsafe(1) }
   }
 
   static async start(runtime: IAgentRuntime): Promise<Service> {

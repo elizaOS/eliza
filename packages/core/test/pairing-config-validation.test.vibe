@@ -1,0 +1,22 @@
+// spec/core/pairing/index.md, "Each request lookup selects the exact oldest live row for the normalized code"
+import { assert, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+
+it("pairing configuration that would mint an empty code or never expire is rejected at construction (spec/core/pairing/index.md, \"Each request lookup selects the exact oldest live row for the normalized code\")", () => {
+  for (const config of [
+    { codeLength: 0 },
+    { codeLength: -1 },
+    { codeLength: 2.5 },
+    { codeLength: Number.NaN },
+    { maxPendingRequests: 0 },
+    { maxPendingRequests: Number.NaN },
+    { requestTtlMs: 0 },
+    { requestTtlMs: -1000 },
+    { requestTtlMs: Number.NaN },
+    { requestTtlMs: Number.POSITIVE_INFINITY },
+  ]) {
+    assert.throws(() => new PairingService(undefined, config), RangeError)
+  }
+  assert.ok(new PairingService(undefined, { codeLength: undefined, maxPendingRequests: undefined, requestTtlMs: undefined }))
+  assert.ok(new PairingService(undefined, { codeLength: 6, maxPendingRequests: 5, requestTtlMs: 60_000 }))
+})
