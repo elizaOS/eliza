@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { decrypt, generate, signRelease, signReleaseRequest, type SignReleaseOptions } from "../src/image/signing.vibe"
+import { loadReleaseRecord, releaseArtifact, releaseChannel } from "../src/image/signing-record.vibe"
 import { properties } from "../src/image/signing-archive.vibe"
 import { loadProfile } from "../src/image/source-lock.vibe"
 import { pinnedCheckout, scratch, writeTree } from "./support/scratch.vibe"
@@ -204,7 +205,7 @@ effect function signingFixture() {
   <signer signature="${vendorHex}"><seinfo value="vendor_default" /></signer>
   <signer signature="${partnerHex}"><cert signature="${platformHex}" /><seinfo value="shared_label" /></signer>
 </policy>\n`
-  const policyTarget = (name: string, policy: string) => tryPromise(() => packArchive(path.join(root, "stage-" + name), path.join(root, name + ".zip"), [
+  const policyTarget = (name: string, policy: string, release = "17", build = "3") => tryPromise(() => packArchive(path.join(root, "stage-" + name), path.join(root, name + ".zip"), [
     ["META/apkcerts.txt", [
       'name="FixtureHome.apk" certificate="PRESIGNED" private_key=""',
       'name="Settings.apk" certificate="build/make/target/product/security/platform.x509.pem" private_key="build/make/target/product/security/platform.pk8"',
@@ -216,7 +217,7 @@ effect function signingFixture() {
     ].join("\n") + "\n"],
     ["PRODUCT/priv-app/FixtureHome/FixtureHome.apk", launcherApkBytes],
     ["SYSTEM/priv-app/Settings/Settings.apk", settingsApkBytes],
-    ["SYSTEM/build.prop", "ro.system.build.fingerprint=fixture/release\nro.build.date.utc=1\n"],
+    ["SYSTEM/build.prop", `ro.system.build.fingerprint=fixture/${release}/${build}\nro.build.version.release=${release}\nro.build.date.utc=${build}\nro.build.version.security_patch=2026-01-05\nro.product.device=vsoc_x86_64_only\n`],
     ...MAC_PERMISSIONS.map((entry): readonly [string, string] => [entry, policy]),
   ]))
   const targetFiles = try policyTarget("target-files", macPermissions)
@@ -254,7 +255,7 @@ effect function signingFixture() {
     payloadSigner,
     payloadSignerSignatureSize: 512,
   }
-  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed, scopedPlatformTarget, platformCertSha256 }
+  return { root, checkout, argvLog, baseRequest, managedKeysDir, managed, scopedPlatformTarget, platformCertSha256, descriptor, channel, historicTarget: (build: string) => policyTarget("target-" + build, macPermissions, "16", build) }
 }
 
 it.live("preserves the entire large presigned launcher and checks its enrolled certificate before building an OTA (spec/os/image/signing.md, \"The update package is built only after every re-signed APK and APEX verifies with a release certificate\")", effect () => {
@@ -308,6 +309,24 @@ it.live("passes bounded default --threads for key-files and 1 for managed signin
     assert.isTrue(defaultKeyFiles.commands[0]?.tool.endsWith("sign_target_files_apks") ?? false)
     assert.strictEqual(threadsFlagValue(defaultKeyFiles.commands[0]?.args ?? []), String(expectedKeyFileThreads))
     assert.strictEqual(threadsFlagValue(defaultKeyFiles.commands[1]?.args ?? []), undefined)
+
+    const previous = { file: fixture.baseRequest.targetFiles, sha256: fixture.baseRequest.targetFilesSha256 }
+    const withAdditional = try signRelease(try signReleaseRequest({ ...fixture.baseRequest, additionalIncrementalSources: [previous] }, true))
+    assert.deepEqual(withAdditional.commands.slice(0, 2), defaultKeyFiles.commands)
+    assert.deepEqual(withAdditional.commands[2]?.args.slice(-4), [
+      "-i", path.resolve(previous.file), defaultKeyFiles.commands[1]?.args.at(-2),
+      path.join(fixture.baseRequest.out, `incremental-${previous.sha256}.zip`),
+    ])
+    for (const request of [
+      { additionalIncrementalSources: [previous, previous] },
+      { incrementalFrom: previous, additionalIncrementalSources: [previous] },
+      { additionalIncrementalSources: [{ ...previous, sha256: "0".repeat(64) }] },
+      { retainedIncremental: { source: previous, signedTarget: previous, unsignedTarget: previous, releaseRecord: previous } },
+    ]) {
+      const failure = (signRelease(try signReleaseRequest({ ...fixture.baseRequest, ...request }, true)) |> map(%, () => "")) catch (error) =>
+        error._tag === "SigningRefused" ? error.reason : error._tag
+      assert.isNotEmpty(failure)
+    }
 
     const defaultManaged = try signRelease(try signReleaseRequest({
       ...fixture.baseRequest,
@@ -411,6 +430,56 @@ it.live("accepts identical repeated properties in VENDOR/build.prop while refusi
     })
   }
 }, 60_000)
+
+it.live("Package field and historical updates together and retain each exact signed target (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const fixture = try signingFixture()
+      const tools = try path.fromFileUrl(new URL("./fixtures/aosp-releasetools/", import.meta.url))
+      const bin = path.join(fixture.root, "transaction", "bin")
+      for (const name of ["sign_target_files_apks", "ota_from_target_files", "apksigner"]) {
+        try writeTree(bin, { [name]: { kind: "executable", content: try files.readFileString(path.join(tools, name)) } })
+      }
+      try writeTree(bin, { "mock.json": JSON.stringify({ signedVbmeta: true }) })
+      const descriptor = path.join(fixture.root, "historic-descriptor.json")
+      try files.writeFileString(descriptor, JSON.stringify({ ...fixture.descriptor, device: { ...fixture.descriptor.device, androidRelease: "16" } }))
+      const { model: channel } = try releaseChannel(fixture.channel)
+      const request = { ...fixture.baseRequest, releasetools: bin, apksigner: path.join(bin, "apksigner") }
+      const retained = (build: string) => effect {
+        const unsignedTarget = try fixture.historicTarget(build)
+        const out = path.join(fixture.root, "signed-" + build)
+        try signRelease(try signReleaseRequest({ ...request, descriptor, targetFiles: unsignedTarget.file, targetFilesSha256: unsignedTarget.sha256, out }, false))
+        const recordFile = path.join(out, "release-record.json")
+        const { record, sha256: recordDigest } = try loadReleaseRecord(recordFile, channel, "release")
+        const signed = record.artifacts.signedTargetFiles
+        return { unsignedTarget, signedTarget: { file: path.join(out, signed.file), sha256: signed.sha256 }, releaseRecord: { file: recordFile, sha256: recordDigest }, record }
+      }
+      const old = try retained("1")
+      const original = try retained("2")
+      const out = request.out
+      const sources = { additionalIncrementalSources: [old.signedTarget], retainedIncremental: { source: old.signedTarget, unsignedTarget: original.unsignedTarget, signedTarget: original.signedTarget, releaseRecord: original.releaseRecord } }
+      try signRelease(try signReleaseRequest({ ...request, ...sources }, false))
+      const full = (try loadReleaseRecord(path.join(out, "release-record.json"), channel, "release")).record
+      const fieldName = `incremental-${old.signedTarget.sha256}`
+      const historyName = `${fieldName}-${original.signedTarget.sha256}`
+      const field = (try loadReleaseRecord(path.join(out, fieldName + ".json"), channel, "release")).record
+      const history = (try loadReleaseRecord(path.join(out, historyName + ".json"), channel, "release")).record
+      assert.strictEqual(full.artifacts.ota.type, "full")
+      for (const [sidecar, target] of [[field, full], [history, original.record]] as const) {
+        assert.deepStrictEqual(sidecar.build, target.build)
+        assert.deepStrictEqual(sidecar.inputs, target.inputs)
+        assert.deepStrictEqual(sidecar.artifacts.signedTargetFiles, target.artifacts.signedTargetFiles)
+        assert.strictEqual(sidecar.artifacts.ota.type, "incremental")
+        assert.strictEqual(sidecar.artifacts.ota.incrementalFrom?.sha256, old.signedTarget.sha256)
+        assert.strictEqual((try releaseArtifact(path.join(out, sidecar.artifacts.ota.file))).sha256, sidecar.artifacts.ota.sha256)
+      }
+      assert.deepStrictEqual([full.build.androidRelease, history.build.androidRelease], ["17", "16"])
+      assert.strictEqual((try releaseArtifact(original.signedTarget.file)).sha256, original.signedTarget.sha256)
+    })
+  }
+}, 120_000)
 
 it.live("Refuse a signed release whose SELinux mac_permissions keep the AOSP platform certificate, and look each source certificate up in the source root (spec/os/image/signing.md, \"A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages\")", effect () => {
   provide NodeServices.layer {
