@@ -1,0 +1,21 @@
+// spec/nativeSystem/index.md, "Story: Follow the device authority for system controls"
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale, type SystemClient } from "../src/index.vibe"
+
+it.effect('Fall back when the native or fallback locale names nothing (spec/nativeSystem/index.md, Follow the device authority for system controls)', effect () => {
+  const blankNative = {
+    getLocaleInfo: async () => ({ locale: "   ", hour24: true }),
+  } as unknown as SystemClient
+  const paddedNative = {
+    getLocaleInfo: async () => ({ locale: " fr-FR ", hour24: true }),
+  } as unknown as SystemClient
+  const fellBack = try readNativeLocale(blankNative, { fallbackLocale: "en-GB", fallbackHour24: true })
+  const padded = try readNativeLocale(paddedNative)
+  const blankFallback = try readNativeLocale(blankNative, { fallbackLocale: "  " })
+  try Effect.try(() => {
+    assert.deepStrictEqual(fellBack, { locale: "en-GB", hour24: true, source: "web-fallback", nativeAvailable: false })
+    assert.deepStrictEqual(padded, { locale: "fr-FR", hour24: true, source: "native", nativeAvailable: true })
+    assert.strictEqual(blankFallback.source, "web-fallback")
+    assert.notStrictEqual(blankFallback.locale.trim(), "")
+  })
+})
