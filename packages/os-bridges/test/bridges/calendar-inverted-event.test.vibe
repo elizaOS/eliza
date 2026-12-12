@@ -1,0 +1,19 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../../src/bridges/calendar.vibe"
+
+it("a calendar listing whose event ends before it begins is refused (spec/os/android/calendar.md, \"Story: Read my calendar and open Android's editor\")", async () => {
+  const plugin = {
+    list: async () => ({
+      status: "ready", calendars: [], truncated: false,
+      events: [{ id: "1", calendarId: "7", begin: 2000, end: 1000, allDay: false, recurring: false }],
+    }),
+  }
+  let refused = false
+  try {
+    await calendarClient({ plugin: plugin as never }).list({ begin: 0, end: 10000 })
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
