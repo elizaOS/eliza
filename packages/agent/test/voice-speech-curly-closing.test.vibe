@@ -1,0 +1,13 @@
+// spec/agent/voice/clientAudio.md, "Cloud speech goes in pieces, a short first one and none larger than one request"
+import { assert, it } from "@effect/vitest"
+import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect("cloud speech ends a piece at a sentence closed by a curly quote", () => effect {
+  const first = "She read the note aloud to everyone in the room (\u201cthe train leaves from the north platform at noon and the tickets are already paid for.\u201d)"
+  const text = `${first} Then the whole group walked toward the station together while talking about the weekend plans and the weather forecast for the coast.`
+  const pieces = try planCloudSpeechChunks(text)
+  try Effect.try(() => {
+    assert.strictEqual(pieces[0], first)
+    assert.strictEqual(pieces.join(" "), text)
+  })
+})
