@@ -19,6 +19,7 @@ import {
   type SignalAccountUpdate,
   type SignalUserApi,
 } from "../src/index.vibe"
+import { parseRecipientChatId } from "../src/account/backend-shared.ts"
 
 export interface SignalFakeOptions {
   readonly requireCaptcha?: boolean
@@ -279,7 +280,7 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       return chats.get(chat)
     },
     async createChat(recipient, title) {
-      const id = recipient.startsWith("aci:") || recipient.startsWith("group:") || recipient === "note:self" ? recipient : `aci:${recipient.replace(/[^A-Za-z0-9_-]/g, "")}`
+      const id = parseRecipientChatId(recipient)
       const created: SignalChat = {
         chat: id,
         title: title ?? recipient,

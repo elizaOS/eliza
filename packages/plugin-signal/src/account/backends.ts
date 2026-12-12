@@ -34,6 +34,7 @@ import {
   normalizeAttachmentMime,
   normalizeWireChatId,
   paginateSlice,
+  parseRecipientChatId,
   parseSignalServiceUrl,
   readBool,
   readNum,
@@ -1029,7 +1030,7 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
     },
     chat(chat) { return Promise.resolve(state.chats.get(chat)) },
     async createChat(recipient, title) {
-      const id = recipient.startsWith("aci:") || recipient.startsWith("group:") || recipient === "note:self" ? normalizeWireChatId(recipient) : `aci:${recipient.replace(/[^A-Za-z0-9_-]/g, "")}`
+      const id = parseRecipientChatId(recipient)
       const existing = state.chats.get(id)
       if (existing !== undefined) return existing
       const created: SignalChat = {
