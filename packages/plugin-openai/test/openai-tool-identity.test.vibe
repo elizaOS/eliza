@@ -1,0 +1,19 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { parseWireToolCalls, repairToolMessagePairing } from "../src/schema.vibe"
+
+it('Keep one tool call and one answer per id (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  const repaired = repairToolMessagePairing([
+    { role: "assistant", content: "", tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "call_1", content: "first" },
+    { role: "tool", tool_call_id: "call_1", content: "second" },
+  ])
+  assert.deepStrictEqual(repaired.map((message) => message.content), ["", "first"])
+  const parsed = parseWireToolCalls([
+    { id: "call_1", function: { name: "lookup", arguments: "{}" } },
+    { id: "call_1", function: { name: "lookup", arguments: "{}" } },
+    { id: "  ", function: { name: "other", arguments: "{}" } },
+    { id: "call_9", function: { name: "  ", arguments: "{}" } },
+  ], new Map())
+  assert.deepStrictEqual(parsed.map((call) => call.id), ["call_1", "call_2"])
+})

@@ -875,7 +875,9 @@ export function repairToolMessagePairing(messages: WireMessage[]): WireMessage[]
     if (message.role === "tool") {
       const announcer = typeof message.tool_call_id === "string" ? announcerById.get(message.tool_call_id) : undefined
       if (announcer !== undefined) {
-        announcer.responses.push(message)
+        if (!announcer.responses.some((response) => response.tool_call_id === message.tool_call_id)) {
+          announcer.responses.push(message)
+        }
         continue
       }
       nodes.push({
@@ -1062,17 +1064,20 @@ export function parseWireToolCalls(
 ): ToolCall[] {
   if (!rawToolCalls || rawToolCalls.length === 0) return []
   const calls: ToolCall[] = []
+  const seenIds = new Set<string>()
   for (let index = 0; index < rawToolCalls.length; index++) {
     const raw = asOptionalRecord(rawToolCalls[index])
     if (!raw) continue
     const fn = asOptionalRecord(raw.function)
-    const id = typeof raw.id === "string" && raw.id.length > 0 ? raw.id : `call_${index}`
+    const id = typeof raw.id === "string" && raw.id.trim().length > 0 ? raw.id : `call_${index}`
+    if (seenIds.has(id)) continue
     const wireName = typeof fn?.name === "string"
       ? fn.name
       : typeof raw.name === "string"
       ? raw.name
       : ""
-    if (!wireName) continue
+    if (!wireName.trim()) continue
+    seenIds.add(id)
     const name = reverseToolNameMap.get(wireName) ?? wireName
     const args = parseToolCallArguments(fn !== undefined ? fn.arguments : raw.arguments)
     calls.push({ id, name, arguments: args })
