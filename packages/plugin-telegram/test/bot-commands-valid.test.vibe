@@ -1,0 +1,14 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { extractBotCommands } from "../src/account/rich-content.vibe"
+
+it('Keep only bot commands that name a real command and description (spec/telegram/conversation.md, Read and write a Telegram conversation)', () => {
+  const commands = extractBotCommands([{ commands: [
+    { command: "/Start", description: " Begin " },
+    { command: "start", description: "Again" },
+    { command: "bad command!", description: "Nope" },
+    { command: "help", description: "   " },
+    { command: "a".repeat(33), description: "Too long" },
+  ] }] as never)
+  assert.deepStrictEqual(commands, [{ command: "start", description: "Begin" }])
+})
