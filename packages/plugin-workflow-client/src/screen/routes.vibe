@@ -20,7 +20,7 @@ export function checkedWorkflowRequest(request: WorkflowRequest, current: boolea
   }
 }
 
-const Identifier = Schema.NonEmptyString
+const Identifier = Schema.String.check(Schema.isPattern(/\S/))
 
 const Once = { triggerType: Schema.Literal("once"), scheduledAtIso: Schema.NonEmptyString }
 const Recurring = { triggerType: Schema.Literal("cron"), cronExpression: Schema.NonEmptyString }
@@ -30,7 +30,7 @@ const PromptFields = {
   displayName: Schema.String,
   instructions: Schema.String,
   enabled: Schema.Boolean,
-  revision: Schema.Int,
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   timezone: Schema.NonEmptyString,
 }
 export const PromptSchema = Schema.Union([
