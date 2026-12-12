@@ -1,5 +1,6 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
 import { failingAs, thrown } from "../edge.vibe"
+import { parseClosedFenceSpans } from "../markdown/code.vibe"
 import {
   REASONING_TAG_ALTERNATION,
   REASONING_TAG_NAMES,
@@ -23,7 +24,6 @@ const QUICK_TAG_RE = new RegExp(
   `<\\s*\\/?\\s*(?:${MACHINE_SYNTAX_TAG_ALTERNATION})(?=[\\s/>])|<\\/?(?:final|STOP|END|end_turn|eot_id)\\b|<\\|(?:end|stop|im_end|eot_id)`,
   "i",
 )
-const CODE_BLOCK_RE = /```[\s\S]*?```/g
 
 const CODE_SENTINEL_PREFIX = "\x00CB"
 const CODE_SENTINEL_NAMESPACE_RE = new RegExp(
@@ -41,6 +41,19 @@ const STRAY_MACHINE_CLOSE_TAG_RE = new RegExp(
   "gi",
 )
 const STRAY_FINAL_TAG_RE = /<\/?final(?=[\s/>])[^>]*>/gi
+
+function protectFencedCodeBlocks(
+  input: string,
+  saveSpan: (match: string) => string,
+): string {
+  let output = ""
+  let cursor = 0
+  for (const span of parseClosedFenceSpans(input)) {
+    output += input.slice(cursor, span.start) + saveSpan(input.slice(span.start, span.end))
+    cursor = span.end
+  }
+  return output + input.slice(cursor)
+}
 
 function protectInlineCodeSpans(
   input: string,
@@ -214,7 +227,7 @@ effect function sanitizeOutboundTextWithLiterals(
     cursor = span.end
   })
   processed += text.slice(cursor)
-  processed = processed.replace(CODE_BLOCK_RE, saveSpan)
+  processed = protectFencedCodeBlocks(processed, saveSpan)
   processed = protectInlineCodeSpans(processed, saveSpan)
 
   processed = processed.replace(SELF_CLOSING_ARTIFACTS_RE, "")
