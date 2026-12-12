@@ -59,10 +59,12 @@ module node {
 
   export async function listTarget(target: string): Promise<{ readonly name: string; readonly type: "file" | "directory" }[]> {
     const entries = await readdir(target, { withFileTypes: true })
-    return Promise.all(entries.map(async (entry) => ({
-      name: entry.name,
-      type: entry.isDirectory() || (entry.isSymbolicLink() && (await stat(path.join(target, entry.name)).catch(() => undefined))?.isDirectory() === true) ? "directory" as const : "file" as const,
-    })))
+    const listed = await Promise.all(entries.map(async (entry) => {
+      const resolved = entry.isSymbolicLink() ? await stat(path.join(target, entry.name)).catch(() => undefined) : entry
+      return resolved?.isDirectory() === true ? { name: entry.name, type: "directory" as const }
+        : resolved?.isFile() === true ? { name: entry.name, type: "file" as const } : undefined
+    }))
+    return listed.filter((entry) => entry !== undefined)
   }
 }
 import { listTarget, prepareWrite, readTarget, resolveExisting, workspaceRoot, writeTarget } from node
