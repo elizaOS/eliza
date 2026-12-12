@@ -415,6 +415,16 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
+      pythonStdin: { transport: "StdioTransport", command: "python3", args: ["-u", "-"] },
+      nodeStdin: { transport: "StdioTransport", command: "node", args: ["-"] },
+      denoStdin: { transport: "StdioTransport", command: "deno", args: ["run", "-"] },
+      pythonStdinFlag: { transport: "StdioTransport", command: "python3", args: ["-W", "ignore", "-"] },
+      denoStdinConfig: { transport: "StdioTransport", command: "deno", args: ["run", "--config", "cfg.json", "-"] },
+      nodeScriptDashArg: { transport: "StdioTransport", command: "node", args: ["server.js", "-"] },
+      denoStdinConditions: { transport: "StdioTransport", command: "deno", args: ["run", "--conditions", "development", "-"] },
+      denoStdinPreload: { transport: "StdioTransport", command: "deno", args: ["run", "--preload", "hook.js", "-"] },
+      nodeStdinDefaultType: { transport: "StdioTransport", command: "node", args: ["--experimental-default-type", "module", "-"] },
+      nodeStdinEnvFileUnderscore: { transport: "StdioTransport", command: "node", args: ["--env_file", ".env", "-"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
       credHttp: { transport: "HttpTransport", url: "https://user:secret@mcp.example.com/rpc" },
@@ -437,6 +447,16 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const requireResult = try attempt("nodeRequire", "StdioTransport")
   const pythonResult = try attempt("pythonInline", "StdioTransport")
   const denoResult = try attempt("denoEval", "StdioTransport")
+  const pythonStdinResult = try attempt("pythonStdin", "StdioTransport")
+  const nodeStdinResult = try attempt("nodeStdin", "StdioTransport")
+  const denoStdinResult = try attempt("denoStdin", "StdioTransport")
+  const pythonStdinFlagResult = try attempt("pythonStdinFlag", "StdioTransport")
+  const denoStdinConfigResult = try attempt("denoStdinConfig", "StdioTransport")
+  const nodeScriptDashArgResult = try attempt("nodeScriptDashArg", "StdioTransport")
+  const denoStdinConditionsResult = try attempt("denoStdinConditions", "StdioTransport")
+  const denoStdinPreloadResult = try attempt("denoStdinPreload", "StdioTransport")
+  const nodeStdinDefaultTypeResult = try attempt("nodeStdinDefaultType", "StdioTransport")
+  const nodeStdinEnvFileUnderscoreResult = try attempt("nodeStdinEnvFileUnderscore", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
   const plainHttpResult = try attempt("plainHttp", "HttpTransport")
@@ -454,6 +474,16 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
     assert.strictEqual(denoResult.admitted, false)
+    assert.strictEqual(pythonStdinResult.admitted, false)
+    assert.strictEqual(nodeStdinResult.admitted, false)
+    assert.strictEqual(denoStdinResult.admitted, false)
+    assert.strictEqual(pythonStdinFlagResult.admitted, false)
+    assert.strictEqual(denoStdinConfigResult.admitted, false)
+    assert.strictEqual(nodeScriptDashArgResult.admitted, true)
+    assert.strictEqual(denoStdinConditionsResult.admitted, false)
+    assert.strictEqual(denoStdinPreloadResult.admitted, false)
+    assert.strictEqual(nodeStdinDefaultTypeResult.admitted, false)
+    assert.strictEqual(nodeStdinEnvFileUnderscoreResult.admitted, false)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
     assert.strictEqual(plainHttpResult.admitted, false)
