@@ -21,6 +21,11 @@ module stable {
       return ""
     }
 
+    const prototype = Object.getPrototypeOf(value)
+    if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+      throw new UnstableJsonFault("Cannot stable stringify non-plain objects as JSON")
+    }
+
     if (seen.has(value as object)) {
       throw new UnstableJsonFault("Cannot stable stringify circular structures")
     }
