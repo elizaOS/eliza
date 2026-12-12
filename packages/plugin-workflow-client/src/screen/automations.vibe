@@ -153,12 +153,12 @@ export function rowOffers(row: WorkflowRow, wanted: Change): boolean {
   return false
 }
 
-const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
-  id: Schema.Int,
+export const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
+  id: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   wanted: Schemas.Change,
   targetKind: Schema.Literals(["Prompt", "Task"]),
   targetId: Schema.String,
-  expectedRevision: Schema.optionalKey(Schema.Int),
+  expectedRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   displayName: Schema.optionalKey(Schema.String),
   instructions: Schema.optionalKey(Schema.String),
   timezone: Schema.optionalKey(Schema.String),
@@ -169,7 +169,7 @@ const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
   ])),
   existingIds: Schema.optionalKey(Schema.Array(Schema.String)),
   previousFiredAt: Schema.optionalKey(Schema.String),
-  taskVerb: Schema.optionalKey(Schema.Struct({ idempotencyKey: Schema.NonEmptyString, minutes: Schema.optionalKey(Schema.Int) })),
+  taskVerb: Schema.optionalKey(Schema.Struct({ idempotencyKey: Schema.NonEmptyString, minutes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))) })),
 }))
 schema TaskVerbReceipt { readonly recorded: boolean }
 
