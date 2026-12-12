@@ -1,0 +1,12 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { askedDay, clockWords, dayWords, instantWords, nextOccurrence } from "../src/when.vibe"
+
+it('Read an unreadable instant as no day or occurrence (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds")', () => {
+  assert.strictEqual(askedDay(undefined, Number.NaN, "UTC"), "1970-01-01")
+  assert.strictEqual(clockWords(Number.NaN, "UTC"), "")
+  assert.strictEqual(instantWords(Number.POSITIVE_INFINITY, "UTC"), "")
+  assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
+  assert.strictEqual(nextOccurrence({ kind: "once", at: Number.POSITIVE_INFINITY }, 0, () => undefined), undefined)
+  assert.strictEqual(nextOccurrence({ kind: "once", at: 5000 }, 0, () => undefined), 5000)
+})
