@@ -1,0 +1,17 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationClient } from "../../src/bridges/location.vibe"
+
+it("a location reply with impossible coordinates is refused (spec/os/android/system.md, \"A location fix needs a grant at the time of the read, and a cached fix is never older than asked\")", async () => {
+  const plugin = {
+    getCurrentPosition: async () => ({ coords: { latitude: 999, longitude: -999, accuracy: -5, timestamp: -1 }, cached: false }),
+    checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+  }
+  let refused = false
+  try {
+    await locationClient(plugin as never).getCurrentPosition()
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
