@@ -2,6 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   SlackAccountWire,
+  SlackConversationWire,
+  SlackFileWire,
   SlackActivityPageWire,
   SlackDraftWire,
   SlackScreenMachine,
@@ -325,4 +327,14 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(Schema.decodeUnknownOption(SlackUploadFileWire)({ base64: "", fileName: "a.txt", mimeType: "text/plain" })._tag === "None")
     assert.isTrue(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [], sequence: 0 })._tag === "Some")
   })
+})
+
+it.effect('refuses a Slack conversation or file carrying a blank peer, topic, or file type (spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+  const conversation = { id: "D1", kind: "direct", name: "ana", title: "ana", latestTs: "1.0", lastRead: "0", counted: true, unread: 0, unreadAtLeast: false, mentions: 0, threadReplies: 0, muted: false, peer: "U1", topic: "deploys" }
+  assert.isTrue(Schema.decodeUnknownOption(SlackConversationWire)(conversation)._tag === "Some")
+  assert.isTrue(Schema.decodeUnknownOption(SlackConversationWire)({ ...conversation, peer: " " })._tag === "None")
+  assert.isTrue(Schema.decodeUnknownOption(SlackConversationWire)({ ...conversation, topic: " " })._tag === "None")
+  const file = { id: "F1", name: "note.txt", title: "note", mimeType: "text/plain", fileType: "text" }
+  assert.isTrue(Schema.decodeUnknownOption(SlackFileWire)(file)._tag === "Some")
+  assert.isTrue(Schema.decodeUnknownOption(SlackFileWire)({ ...file, mimeType: " " })._tag === "None")
 })
