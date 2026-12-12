@@ -702,6 +702,12 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       const opt = (payload.options as readonly { description: string }[])[0]
       assert.strictEqual(opt?.description, "x".repeat(99))
       assert.strictEqual(opt?.description, opt?.description.toWellFormed())
+      const many = transformCommandToDiscordApi({
+        name: "many", description: "Many options",
+        options: Array.from({ length: 30 }, (_, index) => ({ name: `opt${index}`, description: "Option", type: "string" as const })),
+        execute: async () => "ok",
+      })
+      assert.strictEqual((many.options as readonly unknown[]).length, 25)
     })
   })
 
