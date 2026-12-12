@@ -24,6 +24,13 @@ function schemeOf(url: URL | null): WebScheme {
   return url?.protocol === "https:" ? "HttpsScheme" : url?.protocol === "http:" ? "HttpScheme" : "OtherScheme";
 }
 
+function validHostLabels(url: URL | null): boolean {
+  if (url === null || url.port === "0") return false
+  const host = url.hostname.replace(/\.$/, "")
+  if (host.startsWith("[")) return true
+  return host.length > 0 && host.length <= 253 && host.split(".").every((label) => label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label))
+}
+
 function hasUserInfo(url: URL | null): boolean {
   return url !== null && (url.username !== "" || url.password !== "");
 }
@@ -51,7 +58,7 @@ export function addressFacts(input: string, fallback: DefaultProtocol): AddressF
     localHost: LOCALHOST.test(text),
     protocolRelative,
     bracketed: text.startsWith("["),
-    parses: url !== null,
+    parses: url !== null && (schemeOf(url) === "OtherScheme" || validHostLabels(url)),
     userInfo: hasUserInfo(url),
     href: url?.href ?? "",
   };
@@ -70,7 +77,7 @@ export function webAddress(href: string): WebAddress {
     units: href.length,
     cleanText: !UNREADABLE.test(href) && !WHITESPACE.test(href),
     scheme: schemeOf(url),
-    validHost: authority !== undefined && SERVER.test(authority) && url !== null && url.hostname !== "",
+    validHost: authority !== undefined && SERVER.test(authority) && url !== null && url.hostname !== "" && validHostLabels(url),
     userInfo: authority?.includes("@") === true || hasUserInfo(url),
   };
 }

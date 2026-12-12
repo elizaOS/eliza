@@ -1,0 +1,15 @@
+// spec/os/browser/address.md, "A web address is HTTP or HTTPS with a valid host, no credentials, clean text and at most 8,192 units"
+import { assert, it } from "@effect/vitest"
+import { isSecureWebAddress, isWebAddress, parseBrowserAddressInput } from "../src/browser/address.ts"
+
+it("web addresses refuse host labels that cannot exist (spec/os/browser/address.md, \"A web address is HTTP or HTTPS with a valid host, no credentials, clean text and at most 8,192 units\")", () => {
+  for (const address of ["https://.example.com/", "https://example..com/", "https://-bad-.com/", "https://_dmarc.example.com/", "https://example.com:0/", `https://${"a".repeat(64)}.com/`]) {
+    assert.isFalse(isWebAddress(address), address)
+    assert.isFalse(isSecureWebAddress(address), address)
+  }
+  assert.isTrue(isWebAddress("https://example.test/"))
+  assert.isTrue(isSecureWebAddress("https://[::1]:8080/"))
+  assert.deepStrictEqual(parseBrowserAddressInput(".example.com", { defaultProtocol: "https:" }), { kind: "rejected", reason: "invalid-url" })
+  assert.deepStrictEqual(parseBrowserAddressInput("localhost:3000", { defaultProtocol: "https:" }), { kind: "url", href: "https://localhost:3000/" })
+  assert.deepStrictEqual(parseBrowserAddressInput("javascript:alert(1)", { defaultProtocol: "https:" }), { kind: "rejected", reason: "unsupported-protocol" })
+})
