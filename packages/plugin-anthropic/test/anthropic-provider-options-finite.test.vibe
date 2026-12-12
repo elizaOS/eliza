@@ -1,0 +1,15 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readProviderOptions } from "../src/provider-options.vibe"
+
+it('Refuse provider options carrying a non-finite number (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  assert.strictEqual(readProviderOptions({ anthropic: { thinking: { type: "enabled", budgetTokens: Number.NaN } } }), undefined)
+  assert.strictEqual(readProviderOptions({ anthropic: { maxBreakpoints: Number.POSITIVE_INFINITY } }), undefined)
+  const sparse: unknown[] = []
+  sparse.length = 2
+  assert.strictEqual(readProviderOptions({ anthropic: { cacheBreakpoints: sparse } }), undefined)
+  assert.deepStrictEqual(
+    readProviderOptions({ anthropic: { thinking: { type: "enabled", budgetTokens: 1024 } } }),
+    { anthropic: { thinking: { type: "enabled", budgetTokens: 1024 } } },
+  )
+})
