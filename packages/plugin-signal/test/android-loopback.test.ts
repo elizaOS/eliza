@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import http from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,6 +14,8 @@ import { SignalWireError } from "../src/account/wire.ts"
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
 const OTHER_PEER_UUID = "660e8400-e29b-41d4-a716-446655440000"
+const STRANGER_UUID = "770e8400-e29b-41d4-a716-446655440000"
+const OUTBOUND_UUID = "880e8400-e29b-41d4-a716-446655440000"
 const TEST_TOKEN = "a".repeat(64)
 
 interface MockBridgeServer {
@@ -319,6 +321,172 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
     state,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
+}
+
+async function waitFor(check: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
+interface MockLoopbackEventsBridge {
+  readonly baseUrl: string
+  readonly state: {
+    connected: boolean
+    aci: string | null
+    deviceId: number | null
+    deviceName: string | null
+  }
+  readonly close: () => Promise<void>
+}
+
+async function startMockLoopbackEventsBridge(): Promise<MockLoopbackEventsBridge> {
+  const state: MockLoopbackEventsBridge["state"] = {
+    connected: false,
+    aci: null,
+    deviceId: null,
+    deviceName: "Alpha Phone",
+  }
+  const listed = new Set<string>([PEER_UUID])
+  let sendCount = 0
+  const events: Array<Record<string, unknown>> = [
+    {
+      seq: 1,
+      type: "message",
+      chatId: STRANGER_UUID,
+      message: {
+        id: "sig-stranger-1",
+        chatId: STRANGER_UUID,
+        senderId: STRANGER_UUID,
+        senderName: "Stranger",
+        direction: "inbound",
+        text: "hello from a stranger",
+        timestamp: 1700000010000,
+        read: false,
+      },
+    },
+    {
+      seq: 2,
+      type: "message",
+      chatId: OUTBOUND_UUID,
+      message: {
+        id: "sig-outbound-1",
+        chatId: OUTBOUND_UUID,
+        senderId: OWNER_UUID,
+        senderName: "You",
+        direction: "outbound",
+        text: "sent from my other device",
+        timestamp: 1700000011000,
+        read: true,
+      },
+    },
+  ]
+  let port = 0
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      const sendJson = (status: number, payload: Record<string, unknown>) => {
+        const body = Buffer.from(JSON.stringify(payload), "utf8")
+        res.writeHead(status, { "Content-Type": "application/json", "Content-Length": body.length })
+        res.end(body)
+      }
+      if (req.headers.origin !== undefined) {
+        sendJson(403, { ok: false, code: "ORIGIN_FORBIDDEN", error: "Origin header is not allowed" })
+        return
+      }
+      if (req.headers.host !== `127.0.0.1:${port}`) {
+        sendJson(403, { ok: false, code: "INVALID_HOST", error: "Invalid Host header" })
+        return
+      }
+      if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
+        sendJson(401, { ok: false, code: "UNAUTHORIZED", error: "Valid Bearer token required" })
+        return
+      }
+      const rawText = Buffer.concat(chunks).toString("utf8")
+      const parsedBody = rawText.trim() === "" ? undefined : (JSON.parse(rawText) as Record<string, unknown>)
+      const rawUrl = req.url ?? "/"
+      const qIdx = rawUrl.indexOf("?")
+      const path = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+      const query = qIdx >= 0 ? rawUrl.slice(qIdx + 1) : ""
+      if (req.method === "GET" && path === "/status") {
+        sendJson(200, {
+          ok: true,
+          state: state.connected ? "connected" : "disconnected",
+          connected: state.connected,
+          linking: false,
+          aci: state.aci,
+          pni: state.connected ? "pni-test-1" : null,
+          number: state.connected ? "+15550199" : null,
+          deviceId: state.deviceId,
+          deviceName: state.deviceName,
+          provisioningUri: null,
+          chatCount: state.connected ? listed.size : 0,
+          unreadCount: state.connected ? 2 : 0,
+          websocketConnected: state.connected,
+          lastSyncAt: state.connected ? 1700000001000 : null,
+          error: null,
+        })
+        return
+      }
+      if (req.method === "GET" && path === "/chats") {
+        const chats = [...listed].map((id) => ({
+          id,
+          type: "direct",
+          title: id === PEER_UUID ? "Alice" : id === STRANGER_UUID ? "Stranger" : "You",
+          number: "+15550101",
+          aci: id,
+          lastMessage: "See attached",
+          lastMessageAt: 1700000005000,
+          unreadCount: id === OUTBOUND_UUID ? 0 : id === STRANGER_UUID ? 1 : 2,
+        }))
+        sendJson(200, { ok: true, chats })
+        return
+      }
+      if (req.method === "GET" && path === "/events") {
+        const params = new URLSearchParams(query)
+        const after = Number(params.get("after") ?? "0")
+        const due = events.filter((event) => (event.seq as number) > after)
+        for (const event of due) listed.add(event.chatId as string)
+        sendJson(200, { ok: true, events: due })
+        return
+      }
+      if (req.method === "POST" && path === "/send") {
+        const chatId = typeof parsedBody?.chatId === "string" ? parsedBody.chatId : ""
+        if (!listed.has(chatId)) {
+          sendJson(400, { ok: false, code: "INVALID_ARGUMENT", error: "Unknown chatId" })
+          return
+        }
+        sendCount += 1
+        sendJson(200, {
+          ok: true,
+          sent: true,
+          message: {
+            id: `out-${sendCount}-text`,
+            chatId,
+            senderId: OWNER_UUID,
+            senderName: "You",
+            direction: "outbound",
+            text: typeof parsedBody.text === "string" ? parsedBody.text : "",
+            timestamp: 1700000012000,
+            read: true,
+          },
+        })
+        return
+      }
+      sendJson(404, { ok: false, code: "NOT_FOUND", error: `Unknown endpoint: ${path}` })
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address()
+      port = typeof addr === "object" && addr !== null ? addr.port : 0
+      resolve()
+    })
+  })
+  return { baseUrl: `http://127.0.0.1:${port}`, state, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
 }
 
 function createRouteCaller(routes: ReturnType<typeof signalAccountRoutes>) {
@@ -868,6 +1036,78 @@ describe("Android loopback Signal bridge adapter", () => {
     assert.ok(transferErr instanceof SignalWireError)
     assert.strictEqual(transferErr.status, 401)
     assert.strictEqual(transferErr.code, "TRANSFER_REJECTED")
+  })
+
+  it('treats an unknown-sender inbound loopback DM as a message request, persists it across restart, and accepts an outbound DM from a linked device (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockLoopbackEventsBridge()
+    const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-loopback-request-"))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.deviceName = "Alpha Pixel"
+      const signal = new AbortController().signal
+      const stateFile = join(tempDir, "loopback-state.json")
+      const api = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000, { stateFile })
+      const probe = await api.probeLinkedSession?.(signal)
+      assert.ok(probe !== undefined)
+      const strangerChat = `aci:${STRANGER_UUID}`
+      const outboundChat = `aci:${OUTBOUND_UUID}`
+      const received: Array<{ chat: string; isPendingRequest: boolean }> = []
+      const stop = await api.listen((update) => {
+        if (update.kind === "message") received.push({ chat: update.update.message.chat, isPendingRequest: update.update.isPendingRequest })
+      })
+      try {
+        await waitFor(() => received.length >= 2, "loopback events")
+        assert.strictEqual(received[0]?.chat, strangerChat)
+        assert.strictEqual(received[0]?.isPendingRequest, true)
+        assert.strictEqual(received[1]?.chat, outboundChat)
+        assert.strictEqual(received[1]?.isPendingRequest, false)
+
+        const page = await api.chats({ filter: "all", query: "", cursor: "", limit: 50 }, signal)
+        const stranger = page.chats.find((c) => c.chat === strangerChat)
+        assert.strictEqual(stranger?.requestState, "PendingRequest")
+        assert.strictEqual(stranger?.unread, 1)
+        const outbound = page.chats.find((c) => c.chat === outboundChat)
+        assert.strictEqual(outbound?.requestState, "Accepted")
+        assert.strictEqual(outbound?.unread, 0)
+
+        let sendErr: unknown
+        try {
+          await api.send(strangerChat, "reply to a stranger", "key-1", [], signal)
+        } catch (err) { sendErr = err }
+        assert.ok(sendErr instanceof SignalWireError)
+        assert.strictEqual(sendErr.status, 409)
+        assert.strictEqual(sendErr.code, "REQUEST_NOT_ACCEPTED")
+
+        const outboundSent = await api.send(outboundChat, "follow-up from this device", "key-2", [], signal)
+        assert.strictEqual(outboundSent.out, true)
+
+        await waitFor(() => {
+          try {
+            const saved = JSON.parse(readFileSync(stateFile, "utf8")) as { overlays?: Record<string, { requestState?: string }> }
+            return saved.overlays?.[strangerChat]?.requestState === "PendingRequest"
+          } catch { return false }
+        }, "pending-request overlay to be persisted")
+
+        const restarted = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000, { stateFile })
+        await restarted.probeLinkedSession?.(signal)
+        const restartedPage = await restarted.chats({ filter: "all", query: "", cursor: "", limit: 50 }, signal)
+        const restartedStranger = restartedPage.chats.find((c) => c.chat === strangerChat)
+        assert.strictEqual(restartedStranger?.requestState, "PendingRequest")
+
+        await api.respondRequest(strangerChat, "accept", signal)
+        const afterAccept = await api.chats({ filter: "all", query: "", cursor: "", limit: 50 }, signal)
+        assert.strictEqual(afterAccept.chats.find((c) => c.chat === strangerChat)?.requestState, "Accepted")
+        const accepted = await api.send(strangerChat, "accepted, hello", "key-3", [], signal)
+        assert.strictEqual(accepted.out, true)
+      } finally {
+        stop()
+      }
+    } finally {
+      await bridge.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 
   it('rejects non-loopback http service URLs, fails closed on missing bridge safety-number endpoints, resolves string bridge IDs, and enforces loopback safety/mute/forward invariants (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
