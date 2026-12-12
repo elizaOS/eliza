@@ -7,9 +7,9 @@ export { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES }
 
 export function contentTypeForMime(mime?: string | null): ContentType {
   const m = (mime ?? "").split(";")[0].trim().toLowerCase()
-  if (m.startsWith("image/")) return "image"
-  if (m.startsWith("video/")) return "video"
-  if (m.startsWith("audio/")) return "audio"
+  if (/^image\/[a-z0-9][a-z0-9.+-]*$/.test(m)) return "image"
+  if (/^video\/[a-z0-9][a-z0-9.+-]*$/.test(m)) return "video"
+  if (/^audio\/[a-z0-9][a-z0-9.+-]*$/.test(m)) return "audio"
   return "document"
 }
 
@@ -54,11 +54,11 @@ export function toMedia(
     url: raw.url,
     contentType,
   }
-  if (raw.title) media.title = raw.title
-  if (raw.description) media.description = raw.description
+  if (raw.title?.trim()) media.title = raw.title.trim()
+  if (raw.description?.trim()) media.description = raw.description.trim()
   if (raw.text) media.text = raw.text
-  if (raw.fileName) media.filename = raw.fileName
-  if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
+  if (raw.fileName?.trim()) media.filename = raw.fileName.trim()
+  if (typeof raw.size === "number" && Number.isSafeInteger(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
   const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()

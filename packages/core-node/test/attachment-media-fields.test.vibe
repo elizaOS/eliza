@@ -1,0 +1,14 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { contentTypeForMime, toMedia } from "../src/media/attachments.vibe"
+
+it.effect("attachment media fields are whole and trimmed (spec/core/media.md, 'Story: Fetch an attachment through its correct trust boundary')", () =>
+  effect {
+    const media = toMedia({ url: "https://example.com/a", size: 1.5, fileName: "  ", title: "  Report  ", mimeType: "image/" })
+    assert.isUndefined(media.size)
+    assert.isUndefined(media.filename)
+    assert.strictEqual(media.title, "Report")
+    assert.strictEqual(media.contentType, "document")
+    assert.strictEqual(contentTypeForMime("image/png"), "image")
+    assert.strictEqual(toMedia({ url: "https://example.com/b", size: 42 }).size, 42)
+  })
