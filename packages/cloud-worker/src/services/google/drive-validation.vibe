@@ -657,6 +657,25 @@ effect function assertPivotTablesSafe(node: unknown, depth: number): void!Refuse
         }
       }
     }
+    const criteria = (pivot as Readonly<Record<string, unknown>>).criteria
+    if (criteria !== undefined) {
+      if (typeof criteria !== "object" || criteria === null || Array.isArray(criteria)) throw refused("InvalidRequest")
+      for (const criterion of Object.values(criteria as Readonly<Record<string, unknown>>)) {
+        if (typeof criterion !== "object" || criterion === null || Array.isArray(criterion)) throw refused("InvalidRequest")
+        const condition = (criterion as Readonly<Record<string, unknown>>).condition
+        if (condition === undefined) continue
+        if (typeof condition !== "object" || condition === null || Array.isArray(condition)) throw refused("InvalidRequest")
+        const conditionRecord = condition as Readonly<Record<string, unknown>>
+        if (conditionRecord.type !== "CUSTOM_FORMULA") continue
+        if (!Array.isArray(conditionRecord.values)) throw refused("InvalidRequest")
+        for (const value of conditionRecord.values) {
+          if (typeof value !== "object" || value === null || Array.isArray(value)) throw refused("InvalidRequest")
+          const entered = (value as Readonly<Record<string, unknown>>).userEnteredValue
+          if (typeof entered !== "string") throw refused("InvalidRequest")
+          try assertFetchingFormulaSafe(entered)
+        }
+      }
+    }
   }
   for (const value of Object.values(record)) {
     if (typeof value === "object" && value !== null) try assertPivotTablesSafe(value, depth + 1)

@@ -324,6 +324,11 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       headers,
       json: { requests: [{ updateCells: { start: { sheetId: 0, rowIndex: 0, columnIndex: 0 }, rows: [{ values: [{ pivotTable: { source: { sheetId: 0, startRowIndex: 0, endRowIndex: 5, startColumnIndex: 0, endColumnIndex: 2 }, values: [{ formula: "=IMPORTRANGE(A1,\"Sheet1!A1\")", summarizeFunction: "CUSTOM" }] } }] }], fields: "pivotTable" } }] }
     })
+    const sheetPivotCriteriaSsrf = try cloud.call(`${driveBase}/sheets/sheet_1/batch-update`, {
+      method: "POST",
+      headers,
+      json: { requests: [{ updateCells: { start: { sheetId: 0, rowIndex: 0, columnIndex: 0 }, rows: [{ values: [{ pivotTable: { source: { sheetId: 0, startRowIndex: 0, endRowIndex: 5, startColumnIndex: 0, endColumnIndex: 2 }, criteria: { "0": { condition: { type: "CUSTOM_FORMULA", values: [{ userEnteredValue: "=IMPORTXML(\"http://169.254.169.254/latest/meta-data/\",\"//a\")" }] } } } } }] }], fields: "pivotTable" } }] }
+    })
     const slideGet = try cloud.call(`${driveBase}/slides/slide_1`, { headers })
     const slideThumb = try cloud.call(`${driveBase}/slides/slide_1/pages/p1/thumbnail?size=MEDIUM`, { headers })
     const thumbJson = JSON.stringify(slideThumb.body)
@@ -361,6 +366,7 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(sheetPivotSsrf.status, 400)
       assert.strictEqual(sheetPivotOk.status, 200)
       assert.strictEqual(sheetPivotImportRange.status, 400)
+      assert.strictEqual(sheetPivotCriteriaSsrf.status, 400)
       assert.strictEqual(slideGet.status, 200)
       assert.strictEqual(slideThumb.status, 200)
       assert.notInclude(thumbJson, "contentUrl")
