@@ -1,7 +1,7 @@
 // spec/agent/conversation/conversations.md, "Story: Remove private text I sent by mistake"; spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"; spec/agent/conversation/conversations.md, "No message is ever removed, and only redaction changes one"; spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 module node {
   import { Schema } from "effect"
-  import { compactionCheckpointCacheKey, type AgentRuntime, type Content, type IDatabaseAdapter, type Log, type LogBody, type UUID } from "@elizaos/core"
+  import { compactionCheckpointCacheKey, parseCompactionCheckpoint, type AgentRuntime, type Content, type IDatabaseAdapter, type Log, type LogBody, type UUID } from "@elizaos/core"
   import { privateNotice, redact, redactAnswer } from "../../gen/agent__conversation__conversations.ts"
   import type { LocalRoute } from "@elizaos/agent"
   import type { ConversationRecord, ConversationStore } from "./conversations.vibe"
@@ -33,6 +33,8 @@ module node {
       : value !== null && typeof value === "object" ? Object.values(value).some((item) => holds(item, text))
       : false
 
+  const checkpointForms = (text: string) => [text.trim(), text.replace(/\s+/gu, " ").trim().slice(0, 180)]
+
   async function scrubLogs(adapter: IDatabaseAdapter, record: ConversationRecord, text: string): Promise<number> {
     const held = (await adapter.getLogs({ roomId: record.roomId })).filter((row): row is Log & { id: UUID } =>
       row.id !== undefined && row.type.startsWith("useModel:") && holds(row.body, text))
@@ -60,9 +62,10 @@ module node {
               || (typeof memory.content.wireText === "string" && memory.content.wireText.includes(expectedText))))
           const logs = await scrubLogs(adapter, record, expectedText)
           const checkpointKey = compactionCheckpointCacheKey(String(record.roomId))
-          const cachedCheckpoints = await adapter.getCaches([checkpointKey]).catch(() => new Map<string, unknown>())
-          if (holds(cachedCheckpoints.get(checkpointKey), expectedText)) {
-            await adapter.deleteCaches([checkpointKey]).catch(() => undefined)
+          const checkpoint = (await adapter.getCaches([checkpointKey])).get(checkpointKey)
+          const boundary = modelIdOf(placed, parseCompactionCheckpoint(checkpoint)?.boundaryId ?? "")
+          if (checkpoint !== undefined && (boundary === 0 || changed.some(({ message }) => message.id < boundary) || checkpointForms(expectedText).some((form) => holds(checkpoint, form)))) {
+            await adapter.deleteCaches([checkpointKey])
           }
           await adapter.updateMemories([
             ...changed.map(({ memory }) => ({ id: memory.id, content: noticeOnly(memory.content), embedding: undefined })),
