@@ -1,0 +1,16 @@
+// spec/agent/conversation/turns.md, "A heard report only moves the heard boundary of an agent reply back, and never changes the reply"
+import { assert, it } from "@effect/vitest"
+import { recordHeard } from "../src/conversation/heard.vibe"
+
+it.effect("A blank heard report is refused before any reply is read (spec/agent/conversation/turns.md, \"A heard report only moves the heard boundary of an agent reply back, and never changes the reply\")", effect () => {
+  const answers = []
+  for (const heardText of ["", "   "]) {
+    answers.push(try tryPromise(() => recordHeard(
+      undefined as never, "room" as never, "6f1c1f3e-1d2b-4c55-9a0e-2f7f0c9d1a11", { heardText },
+    )))
+  }
+  try Effect.try(() => assert.deepStrictEqual(answers, [
+    { status: 400, body: { error: "invalid_heard_report" } },
+    { status: 400, body: { error: "invalid_heard_report" } },
+  ]))
+})
