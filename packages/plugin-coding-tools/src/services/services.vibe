@@ -296,11 +296,6 @@ module node {
       else linesOut.push(line)
     }
 
-    const matchGlob = (name: string, pattern: string): boolean => {
-      const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
-      return new RegExp(`^${escaped}$`).test(name)
-    }
-
     async function searchFile(filePath: string): Promise<void> {
       if (!(await params.admit(filePath)) || stopped()) return
       const bytes = await readGrepFile(filePath)
@@ -354,7 +349,7 @@ module node {
         if (entry.isDirectory()) {
           await walk(full)
         } else if (entry.isFile()) {
-          if (params.glob && !matchGlob(entry.name, params.glob)) continue
+          if (params.glob && !path.matchesGlob(path.relative(params.root, full), params.glob) && (params.glob.includes("/") || !path.matchesGlob(entry.name, params.glob))) continue
           await searchFile(full)
         }
       }
@@ -393,7 +388,7 @@ import {
   type SpawnedBgChild,
 } from node
 
-export { runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
+export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []

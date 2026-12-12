@@ -21,6 +21,10 @@ function isCloudLink(value: unknown): value is CloudCalendarLink {
 
 const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudCalendarLink>(cloudServiceType, isCloudLink)
 
+const unreachableCloudLink: CloudCalendarLink = {
+  request: () => Promise.reject(new Error("The managed Google calendar link could not be loaded")),
+}
+
 interface CivilDays {
   readonly first: string
   readonly until: string
@@ -90,7 +94,7 @@ export class CalendarService extends Service {
 
   static override async start(runtime: IAgentRuntime): Promise<CalendarService> {
     const link = runtime.hasService(cloudServiceType)
-      ? await runPromise(effect { return loadService(runtime, cloudLinkKey) catch () => undefined })
+      ? await runPromise(effect { return loadService(runtime, cloudLinkKey) catch () => unreachableCloudLink })
       : undefined
     const managedLink = await runPromise(agentCalendarLink(runtime, link))
     const host = await runPromise(calendarHost({ cache: runtime, agentId: runtime.agentId, approvals: () => approvalsOf(runtime), ...(managedLink !== undefined ? { managed: cloudCalendar(managedLink) } : {}) }))

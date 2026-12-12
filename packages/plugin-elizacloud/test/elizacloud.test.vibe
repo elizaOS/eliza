@@ -31,6 +31,7 @@ module node {
     seenAuthHeaders: string[]
     seenPaths: string[]
     embeddingDimensions: Array<number | undefined>
+    chatBodies: string[]
   }
 
   export interface LoopbackCloudServer {
@@ -62,6 +63,7 @@ module node {
       seenAuthHeaders: [],
       seenPaths: [],
       embeddingDimensions: [],
+      chatBodies: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -114,8 +116,11 @@ module node {
         }
         if (req.method === "POST" && path === "/api/v1/chat/completions") {
           const raw = await readBody(req)
-          const parsed = JSON.parse(raw) as { model?: string; messages?: Array<{ content?: string }> }
-          const prompt = parsed.messages?.map((m) => m.content ?? "").join(" | ") ?? ""
+          state.chatBodies.push(raw)
+          const parsed = JSON.parse(raw) as { model?: string; messages?: Array<{ content?: string | Array<{ type: string; text?: string }> }> }
+          const prompt = parsed.messages?.map((m) => typeof m.content === "string"
+            ? m.content
+            : (m.content ?? []).map((part) => part.text ?? `[${part.type}]`).join(" ")).join(" | ") ?? ""
           const model = parsed.model ?? "gpt-4.1-mini"
           res.writeHead(200, { "content-type": "text/event-stream" })
           const firstChunk = JSON.stringify({
@@ -333,6 +338,13 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         system: "be concise",
         prompt: "hello large",
       }))
+      const visionText = try tryPromise(() => handleCloudTextLarge(runtime, {
+        messages: [{ role: "user", content: [
+          { type: "text", text: "what is this" },
+          { type: "image", image: "https://cdn.example.com/cat.png", mediaType: "image/png" },
+        ] }],
+        responseFormat: { type: "json_object" },
+      }))
       const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
       const images = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "sunrise" }))
       const speech = try tryPromise(() => handleCloudTextToSpeech(runtime, { text: "good morning", voice: "nova" }))
@@ -346,6 +358,10 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(smallText, "[gpt-4.1-mini] hello small")
         assert.isAbove(streamed.length, 0)
         assert.strictEqual(largeText, "[gpt-4.1] be concise | hello large")
+        assert.strictEqual(visionText, "[gpt-4.1] what is this [image_url]")
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"image_url":{"url":"https://cdn.example.com/cat.png"}') &&
+          body.includes('"response_format":{"type":"json_object"}')))
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])

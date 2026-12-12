@@ -25,6 +25,25 @@ function codePointWeight(cp: number): number {
   return isSingleWeightCodePoint(cp) ? 1 : 2
 }
 
+function urlMatchLength(matched: string): number {
+  let length = matched.length
+  while (length > 0) {
+    const last = matched[length - 1]!
+    if (".,;:!?…。，；：！？".includes(last)) {
+      length -= 1
+      continue
+    }
+    const opening = last === ")" ? "(" : last === "]" ? "[" : last === "}" ? "{" : undefined
+    if (opening === undefined) break
+    const body = matched.slice(0, length)
+    const opens = body.split(opening).length - 1
+    const closes = body.split(last).length - 1
+    if (closes <= opens) break
+    length -= 1
+  }
+  return length
+}
+
 export function countTwitterWeightedLength(text: string): number {
   if (text.length === 0) return 0
   let total = 0
@@ -39,7 +58,7 @@ export function countTwitterWeightedLength(text: string): number {
       }
     }
     total += URL_WEIGHT
-    cursor = start + match[0].length
+    cursor = start + urlMatchLength(match[0])
   }
   if (cursor < text.length) {
     for (const ch of text.slice(cursor)) {

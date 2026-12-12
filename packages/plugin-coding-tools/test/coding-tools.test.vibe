@@ -53,6 +53,7 @@ import {
   writeAction,
 } from "../src/index.vibe"
 import { createWebSearchAction } from "../src/actions/web-ops.vibe"
+import { fallbackGrepWalkNode } from "../src/services/services.vibe"
 
 module node {
   import { execFileSync, spawnSync } from "node:child_process"
@@ -829,7 +830,7 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       }))
       const bgSignal = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         action: "start_background",
-        command: "kill -SEGV $$",
+        command: "kill -USR1 $$",
       }))
       const signalHandle = String((bgSignal.data as Record<string, unknown>).handle)
       let signalPoll = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { action: "poll_background", handle: signalHandle, stdout_offset: 0 }))
@@ -929,8 +930,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         assert.match(bgKill.text ?? "", /already exited/)
         assert.equal((bgKill.text ?? "").includes("Terminated"), false)
         assert.equal(signalPollData.status, "exited")
-        assert.match(signalPoll.text ?? "", /signal=SIGSEGV/)
-        assert.equal((signalPoll.promptData as Record<string, unknown>).signal, "SIGSEGV")
+        assert.match(signalPoll.text ?? "", /signal=SIGUSR1/)
+        assert.equal((signalPoll.promptData as Record<string, unknown>).signal, "SIGUSR1")
         assert.equal(specifiedRelative.success, true)
         assert.match(specifiedRelative.text ?? "", /in-sub/)
         assert.equal((specifiedRelative.data as Record<string, unknown>).cwd, subDir)
@@ -1456,6 +1457,22 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(compressedSchemaChars < 8_500, true)
         assert.equal(piCoreChars < 4_000, true)
         assert.equal(detectSecrets("ghp_123456789012345678901234567890123456").length, 1)
+        const githubPatToken = ["github_pat_11ABCDEFGH_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcdefghij"].join("")
+        const githubRefreshToken = `ghr_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const githubRefreshToken76 = ["ghr_", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789", "aBcD"].join("")
+        const npmToken = `npm_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"}`
+        const awsSessionKey = `ASIA${"ABCDEFGHIJKLMNOP"}`
+        const stripeWebhookSecret = `whsec_${"aBcDeFgHiJkLmNoPqRsTuVwXyZ01234567"}`
+        assert.equal(detectSecrets(`token ${githubPatToken}`).some((match) => match.name === "github_fine_grained_pat"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(detectSecrets(`token ${githubRefreshToken76}`).some((match) => match.name === "github_refresh"), true)
+        assert.equal(redactShellText(undefined, `token ${githubRefreshToken76}`).includes(githubRefreshToken76), false)
+        assert.equal(detectSecrets(`token ${npmToken}`).some((match) => match.name === "npm_token"), true)
+        assert.equal(detectSecrets(`key ${awsSessionKey}`).some((match) => match.name === "aws_access_key"), true)
+        assert.equal(detectSecrets(`secret ${stripeWebhookSecret}`).some((match) => match.name === "stripe_webhook"), true)
+        assert.equal(redactShellText(undefined, `token ${githubPatToken}`).includes(githubPatToken), false)
+        assert.equal(detectSecrets("plain word npm").length, 0)
+        assert.equal(detectSecrets("plain word ASIA").length, 0)
         const slackXoxoToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
         const slackXoxeToken = ["xoxe-1-", "abcdefghij", "1234567890"].join("")
         const slackXoxbToken = ["xoxb-1-", "abcdefghij", "1234567890"].join("")
@@ -2223,11 +2240,17 @@ it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbo
   try Effect.ensuring(
     effect {
       const blockedFile = joinFs(workspace, `${blockedDirectory}/entry.txt`)
+      const blockedDotDotFile = joinFs(workspace, `${blockedDirectory}/..entry.txt`)
       const ordinaryFile = joinFs(workspace, "docs/entry.txt")
+      const ordinaryDotDotFile = joinFs(workspace, "..notes.txt")
       try tryPromise(() => writeDiskFile(blockedFile, "private fixture contents\n"))
+      try tryPromise(() => writeDiskFile(blockedDotDotFile, "dotdot private fixture contents\n"))
       try tryPromise(() => writeDiskFile(ordinaryFile, "ordinary fixture contents\n"))
+      try tryPromise(() => writeDiskFile(ordinaryDotDotFile, "dotdot ordinary fixture contents\n"))
       const denied = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedFile }))
+      const deniedDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: blockedDotDotFile }))
       const ordinary = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryFile }))
+      const ordinaryDotDot = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "read", file_path: ordinaryDotDotFile }))
       const pseudoPaths = [
         "/proc/self/environ",
         "/proc/1/mem",
@@ -2242,8 +2265,13 @@ it.effect('FILE refuses a blocked workspace file and admits its ordinary neighbo
         assert.strictEqual(denied.success, false)
         assert.match(denied.text ?? "", /path_blocked: path is blocked by sandbox policy/)
         assert.strictEqual((denied.text ?? "").includes("private fixture contents"), false)
+        assert.strictEqual(deniedDotDot.success, false)
+        assert.match(deniedDotDot.text ?? "", /path_blocked: path is blocked by sandbox policy/)
+        assert.strictEqual((deniedDotDot.text ?? "").includes("dotdot private fixture contents"), false)
         assert.strictEqual(ordinary.success, true)
         assert.match(ordinary.text ?? "", /ordinary fixture contents/)
+        assert.strictEqual(ordinaryDotDot.success, true)
+        assert.match(ordinaryDotDot.text ?? "", /dotdot ordinary fixture contents/)
         assert.deepStrictEqual(pseudoPaths.filter((p) => !isBlockedPseudoPath(p)), [])
         assert.deepStrictEqual([
           ordinaryFile,
@@ -2308,4 +2336,56 @@ it('Shell wrappers and chained find -exec clauses cannot bypass forbidden or des
       xargsMaxCharsForbidden: "rm -rf /",
     },
   )
+})
+
+it.effect('A ripgrep fallback search honours a path glob against the path relative to the search root (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-glob-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "a.test.ts"), "const needle = 1\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "b.ts"), "const needle = 2\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "axb.ts"), "const needle = 6\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "src", "nested", "c.ts"), "const needle = 5\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "top.test.ts"), "const needle = 3\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "other.txt"), "needle\n"))
+  const admit = async (_filePath: string) => true
+  const search = (glob: string) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit,
+    regex: /needle/,
+    glob,
+    mode: "content",
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const starStar = try search("**/*.test.ts")
+  const srcStar = try search("src/*.ts")
+  const bareStar = try search("*.ts")
+  const question = try search("src/?.ts")
+  const questionName = try search("src/a?b.ts")
+  const questionSlash = try search("src?nested/c.ts")
+  try check(() => {
+    assert.match(starStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(starStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(starStar.stdout, /b\.ts/)
+    assert.notMatch(starStar.stdout, /other\.txt/)
+    assert.match(srcStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(srcStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(srcStar.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(srcStar.stdout, /src\/nested\/c\.ts/)
+    assert.notMatch(srcStar.stdout, /top\.test\.ts/)
+    assert.notMatch(srcStar.stdout, /other\.txt/)
+    assert.match(question.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.notMatch(question.stdout, /axb\.ts/)
+    assert.notMatch(question.stdout, /a\.test\.ts/)
+    assert.match(questionName.stdout, /src\/axb\.ts:1:const needle = 6/)
+    assert.notMatch(questionSlash.stdout, /needle/)
+    assert.match(bareStar.stdout, /src\/a\.test\.ts:1:const needle = 1/)
+    assert.match(bareStar.stdout, /src\/b\.ts:1:const needle = 2/)
+    assert.match(bareStar.stdout, /top\.test\.ts:1:const needle = 3/)
+    assert.notMatch(bareStar.stdout, /other\.txt/)
+  })
+  try tryPromise(() => removeDir(root))
 })
