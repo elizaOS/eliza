@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import type { ActionResult, HandlerOptions, IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { currentGitHubCredentialEpoch, githubAccountStatusProvider, githubActionOver, githubPlugin, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/index.vibe"
+import { currentGitHubCredentialEpoch, githubAccountStatusProvider, githubActionOver, githubPlugin, GitHubDeviceConnectionFailed, repoOf, startGitHubDeviceConnection } from "../src/index.vibe"
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-0000000000aa" as UUID
@@ -528,4 +528,16 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
       ))
     }
   }))
+})
+
+describe("Repository reference parsing (spec/github/index.md, \"Story: Review the exact GitHub operation before it changes a repository\")", () => {
+  it.effect("Read a www.github.com repository URL and refuse owner names GitHub cannot have", () => effect {
+    try Effect.try(() => {
+      assert.deepStrictEqual(repoOf("https://www.github.com/owner/repo"), { owner: "owner", name: "repo" })
+      assert.deepStrictEqual(repoOf("own-er/repo"), { owner: "own-er", name: "repo" })
+      assert.isUndefined(repoOf("owner-/repo"))
+      assert.isUndefined(repoOf("own--er/repo"))
+      assert.isUndefined(repoOf("-owner/repo"))
+    })
+  })
 })
