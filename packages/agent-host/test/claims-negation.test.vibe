@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"; spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it.effect("A negation after a claim does not unsay it (spec/agent/conversation/planning.md, \"A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort\")", effect () => {
+  try Effect.try(() => assert.deepStrictEqual([
+    claimsWork("I opened it, no need to tap anything."),
+    claimsWork("It is not true that I opened it."),
+    sendClaimOf("I sent it, not the other one."),
+    sendClaimOf("It is not true that I sent it."),
+  ], [true, false, "ClaimsSent", "ClaimsNoSend"]))
+})
