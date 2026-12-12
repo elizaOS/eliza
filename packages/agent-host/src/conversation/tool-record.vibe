@@ -165,7 +165,7 @@ function unknownHolds(value: unknown, text: string): boolean {
   if (typeof value === "string") return copies(value, text)
   if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text)
   if (Array.isArray(value)) return value.some((item) => unknownHolds(item, text))
-  if (value !== null && typeof value === "object") return Object.values(value).some((item) => unknownHolds(item, text))
+  if (value !== null && typeof value === "object") return Object.entries(value).some(([key, item]) => copies(key, text) || unknownHolds(item, text))
   return false
 }
 
@@ -174,7 +174,7 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text) ? withoutCopies(JSON.stringify(value), text, notice) : value
   if (Array.isArray(value)) return value.map((item) => scrubUnknown(item, text, notice))
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubUnknown(item, text, notice)]))
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [withoutCopies(key, text, notice), scrubUnknown(item, text, notice)]))
   }
   return value
 }
@@ -315,7 +315,7 @@ function valueHolds(value: RecordedValue, text: string): boolean {
   if (isScalar(value)) return copies(formOf(value), text)
   return Array.isArray(value)
     ? value.some((entry) => valueHolds(entry, text))
-    : Object.values(value).some((entry) => valueHolds(entry, text))
+    : Object.entries(value).some(([key, entry]) => copies(key, text) || valueHolds(entry, text))
 }
 
 function scrubValue(value: RecordedValue, text: string, notice: string): RecordedValue {
@@ -324,13 +324,13 @@ function scrubValue(value: RecordedValue, text: string, notice: string): Recorde
   }
   return Array.isArray(value)
     ? value.map((entry) => scrubValue(entry, text, notice))
-    : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrubValue(entry, text, notice)]))
+    : Object.fromEntries(Object.entries(value).map(([key, entry]) => [withoutCopies(key, text, notice), scrubValue(entry, text, notice)]))
 }
 
 export function toolRecordHolds(stored: unknown, text: string): boolean {
   const decoded = decodeRecord(stored)
   if (decoded._tag !== "Some") return false
-  if (decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([, value]) => valueHolds(value, text)))) return true
+  if (decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([name, value]) => copies(name, text) || valueHolds(value, text)))) return true
   return (decoded.value.transcript ?? []).some((exchange) =>
     (exchange.content !== null && copies(exchange.content, text))
     || exchange.toolCalls.some((call) => argsHold(call.arguments, text))
@@ -357,7 +357,7 @@ export function scrubToolRecord(stored: unknown, text: string, notice: string): 
   return {
     steps: decoded.value.steps.map(({ action, args, outcome }) => ({
       action,
-      args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [key, scrubValue(value, text, notice)]),
+      args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [withoutCopies(key, text, notice), scrubValue(value, text, notice)]),
       outcome,
     })),
     more: decoded.value.more,
