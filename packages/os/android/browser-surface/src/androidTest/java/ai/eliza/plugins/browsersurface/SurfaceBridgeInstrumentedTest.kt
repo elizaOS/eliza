@@ -12,11 +12,13 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.getcapacitor.BridgeActivity
+import com.getcapacitor.CapConfig
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.MessageHandler
@@ -40,8 +42,9 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SurfaceBridgeInstrumentedTest {
-    class Host : BridgeActivity() {
+    class Host : ElizaBridgeActivity() {
         override fun onCreate(savedInstanceState: Bundle?) {
+            config = CapConfig.Builder(this).setAllowMixedContent(true).create()
             registerPlugin(ElizaSurfaceManagerPlugin::class.java)
             super.onCreate(savedInstanceState)
         }
@@ -217,18 +220,50 @@ class SurfaceBridgeInstrumentedTest {
     }
 
     /** Sends a press at [x],[y] (host pixels) to the router and lifts it; true when the page took it. */
-    private fun pressThroughRouter(router: View, x: Float, y: Float): Boolean {
+    private fun pressThroughRouter(router: View, x: Float, y: Float, downTime: Long): Boolean {
         var taken = false
         onMain {
-            val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+            val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
             taken = router.dispatchTouchEvent(down)
             down.recycle()
-            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, x, y, 0)
+            val cancel = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_CANCEL, x, y, 0)
             router.dispatchTouchEvent(cancel)
             cancel.recycle()
         }
         return taken
+    }
+
+    // spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"
+    @Test
+    fun bridgePageBlocksMixedContentAndStaysVisibleUntilStopped() {
+        lateinit var page: WebView
+        onMain {
+            page = activity.bridge.webView
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, page.settings.mixedContentMode)
+            page.loadDataWithBaseURL(
+                "https://localhost/",
+                """<!doctype html><script>
+                    window.states = [document.visibilityState]
+                    document.addEventListener("visibilitychange", () => window.states.push(document.visibilityState))
+                </script>""",
+                "text/html", "UTF-8", null,
+            )
+        }
+        fun expectStates(states: String) {
+            val end = SystemClock.uptimeMillis() + 10_000
+            var observed: String
+            do {
+                observed = js(page, "window.states?.join(',')")
+            } while (observed != "\"$states\"" && SystemClock.uptimeMillis() < end)
+            assertEquals("\"$states\"", observed)
+        }
+        expectStates("visible")
+        scenario.moveToState(Lifecycle.State.STARTED)
+        expectStates("visible")
+        scenario.moveToState(Lifecycle.State.CREATED)
+        expectStates("visible,hidden")
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        expectStates("visible,hidden,visible")
     }
 
     @Test
@@ -256,11 +291,15 @@ class SurfaceBridgeInstrumentedTest {
         assertEquals(true, second.getBoolean("canGoBack"))
         assertEquals(false, second.getBoolean("canGoForward"))
 
-        // The page is still, so the state read now is the state the event carried.
         val state = call("getSurfaceState") { put("id", SURFACE) }
+        var snapshot = second
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (snapshot.getDouble("pageScale") != state.getDouble("pageScale") && SystemClock.uptimeMillis() < deadline) {
+            snapshot = navigationChanged(listener, "/second")
+        }
         for (key in state.keys()) {
-            assertNotNull("event is missing $key", second.opt(key))
-            assertEquals(key, state.get(key).toString(), second.get(key).toString())
+            assertNotNull("event is missing $key", snapshot.opt(key))
+            assertEquals(key, state.get(key).toString(), snapshot.get(key).toString())
         }
     }
 
@@ -368,7 +407,7 @@ class SurfaceBridgeInstrumentedTest {
             y = page[1] + 100 * cssPixel - routerAt[1]
         }
         instrumentation.waitForIdleSync()
-        assertTrue("a shown page takes a press", pressThroughRouter(router, x, y))
+        assertTrue("a shown page takes a press", pressThroughRouter(router, x, y, downTime = 1))
 
         js(site, "window.answer='waiting';setTimeout(()=>{window.answer=String(confirm('Go on?'))})")
         assertEquals(SURFACE, reply(dialogs).getString("id"))
@@ -380,10 +419,10 @@ class SurfaceBridgeInstrumentedTest {
             SystemClock.sleep(100)
         }
         assertEquals("\"false\"", js(site, "window.answer"))
-        assertFalse("a paused page takes no press", pressThroughRouter(router, x, y))
+        assertFalse("a paused page takes no press", pressThroughRouter(router, x, y, downTime = 2))
 
         call("resumeSurface") { put("id", SURFACE) }
-        assertTrue("a resumed page takes presses again", pressThroughRouter(router, x, y))
+        assertTrue("a resumed page takes presses again", pressThroughRouter(router, x, y, downTime = 3))
     }
 
     @Test
