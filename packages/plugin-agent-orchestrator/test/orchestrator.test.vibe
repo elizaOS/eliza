@@ -1047,6 +1047,8 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     assert.match(held.text ?? "", /lane-2 not launched: held by the wave's concurrency cap: 1 of 1 lanes were still active/)
     assert.strictEqual(malformedDeps.success, false)
     assert.strictEqual((malformedDeps.data as { code: string }).code, "LANE_DEPENDENCY_INVALID")
+    assert.strictEqual(stringDeps.success, false)
+    assert.strictEqual((stringDeps.data as { code: string }).code, "LANE_DEPENDENCY_INVALID")
     assert.deepStrictEqual((fractionalCap.data as { notLaunchedLaneIds: string[] }).notLaunchedLaneIds, ["lane-2"])
     assert.deepStrictEqual(waves.getWaveStatuses(), [])
   })
