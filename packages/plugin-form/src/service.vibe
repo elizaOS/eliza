@@ -74,6 +74,10 @@ export interface FormServiceHost {
 
 const indexCacheKey = "form:sessions:index"
 
+function canonicalQuestion(question: string): string {
+  return question.split(".").map((part) => part.trim()).join(".")
+}
+
 effect function sessionKey(ref: FormReference) {
   if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
   if (ref.sessionId === "") throw new MissingFormIdentity({ field: "session" })
@@ -378,7 +382,8 @@ export class FormService extends Service {
       const at = params.at ?? (try this.host.now)
       const version = params.version ?? current.revision
       const definition = this.definitions.get(current.formId)
-      const fieldMeta = definition?.fieldMap.get(params.question)
+      const question = canonicalQuestion(params.question)
+      const fieldMeta = definition?.fieldMap.get(question)
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
       let visible: string[]
       let required: string[]
@@ -387,8 +392,8 @@ export class FormService extends Service {
         required = [...new Set(params.required)]
       } else if (definition !== undefined) {
         const nextAnswers = [
-          ...current.answers.filter((a) => a.question !== params.question),
-          { question: params.question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
+          ...current.answers.filter((a) => canonicalQuestion(a.question) !== question),
+          { question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
         ]
         const recomputed = evaluateFormVisibility(definition, nextAnswers)
         visible = recomputed.visible
@@ -403,7 +408,7 @@ export class FormService extends Service {
         ownerId: ref.ownerId,
         version,
         at,
-        question: params.question,
+        question,
         answerText: params.answerText,
         confirmed,
         visible,
@@ -429,7 +434,7 @@ export class FormService extends Service {
         ownerId: ref.ownerId,
         version: params.version ?? current.revision,
         at: params.at ?? (try this.host.now),
-        question: params.question,
+        question: canonicalQuestion(params.question),
       })
       return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
     })

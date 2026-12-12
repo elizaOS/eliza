@@ -107,7 +107,7 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
     const step0 = evaluateFormVisibility(resolved, [])
     try Effect.try(() => assert.deepStrictEqual(step0, { visible: ["name"], required: ["name"] }))
 
-    const step1 = evaluateFormVisibility(resolved, [{ question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+    const step1 = evaluateFormVisibility(resolved, [{ question: " name ", answerText: "Ada", certainty: "ConfirmedAnswer" }])
     try Effect.try(() => assert.deepStrictEqual(step1, {
       visible: ["name", "billing.country"],
       required: ["name", "billing.country"],
@@ -285,9 +285,12 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
 
     const emailCaptured = try formService.recordAnswerEffect(
       { ownerId, sessionId: "s-1" },
-      { question: "contact.email", answerText: "ada@example.com", confirmed: true },
+      { question: " contact . email ", answerText: "ada@example.com", confirmed: true },
     )
-    try Effect.try(() => assert.strictEqual(emailCaptured.session.answers.length, 2))
+    try Effect.try(() => {
+      assert.strictEqual(emailCaptured.session.answers.length, 2)
+      assert.strictEqual(emailCaptured.session.answers.some((a) => a.question === "contact.email"), true)
+    })
 
     const submitted = try promise(() => formSubmitAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
     try Effect.try(() => {
