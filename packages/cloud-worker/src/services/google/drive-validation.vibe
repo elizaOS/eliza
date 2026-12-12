@@ -445,8 +445,14 @@ function isPrivateOrReservedIpv6(h: ReadonlyArray<number>): boolean {
     return isPrivateIpv4([(h6 >>> 8) & 255, h6 & 255, (h7 >>> 8) & 255, h7 & 255])
   }
   if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true
-  if (h0 === 0x2001 && (h1 === 0x0db8 || h1 === 0x0000 || h1 === 0x0010 || h1 === 0x0020)) return true
+  // IETF special-purpose 2001::/23 (Teredo, benchmarking, AMT, AS112, EID and
+  // the ORCHID /28s at 2001:10::/28 and 2001:20::/28, whose second hextet
+  // runs 0x0010-0x001f / 0x0020-0x002f), documentation, and 6to4.
+  if (h0 === 0x2001 && (h1 <= 0x01ff || h1 === 0x0db8)) return true
   if (h0 === 0x2002) return true
+  if (h0 === 0x2620 && h1 === 0x004f && h2 === 0x8000) return true
+  if (h0 === 0x3fff && (h1 & 0xf000) === 0) return true
+  if (h0 === 0x5f00) return true
   if ((h0 & 0xfe00) === 0xfc00) return true
   if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true
   if ((h0 & 0xff00) === 0xff00) return true
