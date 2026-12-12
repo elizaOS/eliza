@@ -3,6 +3,8 @@ import type { CalendarEvent, CalendarEventFields, CalendarSourceKey } from "../m
 import { RecurrenceRecord, WriteScopeRecord } from "../series/rows.schema.vibe"
 
 const Text = Schema.String.check(Schema.isMaxLength(16_000))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const NullableNonBlank = Schema.NullOr(NonBlank)
 
 export const SourceKeyRecord = Schema.Struct({
   provider: Schema.Literals(["eliza", "google", "microsoft", "apple_calendar", "ics", "device"]),
@@ -13,9 +15,9 @@ export const SourceKeyRecord = Schema.Struct({
 })
 
 const Attendee = Schema.Struct({
-  email: Schema.NullOr(Schema.String),
-  displayName: Schema.NullOr(Schema.String),
-  responseStatus: Schema.NullOr(Schema.String),
+  email: NullableNonBlank,
+  displayName: NullableNonBlank,
+  responseStatus: NullableNonBlank,
   self: Schema.Boolean,
   organizer: Schema.Boolean,
   optional: Schema.Boolean,
