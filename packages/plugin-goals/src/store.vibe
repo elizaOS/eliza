@@ -39,6 +39,8 @@ const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReview
 const keySegment = (value: string) => value.replaceAll("%", "%25").replaceAll(":", "%3A")
 const rowsKey = (ownerId: string) => `goals:directory:${keySegment(ownerId)}:rows`
 const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${keySegment(ownerId)}:checkins:${keySegment(goalId)}`
+const legacyRowsKey = (ownerId: string) => ownerId.includes("%") && !ownerId.includes(":") ? `goals:directory:${ownerId}:rows` : undefined
+const legacyCheckinsKey = (ownerId: string, goalId: string) => (ownerId.includes("%") || goalId.includes("%")) && !ownerId.includes(":") && !goalId.includes(":") ? `goals:directory:${ownerId}:checkins:${goalId}` : undefined
 
 function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
   const detail = cause instanceof Error ? cause.message : String(cause)
@@ -58,10 +60,17 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
   const serialize = (try Semaphore.make(1)).withPermits(1)
 
   effect function readRows(ownerId: string): GoalViewRow[]!GoalDirectoryFailed {
-    const raw = try tryPromise({
+    let raw = try tryPromise({
       try: () => cache.getCache<unknown>(rowsKey(ownerId)),
       catch: (cause) => cacheFailure("read rows", cause),
     })
+    const legacyKey = legacyRowsKey(ownerId)
+    if (raw === undefined && legacyKey !== undefined) {
+      raw = try tryPromise({
+        try: () => cache.getCache<unknown>(legacyKey),
+        catch: (cause) => cacheFailure("read rows", cause),
+      })
+    }
     if (raw === undefined) return []
     const decoded = decodeRows(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
@@ -77,10 +86,17 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
   }
 
   effect function readEntries(ownerId: string, goalId: string): GoalReviewEntry[]!GoalDirectoryFailed {
-    const raw = try tryPromise({
+    let raw = try tryPromise({
       try: () => cache.getCache<unknown>(checkinsKey(ownerId, goalId)),
       catch: (cause) => cacheFailure("read check-ins", cause),
     })
+    const legacyKey = legacyCheckinsKey(ownerId, goalId)
+    if (raw === undefined && legacyKey !== undefined) {
+      raw = try tryPromise({
+        try: () => cache.getCache<unknown>(legacyKey),
+        catch: (cause) => cacheFailure("read check-ins", cause),
+      })
+    }
     if (raw === undefined) return []
     const decoded = decodeEntries(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })

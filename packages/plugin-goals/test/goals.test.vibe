@@ -163,6 +163,25 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     })
   })
 
+  it.effect("Still resolves rows and check-ins stored under a legacy percent-bearing key (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const cache = createMemoryGoalCache()
+    try tryPromise(() => cache.setCache("goals:directory:100%:rows", [
+      { ownerId: "100%", goalId: "goal-legacy-percent", title: "Legacy percent goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    ]))
+    try tryPromise(() => cache.setCache("goals:directory:100%:checkins:goal-legacy-percent", [
+      { reviewOwner: "100%", reviewGoal: "goal-legacy-percent", recordedAt: 1000, reviewText: "Legacy percent entry" },
+    ]))
+    const layer = runtimeGoalDirectoryLayer(cache)
+    provide layer {
+      const goals = try listGoals("100%", "AllGoals")
+      const history = try listGoalHistory("100%", "goal-legacy-percent")
+      try Effect.try(() => {
+        assert.deepStrictEqual(goals.map((row) => row.goalId), ["goal-legacy-percent"])
+        assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["Legacy percent entry"])
+      })
+    }
+  })
+
   it.effect("Runs GOAL_VIEWS action, goals-overview provider, and HTTP routes over runtime cache (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createGoalsPlugin()
