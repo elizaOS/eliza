@@ -82,14 +82,16 @@ function optionButtons(
 ): { rows: NeutralRow[]; anyDropped: boolean } {
   let anyDropped = false
   const buttons: NeutralButton[] = []
+  const seen = new Set<string>()
   for (const o of options) {
     const callbackData = encodeReplyCallback(o.value, {
       maxBytes: maxCallbackBytes,
     })
-    if (!callbackData) {
+    if (!callbackData || o.label.trim().length === 0 || seen.has(o.value)) {
       anyDropped = true
       continue
     }
+    seen.add(o.value)
     buttons.push({ label: o.label, callbackData, style: "secondary" })
   }
   return {
@@ -121,10 +123,18 @@ effect function toNeutralLayout(
     }
     case "followups": {
       const buttons: NeutralButton[] = []
+      const seen = new Set<string>()
+      let anyDropped = false
       for (const o of block.options) {
+        const identity = `${o.kind}:${o.payload}`
+        if (o.label.trim().length === 0 || seen.has(identity)) {
+          anyDropped = true
+          continue
+        }
         if (o.kind === "navigate") {
           const url = try foreignSync(() => opts.resolveNavigateUrl?.(o.payload))
           if (url) {
+            seen.add(identity)
             buttons.push({ label: o.label, url, style: "secondary" })
             continue
           }
@@ -133,10 +143,13 @@ effect function toNeutralLayout(
           maxBytes: maxCallbackBytes,
         })
         if (callbackData) {
+          seen.add(identity)
           buttons.push({ label: o.label, callbackData, style: "secondary" })
+        } else {
+          anyDropped = true
         }
       }
-      return { rows: buttonRows(buttons, perRow) }
+      return { rows: buttonRows(buttons, perRow), needsFallback: anyDropped }
     }
     case "task": {
       const url = try foreignSync(() => resolveUrl?.(block))

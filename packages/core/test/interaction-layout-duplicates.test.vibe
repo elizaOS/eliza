@@ -1,0 +1,13 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { toNeutralLayoutOrThrow } from "../src/messaging/interaction-layout.vibe"
+
+it.effect("duplicate values and blank labels drop to one button with a fallback flagged (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const choice = toNeutralLayoutOrThrow({ kind: "choice", id: "c1", scope: "s", options: [{ value: "a", label: "A" }, { value: "a", label: "A again" }, { value: "b", label: " " }] })
+    assert.strictEqual(choice.rows.flatMap((row) => row.buttons ?? []).length, 1)
+    assert.strictEqual(choice.needsFallback, true)
+    const followups = toNeutralLayoutOrThrow({ kind: "followups", id: "f1", options: [{ kind: "reply", payload: "x", label: "X" }, { kind: "reply", payload: "x", label: "X again" }] })
+    assert.strictEqual(followups.rows.flatMap((row) => row.buttons ?? []).length, 1)
+    assert.strictEqual(followups.needsFallback, true)
+  })
