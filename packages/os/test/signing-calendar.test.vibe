@@ -1,0 +1,41 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { releaseRecordProblems } from "../src/image/signing-record.vibe"
+
+const hex = "a".repeat(64)
+const record = (securityPatch: string) => ({
+  schema: 1,
+  kind: "aosp-release-compatibility",
+  product: "eliza",
+  device: "panther",
+  channel: "stable",
+  build: { fingerprint: "eliza/panther:16/ABC/1:user/release-keys", securityPatch, dateUtc: "1767225600" },
+  artifacts: {
+    signedTargetFiles: { file: "target-files.zip", sha256: hex },
+    ota: { file: "ota.zip", sha256: hex, type: "full", incrementalFrom: null },
+  },
+  verifiedBoot: {
+    publicKeySha256: hex,
+    rollbackIndexes: [{ partition: "vbmeta", location: 0, index: "1" }],
+  },
+  payload: { metadata: { "post-build": "eliza/panther:16/ABC/1:user/release-keys", "post-timestamp": "1767225600" } },
+  certificates: { releasekey: hex },
+  problems: [],
+  imageBooted: false,
+  signedUpdateApplied: false,
+  releaseQualified: false,
+  deviceAcceptanceVerified: false,
+})
+const channel = {
+  product: "eliza", device: "panther", name: "stable",
+  otaCertificate: { tag: "Sha256", hex }, avbPublicKey: { tag: "Sha256", hex },
+} as never
+
+it.effect("A release record whose security patch is not a real calendar date is refused (spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\")", effect () => {
+  const accepted = try releaseRecordProblems(record("2026-02-28"), channel)
+  try Effect.try(() => assert.deepStrictEqual(accepted, []))
+  for (const impossible of ["2026-99-99", "2026-02-30", "2026-02-29", "2026-00-10"]) {
+    const refused = try releaseRecordProblems(record(impossible), channel)
+    try Effect.try(() => assert.deepStrictEqual(refused, ["The release record is missing, invalid, or makes an evidence claim"]))
+  }
+})
