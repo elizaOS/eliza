@@ -85,7 +85,8 @@ it.effect('A website block lowercases its domains and never reads the installed 
   }
   provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
     const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" https://Social.Example./path?q=1 ", "social.example"], deadline: 30 * 60_000 })
-    try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example"], asked: ["apply:social.example"] })
+    const idn = try enableFocus({ ownerId: owner("owner-idn"), blockKind: "WebsiteBlock", targets: ["https://münchen.de/path", "xn--mnchen-3ya.de"], deadline: 30 * 60_000 })
+    try equal({ phase: block.phase, targets: block.targets, idnTargets: idn.targets, asked }, { phase: "Blocking", targets: ["social.example"], idnTargets: ["xn--mnchen-3ya.de"], asked: ["apply:social.example", "apply:xn--mnchen-3ya.de"] })
   }
 })
 
