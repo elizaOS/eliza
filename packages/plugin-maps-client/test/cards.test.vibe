@@ -1,0 +1,47 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { recognizedMapsCards, serializeMapsCard, type MapsCard } from "../src/cards.vibe"
+
+const place = {
+  name: "Ferry Building",
+  latitude: 37.7955,
+  longitude: -122.3937,
+  provider: "openstreetmap",
+  providerPlaceId: "node/1",
+}
+
+const handoff = (geoUri: string, appleMapsUri: string, webUri: string): MapsCard => ({
+  kind: "handoff",
+  handoffKind: "navigate",
+  place,
+  geoUri,
+  appleMapsUri,
+  webUri,
+})
+
+const recognized = (card: MapsCard): number => recognizedMapsCards(serializeMapsCard(card)).length
+
+it.effect('A maps handoff card is recognized only with real geo coordinates and first-party maps hosts (spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself")', effect () => {
+  assert.strictEqual(recognized(handoff(
+    "geo:37.7955,-122.3937?q=37.7955,-122.3937(Ferry%20Building)",
+    "https://maps.apple.com/?daddr=37.7955,-122.3937&dirflg=w",
+    "https://www.openstreetmap.org/directions?to=37.7955%2C-122.3937",
+  )), 1)
+  assert.strictEqual(recognized(handoff(
+    "geo:37.7955,-122.3937;u=35",
+    "https://maps.apple.com./?ll=37.7955,-122.3937",
+    "https://www.openstreetmap.org./?mlat=37.7955&mlon=-122.3937",
+  )), 1)
+  for (const geoUri of ["geo:999,999", "geo:37.7955", "geo:37.7955,-999", "geo:-91,0"]) {
+    assert.strictEqual(recognized(handoff(
+      geoUri,
+      "https://maps.apple.com/?ll=37.7955,-122.3937",
+      "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937",
+    )), 0)
+  }
+  assert.strictEqual(recognized(handoff(
+    "geo:37.7955,-122.3937",
+    "https://maps.apple.com.evil.example/?ll=37.7955,-122.3937",
+    "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937",
+  )), 0)
+})
