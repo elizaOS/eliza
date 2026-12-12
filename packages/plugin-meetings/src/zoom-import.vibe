@@ -389,7 +389,10 @@ function shouldRetainFile(file: ZoomRecordingFileResponse, retainRecordings: boo
 }
 
 function zoomFileFormat(file: ZoomRecordingFileResponse): { extension: string; mimeType: string } | null {
-  const value = (file.file_extension ?? file.file_type ?? "").toLowerCase()
+  const raw = [file.file_extension, file.file_type]
+    .map((candidate) => candidate?.trim().replace(/^\.+/, "").toLowerCase())
+    .find((candidate) => candidate)
+  const value = raw === "transcript" ? "vtt" : raw ?? ""
   if (value === "vtt") return { extension: "vtt", mimeType: "text/vtt" }
   if (value === "m4a") return { extension: "m4a", mimeType: "audio/mp4" }
   if (value === "mp3") return { extension: "mp3", mimeType: "audio/mpeg" }
@@ -399,7 +402,7 @@ function zoomFileFormat(file: ZoomRecordingFileResponse): { extension: string; m
 }
 
 function zoomFileTitle(file: ZoomRecordingFileResponse): string {
-  return `${file.recording_type ?? "recording"}.${(file.file_extension ?? file.file_type ?? "bin").toLowerCase()}`
+  return `${file.recording_type ?? "recording"}.${zoomFileFormat(file)?.extension ?? "bin"}`
 }
 
 function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded: readonly DownloadedFile[]): string[] {
