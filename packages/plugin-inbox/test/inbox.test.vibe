@@ -1214,6 +1214,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isFalse((try reflectOnAutoReply(runtime, { inboundText: "Wire money", replyText: "Sure", source: "gmail", senderName: "Alice" })).approved)
 
   assert.equal(stripSubjectReplyPrefixes("Re: Fwd: Re: Launch Plan"), "Launch Plan")
+  assert.equal(stripSubjectReplyPrefixes("Re[2]: Launch Plan"), "Launch Plan")
+  assert.equal(stripSubjectReplyPrefixes("Fwd[10]: Re[3]: Launch Plan"), "Launch Plan")
+  assert.equal(stripSubjectReplyPrefixes("Re[abc]: Launch Plan"), "Re[abc]: Launch Plan")
+  assert.equal(stripSubjectReplyPrefixes("Re[2] Launch Plan"), "Re[2] Launch Plan")
   assert.equal(normalizeGeneratedGmailReplyDraftBody("<think>plan</think>```text\nSubject: X\n\nSounds good!\n```"), "Sounds good!")
   assert.equal(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
   assert.isNull(extractAsciiEmailAddress(".ana@example.com"))
