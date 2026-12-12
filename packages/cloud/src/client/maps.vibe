@@ -45,7 +45,7 @@ export function cacheDirectivesOf(header: string | null | undefined): CacheDirec
   let quoted = false
   let part = ""
   for (const char of header ?? "") {
-    if (char === '"' && !part.endsWith("\\")) quoted = !quoted
+    if (char === '"' && (part.match(/\\+$/)?.[0].length ?? 0) % 2 === 0) quoted = !quoted
     if (char === "," && !quoted) { parts.push(part); part = "" } else part += char
   }
   parts.push(part)
