@@ -1,0 +1,15 @@
+// spec/anthropic/index.md, "Model capability checks read the configured model identity"
+import { assert, it } from "@effect/vitest"
+import { isAlwaysAdaptiveModel, isOpus4Model, supportsEffortParameter } from "../src/config.vibe"
+
+it('Match model family names on a boundary instead of as a substring (spec/anthropic/index.md, Model capability checks read the configured model identity)', () => {
+  assert.strictEqual(isOpus4Model("claude-opus-4-8"), true)
+  assert.strictEqual(isOpus4Model("claude-opus-40"), false)
+  assert.strictEqual(isOpus4Model("anthropic/claude-opus-4.8"), true)
+  assert.strictEqual(isAlwaysAdaptiveModel("claude-fable-5"), true)
+  assert.strictEqual(isAlwaysAdaptiveModel("claude-fable-50"), false)
+  assert.strictEqual(supportsEffortParameter("claude-haiku-4-5"), false)
+  assert.strictEqual(supportsEffortParameter("claude-3-5-sonnet"), false)
+  assert.strictEqual(supportsEffortParameter("myhaiku-proxy"), true)
+  assert.strictEqual(supportsEffortParameter("claude-sonnet-5"), true)
+})
