@@ -127,8 +127,8 @@ effect function offerTemplate(templateKey: string) {
   }
 }
 
-effect function seedStarter(templateKey: string) {
-  const template = starterRoutines[templateKey]
+export effect function seedStarter(templateKey: string) {
+  const template = Object.hasOwn(starterRoutines, templateKey) ? starterRoutines[templateKey] : undefined
   if (template === undefined) return undefined
   if (!(try offerTemplate(templateKey))) return undefined
   return try createRoutine({ idempotencyKey: `template:${templateKey}`, title: template.title, windows: [...template.windows] })
