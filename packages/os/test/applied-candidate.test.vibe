@@ -1,0 +1,32 @@
+// spec/os/update/updater.md, "An owner decision can recover a withdrawn applied candidate or finish a superseded one"
+import { assert, it } from "@effect/vitest"
+import { reviewAppliedCandidateChallenge } from "../src/image/applied-candidate.vibe"
+
+const challenge = (applied: number, successor: number) => new TextEncoder().encode([
+  "eliza-os-applied-candidate-resolution/v1",
+  "finish-superseded",
+  "alpha_stallion_phone",
+  "stallion",
+  "0123456789abcdef",
+  "boot-23",
+  "Alpha/alpha_stallion_phone/stallion:17/CP2A.260605.016/alpha.1:user/release-keys",
+  "Alpha/alpha_stallion_phone/stallion:17/CP2A.260605.016/alpha.2:user/release-keys",
+  "b".repeat(64),
+  String(applied),
+  "UPDATED_NEED_REBOOT",
+  "Alpha/alpha_stallion_phone/stallion:17/CP2A.260605.016/alpha.3:user/release-keys",
+  "c".repeat(64),
+  String(successor),
+  "d".repeat(64),
+  "1796000300",
+  "",
+].join("\n"))
+
+it.effect('An owner decision binds one applied candidate and boot (spec/os/update/updater.md, "An owner decision can recover a withdrawn applied candidate or finish a superseded one")', effect () => {
+  const accepted = try reviewAppliedCandidateChallenge(challenge(1796000000, 1796000100), 1796000000)
+  const appliedAfterExpiry = try exit(reviewAppliedCandidateChallenge(challenge(1796000400, 1796000500), 1796000000))
+  try Effect.try(() => assert.deepStrictEqual(
+    { action: accepted.action, appliedAfterExpiry: appliedAfterExpiry._tag },
+    { action: "finish-superseded", appliedAfterExpiry: "Failure" },
+  ))
+})

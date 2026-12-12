@@ -55,9 +55,13 @@ it.effect('The issuer and native updater bind a signed owner decision to one app
   const phoneAhead = try exit(reviewAppliedCandidateChallenge(bytes, 1795996500))
   const tooFarAhead = try exit(reviewAppliedCandidateChallenge(bytes, 1795996300))
   const noFinalLf = try exit(reviewAppliedCandidateChallenge(bytes.slice(0, -1), 1796000000))
+  const appliedAfterExpiry = try exit(reviewAppliedCandidateChallenge(
+    new TextEncoder().encode(new TextDecoder().decode(bytes).replace("1796000000\nUPDATED", "1796000400\nUPDATED").replace("\n1796000100\n", "\n1796000500\n")),
+    1796000000,
+  ))
   try Effect.try(() => assert.deepStrictEqual(
-    { action: decoded.action, boot: decoded.boot, successorTime: decoded.successor?.timestamp, expired: expired._tag, phoneAhead: phoneAhead._tag, tooFarAhead: tooFarAhead._tag, noFinalLf: noFinalLf._tag, java },
-    { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", phoneAhead: "Success", tooFarAhead: "Failure", noFinalLf: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED", newer: "COMPLETE" } },
+    { action: decoded.action, boot: decoded.boot, successorTime: decoded.successor?.timestamp, expired: expired._tag, phoneAhead: phoneAhead._tag, tooFarAhead: tooFarAhead._tag, noFinalLf: noFinalLf._tag, appliedAfterExpiry: appliedAfterExpiry._tag, java },
+    { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", phoneAhead: "Success", tooFarAhead: "Failure", noFinalLf: "Failure", appliedAfterExpiry: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED", newer: "COMPLETE" } },
   ))
 }, 180_000)
 
