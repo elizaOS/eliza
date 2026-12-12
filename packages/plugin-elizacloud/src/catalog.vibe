@@ -46,10 +46,6 @@ export function expandCatalogAliases(identifiers: readonly string[]): string[] {
         expanded.add(normalized.slice(prefix.length))
       }
     }
-    const slashAt = normalized.indexOf("/")
-    if (slashAt > 0 && slashAt + 1 < normalized.length) {
-      expanded.add(normalized.slice(slashAt + 1))
-    }
   }
   return [...expanded]
 }
