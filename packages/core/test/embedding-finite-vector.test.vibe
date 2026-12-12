@@ -1,0 +1,19 @@
+// spec/core/embeddingService.md, "Queue outcomes release exact pending keys and shutdown waits for activation"
+import { assert, it } from "@effect/vitest"
+import { isFiniteEmbeddingVector } from "../src/services/embedding.vibe"
+
+it.effect("only non-empty vectors of finite numbers are persistable embeddings (spec/core/embeddingService.md, \"Queue outcomes release exact pending keys and shutdown waits for activation\")", effect () => {
+  assert.deepStrictEqual(
+    [
+      isFiniteEmbeddingVector([0.1, -0.2, 0]),
+      isFiniteEmbeddingVector([]),
+      isFiniteEmbeddingVector([Number.NaN]),
+      isFiniteEmbeddingVector([0.1, Number.POSITIVE_INFINITY]),
+      isFiniteEmbeddingVector([0.1, Number.NEGATIVE_INFINITY]),
+      isFiniteEmbeddingVector(["0.1"]),
+      isFiniteEmbeddingVector(null),
+      isFiniteEmbeddingVector(undefined),
+    ],
+    [true, false, false, false, false, false, false, false],
+  )
+})
