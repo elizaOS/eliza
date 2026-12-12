@@ -84,6 +84,7 @@ export interface SurfaceListeners {
 const PLUGIN = "ElizaSurfaceManager"
 
 schema Sharing = "isolated" | "shared"
+const Epoch = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
 schema State {
   exists: boolean
   foregrounded: boolean
@@ -93,7 +94,7 @@ schema State {
   storage: Sharing | null
   owner: string | null
   session: string | null
-  epoch: number | null
+  epoch: Epoch | null
   title?: string | null
   canGoBack?: boolean
   canGoForward?: boolean
@@ -105,12 +106,12 @@ schema State {
 }
 const StateList = Schema.Struct({
   surfaces: Schema.mutable(Schema.Array(Schema.Struct({ ...State.fields, id: Schema.String }))),
-})
+}).check(Schema.makeFilter((list) => new Set(list.surfaces.map((surface) => surface.id)).size === list.surfaces.length))
 schema Navigation {
   id: string
   owner: string
   session: string
-  epoch: number
+  epoch: Epoch
   exists?: boolean
   foregrounded?: boolean
   paused?: boolean
@@ -126,8 +127,8 @@ schema Navigation {
   textZoom?: number | null
   pageScale?: number | null
 }
-schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: string | null }
-schema Closed { id: string; owner: string; session: string; epoch: number; reason: "profile-purged" }
+schema Crashed { id: string; owner: string; session: string; epoch: Epoch; didCrash: boolean; url: string | null }
+schema Closed { id: string; owner: string; session: string; epoch: Epoch; reason: "profile-purged" }
 schema Keyboard { visible: boolean; height: number }
 schema Bounds { x: number; y: number; width: number; height: number }
 schema Dock { supported: boolean; embedded: boolean; bounds: Bounds }

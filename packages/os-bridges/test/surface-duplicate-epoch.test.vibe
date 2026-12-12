@@ -1,0 +1,17 @@
+// spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"
+import { assert, it } from "@effect/vitest"
+import { surfaceStates } from "../src/bridges/surface.vibe"
+
+it.effect("one surface id appears once and an epoch is a whole non-negative count (spec/os/browser/surface/lifecycle.md, 'A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model')", () =>
+  effect {
+    const state = (id: string, epoch: number) => ({ id, exists: true, foregrounded: false, currentUrl: null, process: null, storage: null, owner: "o", session: "s", epoch })
+    const plugin = (surfaces: unknown) => ({ listSurfaceStates: async () => ({ surfaces }) }) as never
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const realm = { owner: "o", session: "s", epoch: 1 } as never
+    const ok = try promise(() => surfaceStates(realm, plugin([state("a", 1), state("b", 1)])))
+    assert.strictEqual(ok.surfaces.length, 2)
+    const dup = try promise(() => failureOf(surfaceStates(realm, plugin([state("a", 1), state("a", 1)]))))
+    assert.strictEqual(dup, "MalformedReply")
+    const fractional = try promise(() => failureOf(surfaceStates(realm, plugin([state("a", 1.5)]))))
+    assert.strictEqual(fractional, "MalformedReply")
+  })
