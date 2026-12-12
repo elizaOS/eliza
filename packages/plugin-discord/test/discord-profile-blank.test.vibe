@@ -1,0 +1,15 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordMessageAuthorProfile, resolveDiscordRoomProfile } from "../src/attachments.vibe"
+
+it('Refuse a room profile with no channel id (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  assert.strictEqual(resolveDiscordRoomProfile({ id: "   ", name: "general" }), null)
+  assert.deepStrictEqual(resolveDiscordRoomProfile({ id: " 123 ", name: " general " }), { channelId: "123", name: "general" })
+  const author = resolveDiscordMessageAuthorProfile({
+    id: " 42 ",
+    username: "   ",
+    displayName: " Ann ",
+    avatarURL: () => { throw new Error("no avatar") },
+  })
+  assert.deepStrictEqual(author, { userId: "42", username: "", displayName: "Ann" })
+})
