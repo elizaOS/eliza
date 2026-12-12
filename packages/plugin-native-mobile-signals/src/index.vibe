@@ -30,30 +30,33 @@ import { native } from capacitor
 
 export const MobileSignals = native
 
+const NonNegative = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))
+const Percent = Schema.Number.check(Schema.isFinite(), Schema.isBetween({ minimum: 0, maximum: 100 }))
+
 schema DeviceObservation {
   readonly source: "mobile_device"
   readonly platform: "android" | "ios" | "web"
-  readonly observedAt: number
+  readonly observedAt: NonNegative
   readonly idleState: "active" | "idle" | "locked" | "unknown" | null
-  readonly idleTimeSeconds: number | null
+  readonly idleTimeSeconds: NonNegative | null
 }
 
 schema HealthSleepSchema {
   readonly available: boolean
   readonly isSleeping: boolean
-  readonly asleepAt: number | null
-  readonly awakeAt: number | null
-  readonly durationMinutes: number | null
+  readonly asleepAt: NonNegative | null
+  readonly awakeAt: NonNegative | null
+  readonly durationMinutes: NonNegative | null
   readonly stage: string | null
 }
 
 schema HealthBiometricSchema {
-  readonly sampleAt: number | null
-  readonly heartRateBpm: number | null
-  readonly restingHeartRateBpm: number | null
-  readonly heartRateVariabilityMs: number | null
-  readonly respiratoryRate: number | null
-  readonly bloodOxygenPercent: number | null
+  readonly sampleAt: NonNegative | null
+  readonly heartRateBpm: NonNegative | null
+  readonly restingHeartRateBpm: NonNegative | null
+  readonly heartRateVariabilityMs: NonNegative | null
+  readonly respiratoryRate: NonNegative | null
+  readonly bloodOxygenPercent: Percent | null
 }
 
 schema HealthPermissionsSchema {
@@ -65,9 +68,9 @@ schema HealthObservation {
   readonly source: "mobile_health"
   readonly platform: "android" | "ios" | "web"
   readonly state: "idle" | "sleeping"
-  readonly observedAt: number
+  readonly observedAt: NonNegative
   readonly idleState: "active" | "idle" | "locked" | "unknown" | null
-  readonly idleTimeSeconds: number | null
+  readonly idleTimeSeconds: NonNegative | null
   readonly onBattery: boolean | null
   readonly healthSource: "healthkit" | "health_connect"
   readonly permissions: HealthPermissionsSchema
@@ -76,7 +79,7 @@ schema HealthObservation {
   readonly warnings: readonly string[]
 }
 
-schema Snapshot {
+export schema Snapshot {
   readonly supported: boolean
   readonly snapshot: DeviceObservation | null
   readonly healthSnapshot?: HealthObservation | null
