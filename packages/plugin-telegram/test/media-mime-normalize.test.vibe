@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { isAllowedMediaMime } from "../src/account/media-validation.vibe"
+
+it('Read an allowed media mime type past case, padding, and parameters (spec/telegram/conversation.md, Read and write a Telegram conversation)', () => {
+  assert.strictEqual(isAllowedMediaMime("Image/JPEG"), true)
+  assert.strictEqual(isAllowedMediaMime(" image/png "), true)
+  assert.strictEqual(isAllowedMediaMime("text/plain; charset=utf-8"), true)
+  assert.strictEqual(isAllowedMediaMime("application/x-msdownload"), false)
+  assert.strictEqual(isAllowedMediaMime(""), false)
+})

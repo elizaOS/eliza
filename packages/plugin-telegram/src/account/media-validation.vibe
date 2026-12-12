@@ -29,7 +29,8 @@ const extensionByMime: Readonly<Record<TelegramSendMediaMime, string>> = {
 }
 
 export function isAllowedMediaMime(mime: string): mime is TelegramMediaMime {
-  return allowedDownloadMimes.has(mime as TelegramMediaMime)
+  const normalized = mime.split(";")[0]?.trim().toLowerCase() ?? ""
+  return allowedDownloadMimes.has(normalized as TelegramMediaMime)
 }
 
 export function isJpegBytes(bytes: Uint8Array): boolean {
