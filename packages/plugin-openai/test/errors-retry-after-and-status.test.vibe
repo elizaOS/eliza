@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { ModelType } from "@elizaos/core"
 import {
   cooldownErrorForModel,
+  extractErrorBodyMessage,
   emitModelUsageEvent,
   isModelCoolingDown,
   isTransientProviderError,
@@ -39,6 +40,11 @@ it("OpenAI error helpers honor explicit retryAfterMs, handle NaN statusCode fall
     retryAfterMs: 60_000,
   })
   assert.strictEqual(isTransientProviderError(longRateLimit), false)
+  assert.strictEqual(extractErrorBodyMessage('{"error":{"code":"rate_limit","message":""}}'), undefined)
+  assert.strictEqual(extractErrorBodyMessage('{"error":{"code":429}}'), undefined)
+  assert.strictEqual(extractErrorBodyMessage('"upstream exploded"'), "upstream exploded")
+  assert.strictEqual(extractErrorBodyMessage('{"detail":"slow down"}'), "slow down")
+  assert.strictEqual(extractErrorBodyMessage("plain failure"), "plain failure")
 
   const cooldowns = new Map<string, number>()
   noteRateLimitCooldown(cooldowns, "gpt-5.5", longRateLimit, false)
