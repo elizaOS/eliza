@@ -200,7 +200,7 @@ const unboundModel: ReturnType<ModuleContext["binding"]> = {
   backend: { tag: "NoBackend" },
   account: { tag: "NoAccount" },
   embeddings: { tag: "NoEmbeddings" },
-  google: { gmailChanges: false, calendarEdits: false },
+  google: { gmailChanges: false, calendarEdits: false, driveChanges: false },
   credentialVersion: 0,
   cerebrasRoute: false,
   accountState: { tag: "Usable" },
