@@ -1,0 +1,10 @@
+// spec/kinds/agent.md, "A provider is offered in contexts to callers of a least role, and what it composes may be for the owner alone"
+import { assert, it } from "@effect/vitest"
+import { defineProvider } from "../src/kinds/provider.vibe"
+
+it.effect("a provider context is listed once and a blank context is not offered (spec/kinds/agent.md, 'A provider is offered in contexts to callers of a least role, and what it composes may be for the owner alone')", () =>
+  effect {
+    const provider = defineProvider({ instance: { name: "p", contexts: ["HomeView", "HomeView"], ownContexts: ["home_view", " ", "notes"], role: "user", ownerOnly: false } } as never, {} as never)
+    assert.deepStrictEqual(provider.contexts, ["home_view", "notes"])
+    assert.deepStrictEqual(provider.contextGate, { anyOf: ["home_view", "notes"] })
+  })
