@@ -1,0 +1,10 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { validateCharacter } from "../src/character-schema.vibe"
+
+it.effect("a whitespace-only character name or username is not a character identity (spec/core/runtime.md, "Story: Initialize an explicit host composition")", () =>
+  effect {
+    assert.strictEqual(validateCharacter({ name: "Eliza" }).success, true)
+    assert.strictEqual(validateCharacter({ name: "   " }).success, false)
+    assert.strictEqual(validateCharacter({ name: "Eliza", username: " " }).success, false)
+  })

@@ -222,9 +222,11 @@ export const characterSchema = z
     name: z
       .string()
       .min(1, "Character name is required")
+      .refine((value) => value.trim().length > 0, "Character name is required")
       .describe("The name of the character (e.g., \"Eliza\")"),
     username: z
       .string()
+      .refine((value) => value.trim().length > 0, "Character username cannot be blank")
       .optional()
       .describe("Username for the character on various platforms"),
     system: z
