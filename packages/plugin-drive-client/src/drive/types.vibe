@@ -1,0 +1,409 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+
+export const DRIVE_MIME_TYPES = {
+  folder: "application/vnd.google-apps.folder",
+  shortcut: "application/vnd.google-apps.shortcut",
+  doc: "application/vnd.google-apps.document",
+  sheet: "application/vnd.google-apps.spreadsheet",
+  slide: "application/vnd.google-apps.presentation",
+  drawing: "application/vnd.google-apps.drawing",
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  plainText: "text/plain",
+  markdown: "text/markdown",
+  html: "text/html",
+  odt: "application/vnd.oasis.opendocument.text",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  png: "image/png",
+  jpeg: "image/jpeg",
+  svg: "image/svg+xml",
+} as const
+
+export interface GoogleDriveConnection {
+  readonly configured: boolean
+  readonly connected: boolean
+  readonly reason: string
+  readonly connectionId: string | null
+  readonly grantedCapabilities: readonly string[]
+}
+
+export interface DriveAccount extends GoogleDriveConnection {
+  readonly label: string
+  readonly email: string | null
+}
+
+export interface DriveUser {
+  readonly displayName: string
+  readonly emailAddress: string | null
+  readonly photoLink: string | null
+  readonly me: boolean
+}
+
+export interface DriveFileCapabilities {
+  readonly canEdit: boolean
+  readonly canComment: boolean
+  readonly canShare: boolean
+  readonly canCopy: boolean
+  readonly canDelete: boolean
+  readonly canTrash: boolean
+  readonly canUntrash: boolean
+  readonly canDownload: boolean
+  readonly canRename: boolean
+  readonly canMoveItemWithinDrive: boolean
+  readonly canAddChildren: boolean
+  readonly canDeleteChildren: boolean
+}
+
+export interface DriveShortcutDetails {
+  readonly targetId: string
+  readonly targetMimeType: string | null
+}
+
+export interface DriveFile {
+  readonly id: string
+  readonly name: string
+  readonly mimeType: string
+  readonly size: number | null
+  readonly parents: readonly string[]
+  readonly driveId: string | null
+  readonly starred: boolean
+  readonly trashed: boolean
+  readonly shared: boolean
+  readonly ownedByMe: boolean
+  readonly createdTime: string | null
+  readonly modifiedTime: string | null
+  readonly modifiedByMeTime: string | null
+  readonly viewedByMeTime: string | null
+  readonly sharedWithMeTime: string | null
+  readonly headRevisionId: string | null
+  readonly description: string | null
+  readonly folderColorRgb: string | null
+  readonly webViewLink: string | null
+  readonly iconLink: string | null
+  readonly thumbnailLink: string | null
+  readonly hasThumbnail: boolean
+  readonly quotaBytesUsed: number | null
+  readonly owners: readonly DriveUser[]
+  readonly lastModifyingUser: DriveUser | null
+  readonly capabilities: DriveFileCapabilities | null
+  readonly shortcutDetails: DriveShortcutDetails | null
+  readonly exportLinks: Readonly<Record<string, string>> | null
+}
+
+export interface DriveSharedDriveCapabilities {
+  readonly canAddChildren: boolean
+  readonly canCopy: boolean
+  readonly canDeleteChildren: boolean
+  readonly canDeleteDrive: boolean
+  readonly canDownload: boolean
+  readonly canEdit: boolean
+  readonly canManageMembers: boolean
+  readonly canRename: boolean
+  readonly canRenameDrive: boolean
+  readonly canShare: boolean
+  readonly canTrashChildren: boolean
+}
+
+export interface DriveSharedDrive {
+  readonly id: string
+  readonly name: string
+  readonly colorRgb: string | null
+  readonly createdTime: string | null
+  readonly hidden: boolean
+  readonly capabilities: DriveSharedDriveCapabilities | null
+}
+
+export interface DriveStorageQuota {
+  readonly limit: number | null
+  readonly usage: number
+  readonly usageInDrive: number
+  readonly usageInDriveTrash: number
+}
+
+export interface DriveAbout {
+  readonly user: DriveUser | null
+  readonly storageQuota: DriveStorageQuota
+  readonly canCreateDrives: boolean
+  readonly folderColorPalette: readonly string[]
+  readonly exportFormats: Readonly<Record<string, readonly string[]>>
+  readonly importFormats: Readonly<Record<string, readonly string[]>>
+}
+
+export type DrivePermissionType = "user" | "group" | "domain" | "anyone"
+
+export type DrivePermissionRole =
+  | "owner"
+  | "organizer"
+  | "fileOrganizer"
+  | "writer"
+  | "commenter"
+  | "reader"
+
+export interface DrivePermission {
+  readonly id: string
+  readonly type: DrivePermissionType
+  readonly role: DrivePermissionRole
+  readonly emailAddress: string | null
+  readonly domain: string | null
+  readonly displayName: string | null
+  readonly photoLink: string | null
+  readonly allowFileDiscovery: boolean | null
+  readonly expirationTime: string | null
+  readonly deleted: boolean
+  readonly pendingOwner: boolean
+}
+
+export interface DriveAccessProposalRoleAndView {
+  readonly role: DrivePermissionRole
+  readonly view: string | null
+}
+
+export interface DriveAccessProposal {
+  readonly proposalId: string
+  readonly fileId: string
+  readonly requesterEmailAddress: string
+  readonly recipientEmailAddress: string | null
+  readonly requestMessage: string | null
+  readonly createTime: string | null
+  readonly rolesAndViews: readonly DriveAccessProposalRoleAndView[]
+}
+
+export interface DriveReply {
+  readonly id: string
+  readonly content: string
+  readonly htmlContent: string | null
+  readonly author: DriveUser | null
+  readonly createdTime: string | null
+  readonly modifiedTime: string | null
+  readonly action: string | null
+  readonly deleted: boolean
+}
+
+export interface DriveComment {
+  readonly id: string
+  readonly content: string
+  readonly htmlContent: string | null
+  readonly quotedFileContent: { readonly mimeType: string | null; readonly value: string } | null
+  readonly anchor: string | null
+  readonly author: DriveUser | null
+  readonly createdTime: string | null
+  readonly modifiedTime: string | null
+  readonly resolved: boolean
+  readonly deleted: boolean
+  readonly replies: readonly DriveReply[]
+}
+
+export interface DriveRevision {
+  readonly id: string
+  readonly mimeType: string | null
+  readonly modifiedTime: string | null
+  readonly keepForever: boolean
+  readonly size: number | null
+  readonly lastModifyingUser: DriveUser | null
+  readonly exportLinks: Readonly<Record<string, string>> | null
+}
+
+export interface DriveFileListPage {
+  readonly files: readonly DriveFile[]
+  readonly nextPageToken: string | null
+  readonly incompleteSearch: boolean
+}
+
+export interface DriveSharedDriveListPage {
+  readonly drives: readonly DriveSharedDrive[]
+  readonly nextPageToken: string | null
+}
+
+export interface DrivePermissionsPage {
+  readonly permissions: readonly DrivePermission[]
+  readonly nextPageToken: string | null
+}
+
+export interface DriveAccessProposalsPage {
+  readonly accessProposals: readonly DriveAccessProposal[]
+  readonly nextPageToken: string | null
+}
+
+export interface DriveCommentsPage {
+  readonly comments: readonly DriveComment[]
+  readonly nextPageToken: string | null
+}
+
+export interface DriveRevisionsPage {
+  readonly revisions: readonly DriveRevision[]
+  readonly nextPageToken: string | null
+}
+
+export interface DriveBinaryPayload {
+  readonly fileId: string
+  readonly mimeType: string
+  readonly size: number
+  readonly totalBytes: number
+  readonly rangeStart: number
+  readonly rangeEnd: number
+  readonly partial: boolean
+  readonly dataBase64: string
+  readonly sha256: string
+}
+
+export interface DriveExportPayload {
+  readonly fileId: string
+  readonly sourceMimeType: string | null
+  readonly mimeType: string
+  readonly size: number
+  readonly dataBase64: string
+  readonly sha256: string
+}
+
+export interface DriveDownloadPayload {
+  readonly fileId: string
+  readonly mimeType: string
+  readonly size: number
+  readonly dataBase64: string
+  readonly sha256: string
+}
+
+export interface DriveResumableSession {
+  readonly sessionToken: string
+  readonly totalBytes: number
+  readonly chunkQuantum: number
+  readonly maxChunkBytes: number
+}
+
+export interface DriveUploadChunkResult {
+  readonly complete: boolean
+  readonly uploadedBytes: number
+  readonly file: DriveFile | null
+}
+
+export type DriveSortOrder =
+  | "folder,name"
+  | "folder,name desc"
+  | "folder,modifiedTime desc"
+  | "modifiedByMeTime desc"
+  | "viewedByMeTime desc"
+  | "quotaBytesUsed desc"
+  | "sharedWithMeTime desc"
+  | "recency desc"
+
+export interface DriveListFilter {
+  readonly folderId?: string
+  readonly parentId?: string
+  readonly corpora?: "user" | "drive" | "allDrives"
+  readonly driveId?: string
+  readonly trashed?: boolean
+  readonly starred?: boolean
+  readonly sharedWithMe?: boolean
+  readonly mimeType?: string
+  readonly excludeFolder?: boolean
+  readonly excludeFolders?: boolean
+  readonly nameContains?: string
+  readonly fullTextContains?: string
+  readonly modifiedAfter?: string
+  readonly modifiedBefore?: string
+  readonly ownerEmail?: string
+  readonly writerEmail?: string
+  readonly readerEmail?: string
+  readonly orderBy?: DriveSortOrder
+  readonly pageSize?: number
+  readonly pageToken?: string
+}
+
+export interface DriveDocDocument {
+  readonly documentId: string
+  readonly title: string
+  readonly revisionId: string
+  readonly body: Readonly<Record<string, unknown>> | null
+  readonly tabs: readonly Readonly<Record<string, unknown>>[]
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+export interface DriveDocBatchUpdateResult {
+  readonly documentId: string
+  readonly revisionId: string | null
+  readonly replies: readonly Readonly<Record<string, unknown>>[]
+}
+
+export interface DriveSheetProperties {
+  readonly sheetId: number
+  readonly title: string
+  readonly index: number
+  readonly rowCount: number | null
+  readonly columnCount: number | null
+  readonly frozenRowCount: number | null
+  readonly frozenColumnCount: number | null
+}
+
+export interface DriveSheetSpreadsheet {
+  readonly spreadsheetId: string
+  readonly title: string
+  readonly locale: string | null
+  readonly timeZone: string | null
+  readonly sheets: readonly DriveSheetProperties[]
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+export interface DriveSheetValueRange {
+  readonly range: string
+  readonly majorDimension: "ROWS" | "COLUMNS"
+  readonly values: readonly (readonly (string | number | boolean | null)[])[]
+}
+
+export interface DriveSheetUpdateValuesResult {
+  readonly spreadsheetId: string
+  readonly updatedRange: string | null
+  readonly updatedRows: number
+  readonly updatedColumns: number
+  readonly updatedCells: number
+}
+
+export interface DriveSheetBatchUpdateResult {
+  readonly spreadsheetId: string
+  readonly replies: readonly Readonly<Record<string, unknown>>[]
+}
+
+export interface DriveSlideLayout {
+  readonly objectId: string
+  readonly name: string
+  readonly displayName: string
+}
+
+export interface DriveSlidePage {
+  readonly objectId: string
+  readonly isSkipped: boolean
+  readonly speakerNotesObjectId: string | null
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+export interface DriveSlidePresentation {
+  readonly presentationId: string
+  readonly title: string
+  readonly revisionId: string
+  readonly slides: readonly DriveSlidePage[]
+  readonly layouts: readonly DriveSlideLayout[]
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+export type DriveSlideThumbnailSize = "SMALL" | "MEDIUM" | "LARGE"
+
+export interface DriveSlideThumbnail {
+  readonly fileId: string
+  readonly pageObjectId: string
+  readonly size: number
+  readonly width: number
+  readonly height: number
+  readonly mimeType: string
+  readonly dataBase64: string
+  readonly sha256: string
+  readonly issuedAt: number
+  readonly expiresAt: number
+}
+
+export interface DriveSlideBatchUpdateResult {
+  readonly presentationId: string
+  readonly revisionId: string | null
+  readonly replies: readonly Readonly<Record<string, unknown>>[]
+}
