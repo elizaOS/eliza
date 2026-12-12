@@ -189,7 +189,8 @@ schema Route { scope: string; origin: string; ownerId: string; agentId: string; 
 schema Suspended { id: string; bindingHash: string; expiresAt: number; route: Route }
 schema OwnerFence { withdrawn: number; suspended: Suspended[] }
 const Tap = Schema.Record(Schema.String, Schema.Unknown)
-schema Channel { id: string; name: string; importance: number; blocked: boolean; groupBlocked: boolean }
+const Importance = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 }))
+schema Channel { id: string; name: string; importance: Importance; blocked: boolean; groupBlocked: boolean }
 schema Delivery { appEnabled: boolean; permissionGranted: boolean; interruption: "all" | "priority" | "alarms" | "none" | "unknown"; channels: Channel[]; scope: string }
 schema MirrorApp { packageName: string; label: string; preview: boolean; available: boolean }
 schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
