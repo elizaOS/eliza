@@ -1185,6 +1185,10 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     assert.strictEqual(supportsExtendedEffort("anthropic/claude-opus-4.7"), true)
     assert.strictEqual(supportsExtendedEffort("claude-opus-4.8"), true)
     assert.strictEqual(supportsExtendedEffort("claude-opus-4.6"), false)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.8-20260101"), true)
+    assert.strictEqual(supportsExtendedEffort("anthropic/claude-opus-4.7-20260101"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.6-20260101"), false)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.8-12345678"), false)
     const runtime = makeRuntime("https://api.anthropic.com/v1", {
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
