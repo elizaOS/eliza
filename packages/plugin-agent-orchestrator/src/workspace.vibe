@@ -8,6 +8,7 @@ module node {
   import { promisify } from "node:util"
 
   const execFileAsync = promisify(execFile)
+  export const patchArgs = ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"]
 
   /** @throws {never} */
   export function makeWorkspaceId(): string {
@@ -34,7 +35,7 @@ module node {
     let diff = ""
     for (const file of paths) {
       try {
-        await execGit(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-index", "--", "/dev/null", file], workdir)
+        await execGit([...patchArgs, "--no-index", "--", "/dev/null", file], workdir)
       } catch (error) {
         if (!(error instanceof Error) || !("code" in error) || error.code !== 1 || !("stdout" in error) || typeof error.stdout !== "string") throw error
         diff += error.stdout
@@ -94,6 +95,7 @@ import {
   joinWs,
   makeWorkspaceId,
   measureDirBytesNode,
+  patchArgs,
   removeDirNode,
   untrackedDiff,
 } from node
@@ -232,7 +234,7 @@ export effect function captureWorkspaceChangeSet(
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff --stat failed" }),
   })
   const rawDiff = paths.length === 0 ? "" : try tryPromise({
-    try: () => execGit(["--literal-pathspecs", "diff", "--relative", "--no-renames", "--no-ext-diff", ...rev, "--", ...paths], workdir).then((r) => r.stdout),
+    try: () => execGit([...patchArgs, "--relative", "--no-renames", ...rev, "--", ...paths], workdir).then((r) => r.stdout),
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff failed" }),
   })
   const newFiles = changedFiles.filter((file) => !trackedSet.has(file))

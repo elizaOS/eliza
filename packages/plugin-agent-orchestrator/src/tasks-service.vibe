@@ -501,7 +501,7 @@ export class OrchestratorTaskService extends Service {
     const nextTask: OrchestratorTaskRecord = {
       ...doc.task,
       completionCoordinatorSessionId: event.type === "reopenTask" ? undefined : doc.task.completionCoordinatorSessionId,
-      summary: newGeneration ? undefined : event.type === "reportCompletion" ? summary : doc.task.summary,
+      summary: newGeneration ? undefined : ["reportCompletion", "failValidation", "blockTask"].includes(event.type) ? summary : doc.task.summary,
       metadata: newGeneration
         ? { ...doc.task.metadata, acceptanceEvidence: undefined, attemptReflections: [] }
         : event.type === "reportCompletion" ? { ...doc.task.metadata, acceptanceEvidence: undefined } : doc.task.metadata,

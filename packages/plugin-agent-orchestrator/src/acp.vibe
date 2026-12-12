@@ -468,11 +468,49 @@ export function answerAcpPermission(preset: string, params: Readonly<Record<stri
   return chosen ? { outcome: { outcome: "selected", optionId: chosen.optionId } } : { outcome: { outcome: "cancelled" } }
 }
 
+const changeSetShape = Schema.Struct({
+  workdir: Schema.String,
+  branch: Schema.String,
+  baselineSha: Schema.NullOr(Schema.String),
+  changedFiles: Schema.Array(Schema.String),
+  diffStat: Schema.String,
+  diff: Schema.String,
+  truncated: Schema.Boolean,
+  artifactRef: Schema.optional(Schema.String),
+  capturedAt: Schema.Int,
+})
+
+export function readChangeSet(session: SessionInfo): WorkspaceChangeSet | undefined {
+  const raw = session.metadata.lastChangeSet
+  return Schema.is(changeSetShape)(raw) ? raw : undefined
+}
+
+interface NativeTaskReview {
+  readonly baseline: GitBaselineSnapshot
+  readonly sessionIds: readonly string[]
+}
+
+function completedReport(session: SessionInfo): CompletionEnvelope | undefined {
+  const report = session.metadata.lastCompletion
+  if (!Schema.is(CompletionEnvelope)(report) || report.status !== "completed"
+    || !report.changedFiles.length || !report.tests.length || !report.tests.every((test) => test.passed)) return undefined
+  return report
+}
+
+function patches(changes: WorkspaceChangeSet): Map<string, string> {
+  const byHeader = new Map<string, string>()
+  if (changes.truncated) return byHeader
+  for (const patch of changes.diff.split(/^diff --git /m).slice(1)) {
+    if (!/^Binary files /m.test(patch)) byHeader.set(patch.slice(0, patch.indexOf("\n")), patch)
+  }
+  return byHeader
+}
+
 interface NativeAcpSession {
   readonly client: AcpStdioClient
   readonly ready: Promise<string>
   releaseUnattachedWorker?: () => void
-  taskBaseline?: GitBaselineSnapshot
+  taskReview?: NativeTaskReview
   sessionId?: string
   chunks: string[]
 }
@@ -836,10 +874,10 @@ export class AcpService extends Service {
         reason: `Prompt failed for session ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`,
       }),
     })
+    const session = task ? native?.sessions.get(sessionId) : undefined
     const rawPrompt = effect {
-      const session = task && existing.metadata.singleLane === true ? native?.sessions.get(sessionId) : undefined
-      const baseline = native ? session?.taskBaseline ?? (try captureGitBaseline(existing.workdir)) : undefined
-      if (session && baseline) session.taskBaseline = baseline
+      const baseline = native ? session?.taskReview?.baseline ?? (try captureGitBaseline(existing.workdir)) : undefined
+      if (session && baseline && existing.metadata.singleLane === true) session.taskReview = { baseline, sessionIds: [sessionId] }
       const reply = try request
       const changes = baseline?.sha && reply.stopReason === "end_turn"
         ? captureWorkspaceChangeSet(existing.workdir, baseline) catch () => undefined
@@ -885,19 +923,26 @@ export class AcpService extends Service {
     const changes = reviewed && !reviewed.findings.some((finding) => finding.severity === "critical") ? result.changes : undefined
     const safeOutput = redactCodingMemoryText(result.output)
     const envelope = parseCompletionEnvelope(safeOutput)
-    const output = envelope?.summary ?? safeOutput
-    this.appendOutput(sessionId, output)
+    let output = envelope?.summary ?? safeOutput
     this.store.update(sessionId, {
       status: "ready",
       lastActivityAt: Date.now(),
       metadata: { ...settled.metadata, lastChangeSet: changes, lastCompletion: task && result.stopReason === "end_turn" ? envelope : undefined },
     })
-    this.emitSessionEvent(sessionId, "message", { text: output })
-    if (turnOutcome(result.stopReason === "end_turn" ? "EndTurn" : "CancelledTurn") === "TurnCompleted") {
-      if (task && tasks && task.lifecycle.generation === existing.metadata.taskGeneration && tasks.getLifecycleState(task.id)?.generation === task.lifecycle.generation) {
-        tasks.addMessage(task.id, { sessionId, senderKind: "sub_agent", direction: "stdout", content: cleanForChat(output) })
-        if (existing.metadata.singleLane === true && changes) try this.verifyTaskChanges([sessionId], changes)
+    const completed = turnOutcome(result.stopReason === "end_turn" ? "EndTurn" : "CancelledTurn") === "TurnCompleted"
+    if (completed && task && tasks && task.lifecycle.generation === existing.metadata.taskGeneration && tasks.getLifecycleState(task.id)?.generation === task.lifecycle.generation) {
+      tasks.addMessage(task.id, { sessionId, senderKind: "sub_agent", direction: "stdout", content: cleanForChat(output) })
+      const review = session?.taskReview
+      if (review && changes) {
+        const note = review.sessionIds.length === 1
+          ? try this.verifyTaskChanges(review.sessionIds, changes)
+          : try this.verifyWave(review)
+        if (note) output += `\n${note}`
       }
+    }
+    this.appendOutput(sessionId, output)
+    this.emitSessionEvent(sessionId, "message", { text: output })
+    if (completed) {
       this.emitSessionEvent(sessionId, "task_complete", { summary: output, stopReason: result.stopReason })
     } else {
       this.emitSessionEvent(sessionId, "stopped", { reason: `turn ended with ${result.stopReason}`, stopReason: result.stopReason })
@@ -911,28 +956,67 @@ export class AcpService extends Service {
     }
   }
 
-  effect verifyTaskChanges(sessionIds: readonly string[], changes: WorkspaceChangeSet): void!! {
+  effect verifyWave(review: NativeTaskReview): (string | undefined)!! {
+    if (!(this.transport instanceof NativeStdioAcpTransport) || !review.baseline.sha) return
+    const members = review.sessionIds.map((id) => this.store.get(id))
+    const first = members[0]
+    const tasks = taskServiceForRuntime(this.runtime)
+    const task = first?.taskId ? tasks?.getTask(first.taskId)?.task : undefined
+    if (!first || !tasks || !task || task.status !== "active" || task.paused) return
+    for (const member of members) {
+      if (!member || member.taskId !== task.id || member.metadata.taskGeneration !== task.lifecycle.generation
+        || member.workdir !== first.workdir || (member.status !== "completed" && member.status !== "ready")) return
+      const live = this.transport.sessions.get(member.id)
+      if (live && member.status === "ready") live.taskReview = review
+    }
+    const changes = captureWorkspaceChangeSet(first.workdir, review.baseline) catch () => undefined
+    if (!changes || tasks.getLifecycleState(task.id) !== task.lifecycle
+      || members.some((member, index) => this.store.get(review.sessionIds[index]) !== member)) return
+    if (this.store.list().some((session) => session.taskId === task.id && session.metadata.taskGeneration === task.lifecycle.generation
+      && !isSessionTerminal(session.status) && !review.sessionIds.includes(session.id))) return
+    const retired = members.find((member) => member?.status === "completed" && !completedReport(member))
+    if (retired) {
+      const summary = `Session ${retired.id} closed without a passing completion report. Inspect the changes, archive and reopen the task, then start a new coordinator.`
+      const saved = tasks.transitionTask(task.id, { type: "blockTask" }, summary) catch (failure) => {
+        this.runtime?.reportError("AcpService.verify", failure, { sessionId: retired.id, taskId: task.id })
+        return undefined
+      }
+      if (!saved) return
+      try this.finishReviewSessions(review.sessionIds)
+      return summary
+    }
+    return try this.verifyTaskChanges(review.sessionIds, changes)
+  }
+
+  private effect verifyTaskChanges(sessionIds: readonly string[], changes: WorkspaceChangeSet): (string | undefined)!! {
     const tasks = taskServiceForRuntime(this.runtime)
     const taskId = sessionIds[0] && this.store.get(sessionIds[0])?.taskId
     const task = taskId ? tasks?.getTask(taskId)?.task : undefined
     const coordinator = task?.completionCoordinatorSessionId
     if (!task || !tasks || !coordinator || !sessionIds.includes(coordinator) || !changes.diff) return
     const review = reviewDiff(changes)
-    if (review.findings.some((finding) => finding.severity === "critical")) return
-    if (sessionIds.length > 1) this.updateSessionMetadata(coordinator, { lastChangeSet: changes })
     if (!review.passed) return
     const reports: CompletionEnvelope[] = []
     const claimed = new Set<string>()
+    const current = sessionIds.length > 1 ? patches(changes) : undefined
     for (const id of sessionIds) {
       const session = this.store.get(id)
-      const report = session?.metadata.lastCompletion
-      if (!session || (session.status !== "completed" && session.status !== "ready") || session.taskId !== task.id || session.metadata.taskGeneration !== task.lifecycle.generation
-        || !Schema.is(CompletionEnvelope)(report) || report.status !== "completed"
-        || !report.changedFiles.length || !report.tests.length || !report.tests.every((test) => test.passed)) return
-      for (const file of report.changedFiles) claimed.add(file)
+      if (!session || (session.status !== "completed" && session.status !== "ready") || session.taskId !== task.id || session.metadata.taskGeneration !== task.lifecycle.generation) return
+      const report = completedReport(session)
+      if (!report) return
+      const original = current && readChangeSet(session)
+      const reported = original && patches(original)
+      for (const file of report.changedFiles) {
+        if (current) {
+          const header = `a/${file} b/${file}`
+          if (claimed.has(file) || !current.has(header) || current.get(header) !== reported?.get(header)) return
+        }
+        claimed.add(file)
+      }
       reports.push(report)
     }
     if (claimed.size !== changes.changedFiles.length || !changes.changedFiles.every((file) => claimed.has(file))) return
+    if (current) this.updateSessionMetadata(coordinator, { lastChangeSet: changes })
     const criteria = reports.flatMap((report) => report.criteria)
     if (!task.acceptanceCriteria.every((criterion) => criteria.some((entry) => entry.criterion === criterion && entry.satisfied && entry.evidence?.trim()))) return
     const summary = cleanForChat(reports.map((report) => report.summary).join("\n"))
@@ -942,13 +1026,33 @@ export class AcpService extends Service {
       changedFiles: changes.changedFiles,
       diffExcerpt: changes.diff,
       testSummary: JSON.stringify({ reportedTests: reports.flatMap((report) => report.tests), reportedEvidence: criteria }),
-    }) catch (failure) => {
-      this.runtime?.reportError("AcpService.verify", failure, { sessionId: coordinator, taskId: task.id })
-      return undefined
+    }) catch (failure) => ({ failure })
+    let note: string | undefined
+    let status: typeof task.status
+    if ("task" in validation) {
+      status = validation.task.task.status
+    } else {
+      const context = { sessionId: coordinator, taskId: task.id }
+      if (validation.failure.code !== "EVALUATION_FAILED") {
+        this.runtime?.reportError("AcpService.verify", validation.failure, context)
+        return
+      }
+      if (tasks.getLifecycleState(task.id) !== validating.task.lifecycle) return
+      const summary = "Independent verification was unavailable. No verdict was recorded."
+      const saved = tasks.transitionTask(task.id, { type: "failValidation" }, summary) catch (failure) => {
+        this.runtime?.reportError("AcpService.verify", failure, context)
+        return undefined
+      }
+      if (!saved) return
+      status = saved.task.status
+      note = summary
     }
-    if (validation && TERMINAL_TASK_STATUSES.has(validation.task.task.status)) {
-      for (const id of sessionIds) try Effect.ignore(tryPromise(() => this.finishSession(id, "completed")))
-    }
+    if (TERMINAL_TASK_STATUSES.has(status)) try this.finishReviewSessions(sessionIds)
+    return note
+  }
+
+  private effect finishReviewSessions(sessionIds: readonly string[]): void!! {
+    for (const id of sessionIds) try Effect.ignore(tryPromise(() => this.finishSession(id, "completed")))
   }
 
   async sendPrompt(sessionId: string, input: string, opts?: SendOptions): Promise<PromptResult> {

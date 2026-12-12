@@ -911,6 +911,10 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       assert.deepEqual([build.success, build.verification?.status], [true, "passed"])
       const emptySuite = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test" }))
       assert.deepEqual([emptySuite.success, emptySuite.verification?.status], [true, "no_tests"])
+      const junit = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test --test-reporter=junit" }))
+      assert.deepEqual([junit.success, junit.verification?.status], [true, "no_tests"])
+      const silent = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test --test-reporter=dot" }))
+      assert.deepEqual([silent.success, silent.verification], [true, undefined])
       const versionOnly = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test -v" }))
       assert.deepEqual([versionOnly.success, versionOnly.verification], [true, undefined])
 
@@ -1051,6 +1055,10 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         ["pnpm -F one -F two test", scope + "\nitems/one test: No test files found\nitems/two test: Tests 4 passed (4)", 0, "passed"],
         ["pnpm -F one -F two test", scope + "\nitems/one test: Tests 3 failed (3)\nitems/two test: Tests 4 passed (4)", 0, "failed"],
         ["pnpm -F one -F two test", "Scope: all 2 workspace projects\nitems/one test$ echo no tests found\nitems/two test: Tests 2 passed", 0, "passed"],
+        ["node --test --test-reporter=junit", "<!-- tests 3 -->\n<!-- pass 0 -->\n<!-- skipped 3 -->", 0, "no_tests"],
+        ["node --test --test-reporter=junit", "<!-- tests 3 -->\n<!-- pass 2 -->\n<!-- skipped 1 -->", 0, "passed"],
+        ["pnpm exec vibelang --noEmit -p .", "", 0, "passed"],
+        ["pnpm typecheck", "> app@1 typecheck /repo\n> vibelang --noEmit -p .", 0, "passed"],
         ["node --test", "# tests 0", 0, "no_tests"],
         ["node --test", "\x1b[34mℹ tests 0\x1b[39m", 0, "no_tests"],
         ["node --test", "ℹ tests 3\nℹ pass 0\nℹ skipped 3", 0, "no_tests"],
@@ -1067,6 +1075,12 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         ["cargo test", "running 0 tests\ntest result: ok. 0 passed; 0 failed\nrunning 4 tests\ntest result: ok. 4 passed; 0 failed", 0, "passed"],
         ["cargo test", "running 0 tests\ntest result: FAILED. 1 passed; 1 failed", 101, "failed"],
         ["pytest", "no tests ran in 0.01s", 5, "no_tests"],
+        ["python3 -m pytest -qq", "", 5, "no_tests"],
+        ["pnpm test", "", 5, "failed"],
+        ["pnpm --dir=app exec eslint src/main.ts", "", 1, "failed"],
+        ["eslint --no-warn-ignored src/main.ts", "1 error", 1, "failed"],
+        ["eslint --no-warn-ignored -f json src/main.ts", '[{"filePath":"/repo/src/main.ts","messages":[],"errorCount":0,"warningCount":0}]', 0, "passed"],
+        ["pnpm --filter=app exec tsc --noEmit", "", 0, "passed"],
         ["pytest -q", "1 skipped in 0.01s", 0, "no_tests"],
         ["pytest", "=== 3 skipped, 10 deselected in 0.07s ===", 0, "no_tests"],
         ["pytest", "=== 2 passed, 1 skipped in 0.19s ===", 0, "passed"],
@@ -1075,6 +1089,10 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         ["cargo test -v", "test result: ok. 1 passed; 0 failed", 0, "passed"],
         ["tsc -d", "", 0, "passed"],
         ["tsc -b -v", "Building project", 0, "passed"],
+        ["tsc -Build -V", "Building project", 0, "passed"],
+        ["tsc -d --noEmit --listFiles", "source.ts", 0, "passed"],
+        ["pnpm exec tsc --listFilesOnly false --noCheck false --noEmit", "", 0, "passed"],
+        ["tsc --version -V false --showConfig null --noEmit", "", 0, "passed"],
         ["pnpm exec vitest run -v", "Tests 2 passed (2)", 0, "passed"],
         ["pnpm test -v", "> example@1 test /repo\n> vitest run -v\nTests 2 passed (2)", 0, "passed"],
         ["pnpm test", "> example@1 test /repo\n> vitest -v\nvitest/5.1.0 darwin-arm64 node-v26.13.0\nTests 2 passed (2)", 0, "passed"],
@@ -1090,8 +1108,22 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         "tsc -v", "tsc --init", "eslint --print-config main.ts", "pytest --collectonly",
         "pnpm exec vitest -v", "pnpm exec jest -v", "pnpm exec eslint -v", "eslint --env-info",
         "pnpm exec tsc -b --dry tsconfig.json", "tsc --build -d", "tsc -b --clean", "tsc --help",
+        "pnpm exec tsc --showconfig -p tsconfig.json", "tsc -showConfig", "tsc --VERSION", "tsc -version",
+        "tsc -?", "tsc --H", "tsc --B --D", "tsc -Build -dry", "tsc -ListFilesOnly", "tsc --noCheck --noEmit",
+        "pnpm exec vibelang -v", "vibelang format --check", "vibelang --estree app.vibe",
+        "eslint --no-error-on-unmatched-pattern absent.js", "pnpm exec eslint --no-warn-ignored hidden.js",
+        "tsc --version false -v", "tsc @args.txt", "python3 -m pytest --markers", "pytest -VV",
+        "pnpm --filter=missing test",
       ]) {
         assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: "" }), undefined, command)
+      }
+      for (const [command, output] of [
+        ["pnpm typecheck -v", "> app@1 typecheck /repo\n> vibelang --noEmit -p . -v\n\nVibeLang 0.0.13 (TypeScript 7.1.0-dev)"],
+        ["pnpm typecheck --showconfig", "> app@1 typecheck /repo\n> tsc -p . --showconfig\n\n{}"],
+        ["eslint --no-error-on-unmatched-pattern -f json absent.js", "[]"],
+        ["pnpm exec eslint spec/console/index.md", "0:0 warning File ignored because no matching configuration was supplied"],
+      ]) {
+        assert.equal(shellVerificationReceipt({ command, exitCode: 0, output }), undefined, command)
       }
       assert.equal(shellVerificationReceipt({ command: "pnpm test -v", exitCode: 0, output: "> example@1 test /repo\n> vitest -v\n\nvitest/5.1.0 darwin-arm64 node-v26.13.0" }), undefined)
 

@@ -22,8 +22,8 @@ module node {
   }
 
   class JudgeAgentRuntime extends CoreAgentRuntime {
-    readonly judgeResponse: string
-    constructor(judgeResponse: string, settings?: Record<string, string>) {
+    readonly judgeResponse: string | (() => Promise<string>)
+    constructor(judgeResponse: string | (() => Promise<string>), settings?: Record<string, string>) {
       super({ logLevel: "fatal", character: { name: "Eliza", bio: [] }, settings })
       this.judgeResponse = judgeResponse
     }
@@ -32,13 +32,13 @@ module node {
       _params: CoreModelParamsMap[T],
       _provider?: string,
     ): Promise<R> {
-      const value: R = this.judgeResponse as never
+      const value: R = (typeof this.judgeResponse === "string" ? this.judgeResponse : await this.judgeResponse()) as never
       return value
     }
   }
 
   /** @throws {never} */
-  export function makeJudgeBaseRuntime(responseText: string, settings?: Record<string, string>): CoreIAgentRuntime {
+  export function makeJudgeBaseRuntime(responseText: string | (() => Promise<string>), settings?: Record<string, string>): CoreIAgentRuntime {
     const runtime = new JudgeAgentRuntime(responseText, settings)
     runtime.getSecret = () => undefined
     return runtime
@@ -796,7 +796,9 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   const afterCrash = acp.getSession("sess-real")
   const goal = "lane-one | lane-two"
   const criteria = generateDefaultAcceptanceCriteria(goal)
-  const launched = makeJudgeBaseRuntime(JSON.stringify({ passed: true, summary: "Both checked", satisfied: criteria, missing: [] }), {
+  const validVerdict = JSON.stringify({ passed: true, summary: "Both checked", satisfied: criteria, missing: [] })
+  let judge = async () => validVerdict
+  const launched = makeJudgeBaseRuntime(() => judge(), {
     ELIZA_ADMIN_ENTITY_ID: OWNER_ENTITY_ID,
     ELIZA_BACKEND_ROUTING: JSON.stringify({ allow: ["elizaos"] }),
     ELIZA_ELIZAOS_ACP_COMMAND: command,
@@ -868,13 +870,79 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
       parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one draft" },
     }))
     assert.deepStrictEqual([explicit.success, explicit.promptData?.status, explicit.promptData?.taskId, explicit.promptData?.taskStatus], [true, "ready", undefined, undefined])
+    const draftId = String(draft.promptData?.taskId)
+    const beforeReview = durable.getTask(draftId)!
+    judge = async () => "invalid-verdict-fixture"
+    const unavailable = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct"), undefined, {
+      parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one" },
+    }))
+    const unverified = durable.getTask(draftId)!
+    assert.deepStrictEqual([unavailable.success, unavailable.promptData?.taskStatus, unverified.task.status, unverified.task.lifecycle.autoVerifyAttempts,
+      unverified.task.metadata.acceptanceEvidence, unverified.decisions, unverified.task.lifecycle.retryCount],
+      [true, "active", "active", 1, undefined, beforeReview.decisions, 0])
+    assert.ok(!JSON.stringify([unavailable, unverified]).includes("invalid-verdict-fixture"))
+    const late = createDeferredPrompt()
+    judge = async () => (await late.wait()).output
+    const pending = try Effect.try(() => resumed.sendPrompt(String(draft.promptData?.sessionId), "lane-one"))
+    try tryPromise(() => late.started)
+    try durable.validateTaskEffect(draftId, { passed: false, summary: "Additional evidence needed" })
+    const newer = try durable.reportSessionCompletion(draftId, String(draft.promptData?.sessionId), "Corrected evidence")
+    try Effect.try(() => late.release({ output: "malformed", stopReason: "end_turn" }))
+    try tryPromise(() => pending)
+    assert.deepStrictEqual(durable.getTask(draftId), newer)
+    try durable.validateTaskEffect(draftId, { passed: false, summary: "Run the final review" })
+    judge = async () => validVerdict
     const corrected = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct"), undefined, {
       parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one" },
     }))
-    assert.deepStrictEqual([corrected.success, durable.getTask(String(draft.promptData?.taskId))?.task.status], [true, "done"])
+    assert.deepStrictEqual([corrected.success, durable.getTask(draftId)?.task.status, resumed.getCapacity().activeWorkers], [true, "done", 0])
     const afterRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
     assert.deepStrictEqual((afterRetry.data?.recentCodingChanges as { changedFiles: readonly string[] })?.changedFiles, ["one.ts"])
     assert.ok(afterRetry.text?.includes("+export const implemented = true"))
+    const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
+    workspaceGit(shared, "config", "diff.noprefix", "true")
+    writeTempFile(shared, "README.md", "owner change")
+    writeTempFile(shared, "private.ts", "owner notes")
+    const wave = try tryPromise(() => createTaskAction.handler(launched, makeMessage("complete both"), undefined, {
+      parameters: { agents: "lane-two | lane-one draft", workdir: shared, maxParallel: 1 },
+    }))
+    const waveId = String(wave.promptData?.taskId)
+    const [coordinator, contributor] = durable.getTask(waveId)!.sessions
+    assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
+    judge = async () => "invalid-verdict-fixture"
+    const correction = { action: "send", sessionId: contributor!.sessionId, input: "lane-one" }
+    writeTempFile(shared, "two.ts", "external edit")
+    const stale = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct once"), undefined, { parameters: correction }))
+    assert.deepStrictEqual([stale.promptData?.taskStatus, durable.getTask(waveId)?.task.lifecycle.autoVerifyAttempts], ["active", 0])
+    writeTempFile(shared, "two.ts", "export const implemented = true")
+    const deferred = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct draft"), undefined, { parameters: correction }))
+    const attempted = durable.getTask(waveId)!.task
+    assert.deepStrictEqual([deferred.success, deferred.promptData?.taskStatus, attempted.lifecycle.autoVerifyAttempts, attempted.metadata.acceptanceEvidence],
+      [true, "active", 1, undefined])
+    judge = async () => validVerdict
+    const delivered = try tryPromise(() => tasksAction.handler(launched, makeMessage("check both"), undefined, { parameters: correction }))
+    const finished = durable.getTask(waveId)!
+    assert.deepStrictEqual([delivered.success, delivered.promptData?.taskStatus, finished.task.status, finished.sessions.length, resumed.getCapacity().activeWorkers],
+      [true, "done", "done", 2, 0])
+    assert.deepStrictEqual((resumed.getSession(coordinator!.sessionId)?.metadata.lastChangeSet as { changedFiles: string[] })?.changedFiles, ["one.ts", "two.ts"])
+    const retiredDir = initTempGitRepo(makeTempDir("retired-", realPath(dir)))
+    const blocked = try tryPromise(() => createTaskAction.handler(launched, makeMessage("draft first"), undefined, {
+      parameters: { agents: "lane-one draft | lane-two", workdir: retiredDir, maxParallel: 1 },
+    }))
+    const retiredId = String(blocked.promptData?.taskId)
+    const retired = durable.getTask(retiredId)!
+    assert.deepStrictEqual([blocked.promptData?.taskStatus, retired.task.status, retired.task.lifecycle.autoVerifyAttempts,
+      retired.task.metadata.acceptanceEvidence, retired.decisions.length, resumed.getCapacity().activeWorkers],
+      ["blocked", "blocked", 0, undefined, 0, 0])
+    assert.ok(blocked.promptData?.verificationNote && blocked.promptData.verificationNote === retired.task.summary)
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId: retiredId } }))
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId: retiredId } }))
+    const replaced = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify"), undefined, {
+      parameters: { action: "spawn_agent", taskId: retiredId, task: "lane-reopen" },
+    }))
+    const replacement = durable.getTask(retiredId)!.task
+    assert.deepStrictEqual([replaced.promptData?.taskStatus, replacement.lifecycle.generation, replacement.completionCoordinatorSessionId],
+      ["done", retired.task.lifecycle.generation + 1, replaced.promptData?.sessionId])
     const nextDir = initTempGitRepo(makeTempDir("resume-", realPath(dir)))
     const started = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
       parameters: { action: "spawn_agent", task: "lane-one draft", workdir: nextDir },
