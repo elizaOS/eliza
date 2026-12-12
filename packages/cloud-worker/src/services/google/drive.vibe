@@ -38,6 +38,7 @@ import {
   assertResumableChunk,
   assertResumableUploadSize,
   assertRevisionCheckedEdit,
+  assertSheetBatchPasteAndRuleFormulasSafe,
   assertSheetWriteBytes,
   assertTrashRequest,
   assertValidMimeType,
@@ -1099,6 +1100,7 @@ effect function clearSheetValuesRoute(context: RouteContext) {
 effect function batchUpdateSheetRoute(context: RouteContext) {
   const fileId = try assertDriveId(context.params.fileId)
   const body = try jsonBody(context, sheetBatchUpdateBody)
+  try assertSheetBatchPasteAndRuleFormulasSafe(body.requests)
   const payload = { requests: body.requests }
   try assertSheetWriteBytes(new TextEncoder().encode(JSON.stringify(payload)).byteLength)
   const { grant } = try resolveGrant(context, "google.drive.write", body)
