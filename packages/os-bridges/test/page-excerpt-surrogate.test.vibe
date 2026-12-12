@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+import { assert, it } from "@effect/vitest"
+import { MAX_READING_EXCERPT } from "../src/bridges/page-reading.vibe"
+import { pageSourceExcerpt } from "../src/bridges/page-source.vibe"
+
+it.effect("an excerpt cut inside a character drops the half character (spec/os/browser/tabHost/reading.md, 'A sensitive page refuses Ask and an unavailable isolated world opens an empty review')", () =>
+  effect {
+    const source = "a".repeat(MAX_READING_EXCERPT - 1) + "\u{1F600}" + "b".repeat(10)
+    const excerpt = pageSourceExcerpt(source)
+    assert.strictEqual(excerpt?.truncated, true)
+    assert.strictEqual(excerpt?.text.length, MAX_READING_EXCERPT - 1)
+    assert.isFalse(/[\ud800-\udfff]/.test(excerpt?.text ?? ""))
+  })
