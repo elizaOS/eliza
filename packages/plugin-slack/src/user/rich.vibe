@@ -143,7 +143,7 @@ function textObjectOf(value: unknown, resolveText?: (value: string) => string): 
 }
 
 function positiveIntOf(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined
 }
 
 function confirmOf(value: unknown): SlackBlockConfirmView | undefined {
@@ -368,10 +368,12 @@ export function normalizeSlackAttachments(
 export function normalizeSlackFiles(rawFiles: readonly SlackRawFileRecord[] | null | undefined): readonly SlackFileView[] {
   if (!Array.isArray(rawFiles) || rawFiles.length === 0) return []
   const out: SlackFileView[] = []
+  const seenIds = new Set<string>()
   for (const [index, file] of rawFiles.entries()) {
     const name = cleanText(file.name) ?? cleanText(file.title)
     const id = cleanText(file.id) ?? (name === undefined ? undefined : `file_${index}`)
-    if (id === undefined || name === undefined) continue
+    if (id === undefined || name === undefined || seenIds.has(id)) continue
+    seenIds.add(id)
     const title = cleanText(file.title)
     const mimeType = cleanText(file.mimetype)
     const fileType = cleanText(file.filetype)

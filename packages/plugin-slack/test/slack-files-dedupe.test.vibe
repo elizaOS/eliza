@@ -1,0 +1,15 @@
+// spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"
+import { assert, it } from "@effect/vitest"
+import { normalizeSlackFiles } from "../src/user/rich.vibe"
+
+it('List each Slack file once and drop impossible image dimensions (spec/slack/reviewedSend.md, only once)', () => {
+  const files = normalizeSlackFiles([
+    { id: "f1", name: "a.png", original_w: 0, original_h: 600 },
+    { id: "f1", name: "a.png", original_w: 800, original_h: 600 },
+    { id: "f2", name: "b.png", original_w: 800, original_h: 600 },
+  ] as never)
+  assert.deepStrictEqual(files.map((file) => file.id), ["f1", "f2"])
+  assert.strictEqual(files[0]?.width, undefined)
+  assert.strictEqual(files[0]?.height, 600)
+  assert.strictEqual(files[1]?.width, 800)
+})
