@@ -45,6 +45,8 @@ const FOREIGN = 2
 const TAB_ID = /^[A-Za-z0-9_-]{1,80}$/
 const NAVIGATION_ID = /^[1-9][0-9]{0,15}$/
 
+const HttpStatus = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }))
+const LoadProgress = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }))
 schema TabState {
   session: string
   id: string
@@ -54,8 +56,8 @@ schema TabState {
   title?: string
   loading?: boolean
   committed?: boolean
-  httpStatus?: number
-  progress?: number
+  httpStatus?: HttpStatus
+  progress?: LoadProgress
   canBack?: boolean
   canForward?: boolean
   error?: string
