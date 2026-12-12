@@ -1,0 +1,24 @@
+// spec/os/android/deletionWindow.md, "A record waiting in its window is hidden from its list only while queued with its clock intact"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { hiddenRecords, parseDeletionsPending } from "../../src/bridges/deletion-window.vibe"
+
+const entry = (expiresAt: unknown, id: unknown) => ({
+  pending: [{ id: "op-1", kind: "message", phase: "queued", window: "open", expiresAt, target: { id } }],
+})
+
+effect function refused(expiresAt: unknown, id: unknown) {
+  const { cause } = try flip(parseDeletionsPending(entry(expiresAt, id)))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.live("A pending deletion names a whole non-negative expiry and a real record (spec/os/android/deletionWindow.md, \"A record waiting in its window is hidden from its list only while queued with its clock intact\")", () => effect {
+  assert.strictEqual(try refused(-5, "msg-1"), "malformed")
+  assert.strictEqual(try refused(1.5, "msg-1"), "malformed")
+  const parsed = try parseDeletionsPending(entry(1_800_000_000_000, ""))
+  assert.strictEqual(parsed.deletions[0]?.record, null)
+  assert.isFalse(hiddenRecords(parsed.deletions, "message").has(""))
+  const kept = try parseDeletionsPending(entry(1_800_000_000_000, "msg-1"))
+  assert.strictEqual(kept.deletions[0]?.record, "msg-1")
+  assert.isTrue(hiddenRecords(kept.deletions, "message").has("msg-1"))
+})
