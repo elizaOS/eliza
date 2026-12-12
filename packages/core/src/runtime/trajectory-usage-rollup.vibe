@@ -33,7 +33,7 @@ function emptyTotals(): TrajectoryUsageTotals {
 }
 
 function finiteOrZero(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0
 }
 
 function addMetrics(
