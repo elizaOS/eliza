@@ -1,0 +1,17 @@
+// spec/x/threads.md, "A thread reserves the quote URL budget on its first post and tracks exact remaining weighted text"
+import { assert, it } from "@effect/vitest"
+import { countTwitterWeightedLength, quoteThreadFirstChunkMaxLength, splitTweetContent } from "../src/limits-and-text.vibe"
+
+it.effect('Keep tweet splitting inside a real length bound when the caller names none (spec/x/threads.md, "A thread reserves the quote URL budget on its first post and tracks exact remaining weighted text")', effect () => {
+  const long = "word ".repeat(200).trim()
+  try Effect.try(() => {
+    for (const bound of [Number.NaN, -5, 0, Number.POSITIVE_INFINITY]) {
+      const chunks = splitTweetContent(long, bound, bound)
+      assert.isTrue(chunks.length > 1)
+      assert.isTrue(chunks.every((chunk) => countTwitterWeightedLength(chunk) <= 280))
+    }
+    assert.isTrue(splitTweetContent(long, 50.9).every((chunk) => countTwitterWeightedLength(chunk) <= 50))
+    assert.isTrue(quoteThreadFirstChunkMaxLength("123", Number.NaN) >= 1)
+    assert.isTrue(quoteThreadFirstChunkMaxLength("123", Number.NaN) <= 280)
+  })
+})
