@@ -1,0 +1,17 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/signals.vibe"
+
+it('Match screen events to the owner identity they were recorded under (spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range")', () => {
+  const window = { fromMs: 1000, untilMs: 10_000 }
+  const events = [
+    { subjectId: "ann", sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+    { subjectId: "   ", sourceId: "ios", fromMs: 1000, untilMs: 9000, appId: "com.example.notes", foreground: true },
+  ]
+  const padded = screenBreakdown(" ann ", window, events)
+  assert.strictEqual(padded.ownerId, "ann")
+  assert.strictEqual(padded.activeMs, 3000)
+  const blank = screenBreakdown("   ", window, events)
+  assert.strictEqual(blank.activeMs, 0)
+  assert.strictEqual(blank.signalCounts.ForegroundUse, 0)
+})
