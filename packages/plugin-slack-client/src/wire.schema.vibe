@@ -23,10 +23,10 @@ export const SlackConversationWire = Schema.Struct({
   topic: Schema.optionalKey(Text),
   purpose: Schema.optionalKey(Text),
   memberCount: Schema.optionalKey(Count),
-})
+}).check(Schema.makeFilter((conversation: { readonly unread: number; readonly mentions: number }) => conversation.mentions <= conversation.unread))
 export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
 
-export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
+export const SlackReactionWire = Schema.Struct({ name: Text, count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), mine: Schema.Boolean })
 export const SlackBlockConfirmWire = Schema.Struct({ title: Text, text: Text, confirm: Text, deny: Text })
 export const SlackBlockButtonWire = Schema.Struct({
   type: Schema.Literal("button"),
@@ -175,7 +175,8 @@ export const SlackDraftPhase = Schema.Literals(["open", "posting", "sent", "not_
 export const SlackDraftWire = Schema.Struct({
   id: Text, accountId: Text, teamName: Text, channel: Text, destination: Text, threadTs: Schema.optionalKey(Text),
   text: Text, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), phase: SlackDraftPhase, ts: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((draft: { readonly phase: string; readonly ts?: string }) =>
+  draft.phase === "sent" ? draft.ts !== undefined && /\S/.test(draft.ts) : draft.ts === undefined))
 export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWire) })
 export const SlackReviseWire = Schema.Struct({ text: Text })
 export const SlackApproveWire = Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })

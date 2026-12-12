@@ -1,0 +1,18 @@
+// spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+import { assert, it } from "@effect/vitest"
+import { SlackConversationWire, SlackDraftWire, SlackReactionWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Slack draft sent with no timestamp or unsent with one, or a conversation mentioning more than it holds unread (spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again")', effect () => {
+  const draft = { id: "d1", accountId: "a1", teamName: "Acme", channel: "C1", destination: "#general", text: "ship it", revision: 1, phase: "open" }
+  const conversation = { id: "C1", kind: "channel", name: "general", title: "General", latestTs: "1700000000.000100", lastRead: "1700000000.000000", counted: true, unread: 3, unreadAtLeast: false, mentions: 1, threadReplies: 0, muted: false }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(SlackDraftWire)(draft)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackDraftWire)({ ...draft, phase: "sent", ts: "1700000001.000100" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackDraftWire)({ ...draft, phase: "sent" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackDraftWire)({ ...draft, ts: "1700000001.000100" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackConversationWire)(conversation)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackConversationWire)({ ...conversation, unread: 1, mentions: 3 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SlackReactionWire)({ name: "wave", count: 1, mine: true })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SlackReactionWire)({ name: "wave", count: 0, mine: true })._tag, "None")
+  })
+})
