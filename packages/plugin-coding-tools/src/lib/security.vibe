@@ -1342,7 +1342,13 @@ export interface ShellVerificationReceipt {
   readonly exitCode: number
 }
 
-function verificationKind(command: string): string | undefined {
+interface ShellReport {
+  readonly command: string
+  readonly exitCode: number
+  readonly output: string
+}
+
+function verificationKind({ command, output, exitCode }: ShellReport): string | undefined {
   if (/[;&|<>#$`\r\n]/.test(command) || /^\s*\S*["']/.test(command)) return undefined
   const tokens = splitShellArgs(command)
   if (!tokens?.length || tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|listFilesOnly|collect-?only|print-config|showConfig|show-config|if-present|passWithNoTests|no-run)(?:=|$)|-[hV]$)/.test(token))) return undefined
@@ -1359,6 +1365,16 @@ function verificationKind(command: string): string | undefined {
     }
     packageScript = tokens[index] !== "exec"
     if (tokens[index] === "run" || tokens[index] === "exec") index++
+    if (runner === "pnpm" && exitCode === 0) {
+      const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token === "-F")
+      const script = tokens[index]
+      if (filtered && packageScript && script === "test" && !output.trim()) return undefined
+      if (output.includes("No projects") || output.includes("None of the selected packages")) {
+        const report = plainTerminalText(output).trim()
+        if (/^No projects (?:matched the filters|found) in "[^\r\n]+"$/.test(report)) return undefined
+        if (packageScript && report === `None of the selected packages has a "${script}" script`) return undefined
+      }
+    }
   } else if (/^python[3]?$/.test(runner) && tokens[1] === "-m") {
     index = 2
   }
@@ -1403,12 +1419,8 @@ function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
   return (completed ?? discovered) === false ? "no_tests" : undefined
 }
 
-export function shellVerificationReceipt(args: {
-  readonly command: string
-  readonly exitCode: number
-  readonly output: string
-}): ShellVerificationReceipt | undefined {
-  const kind = verificationKind(args.command)
+export function shellVerificationReceipt(args: ShellReport): ShellVerificationReceipt | undefined {
+  const kind = verificationKind(args)
   if (!kind) return undefined
   const problem = kind === "test" ? testSummaryProblem(args.output) : undefined
   return {
