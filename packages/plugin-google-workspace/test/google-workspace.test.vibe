@@ -262,7 +262,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         googleWorkspaceAction.handler(runtime, makeMessage(OWNER_ID, "workspace"), undefined, { parameters }),
       )
       const gmailSearch = try runAction({ action: "gmail_search", accountId: "work", query: "is:unread" })
-      const gmailSend = try runAction({ action: "gmail_send", accountId: "work", to: "ada@example.com", subject: "Hello", body: "Body", fromContact: false })
+      const gmailSend = try runAction({ action: "gmail_send", accountId: "work", to: "ada@example.com", subject: "Café ☕", body: "Body", fromContact: false })
       const gmailDraft = try runAction({ action: "gmail_draft", accountId: "work", to: "ada@example.com", subject: "Draft", body: "Draft body" })
       const calList = try runAction({ action: "calendar_list", accountId: "work", calendarId: "primary" })
       const calCreate = try runAction({ action: "calendar_create", accountId: "work", calendarId: "primary", summary: "Launch review", startIso: "2026-12-06T10:00:00Z", endIso: "2026-12-06T11:00:00Z" })
@@ -279,6 +279,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         }
         assert.deepStrictEqual(driveRead?.data, { value: "drive-file-contents" })
         assert.strictEqual(server.state.sentMessages.length, 1)
+        assert.include(atob(server.state.sentMessages[0]!.raw.replace(/-/g, "+").replace(/_/g, "/")), "Subject: =?UTF-8?B?Q2Fmw6kg4piV?=")
         assert.strictEqual(server.state.createdEvents.length, 1)
         assert.strictEqual(server.state.uploadedFiles.length, 1)
       })
