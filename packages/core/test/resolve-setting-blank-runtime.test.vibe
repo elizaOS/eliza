@@ -1,0 +1,13 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+import { assert, it } from "@effect/vitest"
+import { resolveSetting } from "../src/utils/environment.vibe"
+
+it('resolveSetting treats a blank runtime value as unset so env and defaults still apply (spec/core/environment.md, "Story: Cache environment reads with explicit invalidation")', () => {
+  const runtime = (value: string | boolean | number | null) => ({ getSetting: () => value })
+  assert.strictEqual(resolveSetting(runtime("   "), "KEY", { env: { KEY: "from-env" } }), "from-env")
+  assert.strictEqual(resolveSetting(runtime(""), "KEY", { env: {}, defaultValue: "fallback" }), "fallback")
+  assert.strictEqual(resolveSetting(runtime(Number.NaN), "KEY", { env: { KEY: "from-env" } }), "from-env")
+  assert.strictEqual(resolveSetting(runtime("  configured  "), "KEY", { env: { KEY: "from-env" } }), "configured")
+  assert.strictEqual(resolveSetting(runtime(false), "KEY", { env: { KEY: "from-env" } }), "false")
+  assert.strictEqual(resolveSetting(runtime(0), "KEY", { env: { KEY: "from-env" } }), "0")
+})

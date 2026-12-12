@@ -50,7 +50,13 @@ export function resolveSetting(
   options: ResolveSettingOptions = {},
 ): string | undefined {
   const fromRuntime = runtime?.getSetting(key)
-  if (fromRuntime !== undefined && fromRuntime !== null) {
+  if (typeof fromRuntime === "string" && fromRuntime.trim()) {
+    return fromRuntime.trim()
+  }
+  if (typeof fromRuntime === "boolean") {
+    return String(fromRuntime)
+  }
+  if (typeof fromRuntime === "number" && Number.isFinite(fromRuntime)) {
     return String(fromRuntime)
   }
   return readEnv(key, options)
