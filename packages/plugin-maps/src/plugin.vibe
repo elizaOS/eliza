@@ -89,7 +89,9 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
 function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
   if (value === undefined) return undefined
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
-  return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
+  if (normalized === "") return undefined
+  const named = normalized === "driving" ? "drive" : normalized === "walking" ? "walk" : normalized === "cycling" || normalized === "bike" ? "bicycle" : normalized
+  return Schema.is(TravelMode)(named) ? named : "invalid"
 }
 
 function refuseTravelMode(): ActionResult {

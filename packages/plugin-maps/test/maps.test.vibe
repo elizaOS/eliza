@@ -463,8 +463,8 @@ layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Map
     const between = { origin: "Ferry Building", destination: "Coit Tower" }
     const readReply = Schema.decodeUnknownEffect(Schema.Struct({ text: Schema.String }))
     const first = bodies.length
-    const walk = try send("How far to walk from the Ferry Building to Coit Tower?", "MAPS_ROUTE", { ...between, travelMode: " WaLK " }, "Here is the walking route.")
-    const drive = try send("How far to drive between the same places?", "MAPS_ROUTE", { ...between, travelMode: " DRIVE " }, "Here is the driving route.")
+    const walk = try send("How far to walk from the Ferry Building to Coit Tower?", "MAPS_ROUTE", { ...between, travelMode: " walking " }, "Here is the walking route.")
+    const drive = try send("How far to drive between the same places?", "MAPS_ROUTE", { ...between, travelMode: " driving " }, "Here is the driving route.")
     const refused = try send("How far by transit between the same places?", "MAPS_ROUTE", { ...between, travelMode: " TRANSIT " }, "Cloud Maps does not plan transit routes.")
     const directions = try send("Give me walking directions to Coit Tower.", "MAPS_NAVIGATION_START", { destination: between.destination, travelMode: " WALk " }, "Here are walking directions to Coit Tower.")
     const cards = recognizedMapsCards((try readReply(directions.body)).text).map(({ card }) => card)
