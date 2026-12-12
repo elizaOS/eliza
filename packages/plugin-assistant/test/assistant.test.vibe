@@ -1266,6 +1266,21 @@ it.effect('Check-ins come at the times I chose: the morning one at eight until I
     try stateOwnerZone("pacific")
     try followOwnerClock("s10")
     try equal(rowsOf(seen, checkinKind).filter((row) => row.status === "Scheduled").map((row) => row.trigger), [cron("0 22 * * *", "America/Los_Angeles"), cron("45 6 * * *", "America/Los_Angeles")])
+    seen.tasks.set("orphan-1", { taskId: "orphan-1", kind: checkinKind, promptInstructions: "Night check-in", trigger: cron("0 3 * * *", "America/Los_Angeles"), metadata: { checkin: "night" }, status: "Scheduled", revision: 1, key: "orphan-1" })
+    try reconcileCheckins("s11")
+    try equal([seen.tasks.get("orphan-1")?.status, rowsOf(seen, checkinKind).filter((row) => row.status === "Scheduled").length], ["Dismissed", 2])
+  }
+})
+
+it.effect('A check-in task left unrecorded by a failed reconcile is adopted on the retry, not dismissed into switching the slot off (spec/assistant/checkin.md, "Story: Check in on me at the times I chose")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    seen.tasks.set("task-1", { taskId: "task-1", kind: checkinKind, promptInstructions: "Morning check-in", trigger: { kind: "cron", expression: "30 7 * * *", tz: "America/New_York" }, metadata: { checkin: "morning" }, status: "Scheduled", revision: 1, key: "checkin:morning" })
+    const chosen = try setCheckinTimes({ morning: "07:30", night: "22:00" }, "r1")
+    try reconcileCheckins("r2")
+    try reconcileCheckins("r3")
+    try equal([chosen.success, try checkinSchedules(), rowsOf(seen, checkinKind).map((row) => [row.metadata.checkin, row.status])],
+      [true, { morning: "07:30", night: "22:00" }, [["morning", "Scheduled"], ["night", "Scheduled"]]])
   }
 })
 
