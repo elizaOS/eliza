@@ -187,8 +187,18 @@ effect function resolveOutboundAttachmentBytes(
       "outbound attachment URL is empty",
     )
   }
-  const maxBytes = opts.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_OUTBOUND_TIMEOUT_MS
+  const requestedMaxBytes = opts.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+  if (typeof requestedMaxBytes !== "number" || !Number.isFinite(requestedMaxBytes) || requestedMaxBytes < 0) {
+    throw new MediaFetchError(
+      "invalid_response",
+      `Failed to fetch media from ${trimmed}: maxBytes must be a non-negative finite number`,
+    )
+  }
+  const maxBytes = Math.floor(requestedMaxBytes)
+  const requestedTimeoutMs = opts.timeoutMs
+  const timeoutMs = typeof requestedTimeoutMs !== "number" || !Number.isFinite(requestedTimeoutMs) || requestedTimeoutMs <= 0
+    ? DEFAULT_OUTBOUND_TIMEOUT_MS
+    : Math.min(Math.max(1, Math.floor(requestedTimeoutMs)), 2_147_483_647)
 
   if (isDataUrl(trimmed)) {
     return try decodeDataUrl(trimmed, maxBytes)
