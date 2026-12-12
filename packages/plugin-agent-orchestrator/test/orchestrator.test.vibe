@@ -1030,6 +1030,12 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
   const held = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
     parameters: { action: "create", agents: "Build packages/i/src/z.ts and get cut off | Build packages/j/src/w.ts", maxParallel: 1, workdir },
   }))
+  const malformedDeps = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
+    parameters: { action: "create", agents: "Build packages/k/src/a.ts | Build packages/l/src/b.ts", dependencies: { "lane-2": 5 }, maxParallel: 1, workdir },
+  }))
+  const fractionalCap = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
+    parameters: { action: "create", agents: "Build packages/m/src/c.ts and get cut off | Build packages/n/src/d.ts", maxParallel: 1.5, workdir },
+  }))
   try Effect.try(() => {
     const releasedSessions = (released.data as { sessions: { laneId: string; ok: boolean; status: string }[] }).sessions
     assert.strictEqual(released.success, true)
@@ -1039,6 +1045,9 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     assert.deepStrictEqual((held.data as { notLaunchedLaneIds: string[] }).notLaunchedLaneIds, ["lane-2"])
     assert.deepStrictEqual((held.promptData as { capHeldLaneIds: string[] }).capHeldLaneIds, ["lane-2"])
     assert.match(held.text ?? "", /lane-2 not launched: held by the wave's concurrency cap: 1 of 1 lanes were still active/)
+    assert.strictEqual(malformedDeps.success, false)
+    assert.strictEqual((malformedDeps.data as { code: string }).code, "LANE_DEPENDENCY_INVALID")
+    assert.deepStrictEqual((fractionalCap.data as { notLaunchedLaneIds: string[] }).notLaunchedLaneIds, ["lane-2"])
     assert.deepStrictEqual(waves.getWaveStatuses(), [])
   })
 })
