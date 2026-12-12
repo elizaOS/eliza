@@ -10,6 +10,9 @@ type ByteSizeFormatterOptions = {
   tbPrecision?: number
 }
 
+const safePrecision = (value: number): number =>
+  Number.isFinite(value) && value >= 0 && value <= 100 ? Math.trunc(value) : 1
+
 export function formatByteSize(
   bytes: number | null | undefined,
   options: ByteSizeFormatterOptions = {},
@@ -28,10 +31,10 @@ export function formatByteSize(
   }
 
   const units = [
-    { size: 1024 ** 4, suffix: "TB", precision: tbPrecision },
-    { size: 1024 ** 3, suffix: "GB", precision: gbPrecision },
-    { size: 1024 ** 2, suffix: "MB", precision: mbPrecision },
-    { size: 1024, suffix: "KB", precision: kbPrecision },
+    { size: 1024 ** 4, suffix: "TB", precision: safePrecision(tbPrecision) },
+    { size: 1024 ** 3, suffix: "GB", precision: safePrecision(gbPrecision) },
+    { size: 1024 ** 2, suffix: "MB", precision: safePrecision(mbPrecision) },
+    { size: 1024, suffix: "KB", precision: safePrecision(kbPrecision) },
   ]
   for (const [index, unit] of units.entries()) {
     if (bytes < unit.size) continue
