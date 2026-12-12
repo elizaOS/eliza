@@ -348,6 +348,12 @@ export function verifyModelSummaryOutput(raw: string): VerifiedModelSummary {
   return { outcome: "ModelClear", summary: sanitized }
 }
 
+export function digestLabel(value: string | undefined): string | null {
+  if (value === undefined || boundaryMarkerPattern.test(value) || detectSuspiciousPatterns(value).length > 0) return null
+  const sanitized = sanitizeNotificationSummary(value)
+  return sanitized === "" || boundaryMarkerPattern.test(sanitized) ? null : sanitized
+}
+
 export function buildDeterministicNotificationSummary(notice: NotificationSummaryPayload): string {
   const primary = [notice.bigText, notice.text, notice.subText]
     .map((value) => (value ?? "").trim())
