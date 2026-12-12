@@ -6,6 +6,7 @@ import { Schemas as ConversationSchemas, type ChatKind, type RequestState, type 
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const signalMaxReadLimit = 50
 export const signalMaxMessageChars = 4096
@@ -41,7 +42,7 @@ export const SignalAttachmentMimeWire = Schema.Literals([
 ])
 
 export const SignalAttachmentWire = Schema.Struct({
-  id: Text,
+  id: NonBlank,
   mime: SignalAttachmentMimeWire,
   size: Count,
   fileName: Schema.optionalKey(Text),
@@ -53,7 +54,7 @@ export const SignalAttachmentWire = Schema.Struct({
 })
 
 export const SignalAttachmentDataWire = Schema.Struct({
-  id: Text,
+  id: NonBlank,
   mime: SignalAttachmentMimeWire,
   base64: Text,
   fileName: Schema.optionalKey(Text),
@@ -62,14 +63,14 @@ export const SignalAttachmentDataWire = Schema.Struct({
 })
 
 export const SignalReactionWire = Schema.Struct({
-  emoji: Text,
-  count: Count,
+  emoji: NonBlank,
+  count: Positive,
   chosen: Schema.Boolean,
 })
 
 export const SignalQuoteWire = Schema.Struct({
   id: Positive,
-  author: Text,
+  author: NonBlank,
   text: Text,
 })
 
@@ -78,7 +79,7 @@ export const SignalReceiptStatusWire = Schema.Literals(["sending", "sent", "deli
 export const SignalMessageWire = Schema.Struct({
   id: Positive,
   chat: SignalChatIdWire,
-  senderId: Text,
+  senderId: NonBlank,
   senderName: Schema.optionalKey(Text),
   timestamp: Count,
   text: Text,
@@ -97,7 +98,7 @@ export const SignalMessageWire = Schema.Struct({
 })
 
 export const SignalGroupMemberWire = Schema.Struct({
-  aci: Text,
+  aci: NonBlank,
   name: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   role: Schema.Literals(["member", "admin"]),
@@ -108,7 +109,7 @@ export const SignalChatWire = Schema.Struct({
   title: Text,
   kind: ConversationSchemas.ChatKind,
   phone: Schema.optionalKey(Text),
-  aci: Schema.optionalKey(Text),
+  aci: Schema.optionalKey(NonBlank),
   unread: Count,
   pinned: Schema.Boolean,
   muted: Schema.Boolean,
@@ -150,7 +151,7 @@ export const SignalSafetyNumberWire = Schema.Struct({
 })
 
 export const SignalAccountProfileWire = Schema.Struct({
-  aci: Text,
+  aci: NonBlank,
   pni: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   displayName: Text,
