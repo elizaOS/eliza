@@ -21,13 +21,14 @@ const AgentAttemptId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z
 const Claim = Schema.Struct({ attemptId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), agentAttemptId: Schema.optionalKey(AgentAttemptId) })
 export type DeviceClaim = typeof Claim.Type
 
-const Evidence = Schema.Struct({ code: Schema.optionalKey(Schema.String), result: Schema.optionalKey(Schema.Unknown) })
+const Named = Schema.String.check(Schema.isPattern(/\S/))
+const Evidence = Schema.Struct({ code: Schema.optionalKey(Named), result: Schema.optionalKey(Schema.Unknown) })
 export type Evidence = typeof Evidence.Type
 
 const Entry = Schema.Struct({
-  proposalId: Schema.String, revision: Schema.Int, ownerId: Schema.String, agentId: Schema.String, origin: Schema.String,
-  installationId: Schema.String, enrollmentId: Schema.String, digest: Schema.String, operationId: Schema.String,
-  operation: Schema.String, attempt: Schema.Unknown, evidence: Evidence, acknowledged: Schema.Boolean, agentAttemptId: Schema.optionalKey(AgentAttemptId),
+  proposalId: Named, revision: Schema.Int, ownerId: Named, agentId: Named, origin: Named,
+  installationId: Named, enrollmentId: Named, digest: Named, operationId: Named,
+  operation: Named, attempt: Schema.Unknown, evidence: Evidence, acknowledged: Schema.Boolean, agentAttemptId: Schema.optionalKey(AgentAttemptId),
 })
 export type JournalEntry = typeof Entry.Type
 
@@ -138,11 +139,11 @@ const decodeEntry = Schema.decodeUnknownOption(Entry)
 const decodeClaimed = Schema.decodeUnknownOption(Claim)
 const decodeAnswer = Schema.decodeUnknownOption(Schema.Union([
   Schema.Struct({ kind: Schema.Literal("applied"), result: Schema.optionalKey(Schema.Unknown) }),
-  Schema.Struct({ kind: Schema.Literal("refused"), code: Schema.String, result: Schema.optionalKey(Schema.Unknown) }),
+  Schema.Struct({ kind: Schema.Literal("refused"), code: Named, result: Schema.optionalKey(Schema.Unknown) }),
 ]))
 const decodeReadback = Schema.decodeUnknownOption(Schema.Union([
   Schema.Struct({ kind: Schema.Literal("found"), result: Schema.optionalKey(Schema.Unknown) }),
-  Schema.Struct({ kind: Schema.Literal("refused"), code: Schema.optionalKey(Schema.String), result: Schema.optionalKey(Schema.Unknown) }),
+  Schema.Struct({ kind: Schema.Literal("refused"), code: Schema.optionalKey(Named), result: Schema.optionalKey(Schema.Unknown) }),
 ]))
 
 export error JournalLost { proposalId: string }
