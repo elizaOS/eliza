@@ -238,8 +238,8 @@ public final class AgentConfig {
       launch.put("timeZone", zone);
     }
     if (host.containsKey("hostContextRevision")) launch.put("hostContextRevision", positiveInteger(host.get("hostContextRevision"), "hostContextRevision"));
-    if (host.containsKey("privacy")) launch.put("privacy", switches(host.get("privacy"), "secretSwap", "piiSwap"));
-    if (host.containsKey("google")) launch.put("google", googleSwitches(host.get("google")));
+    if (host.containsKey("privacy")) launch.put("privacy", switches(host, "privacy", "secretSwap", "piiSwap", "localPiiRedaction"));
+    if (host.containsKey("google")) launch.put("google", switches(host, "google", "gmailChanges", "calendarEdits", "driveChanges"));
     if (host.containsKey("retention")) launch.put("retention", retention(host.get("retention")));
     if (host.containsKey("environment")) launch.put("environment", environment(host.get("environment")));
     return launch;
@@ -337,20 +337,14 @@ public final class AgentConfig {
     return out;
   }
 
-  private static Map<String, Object> switches(Object value, String first, String second) throws Refused {
-    Map<String, Object> switches = exact(value, Set.of(first, second), first + " and " + second);
-    if (!(switches.get(first) instanceof Boolean) || !(switches.get(second) instanceof Boolean)) throw new Refused("The agent " + first + " and " + second + " are true or false");
-    return ordered(first, switches.get(first), second, switches.get(second));
-  }
-
-  private static Map<String, Object> googleSwitches(Object value) throws Refused {
-    Map<String, Object> switches = exactOptional(value, Set.of("gmailChanges", "calendarEdits", "driveChanges"), "google");
-    if (!(switches.get("gmailChanges") instanceof Boolean) || !(switches.get("calendarEdits") instanceof Boolean))
-      throw new Refused("The agent gmailChanges and calendarEdits are true or false");
-    Map<String, Object> out = ordered("gmailChanges", switches.get("gmailChanges"), "calendarEdits", switches.get("calendarEdits"));
-    if (switches.containsKey("driveChanges")) {
-      if (!(switches.get("driveChanges") instanceof Boolean)) throw new Refused("The agent driveChanges is true or false");
-      out.put("driveChanges", switches.get("driveChanges"));
+  private static Map<String, Object> switches(Map<String, Object> host, String key, String first, String second, String optional) throws Refused {
+    Map<String, Object> switches = exactOptional(host.get(key), Set.of(first, second, optional), key);
+    if (!(switches.get(first) instanceof Boolean) || !(switches.get(second) instanceof Boolean))
+      throw new Refused("The agent " + first + " and " + second + " are true or false");
+    Map<String, Object> out = ordered(first, switches.get(first), second, switches.get(second));
+    if (switches.containsKey(optional)) {
+      if (!(switches.get(optional) instanceof Boolean)) throw new Refused("The agent " + optional + " is true or false");
+      out.put(optional, switches.get(optional));
     }
     return out;
   }

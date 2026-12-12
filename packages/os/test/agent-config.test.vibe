@@ -181,7 +181,7 @@ const ADMITTED: readonly { readonly name: string; readonly files: Files; readonl
   },
   {
     name: "schema 1 cloud record",
-    files: files({ ...HOST, cloud: { baseUrl: "https://cloud.example" } }),
+    files: files({ ...HOST, cloud: { baseUrl: "https://cloud.example" }, privacy: { secretSwap: false, piiSwap: false, localPiiRedaction: true } }),
     ask: { account: ACCOUNT, frame: { token: "launch-token", epoch: 1, credential: { version: 1, value: "device-key" } } },
   },
   {
@@ -216,6 +216,7 @@ const ADMITTED: readonly { readonly name: string; readonly files: Files; readonl
 ]
 
 const REFUSED: readonly { readonly name: string; readonly files: Files }[] = [
+  { name: "a nonboolean local privacy switch", files: files({ ...OWN_KEY_HOST, privacy: { secretSwap: false, piiSwap: false, localPiiRedaction: "true" } }) },
   { name: "a host file over 256 KiB", files: { ...files(HOST), host: JSON.stringify({ ...HOST, cloud: { baseUrl: "https://cloud.example" } }) + " ".repeat(262_144) } },
   { name: "a host file with a UTF-8 byte order mark", files: { ...files(HOST), host: `\uFEFF${JSON.stringify({ ...HOST, model: { backend: "none" } })}` } },
   { name: "a schema 2 policy", files: files({ ...HOST, cloud: { baseUrl: "https://cloud.example" } }, CHARACTER, { ...POLICY, schema: 2 }) },
@@ -297,6 +298,7 @@ it.effect(`Start my agent with my character, policy and model: the service and t
     )
     assert.strictEqual(fullDocument.hostContextRevision, Number.MAX_SAFE_INTEGER)
     const recordDocument = try decodeLaunchDocument((try admittedAnswer(record)).document)
+    assert.deepStrictEqual(recordDocument.privacy, { secretSwap: false, piiSwap: false, localPiiRedaction: true })
     assert.deepStrictEqual([recordDocument.model, recordDocument.timeZone, recordDocument.hostContextRevision],
       [{ backend: "cloud", cloudBaseUrl: "https://cloud.example", smallModel: "", largeModel: "", imageModel: "" }, "Asia/Tokyo", undefined])
     // spec/os/agentService/config.md, "A launch carries the Google consent the owner saved, else the host file's"

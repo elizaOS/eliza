@@ -1,12 +1,12 @@
 # Local models
 
-The device keeps a curated catalog of models it may run. A model is
-downloaded, verified and installed; assigned to the model slots the agent
-uses (small and large text, embeddings, speech output, transcription,
-and local PII routing and detection);
-and one installed model is active, loaded into the inference engine. The
-agent host's model settings read this state; a client changes it only
-through these events.
+The device keeps a curated catalog of models it may run. The owner can
+download, verify and install a model and assign it to one or more slots.
+The slots cover small and large text, embeddings, speech output,
+transcription, local PII routing and local PII detection. At most one
+installed chat model can be active in the text engine. The agent host
+reads this state through model settings. Clients change it through the
+events below.
 
 Each catalog model has a role: a chat model serves the text, embedding
 and speech slots, an embedding model only the embedding slot, a PII router

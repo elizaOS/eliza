@@ -124,7 +124,7 @@ module node {
   }
 
   function privacyOf({ privacy }: LaunchDocument): Privacy {
-    return privacy?.secretSwap || privacy?.piiSwap ? { kind: "on", plugin: privacyPlugin(privacy) } : { kind: "off" }
+    return privacy?.secretSwap || privacy?.piiSwap || privacy?.localPiiRedaction ? { kind: "on", plugin: privacyPlugin(privacy) } : { kind: "off" }
   }
 
   function hostedSources(input: StartAgentInput): { bundled: ReadonlyMap<string, AgentPlugin>; modules: Map<string, ModuleFactory<never>> } | undefined {
