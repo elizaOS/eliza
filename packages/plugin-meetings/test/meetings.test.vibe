@@ -263,6 +263,10 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       const parsedTranscript = row ? readTranscriptRow(row) : null
       try Effect.try(() => assert.ok(parsedTranscript !== null && parsedTranscript.status === "ready"))
       try Effect.try(() => assert.ok(parsedTranscript !== null && parsedTranscript.segments.length >= 1))
+      for (const malformed of ["{}", "[]", '{"segments":"x"}', '{"id":"t","status":"ready","segments":[{}]}', '{"id":"t","status":"ready","segments":[{"text":"hi","startMs":"0"}]}']) {
+        const malformedRow = { content: { text: "", transcript: malformed } } as unknown as Memory
+        try Effect.try(() => assert.strictEqual(readTranscriptRow(malformedRow), null))
+      }
       try Effect.try(() => assert.strictEqual(docs.length, 1))
 
       const cloudEnv = try makeRuntime({ ELIZAOS_CLOUD_ENABLED: true })
