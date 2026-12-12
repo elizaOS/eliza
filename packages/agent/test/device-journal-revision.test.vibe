@@ -1,0 +1,35 @@
+// spec/agent/deviceActions/execution.md, "Dispatch needs an exact reservation and the agent's claim"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"
+import { assert, it } from "@effect/vitest"
+import { DeviceExecution, type DeviceExecutionPorts, type JournalIdentity } from "../src/client/device-execution.vibe"
+
+const identity: JournalIdentity = {
+  ownerId: "owner-1", agentId: "agent-1", origin: "http://127.0.0.1:31337",
+  installationId: "agent-1", enrollmentId: "enrollment-1",
+}
+
+it('A journal entry whose revision never counted up from the first write is unreadable (spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback")', async () => {
+  for (const revision of [-5, 0]) {
+    const entry = {
+      proposalId: "proposal-1", revision, ...identity, digest: "digest-1",
+      operationId: "proposal-1", operation: "{}", attempt: {}, evidence: {}, acknowledged: false,
+    }
+    const ports: DeviceExecutionPorts<unknown> = {
+      identity,
+      journal: {
+        get: () => Promise.resolve(entry),
+        edit: () => Promise.resolve(false),
+        list: () => Promise.resolve([entry]),
+      },
+      agent: {
+        decide: () => Promise.resolve(undefined),
+        claim: () => Promise.resolve(undefined),
+        receipt: () => Promise.resolve(undefined),
+        reconcile: () => Promise.resolve(undefined),
+      },
+      validate: () => undefined,
+      execute: () => Promise.resolve(undefined),
+      readBack: () => Promise.resolve(undefined),
+    }
+    assert.deepStrictEqual(await new DeviceExecution(ports).recover("proposal-1", 1), { kind: "history" })
+  }
+})

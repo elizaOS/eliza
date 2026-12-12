@@ -25,7 +25,7 @@ const Evidence = Schema.Struct({ code: Schema.optionalKey(Schema.String), result
 export type Evidence = typeof Evidence.Type
 
 const Entry = Schema.Struct({
-  proposalId: Schema.String, revision: Schema.Int, ownerId: Schema.String, agentId: Schema.String, origin: Schema.String,
+  proposalId: Schema.String, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), ownerId: Schema.String, agentId: Schema.String, origin: Schema.String,
   installationId: Schema.String, enrollmentId: Schema.String, digest: Schema.String, operationId: Schema.String,
   operation: Schema.String, attempt: Schema.Unknown, evidence: Evidence, acknowledged: Schema.Boolean, agentAttemptId: Schema.optionalKey(AgentAttemptId),
 })
