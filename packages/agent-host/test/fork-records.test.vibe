@@ -1,0 +1,19 @@
+// spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+import { assert, it } from "@effect/vitest"
+import { forkRecords } from "../src/conversation/fork.vibe"
+
+const record = {
+  forkId: "fork-1", requestId: "request-1", boundary: "message-1",
+  boundaryAt: 1_800_000_000_000, textDigest: "a".repeat(64), copies: 2,
+}
+const runtimeOf = (forks: unknown) => ({
+  adapter: { getCaches: async () => new Map([["conversation-forks:conv-1", { forks }]]) },
+}) as never
+
+it.effect("A stored fork list naming no fork, request, or digest reads as absent (spec/agent/conversation/conversations.md, \"A fork copies every message before the chosen one, and only those, before it is listed\")", effect () => {
+  const answers = []
+  for (const forks of [[record], [{ ...record, forkId: "   " }], [{ ...record, textDigest: "not-a-digest" }], [record, record]]) {
+    answers.push((try tryPromise(() => forkRecords(runtimeOf(forks), { id: "conv-1" } as never))).length)
+  }
+  assert.deepStrictEqual(answers, [1, 0, 0, 0])
+})
