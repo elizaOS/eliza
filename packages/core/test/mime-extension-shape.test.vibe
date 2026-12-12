@@ -1,0 +1,13 @@
+// spec/core/media.md, "Specific sniffed types win and generic containers defer to a known extension"
+import { assert, it } from "@effect/vitest"
+import { getFileExtension } from "../src/media/mime.vibe"
+
+it.effect("an extension with spaces in it is not an extension (spec/core/media.md, 'Specific sniffed types win and generic containers defer to a known extension')", () =>
+  effect {
+    assert.strictEqual(getFileExtension("photo.txt "), ".txt")
+    assert.strictEqual(getFileExtension("photo.t xt"), undefined)
+    assert.strictEqual(getFileExtension("photo.txt\n"), ".txt")
+    assert.strictEqual(getFileExtension("archive.tar.gz"), ".gz")
+    assert.strictEqual(getFileExtension("photo.PNG"), ".png")
+    assert.strictEqual(getFileExtension("photo."), undefined)
+  })
