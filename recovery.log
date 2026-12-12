@@ -632,3 +632,18 @@ The complete trace found 1171 stories, 1162 linked, one model-only and eight wit
 The rerun with the original deadline passed the affected Calendar case in 54097 ms. All five matching cases passed and twelve were filtered.
 Test Files  1 passed (1)
 Tests  5 passed | 12 skipped (17)
+
+1278484a67 contains the eight reviewed work branches and develop at 334fa822c8.
+6136054b76 increases the runner budget on the lint job only. actionlint .github/workflows/ci.yml passed. The analysis job and the tests retain their existing time limits.
+All five changed plugin suites ran with --maxWorkers=1.
+Test Files  2 passed (2)
+Tests  21 passed (21)
+Test Files  2 passed (2)
+Tests  25 passed (25)
+Test Files  2 passed (2)
+Tests  8 passed (8)
+Test Files  2 passed (2)
+Tests  8 passed (8)
+Test Files  2 passed (2)
+Tests  28 passed (28)
+The 165 reviewed entries are identical. The combined SHELL story retained the receipt from its uncached run on 8023845c64. An independent trace confirmed the same link and receipt counts.
