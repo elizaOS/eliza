@@ -1351,10 +1351,31 @@ interface ShellReport {
 const pnpmScope = /^Scope: (?:all \d+|\d+(?: of \d+)?)(?: workspace)? projects$/
 const scriptVersionOnly = /^(?:> [^\r\n]+[\r\n]+)?> (?:vitest|jest|eslint|tsc|node(?: --test)?) (?:-v|--version)[\r\n]+(?:vitest\/|Version |v)?\d+\.\d+\.\d+(?:[-+]\S+)?(?: \S+ node-v\S+)?$/
 
-function verificationKind({ command, output, exitCode }: ShellReport): string | undefined {
+function runsCompilerCheck(compiler: string, args: readonly string[]): boolean {
+  if (compiler === "vibelang" && (["format", "agents"].includes(args[0])
+    || args.some((arg) => ["--estree", "--lsp", "--write-dprint-plugin"].includes(arg)))) return false
+  const build = /^--?(?:b|build)$/i.test(args[0] ?? "")
+  const skipped = new Set<string>()
+  for (const [i, arg] of args.entries()) {
+    if (arg.startsWith("@")) return false
+    if (!arg.startsWith("-")) continue
+    let name = arg.slice(arg.startsWith("--") ? 2 : 1).toLowerCase()
+    if (name === "?" || name === "h") name = "help"
+    if (name === "v" && !build) name = "version"
+    if (name === "d" && build) name = "dry"
+    if (!["help", "version", "all", "init", "showconfig", "listfilesonly", "nocheck", "clean", "dry"].includes(name)) continue
+    if (args[i + 1] === "false" || args[i + 1] === "null") skipped.delete(name)
+    else skipped.add(name)
+  }
+  return skipped.size === 0
+}
+
+type CheckCommand = "test" | "pytest" | "typecheck" | "lint" | "build"
+
+function verificationCommand({ command, output, exitCode }: ShellReport): CheckCommand | undefined {
   if (/[;&|<>#$`\r\n]/.test(command) || /^\s*\S*["']/.test(command)) return undefined
   const tokens = splitShellArgs(command)
-  if (!tokens?.length || tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|listFilesOnly|collect-?only|print-config|showConfig|show-config|if-present|passWithNoTests|no-run)(?:=|$)|-[hV]$)/.test(token))) return undefined
+  if (!tokens?.length) return undefined
   let index = 0
   const runner = commandBaseName(tokens[index])
   const managed = runner === "pnpm" || runner === "npm"
@@ -1363,6 +1384,7 @@ function verificationKind({ command, output, exitCode }: ShellReport): string | 
     index++
     while (index < tokens.length) {
       if (runner === "pnpm" && ["-w", "--workspace-root"].includes(tokens[index])) index++
+      else if (/^--(?:filter|dir|prefix|workspace)=.+/.test(tokens[index])) index++
       else if (["--filter", "-F", "--dir", "-C", "--prefix", "--workspace", "-w"].includes(tokens[index])) index += 2
       else break
     }
@@ -1370,7 +1392,7 @@ function verificationKind({ command, output, exitCode }: ShellReport): string | 
     if (tokens[index] === "run" || tokens[index] === "exec") index++
     if (runner === "pnpm" && exitCode === 0) {
       const script = tokens[index]
-      const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token === "-F")
+      const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token.startsWith("--filter=") || token === "-F")
       const needsTestOutput = filtered && packageScript && script === "test"
       if (needsTestOutput || output.includes("No projects") || output.includes("None of the selected packages")) {
         let missing = needsTestOutput
@@ -1393,24 +1415,40 @@ function verificationKind({ command, output, exitCode }: ShellReport): string | 
   }
   const executable = commandBaseName(tokens[index] ?? "")
   const subcommand = tokens[index + 1]
-  if (packageScript && ["test", "typecheck", "lint", "build"].includes(executable)) {
+  if (executable === "tsc" || executable === "vibelang") {
+    if (!runsCompilerCheck(executable, tokens.slice(index + 1))) return undefined
+    return executable === "vibelang" && subcommand === "lint" ? "lint" : "typecheck"
+  }
+  if (tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|listFilesOnly|collect-?only|print-config|showConfig|show-config|if-present|passWithNoTests|no-run)(?:=|$)|-[hV]$)/.test(token))) return undefined
+  if (packageScript && (executable === "test" || executable === "typecheck" || executable === "lint" || executable === "build")) {
     if (exitCode === 0 && scriptVersionOnly.test(output.trim())) return undefined
+    const compiler = /^(?:> [^\r\n]+[\r\n]+)?> (tsc|vibelang) ([^\r\n]+)/.exec(output.trimStart())
+    if (compiler) {
+      const args = splitShellArgs(compiler[2])
+      if (!args || !runsCompilerCheck(compiler[1], args)) return undefined
+    }
     return executable
   }
+  if (executable === "pytest") {
+    if (tokens.some((arg) => /^-V+$/.test(arg) || ["--markers", "--fixtures", "--fixtures-per-test", "--setup-plan"].includes(arg))) return undefined
+    return "pytest"
+  }
+  if (executable === "node" && subcommand === "--test" && exitCode === 0 && !output.trim()) return undefined
   if (executable === "vitest" && ["list", "init"].includes(subcommand)) return undefined
   if (tokens.includes("-v", index + 1)
     && (["eslint", "jest", "node"].includes(executable) || (executable === "vitest" && subcommand !== "run"))) return undefined
-  if (executable === "eslint" && tokens.some((token) => token === "--env-info" || token === "--init")) return undefined
-  if (executable === "tsc") {
-    const build = subcommand === "-b" || subcommand === "--build"
-    if (tokens.includes(build ? "-d" : "-v", index + 1) || tokens.some((token) => ["--init", "--all", "--clean", "--dry"].includes(token))) return undefined
+  if (executable === "eslint") {
+    if (tokens.includes("--env-info") || tokens.includes("--init")) return undefined
+    const silent = tokens.includes("--no-warn-ignored") || tokens.includes("--no-error-on-unmatched-pattern")
+    if (exitCode === 0 && (output.includes("File ignored because") || (silent && !/^\s*\[\s*\{\s*"filePath"\s*:/.test(output)))) return undefined
+    return "lint"
   }
   if (executable === "go" && tokens.some((token) => /^--?(?:c|list|n)(?:=|$)/.test(token))) return undefined
   if (["cargo", "go"].includes(executable) && (subcommand === "test" || subcommand === "build")) return subcommand
   if (executable === "vite" && subcommand === "build") return "build"
-  if (["vitest", "jest", "pytest"].includes(executable) || (executable === "node" && subcommand === "--test")) return "test"
-  if (["tsc", "vibelang", "mypy", "pyright"].includes(executable)) return "typecheck"
-  if (executable === "eslint" || (executable === "cargo" && subcommand === "clippy")
+  if (["vitest", "jest"].includes(executable) || (executable === "node" && subcommand === "--test")) return "test"
+  if (["mypy", "pyright"].includes(executable)) return "typecheck"
+  if ((executable === "cargo" && subcommand === "clippy")
     || (executable === "biome" && ["check", "lint"].includes(subcommand))
     || (executable === "ruff" && subcommand === "check")) return "lint"
   return undefined
@@ -1427,7 +1465,8 @@ function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
       continue
     }
     if (workspace && text.includes(" test$ ")) continue
-    const line = workspace ? text.replace(/^.+? test:\s+/, "") : text
+    const message = workspace ? text.replace(/^.+? test:\s+/, "") : text
+    const line = message.startsWith("<!--") ? message.replace(/^<!-- ((?:tests|pass|fail) \d+) -->$/, "# $1") : message
     if (/^(?:[#ℹ]\s+fail\s+[1-9]\d*\b|test result: FAILED\.)/i.test(line)) return "failed"
     const pytest = /^=*\s*\d+\s+(?:passed|skipped|failed|deselected|errors?)\b.*\bin [\d.]+s\b/i.test(line)
     if (pytest || /^(?:Tests|Test Files|Test Suites):?\s+\d+\s+(?:failed|passed|skipped|todo)\b/i.test(line)) {
@@ -1449,9 +1488,10 @@ function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
 }
 
 export function shellVerificationReceipt(args: ShellReport): ShellVerificationReceipt | undefined {
-  const kind = verificationKind(args)
-  if (!kind) return undefined
-  const problem = kind === "test" ? testSummaryProblem(args.output) : undefined
+  const check = verificationCommand(args)
+  if (!check) return undefined
+  const kind = check === "pytest" ? "test" : check
+  const problem = check === "pytest" && args.exitCode === 5 ? "no_tests" : kind === "test" ? testSummaryProblem(args.output) : undefined
   return {
     kind,
     family: kind,
