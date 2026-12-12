@@ -1,0 +1,11 @@
+// spec/core/valueGuards.md, "Truthy vocabulary wins an overlapping normalized boolean match"
+import { assert, it } from "@effect/vitest"
+import { parseBooleanValue } from "../src/utils/boolean.vibe"
+
+it.effect("a blank boolean word decides nothing (spec/core/valueGuards.md, 'Truthy vocabulary wins an overlapping normalized boolean match')", () =>
+  effect {
+    assert.strictEqual(parseBooleanValue("", { truthy: [" "] }), undefined)
+    assert.strictEqual(parseBooleanValue("  ", { falsy: [""] }), undefined)
+    assert.strictEqual(parseBooleanValue(" yes ", { truthy: [" Yes "] }), true)
+    assert.strictEqual(parseBooleanValue("yes"), true)
+  })

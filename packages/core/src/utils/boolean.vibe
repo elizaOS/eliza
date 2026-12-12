@@ -15,10 +15,12 @@ export function parseBooleanValue(
 ): boolean | undefined {
   if (typeof value === "boolean") return value
   if (typeof value !== "string") return undefined
+  const vocabulary = (words: string[] | undefined, fallback: readonly string[]) =>
+    words === undefined ? fallback : [...new Set(words.map(normalize).filter((word) => word !== ""))]
   const result = parseNormalizedBoolean(
     normalize(value),
-    options.truthy?.map(normalize) ?? defaultTruthy,
-    options.falsy?.map(normalize) ?? defaultFalsy,
+    vocabulary(options.truthy, defaultTruthy),
+    vocabulary(options.falsy, defaultFalsy),
   )
   return result === "BooleanAbsent" ? undefined : result === "BooleanTrue"
 }
