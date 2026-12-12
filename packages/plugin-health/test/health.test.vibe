@@ -428,6 +428,11 @@ describe("Health connectors, interval summaries, and screen-time classification 
       query: new Map([["fromMs", "500"], ["untilMs", "200"]]),
       body: undefined,
     }))
+    const kindReply = try tryPromise(() => summaryRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["day", "2026-03-15"], ["timeZone", "UTC"], ["kind", "Sleep"]]),
+      body: undefined,
+    }))
 
     const ownerMsg = messageFrom(ownerId, "show my health summary")
     const otherMsg = messageFrom(otherId, "show owner health summary")
@@ -466,6 +471,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(summaryReply.status, 200)
       assert.strictEqual(screenReply.status, 200)
       assert.strictEqual(badWindowReply.status, 400)
+      assert.strictEqual(kindReply.status, 200)
+      assert.deepStrictEqual(Object.keys((kindReply.body as { summaries: object }).summaries), ["SleepInterval"])
       assert.strictEqual(refusedOther.success, false)
       assert.strictEqual(dayAction.success, true)
       assert.ok(dayAction.text?.includes("Sleep: 7h 30m"))
