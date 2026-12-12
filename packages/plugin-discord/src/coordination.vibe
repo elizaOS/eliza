@@ -125,7 +125,10 @@ export class DiscordGroupCoordinator {
     return this.humanEdges.get(channelId)
   }
 
-  claimLease(slotKey: string, contender: string, leaseMs = DEFAULT_SPEAKER_LEASE_MS, now = Date.now()): SpeakerLeaseClaimResult {
+  claimLease(slotKey: string, contender: string, requestedLeaseMs = DEFAULT_SPEAKER_LEASE_MS, now = Date.now()): SpeakerLeaseClaimResult {
+    const leaseMs = Number.isFinite(requestedLeaseMs) && requestedLeaseMs > 0
+      ? Math.floor(requestedLeaseMs)
+      : DEFAULT_SPEAKER_LEASE_MS
     const existingLease = this.leases.get(slotKey)
     if (existingLease && existingLease.expiresAt <= now) {
       this.stepMachine(slotKey, { type: "expireLease" })
