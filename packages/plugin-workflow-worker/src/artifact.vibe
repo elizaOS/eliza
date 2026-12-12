@@ -208,7 +208,7 @@ module node {
       else {
         const owner = await owningPackage(current)
         if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
-        if (!(owner.name in dependencies)) {
+        if (!Object.hasOwn(dependencies, owner.name)) {
           dependencies[owner.name] = owner.version
           entries.push({ path: `node_modules/${owner.name}/package.json`, from: join(owner.root, "package.json") })
         }
@@ -286,7 +286,7 @@ module node {
       const all = [...input.entries.map((entry) => ({ path: entry.path, from: entry.from as string | undefined, text: undefined as string | undefined })),
         ...Object.entries(input.generated).map(([path, text]) => ({ path, from: undefined, text }))]
       for (const entry of all.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
-        if (!validRelativePath(entry.path) || entry.path in listed) return refuse("Invalid worker file name")
+        if (!validRelativePath(entry.path) || Object.hasOwn(listed, entry.path)) return refuse("Invalid worker file name")
         await mkdir(dirname(join(output, entry.path)), { recursive: true })
         if (entry.from !== undefined) {
           const info = await lstat(entry.from)
@@ -463,7 +463,7 @@ export effect function workerProvenance(start: Worker = initial) {
           "workflow-worker.json": JSON.stringify({ executable: WORKER_EXECUTABLE, sha256: try promise(() => sha256Of(program.from)) }) + "\n",
         }
         const entries = [...found.entries, ...compiler.entries.filter((extra) => !found.entries.some((entry) => entry.path === extra.path))]
-        return try checked(() => build({ outputDir: input.outputDir, identity: input.identity, entries: entries.filter((entry) => !(entry.path in generated)), generated, compiler: compiler.descriptor }))
+        return try checked(() => build({ outputDir: input.outputDir, identity: input.identity, entries: entries.filter((entry) => !Object.hasOwn(generated, entry.path)), generated, compiler: compiler.descriptor }))
       } catch effect (error) => {
         try send({ type: "observeArtifact", build: { sourceStamp: "", lockDigest: "", manifestDigest: "", treeMatches: false, pathSafe: false, requiredFiles: false } })
         throw error
