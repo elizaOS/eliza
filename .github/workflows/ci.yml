@@ -190,7 +190,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: prepare-gen
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.name == 'lint' && 45 || 25 }}
     strategy:
       fail-fast: false
       matrix:
