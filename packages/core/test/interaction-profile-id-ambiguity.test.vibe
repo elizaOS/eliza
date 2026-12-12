@@ -1,0 +1,18 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { BUTTON_INTERACTION_PROFILE } from "../src/messaging/interaction-profile-catalog.vibe"
+import { createConnectorInteractionCapabilityProfileOrThrow } from "../src/messaging/interaction-profiles.vibe"
+
+it.effect("profile IDs distinguish colon-shifted connector and target fields (spec/core/messaging.md, \"Story: Dispatch through a selected connector account\")", effect () => {
+  const make = (source: string, accountId: string, targetKind: string, targetId: string) =>
+    createConnectorInteractionCapabilityProfileOrThrow({
+      template: BUTTON_INTERACTION_PROFILE,
+      source,
+      accountId,
+      targetKind,
+      targetId,
+    }).profileId
+  assert.notStrictEqual(make("a:b", "c", "room", "1"), make("a", "b:c", "room", "1"))
+  assert.notStrictEqual(make("a", "b", "room:x", "1"), make("a", "b", "room", "x:1"))
+  assert.strictEqual(make("a", "b", "room", "1"), make("a", "b", "room", "1"))
+})
