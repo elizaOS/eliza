@@ -52,7 +52,7 @@ type Check = {
   pending: Map<string, { root: string; bytes: Buffer }>;
   pendingDafny: Map<string, { root: string; bytes: Buffer }>;
   verify: Set<Pick<Program, "unchanged">>;
-  isolatedVerified: Set<Program>;
+  isolatedVerified: Map<Program, string>;
   solverAt?: string;
   dafnyBytes: number;
   dafnyNeedsAll?: boolean;
@@ -172,7 +172,7 @@ export const steady = <T>(run: () => Promise<T>) => withCheckMemo(() => {
     pending: new Map(),
     pendingDafny: new Map(),
     verify: new Set(),
-    isolatedVerified: new Set(),
+    isolatedVerified: new Map(),
     touched: new Set(),
     bytes: 0,
     dafnyBytes: 0,
@@ -306,6 +306,7 @@ function acquireViewLease(cacheDir: string, viewName: string) {
   const dir = leasesDir(cacheDir);
   const lease = path.join(dir, `${viewName}.${process.pid}`);
   if (activeLeases.has(lease)) return;
+  const release = acquireProgramLock(path.join(locksDir(cacheDir), "prune.lock"));
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(lease, "");
@@ -319,7 +320,9 @@ function acquireViewLease(cacheDir: string, viewName: string) {
         activeLeases.clear();
       });
     }
-  } catch { /* optional lease */ }
+  } finally {
+    release?.();
+  }
 }
 
 function writeOnceAtomic(target: string, bytes: Buffer, expectedDigest: string) {
@@ -418,14 +421,15 @@ function verifyParsedSourceFiles(
 }
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-function acquireBuildLock(lockFile: string, view: string): (() => void) | undefined {
+function acquireProgramLock(lockFile: string, view?: string): (() => void) | undefined {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   const deadline = Date.now() + 60_000;
   let delay = 25;
   while (true) {
     const held = tryLock(lockFile);
     if (typeof held === "function") return held;
-    if (fs.existsSync(view) || Date.now() >= deadline) return undefined;
+    if (view ? fs.existsSync(view) : held === process.pid) return undefined;
+    if (Date.now() >= deadline) throw new InstallationChanged();
     sleepSync(delay);
     delay = Math.min(200, delay * 2);
   }
@@ -759,7 +763,7 @@ function packageGraph(exe: string, name: string, skipPackages?: readonly string[
     let builtPackageLinks: [string, string][] | undefined;
     let builtBytes = 0;
     if (!fs.existsSync(view)) {
-      const releaseBuild = acquireBuildLock(path.join(locksDir(cacheDir), `build-${viewName}.lock`), view);
+      const releaseBuild = acquireProgramLock(path.join(locksDir(cacheDir), `build-${viewName}.lock`), view);
       try {
         if (!fs.existsSync(view)) {
           const staged = fs.mkdtempSync(path.join(directory, ".building-"));
@@ -1232,6 +1236,7 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
         previous = rememberLatest({ exe, id: undefined, unchanged: stable });
       }
     } else {
+      acquireViewLease(cacheDir, path.basename(installed.isolated.dir));
       let isolatedChecked = false;
       const { unchangedSource, unchangedIsolated } = installed;
       const verifyIsolated = () => { isolatedChecked = true; return unchangedIsolated(); };
@@ -1256,7 +1261,10 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
 export function verifyIsolatedProgram(program: Program): boolean {
   if (!program.verifyIsolated) return true;
   const check = checking.getStore();
-  if (check?.isolatedVerified.has(program)) return true;
+  const script = program.isolated?.script;
+  const current = script ? fileStamp(script) : "";
+  if (script && !current) return false;
+  if (check?.isolatedVerified.has(program)) return check.isolatedVerified.get(program) === current;
   const meta = programMeta.get(program);
   if (meta) {
     acquireViewLease(meta.cacheDir, path.basename(meta.viewDir));
@@ -1265,7 +1273,7 @@ export function verifyIsolatedProgram(program: Program): boolean {
     touchIfStale(isoIndexPath(meta.index));
   }
   if (!program.verifyIsolated()) return false;
-  check?.isolatedVerified.add(program);
+  check?.isolatedVerified.set(program, current);
   return true;
 }
 
