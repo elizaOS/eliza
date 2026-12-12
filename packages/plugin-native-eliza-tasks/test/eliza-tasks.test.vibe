@@ -128,6 +128,13 @@ it.effect('Wake listener consumes scheduled slots, enforces APNs opt-in for remo
         kind: "refresh",
         identifier: "ai.eliza.tasks.refresh",
         deadlineSec: 25,
+        firedAtMs: dueAt + 0.5,
+        payload: {},
+      })
+      emitWake({
+        kind: "refresh",
+        identifier: "ai.eliza.tasks.refresh",
+        deadlineSec: 25,
         firedAtMs: dueAt,
         payload: {},
       })
