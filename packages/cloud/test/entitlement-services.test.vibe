@@ -1,0 +1,37 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { checkEntitlement, EntitlementInvalid, type EntitlementKey } from "../src/index.vibe"
+module node {
+  export async function signFixture(claims: Readonly<Record<string, unknown>>) {
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+    const pub = await crypto.subtle.exportKey("jwk", pair.publicKey)
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url")
+    const head = b64(new TextEncoder().encode(JSON.stringify({ alg: "ES256", typ: "eliza-entitlement+jwt", kid: "ent-k1" })))
+    const body = b64(new TextEncoder().encode(JSON.stringify(claims)))
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(`${head}.${body}`)))
+    return { token: `${head}.${body}.${b64(sig)}`, key: { kid: "ent-k1", kty: "EC", crv: "P-256", x: pub.x ?? "", y: pub.y ?? "" } }
+  }
+}
+import { signFixture } from node
+it.effect('An entitlement naming one service twice, or an allowance resetting before it starts, is refused (spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source")', effect () => {
+  const now = Date.now()
+  const seconds = Math.floor(now / 1000)
+  const claims = {
+    iss: "https://api.example.com", aud: "cloud-subscription", sub: "user_1", org: "org_1", jti: "jti_1",
+    iat: seconds - 60, exp: seconds + 1800, ver: 3,
+    plan: { id: "plus_monthly", name: "Plus", status: "active" }, plan_ends_at: seconds + 86_400,
+    services: ["inference", "speech"],
+    plan_allowance: { unit: "usd_micros", granted: 100, remaining: 50, periodStart: seconds - 3600, resetsAt: seconds + 3600 },
+  }
+  const variants = [claims, { ...claims, services: ["inference", "inference"] },
+    { ...claims, plan_allowance: { ...claims.plan_allowance, resetsAt: claims.plan_allowance.periodStart } }]
+  const outcomes: string[] = []
+  for (const variant of variants) {
+    const signed = try Effect.promise(() => signFixture(variant))
+    const keys: ReadonlyArray<EntitlementKey> = [signed.key as EntitlementKey]
+    outcomes.push(try Effect.promise(() => checkEntitlement(signed.token, {
+      keys, issuer: claims.iss, audience: claims.aud, userId: claims.sub, organizationId: claims.org, now,
+    }).then(() => "ok", (err: unknown) => err instanceof EntitlementInvalid ? err.check : "other")))
+  }
+  try Effect.try(() => assert.deepStrictEqual(outcomes, ["ok", "BadClaims", "BadClaims"]))
+})

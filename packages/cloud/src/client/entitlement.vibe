@@ -90,14 +90,15 @@ const Claims = Schema.Struct({
   ver: Schema.Int,
   plan: Schema.Struct({ id: label(128), name: label(80), status: Schema.Literals(["active", "past_due", "canceled", "none"]) }),
   plan_ends_at: Schema.NullOr(numericDate),
-  services: Schema.Array(Schema.Literals(["inference", "speech", "maps"])).check(Schema.isMaxLength(16)),
+  services: Schema.Array(Schema.Literals(["inference", "speech", "maps"])).check(Schema.isMaxLength(16),
+    Schema.makeFilter((services) => new Set(services).size === services.length)),
   plan_allowance: Schema.NullOr(Schema.Struct({
     unit: Schema.Literal("usd_micros"),
     granted: amount,
     remaining: amount,
     periodStart: numericDate,
     resetsAt: numericDate
-  }))
+  }).check(Schema.makeFilter((allowance) => allowance.resetsAt > allowance.periodStart)))
 })
 
 export type EntitlementClaims = typeof Claims.Type
