@@ -130,13 +130,17 @@ export function sanitizeLaneBranchName(raw: string): string {
 
 export function validateLaneDependencyGraph(lanes: readonly LaneSpec[]): { readonly valid: boolean; readonly error?: string } {
   const ids = new Set<string>()
+  const branches = new Set<string>()
   for (const lane of lanes) {
     if (lane.id.trim() === "") return { valid: false, error: "Lane id must not be blank." }
     if (ids.has(lane.id)) return { valid: false, error: `Duplicate lane id: ${lane.id}` }
     ids.add(lane.id)
     if (lane.task.trim() === "") return { valid: false, error: `Lane ${lane.id} has no task.` }
     if (lane.branchName.trim() === "") return { valid: false, error: `Lane ${lane.id} has no branch name.` }
-    if (!Number.isFinite(lane.estimatedCostCents) || lane.estimatedCostCents < 0) {
+    const branch = sanitizeLaneBranchName(lane.branchName)
+    if (branches.has(branch)) return { valid: false, error: `Duplicate lane branch: ${branch}` }
+    branches.add(branch)
+    if (!Number.isSafeInteger(lane.estimatedCostCents) || lane.estimatedCostCents < 0) {
       return { valid: false, error: `Lane ${lane.id} has an impossible estimated cost.` }
     }
     if (new Set(lane.dependencies).size !== lane.dependencies.length) {
