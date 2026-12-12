@@ -1,0 +1,13 @@
+// spec/core/identityGroups.md, "Every registered identity belongs to one registered canonical root"
+import { assert, describe, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+describe("UnionFind with NaN", () => {
+  it("treats NaN as its own root instead of looping", () => {
+    const groups = new UnionFind<number>([Number.NaN, 1])
+    assert.ok(Number.isNaN(groups.find(Number.NaN)))
+    assert.ok(groups.connected(Number.NaN, Number.NaN))
+    groups.union(Number.NaN, 1)
+    assert.ok(groups.connected(Number.NaN, 1))
+  })
+})
