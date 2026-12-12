@@ -14,28 +14,39 @@ export function toWellFormedUnicode(text: string): string {
   return text.toWellFormed()
 }
 
+function wellFormedLimit(maxLength: number): number {
+  if (Number.isNaN(maxLength) || maxLength <= 0) {
+    return 0
+  }
+  return maxLength === Number.POSITIVE_INFINITY
+    ? Number.POSITIVE_INFINITY
+    : Math.floor(maxLength)
+}
+
 export function truncateWellFormed(text: string, maxLength: number): string {
-  if (!Number.isFinite(maxLength) || maxLength <= 0) {
+  const limit = wellFormedLimit(maxLength)
+  if (limit === 0) {
     return ""
   }
-  if (text.length <= maxLength) {
+  if (text.length <= limit) {
     return text
   }
-  const end = highSurrogate(text.charCodeAt(maxLength - 1))
-      && lowSurrogate(text.charCodeAt(maxLength))
-    ? maxLength - 1
-    : maxLength
+  const end = highSurrogate(text.charCodeAt(limit - 1))
+      && lowSurrogate(text.charCodeAt(limit))
+    ? limit - 1
+    : limit
   return text.slice(0, end)
 }
 
 export function tailWellFormed(text: string, maxLength: number): string {
-  if (!Number.isFinite(maxLength) || maxLength <= 0) {
+  const limit = wellFormedLimit(maxLength)
+  if (limit === 0) {
     return ""
   }
-  if (text.length <= maxLength) {
+  if (text.length <= limit) {
     return text
   }
-  let start = text.length - maxLength
+  let start = text.length - limit
   if (
     lowSurrogate(text.charCodeAt(start))
     && highSurrogate(text.charCodeAt(start - 1))
