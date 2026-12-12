@@ -1,5 +1,5 @@
 // spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"
-const calendarWindowTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?|24:00:00(?:\.(0{1,9}))?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const calendarWindowTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?|24:00:00(?:\.(0{1,9}))?)(?:Z|\+(?:(?:0\d|1[0-3]):[0-5]\d|14:00)|-(?:(?:0\d|1[01]):[0-5]\d|12:00))$/
 
 export function parseCalendarWindowBound(value: string, fractionLimit: 3 | 9): number | undefined {
   const fields = calendarWindowTime.exec(value)
