@@ -158,6 +158,11 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     try models.assign("EmbeddingSlot", "model2")
     assert.strictEqual(try refusalOf(models.assign("TextLargeSlot", "model2")), "Rejected")
 
+    published.serve("https://hub.test/e2b/eliza-1.manifest.json", JSON.stringify({ id: "eliza-1-2b", files: {}, evals: { textEval: { passed: true } } }))
+    try models.download("model1")
+    try settled(models, "model1")
+    assert.strictEqual(modelOf(try models.state(), "model1").install, "NotInstalled")
+
     published.serve("https://hub.test/e2b/eliza-1.manifest.json", manifest(false))
     published.serve("https://hub.test/e2b/text/eliza-1-e2b-128k.gguf", textWeights)
     published.serve("https://hub.test/e2b/tts/voice.gguf", voiceWeights)

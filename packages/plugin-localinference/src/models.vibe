@@ -158,7 +158,10 @@ effect function writeAtomically(fs: FileSystem.FileSystem, file: string, value: 
 
 effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
   const source = model.source
-  if (source.kind === "pinned") return { files: source.files, evalsPassed: true }
+  if (source.kind === "pinned") {
+    if (source.files.length === 0) throw failed(model, "the catalog lists no files")
+    return { files: source.files, evalsPassed: true }
+  }
   const response = (http.execute(HttpClientRequest.get(source.manifestUrl)) catch effect () => { throw failed(model, "the manifest is unreachable") })
   if (response.status !== 200) throw failed(model, `the manifest answered ${response.status}`)
   const text = (response.text catch effect () => { throw failed(model, "the manifest did not arrive whole") })
@@ -170,6 +173,7 @@ effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
     digests.set(entry.path, entry.sha256)
   }
   const published: PublishedFile[] = [...digests].map(([file, digest]) => ({ path: file, sha256: digest, url: `${source.fileBase}/${file}` }))
+  if (published.length === 0) throw failed(model, "the manifest lists no files")
   return { files: published, evalsPassed: manifest.evals.textEval.passed }
 }
 
