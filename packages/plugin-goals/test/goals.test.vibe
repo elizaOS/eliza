@@ -9,6 +9,7 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importLegacyGoal,
+  inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -135,6 +136,58 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
           [2000, "Played scales cleanly"],
         ])
         assert.deepStrictEqual(emptyHistory, [])
+      })
+    }
+  })
+
+  it.effect("Keeps goal rows and check-ins apart when identifiers contain the cache-key separator (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const directory = try inMemoryGoalDirectory({
+      goals: [
+        { ownerId: "a:checkins", goalId: "goal-one", title: "Separator owner goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      ],
+      checkins: [
+        { reviewOwner: "a", reviewGoal: "rows", recordedAt: 1000, reviewText: "Rows-named goal entry" },
+        { reviewOwner: "a:checkins:b", reviewGoal: "c", recordedAt: 1000, reviewText: "First pair entry" },
+        { reviewOwner: "a", reviewGoal: "b:checkins:c", recordedAt: 2000, reviewText: "Second pair entry" },
+      ],
+    })
+    const rows = try directory.listForOwner("a:checkins")
+    const rowsGoalHistory = try directory.checkinsForOwner("a", "rows")
+    const firstPairHistory = try directory.checkinsForOwner("a:checkins:b", "c")
+    const secondPairHistory = try directory.checkinsForOwner("a", "b:checkins:c")
+    try Effect.try(() => {
+      assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-one"])
+      assert.deepStrictEqual(rowsGoalHistory.map((entry) => entry.reviewText), ["Rows-named goal entry"])
+      assert.deepStrictEqual(firstPairHistory.map((entry) => entry.reviewText), ["First pair entry"])
+      assert.deepStrictEqual(secondPairHistory.map((entry) => entry.reviewText), ["Second pair entry"])
+    })
+  })
+
+  it.effect("Still resolves rows and check-ins stored under a legacy percent-bearing key (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const cache = createMemoryGoalCache()
+    try tryPromise(() => cache.setCache("goals:directory:100%:rows", [
+      { ownerId: "100%", goalId: "goal-legacy-percent", title: "Legacy percent goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    ]))
+    try tryPromise(() => cache.setCache("goals:directory:100%:checkins:goal-legacy-percent", [
+      { reviewOwner: "100%", reviewGoal: "goal-legacy-percent", recordedAt: 1000, reviewText: "Legacy percent entry" },
+    ]))
+    const layer = runtimeGoalDirectoryLayer(cache)
+    provide layer {
+      const goals = try listGoals("100%", "AllGoals")
+      const history = try listGoalHistory("100%", "goal-legacy-percent")
+      try tryPromise(() => cache.setCache("goals:directory:100%25:rows", [
+        { ownerId: "100%", goalId: "goal-escaped", title: "Escaped percent goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      ]))
+      try tryPromise(() => cache.setCache("goals:directory:100%25:checkins:goal-escaped", [
+        { reviewOwner: "100%", reviewGoal: "goal-escaped", recordedAt: 1000, reviewText: "Escaped percent entry" },
+      ]))
+      const escapedGoals = try listGoals("100%25", "AllGoals")
+      const escapedHistory = try listGoalHistory("100%25", "goal-escaped")
+      try Effect.try(() => {
+        assert.deepStrictEqual(goals.map((row) => row.goalId), ["goal-legacy-percent"])
+        assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["Legacy percent entry"])
+        assert.deepStrictEqual(escapedGoals, [])
+        assert.deepStrictEqual(escapedHistory, [])
       })
     }
   })
