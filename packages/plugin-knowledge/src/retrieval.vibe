@@ -29,10 +29,48 @@ export interface RetrievalScoringOptions {
 }
 
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+const spacelessScriptPattern = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
+const markPattern = /\p{M}/u
+
+function expandSpacelessRuns(token: string): string[] {
+  const units: string[] = []
+  for (const codePoint of token) {
+    const last = units.length - 1
+    if (last >= 0 && markPattern.test(codePoint)) {
+      units[last] = `${units[last]}${codePoint}`
+    } else {
+      units.push(codePoint)
+    }
+  }
+  const expanded: string[] = []
+  let run: string[] = []
+  let runSpaceless = false
+  const flushRun = () => {
+    if (run.length === 0) return
+    if (!runSpaceless || run.length === 1) {
+      expanded.push(run.join(""))
+    } else {
+      expanded.push(...run)
+      for (let index = 0; index + 1 < run.length; index += 1) {
+        expanded.push(`${run[index]}${run[index + 1]}`)
+      }
+      if (run.length > 2) expanded.push(run.join(""))
+    }
+    run = []
+  }
+  for (const unit of units) {
+    const spaceless = spacelessScriptPattern.test(unit)
+    if (run.length > 0 && spaceless !== runSpaceless) flushRun()
+    runSpaceless = spaceless
+    run.push(unit)
+  }
+  flushRun()
+  return expanded
+}
 
 export function tokenizeText(text: string): string[] {
   const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
-  return matches === null ? [] : [...matches]
+  return matches === null ? [] : matches.flatMap(expandSpacelessRuns)
 }
 
 export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
