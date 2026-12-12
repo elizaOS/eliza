@@ -306,7 +306,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (op.tag === "LabelIssue") {
     const labels = try Schema.decodeUnknownEffect(Schema.Array(AppliedLabel))(observed)
     const first = labels[0]
-    if (first === undefined) return { outcome: failed("GitHub returned no expected label receipt.") }
+    if (first === undefined || first.id <= 0) return { outcome: failed("GitHub returned no expected label receipt.") }
     const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(first.id) }, by)
     const appliedLabels = labels.map(label => label.name)
     const omitted = omissions({ labels: missingCaseInsensitive(op.labels, appliedLabels), assignees: [] })
