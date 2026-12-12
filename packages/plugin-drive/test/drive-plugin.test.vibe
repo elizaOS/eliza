@@ -391,6 +391,17 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   assert.isTrue(shareConfirmed?.success)
   assert.isTrue(server.state.calls.some((c) => c.method === "POST" && c.path.includes("/files/file_1/permissions")))
 
+  const widenedShare = try promise(() => Promise.resolve(driveShareAction.handler(runtime, boundShareMsg, {} as State, {
+    parameters: { action: "share_file", fileId: "file_1", permType: " Anyone ", role: " Writer " },
+  })))
+  assert.equal(widenedShare?.data?.approvalRequired, true)
+  assert.isFalse(widenedShare?.success)
+
+  const updateOrganizer = try promise(() => Promise.resolve(driveShareAction.handler(runtime, ownerMessage("drive-security-agent"), {} as State, {
+    parameters: { action: "update_permission", fileId: "file_1", permissionId: "perm_1", role: " FileOrganizer " },
+  })))
+  assert.equal(updateOrganizer?.data?.approvalRequired, true)
+
   server.state.accounts = [{ ...server.state.accounts[0]!, grantedCapabilities: ["google.basic_identity", DRIVE_READ_CAPABILITY] }]
   const readOnlyUnconfirmed = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, unconfirmedMsg, {} as State, {
     parameters: { action: "star_file", fileId: "file_1", starred: true },
