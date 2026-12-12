@@ -2,6 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   SlackAccountWire,
+  SlackReactionWire,
   SlackActivityPageWire,
   SlackDraftWire,
   SlackScreenMachine,
@@ -325,4 +326,10 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(Schema.decodeUnknownOption(SlackUploadFileWire)({ base64: "", fileName: "a.txt", mimeType: "text/plain" })._tag === "None")
     assert.isTrue(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [], sequence: 0 })._tag === "Some")
   })
+})
+
+it.effect('Refuse a Slack reaction naming no emoji or counted by nobody (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(SlackReactionWire)({ name: "thumbsup", count: 2, mine: true })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(SlackReactionWire)({ name: " ", count: 2, mine: false })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(SlackReactionWire)({ name: "thumbsup", count: 0, mine: false })._tag, "None")
 })
