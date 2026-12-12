@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"
 import { assert, it } from "@effect/vitest"
 import {
-  chatListScreen, conversationScreen, failureOf, isHttpsUrl, parseTelegramUrl, readAccountEvent,
+  MessageEntityWire, ReactionWire, chatListScreen, conversationScreen, failureOf, isHttpsUrl, parseTelegramUrl, readAccountEvent,
   telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot,
   TelegramAccountInvalid, TelegramAccountRefused, TelegramAccountUnreachable,
   telegramChatDeepLink, telegramProposalDeepLink,
@@ -350,4 +350,14 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
   try Effect.try(() => {
     assert.strictEqual(fronts.at(-1), "")
   })
+})
+
+it.effect('Refuse a Telegram entity naming no target or language, or a reaction by nobody (spec/telegram/conversation.md, "Read and write a Telegram conversation")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(MessageEntityWire)({ type: "textUrl", offset: 0, length: 4, url: "https://example.com" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(MessageEntityWire)({ type: "textUrl", offset: 0, length: 4, url: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(MessageEntityWire)({ type: "pre", offset: 0, length: 4, language: "ts" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(MessageEntityWire)({ type: "pre", offset: 0, length: 4, language: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReactionWire)({ emoji: "👍", count: 1, chosen: true })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ReactionWire)({ emoji: "", count: 1, chosen: false })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ReactionWire)({ emoji: "👍", count: 0, chosen: false })._tag, "None")
 })
