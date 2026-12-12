@@ -151,6 +151,9 @@ export function minuteOf(text: string): number | undefined {
   return clock === null ? undefined : Number(clock[1]) * 60 + Number(clock[2])
 }
 
-export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
+export const hhmm = (minute: number) => {
+  const wrapped = Number.isFinite(minute) ? ((Math.floor(minute) % 1440) + 1440) % 1440 : 0
+  return `${String(Math.floor(wrapped / 60)).padStart(2, "0")}:${String(wrapped % 60).padStart(2, "0")}`
+}
 
 export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, phoneWallTime, zonedInstant } from node
