@@ -94,7 +94,7 @@ export function parseListenerStopReceipt(raw: unknown, action: "pause" | "turnOf
 export function parseAssistantInvocation(raw: unknown): AssistantInvocation {
   const value = fields(raw)
   if (value.assistant !== true) return null
-  return typeof value.invocation === "string" && VOICE_ORIGIN[value.invocation] !== undefined ? value.invocation as AssistantInvocation : "assist"
+  return typeof value.invocation === "string" && Object.hasOwn(VOICE_ORIGIN, value.invocation) ? value.invocation as AssistantInvocation : "assist"
 }
 
 export function parseInvocationUnlocked(raw: unknown): boolean {
@@ -102,7 +102,7 @@ export function parseInvocationUnlocked(raw: unknown): boolean {
 }
 
 function answerOf(invocation: AssistantInvocation, unlocked: boolean): Answer {
-  const origin = invocation === null ? undefined : VOICE_ORIGIN[invocation]
+  const origin = invocation === null || !Object.hasOwn(VOICE_ORIGIN, invocation) ? undefined : VOICE_ORIGIN[invocation]
   if (invocation === null) return { tag: "NoAnswer" }
   return origin !== undefined && unlocked ? { tag: "VoiceStart", origin, arrival: 0, claim: "WarmClaim", age: 0 } : { tag: "OpenOnly", arrival: 0 }
 }

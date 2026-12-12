@@ -1,0 +1,11 @@
+// spec/os/voice/invocation.md, "The renderer starts voice from a voice answer only while unlocked, visible, with no dialog, no connection prompt and no active voice"
+import { assert, it } from "@effect/vitest"
+import { listenerStartsVoice, parseAssistantInvocation } from "../src/bridges/sense.vibe"
+
+it.effect("a prototype-named invocation is an ordinary assist, not a voice origin (spec/os/voice/invocation.md, 'The renderer starts voice from a voice answer only while unlocked, visible, with no dialog, no connection prompt and no active voice')", () =>
+  effect {
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "listener" }), "listener")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "toString" }), "assist")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "constructor" }), "assist")
+    assert.strictEqual(listenerStartsVoice({ invocation: "toString" as never, unlocked: true, hidden: false, dialogOpen: false, connectionOpen: false, voiceActive: false }), false)
+  })
