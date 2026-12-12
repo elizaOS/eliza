@@ -1,0 +1,19 @@
+// spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run"
+import { assert, it } from "@effect/vitest"
+import { ParentLine } from "../src/worker/messages.schema.vibe"
+
+it.effect('Refuse a worker parent line naming no run, step, call, or digest, or naming one twice (spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run")', effect () => {
+  const decode = Schema.decodeUnknownOption(ParentLine, { onExcessProperty: "error" })
+  const start = { type: "start", runId: "run-1", spec: {}, specDigest: "abc123", anchorAt: "2026-12-13T00:00:00.000Z", values: {}, results: [{ id: "step-1", status: "completed", text: "done" }], next: 1, allowed: true }
+  const batch = { type: "draftBatch", results: [{ stepId: "step-1", ok: true, text: "a" }, { stepId: "step-2", ok: true, text: "b" }] }
+  try Effect.try(() => {
+    assert.equal(decode(start)._tag, "Some")
+    assert.equal(decode({ ...start, runId: " " })._tag, "None")
+    assert.equal(decode({ ...start, specDigest: "" })._tag, "None")
+    assert.equal(decode({ ...start, results: [...start.results, ...start.results] })._tag, "None")
+    assert.equal(decode(batch)._tag, "Some")
+    assert.equal(decode({ ...batch, results: [batch.results[0], batch.results[0]] })._tag, "None")
+    assert.equal(decode({ type: "checkpointed", call: " ", digest: "abc123" })._tag, "None")
+    assert.equal(decode({ type: "checkpointed", call: "call-1", digest: "" })._tag, "None")
+  })
+})
