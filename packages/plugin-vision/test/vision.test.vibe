@@ -132,7 +132,7 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       logLevel: "fatal",
       settings: {
         ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
-        VISION_MODE: "screen",
+        VISION_MODE: " Screen ",
       },
     })
     runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
