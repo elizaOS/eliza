@@ -7,15 +7,20 @@ import { driver as invocation } from "./drivers/os__voice__invocation.ts";
 import { driver as microphone } from "./drivers/os__voice__microphone.ts";
 import { driver as speechOutput } from "./drivers/os__voice__speechOutput.ts";
 
-async function nativeVoice(journey: "listener" | "batch"): Promise<unknown> {
+async function nativeVoice(journey: "listener" | "batch" | "wire"): Promise<unknown> {
   const main = "ai.eliza.voice.VoiceBoundaryJourney";
   const classes = await orgJsonAdapterClasspath(main, [
     "test/fixtures/voice", "android/sense/src/main/java", "android/voice-io/src/main/java",
-    "android/local-inference/speech-bridge/src/main/java",
+    "android/local-inference/speech-bridge/src/main/java", "android/local-inference/speech-bridge/src/test/java",
+    "test/drivers/java/messages-suites",
   ]);
   const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java";
   return JSON.parse(execFileSync(java, ["-cp", classes, main, journey], { encoding: "utf8", timeout: 120_000 }));
 }
+
+it('Read audio and control frames from the deployment’s own relay and preserve retry deadlines (spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay")', async () => {
+  expect(await nativeVoice("wire")).toBeGreaterThanOrEqual(14);
+}, 180_000);
 
 it('Stop capture when SystemUI fails to attribute recording and require a new start (spec/os/voice/listener.md, "Story: Listen only while the indicator shows it")', async () => {
   expect(await nativeVoice("listener")).toEqual([

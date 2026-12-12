@@ -1,27 +1,15 @@
 // spec/os/android/messages.md, "A repeated operation ID answers its journal record and never sends again"; spec/os/android/messages.md, "A message's status is supported by the evidence of every part, and an interrupted send reads unknown"
 package ai.eliza.plugins.messages;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.Arrays;
-import java.util.Comparator;
-import org.junit.Test;
+import ai.eliza.test.HostSuites;
 
 public final class SendJournalSuites {
   public static void main(String[] args) throws Exception {
-    for (Class<?> suite : new Class<?>[] { SmsSendJournalTest.class, MmsSendJournalTest.class }) {
-      Method[] methods = suite.getMethods();
-      Arrays.sort(methods, Comparator.comparing(Method::getName));
-      for (Method method : methods) {
-        if (!method.isAnnotationPresent(Test.class)) continue;
-        String name = suite.getSimpleName() + "." + method.getName();
-        try {
-          method.invoke(suite.getDeclaredConstructor().newInstance());
-          System.out.println("passed " + name);
-        } catch (InvocationTargetException thrown) {
-          System.out.println("failed " + name + " " + thrown.getCause());
-        }
-      }
-    }
+    var passed = switch (args.length == 0 ? "send" : args[0]) {
+      case "send" -> HostSuites.run(SmsSendJournalTest.class, MmsSendJournalTest.class, ReviewedSmsSendCoreTest.class);
+      case "calls" -> HostSuites.run(CallLogRowsTest.class);
+      default -> throw new IllegalArgumentException("Unknown message journey");
+    };
+    passed.forEach(System.out::println);
   }
 }

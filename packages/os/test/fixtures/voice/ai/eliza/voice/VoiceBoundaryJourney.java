@@ -3,6 +3,7 @@ package ai.eliza.voice;
 
 import ai.eliza.sense.IndicatorLease;
 import ai.eliza.sense.ListenerPolicy;
+import ai.eliza.test.HostSuites;
 import ai.eliza.voice.CloudSpeechPolicy.Direction;
 import ai.eliza.voice.CloudSpeechPolicy.Event;
 import org.json.JSONArray;
@@ -59,10 +60,11 @@ public final class VoiceBoundaryJourney {
     return reports;
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws ReflectiveOperationException {
     System.out.println(switch (args[0]) {
       case "batch" -> batch();
       case "listener" -> listener();
+      case "wire" -> HostSuites.run(CloudSpeechWireTest.class).size();
       default -> throw new IllegalArgumentException("Unknown voice journey");
     });
   }
