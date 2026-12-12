@@ -20,9 +20,12 @@ import {
 const AGENT_A = "00000000-0000-0000-0000-000000000101" as UUID
 const AGENT_B = "00000000-0000-0000-0000-000000000102" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000110" as UUID
+const WORLD_2 = "00000000-0000-0000-0000-000000000111" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000120" as UUID
+const ROOM_2 = "00000000-0000-0000-0000-000000000121" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000130" as UUID
 const ENTITY_2 = "00000000-0000-0000-0000-000000000131" as UUID
+const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000150" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000151" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000160" as UUID
@@ -244,4 +247,22 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
   })
+})
+
+it.effect(`upsertComponents moves a component to its new entity and world instead of leaving the old row columns behind (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const base = { id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1000, data: { visits: 1 } }
+    await adapter.createComponents([base])
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).length, 1)
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2], WORLD_2, ENTITY_2)).length, 0)
+
+    await adapter.upsertComponents([{ ...base, entityId: ENTITY_2, roomId: ROOM_2, worldId: WORLD_2, sourceEntityId: ENTITY_2 }])
+    const inNewScope = await adapter.getComponentsForEntities([ENTITY_2], WORLD_2, ENTITY_2)
+    assert.strictEqual(inNewScope.length, 1)
+    assert.strictEqual(inNewScope[0]?.id, COMP_1)
+    assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)).length, 0)
+    assert.strictEqual((await adapter.getComponentsByNaturalKeys([{ entityId: ENTITY_2, type: "profile", worldId: WORLD_2, sourceEntityId: ENTITY_2 }]))[0]?.id, COMP_1)
+    assert.strictEqual((await adapter.getComponentsByIds([COMP_1]))[0]?.entityId, ENTITY_2)
+  }), orDie(tryPromise(() => adapter.close())))
 })
