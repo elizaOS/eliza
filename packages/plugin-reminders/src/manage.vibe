@@ -106,7 +106,7 @@ export function dueMinuteOf(params: Params): number | null | undefined | "invali
   if (minute !== undefined) return Number.isInteger(minute) && minute >= 0 && minute <= 1439 ? minute : "invalid"
   const written = text(params, "dueTime") ?? text(params, "time")
   if (written === undefined) return undefined
-  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
+  const match = /^(\d{1,2})(?::(\d{1,2}))?\s*(am|pm)?$/i.exec(written)
   if (match === null) return "invalid"
   const meridiem = match[3]?.toLowerCase()
   const rawHour = Number(match[1])
