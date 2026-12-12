@@ -102,6 +102,21 @@ class BrowserSurfaceIsolationInstrumentedTest {
             assertEquals(legacy, sealer().open(preferences.getString(BrowserBookmarkStore.KEY, null)!!))
             assertEquals(listOf(urlA to "saved on Develop"), reopened.entries().map { it.url to it.title })
 
+            val boundary = "https://example.test:65535/page|part%#section"
+            val invalid = "https://example.test:65536/"
+            reopened.change(boundary, true, "Boundary")
+            val intact = preferences.all
+            assertThrows(IllegalArgumentException::class.java) { store.change(invalid, true, "Invalid") }
+            assertEquals(intact, preferences.all)
+            assertEquals(listOf(boundary to "Boundary", urlA to "saved on Develop"), store.entries().map { it.url to it.title })
+            val invalidRows = sealer().seal(JSONArray().put(urlA).put(invalid).toString())
+            assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, invalidRows).commit())
+            val unreadable = preferences.all
+            assertThrows(IllegalStateException::class.java) { reopened.entries() }
+            assertThrows(IllegalStateException::class.java) { reopened.change(urlA, false) }
+            assertEquals(unreadable, preferences.all)
+            assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, sealedTitled).commit())
+
             reopened.change(urlA, true, "new title")
             assertTrue(preferences.edit().putString(BrowserBookmarkStore.KEY, "damaged").commit())
             val damaged = preferences.all
