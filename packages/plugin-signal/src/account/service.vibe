@@ -68,8 +68,11 @@ import {
 } from "./sign-in.egress.vibe"
 
 module files {
+  import { randomBytes } from "node:crypto"
   import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
   import { dirname } from "node:path"
+
+  const sessionWriteQueues = new Map<string, Promise<void>>()
 
   export async function loadSessionFile(
     file: string,
@@ -78,8 +81,10 @@ module files {
     let text: string
     try {
       text = (await readFile(file, "utf8")).trim()
-    } catch {
-      return { ok: true, session: undefined }
+    } catch (err) {
+      const code = typeof err === "object" && err !== null && "code" in err ? (err as { code?: unknown }).code : undefined
+      if (code === "ENOENT") return { ok: true, session: undefined }
+      return { ok: false }
     }
     if (text === "") return { ok: true, session: undefined }
     if (cipher === undefined) return { ok: true, session: text }
@@ -90,19 +95,34 @@ module files {
     }
   }
 
-  export async function saveSessionFile(
+  export function saveSessionFile(
     file: string,
     session: string,
     cipher?: { readonly seal: (plaintext: string) => string },
   ): Promise<void> {
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    const encoded = cipher !== undefined ? cipher.seal(session) : session
-    const tmp = `${file}.tmp`
-    await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
-    await rename(tmp, file)
+    const prior = sessionWriteQueues.get(file) ?? Promise.resolve()
+    const run = prior.catch(() => undefined).then(async () => {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      const encoded = cipher !== undefined ? cipher.seal(session) : session
+      const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`
+      try {
+        await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
+        await rename(tmp, file)
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => undefined)
+        throw err
+      }
+    })
+    const tracked = run.catch(() => undefined).finally(() => {
+      if (sessionWriteQueues.get(file) === tracked) sessionWriteQueues.delete(file)
+    })
+    sessionWriteQueues.set(file, tracked)
+    return run
   }
 
   export async function wipeSessionFile(file: string): Promise<void> {
+    const pending = sessionWriteQueues.get(file)
+    if (pending !== undefined) await pending.catch(() => undefined)
     await rm(file, { force: true }).catch(() => undefined)
     await rm(`${file}.tmp`, { force: true }).catch(() => undefined)
   }
@@ -642,13 +662,13 @@ function messagingMethods(core: AccountCore): Omit<
     effect pinChat(chat, pinned) { try requireSignedIn((api, signal) => api.pinChat(chat, pinned, signal)); return { outcome: "delivered" } },
     effect muteChat(chat, muted, mutedUntil) {
       try requireSignedIn((api, signal) => api.muteChat(chat, muted, mutedUntil, signal))
-      const found = try requireSignedIn((api, signal) => api.chat(chat, signal))
+      const found = requireSignedIn((api, signal) => api.chat(chat, signal)) catch () => undefined
       if (found !== undefined) try notices.chatSettingsChanged(chat, muted, found.archived, found.blocked)
       return { outcome: "delivered" }
     },
     effect archiveChat(chat, archived) {
       try requireSignedIn((api, signal) => api.archiveChat(chat, archived, signal))
-      const found = try requireSignedIn((api, signal) => api.chat(chat, signal))
+      const found = requireSignedIn((api, signal) => api.chat(chat, signal)) catch () => undefined
       if (found !== undefined) try notices.chatSettingsChanged(chat, found.muted, archived, found.blocked)
       return { outcome: "delivered" }
     },
@@ -943,6 +963,7 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
         const now = try Clock.currentTimeMillis
         if (current.qrExpiresAt > 0 && now >= current.qrExpiresAt) {
           machine.send({ type: "provisioningReceived", ticket: current.ticket, ok: false, now }, From.service) catch () => undefined
+          tryPromise(() => host.api!.cancelOnboarding()) catch () => undefined
           try publishStatus()
           return
         }
