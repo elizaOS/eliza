@@ -112,6 +112,15 @@ export effect function ownerWords(message: Memory): string!! {
   return bound === null ? "" : unwrapUserMessageText(bound ?? message)
 }
 
+function termHeld(haystack: string, term: string): boolean {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  try {
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, "u").test(haystack)
+  } catch {
+    return haystack.includes(term)
+  }
+}
+
 export function searchWorkflows<View extends WorkflowView>(workflows: readonly View[], query: string): View[] {
   const terms = normalizeWorkflowName(foldLatinMarks(query))
     .split(/\s+/)
@@ -120,7 +129,7 @@ export function searchWorkflows<View extends WorkflowView>(workflows: readonly V
   return workflows
     .map((workflow) => {
       const haystack = normalizeWorkflowName(foldLatinMarks(`${workflow.name} ${workflow.description}`))
-      return { workflow, score: searchScore(terms.map((term) => haystack.includes(term))) }
+      return { workflow, score: searchScore(terms.map((term) => termHeld(haystack, term))) }
     })
     .filter(({ score }) => searchKeeps(score))
     .sort((a, b) => b.score - a.score || a.workflow.id.localeCompare(b.workflow.id))
