@@ -1,0 +1,14 @@
+// spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"
+import { assert, it } from "@effect/vitest"
+import { countTwitterWeightedLength, quoteThreadFirstChunkMaxLength, splitTweetContent } from "../src/limits-and-text.vibe"
+
+it('Bound tweet splitting and quote length to readable whole limits (spec/x/threads.md, Publish long posts and quote tweets as ordered threads without exceeding X limits)', () => {
+  const text = Array.from({ length: 80 }, (_, index) => `word${index}`).join(" ")
+  const unreadableFirst = splitTweetContent(text, 280, Number.NaN)
+  const unreadableMax = splitTweetContent(text, Number.NaN)
+  assert.isTrue(unreadableFirst.length > 1)
+  assert.isTrue(unreadableFirst.every((chunk) => countTwitterWeightedLength(chunk) <= 280))
+  assert.isTrue(unreadableMax.every((chunk) => countTwitterWeightedLength(chunk) <= 280))
+  const quoteLimit = quoteThreadFirstChunkMaxLength("1234567890", Number.NaN)
+  assert.isTrue(Number.isSafeInteger(quoteLimit) && quoteLimit > 0 && quoteLimit <= 280)
+})
