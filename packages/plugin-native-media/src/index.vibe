@@ -10,7 +10,9 @@ import { mayUseMedia, type MediaFence, type MediaOperation } from "../gen/native
 export error MediaSelectionRefused { operation: MediaOperation; itemId: string }
 
 function validFenceIntegers(fence: MediaFence): boolean {
-  return Number.isSafeInteger(fence.providerRevision) && Number.isSafeInteger(fence.accessEpoch)
+  return fence.itemId.trim() !== "" && fence.userScope.trim() !== "" && fence.volumeId.trim() !== "" &&
+    Number.isSafeInteger(fence.providerRevision) && fence.providerRevision >= 0 &&
+    Number.isSafeInteger(fence.accessEpoch) && fence.accessEpoch >= 0
 }
 
 function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
@@ -45,6 +47,9 @@ export effect function readReviewedMedia(
   device: PermittedPhotosClient = permittedPhotosClient(),
 ): MediaItem!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.operation ?? "ReadMediaBytes"
+  if (input.edge !== undefined && (!Number.isSafeInteger(input.edge) || input.edge <= 0)) {
+    throw new MediaSelectionRefused({ operation, itemId: input.reviewed.itemId })
+  }
   const access = try tryPromise(() => device.libraryAccess())
   const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access)
   try requireMediaFence(input.reviewed, input.observed, operation, stillPermitted, false)

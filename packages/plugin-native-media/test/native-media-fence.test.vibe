@@ -1,0 +1,27 @@
+// spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import { MediaSelectionRefused, readReviewedMedia, type MediaFence, type MediaId } from "../src/index.vibe"
+
+it.effect('Refuse a media fence naming nothing (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const fence: MediaFence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  let reads = 0
+  const device = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    readPermitted: async (options: { readonly id: MediaId }) => {
+      reads += 1
+      return { id: options.id, kind: "image", width: 10, height: 10, date: 1, size: 1, revision: "rev-3" }
+    },
+  } as never
+  const id = "photo42" as MediaId
+  const item = try readReviewedMedia({ id, reviewed: fence, observed: { ...fence } }, device)
+  const blank = readReviewedMedia({ id, reviewed: { ...fence, itemId: " " }, observed: { ...fence, itemId: " " } }, device) catch (error) => error
+  const negative = readReviewedMedia({ id, reviewed: { ...fence, providerRevision: -1 }, observed: { ...fence, providerRevision: -1 } }, device) catch (error) => error
+  const badEdge = readReviewedMedia({ id, reviewed: fence, observed: { ...fence }, edge: Number.NaN }, device) catch (error) => error
+  try Effect.try(() => {
+    assert.strictEqual(item.id, id)
+    assert.instanceOf(blank, MediaSelectionRefused)
+    assert.instanceOf(negative, MediaSelectionRefused)
+    assert.instanceOf(badEdge, MediaSelectionRefused)
+    assert.strictEqual(reads, 1)
+  })
+})
