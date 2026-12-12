@@ -1040,7 +1040,7 @@ export const proofFiles = (root: string) => {
  * Proof files that belong to no unit: a typo, a source file that is no longer proved, or the proof file of a spec that
  * defines nothing, which is `emptySpec`.
  */
-export const strayProofFiles = (root: string, units: Unit[], models: Model[]) => {
+export const strayProofFiles = (root: string, units: Unit[], models: Model[], scope: "project" | "shard" = "project") => {
   const unitProofFiles = new Set(units.map((u) => u.proofFile));
   const modelSourceByProof = new Map<string, string>();
   for (const m of models) {
@@ -1048,6 +1048,6 @@ export const strayProofFiles = (root: string, units: Unit[], models: Model[]) =>
     if (!modelSourceByProof.has(pf)) modelSourceByProof.set(pf, m.source);
   }
   return proofFiles(root)
-    .filter((f) => !unitProofFiles.has(f))
+    .filter((f) => !unitProofFiles.has(f) && (scope === "project" || modelSourceByProof.has(f)))
     .map((file) => ({ file, emptySpec: modelSourceByProof.get(file) }));
 };

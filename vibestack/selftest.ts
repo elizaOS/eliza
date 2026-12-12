@@ -21,7 +21,7 @@ import { act, ANSWERS, violated } from "./action.ts";
 import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
 import { createBatchAuditor, LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
 import { heading, isStd } from "./parse.ts";
-import { precomputeSimulations, prepareSimulationReceipts } from "./formal.ts";
+import { precomputeSimulations, prepareProofReceipts, prepareSimulationReceipts } from "./formal.ts";
 import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
 import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
@@ -4526,6 +4526,21 @@ export effect function flipped() {
     const { said, text } = await run(oneRule("counter", "A counter */ globalThis.INJECTED = true; /* starts at zero", "pure val initial: int = 0\npure def bump(n: int): int = n + 1"));
     assert.equal((globalThis as any).INJECTED, undefined, "the heading ran as code");
     assert.ok(said("replay", /agrees with Quint/)?.ok, text);
+  });
+
+  test("proof shards check their own files and imported lemmas without claiming unrelated proofs", async () => {
+    const root = fixtures(["highest", "ticket"], (files) => {
+      files["spec/notes.md"] = "# Notes\n";
+      files["spec/notes.proof.dfy"] = "";
+    });
+    const prepare = (name: string) => prepareProofReceipts(root, readSpecs(root), [name], root);
+    const single = await prepare("highest");
+    assert.deepEqual(single.results.map(({ where, ok }) => [where, ok]), [["highest.ts", true]]);
+    const imports = await prepare("ticket");
+    assert.deepEqual(imports.results.filter(({ ok }) => !ok), []);
+    assert.deepEqual(imports.results.map(({ where }) => where).sort(), ["highest.ts", "ticket.ts"]);
+    const empty = await prepare("notes");
+    assert.ok(empty.results.some(({ ok, summary }) => !ok && summary.includes("notes.proof.dfy has nothing to prove")));
   });
 
   test("a law that needs induction is proved by a proof file, and only then offered to the spec that imports it", async () => {
