@@ -1,0 +1,30 @@
+// spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMcpServerConfigPromise } from "../src/security/mcp-server-config.vibe"
+
+describe('validateMcpServerConfig container host hardening (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => {
+  it("rejects container flags that publish host ports, mount host secrets, or rewrite host name resolution", async () => {
+    const allowed = await validateMcpServerConfigPromise({
+      type: "stdio", command: "docker", args: ["run", "-i", "--rm", "alpine"],
+    })
+    assert.isNull(allowed)
+    for (const args of [
+      ["run", "--publish", "8080:80", "alpine"],
+      ["run", "--publish=8080:80", "alpine"],
+      ["run", "-p", "8080:80", "alpine"],
+      ["run", "-p8080:80", "alpine"],
+      ["run", "--publish-all", "alpine"],
+      ["run", "-P", "alpine"],
+      ["run", "--secret", "host-key", "alpine"],
+      ["run", "--add-host", "host.docker.internal:host-gateway", "alpine"],
+      ["run", "--dns", "10.0.0.2", "alpine"],
+    ]) {
+      const problem = await validateMcpServerConfigPromise({ type: "stdio", command: "docker", args })
+      assert.isNotNull(problem, args.join(" "))
+    }
+    const podman = await validateMcpServerConfigPromise({
+      type: "stdio", command: "podman", args: ["run", "--secret", "host-key", "alpine"],
+    })
+    assert.isNotNull(podman)
+  })
+})
