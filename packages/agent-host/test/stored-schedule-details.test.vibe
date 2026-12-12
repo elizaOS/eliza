@@ -1,0 +1,20 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"
+import { assert, it } from "@effect/vitest"
+import { TaskDetailsSchema, TriggerDetailsSchema } from "../src/schedule/store.vibe"
+it.effect("Stored schedule details naming no timing or prompt are refused (spec/agent/schedule/scheduledTasks.md, \"Every change commits against the revision it read\")", effect () => {
+  const trigger = Schema.decodeUnknownOption(TriggerDetailsSchema)
+  const task = Schema.decodeUnknownOption(TaskDetailsSchema)
+  const once = { displayName: "Stretch", instructions: "Remind me", triggerType: "once", timezone: "Asia/Jakarta", scheduledAtIso: "2026-12-14T00:00:00.000Z" }
+  const manual = { kind: "reminder", promptInstructions: "Stretch", trigger: { kind: "manual" }, metadata: {} }
+  try Effect.try(() => assert.deepStrictEqual([
+    trigger(once)._tag,
+    trigger({ ...once, displayName: " " })._tag,
+    trigger({ ...once, scheduledAtIso: undefined })._tag,
+    trigger({ ...once, timezone: "Not/AZone" })._tag,
+    trigger({ ...once, triggerType: "cron", scheduledAtIso: undefined })._tag,
+    task(manual)._tag,
+    task({ ...manual, promptInstructions: " " })._tag,
+    task({ ...manual, trigger: { kind: "once", atIso: "not-a-date" } })._tag,
+    task({ ...manual, trigger: { kind: "cron", expression: "0 9 * * *", tz: "Not/AZone" } })._tag,
+  ], ["Some", "None", "None", "None", "None", "Some", "None", "None", "None"]))
+})
