@@ -1031,6 +1031,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         ["node --test", "ℹ tests 3\nℹ pass 0\nℹ skipped 3", 0, "no_tests"],
         ["pnpm test", "# tests 3\n# pass 2\n# fail 1", 0, "failed"],
         ["pnpm test", "Ran 0 tests in 0.001s\nOK", 0, "no_tests"],
+        ["pnpm test --maxWorkers=1 test/missing.ts", "> project@3.0.1 test /repo\n> vitest run --maxWorkers=1 test/missing.ts\nNo test files found, exiting with code 0", 0, "no_tests"],
+        ["pnpm test", "Running 2 tests\nNo tests collected", 0, "no_tests"],
         ["pnpm exec vitest run", "Tests  28 skipped (28)", 0, "no_tests"],
         ["pnpm exec vitest run", "Test Files  1 failed | 1 skipped (2)\nTests  28 skipped (28)", 1, "failed"],
         ["pnpm exec jest", "Tests:  5 skipped, 2 passed, 7 total", 0, "passed"],
