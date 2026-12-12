@@ -260,8 +260,9 @@ final class ReminderStore {
    if(undo&&!noAlert(restored)){
     // Keep original occurrence/deadline; established delivery handles a missed
     // deadline. Recurrence advances only on Done, never because Undo was late.
-    if("scheduled".equals(restored.optString("status")))arm(context,id,restored.getLong("at"));
-    else if("posted".equals(restored.optString("status"))&&allowed(context))postNotification(context,id,restored,restored.optString("occurrenceId",null));
+    String status=restored.optString("status");
+    if("scheduled".equals(status)||"scheduling-failed".equals(status))arm(context,id,restored.getLong("at"));
+    else if("posted".equals(status)&&allowed(context))postNotification(context,id,restored,restored.optString("occurrenceId",null));
    }else if(!undo){cancelAlarm(context,id,restored.optString("occurrenceId",null));cancelAlarm(context,id,null);cancelNotification(context,id);}
   }
   ReminderEnvelope completed=new ReminderEnvelope(context,this);completed.begin();try{JSONObject record=deletionRows(completed).getJSONObject(token);record.put("effects",current?"complete":"superseded");if("deleted".equals(record.getString("phase"))&&record.has("operationBinding")){JSONObject receipt=completed.active().getJSONObject("operations").getJSONObject(token);receipt.put("phase","terminal");receipt.getJSONObject("response").put("status","succeeded");}completed.commit();intent=record;}catch(RuntimeException|JSONException failure){completed.abort();throw failure;}
