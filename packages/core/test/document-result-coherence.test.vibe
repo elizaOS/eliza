@@ -1,0 +1,15 @@
+// spec/core/storage.md, "Every page read checks current authorization and expected revision"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentListQueryResult } from "../src/database/document-list-query.vibe"
+
+it.effect("a document list result must have totals that can hold its rows (spec/core/storage.md, "Every page read checks current authorization and expected revision")", () =>
+  effect {
+    const params = { limit: 10 }
+    const base = { documents: [], availableDocuments: [], totalVisible: 3, totalAvailable: 3, totalMatched: 3, hasMore: false, availableHasMore: false }
+    const ok = try validateDocumentListQueryResult(base as never, params as never)
+    assert.strictEqual(ok.totalMatched, 3)
+    const incoherent = validateDocumentListQueryResult({ ...base, totalMatched: 10 } as never, params as never) catch (failure) => failure.code
+    assert.strictEqual(incoherent, "DOCUMENT_LIST_INVALID_RESULT")
+    const emptyMore = validateDocumentListQueryResult({ ...base, hasMore: true, nextCursor: { createdAt: 1, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } } as never, params as never) catch (failure) => failure.code
+    assert.strictEqual(emptyMore, "DOCUMENT_LIST_INVALID_RESULT")
+  })

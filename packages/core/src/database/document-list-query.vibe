@@ -588,6 +588,25 @@ export effect function validateDocumentListQueryResult(
       )
     }
   }
+  const totals = result as Record<string, number>
+  const matchedRows = (result.documents as unknown[]).length
+  const availableRows = (result.availableDocuments as unknown[]).length
+  if (
+    (totals.totalMatched as number) > (totals.totalAvailable as number)
+    || (totals.totalAvailable as number) > (totals.totalVisible as number)
+    || matchedRows > (totals.totalMatched as number)
+    || availableRows > (totals.totalAvailable as number)
+    || (result.hasMore === true && matchedRows === 0)
+    || (result.availableHasMore === true && availableRows === 0)
+  ) {
+    throw listResultError("Document list adapter returned incoherent totals", {
+      totalVisible: totals.totalVisible,
+      totalAvailable: totals.totalAvailable,
+      totalMatched: totals.totalMatched,
+      matchedRows,
+      availableRows,
+    })
+  }
   for (
     const [moreField, cursorField] of [
       ["hasMore", "nextCursor"],
