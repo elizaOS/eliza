@@ -110,17 +110,35 @@ const OPTION_TYPE_TO_DISCORD: Readonly<Record<SlashCommandOption["type"], number
 }
 
 export function transformCommandToDiscordApi(command: SlashCommand): Record<string, unknown> {
+  const seenOptions = new Set<string>()
+  const options = (command.options ?? []).filter((opt) => {
+    const name = opt.name.trim().toLowerCase()
+    if (name === "" || seenOptions.has(name)) return false
+    seenOptions.add(name)
+    return true
+  })
+  const ordered = [...options.filter((opt) => opt.required === true), ...options.filter((opt) => opt.required !== true)]
   return {
-    name: command.name.toLowerCase(),
+    name: command.name.trim().toLowerCase(),
     description: truncateWellFormed(command.description, 100),
     dm_permission: command.guildOnly !== true,
-    options: (command.options ?? []).map((opt) => ({
-      name: opt.name.toLowerCase(),
-      description: truncateWellFormed(opt.description, 100),
-      type: OPTION_TYPE_TO_DISCORD[opt.type],
-      required: opt.required === true,
-      ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
-    })),
+    options: ordered.map((opt) => {
+      const seenChoices = new Set<string>()
+      const choices = opt.type === "string" || opt.type === "integer"
+        ? (opt.choices ?? []).filter((choice) => {
+            if (seenChoices.has(choice.value)) return false
+            seenChoices.add(choice.value)
+            return true
+          }).slice(0, 25)
+        : []
+      return {
+        name: opt.name.trim().toLowerCase(),
+        description: truncateWellFormed(opt.description, 100),
+        type: OPTION_TYPE_TO_DISCORD[opt.type],
+        required: opt.required === true,
+        ...(choices.length > 0 ? { choices } : {}),
+      }
+    }),
   }
 }
 
@@ -644,11 +662,11 @@ export function getRegisteredCommands(): ReadonlyMap<string, SlashCommand> {
 }
 
 export function addCommand(command: SlashCommand): void {
-  commandRegistry.set(command.name.toLowerCase(), command)
+  commandRegistry.set(command.name.trim().toLowerCase(), command)
 }
 
 export function removeCommand(name: string): boolean {
-  return commandRegistry.delete(name.toLowerCase())
+  return commandRegistry.delete(name.trim().toLowerCase())
 }
 
 export async function handleSlashCommand(
@@ -676,7 +694,15 @@ export function handleAutocomplete(
 ): readonly { readonly name: string; readonly value: string }[] {
   const command = commandRegistry.get(commandName.trim().toLowerCase())
   if (!command?.autocomplete) return []
-  return command.autocomplete(query).slice(0, 25)
+  const seenValues = new Set<string>()
+  return command.autocomplete(query)
+    .map((choice) => ({ name: truncateWellFormed(choice.name.trim(), 100), value: truncateWellFormed(choice.value, 100) }))
+    .filter((choice) => {
+      if (choice.name === "" || seenValues.has(choice.value)) return false
+      seenValues.add(choice.value)
+      return true
+    })
+    .slice(0, 25)
 }
 
 export class DiscordOwnerPairingServiceImpl extends Service {

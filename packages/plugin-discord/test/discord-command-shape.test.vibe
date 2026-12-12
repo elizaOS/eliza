@@ -1,0 +1,33 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { addCommand, handleAutocomplete, removeCommand, transformCommandToDiscordApi } from "../src/commands.vibe"
+
+it('Send Discord a command shape it accepts (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  const payload = transformCommandToDiscordApi({
+    name: " Poll ",
+    description: "Poll",
+    options: [
+      { name: "Note", description: "Note", type: "string" },
+      { name: "choice", description: "Choice", type: "string", required: true, choices: [{ name: "A", value: "a" }, { name: "Again", value: "a" }] },
+      { name: "NOTE", description: "Dupe", type: "string" },
+      { name: "flag", description: "Flag", type: "boolean", choices: [{ name: "Yes", value: "yes" }] },
+    ],
+    execute: async () => "ok",
+  })
+  assert.strictEqual(payload.name, "poll")
+  const options = payload.options as readonly { name: string; required: boolean; choices?: readonly unknown[] }[]
+  assert.deepStrictEqual(options.map((option) => option.name), ["choice", "note", "flag"])
+  assert.strictEqual(options[0]?.choices?.length, 1)
+  assert.strictEqual(options[2]?.choices, undefined)
+  addCommand({
+    name: " ShapeProbe ",
+    description: "Probe",
+    execute: async () => "ok",
+    autocomplete: () => [{ name: " One ", value: "one" }, { name: "Uno", value: "one" }, { name: "  ", value: "blank" }],
+  })
+  try {
+    assert.deepStrictEqual(handleAutocomplete("shapeprobe", ""), [{ name: "One", value: "one" }])
+  } finally {
+    removeCommand(" shapeprobe ")
+  }
+})
