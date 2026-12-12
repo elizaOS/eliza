@@ -1,0 +1,16 @@
+// spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"
+import { assert, it } from "@effect/vitest"
+import { composeMessage } from "../src/services/google/mail-compose.vibe"
+
+it.effect("forwarded attachments must hold bytes of their declared type (spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it")", () =>
+  effect {
+    const proposal = { kind: "send", mode: "forward", to: ["ada@example.org"], subject: "Fwd", bodyText: "see attached", forwardAttachments: { messageId: "m1", historyId: "h1", partIds: ["p1"] } }
+    const contextOf = (part: unknown) => ({ from: "me@example.com", requestId: "1B2C3D4E-5F60-4A7B-8C9D-0E1F2A3B4C5D", grant: { accessToken: "t" }, forwarded: { messageId: "m1", historyId: "h1", parts: [part] } })
+    const pdf = { partId: "p1", name: "a.pdf", mimeType: "application/pdf", dataBase64: "JVBERi0xLjQgaGVsbG8=", sha256: "f31cdee0b4d4fdae0638872f6bb7d0e6ee041386a9055d5e64c25d9d35dc88d1" }
+    const ok = try composeMessage(proposal, contextOf(pdf) as never)
+    assert.strictEqual(ok.review.forwardedAttachments.length, 1)
+    const empty = composeMessage(proposal, contextOf({ ...pdf, dataBase64: "", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }) as never) catch (failure) => failure.refusal.code
+    assert.strictEqual(empty, "ProviderInvalidResponse")
+    const spoofed = composeMessage(proposal, contextOf({ ...pdf, name: "a.png", mimeType: "image/png" }) as never) catch (failure) => failure.refusal.code
+    assert.strictEqual(spoofed, "ProviderInvalidResponse")
+  })

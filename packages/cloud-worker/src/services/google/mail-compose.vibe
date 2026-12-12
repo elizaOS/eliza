@@ -237,7 +237,9 @@ effect function localFile(file: { readonly name: string; readonly mimeType: stri
 
 effect function forwardedFile(part: ForwardedPart) {
   const facts = inspectBase64(part.dataBase64)
-  if (!facts.canonical || facts.sha256 !== part.sha256) throw refused("ProviderInvalidResponse")
+  if (!facts.canonical || facts.size === 0 || facts.sha256 !== part.sha256) throw refused("ProviderInvalidResponse")
+  const declared = part.mimeType.toLowerCase()
+  if (Object.hasOwn(sendable, declared) && facts.content !== declared) throw refused("ProviderInvalidResponse")
   const name = fileName.test(part.name) && part.name.trim() !== "" && part.name !== "." && part.name !== ".." ? part.name : "attachment"
   const mimeType = mimeToken.test(part.mimeType) ? part.mimeType.toLowerCase() : "application/octet-stream"
   return { partId: part.partId, name, mimeType, size: facts.size, sha256: facts.sha256, dataBase64: part.dataBase64 } satisfies File & ForwardedReview
