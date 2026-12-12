@@ -209,21 +209,6 @@ export function normalizeTweetWords(text: string): string[] {
   return cleaned.split(/\s+/u).filter((w) => w.length > 0)
 }
 
-function containsWordSubsequence(whole: readonly string[], part: readonly string[]): boolean {
-  if (part.length === 0 || part.length > whole.length) return false
-  for (let start = 0; start <= whole.length - part.length; start++) {
-    let matched = true
-    for (let i = 0; i < part.length; i++) {
-      if (whole[start + i] !== part[i]) {
-        matched = false
-        break
-      }
-    }
-    if (matched) return true
-  }
-  return false
-}
-
 export function isDuplicateTweetText(candidate: string, recentPosts: readonly string[]): boolean {
   const trimmed = candidate.trim()
   const candidateWords = normalizeTweetWords(trimmed)
@@ -234,12 +219,6 @@ export function isDuplicateTweetText(candidate: string, recentPosts: readonly st
     if (trimmed === earlierTrimmed) return true
     const earlierWords = normalizeTweetWords(earlierTrimmed)
     if (candidateWords.length === 0 || earlierWords.length === 0) continue
-    if (
-      containsWordSubsequence(candidateWords, earlierWords) ||
-      containsWordSubsequence(earlierWords, candidateWords)
-    ) {
-      return true
-    }
     const earlierSet = new Set(earlierWords)
     let shared = 0
     for (const word of candidateSet) {

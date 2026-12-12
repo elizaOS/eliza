@@ -51,7 +51,7 @@ export const X_PARITY_MATRIX: readonly XParityEntry[] = [
     status: "migrated",
   },
   {
-    area: "Duplicate post detection (exact, word subsequence, >=90% Jaccard)",
+    area: "Duplicate post detection (exact, >=90% Jaccard)",
     v3Source: "src/utils/memory.ts, src/utils/twitter-post-callback.ts, quint/XDuplicatePost.qnt",
     vibestackTarget: "src/limits-and-text.vibe, src/loops.vibe",
     specRef: "spec/x/threads.md",
