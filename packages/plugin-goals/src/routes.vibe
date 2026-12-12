@@ -39,20 +39,21 @@ const decodeImportBody = Schema.decodeUnknownOption(ImportGoalBody, { onExcessPr
 const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
   active: "ActiveGoals",
   active_goals: "ActiveGoals",
-  ActiveGoals: "ActiveGoals",
+  activegoals: "ActiveGoals",
   archived: "ArchivedGoals",
   archived_goals: "ArchivedGoals",
-  ArchivedGoals: "ArchivedGoals",
+  archivedgoals: "ArchivedGoals",
   all: "AllGoals",
   all_goals: "AllGoals",
-  AllGoals: "AllGoals",
+  allgoals: "AllGoals",
 }
 
 const refused = (status: number, code: string, error: string): GoalRouteReply => ({ status, body: { code, error } })
 
 function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
   if (raw === undefined || raw.trim() === "") return "AllGoals"
-  return Object.hasOwn(filterAliases, raw.trim()) ? filterAliases[raw.trim()] : undefined
+  const key = raw.trim().toLowerCase().replace(/-/gu, "_")
+  return Object.hasOwn(filterAliases, key) ? filterAliases[key] : undefined
 }
 
 export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | undefined>): readonly GoalRoute[] {
