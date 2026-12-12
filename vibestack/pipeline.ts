@@ -2733,7 +2733,8 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(args.includes("--json") ? JSON.stringify(explained) : showMisses(explained));
     } else if (command === "conformance" && args.every((arg) => arg === "--nightly" || !arg.startsWith("-"))) {
       const nightly = args.includes("--nightly");
-      const moduleName = args.find((arg) => !arg.startsWith("-"));
+      const [moduleName, extra] = args.filter((arg) => arg !== "--nightly");
+      if (extra !== undefined) throw new CliUsageError("conformance: expected at most one module");
       const ok = await runConformanceCommand(root, moduleName, nightly ? "nightly" : "normal", lockProject);
       process.exitCode = ok ? 0 : 1;
     } else if (command === "explore" && takes([], ["--nightly"])) {

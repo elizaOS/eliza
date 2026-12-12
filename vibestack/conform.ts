@@ -942,6 +942,7 @@ async function driven(root: string, name: string, foundData: Uint8Array, mode: T
 }
 
 export interface ConformanceOptions {
+  moduleName?: string;
   owner?: ResolvedOwnerConfig;
   inputFingerprint?: (kind: "driver", mode: TestProfile) => string | undefined;
 }
@@ -965,8 +966,10 @@ export async function conformance(
     `${where}: ${problem ? /^(?:conformance to|trace|line) /.test(problem) ? "the program departs from the spec" : "the run did not get as far as comparing" : `${subject} agree with ${machine!.model.source}${machine!.found.outputShape ? "; effects checked where out is reported" : ""}`}`,
     problem ? indent(problem) : "", where]);
   const ownerLang = options?.owner?.lang;
+  const selected = (name: string) => options?.moduleName === undefined || options.moduleName === name;
   const isPolyglotOwner = Boolean(ownerLang && ownerLang !== "vibelang" && ownerLang !== "ts");
   for (const name of shelled(root)) {
+    if (!selected(name)) continue;
     const machine = machines.get(name);
     const model = machine?.model;
     if (!model) continue;
@@ -991,7 +994,7 @@ export async function conformance(
       wrote.set(file, text);
     }
   }
-  const drivers = filesUnder(root, DRIVERS).filter((f) => /^test\/drivers\/\w+\.ts$/.test(f));
+  const drivers = filesUnder(root, DRIVERS).filter((f) => /^test\/drivers\/\w+\.ts$/.test(f) && selected(path.basename(f, ".ts")));
   const inputs = drivers.length ? testInputs(root, mode, "driver") : undefined;
   const runsTools = drivers.length ? packageRunsFormalTools(root, "traces") : false;
   let vibeRegisterResolved = false;
@@ -1056,13 +1059,15 @@ export async function conformance(
   for (const { file, machine, problem, summary } of driverOutcomes) add(file, machine, problem, summary);
   const dir = path.join(root, TRACES);
   for (const file of fs.existsSync(dir) ? fs.readdirSync(dir).filter((file) => file.endsWith(".jsonl")).sort() : []) {
-    const machine = machines.get(file.split(".")[0]);
+    const name = file.split(".")[0];
+    if (!selected(name)) continue;
+    const machine = machines.get(name);
     const rawText = fs.readFileSync(path.join(dir, file), "utf8").trimEnd();
     const lines = rawText ? rawText.split("\n").map((line) => { try { return JSON.parse(line); } catch { return line; } }) : [];
     const off = machine && departure(machine.domain, machine.found, lines);
     add(`${TRACES}/${file}`, machine, machine ? off && `line ${off.line}: ${off.why}` : "no state-machine spec has this name", `${lines.length} recorded lines`);
   }
-  const externalDrivers = resolveExternalDrivers(options?.owner?.drivers, scripts);
+  const externalDrivers = resolveExternalDrivers(options?.owner?.drivers, scripts).filter(({ specName }) => selected(specName));
   const extRunsTools = externalDrivers.length ? packageRunsFormalTools(root, "traces") : false;
   let activeExtWave: DriverWave | undefined;
   const driverInputs = (fresh: boolean) => options?.inputFingerprint

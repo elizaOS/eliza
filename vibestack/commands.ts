@@ -334,7 +334,7 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
         models.set(spec.name, model);
         const file = path.join(loaded, `${spec.name}.ts`);
         fs.writeFileSync(file, model.ts);
-        if (moduleName && spec.name !== moduleName) continue;
+        if (moduleName !== undefined && spec.name !== moduleName) continue;
         if (!model.stateType || !model.transitions.length) continue;
         const domain = await import(pathToFileURL(file).href);
         const simulated = simulation(memory, spec, specs, model, domain, seed);
@@ -353,7 +353,7 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
           if (!row.ok) attemptResults.push(row);
         }
       }
-      if (moduleName && !machines.has(moduleName)) {
+      if (moduleName !== undefined && !machines.has(moduleName)) {
         const known = [...models.keys()].join(", ");
         throw new Error(`no simulatable state machine named "${moduleName}" (available: ${known || "none"})`);
       }
@@ -369,6 +369,7 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
           wrote,
           mode,
           {
+            moduleName,
             owner: ownerCfg,
             inputFingerprint: backend?.inputFingerprint
               ? (kind, m) => backend.inputFingerprint!(path.join(root, dir), kind, m)

@@ -1227,6 +1227,25 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const missing = (reaching + tests).split("\n").flatMap((line, i) => line.includes("cites nothing") ? [`      test/more.test.vibe:${i + 1}`] : []);
     assert.equal(uncited.said("tests", /^4 tests cite no story or rule/)?.detail, missing.join("\n"), uncited.text);
     assert.deepEqual(headed.failed, [], headed.text);
+
+    const app = "vibestack-ui/test/total.test.ts";
+    const tool = "vibestack/testing/test/total.test.ts";
+    const total = 'import { expect, it } from "vitest";\nit("adds", () => expect(2 + 3).toBe(5));\n';
+    const embedded = toolchain(fixtures(["door"], (files) => Object.assign(files, {
+      "package.json": JSON.stringify({ type: "module", packageManager: JSON.parse(PACKAGE["package.json"]).packageManager, scripts: { test: "vitest run total.test.ts" } }),
+      [app]: total, [tool]: total,
+    })), "vitest", "quint");
+    fs.unlinkSync(path.join(embedded, "vibestack/package.json"));
+    const checkEmbedded = async (): Promise<Result[]> => {
+      const ran = await runCli(path.join(embedded, "vibestack/spec.ts"), embedded, "check", "--only", "tests", "--json");
+      return answer(ran.stdout).results.filter((r: Result) => r.stage === "tests");
+    };
+    const first = await checkEmbedded();
+    assert.deepEqual(first.filter((r) => !r.ok).map((r) => r.detail?.trim()), [app + ":2"]);
+    assert.ok(first.some((r) => r.ok && r.summary === "pass"), JSON.stringify(first));
+    fs.writeFileSync(path.join(embedded, tool), total.replace("toBe(5)", "toBe(4)"));
+    const changed = await checkEmbedded();
+    assert.ok(changed.some((r) => !r.ok && r.summary === "fail" && r.detail?.includes(tool)), JSON.stringify(changed));
   });
 
   test("a test pass is remembered for what the tests read and a typecheck's for what the compiler read; runner receipts allow reuse but a forged Turbo environment does not; unchecked specs are noted", async () => {
@@ -2604,6 +2623,27 @@ export const driver = {
     fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":2}');
     fs.writeFileSync(path.join(root, "test/traces/counter.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":2}\n');
     assert.match((await departs()).join(), /^test\/traces\/counter\.jsonl: the program departs[\s\S]*line 2/);
+
+    const cli = path.join(project, "vibestack/spec.ts");
+    fs.writeFileSync(path.join(root, "spec/other.md"), ruleSpec(COUNTER));
+    fs.writeFileSync(path.join(root, "test/traces/other.session.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":1}\n');
+    fs.mkdirSync(path.join(root, "test/drivers"), { recursive: true });
+    fs.writeFileSync(path.join(root, "test/drivers/missing.ts"), "export {};\n");
+    const selected = await runCli(cli, root, "conformance", "other");
+    assert.equal(selected.status, 0, selected.stdout + selected.stderr);
+    assert.match(selected.stdout, /other\.session\.jsonl: 2 recorded lines agree/);
+    assert.doesNotMatch(selected.stdout, /counter|missing/);
+    const all = await runCli(cli, root, "conformance");
+    assert.equal(all.status, 1, all.stdout + all.stderr);
+    assert.match(all.stdout, /missing\.ts:.*\n\s+no state-machine spec has this name/);
+    assert.match(all.stdout, /counter\.jsonl: the program departs/);
+    assert.match(all.stdout, /script driver:counter:/);
+    const multiple = await runCli(cli, root, "conformance", "other", "counter");
+    assert.equal(multiple.status, 2, multiple.stdout + multiple.stderr);
+    assert.match(multiple.stderr, /at most one module/);
+    const unknown = await runCli(cli, root, "conformance", "missing");
+    assert.equal(unknown.status, 1, unknown.stdout + unknown.stderr);
+    assert.match(unknown.stderr, /no simulatable state machine named "missing"/);
 
     const quiet = oneRule("quiet", "Wait", "pure val initial: int = 0\npure def stay(n: int): int = n\npure def alwaysZero(n: int): bool = n == 0");
     const quietSpec = parseSpec(quiet, "spec/quiet.md"), quietModel = await gen(quiet, quietSpec);
