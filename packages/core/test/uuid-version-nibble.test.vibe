@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stringToUuidOrThrow } from "../src/utils/string-to-uuid.vibe"
+import { validateUuid } from "../src/utils/uuid.vibe"
+
+it("name-derived UUIDs carry version 5 and the RFC variant (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const uuid = stringToUuidOrThrow("alice")
+  assert.strictEqual(uuid, "522b276a-356b-5f39-813d-fabea2cd43e1")
+  assert.strictEqual(uuid[14], "5")
+  assert.include(["8", "9", "a", "b"], uuid[19])
+  assert.strictEqual(validateUuid(uuid), uuid)
+  assert.strictEqual(stringToUuidOrThrow("alice"), uuid)
+  assert.strictEqual(
+    stringToUuidOrThrow("522b276a-356b-5f39-813d-fabea2cd43e1"),
+    "522b276a-356b-5f39-813d-fabea2cd43e1",
+  )
+})
