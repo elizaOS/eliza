@@ -1,0 +1,33 @@
+// spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"; spec/agent/conversation/events.md, "Story: Stop hearing when I leave"
+import { assert, it } from "@effect/vitest"
+import type { AgentEventService } from "@elizaos/core"
+import { createEventHub } from "../src/conversation/events.vibe"
+import { host } from "./support/kernel.vibe"
+
+it.effect('Re-attaching the event hub unsubscribes the previous service (spec/agent/conversation/events.md, "Story: Stop hearing when I leave")', effect () => {
+  type Listener = (event: { runId: string; seq: number; stream: string; data: { payload: unknown } }) => void
+  const service = () => {
+    const listeners = new Set<Listener>()
+    return {
+      listeners,
+      subscribe: (listener: Listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      emit: (event: { runId: string; stream: string; data: { payload: unknown } }) => {
+        for (const listener of listeners) listener({ ...event, seq: 1 })
+      },
+    }
+  }
+  const first = service()
+  const second = service()
+  const hub = createEventHub()
+  hub.attach(first as unknown as AgentEventService, "run-1")
+  hub.attach(second as unknown as AgentEventService, "run-2")
+  const delivered: unknown[] = []
+  const feed = hub.hub.subscribe({ streams: ["conversation"], clientId: undefined }, {
+    deliver: (event) => { delivered.push(event.payload) },
+    end: () => undefined,
+  })
+  assert.strictEqual(feed.kind, "live")
+  hub.conversationUpdated({ marker: "once" })
+  try host("stop the hub", () => hub.stop())
+  assert.deepStrictEqual([first.listeners.size, second.listeners.size, delivered], [0, 0, [{ marker: "once" }]])
+})
