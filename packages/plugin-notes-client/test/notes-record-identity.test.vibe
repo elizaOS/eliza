@@ -1,0 +1,17 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { CreateRequest, StoredDocument } from "../src/records.schema.vibe"
+
+it.effect('Refuse a stored note updated before it was created, a creation named only by spaces, or one cleanup receipt twice (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note")', effect () => {
+  const note = { id: "note-1", title: "Shopping", body: "Milk", color: "yellow", createdAt: "2026-12-13T09:00:00.000Z", updatedAt: "2026-12-13T10:00:00.000Z" }
+  const receipt = { operationId: "123e4567-e89b-42d3-a456-426614174000", noteId: "note-1", audioId: "audio-1", deletedAt: "2026-12-13T11:00:00.000Z" }
+  const document = { schemaVersion: 1, revision: 1, notes: [note], trash: [], creations: { "create-1": "note-1" }, recordingCleanup: [receipt] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(StoredDocument)(document)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(StoredDocument)({ ...document, notes: [{ ...note, updatedAt: "2026-12-13T08:00:00.000Z" }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(StoredDocument)({ ...document, creations: { " ": "note-1" } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(StoredDocument)({ ...document, recordingCleanup: [receipt, receipt] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CreateRequest)({ title: "Shopping", creationId: "create-1" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(CreateRequest)({ title: "Shopping", creationId: " " })._tag, "None")
+  })
+})

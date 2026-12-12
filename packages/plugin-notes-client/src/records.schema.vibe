@@ -54,7 +54,7 @@ const NoteWire = Schema.Struct({
   format: Schema.optionalKey(Format),
   createdAt: Instant,
   updatedAt: Instant,
-}).check(Schema.makeFilter((note) => (note.title + note.body).trim() !== "" || authoredNoteText(note.format).trim() !== ""))
+}).check(Schema.makeFilter((note) => ((note.title + note.body).trim() !== "" || authoredNoteText(note.format).trim() !== "") && Date.parse(note.updatedAt) >= Date.parse(note.createdAt)))
 
 const NoteSeed = Schema.Struct({
   ...NoteWire.fields,
@@ -71,6 +71,7 @@ export const NoteRow = sampled(NoteWire, NoteSeed, ({ contentIn, words, ...note 
 })
 
 export const TrashRow = Schema.Struct({ note: NoteRow, deletedAt: Instant })
+  .check(Schema.makeFilter((row) => Date.parse(row.deletedAt) >= Date.parse(row.note.createdAt)))
 
 export const CleanupReceipt = Schema.Struct({
   operationId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)),
@@ -96,7 +97,7 @@ export const ImportReceipt = Schema.Struct({
   importedAt: Instant,
 })
 
-const CreationKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId))
+const CreationKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId), Schema.isPattern(/\S/))
 const DocumentWire = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   revision: Revision,
@@ -108,7 +109,8 @@ const DocumentWire = Schema.Struct({
 }).check(Schema.makeFilter((document) => {
   const ids = [...document.notes.map((note) => note.id), ...document.trash.map((entry) => entry.note.id)]
   const known = new Set(ids)
-  return known.size === ids.length && Object.values(document.creations).every((id) => known.has(id))
+  const cleanups = document.recordingCleanup.map((receipt) => receipt.operationId)
+  return known.size === ids.length && Object.values(document.creations).every((id) => known.has(id)) && new Set(cleanups).size === cleanups.length
 }))
 
 const DocumentSeed = Schema.Struct({
@@ -139,7 +141,7 @@ export const CreateRequest = Schema.Struct({
   ...NoteDraftFields,
   checklist: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(noteLimits.checklistItem))).check(Schema.isMaxLength(noteLimits.checklistItems))),
   forceNew: Schema.optionalKey(Schema.Boolean),
-  creationId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId))),
+  creationId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId), Schema.isPattern(/\S/))),
 })
 
 const TextReplace = Schema.Struct({
