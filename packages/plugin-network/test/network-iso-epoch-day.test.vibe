@@ -1,0 +1,10 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member own calendar"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it('Read an ISO instant on the day it states, not the UTC day it lands on (spec/network/index.md, A stated day is read on the member own calendar)', () => {
+  assert.strictEqual(isoEpochDay("2026-01-01T23:00:00-05:00"), isoEpochDay("2026-01-01"))
+  assert.strictEqual(isoEpochDay("2026-01-01T01:00:00+14:00"), isoEpochDay("2026-01-01"))
+  assert.strictEqual(isoEpochDay("2026-01-01T99:99:00Z"), -2)
+  assert.strictEqual(isoEpochDay("2026-02-30"), -2)
+})
