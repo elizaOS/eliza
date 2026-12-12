@@ -42,7 +42,8 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
       || !digest.test(appliedSha256) || !digest.test(nonce) || engine !== "UPDATED_NEED_REBOOT"
       || !integer.test(appliedRaw) || !Number.isSafeInteger(appliedTimestamp)
       || !integer.test(expiresRaw) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(nowSeconds)
-      || nowSeconds <= 0 || expiresAt < nowSeconds || expiresAt - nowSeconds > validSeconds + clockSkewSeconds) {
+      || nowSeconds <= 0 || expiresAt < nowSeconds || expiresAt - nowSeconds > validSeconds + clockSkewSeconds
+      || appliedTimestamp > expiresAt) {
     throw new AppliedCandidateChallengeRefused({ reason: "The applied-candidate request is malformed or expired" })
   }
   const identity: CandidateIdentity = { product, device, deviceId, boot, sourceFingerprint, targetFingerprint, appliedSha256, appliedTimestamp, expiresAt }
