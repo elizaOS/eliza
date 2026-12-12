@@ -80,53 +80,53 @@ progress { width: 100%; accent-color: var(--primary) }
 <strong>Eliza</strong><small>shop / develop</small><a href="#task">Start over</a>
 </header>
 <main>
-<section id="task" data-proto-id="task">
+<section id="task" data-proto-id="task" data-story='spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"'>
 <h1>Fix the empty cart total</h1>
-<p>Return zero for an empty cart. Keep the discount on orders over $50 and run the cart tests.</p>
+<p>Return zero for an empty cart. Discount only orders over $50 and run the cart tests.</p>
 <div class="row"><strong class="agent">Eliza</strong> <span>Two independent tasks</span></div>
-<details open data-proto-id="implementation"><summary>Implementation <small>src/cart.ts</small></summary>
+<details open data-proto-id="implementation" data-story='spec/codingTools/index.md, "Story: Read and edit my authorized project files"' data-quint="mayReadFile"><summary>Implementation <small>src/cart.ts</small></summary>
 <pre>export function total(items: number[]) {
   const sum = items.reduce(add)
-  return sum > 50 ? sum * .9 : sum
+  return sum >= 50 ? sum * .9 : sum
 }</pre>
 </details>
 <details data-proto-id="verification"><summary>Regression test <small>test/cart.test.ts</small></summary>
 <pre>expect(total([])).toBe(0)
 expect(total([50])).toBe(50)
 expect(total([60])).toBe(54)</pre></details>
-<nav><a href="#running" data-proto-id="start">Start both tasks</a><a href="#stale">File changed</a><a href="#denied">No write access</a></nav>
+<nav><a href="#running" data-proto-id="start" data-story='spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"' data-quint="launchLane">Start both tasks</a><a href="#stale">File changed</a><a href="#denied">No write access</a></nav>
 </section>
-<section id="running" data-proto-id="running">
+<section id="running" data-proto-id="running" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="isInFlightTaskStatus">
 <h1>Checking the fix</h1>
 <p>Both changes are ready. Running the cart tests.</p>
 <progress aria-label="Running cart tests"></progress>
 <pre>$ pnpm exec vitest run test/cart.test.ts</pre>
 <nav><a href="#failed">View results</a><a href="#stopped">Stop run</a></nav>
 </section>
-<section id="stopped" data-proto-id="stopped">
+<section id="stopped" data-proto-id="stopped" data-story='spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"' data-quint="killBackground">
 <h1>Stopped before verification</h1><p>Both edits remain in the workspace. No test result was recorded.</p>
 <nav><a href="#running">Run tests again</a><a href="#task">Back to task</a></nav>
 </section>
-<section id="stale" data-proto-id="stale">
+<section id="stale" data-proto-id="stale" data-story='spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"' data-quint="canEditFile">
 <h1>Cart changed since the last read</h1>
 <p>I left the file untouched. The latest version includes another contributor’s discount fix.</p>
 <details open><summary>Latest change <small>src/cart.ts</small></summary>
 <pre><del>− return sum >= 50 ? sum * .9 : sum</del><ins>+ return sum > 50 ? sum * .9 : sum</ins></pre></details>
 <nav><a href="#fresh">Read latest revision</a><a href="#task">Back to task</a></nav>
 </section>
-<section id="fresh" data-proto-id="fresh">
+<section id="fresh" data-proto-id="fresh" data-story='spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"' data-quint="readFile">
 <h1>Keep the discount fix</h1><p>Only the starting value for the sum needs to change.</p>
 <pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins>  return sum > 50 ? sum * .9 : sum</pre>
 <nav><a href="#passed">Apply and test</a><a href="#task">Back to task</a></nav>
 </section>
-<section id="denied" data-proto-id="denied">
+<section id="denied" data-proto-id="denied" data-story='spec/codingTools/index.md, "Story: Read and edit my authorized project files"' data-quint="mayEditFile">
 <h1>Editing is unavailable</h1>
 <p>This session cannot change project files. No tasks started.</p>
 <nav><a href="#task">Back to task</a></nav>
 </section>
-<section id="failed" data-proto-id="failed">
+<section id="failed" data-proto-id="failed" data-story='spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"' data-quint="evaluateTask">
 <h1>One check failed</h1>
-<p>The empty cart now returns zero. The first patch also discounted an order of exactly $50.</p>
+<p>The empty cart now returns zero. An order of exactly $50 still gets a discount.</p>
 <pre><span class="ok">✓</span> Empty cart
 <span class="failed">×</span> Discount threshold
   Expected 50, got 45
@@ -135,27 +135,30 @@ expect(total([60])).toBe(54)</pre></details>
 <pre><del>− return sum >= 50 ? sum * .9 : sum</del><ins>+ return sum > 50 ? sum * .9 : sum</ins></pre></details>
 <nav><a href="#passed">Apply and retest</a><a href="#task">Back to task</a></nav>
 </section>
-<section id="passed" data-proto-id="passed">
+<section id="passed" data-proto-id="passed" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="alwaysDoneRequiresValidation">
 <h1>Empty carts now total $0</h1>
 <p>All three cart tests passed. Orders over $50 still receive the discount.</p>
-<details open><summary>Final change <small>src/cart.ts</small></summary>
-<pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins>  return sum > 50 ? sum * .9 : sum</pre></details>
+<details open><summary>Verified code <small>src/cart.ts</small></summary>
+<pre>export function total(items: number[]) {
+  const sum = items.reduce(add, 0)
+  return sum > 50 ? sum * .9 : sum
+}</pre></details>
 <details data-proto-id="evidence"><summary>Test output <small class="ok">3 passed</small></summary>
 <pre>$ pnpm exec vitest run test/cart.test.ts
 ✓ test/cart.test.ts (3 tests)
 Exit code 0</pre></details>
 <nav><a href="#task">New task</a><a href="#confirm">Remove temporary worktree</a></nav>
 </section>
-<section id="confirm" data-proto-id="confirm">
+<section id="confirm" data-proto-id="confirm" data-story='spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"' data-quint="issueChallenge">
 <h1>Remove the temporary worktree?</h1>
 <p>Uncommitted changes in <code>shop/cart-check</code> will be lost. The main workspace keeps the verified fix.</p>
 <pre>git worktree remove --force shop/cart-check</pre>
 <p>Only the owner can confirm within five minutes.</p>
 <nav><a href="#kept">Keep worktree</a><a href="#removed">Confirm once</a><a href="#expired">Time expired</a></nav>
 </section>
-<section id="kept" data-proto-id="kept"><h1>Worktree kept</h1><p>No cleanup command ran.</p><nav><a href="#passed">Back to results</a></nav></section>
-<section id="removed" data-proto-id="removed"><h1>Temporary worktree removed</h1><p>The verified fix remains in the main workspace.</p><nav><a href="#passed">Back to results</a></nav></section>
-<section id="expired" data-proto-id="expired"><h1>Confirmation expired</h1><p>The worktree is still here.</p><nav><a href="#confirm">Request another confirmation</a><a href="#kept">Keep worktree</a></nav></section>
+<section id="kept" data-proto-id="kept" data-story='spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"'><h1>Worktree kept</h1><p>No cleanup command ran.</p><nav><a href="#passed">Back to results</a></nav></section>
+<section id="removed" data-proto-id="removed" data-story='spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"' data-quint="consumeChallenge"><h1>Temporary worktree removed</h1><p>The verified fix remains in the main workspace.</p><nav><a href="#task">New task</a></nav></section>
+<section id="expired" data-proto-id="expired" data-story='spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"' data-quint="canConsumeChallenge"><h1>Confirmation expired</h1><p>The worktree is still here.</p><nav><a href="#confirm">Request another confirmation</a><a href="#kept">Keep worktree</a></nav></section>
 </main>
 </body>
 </html>
