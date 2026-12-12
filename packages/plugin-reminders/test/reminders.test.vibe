@@ -310,7 +310,7 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
       undated: (undated.data as { readonly item: ReminderItem }).item.agentTaskId,
       listed: { success: listed.success, receipts: listed.effectReceipts, titles: ((listed.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title) },
       deleted: { success: deleted.success, receipts: deleted.effectReceipts?.map((receipt) => receipt.operation) },
-      ambiguousDelete: { success: ambiguousDelete.success, receipts: ambiguousDelete.effectReceipts },
+      ambiguousDelete: { success: ambiguousDelete.success, text: ambiguousDelete.text, receipts: ambiguousDelete.effectReceipts },
       summary: { values: summary.values, selected: summary.text?.includes(`Selected reminder: [${item.id}] Call the dentist due 2026-11-30 8:00 AM (${zone}; overdue)`) },
       inherited: { success: inherited.success, receipts: inherited.effectReceipts },
     }
@@ -320,7 +320,7 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     undated: null,
     listed: { success: true, receipts: [], titles: ["Call the dentist"] },
     deleted: { success: true, receipts: ["reminders.delete"] },
-    ambiguousDelete: { success: false, receipts: undefined },
+    ambiguousDelete: { success: false, text: 'That title matches 2 reminders: "Phone the dentist", "Phone the doctor". Name the full title of the one you mean.', receipts: undefined },
     summary: { values: { openCount: 1, overdueCount: 1, dueTodayCount: 0, flaggedCount: 0, listCount: 1 }, selected: true },
     inherited: { success: false, receipts: undefined },
   }))
@@ -338,12 +338,14 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     const created = await run({ op: "create", title: "Shop" })
     await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Almond milk" })
     await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const ambiguousToggle = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "mil" })
     const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
     const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
     return {
       missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
+      ambiguousToggle: { success: ambiguousToggle.success, text: ambiguousToggle.text },
       toggled: { success: toggled.success, subtasks },
     }
   })
@@ -351,6 +353,7 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     missingList: { success: false, text: "Reminder list not found.", receipts: undefined },
     afterMissingCount: 0,
     created: true,
+    ambiguousToggle: { success: false, text: 'That title matches 2 subtasks: "Almond milk", "Milk". Name the full title of the one you mean.' },
     toggled: {
       success: true,
       subtasks: [
