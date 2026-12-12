@@ -19,8 +19,8 @@ export const SemanticEvent = Schema.Struct({
   endAt: Schema.String.check(Schema.isMaxLength(64)),
   timeZone: Schema.NullOr(Schema.String.check(Schema.isMaxLength(128))),
   isAllDay: Schema.Boolean,
-  attendees: Schema.Array(SemanticAttendee),
-  recurrence: Schema.optionalKey(Schema.Array(Text(2048))),
+  attendees: Schema.Array(SemanticAttendee).check(Schema.makeFilter((attendees: ReadonlyArray<{ readonly email: string }>) => new Set(attendees.map((attendee) => attendee.email)).size === attendees.length)),
+  recurrence: Schema.optionalKey(Schema.Array(Text(2048)).check(Schema.isUnique())),
   deleted: Schema.optionalKey(Schema.Boolean),
 })
 
@@ -32,10 +32,10 @@ const TimedEvent = Schema.Struct({
   startAt: TimedInstant,
   endAt: TimedInstant,
   timeZone: Text(128),
-  attendees: Schema.Array(SemanticAttendee),
-  recurrence: Schema.optionalKey(Schema.Array(Text(2048))),
+  attendees: Schema.Array(SemanticAttendee).check(Schema.makeFilter((attendees: ReadonlyArray<{ readonly email: string }>) => new Set(attendees.map((attendee) => attendee.email)).size === attendees.length)),
+  recurrence: Schema.optionalKey(Schema.Array(Text(2048)).check(Schema.isUnique())),
   deleted: Schema.optionalKey(Schema.Literal(false)),
-})
+}).check(Schema.makeFilter((event: { readonly startAt: string; readonly endAt: string }) => Date.parse(event.endAt) >= Date.parse(event.startAt)))
 
 const AllDayEvent = Schema.Struct({
   ...TimedEvent.fields,
@@ -62,7 +62,10 @@ export const SyncCapabilities = Schema.Struct({
   providerExactlyOnce: Schema.Literal(false),
   accountEmail: Schema.optionalKey(Schema.String),
   calendarLabel: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((capabilities: { readonly read: boolean; readonly write: boolean; readonly conditionalWrites: boolean; readonly idempotentCreate: boolean }) =>
+  (!capabilities.write || capabilities.read) &&
+  (!capabilities.conditionalWrites || capabilities.write) &&
+  (!capabilities.idempotentCreate || capabilities.write)))
 
 export const SyncEnvelope = Schema.Struct({
   version: Schema.Literal(1),
@@ -108,13 +111,19 @@ export const LinkRecord = Schema.Struct({
   lastErrorMessage: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4096))),
   createdAt: Instant,
   updatedAt: Instant,
-})
+}).check(Schema.makeFilter((link: { readonly createdAt: string; readonly updatedAt: string }) => Date.parse(link.updatedAt) >= Date.parse(link.createdAt)))
 
 export const LinkDocument = Schema.Struct({
   version: Schema.Literal(1),
   owner: Text(128),
   links: Schema.Array(LinkRecord).check(Schema.isMaxLength(2000)),
-})
+}).check(Schema.makeFilter((document: { readonly links: ReadonlyArray<{ readonly id: string; readonly agentId: string; readonly localEventId: string; readonly providerCalendarId: string; readonly providerEventId: string | null; readonly idempotencyKey: string }> }) => {
+  const providerEvents = document.links.filter((link) => link.providerEventId !== null).map((link) => `${link.providerCalendarId}:${link.providerEventId}`)
+  return new Set(document.links.map((link) => link.id)).size === document.links.length &&
+    new Set(document.links.map((link) => `${link.agentId}:${link.localEventId}`)).size === document.links.length &&
+    new Set(document.links.map((link) => link.idempotencyKey)).size === document.links.length &&
+    new Set(providerEvents).size === providerEvents.length
+}))
 
 export const SyncSettings = Schema.Struct({
   version: Schema.Literal(1),
