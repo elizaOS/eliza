@@ -19,10 +19,10 @@ module node {
   }
 
   /** @throws {never} */
-  export function parseUrlParts(raw: string): { readonly protocol: string; readonly host: string } | undefined {
+  export function parseUrlParts(raw: string): { readonly protocol: string; readonly host: string; readonly hasCredentials: boolean } | undefined {
     try {
       const parsed = new URL(raw)
-      return { protocol: parsed.protocol.replace(/:$/, "").toLowerCase(), host: parsed.hostname.toLowerCase() }
+      return { protocol: parsed.protocol.replace(/:$/, "").toLowerCase(), host: parsed.hostname.toLowerCase(), hasCredentials: parsed.username !== "" || parsed.password !== "" }
     } catch {
       return undefined
     }
@@ -129,6 +129,9 @@ export function validateOtaUrl(
   const schemeAllowed = parsed.protocol === "https" || (parsed.protocol === "http" && allowLoopbackHttp && loopback)
   if (!schemeAllowed) {
     problems.push(`URL must use https (got ${parsed.protocol})`)
+  }
+  if (parsed.hasCredentials) {
+    problems.push("URL must not embed credentials")
   }
   if (!allowed.has(parsed.host)) {
     problems.push(`URL host ${parsed.host} is not in allowedHosts`)
