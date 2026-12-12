@@ -230,6 +230,9 @@ describe("WP0 Foundation", () => {
   const withoutLoopback: ProfileEdit = (profile) => ({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, mail: profile.environments.production.mail, sms: { kind: "none" } } } })
 
   it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
+    let quotaTime: number | undefined
+    const clock = try sync(() => shiftedClock(() => quotaTime ?? Date.now()))
+    provide Clock.Clock = clock.clock {
     const cloud = try testCloud()
     const redis = try acquireRelease(promise(() => serveInferenceCache()), (served) => promise(() => served.close()))
     const caller = try signedCaller(cloud, "speech-cache")
@@ -300,6 +303,7 @@ describe("WP0 Foundation", () => {
     try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('google', $1, $2)", ["sponsored-speech", sponsored.userId])
     const granted = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", sponsored.userId]))
     try check(() => assert.ok(Exit.isSuccess(granted.exit), granted.err.join("\n")))
+    quotaTime = try Clock.currentTimeMillis
     for (const account of [sponsored, ordinary]) {
       try cloud.inside(admit({ subject: account.organizationId, scope: "plan-StandardRequests", limit: 10000, widthMs: minute }))
       try sql(cloud, "UPDATE rate_windows SET state = jsonb_set(state, '{count}', state->'ceiling') WHERE key = $1", [`plan-StandardRequests|${account.organizationId}`])
@@ -307,6 +311,7 @@ describe("WP0 Foundation", () => {
     const standalone = try cloud.call(path + "session", { headers: sponsored.headers, json: standaloneNonce })
     const cappedOrganization = try cloud.call(path + "consent", { headers: ordinary.headers, json: {} })
     const unrelatedRoute = try cloud.call("/api/v1/billing/limits", { headers: sponsored.headers })
+    quotaTime = undefined
     try check(() => assert.deepStrictEqual([standalone.status, cappedOrganization.status, unrelatedRoute.status], [200, 429, 429]))
     const standaloneTicket = try session(standalone.body)
     try cloud.inside(relaySession.openSocket(standaloneTicket.sessionId))
@@ -409,6 +414,7 @@ describe("WP0 Foundation", () => {
     try check(() => assert.deepStrictEqual([sponsoredUse, Number(sponsorDay[0]?.used_ms), approvedReceipt],
       [[{ outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "unknown", sponsored: true }],
         realtimeSpeechPerDay + 2 * windowLength, [{ complimentary: true, phase: "released" }]]))
+    }
   }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {
