@@ -258,15 +258,19 @@ export effect function driveUploadFile(
   file: DriveUploadInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const boundary = "eliza_workspace_drive_boundary"
-  const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
+  const mimeType = /^[!#$&^_.+\w-]+\/[!#$&^_.+\w-]+(?:\s*;\s*[!#$&^_.+\w-]+=(?:[!#$&^_.+\w-]+|"[^"\r\n]*"))*$/u.test(file.mimeType.trim())
+    ? file.mimeType.trim()
+    : "application/octet-stream"
+  const metadata = JSON.stringify({ name: file.name, mimeType })
+  let boundary = "eliza_workspace_drive_boundary"
+  while (metadata.includes(boundary) || file.content.includes(boundary)) boundary = `${boundary}-x`
   const multipart = [
     `--${boundary}`,
     "Content-Type: application/json; charset=UTF-8",
     "",
     metadata,
     `--${boundary}`,
-    `Content-Type: ${file.mimeType}`,
+    `Content-Type: ${mimeType}`,
     "",
     file.content,
     `--${boundary}--`,
