@@ -322,13 +322,9 @@ type ResolvedLocation = NormalizedLocation & {
 function resolveLocation(location: NormalizedLocation): ResolvedLocation {
   const name = normalizeLabel(location.name)
   const address = normalizeLabel(location.address)
-  const source = location.source
-    ?? (location.isLive
-      ? "live"
-      : name || address
-      ? "place"
-      : "pin")
-  const isLive = Boolean(location.isLive ?? source === "live")
+  const live = location.isLive === true || location.source === "live"
+  const source = live ? "live" : location.source ?? (name || address ? "place" : "pin")
+  const isLive = live
   return { ...location, name, address, source, isLive }
 }
 
