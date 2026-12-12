@@ -39,18 +39,21 @@ it.effect(`Resolve identities, isolate tenants, and atomically merge duplicates 
 
     try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "ada-dup", relation: "alias" })
     try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" })
-    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada-dup", toId: "grace", relation: "knows" })
+    try addGraphRelationship({ edgeSpace: " owner ", fromId: " ada-dup ", toId: " grace ", relation: " knows " })
     try addGraphRelationship({ edgeSpace: "other", fromId: "ada", toId: "ada-dup", relation: "alias" })
 
     try recordGraphIdentity({ tenant: " owner ", entity: " ada-dup ", identitySource: " email ", identityValue: " ada@example.com " })
-    const beforeResolve = try resolveIdentity(" owner ", " email ", " ada@example.com ")
+    const beforeResolve = try resolveIdentity("owner", "email", "ada@example.com")
+    try recordGraphIdentity({ tenant: "owner", entity: "grace", identitySource: "github", identityValue: "graceh" })
+    const crossedResolve = try resolveIdentity(" owner ", " github ", " graceh ")
     const otherResolve = try resolveIdentity("other", "email", "ada@example.com")
     try Effect.try(() => {
       assert.strictEqual(beforeResolve, "ada-dup")
+      assert.strictEqual(crossedResolve, "grace")
       assert.isUndefined(otherResolve)
     })
 
-    const merged = try mergeEntities("owner", "ada", ["ada-dup"])
+    const merged = try mergeEntities(" owner ", " ada ", [" ada-dup "])
     const ownerEdges = try readRelationships("owner")
     const otherEdges = try readRelationships("other")
     const afterResolve = try resolveIdentity("owner", "email", "ada@example.com")

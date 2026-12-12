@@ -151,19 +151,20 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
 }
 
 export effect function readRelationships(tenant: string) {
-  if (tenant === "") return []
-  const graph = try (try GraphStore).snapshot(tenant)
-  return graphFor(graph.edges, graph.entities, tenant)
+  const scopedTenant = tenant.trim()
+  if (scopedTenant === "") return []
+  const graph = try (try GraphStore).snapshot(scopedTenant)
+  return graphFor(graph.edges, graph.entities, scopedTenant)
 }
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+  return try store.mutate({ type: "addEntity", space: space.trim(), entityId: entityId.trim(), entityName })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
   const store = try GraphStore
-  return try store.mutate({ type: "addRelationship", edge })
+  return try store.mutate({ type: "addRelationship", edge: { edgeSpace: edge.edgeSpace.trim(), fromId: edge.fromId.trim(), toId: edge.toId.trim(), relation: edge.relation.trim() } })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
@@ -172,12 +173,14 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
+  const scopedTenant = tenant.trim()
+  const scopedTargetId = targetId.trim()
   const store = try GraphStore
-  const graph = try store.snapshot(tenant)
-  const sources = [...new Set(sourceIds)]
-  if (!mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
-  const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
-  return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
+  const graph = try store.snapshot(scopedTenant)
+  const sources = [...new Set(sourceIds.map((sourceId) => sourceId.trim()))]
+  if (!mayMergeEntities(graph.entities, scopedTenant, scopedTargetId, sources)) throw new InvalidEntityMerge({ tenant: scopedTenant, targetId: scopedTargetId })
+  const cleaned = cleanMergedEdges(graph.edges, scopedTenant, scopedTargetId, sources)
+  return try store.merge(scopedTenant, graph.revision, scopedTargetId, sources, cleaned)
 }
 
 const runtimeServices = new WeakMap<IAgentRuntime, RelationshipsService>()
