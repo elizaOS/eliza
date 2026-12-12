@@ -289,7 +289,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
     const lowerType = sample.type.toLowerCase()
     if (lowerType.includes("sleep")) {
       const valueText = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
-      if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
+      if (appleExcludedSleepValues.has(valueText) || !appleSleepValues.has(valueText)) continue
       observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
     } else if (lowerType.includes("screen")) {
       const event: RecordedScreenEvent = {
@@ -393,7 +393,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
-        if (segmentCode === 1 || segmentCode === 3) continue
+        if (segmentCode !== undefined && segmentCode !== 2 && segmentCode !== 4 && segmentCode !== 5 && segmentCode !== 6) continue
         observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
       } else if (dataType.includes("screen")) {
         const label = point.value?.[0]?.stringVal
