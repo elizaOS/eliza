@@ -941,7 +941,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         return
       }
       if (captured.headers.authorization === "Bearer limited-only-token") {
-        res.writeHead(429, { "content-type": "application/json", "retry-after-ms": "1" })
+        res.writeHead(429, { "content-type": "application/json", "retry-after-ms": "1", "anthropic-ratelimit-unified-5h-reset": "not-a-timestamp" })
         res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "single account limited" } }))
         return
       }
@@ -1071,6 +1071,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         assert.strictEqual(String(lastHeaders?.["anthropic-beta"] ?? "").includes("oauth-2025-04-20"), true)
 
         clearTokenCache()
+        const limitedUntilMs: number[] = []
         setAnthropicAccountPoolBridge({
           selectAnthropicSubscription: async (opts) => {
             const excluded = new Set(opts?.exclude ?? [])
@@ -1078,13 +1079,15 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
           },
           getAccessToken: async () => "limited-only-token",
           markInvalid: async () => undefined,
-          markRateLimited: async () => undefined,
+          markRateLimited: async (_accountId, untilMs) => { limitedUntilMs.push(untilMs) },
         })
         const singleRateErr = await handleTextSmall(
           makeRuntime(server.baseUrl, { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_MODE: "oauth" }),
           { prompt: "single oauth 429", stream: true },
         ).then(() => undefined, (e: unknown) => e)
         assert.strictEqual(isRateLimitError(singleRateErr), true)
+        assert.strictEqual(limitedUntilMs.length, 1)
+        assert.ok(Number.isFinite(limitedUntilMs[0]) && limitedUntilMs[0]! > Date.now() && limitedUntilMs[0]! <= Date.now() + 61_000)
 
         clearTokenCache()
         setAnthropicAccountPoolBridge({
