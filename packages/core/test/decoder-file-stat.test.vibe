@@ -1,0 +1,14 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"
+import { assert, it } from "@effect/vitest"
+import { requireFileStatArray } from "../src/capabilities/decoder.vibe"
+
+it.effect("a file stat counts only bytes a file can hold (spec/core/capabilityRouting.md, 'Story: Route to a local or remote runner')", () =>
+  effect {
+    const stat = { path: "/a.txt", name: "a.txt", kind: "file", size: 3 }
+    const refused = (files: unknown) => flip(requireFileStatArray({ files } as never, "files", "test"))
+    assert.isTrue((try refused([{ ...stat, size: -1 }])).cause !== undefined)
+    assert.isTrue((try refused([{ ...stat, size: 1.5 }])).cause !== undefined)
+    assert.isTrue((try refused([{ ...stat, path: " " }])).cause !== undefined)
+    assert.isTrue((try refused([stat, stat])).cause !== undefined)
+    assert.strictEqual((try requireFileStatArray({ files: [stat] } as never, "files", "test")).length, 1)
+  })

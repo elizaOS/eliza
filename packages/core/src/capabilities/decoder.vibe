@@ -243,7 +243,11 @@ export effect function requireFileStatArray(
   key: string,
   method: string,
 ): FileStat[]!CapabilityError {
-  return try requireArray(object, key, method, requireFileStat)
+  const stats = try requireArray(object, key, method, requireFileStat)
+  if (new Set(stats.map((stat) => stat.path)).size !== stats.length) {
+    throw decodeError(method, `${key} must not name one path twice.`)
+  }
+  return stats
 }
 
 effect function requireFileStat(value: JsonValue, method: string): FileStat!CapabilityError {
@@ -258,12 +262,19 @@ effect function requireFileStat(value: JsonValue, method: string): FileStat!Capa
     throw decodeError(method, "kind must be a valid file entry kind.")
   }
   const modifiedAt = try optionalString(object, "modifiedAt", method)
+  if (modifiedAt !== undefined && modifiedAt.trim().length === 0) {
+    throw decodeError(method, "modifiedAt must be a non-empty string when present.")
+  }
   const isText = try optionalBoolean(object, "isText", method)
+  const size = try requireNumber(object, "size", method)
+  if (!Number.isSafeInteger(size) || size < 0) {
+    throw decodeError(method, "size must be a whole non-negative byte count.")
+  }
   return {
-    path: try requireString(object, "path", method),
-    name: try requireString(object, "name", method),
+    path: try requireNonEmptyString(object, "path", method),
+    name: try requireNonEmptyString(object, "name", method),
     kind,
-    size: try requireNumber(object, "size", method),
+    size,
     ...(modifiedAt === undefined ? {} : { modifiedAt }),
     ...(isText === undefined ? {} : { isText }),
   }
