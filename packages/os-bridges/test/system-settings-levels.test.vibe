@@ -1,0 +1,28 @@
+// spec/os/android/system.md, "Story: Report device facts honestly"; spec/os/android/system.md, "Story: Change volume, mute or brightness and see what Android applied"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { systemClient } from "../src/bridges/system.vibe"
+
+const settingsOf = (brightness: unknown, current: unknown, max: unknown) => ({
+  brightness, brightnessMode: "manual", canWriteSettings: true,
+  volumes: [{ stream: "music", current, max }],
+})
+const clientOf = (settings: unknown) => systemClient({ getDeviceSettings: async () => settings } as never)
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("Device settings with an impossible brightness or volume level are refused (spec/os/android/system.md, \"Story: Report device facts honestly\")", effect () => {
+  const settings = try tryPromise(() => clientOf(settingsOf(0.2, 4, 15)).getDeviceSettings())
+  try Effect.try(() => assert.deepStrictEqual([settings.brightness, settings.volumes[0]?.current, settings.volumes[0]?.max], [0.2, 4, 15]))
+  const refusedReplies = [
+    try refused(() => clientOf(settingsOf(2.5, 4, 15)).getDeviceSettings()),
+    try refused(() => clientOf(settingsOf(-0.5, 4, 15)).getDeviceSettings()),
+    try refused(() => clientOf(settingsOf(0.2, 99, 15)).getDeviceSettings()),
+    try refused(() => clientOf(settingsOf(0.2, -1, 15)).getDeviceSettings()),
+    try refused(() => clientOf(settingsOf(0.2, 4.5, 15)).getDeviceSettings()),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["malformed", "malformed", "malformed", "malformed", "malformed"]))
+})
