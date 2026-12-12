@@ -1,0 +1,17 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { loadRegistryFromRawEntriesOrThrow } from "../src/catalog/loader.vibe"
+
+it("rejects duplicate npmName values that would overwrite the npm index (spec/core/catalog.md, \"Story: Discover and register first-party capabilities\")", () => {
+  const entry = (id: string) => ({
+    file: `${id}.json`,
+    data: {
+      id, name: id, kind: "plugin", subtype: "feature",
+      npmName: "@elizaos/plugin-same", render: { group: "g" },
+    },
+  })
+  assert.throws(
+    () => loadRegistryFromRawEntriesOrThrow([entry("plugin-a"), entry("plugin-b")]),
+    /duplicate npmName/,
+  )
+})
