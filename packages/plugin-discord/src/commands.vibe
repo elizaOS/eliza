@@ -292,7 +292,7 @@ export function renderDiscordInteractions(rawText: string): DiscordInteractionRe
       if (eq <= 0) continue
       const value = truncateWellFormed(trimmed.slice(0, eq).trim(), 100)
       const label = truncateWellFormed(trimmed.slice(eq + 1).trim(), 80)
-      if (value && label && choices.length < 5) {
+      if (value && label && choices.length < 5 && !choices.some((choice) => choice.value === value)) {
         choices.push({ value, label })
       }
     }
