@@ -1,5 +1,6 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"
 import type { ChatMessage as CloudChatMessage, ChatRequest, ContentPart } from "@elizaos/cloud"
+import { bufferToString } from "@elizaos/core"
 import type {
   GenerateTextParams,
   IAgentRuntime,
@@ -9,7 +10,6 @@ import type {
   TextToSpeechParams,
   TranscriptionParams,
 } from "@elizaos/core"
-import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { elizaCloudApiKey, elizaCloudEmbeddingApiKey, Schemas, type SecretElizaCloudKey } from "../gen/elizaCloud.effect.vibe"
 import { createElizaCloudClient, elizaCloudAuthorized } from "./authorization.egress.vibe"
@@ -91,8 +91,9 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
     return /^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(image) ? image : undefined
   }
   if (image instanceof Uint8Array) {
+    if (image.byteLength === 0) return undefined
     const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
-    return image.byteLength > 0 && /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${Base64.encode(image)}` : undefined
+    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${bufferToString(image, "base64")}` : undefined
   }
   if (typeof image === "object" && image !== null && "href" in image && typeof image.href === "string") {
     return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
