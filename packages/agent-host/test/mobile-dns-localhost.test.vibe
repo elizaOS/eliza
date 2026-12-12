@@ -1,0 +1,39 @@
+// spec/agent/host/launch.md, "A phone agent without a usable system resolver resolves external names through the native host's resolvers"
+import { assert, it } from "@effect/vitest"
+import { configureMobileDns } from "../src/host/mobile-dns.vibe"
+
+module node {
+  import dns from "node:dns"
+
+  export async function lookupLocalhost(): Promise<string> {
+    const priorLookup = dns.lookup
+    const priorPromisesLookup = dns.promises.lookup
+    const priorPlatform = process.env.ELIZA_PLATFORM
+    const priorServers = process.env.ELIZA_MOBILE_DNS_SERVERS
+    process.env.ELIZA_PLATFORM = "ios"
+    process.env.ELIZA_MOBILE_DNS_SERVERS = "127.0.0.1"
+    try {
+      const { Effect } = await import("effect")
+      await Effect.runPromise(configureMobileDns())
+      return await new Promise<string>((resolve, reject) => {
+        dns.lookup("LOCALHOST.", (error, address) => {
+          if (error) reject(error)
+          else resolve(String(address))
+        })
+      })
+    } finally {
+      dns.lookup = priorLookup
+      dns.promises.lookup = priorPromisesLookup
+      if (priorPlatform === undefined) delete process.env.ELIZA_PLATFORM
+      else process.env.ELIZA_PLATFORM = priorPlatform
+      if (priorServers === undefined) delete process.env.ELIZA_MOBILE_DNS_SERVERS
+      else process.env.ELIZA_MOBILE_DNS_SERVERS = priorServers
+    }
+  }
+}
+import { lookupLocalhost } from node
+
+it.effect("mobile DNS resolves LOCALHOST. as loopback without a resolver query", () => effect {
+  const address = try Effect.promise(() => lookupLocalhost())
+  try Effect.try(() => assert.strictEqual(address, "127.0.0.1"))
+})
