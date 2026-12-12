@@ -25,6 +25,12 @@ declared ABI.
 > so that an old, revoked, equivocating or foreign release never replaces my
 > app.
 
+The build combines the reviewed host policy, shared verifier source and
+host tests without changing the originals. Different host policies and
+source revisions have separate cached builds. Composition rejects invalid
+policy shapes, links, colliding paths and altered cache entries before
+they can supply the verifier.
+
 ### A Stable release needs two distinct approver keys and a Beta release one, and no channel key holds any other authority
 
 The two channel roles are the only delegations. Each counts an authorized

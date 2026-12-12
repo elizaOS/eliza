@@ -51,7 +51,7 @@ if(process.env.FAIL_BIND==='1'&&args[0]==='tool')process.exit(7);
   };
 }
 
-test("build preserves host-selected binding and policy in paths containing spaces", (t) => {
+test('build preserves host-selected binding and policy in paths containing spaces (spec/os/build/androidHost.md, "Story: Build my release only with the toolchain and signing I pinned")', (t) => {
   const f = fixture(t);
   assert.equal(buildAndroidTrust(f), f.output);
   assert.equal(fs.readFileSync(f.output, "utf8"), "new-aar");
@@ -75,7 +75,7 @@ test("build preserves host-selected binding and policy in paths containing space
     assert.ok(calls[2].args.includes(value));
   assert.deepEqual(fs.readdirSync(path.dirname(f.output)), ["trust.aar"]);
 });
-test("partial failed binding preserves previous AAR and removes temporary tools", (t) => {
+test('partial failed binding preserves previous AAR and removes temporary tools (spec/os/build/androidHost.md, "Story: Build my release only with the toolchain and signing I pinned")', (t) => {
   const f = fixture(t);
   fs.mkdirSync(path.dirname(f.output));
   fs.writeFileSync(f.output, "previous");
@@ -84,7 +84,7 @@ test("partial failed binding preserves previous AAR and removes temporary tools"
   assert.equal(fs.readFileSync(f.output, "utf8"), "previous");
   assert.deepEqual(fs.readdirSync(path.dirname(f.output)), ["trust.aar"]);
 });
-test("wrong toolchain rejects before output creation", (t) => {
+test('wrong toolchain rejects before output creation (spec/os/build/androidHost.md, "Story: Build my release only with the toolchain and signing I pinned")', (t) => {
   const f = fixture(t);
   f.env.GO_VERSION = "go1.25.0";
   assert.throws(() => buildAndroidTrust(f), /requires Go/);
@@ -96,7 +96,7 @@ test("wrong toolchain rejects before output creation", (t) => {
   assert.throws(() => buildAndroidTrust(f), /requires NDK/);
   assert.ok(!fs.existsSync(path.dirname(f.output)));
 });
-test("invalid host build inputs fail before invoking tools", (t) => {
+test('invalid host build inputs fail before invoking tools (spec/os/build/androidHost.md, "Story: Build my release only with the toolchain and signing I pinned")', (t) => {
   const f = fixture(t);
   for (const change of [
     { javaPackage: "example/host" },
@@ -116,7 +116,7 @@ test("invalid host build inputs fail before invoking tools", (t) => {
   assert.ok(!fs.existsSync(f.trace));
 });
 
-test("prerelease NDK revision must be explicit", (t) => {
+test('prerelease NDK revision must be explicit (spec/os/build/androidHost.md, "Story: Build my release only with the toolchain and signing I pinned")', (t) => {
   const f = fixture(t);
   fs.writeFileSync(
     path.join(f.env.ANDROID_HOME, "ndk", f.toolchain.ndk, "source.properties"),

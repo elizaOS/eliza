@@ -333,6 +333,14 @@ pure def lawMappedSourceKeepsItsPathBelowTheModule(table: List[ModuleRoot], segm
 > wrapper, a half-configured key or an unexpected payload never reaches a
 > published APK.
 
+When a host builds the Android update verifier, its profile selects one or
+more Android ABIs, an API level of at least 21, a qualified Java package
+and nonblank linker flags for the reviewed policy. The build checks the
+local Go version and exact NDK revision before creating output. A prerelease
+NDK needs an explicit matching revision. Paths with spaces and linker
+arguments reach the tools intact. The build removes temporary tools and
+replaces the previous AAR only after binding succeeds.
+
 ### The generated project uses the pinned Gradle, Android Gradle plugin, Kotlin and Java, with the wrapper the record names
 
 `android/host-templates/toolchain.json` records these, the Gradle

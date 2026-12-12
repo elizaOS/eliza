@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.database.Rows;
 import android.net.Uri;
 import java.util.*;
 import org.json.JSONObject;
@@ -16,10 +17,6 @@ import org.json.JSONObject;
 public final class CalendarCreationStoreTest {
  static void require(boolean value,String why){if(!value)throw new AssertionError(why);}
  static void same(Object expected,Object actual,String why){if(!String.valueOf(expected).equals(String.valueOf(actual)))throw new AssertionError(why+"\n expected "+expected+"\n actual   "+actual);}
- static final class Rows implements Cursor {
-  final List<Object[]> rows;int at=-1;Rows(List<Object[]> rows){this.rows=rows;}
-  public boolean moveToFirst(){at=0;return !rows.isEmpty();}public boolean moveToNext(){return ++at<rows.size();}public int getCount(){return rows.size();}public boolean isNull(int c){return rows.get(at)[c]==null;}public int getType(int c){return 1;}public long getLong(int c){return Long.parseLong(rows.get(at)[c].toString());}public int getInt(int c){return (int)getLong(c);}public String getString(int c){Object v=rows.get(at)[c];return v==null?null:v.toString();}public void close(){}
- }
  /** insert: "row" stores and returns an id, "null" stores nothing and returns null, "lost" stores then throws, "throw" throws. */
  static final class Provider extends ContentResolver {
   String insert="row",query="ok";int inserts,queries;final Map<String,ContentValues> rows=new LinkedHashMap<>();

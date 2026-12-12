@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { composeTrustSource } from "./compose-source.mjs";
 
-test("isolates hosts and source revisions, preserves source, and rejects tampered cache", () => {
+test('isolates hosts and source revisions, preserves source, and rejects tampered cache (spec/os/appUpdate/admission.md, "Story: Install an app update only when every authority allows it")', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ota-compose-"));
   try {
     const sharedSource = path.join(root, "shared"),
