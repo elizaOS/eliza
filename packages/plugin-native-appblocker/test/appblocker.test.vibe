@@ -101,7 +101,7 @@ it.effect(`Android usage-overlay flow discovers installed apps, applies a timed 
 
   const listed = try getInstalledApps(port)
   const selected = try selectApps(port)
-  const applied = try applyAppBlock({ packageNames: ["com.example.social", "com.example.social", "  "], durationMinutes: 5 }, port)
+  const applied = try applyAppBlock({ packageNames: ["com.example.social", " com.example.social ", "  "], durationMinutes: 5 }, port)
   const activeStatus = try getStatus(port)
   try TestClock.adjust("5 minutes")
   const expiredStatus = try getStatus(port)
