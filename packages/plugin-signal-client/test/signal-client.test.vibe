@@ -239,7 +239,6 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
 })
 })
 
-
 it.effect("Signal safety number wire requires exactly 60 digits (spec/signal/conversation.md, \"A conversation holds its kind, membership, request and safety states, read state, disappearing timer, reply target, delete review and change attempt\")", effect () => {
     const decode = Schema.decodeUnknownOption(SignalSafetyNumberWire)
     const valid = decode({ chat: "aci:alice", digits60: "0".repeat(60), fingerprint: "fp", state: "Verified" })
