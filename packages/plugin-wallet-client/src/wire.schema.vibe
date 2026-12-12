@@ -20,8 +20,9 @@ export schema WalletKeyAddress {
   readonly address: string
 }
 
-const DistinctWalletAccounts = Schema.Array(WalletAccount).check(Schema.makeFilter((accounts: ReadonlyArray<{ readonly family: string; readonly address: string }>) => new Set(accounts.map((account) => `${account.family}:${account.address}`)).size === accounts.length))
-const DistinctWalletKeys = Schema.Array(WalletKeyAddress).check(Schema.makeFilter((keys: ReadonlyArray<{ readonly family: string; readonly address: string }>) => new Set(keys.map((key) => `${key.family}:${key.address}`)).size === keys.length))
+const walletIdentityKey = (entry: { readonly family: string; readonly address: string }) => `${entry.family}:${entry.family === "evm" ? entry.address.toLowerCase() : entry.address}`
+const DistinctWalletAccounts = Schema.Array(WalletAccount).check(Schema.makeFilter((accounts: ReadonlyArray<{ readonly family: string; readonly address: string }>) => new Set(accounts.map(walletIdentityKey)).size === accounts.length))
+const DistinctWalletKeys = Schema.Array(WalletKeyAddress).check(Schema.makeFilter((keys: ReadonlyArray<{ readonly family: string; readonly address: string }>) => new Set(keys.map(walletIdentityKey)).size === keys.length))
 
 export schema WalletStatus {
   readonly custody: CustodyState

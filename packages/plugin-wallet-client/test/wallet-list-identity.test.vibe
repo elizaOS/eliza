@@ -13,6 +13,13 @@ it.effect('Refuse a wallet status, holdings, requests, or activity naming one ac
     assert.equal(Schema.decodeUnknownOption(WalletStatus)(status)._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, accounts: [account, account] })._tag, "None")
     assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, importedKeys: [status.importedKeys[0], status.importedKeys[0]] })._tag, "None")
+    const checksummed = { ...account, address: "0x00000000000000000000000000000000000000Ab" }
+    const lowercase = { ...account, address: "0x00000000000000000000000000000000000000ab" }
+    assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, accounts: [checksummed, lowercase] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, importedKeys: [{ family: "evm", address: checksummed.address }, { family: "evm", address: lowercase.address }] })._tag, "None")
+    const solana = { ...account, family: "solana", address: "AbCdEfGh1111111111111111111111111111111111", chainId: "mainnet-beta", network: "Solana", nativeSymbol: "SOL", nativeDecimals: 9 }
+    const solanaCaseVariant = { ...solana, address: "aBcDeFgH1111111111111111111111111111111111" }
+    assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, accounts: [solana, solanaCaseVariant], importedKeys: [{ family: "solana", address: solana.address }, { family: "solana", address: solanaCaseVariant.address }] })._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(WalletHoldings)(holdings)._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(WalletHoldings)({ ...holdings, holdings: [holding, holding] })._tag, "None")
     assert.equal(Schema.decodeUnknownOption(WalletHoldings)({ ...holdings, unread: ["evm", "evm"] })._tag, "None")
