@@ -32,7 +32,7 @@ const maxSpan = 370 * day
 const subactions = ["search_events", "next_event", "trip_window", "check_availability", "propose_times", "create_event", "update_event", "delete_event"] as const
 type Subaction = typeof subactions[number]
 
-const sentTime = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.\d{1,3})?)?(Z|[+-]\d\d:\d\d)?$/
+const sentTime = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?(Z|[+-]\d\d:\d\d)?$/
 const civilDay = /^(\d{4})-(\d\d)-(\d\d)$/
 const Instant = Schema.String.check(Schema.makeFilter((text) => sentTime.test(text), { expected: "a time such as 2026-11-23T19:00:00Z" }))
 const Words = (limit: number) => Schema.String.check(Schema.isMaxLength(limit))
@@ -94,14 +94,15 @@ function timeIn(sent: string, zone: string): TimeRead {
   if (parts === null) return { kind: "unreal" }
   const date = dayOf(sent.slice(0, 10))
   const hour = Number(parts[4]), minute = Number(parts[5]), second = Number(parts[6] ?? "0")
-  const offset = parts[7] !== undefined
-  const real = date !== undefined && clockReal(hour, minute, second) && (!offset || Number.isFinite(Date.parse(sent)))
+  const millis = Number((parts[7] ?? "0").padEnd(3, "0"))
+  const offset = parts[8] !== undefined
+  const real = date !== undefined && clockReal(hour, minute, second) && !(hour === 24 && millis > 0) && (!offset || Number.isFinite(Date.parse(sent)))
   const wall = date === undefined ? undefined : hour === 24 ? { ...addDaysToLocalDate(date, 1), hour: 0, minute, second } : { ...date, hour, minute, second }
   const at = !real || offset || wall === undefined ? undefined : buildUtcDateFromLocalParts(zone, wall, "reject")
   switch (instantRead(real, offset, at !== undefined)) {
     case "InstantUnreal": return { kind: "unreal" }
     case "InstantAsSent": return { kind: "at", at: sent }
-    case "InstantInWallZone": return at === undefined ? { kind: "unresolved" } : { kind: "at", at: at.toISOString() }
+    case "InstantInWallZone": return at === undefined ? { kind: "unresolved" } : { kind: "at", at: new Date(at.getTime() + millis).toISOString() }
     case "InstantRefused": return { kind: "unresolved" }
   }
 }
@@ -130,7 +131,7 @@ function timesIn(sent: Parameters, keys: typeof rangeTimes | typeof eventTimes, 
 }
 
 function eventWallZone(sent: Parameters, creating: boolean, wholeDay: boolean, text: string, zones: { readonly request: string; readonly context: string }): string | undefined {
-  const loose = [sent.startAt, sent.endAt, sent.repeatUntil, ...(sent.skipStarts ?? [])].flatMap((time) => time === undefined || sentTime.exec(time)?.[7] !== undefined ? [] : [time])
+  const loose = [sent.startAt, sent.endAt, sent.repeatUntil, ...(sent.skipStarts ?? [])].flatMap((time) => time === undefined || sentTime.exec(time)?.[8] !== undefined ? [] : [time])
   const instant = (time: string, zone: string) => {
     const read = timeIn(time, zone)
     return read.kind === "at" ? read.at : read.kind
