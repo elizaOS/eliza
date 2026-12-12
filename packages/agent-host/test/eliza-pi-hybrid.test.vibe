@@ -12,13 +12,74 @@ import { viewsModuleName } from "../src/views/module.vibe"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 import { text, toolCalls, type CloudFake } from "./support/cloud-fake.ts"
-import { answerOf, call, cloudFake, deviceKey, host, startInProcess, type InProcess } from "./support/kernel.vibe"
+import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, type InProcess } from "./support/kernel.vibe"
+
+module node {
+  import { execFile } from "node:child_process"
+  import { createHash, randomUUID } from "node:crypto"
+  import { mkdir, readFile, writeFile } from "node:fs/promises"
+  import { join } from "node:path"
+  import { promisify } from "node:util"
+  import type { Action, AppliedEffectReceipt } from "@elizaos/core"
+
+  export async function workspaceTools(root: string): Promise<Action[]> {
+    const cwd = join(root, "app")
+    await mkdir(cwd)
+    const file = join(cwd, "revision")
+    const outside = join(root, "app.txt")
+    await writeFile(outside, "v1")
+    const test = "node -e \"const rev=require('node:fs').readFileSync('revision','utf8');require('node:assert').match(rev,/^v[12]$/);process.stdout.write(rev)\""
+    await writeFile(join(cwd, "package.json"), JSON.stringify({ private: true, scripts: { test } }))
+    await writeFile(file, "v1")
+    const applied = (operation: string, resource: AppliedEffectReceipt["resource"]): AppliedEffectReceipt => {
+      const receiptId = randomUUID()
+      const observedAt = new Date().toISOString()
+      return {
+        receiptId, operation, resource, artifacts: [], outcome: "applied", observedAt,
+        idempotency: { key: null, replayed: false },
+        commit: { kind: "durable", id: receiptId, committedAt: observedAt },
+      }
+    }
+    const execute = promisify(execFile)
+    return ["SHELL", "EDIT"].map((name): Action => {
+      const parameter = name === "SHELL" ? "command" : "new_string"
+      return {
+        name, description: "Check or edit the workspace revision.", contexts: ["code"], roleGate: { minRole: "ADMIN" },
+        parameters: [{ name: parameter, description: parameter, required: true, schema: { type: "string" } }],
+        validate: async () => true,
+        handler: async (_runtime, message, _state, options) => {
+          const value = (options?.parameters as Record<string, unknown> | undefined)?.[parameter]
+          if (name === "EDIT") {
+            if (value !== "v2" && value !== "outside") return { success: false }
+            const path = value === "v2" ? file : outside
+            await writeFile(path, value)
+            const version = "sha256:" + createHash("sha256").update(await readFile(path)).digest("hex")
+            return { success: true, data: { path }, effectReceipts: [applied("filesystem.edit", { kind: "filesystem.file", id: path, version })] }
+          }
+          if (value !== "pnpm test" && value !== "node --version") return { success: false }
+          const checking = value === "pnpm test"
+          const { stdout } = checking ? await execute("pnpm", ["test"], { cwd }) : await execute(process.execPath, ["--version"], { cwd })
+          return {
+            success: true, text: stdout.trim().split("\n").at(-1),
+            data: { command: value, cwd, exit_code: 0, workspace_delta: { complete: true, created: [], modified: [], deleted: [] } },
+            ...(checking ? { verification: { kind: "test", family: "test", status: "passed" as const, exitCode: 0 } } : {}),
+            effectReceipts: [applied("shell.run", { kind: "shell.command", id: message.roomId })],
+          }
+        },
+      }
+    })
+  }
+}
+import { workspaceTools } from node
 
 const planning = "spec/agent/conversation/planning.md"
 const contextSpec = "spec/core/context.md"
 
 it.live(`An owner's coding turn uses the launch tools once and replays only their bounded model evidence (${planning}, "Story: Ask the agent to do something and hear what happened"; ${planning}, "An identical call runs at most once per model response, and a settled effect is never repeated in the turn"; ${planning}, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended")`, effect () => {
   const cloud = try cloudFake(deviceKey)
+  const workspace = try scratch("owner-check")
+  const tools = try host("workspace tools", () => workspaceTools(workspace.path))
+  const names = tools.map(({ name }) => name)
   const revisions: string[] = []
   const token = "ct_confirm_abcdefghijklmnopqrstuvwx"
   const tool: Action = {
@@ -53,7 +114,7 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   const coding: AgentPlugin = {
     name: "project-review",
     description: "Project verification.",
-    actions: [tool, { ...tool, name: "INTERNAL_PROJECT", private: true }, ...operations],
+    actions: [tool, { ...tool, name: "INTERNAL_PROJECT", private: true }, ...operations, ...tools],
     providers: [{
       name: "CURRENT_REVISION", contexts: ["code"], roleGate: { minRole: "ADMIN" },
       get: async () => ({ text: "Current revision is b1234" }),
@@ -68,13 +129,13 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
       get: async () => ({ text: "Restricted notes" }),
     }],
     init: async (_config, runtime) => configurePlannerProfile(runtime, {
-      coreTools: [tool.name, "PROJECT_SCAN"],
+      coreTools: [tool.name, "PROJECT_SCAN", ...names],
       liveContextScopes: [{ name: "build_notes", ownerExclusive: false, read: () => "Unrelated custom scope" }],
     }),
   }
   const launch = {
     backend: { kind: "cloud" as const, origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
-    load: [coding.name], allowed: ["REPLY", "IGNORE", "NONE", tool.name, "INTERNAL_PROJECT", "PROJECT_TOOLS", "PROJECT_SCAN"],
+    load: [coding.name], allowed: ["REPLY", "IGNORE", "NONE", tool.name, "INTERNAL_PROJECT", "PROJECT_TOOLS", "PROJECT_SCAN", ...names],
   }
   const setup = { frame: { credential: { version: 1, value: deviceKey } }, bundled: new Map([[coding.name, coding]]), modules: builtinModuleFactories }
   const owner = try startInProcess({ ...setup, launch: { ...launch, callerRole: "owner" } })
@@ -116,6 +177,23 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   try sendMessage(owner, id, "Show the latest status.")
   const ownerOnly = approval.text.includes(token) && !JSON.stringify(completionsOf(cloud)).includes(token)
   const transient = confirmation.includes("Resume operation 448.") && !JSON.stringify(completionsOf(cloud).at(-1)?.messages).includes("Resume operation 448.")
+  const project = try openConversation(owner)
+  const verify = { name: "SHELL", arguments: { command: "pnpm test" } }
+  const version = { name: "SHELL", arguments: { command: "node --version" } }
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", verify, version, { name: "EDIT", arguments: { new_string: "outside" } }),
+    toolCalls("", verify, { name: "EDIT", arguments: { new_string: "v2" } }),
+    toolCalls("", { name: "run_action", arguments: { action: "SHELL", args: verify.arguments } }, verify, version),
+    text("[answer] The checks passed before and after the edit."),
+  ))
+  try sendMessage(owner, project.id, "Check the revision, update it to v2 and check it again.")
+  try Effect.try(() => {
+    const results = completionsOf(cloud).at(-1)?.messages.filter(({ role }) => role === "tool").map(({ content }) => {
+      const result = JSON.parse(String(content)) as { success: boolean; text?: string; data?: { code?: string }; verification?: { status: string } }
+      return result.verification ? [result.text, result.verification.status] : result.data?.code ?? result.success
+    })
+    assert.deepStrictEqual(results, [["v1", "passed"], true, true, "AlreadySettled", true, ["v2", "passed"], "DuplicateInBatch", "AlreadySettled"])
+  })
   const offered = () => completionsOf(cloud).at(-1)?.tools?.map((item) => item.function.name).filter((name) => name.startsWith("PROJECT_")) ?? []
   const denied = try scoped(effect {
     const env = processEnv()
