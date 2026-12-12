@@ -97,7 +97,11 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
     assert.isTrue(await service.evaluateGates("dossier", 15_000))
     assert.isTrue(await service.isTaskAlreadyCompleted("already-done", 15_000))
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 1), 300_000)
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0.5), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", Number.NaN), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", -1), null)
     assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
     assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a", "b"]), ["a", "b"])
 
@@ -171,3 +175,4 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
