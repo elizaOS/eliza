@@ -44,7 +44,8 @@ module node {
   const SEARCH_CONTROL_PATHS = new Set(["/search", "/preferences", "/advanced_search", "/url"])
 
   function isGoogleSearchControl(parsed: URL): boolean {
-    return (parsed.hostname === "www.google.com" || parsed.hostname === "google.com") && SEARCH_CONTROL_PATHS.has(parsed.pathname)
+    const hostname = parsed.hostname.replace(/\.$/u, "")
+    return (hostname === "www.google.com" || hostname === "google.com") && SEARCH_CONTROL_PATHS.has(parsed.pathname)
   }
 
   function stripTrailingProsePunctuation(value: string): string {
