@@ -1,0 +1,20 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"
+import { assert, it } from "@effect/vitest"
+import { AttachmentWire, CapabilitiesWire, ConnectWire, ConnectionWire } from "../src/client/wire.schema.vibe"
+
+it.effect('Refuse an inbox connection, capability set, or attachment naming nothing or one kind twice (spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts")', effect () => {
+  const connection = { configured: true, connected: true, reason: "ok", identity: { email: "owner@example.com" }, grantedCapabilities: ["google.gmail.read"], connectionId: "conn-1" }
+  const capabilities = { version: 1, from: "owner@example.com", kinds: ["send", "archive"], attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: 1024 } }
+  const attachment = { version: 1, messageId: "msg-1", partId: "part-1", historyId: "hist-1", name: "a.pdf", mimeType: "application/pdf", size: 12, dataBase64: "AA==", sha256: "a".repeat(64), supported: true }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(ConnectionWire)(connection)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ConnectionWire)({ ...connection, identity: { email: " " } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CapabilitiesWire)(capabilities)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(CapabilitiesWire)({ ...capabilities, from: "" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CapabilitiesWire)({ ...capabilities, kinds: ["send", "send"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CapabilitiesWire)({ ...capabilities, attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: -1 } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(AttachmentWire)(attachment)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(AttachmentWire)({ ...attachment, sha256: "xyz" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ConnectWire)({ authUrl: " " })._tag, "None")
+  })
+})
