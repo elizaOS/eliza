@@ -123,6 +123,9 @@ export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
   if (inactivityLabels.has(label) || tokens.some((token) => inactivityAppIds.has(token))) {
     return "InactivityPlaceholder"
   }
+  if (input.foreground === false) {
+    return "UnconfirmedUse"
+  }
   if (input.foreground === true || foregroundLabels.has(label)) {
     return "ForegroundUse"
   }
