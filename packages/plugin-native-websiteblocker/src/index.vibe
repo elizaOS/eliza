@@ -118,7 +118,8 @@ function normalizeDomain(raw: string): string {
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
   const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
-  return domain === "" || domain.includes("..") ? "" : domain
+  if (domain === "" || domain.length > 253) return ""
+  return domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? domain : ""
 }
 
 export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
