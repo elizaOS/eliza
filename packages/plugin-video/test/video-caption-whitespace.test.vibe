@@ -1,0 +1,17 @@
+// spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+import { assert, it } from "@effect/vitest"
+import { pinVideoCaption } from "../src/index.vibe"
+
+it('Skip a whitespace caption url for the real track behind it (spec/video/index.md, "Manual English captions outrank automatic English captions and audio")', () => {
+  const pinned = pinVideoCaption({
+    id: "v1",
+    title: "Talk",
+    subtitles: {
+      en: [
+        { url: "   ", ext: "srt" },
+        { url: " https://example.com/en.srt ", ext: "srt" },
+      ],
+    },
+  })
+  assert.deepStrictEqual(pinned, { sourceUrl: "https://example.com/en.srt", formatKind: "Srt" })
+})
