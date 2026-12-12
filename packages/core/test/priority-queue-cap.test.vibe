@@ -1,0 +1,18 @@
+// spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"
+import { assert, it } from "@effect/vitest"
+import { PriorityQueue } from "../src/index.vibe"
+
+it("an unusable queue cap still applies pressure instead of admitting without bound", () => {
+  for (const maxSize of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) {
+    const queue = new PriorityQueue<string>({
+      getPriority: () => "normal", maxSize, onPressure: () => false,
+    })
+    assert.strictEqual(queue.enqueue("a"), false)
+    assert.strictEqual(queue.size, 0)
+  }
+  const fractional = new PriorityQueue<string>({
+    getPriority: () => "normal", maxSize: 1.5, onPressure: () => false,
+  })
+  assert.strictEqual(fractional.enqueue("a"), true)
+  assert.strictEqual(fractional.enqueue("b"), false)
+})
