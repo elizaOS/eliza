@@ -1,0 +1,12 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"
+import { assert, it } from "@effect/vitest"
+import { foregroundReviewOperationAvailable, readForegroundReviewOperation } from "../src/review.vibe"
+
+it('Read each offered capability as one capability, not a comma-joined pair (spec/agent/deviceActions/operations.md, A proposal is valid only when its binding holds)', () => {
+  const parsed = readForegroundReviewOperation({ type: "notes_search", query: { kind: "content", text: "groceries" } })
+  assert.isDefined(parsed)
+  if (parsed === undefined) return
+  assert.strictEqual(foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1", "notes.search.v1"]), true)
+  assert.strictEqual(foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1,notes.search.v1"]), false)
+  assert.strictEqual(foregroundReviewOperationAvailable(parsed, [" notes.local-record.v1 ", "notes.search.v1"]), true)
+})
