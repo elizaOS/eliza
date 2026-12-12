@@ -1186,8 +1186,8 @@ module node {
           const merged: Memory = { ...row.data, ...patch, id: patch.id }
           const { stored, embeddingJson } = this.normalizeMemory(merged, row.table_name)
           await client.query(
-            "UPDATE eliza_memories SET is_unique = $1, embedding = $2::jsonb, data = $3::jsonb WHERE tenant_id = $4 AND agent_id = $5 AND id = $6",
-            [stored.unique === true, embeddingJson, JSON.stringify(stored), this.actor.tenantId, this.actor.agentId, patch.id],
+                        "UPDATE eliza_memories SET entity_id = $1, room_id = $2, world_id = $3, created_at = $4, is_unique = $5, embedding = $6::jsonb, data = $7::jsonb WHERE tenant_id = $8 AND agent_id = $9 AND id = $10",
+            [stored.entityId, stored.roomId, stored.worldId ?? null, stored.createdAt, stored.unique === true, embeddingJson, JSON.stringify(stored), this.actor.tenantId, this.actor.agentId, patch.id],
           )
         }
       })
