@@ -461,6 +461,13 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
       reason: "Unlisted domain test",
     }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
 
+    const mismatchedUrlOutcome = proposeManagedSafariAction({
+      kind: "navigate",
+      targetDomain: "amazon.com",
+      url: "https://secure.chase.com/login",
+      reason: "Mismatched destination test",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+
     const allowed = try proposeManagedSafariAction({
       id: "act-amazon-1",
       kind: "click",
@@ -473,6 +480,7 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     try equal({
       blockedOutcome,
       unlistedOutcome,
+      mismatchedUrlOutcome,
       allowed,
       queuedCount: queued.length,
       queuedDomain: queued[0]?.targetDomain,
@@ -480,6 +488,7 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     }, {
       blockedOutcome: "secure.chase.com",
       unlistedOutcome: "unknown-site.example",
+      mismatchedUrlOutcome: "secure.chase.com",
       allowed: { ok: true, id: "act-amazon-1", targetDomain: "amazon.com", approvedByOwner: false },
       queuedCount: 1,
       queuedDomain: "amazon.com",
