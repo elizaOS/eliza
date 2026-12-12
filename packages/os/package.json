@@ -8,7 +8,7 @@
     "node": ">=26"
   },
   "bin": {
-    "eliza-os": "./dist/src/cli.js"
+    "eliza-os": "./src/cli.vibe"
   },
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -47,6 +47,9 @@
     "./aosp/*": "./aosp/*"
   },
   "publishConfig": {
+    "bin": {
+      "eliza-os": "./dist/src/cli.js"
+    },
     "exports": {
       ".": {
         "types": "./dist/src/index.d.ts",
@@ -62,7 +65,7 @@
     }
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && vibelang -p tsconfig.build.json && node --input-type=module -e \"import { writeFileSync } from 'node:fs'; import { nativeControlProgram } from './android/browser-surface/native-control-channel.mjs'; writeFileSync('android/browser-surface/resources/control-channel.js', nativeControlProgram());\"",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && vibelang -p tsconfig.build.json && node --input-type=module -e \"import { chmodSync, readFileSync, writeFileSync } from 'node:fs'; import { nativeControlProgram } from './android/browser-surface/native-control-channel.mjs'; const cli = 'dist/src/cli.js'; writeFileSync(cli, readFileSync(cli, 'utf8').replace(/^#!.*/, '#!/usr/bin/env node')); chmodSync(cli, 0o755); writeFileSync('android/browser-surface/resources/control-channel.js', nativeControlProgram());\"",
     "typecheck": "vibelang --noEmit -p .",
     "test": "vitest run",
     "jvm:prepare": "node test/drivers/jvm-adapter.ts --compile",
