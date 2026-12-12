@@ -126,10 +126,15 @@ export const MapsPlacesResponse = Schema.Struct({
   providerId: ProviderId,
   attribution: Attribution,
   places: Schema.Array(MapsPlace).check(Schema.isMaxLength(100)),
-});
+}).check(Schema.makeFilter((response: { readonly providerId: string; readonly places: ReadonlyArray<{ readonly providerId: string; readonly id: string }> }) =>
+  response.places.every((place) => place.providerId === response.providerId) &&
+  new Set(response.places.map((place) => place.id)).size === response.places.length));
 export type MapsPlacesResponse = typeof MapsPlacesResponse.Type;
 
-export const MapsPlaceResponse = Schema.Struct({ providerId: ProviderId, attribution: Attribution, place: Schema.NullOr(MapsPlace) });
+export const MapsPlaceResponse = Schema.Struct({ providerId: ProviderId, attribution: Attribution, place: Schema.NullOr(MapsPlace) }).check(
+  Schema.makeFilter((response: { readonly providerId: string; readonly place: { readonly providerId: string } | null }) =>
+    response.place === null || response.place.providerId === response.providerId),
+);
 export type MapsPlaceResponse = typeof MapsPlaceResponse.Type;
 
 export const MapsTransitDetails = Schema.Struct({
@@ -181,7 +186,9 @@ export const MapsRoutesResponse = Schema.Struct({
   providerId: ProviderId,
   attribution: Attribution,
   routes: Schema.NonEmptyArray(MapsRoute).check(Schema.isMaxLength(3)),
-});
+}).check(Schema.makeFilter((response: { readonly providerId: string; readonly routes: ReadonlyArray<{ readonly providerId: string; readonly id: string }> }) =>
+  response.routes.every((route) => route.providerId === response.providerId) &&
+  new Set(response.routes.map((route) => route.id)).size === response.routes.length));
 export type MapsRoutesResponse = typeof MapsRoutesResponse.Type;
 
 export const MapsViewportResponse = Schema.Struct({ providerId: ProviderId, copyright: text(500), maxZoom: Schema.optionalKey(int(0, maxTileZoom)) });
