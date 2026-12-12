@@ -20,6 +20,7 @@ import {
   ShellService,
   appendCodingFeedback,
   appendCodingIteration,
+  basename,
   availableToolsProvider,
   classifyDestructiveCommand,
   classifyStdinTarget,
@@ -1492,6 +1493,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepEqual([overHead.truncated, overHead.totalLines, overHead.shownLines, overHead.startLine, overHead.endLine], [true, 302, 300, 1, 300])
         assert.deepEqual([emptyRowHead.truncated, emptyRowHead.totalLines, emptyRowHead.shownLines, emptyRowHead.startLine, emptyRowHead.endLine], [false, 2, 2, 1, 2])
         assert.equal(longTail.text, "a".repeat(63) + "\n")
+        assert.deepEqual([basename("docs/readme.md/"), basename("docs/readme.md"), basename("src\\notes.txt\\\\"), basename("notes.txt"), basename("/")], ["readme.md", "readme.md", "notes.txt", "notes.txt", "/"])
         assert.deepEqual([longTail.shownLines, longTail.startLine, longTail.endLine], [1, 1, 1])
         assert.equal(longLastLine.text, "x".repeat(63) + "\n")
         assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
