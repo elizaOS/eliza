@@ -715,3 +715,10 @@ VibeStack e17812d1c4. All 49 local tasks passed. Upstream #474 was already merge
 spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts" passed uncached in 48862 ms including discovery.
 spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result" passed uncached in 53401 ms including discovery.
 3e9fd003df. The 167 reviewed entries and 104 linked coding-related stories remained unchanged on integration. The ongoing sign-off attempt at 673d866ac4 predates the four newest coding commits. No result from it constitutes full verification of this later code.
+8d1d35d65c. Built shell receipt parser, two filtered packages. A version query in plain and color output produced no receipt. A real check passed. 90 coding-tools tests passed.
+5e3ee5450a. A closed worker reporting a file absent from its patch previously left the task active and one slot occupied. The native ACP journey now blocks missing and duplicate frozen claims, releases workers and leaves a live overlap recoverable. All 81 tests passed.
+spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts" passed uncached in 81379 ms including discovery.
+spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result" passed uncached in 49782 ms including discovery.
+b874125403. All 167 reviewed changes and 104 linked coding stories retained. A linkage trace is separate from executed QA.
+cec0debb94. Upstream VibeStack #475. A real two-owner regression found six simultaneous external commands before the fix. Cold and warm runs now passed within the existing cap, with all child processes closed and no new warm launches. All 11 conformance tests passed.
+Six Android commands timed out at 673d866ac4. Direct reset probes returned correct state. Scheduler coverage is separate from demonstrating the loaded OS run on the port.
