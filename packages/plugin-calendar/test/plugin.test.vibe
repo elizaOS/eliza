@@ -595,6 +595,11 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   assert.deepStrictEqual([gone.status, at(gone.body, "deleted"), at(gone.body, "receipt", "providerVersion")], [200, true, `deleted:${next}`])
   assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 0)
 
+  const jakarta = try call("POST", "/api/lifeops/calendar/events", { body: { title: "Jakarta", startAt: "2030-03-20T09:00", endAt: "2030-03-20T10:00", timeZone: "Asia/Jakarta", idempotencyKey: "jakarta-1" } })
+  assert.deepStrictEqual([jakarta.status, at(jakarta.body, "event", "startAt"), at(jakarta.body, "event", "endAt")], [200, "2030-03-20T02:00:00.000Z", "2030-03-20T03:00:00.000Z"])
+  const jakartaMoved = try call("PATCH", path, { parameters: new Map([["eventId", String(at(jakarta.body, "event", "id"))]]),
+    body: { startAt: "2030-03-21T09:00", endAt: "2030-03-21T10:00", timeZone: "Asia/Jakarta", expectedProviderVersion: String(at(jakarta.body, "event", "metadata", "etag")), idempotencyKey: "jakarta-2" } })
+  assert.deepStrictEqual([jakartaMoved.status, at(jakartaMoved.body, "event", "startAt")], [200, "2030-03-21T02:00:00.000Z"])
   const daily = try call("POST", "/api/lifeops/calendar/events", { body: { title: "On call", startAt: "2030-03-04T17:00:00Z", endAt: "2030-03-06T05:00:00Z",
     timeZone: "UTC", recurrence: { rule: "daily" }, idempotencyKey: "overlap-create" } })
   assert.strictEqual(daily.status, 200)
