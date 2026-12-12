@@ -1,0 +1,16 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { compactWebSearchDigest, webSearchSourceUrls } from "../src/edge.vibe"
+
+it('Keep prose punctuation out of source urls (spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded")', () => {
+  assert.deepStrictEqual(webSearchSourceUrls("See https://example.com/a! And **https://example.com/b**."), [
+    "https://example.com/a",
+    "https://example.com/b",
+  ])
+  const digest = compactWebSearchDigest("q", "provider", "body", {
+    sources: [],
+    sourceUrls: ["https://example.com/a", "https://example.com/a"],
+  })
+  assert.strictEqual(digest.totalUrls, 1)
+  assert.strictEqual(digest.results.length, 1)
+})
