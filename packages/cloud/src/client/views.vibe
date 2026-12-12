@@ -104,7 +104,8 @@ const subscriptionCommandSchema = Schema.Struct({
   createdAt: millis
 })
 
-const commandsPageSchema = Schema.Struct({ observedAt: millis, items: Schema.Array(subscriptionCommandSchema), nextCursor: Schema.NullOr(Schema.String) })
+const commandsPageSchema = Schema.Struct({ observedAt: millis, items: Schema.Array(subscriptionCommandSchema), nextCursor: Schema.NullOr(Schema.String.check(Schema.isPattern(/\S/))) })
+  .check(Schema.makeFilter((page) => new Set(page.items.map((item) => item.commandId)).size === page.items.length))
 
 const cents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
