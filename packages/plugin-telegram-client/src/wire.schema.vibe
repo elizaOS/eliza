@@ -220,14 +220,20 @@ export const MessageWire = Schema.Struct({
   entities: Schema.optionalKey(Schema.Array(MessageEntityWire)),
   webPage: Schema.optionalKey(WebPageWire),
   replyMarkup: Schema.optionalKey(ReplyMarkupWire),
-})
+}).check(Schema.makeFilter((message: { readonly id: number; readonly date: number; readonly text: string; readonly replyTo?: number; readonly editDate?: number; readonly reactions: ReadonlyArray<{ readonly emoji: string }>; readonly entities?: ReadonlyArray<{ readonly offset: number; readonly length: number }> }) =>
+  new Set(message.reactions.map((reaction) => reaction.emoji)).size === message.reactions.length &&
+  (message.editDate === undefined || message.editDate >= message.date) &&
+  message.replyTo !== message.id &&
+  (message.entities ?? []).every((entity) => entity.offset + entity.length <= message.text.length)))
 
 export const ChatWire = Schema.Struct({
   chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
-})
+}).check(Schema.makeFilter((chat: { readonly chat: string; readonly unread: number; readonly mentions: number; readonly lastMessage?: { readonly chat: string } }) =>
+  chat.mentions <= chat.unread &&
+  (chat.lastMessage === undefined || chat.lastMessage.chat === chat.chat)))
 
 export const FolderWire = Schema.Struct({ id: Id, title: Text })
 
@@ -240,6 +246,9 @@ export const ChatPageWire = Schema.Struct({
 export const MessagePageWire = Schema.Struct({ messages: Schema.Array(MessageWire), cursor: Text, unread: Count, readUpTo: Count })
 
 export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire), chats: Schema.Array(ChatWire), cursor: Text })
+  .check(Schema.makeFilter((page: { readonly messages: ReadonlyArray<{ readonly chat: string; readonly id: number }>; readonly chats: ReadonlyArray<{ readonly chat: string }> }) =>
+    new Set(page.messages.map((message) => JSON.stringify([message.chat, message.id]))).size === page.messages.length &&
+    new Set(page.chats.map((chat) => chat.chat)).size === page.chats.length))
 
 export const OutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
 
@@ -339,7 +348,8 @@ export const ForwardResultWire = Schema.Struct({
   outcome: OutcomeWire,
   messages: Schema.Array(MessageWire),
   reason: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((result: { readonly messages: ReadonlyArray<{ readonly chat: string; readonly id: number }> }) =>
+  new Set(result.messages.map((message) => JSON.stringify([message.chat, message.id]))).size === result.messages.length))
 
 export const PinResultWire = Schema.Struct({
   outcome: OutcomeWire,

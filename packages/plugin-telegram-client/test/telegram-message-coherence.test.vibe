@@ -1,0 +1,16 @@
+// spec/telegram/chats.md, "Story: Read my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { MessageWire, SearchPageWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Telegram message edited before it was sent, styled past its text, or reacting with one emoji twice (spec/telegram/chats.md, "Story: Read my Telegram chats")', effect () => {
+  const message = { id: 1, chat: "chat:1", date: 200, text: "hello", out: false, mentioned: false, reactions: [{ emoji: "heart", count: 1, chosen: false }], entities: [{ type: "bold", offset: 0, length: 5 }] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(MessageWire)(message)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)({ ...message, reactions: [message.reactions[0], message.reactions[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)({ ...message, editDate: 100 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)({ ...message, replyTo: 1 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(MessageWire)({ ...message, entities: [{ type: "bold", offset: 3, length: 5 }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SearchPageWire)({ messages: [message], chats: [], cursor: "" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SearchPageWire)({ messages: [message, message], chats: [], cursor: "" })._tag, "None")
+  })
+})
