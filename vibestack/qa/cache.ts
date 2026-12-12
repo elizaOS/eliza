@@ -20,6 +20,7 @@ import {
   fileDigestIfExists,
   filesUnder,
   findGitTopLevel,
+  jvmSource,
   lockSliceDigest,
   manifest,
   nodeTestEnvironment,
@@ -27,7 +28,6 @@ import {
   packageManager,
   parseTomlStringArray,
   tsApi,
-  UNREAD,
   workspacePackages,
   workspaceTestFiles,
   type Citation,
@@ -37,6 +37,7 @@ import {
   discoverCodeDirs,
   extractStoriesFromSpecs,
   findStories,
+  gradleTarget,
   readPnpmWorkspaceDirs,
   longestCodeDirPrefix,
   type QaStory,
@@ -139,7 +140,7 @@ export interface QaFingerprintMemo {
   scriptConfigurations?: Map<string, readonly string[]>;
   workspaceTestFiles?: Map<string, readonly string[] | undefined>;
   scriptResolvers?: Map<string, ((specifier: string, file: string) => string | null) | null>;
-  readonly configChunks: Map<string, { configFiles: string[]; configChunk: string; rustIssue?: string }>;
+  readonly configChunks: Map<string, { configFiles: string[]; configChunk: string; configIssue?: string }>;
   readonly fileIds: Map<string, number>;
   readonly idToFile: string[];
   readonly idToDigestLine: (string | undefined)[];
@@ -1386,6 +1387,10 @@ function targetSources(root: string, absFile: string, memo: QaFingerprintMemo): 
     ? findEnclosingManifestDir(root, absFile, "Package.swift") ?? root
     : gradleDirs(root, absFile, memo).moduleDir;
   const pattern = swift ? "Sources/**/*.swift" : "src/main/{java,kotlin}/**/*.{java,kt}";
+  return moduleSources(root, targetDir, pattern, memo);
+}
+
+function moduleSources(root: string, targetDir: string, pattern: string, memo: QaFingerprintMemo) {
   memo.targetModuleFiles ??= new Map();
   const key = `${targetDir}\0${pattern}`;
   const cached = memo.targetModuleFiles.get(key);
@@ -1395,7 +1400,7 @@ function targetSources(root: string, absFile: string, memo: QaFingerprintMemo): 
   for (const entry of fs.globSync(pattern, {
     cwd: targetDir,
     withFileTypes: true,
-    exclude: (entry) => UNREAD.test(entry.name),
+    exclude: (entry) => entry.name.startsWith(".") || entry.name === "node_modules",
   })) {
     if (!entry.isFile()) continue;
     const hit = resolveExactWithinRoot(root, path.join(entry.parentPath, entry.name), memo);
@@ -1865,7 +1870,7 @@ function collectStoryConfigAndLock(
   pkgIndices: readonly number[],
   closureFiles: readonly string[],
   memo: QaFingerprintMemo,
-): { configFiles: string[]; configChunk: string; lockDigest: string; rustIssue?: string } {
+): { configFiles: string[]; configChunk: string; lockDigest: string; configIssue?: string } {
   const dirs = new Set<string>([""]);
   if (story.owner) dirs.add(`${story.owner}/`);
   if (!memo.workspaceList) getWorkspaceMap(root, memo);
@@ -1899,6 +1904,13 @@ function collectStoryConfigAndLock(
   const python = story.testFiles.some((file) => file.endsWith(".py"));
   const node = story.testFiles.some((file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file));
   const jvm = story.testFiles.some((file) => /\.(?:kt|java)$/.test(file));
+  const gradleTests = new Map<string, NonNullable<ReturnType<typeof gradleTarget>>>();
+  if (jvm) {
+    for (const file of story.testFiles) {
+      const target = gradleTarget(root, file);
+      if (target) gradleTests.set(target.moduleDir, target);
+    }
+  }
   const testOwners = new Set<string>();
   if (node) {
     const inputs = memo.workspaceTestFiles ??= new Map();
@@ -1911,7 +1923,7 @@ function collectStoryConfigAndLock(
       else if (files.length) testOwners.add(owner);
     }
   }
-  const dirsKey = JSON.stringify([rust, python, node, jvm, [...dirs].sort(), [...testOwners].sort()]);
+  const dirsKey = JSON.stringify([rust, python, node, jvm, [...gradleTests], [...dirs].sort(), [...testOwners].sort()]);
   let configInfo = memo.configChunks.get(dirsKey);
   if (!configInfo) {
     const configSet = new Set<string>();
@@ -1919,8 +1931,15 @@ function collectStoryConfigAndLock(
     const parts: string[] = [];
     if (node) parts.push("\0NODE\0" + nodeTestEnvironment());
     if (jvm) parts.push("\0GRADLE-v2\0");
+    const gradleProjects = new Set<string>();
+    for (const { dir, moduleDir, task } of gradleTests.values()) {
+      gradleProjects.add(dir);
+      gradleProjects.add(moduleDir);
+      const sets = task.endsWith(":testDebugUnitTest") ? "{test,debug,testDebug}" : "test";
+      for (const file of moduleSources(root, moduleDir, `src/${sets}/{java,kotlin}/**/*.{java,kt}`, memo)) configSet.add(file);
+    }
     if (python) parts.push("\0PYTEST-v2\0" + targetEnvironment("python"));
-    let rustIssue: string | undefined;
+    let configIssue: string | undefined;
     if (rust) {
       parts.push("\0CARGO-v2\0" + targetEnvironment("rust"));
       const settings = new Set([...dirs].flatMap((dir) => rustSettingsFiles(path.join(root, dir), true)));
@@ -1928,7 +1947,7 @@ function collectStoryConfigAndLock(
         const rel = toRelWithinRoot(root, file);
         if (rel) configSet.add(rel);
         else {
-          rustIssue ??= untrackedRustInput(root, file);
+          configIssue ??= untrackedRustInput(root, file);
           parts.push(`\0RUST\0${path.basename(file)}\0${fileDigestIfExists(file)}`);
         }
       }
@@ -1941,11 +1960,15 @@ function collectStoryConfigAndLock(
     }
     const configFiles = [...configSet].sort();
     for (const file of configFiles) {
-      if (rust) rustIssue ??= untrackedRustInput(root, path.join(root, file));
+      if (rust) configIssue ??= untrackedRustInput(root, path.join(root, file));
+      if (gradleProjects.size && /(?:^|\/)build\.gradle(?:\.kts)?$/.test(file) && gradleProjects.has(path.dirname(path.join(root, file)))) {
+        const { code } = jvmSource(fs.readFileSync(path.join(root, file), "utf8"));
+        if (/\b(?:sourceSets|srcDirs?|setSrcDirs)\b/.test(code)) configIssue ??= "cannot safely track custom source sets in " + file;
+      }
       parts.push(`\0CONFIG\0${file}\0${fileDigestMemo(root, path.join(root, file), memo)}`);
     }
     const configChunk = parts.join("");
-    configInfo = { configFiles, configChunk, rustIssue };
+    configInfo = { configFiles, configChunk, configIssue };
     memo.configChunks.set(dirsKey, configInfo);
   }
 
@@ -1990,7 +2013,7 @@ function collectStoryConfigAndLock(
       ? [...new Set([...configInfo.configFiles, ...polyglotLockFiles])].sort()
       : configInfo.configFiles,
     configChunk: configInfo.configChunk,
-    rustIssue: configInfo.rustIssue,
+    configIssue: configInfo.configIssue,
     lockDigest,
   };
 }
@@ -2084,7 +2107,7 @@ export function computeStoryFingerprint(
   };
 
   const closure = collectImportClosure(resolvedRoot, canonicalSeeds, maxDepth, memo);
-  const { configFiles, configChunk, lockDigest, rustIssue } = collectStoryConfigAndLock(
+  const { configFiles, configChunk, lockDigest, configIssue } = collectStoryConfigAndLock(
     resolvedRoot,
     story,
     closure.pkgIndices,
@@ -2107,7 +2130,7 @@ export function computeStoryFingerprint(
   const emulatorFiles = [...emulatorData.files];
   const trackedFiles = buildTrackedFiles(closureFiles, configFiles, emulatorFiles);
   const unresolved = memo.unresolvedInput && closureFiles.find((file) => memo.unresolvedInput!.has(file));
-  const unresolvedInput = unresolved ? memo.unresolvedInput!.get(unresolved) : rustIssue;
+  const unresolvedInput = unresolved ? memo.unresolvedInput!.get(unresolved) : configIssue;
 
   return {
     fingerprint,

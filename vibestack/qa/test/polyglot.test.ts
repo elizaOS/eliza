@@ -677,14 +677,21 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(ktTest.files).toEqual([javaFile, kotlinFile]);
     expect(extractDirectImports(realRoot, path.join(realRoot, javaFile), "").files).toEqual([kotlinFile]);
 
+    const helper = "android/lib/src/test/java/cache/Fixture.java";
+    const debug = "android/lib/src/debug/java/Variant.java";
+    const debugTest = "android/lib/src/testDebug/kotlin/Local.kt";
     const native = fs.realpathSync(makeProject({
+      [helper]: "package cache; public class Fixture { public static int count() { return 1; } }",
+      [debug]: "class Variant {}",
+      [debugTest]: "class Local",
+      "build.gradle": "sourceSets { main { java.srcDir 'extras' } }",
       "vibestack.json": JSON.stringify({ spec: { owners: { lib: { dir: "android/lib", lang: "kotlin" } } } }),
       "spec/index.md": "# Native\n\n## Story: Count\n\nCount.\n",
       "android/settings.gradle.kts": 'include(":lib")\n',
       "android/build.gradle.kts": "",
       "android/lib/build.gradle": 'plugins { id "org.jetbrains.kotlin.jvm" }\n',
       "android/lib/src/main/kotlin/Counter.kt": "class Counter { fun count() = Increment.next(0) }\n",
-      "android/lib/src/test/kotlin/CounterTest.kt": 'import kotlin.test.Test\nclass CounterTest {\n// spec/index.md, "Story: Count"\n@Test\nfun count() { check(Counter().count() == 1) }\n}\n',
+      "android/lib/src/test/kotlin/CounterTest.kt": 'import kotlin.test.Test\nclass CounterTest {\n// spec/index.md, "Story: Count"\n@Test\nfun count() { check(Counter().count() == 1); check(Counter().count() == cache.Fixture.count()) }\n}\n',
       "android/lib/src/main/java/Increment.java": "class Increment { static int next(int x) { return x + 1; } }\n",
       "android/src/main/java/Unrelated.java": "class Unrelated {}\n",
       "ios/Package.swift": "// swift-tools-version: 5.9\n",
@@ -719,6 +726,34 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
 
     expect(QA_SCHEMA_VERSION).toBe(1);
     expect(QA_INDEX_VERSION).toBe(7);
+
+    const moduleBuild = path.join(native, "android/lib/build.gradle");
+    const remember = () => {
+      const { story, fingerprint } = entry();
+      recordQaReceipt(native, { storyId: story.id, fingerprint, status: "pass" });
+      settleIndex(native);
+    };
+    fs.appendFileSync(moduleBuild, 'println "sourceSets"\n// sourceSets { main {} }\n');
+    remember();
+    expect(entry().status).toBe("cached");
+    fs.appendFileSync(path.join(native, debug), "\n");
+    expect(entry().status).toBe("cached");
+    fs.writeFileSync(path.join(native, helper), "package cache; public class Fixture { public static int count() { return 2; } }");
+    expect(entry()).toMatchObject({ status: "stale", selected: true });
+    fs.writeFileSync(path.join(native, helper), "package cache; public class Fixture { public static int count() { return 1; } }");
+    expect(entry().status).toBe("cached");
+    fs.writeFileSync(moduleBuild, "apply plugin: 'com.android.library'\n");
+    for (const file of [debug, debugTest]) {
+      remember();
+      expect(entry().status).toBe("cached");
+      fs.appendFileSync(path.join(native, file), "\n");
+      expect(entry()).toMatchObject({ status: "stale", selected: true });
+    }
+    fs.appendFileSync(moduleBuild, "android { sourceSets { main { java.srcDir '../extra' } } }\n");
+    remember();
+    fs.mkdirSync(path.join(native, "android/extra"));
+    fs.writeFileSync(path.join(native, "android/extra/Added.java"), "class Added {}");
+    expect(entry()).toMatchObject({ status: "stale", selected: true, reason: expect.stringContaining("android/lib/build.gradle") });
 
     fs.writeFileSync(
       path.join(root, "tests/calc.rs"),
