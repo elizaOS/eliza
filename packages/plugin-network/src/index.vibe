@@ -137,7 +137,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const requested = try states.requestAvailability(request, by)
     const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
     const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: note ?? null }))
-    if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
+    if (receipt.current.trim() === "" || (!receipt.unchanged && (receipt.eventId === null || receipt.eventId.trim() === ""))) return failed("The Network service did not confirm the change.")
     const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
     try states.observe(turn, next, result, From.service)
     return {
