@@ -180,16 +180,22 @@ const nativeSuites = [
     name: "media", suite: "PhotoRecoveryTest", methods: [
       "changedPermissionAndBackgroundRetireOutstandingReads", "terminalCopiesSurviveReopenWithoutAnotherProviderLookup",
       "restoreOnlyAnInterruptedEditAndKeepUnrelatedBytes", "hiddenAlbumRowsReappearOnlyWithTheirOriginalIdentity",
+      "latePdfRepliesCannotCancelTheCurrentPage",
+    ],
+  },
+  {
+    name: "browsersurface", folder: "browser-surface", suite: "BrowserDockGeometryTest", methods: [
+      "reservesTheRequestedPanelAndMinimumBrowserWidth", "refusesClippedOrInvalidPanesBeforeLaunching",
     ],
   },
 ]
 
-it.effect.skipIf(nativeTools.kind === "missing")('Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host (spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write")', effect () => {
+it.effect.skipIf(nativeTools.kind === "missing")('Reject retired call updates and contact lookups and offer only live controls, reminders, message actions, photo receipts, current PDF pages and valid browser pane sizes in a consumer host (spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write"; spec/os/android/media/isolatedPdf.md, "Story: Read one page at a time"; spec/os/browser/surface/dock.md, "Opening dispatches the owned browser at a panel width that fits, and refuses with a code the app can fall back from")', effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
     const consumer = try scratch("native")
-    const modules = nativeSuites.map(({ name }) => ({ name, source: { root: "upstream", path: `packages/os/android/${name}` } }))
+    const modules = nativeSuites.map(({ name, folder }) => ({ name, source: { root: "upstream", path: `packages/os/android/${folder ?? name}` } }))
     const dependencies = try Effect.try(() => capacitorDependencies())
     assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules: [CAPACITOR, ...modules] }), "generated")
     const project = path.join(consumer, "android")

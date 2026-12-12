@@ -5,16 +5,28 @@ import static org.junit.Assert.*;
 
 import android.Manifest;
 import android.app.Application;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.ParcelFileDescriptor;
+import android.os.Parcelable;
+import android.os.SharedMemory;
+import android.view.View;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.UUID;
 import org.json.JSONObject;
@@ -25,6 +37,8 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowMessenger;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 30, manifest = Config.NONE)
@@ -54,6 +68,10 @@ public final class PhotoRecoveryTest {
   }
 
   public static final class Library extends ContentProvider {
+    File document;
+    @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+      return ParcelFileDescriptor.open(document, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
     int queries;
     boolean present = true;
     long generation = 1;
@@ -71,6 +89,68 @@ public final class PhotoRecoveryTest {
     @Override public int delete(Uri uri, String where, String[] args) { throw new AssertionError(uri); }
     @Override public Uri insert(Uri uri, ContentValues values) { throw new AssertionError(uri); }
     @Override public int update(Uri uri, ContentValues values, String where, String[] args) { throw new AssertionError(uri); }
+  }
+
+  public static final class Viewer extends IsolatedPdfViewerActivity {
+    @Override protected Class<? extends IsolatedPdfRenderService> renderer() { return IsolatedPdfRenderService.class; }
+    @Override protected boolean admits(Uri source) {
+      return new ReviewedFileHandoff(this, "media", "reviewed", "reviewed").admits(source);
+    }
+  }
+
+  private static void reply(Message request, Parcelable pixels) throws Exception {
+    Message response = Message.obtain();
+    var data = response.getData();
+    data.putString("request", request.getData().getString("request"));
+    data.putInt("page", request.getData().getInt("page"));
+    data.putInt("pages", 2);
+    data.putInt("width", 1);
+    data.putInt("height", 1);
+    data.putInt("uid", 99001);
+    data.putBoolean("isolated", true);
+    data.putBoolean("internetDenied", true);
+    data.putParcelable("pixels", pixels);
+    request.replyTo.send(response);
+    ShadowLooper.idleMainLooper();
+  }
+
+  // spec/os/android/media/isolatedPdf.md, "Only the reply to the current page ticket can replace the displayed pixels"
+  @Test public void latePdfRepliesCannotCancelTheCurrentPage() throws Exception {
+    Application app = RuntimeEnvironment.getApplication();
+    Library provider = Robolectric.setupContentProvider(Library.class, "media");
+    var handoff = new ReviewedFileHandoff(app, "media", "reviewed", "reviewed");
+    provider.document = handoff.write("page.pdf", "%PDF-1.7\n%%EOF".getBytes());
+    Uri source = Uri.parse("content://media/reviewed/" + provider.document.getName());
+    var renderer = new Messenger(new Handler(Looper.getMainLooper()));
+    var host = Shadows.shadowOf(app);
+    host.setComponentNameAndServiceForBindService(new ComponentName(app, IsolatedPdfRenderService.class), renderer.getBinder());
+    try (var activity = Robolectric.buildActivity(Viewer.class, new Intent(Intent.ACTION_VIEW, source)).setup()) {
+      ShadowLooper.idleMainLooper();
+      Message old = ShadowMessenger.getLastMessageSent();
+      activity.pause().stop().restart().start().resume();
+      ShadowLooper.idleMainLooper();
+      Message current = ShadowMessenger.getLastMessageSent();
+      assertNotEquals(old.getData().getString("request"), current.getData().getString("request"));
+      int unbound = host.getUnboundServiceConnections().size();
+      try (var stale = SharedMemory.create("stale", 4)) {
+        reply(old, stale);
+      }
+      reply(old, Uri.EMPTY);
+      assertEquals(unbound, host.getUnboundServiceConnections().size());
+      try (var pixels = SharedMemory.create("first", 4)) {
+        reply(current, pixels);
+      }
+      ArrayList<View> controls = new ArrayList<>();
+      activity.get().getWindow().getDecorView().findViewsWithText(controls, "Next page", View.FIND_VIEWS_WITH_TEXT);
+      assertTrue(controls.get(0).isEnabled());
+      controls.get(0).performClick();
+      Message next = ShadowMessenger.getLastMessageSent();
+      assertEquals(1, next.getData().getInt("page"));
+      reply(next, Uri.EMPTY);
+      assertEquals(unbound + 1, host.getUnboundServiceConnections().size());
+    } finally {
+      handoff.cleanup();
+    }
   }
 
   @Test public void hiddenAlbumRowsReappearOnlyWithTheirOriginalIdentity() throws Exception {

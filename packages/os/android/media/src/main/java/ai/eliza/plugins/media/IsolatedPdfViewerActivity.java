@@ -212,15 +212,15 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
   }
 
   private void receive(Bundle data) {
+    boolean current = false;
     SharedMemory pixels = null;
     ByteBuffer mapped = null;
     Bitmap bitmap = null;
     try {
-      Object raw = data.getParcelable("pixels");
-      if (raw != null && !(raw instanceof SharedMemory))
-        throw new IllegalArgumentException();
-      pixels = (SharedMemory) raw;
-      if (!started || pending == null || !pending.equals(data.getString("request")))
+      current = started && pending != null && pending.equals(data.getString("request"));
+      if (data.getParcelable("pixels") instanceof SharedMemory memory)
+        pixels = memory;
+      if (!current)
         return;
       main.removeCallbacks(timeout);
       if (data.containsKey("error")) {
@@ -247,7 +247,8 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
       status.setText("Page " + (page + 1) + " of " + pages + " · isolated viewer");
       buttons(true);
     } catch (Exception | OutOfMemoryError error) {
-      fail("PDF page could not be displayed within viewer limits.");
+      if (current)
+        fail("PDF page could not be displayed within viewer limits.");
     } finally {
       if (mapped != null)
         SharedMemory.unmap(mapped);
