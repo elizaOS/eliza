@@ -1960,6 +1960,10 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatch.execute(receipt.workflowId, { source: "beta" }, { idempotencyKey: "k-conflict" }),
   ]))
   const missingDispatch = try promise(() => dispatch.execute("nonexistent-wf", {}, { idempotencyKey: "k-2" }))
+  const longKeyPrefix = "k".repeat(130)
+  const longKeyDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "long" }, { idempotencyKey: `${longKeyPrefix}-alpha` }))
+  const longKeyOtherDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "long" }, { idempotencyKey: `${longKeyPrefix}-beta` }))
+  const longKeyRetryDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "long" }, { idempotencyKey: `${longKeyPrefix}-alpha` }))
   const noKeyPair = try promise(() => withFrozenDate(Date.now(), async () => [
     await dispatch.execute(receipt.workflowId, { source: "no-key-a" }),
     await dispatch.execute(receipt.workflowId, { source: "no-key-b" }),
@@ -1968,6 +1972,9 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
   }
   if (firstDispatch.executionId !== undefined) try settled(rig.client, { id: firstDispatch.executionId, workflowId: receipt.workflowId })
+  for (const entry of [longKeyDispatch, longKeyOtherDispatch]) {
+    if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
+  }
   const sameId = concurrentSame[0].executionId
   if (sameId !== undefined) try settled(rig.client, { id: sameId, workflowId: receipt.workflowId })
   const conflictWinner = concurrentConflict.find((entry) => entry.ok && entry.executionId !== undefined)
@@ -1994,6 +2001,8 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
     dispatchNoKeyOk: noKeyPair.every((entry) => entry.ok && entry.dedup !== true),
     dispatchNoKeyDistinct: noKeyPair[0]?.executionId !== noKeyPair[1]?.executionId,
+    dispatchLongKeysDistinct: longKeyDispatch.ok && longKeyOtherDispatch.ok && longKeyDispatch.dedup !== true && longKeyOtherDispatch.dedup !== true && longKeyDispatch.executionId !== longKeyOtherDispatch.executionId,
+    dispatchLongKeyRetryDedup: longKeyRetryDispatch.ok && longKeyRetryDispatch.dedup === true && longKeyRetryDispatch.executionId === longKeyDispatch.executionId,
     suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
     digestAvailable,
     zoneNote: [zoneNote.includes("America/New_York"), sameZoneNote],
@@ -2010,6 +2019,8 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchMissing: true,
     dispatchNoKeyOk: true,
     dispatchNoKeyDistinct: true,
+    dispatchLongKeysDistinct: true,
+    dispatchLongKeyRetryDedup: true,
     suiteCount: true,
     digestAvailable: true,
     zoneNote: [true, ""],
