@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isRedirectResponse } from "../src/utils/errors.vibe"
+
+it.effect("only redirect statuses read as redirects, not 300 or 304 (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")", () =>
+  effect {
+    const at = (status: number) => isRedirectResponse({ status } as never)
+    assert.strictEqual(at(301), true)
+    assert.strictEqual(at(308), true)
+    assert.strictEqual(at(300), false)
+    assert.strictEqual(at(304), false)
+    assert.strictEqual(at(305), false)
+  })
