@@ -300,6 +300,9 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     await run({ op: "create", title: "Phone the dentist" })
     await run({ op: "create", title: "Phone the doctor" })
     const ambiguousDelete = await run({ op: "delete", title: "phone" })
+    await run({ op: "create", title: "Call mom" })
+    await run({ op: "create", title: "Call mom" })
+    const identicalDelete = await run({ op: "delete", title: "Call mom" })
     await run({ op: "delete", title: "Phone the dentist" })
     await run({ op: "delete", title: "Phone the doctor" })
     const item = (made.data as { readonly item: ReminderItem }).item
@@ -310,7 +313,8 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
       undated: (undated.data as { readonly item: ReminderItem }).item.agentTaskId,
       listed: { success: listed.success, receipts: listed.effectReceipts, titles: ((listed.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title) },
       deleted: { success: deleted.success, receipts: deleted.effectReceipts?.map((receipt) => receipt.operation) },
-      ambiguousDelete: { success: ambiguousDelete.success, text: ambiguousDelete.text, receipts: ambiguousDelete.effectReceipts },
+      identicalDelete: { success: identicalDelete.success, namesIds: (identicalDelete.text?.match(/"Call mom" \[[^\]]+\]/g) ?? []).length === 2 },
+      ambiguousDelete: { success: ambiguousDelete.success, namesIds: /"Phone the dentist" \[[^\]]+\], "Phone the doctor" \[[^\]]+\]/.test(ambiguousDelete.text ?? ""), receipts: ambiguousDelete.effectReceipts },
       summary: { values: summary.values, selected: summary.text?.includes(`Selected reminder: [${item.id}] Call the dentist due 2026-11-30 8:00 AM (${zone}; overdue)`) },
       inherited: { success: inherited.success, receipts: inherited.effectReceipts },
     }
@@ -320,7 +324,8 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     undated: null,
     listed: { success: true, receipts: [], titles: ["Call the dentist"] },
     deleted: { success: true, receipts: ["reminders.delete"] },
-    ambiguousDelete: { success: false, text: 'That title matches 2 reminders: "Phone the dentist", "Phone the doctor". Name the full title of the one you mean.', receipts: undefined },
+    identicalDelete: { success: false, namesIds: true },
+    ambiguousDelete: { success: false, namesIds: true, receipts: undefined },
     summary: { values: { openCount: 1, overdueCount: 1, dueTodayCount: 0, flaggedCount: 0, listCount: 1 }, selected: true },
     inherited: { success: false, receipts: undefined },
   }))

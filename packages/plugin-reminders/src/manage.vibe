@@ -291,7 +291,7 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
   const snapshot = try book.store.read()
   const named = reminderNamed(snapshot, target)
   if (named === undefined) return refused("No matching reminder found.")
-  if (Array.isArray(named)) return refused(`That title matches ${named.length} reminders: ${named.map((entry) => `"${entry.title}"`).join(", ")}. Name the full title of the one you mean.`)
+  if (Array.isArray(named)) return refused(`That title matches ${named.length} reminders: ${named.map((entry) => `"${entry.title}" [${entry.id}]`).join(", ")}. Name the full title, or the id in brackets, of the one you mean.`)
   const item = named
   const now = try book.store.now()
   const zone = book.timeZone
@@ -344,7 +344,7 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       if (chosen === undefined) {
         const candidates = exactSubtasks.length > 1 ? exactSubtasks : partialSubtasks
         return candidates.length > 1
-          ? refused(`That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}. Name the full title of the one you mean.`)
+          ? refused(`That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}. Name the full title of the one you mean; subtasks sharing one title cannot be told apart by title, so rename one first.`)
           : refused("No matching subtask found.")
       }
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
