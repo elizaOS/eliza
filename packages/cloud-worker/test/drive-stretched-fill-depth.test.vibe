@@ -1,0 +1,12 @@
+// spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"
+import { assert, it } from "@effect/vitest"
+import { assertBatchRequestsSafe } from "../src/services/google/drive-validation.vibe"
+
+it.effect("a stretched picture fill nested past ten levels still gets its image URL checked (spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection")", () =>
+  effect {
+    let deep: Record<string, unknown> = { stretchedPictureFill: { contentUrl: "https://127.0.0.1/x.png" } }
+    for (let i = 0; i < 12; i += 1) deep = { a: deep }
+    const refusedDeep = assertBatchRequestsSafe([deep]) catch (failure) => failure.refusal.code
+    assert.strictEqual(refusedDeep, "InvalidRequest")
+    try assertBatchRequestsSafe([{ stretchedPictureFill: { contentUrl: "https://example.com/x.png" } }])
+  })

@@ -492,21 +492,27 @@ effect function assertExternalImageUrl(rawUrl: string): void!Refused {
 }
 
 effect function assertStretchedPictureFillsSafe(node: unknown, depth: number): void!Refused {
-  if (depth > 10 || typeof node !== "object" || node === null) return
-  if (Array.isArray(node)) {
-    for (const item of node) try assertStretchedPictureFillsSafe(item, depth + 1)
-    return
-  }
-  const record = node as Readonly<Record<string, unknown>>
-  for (const [key, value] of Object.entries(record)) {
-    if (key === "stretchedPictureFill" && typeof value === "object" && value !== null) {
-      const fill = value as Readonly<Record<string, unknown>>
-      if ("contentUrl" in fill) {
-        if (typeof fill.contentUrl !== "string") throw refused("InvalidRequest")
-        try assertExternalImageUrl(fill.contentUrl)
+  const stack: unknown[] = [node]
+  let visited = 0
+  while (stack.length > 0) {
+    const current = stack.pop()
+    visited += 1
+    if (visited > 100_000) throw refused("InvalidRequest")
+    if (typeof current !== "object" || current === null) continue
+    if (Array.isArray(current)) {
+      for (const item of current) stack.push(item)
+      continue
+    }
+    const record = current as Readonly<Record<string, unknown>>
+    for (const [key, value] of Object.entries(record)) {
+      if (key === "stretchedPictureFill" && typeof value === "object" && value !== null) {
+        const fill = value as Readonly<Record<string, unknown>>
+        if ("contentUrl" in fill) {
+          if (typeof fill.contentUrl !== "string") throw refused("InvalidRequest")
+          try assertExternalImageUrl(fill.contentUrl)
+        }
       }
-    } else if (typeof value === "object" && value !== null) {
-      try assertStretchedPictureFillsSafe(value, depth + 1)
+      if (typeof value === "object" && value !== null) stack.push(value)
     }
   }
 }
