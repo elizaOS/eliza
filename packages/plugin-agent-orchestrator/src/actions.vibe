@@ -312,9 +312,17 @@ async function handleCreate(
   const parts = agentsRaw
     ? agentsRaw.split("|").map((p) => p.trim()).filter(Boolean).slice(0, 8)
     : [rawTask]
-  const deps = typeof bag.dependencies === "object" && bag.dependencies !== null && !Array.isArray(bag.dependencies)
-    ? bag.dependencies as Record<string, string[]>
+  if (bag.dependencies !== undefined && bag.dependencies !== null
+    && (typeof bag.dependencies !== "object" || Array.isArray(bag.dependencies))) {
+    return failResult("create", "LANE_DEPENDENCY_INVALID", "Lane dependencies must map each lane id to a list of lane ids.")
+  }
+  const rawDeps = typeof bag.dependencies === "object" && bag.dependencies !== null && !Array.isArray(bag.dependencies)
+    ? bag.dependencies as Record<string, unknown>
     : undefined
+  if (rawDeps !== undefined && !Object.values(rawDeps).every((value) => Array.isArray(value) && value.every((dep) => typeof dep === "string"))) {
+    return failResult("create", "LANE_DEPENDENCY_INVALID", "Lane dependencies must map each lane id to a list of lane ids.")
+  }
+  const deps = rawDeps as Record<string, string[]> | undefined
   const maxParallel = Math.max(1, Math.min(numParam(bag, "maxParallel") ?? 3, 8))
   const plan = createDeterministicLanePlan({ parts, dependencies: deps, maxParallel })
   const dagCheck = validateLaneDependencyGraph(plan.lanes)
