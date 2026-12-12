@@ -370,7 +370,7 @@ const answeredWords = { complete: "Marked done", skip: "Skipped", snooze: "Snooz
 
 export effect function namedRoutines(target: string) {
   const name = target.trim().toLowerCase()
-  return (try routineIndex()).routines.filter((record) => record.routineId === target || record.title.trim().toLowerCase() === name)
+  return (try routineIndex()).routines.filter((record) => record.routineId === target.trim() || record.title.trim().toLowerCase() === name)
 }
 
 export effect function listRoutines() {

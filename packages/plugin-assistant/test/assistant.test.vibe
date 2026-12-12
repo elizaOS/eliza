@@ -1088,7 +1088,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
     replies.push(
       try changeRoutine({ op: "pause", target: "Stretch" }, "h3"),
       try changeRoutine({ op: "pause", target: "Meditate" }, "h4"),
-      try changeRoutine({ op: "delete", target: String(second.data?.routineId) }, "h5"),
+      try changeRoutine({ op: "delete", target: ` ${String(second.data?.routineId)} ` }, "h5"),
       try changeRoutine({ op: "complete", target: "stretch" }, "h6"),
     )
     const [shown] = rowsOf(seen, routineKind)
