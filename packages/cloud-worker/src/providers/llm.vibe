@@ -29,17 +29,37 @@ const readFlatFault = Schema.decodeUnknownOption(Schema.fromJsonString(FaultFiel
 
 type LlmContext = Deployment | HttpClient.HttpClient
 
-const imfFixdate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
-const rfc850Date = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/
-const asctimeDate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
-const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const httpMonths: Readonly<Record<string, number>> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 }
+const httpWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const imfFixdate = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const rfc850Date = /^(?<weekday>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const asctimeDate = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day> \d|\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/
 
-function asctimeUtc(value: string): number | undefined {
-  const parts = asctimeDate.exec(value)
-  if (parts === null) return undefined
-  const month = monthNames.indexOf(parts[2])
-  if (month === -1) return undefined
-  return Date.UTC(Number(parts[7]), month, Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]))
+function httpDateAt(value: string, now: number): number | undefined {
+  const fields = imfFixdate.exec(value)?.groups ?? rfc850Date.exec(value)?.groups ?? asctimeDate.exec(value)?.groups
+  if (fields === undefined) return undefined
+  const month = httpMonths[fields.month ?? ""] ?? -1
+  const day = Number(fields.day)
+  const hour = Number(fields.hour)
+  const minute = Number(fields.minute)
+  const second = Number(fields.second)
+  const leapSecond = second === 60 && hour === 23 && minute === 59
+  if (month < 0 || day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return undefined
+  const carry = leapSecond ? 1000 : 0
+  const atYear = (year: number) => Date.UTC(year, month, day, hour, minute, Math.min(second, 59))
+  let year = Number(fields.year)
+  if ((fields.year ?? "").length === 2) {
+    const cutoff = new Date(now)
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
+    year += Math.floor(cutoff.getUTCFullYear() / 100) * 100
+    if (atYear(year) + carry > cutoff.getTime()) year -= 100
+  }
+  const at = atYear(year)
+  const check = new Date(at)
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day ||
+      httpWeekdays[check.getUTCDay()] !== (fields.weekday ?? "").slice(0, 3)) return undefined
+  if (leapSecond && at + carry !== Date.UTC(year, month + 1, 1)) return undefined
+  return at + carry
 }
 
 export function retryAfter(header: string | undefined, now = Date.now()): Millis | undefined {
@@ -47,11 +67,8 @@ export function retryAfter(header: string | undefined, now = Date.now()): Millis
   const value = header.trim()
   if (value.length === 0) return undefined
   if (/^\d{1,9}$/.test(value)) return Number(value) * 1000
-  const asctime = asctimeUtc(value)
-  if (asctime !== undefined) return Math.max(0, asctime - now)
-  if (!imfFixdate.test(value) && !rfc850Date.test(value)) return undefined
-  const at = Date.parse(value)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  const at = httpDateAt(value, now)
+  return at === undefined ? undefined : Math.max(0, at - now)
 }
 
 export function readLlmObject(text: string): ChatBody | undefined {

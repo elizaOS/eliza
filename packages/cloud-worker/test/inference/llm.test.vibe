@@ -95,6 +95,10 @@ describe("WP5 Inference: provider adapter", () => {
       try check(() => assert.deepStrictEqual(retryAfter("Thursday, 26-Nov-26 09:10:00 GMT", now), 600_000))
       try check(() => assert.deepStrictEqual(retryAfter("Thu, 26 Nov 2026 08:50:00 GMT", now), 0))
       try check(() => assert.deepStrictEqual(retryAfter("tomorrow", now), undefined))
+      try check(() => assert.deepStrictEqual(retryAfter("Mon, 30 Feb 2027 09:10:00 GMT", now), undefined))
+      try check(() => assert.deepStrictEqual(retryAfter("Mon Feb 30 09:10:00 2027", now), undefined))
+      try check(() => assert.deepStrictEqual(retryAfter("Thu Nov 26 99:10:00 2026", now), undefined))
+      try check(() => assert.deepStrictEqual(retryAfter("Fri, 26 Nov 2026 09:10:00 GMT", now), undefined))
     }
   }))
 
