@@ -60,6 +60,7 @@ export default {
     "packages/plugin-assistant/src/index.vibe": ["duplicates"],
     "packages/plugin-browser/src/index.vibe": ["duplicates"],
     "packages/plugin-calendar/src/index.vibe": ["duplicates"],
+    "packages/plugin-drive/src/index.vibe": ["duplicates"],
     "packages/plugin-files/src/index.vibe": ["duplicates"],
     "packages/plugin-inbox/src/index.vibe": ["duplicates"],
     "packages/plugin-maps/src/index.vibe": ["duplicates"],
@@ -252,6 +253,9 @@ export default {
     },
     "packages/plugin-calendar-client": {
       "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-drive-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
       "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
