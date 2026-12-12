@@ -4222,6 +4222,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const readerCalendar = try create("team-key-0000001", { ...lunch, calendarId: "team@example.com" })
     const recurring = try create("weekly-key-00001", { ...lunch, recurrence: ["RRULE:FREQ=WEEKLY"] })
     const oversized = try create("large-key-000001", { ...lunch, description: "x".repeat(256 * 1024) })
+    const unrealTimed = try create("unreal-key-00001", { title: "Leap", startAt: "2026-02-29T12:00:00Z", endAt: "2026-02-29T13:00:00Z" })
+    const unrealDay = try create("unreal-key-00002", { title: "April", allDay: true, startAt: "2026-04-31", endAt: "2026-05-02" })
     const teamInserts = google.calls.filter((call) => call.method === "POST" && call.path.includes("/calendars/team%40example.com/")).length
     try check(() => assert.equal(first.status, 201, JSON.stringify(first.body)))
     const created = (first.body as { readonly event: { readonly externalId: string; readonly etag: string; readonly title: string } }).event
@@ -4243,6 +4245,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         dropped: [dropped.status, (dropped.body as { readonly event: { readonly title: string } }).event.title],
         changedAccount: [changedAccount.status, calendarRefusal(changedAccount.body)],
         beforeGoogle: [readerCalendar.status, calendarRefusal(readerCalendar.body), teamInserts, recurring.status, calendarRefusal(recurring.body), oversized.status, calendarRefusal(oversized.body)],
+        unreal: [unrealTimed.status, calendarRefusal(unrealTimed.body), unrealDay.status, calendarRefusal(unrealDay.body)],
         noRevision: [noRevision.status, calendarRefusal(noRevision.body)],
         changed: [changed.status, current.title, current.etag !== created.etag, changed.headers.etag === current.etag],
         stale: [stale.status, calendarRefusal(stale.body)],
@@ -4258,6 +4261,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         dropped: [201, "Coffee"],
         changedAccount: [403, ["access_denied", "google_account_changed", "not_accepted"]],
         beforeGoogle: [403, ["access_denied", undefined, "not_accepted"], 0, 400, ["invalid_request", "unsupported_field", "not_accepted"], 413, ["content_too_large", undefined, "not_accepted"]],
+        unreal: [400, ["invalid_request", undefined, "not_accepted"], 400, ["invalid_request", undefined, "not_accepted"]],
         noRevision: [400, ["invalid_request", undefined, "not_accepted"]],
         changed: [200, "Long lunch", true, true],
         stale: [412, ["precondition_failed", undefined, "not_accepted"]],

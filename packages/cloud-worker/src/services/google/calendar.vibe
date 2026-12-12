@@ -94,8 +94,34 @@ const sweepBatch = 100
 const calendarApi = "/calendar/v3"
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/
 const eventIdPattern = /^[A-Za-z0-9_-]{1,1024}$/
-const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
+const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/
+const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function realDay(year: number, month: number, day: number): boolean {
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0
+  return day >= 1 && day <= daysInMonth
+}
+
+function realEventTime(value: string, allDay: boolean): boolean {
+  if (allDay) {
+    const fields = isoDate.exec(value)
+    return fields !== null && realDay(Number(fields[1]), Number(fields[2]), Number(fields[3]))
+  }
+  const fields = isoDateTime.exec(value)
+  if (fields === null) return false
+  const offsetHour = Number(fields[7] ?? 0)
+  const offsetMinute = Number(fields[8] ?? 0)
+  return realDay(Number(fields[1]), Number(fields[2]), Number(fields[3]))
+    && Number(fields[4]) <= 23 && Number(fields[5]) <= 59 && Number(fields[6]) <= 59
+    && offsetMinute <= 59 && (offsetHour < 14 || (offsetHour === 14 && offsetMinute === 0))
+}
+
+function realStamp(stamp: string): boolean {
+  const day = realDay(Number(stamp.slice(0, 4)), Number(stamp.slice(4, 6)), Number(stamp.slice(6, 8)))
+  return day && (stamp.length === 8
+    || (Number(stamp.slice(9, 11)) <= 23 && Number(stamp.slice(11, 13)) <= 59 && Number(stamp.slice(13, 15)) <= 59))
+}
 const reviewedRule = /^RRULE:FREQ=(?:DAILY|WEEKLY(?:;BYDAY=MO,TU,WE,TH,FR)?)(?:;UNTIL=(\d{8}(?:T\d{6}Z)?))?$/
 const reviewedException = /^EXDATE(;VALUE=DATE)?:(\d{8}(?:T\d{6}Z)?)$/
 const mailAddress = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/
@@ -381,8 +407,7 @@ effect function eventBody(fields: Fields): EventBody!Refused {
   if (fields.title !== undefined && fields.title.trim() === "") throw refused("InvalidRequest")
   if (fields.timeZone !== undefined && (allDay || !timed || canonicalZone(fields.timeZone) === undefined)) throw refused("InvalidRequest")
   if (timed) {
-    const pattern = allDay ? isoDate : isoDateTime
-    if (!pattern.test(fields.startAt ?? "") || !pattern.test(fields.endAt ?? "") || !(Date.parse(fields.startAt ?? "") < Date.parse(fields.endAt ?? ""))) throw refused("InvalidRequest")
+    if (!realEventTime(fields.startAt ?? "", allDay) || !realEventTime(fields.endAt ?? "", allDay) || !(Date.parse(fields.startAt ?? "") < Date.parse(fields.endAt ?? ""))) throw refused("InvalidRequest")
   }
   if ((fields.attendees ?? []).some((who) => !mailAddress.test(who.email))) throw refused("InvalidRequest")
   const timeOf = (value: string): EventTime => allDay ? { date: value } : { dateTime: value, ...(fields.timeZone === undefined ? {} : { timeZone: fields.timeZone }) }
@@ -404,10 +429,10 @@ function recurrenceLines(body: typeof CreateBody.Type): readonly string[] | null
   const parts = rule === undefined ? null : reviewedRule.exec(rule)
   const allDay = body.allDay === true
   const calendarStamp = allDay ? /^\d{8}$/ : /^\d{8}T\d{6}Z$/
-  if (rule === undefined || parts === null || (parts[1] !== undefined && !calendarStamp.test(parts[1])) ||
+  if (rule === undefined || parts === null || (parts[1] !== undefined && (!calendarStamp.test(parts[1]) || !realStamp(parts[1]))) ||
     (!allDay && body.timeZone === undefined) || exceptions.some((line) => {
       const match = reviewedException.exec(line)
-      return match === null || (match[1] !== undefined) !== allDay || !calendarStamp.test(match[2] ?? "")
+      return match === null || (match[1] !== undefined) !== allDay || !calendarStamp.test(match[2] ?? "") || !realStamp(match[2] ?? "")
     })) return null
   return [rule, ...[...new Set(exceptions)].sort()]
 }
