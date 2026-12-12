@@ -103,7 +103,10 @@ module node {
   }
 
   function slicePage<T>(items: readonly T[], offset = 0, limit?: number): T[] {
-    return items.slice(offset, limit === undefined ? undefined : offset + limit)
+    const start = Number.isNaN(offset) ? 0 : Math.max(0, Math.floor(offset))
+    if (limit === undefined) return items.slice(start)
+    const count = Number.isNaN(limit) ? 0 : Math.max(0, Math.floor(limit))
+    return items.slice(start, start + count)
   }
 
   function groupByKey<K, V>(items: readonly V[], keyOf: (item: V) => K): Map<K, V[]> {
