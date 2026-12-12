@@ -104,6 +104,13 @@ const BLOCKED_CONTAINER_FLAGS = new Set([
   "--uts",
   "--userns",
   "--cgroupns",
+  "--publish",
+  "--publish-all",
+  "-p",
+  "-P",
+  "--secret",
+  "--add-host",
+  "--dns",
 ])
 const BLOCKED_UV_SHORT_FLAGS = new Set(["-i", "-f"])
 const DENO_REQUIRED_VALUE_FLAGS = new Set([
