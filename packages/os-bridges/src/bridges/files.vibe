@@ -31,14 +31,24 @@ schema Folder { folder: string; count: number; latest: Entry }
 schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number; unreadable?: Schema.Undefined }
 schema UnreadableTrashItem { id: Schema.NonEmptyString; name: string; unreadable: true }
 schema Row { path: string; status: "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed"; to?: string }
+function distinctBy<T>(rows: ReadonlyArray<T> | undefined, key: (row: T) => string): boolean {
+  if (rows === undefined) return true
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const identity = key(row)
+    if (seen.has(identity)) return false
+    seen.add(identity)
+  }
+  return true
+}
 const Answer = Schema.Struct(answered)
-const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) })
-const Listing = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), truncated: Schema.optionalKey(Schema.Boolean) })
-const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), count: Schema.optionalKey(Schema.Int), bytes: Schema.optionalKey(Schema.Int), truncated: Schema.optionalKey(Schema.Boolean), folders: Schema.optionalKey(Schema.Array(Folder)) })
-const Reviewed = Schema.Struct({ ...answered, reviewed: Schema.optionalKey(Schema.Array(Schema.String)) })
-const Outcomes = Schema.Struct({ ...answered, outcomes: Schema.optionalKey(Schema.Array(Row)) })
+const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) }).check(Schema.makeFilter((reply) => distinctBy(reply.volumes, (volume) => volume.id)))
+const Listing = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), truncated: Schema.optionalKey(Schema.Boolean) }).check(Schema.makeFilter((reply) => distinctBy(reply.entries, (entry) => entry.path)))
+const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), count: Schema.optionalKey(Schema.Int), bytes: Schema.optionalKey(Schema.Int), truncated: Schema.optionalKey(Schema.Boolean), folders: Schema.optionalKey(Schema.Array(Folder)) }).check(Schema.makeFilter((reply) => distinctBy(reply.entries, (entry) => entry.path) && distinctBy(reply.folders, (folder) => folder.folder) && (reply.count === undefined || reply.entries === undefined || reply.count >= reply.entries.length)))
+const Reviewed = Schema.Struct({ ...answered, reviewed: Schema.optionalKey(Schema.Array(Schema.String)) }).check(Schema.makeFilter((reply) => distinctBy(reply.reviewed, (identity) => identity)))
+const Outcomes = Schema.Struct({ ...answered, outcomes: Schema.optionalKey(Schema.Array(Row)) }).check(Schema.makeFilter((reply) => distinctBy(reply.outcomes, (row) => row.path)))
 const Placed = Schema.Struct({ ...answered, path: Schema.optionalKey(Schema.String) })
-const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) })
+const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) }).check(Schema.makeFilter((reply) => distinctBy(reply.items, (item) => item.id)))
 const Erased = Schema.Struct({ ...answered, count: Schema.optionalKey(Schema.Int) })
 const Handoff = Schema.Union([Schema.Struct({ status: Schema.Literal("opened"), count: Schema.Int }), Answer])
 const Selection = Schema.Union([

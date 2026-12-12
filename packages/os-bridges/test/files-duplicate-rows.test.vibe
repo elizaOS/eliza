@@ -1,0 +1,18 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("one path cannot carry two outcomes and a category count cannot trail its entries (spec/os/android/files/storage.md, 'A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged')", () =>
+  effect {
+    const entry = (path: string) => ({ path, name: path, directory: false, mimeType: "text/plain", size: 1, modified: 1 })
+    const client = (reply: unknown) => filesClient({ storageTransfer: async () => reply, storageCategory: async () => reply, storageList: async () => reply } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => client({ status: "ready", outcomes: [{ path: "/a", status: "copied", to: "/b" }] }).storageTransfer({ copy: true } as never))
+    assert.strictEqual(ok.outcomes?.length, 1)
+    const dupOutcome = try promise(() => failureOf(client({ status: "ready", outcomes: [{ path: "/a", status: "copied", to: "/b" }, { path: "/a", status: "failed" }] }).storageTransfer({ copy: true } as never)))
+    assert.strictEqual(dupOutcome, "MalformedReply")
+    const dupEntry = try promise(() => failureOf(client({ status: "ready", entries: [entry("/a"), entry("/a")] }).storageList({} as never)))
+    assert.strictEqual(dupEntry, "MalformedReply")
+    const shortCount = try promise(() => failureOf(client({ status: "ready", entries: [entry("/a"), entry("/b")], count: 1 }).storageCategory({} as never)))
+    assert.strictEqual(shortCount, "MalformedReply")
+  })
