@@ -10,14 +10,23 @@ export function isDiscordDmSenderAllowed(
   metadata: DiscordDmPolicyMetadata,
   authorId: string,
 ): boolean {
+  const author = authorId.trim()
+  if (!author) return false
   const dmPolicy = metadata.dmPolicy ?? "open"
   if (dmPolicy === "open") return true
   if (dmPolicy === "disabled") return false
 
-  const allowed = new Set<string>(metadata.ownerDiscordUserIds ?? [])
-  if (metadata.ownerDiscordUserId) allowed.add(metadata.ownerDiscordUserId)
-  if (dmPolicy === "allowlist") {
-    for (const id of metadata.dmAllowFrom ?? []) allowed.add(id)
+  const allowed = new Set<string>()
+  for (const id of metadata.ownerDiscordUserIds ?? []) {
+    if (id.trim()) allowed.add(id.trim())
   }
-  return allowed.has(authorId)
+  if (metadata.ownerDiscordUserId?.trim()) {
+    allowed.add(metadata.ownerDiscordUserId.trim())
+  }
+  if (dmPolicy === "allowlist") {
+    for (const id of metadata.dmAllowFrom ?? []) {
+      if (id.trim()) allowed.add(id.trim())
+    }
+  }
+  return allowed.has(author)
 }
