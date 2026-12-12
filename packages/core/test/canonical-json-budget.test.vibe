@@ -1,0 +1,11 @@
+// spec/core/canonicalJson.md, "Every traversal reserves its work before inspecting a new container"
+import { assert, it } from "@effect/vitest"
+import { AGENT_BACKUP_CANONICAL_JSON, canonicalJsonString } from "../src/canonical-json.vibe"
+
+it.effect("a NaN or negative canonical JSON budget is refused before walking (spec/core/canonicalJson.md, "Every traversal reserves its work before inspecting a new container")", () =>
+  effect {
+    assert.strictEqual(canonicalJsonString({ b: 1, a: 2 }, AGENT_BACKUP_CANONICAL_JSON), "{\"a\":2,\"b\":1}")
+    let refused = 0
+    for (const options of [{ ...AGENT_BACKUP_CANONICAL_JSON, maxDepth: Number.NaN }, { ...AGENT_BACKUP_CANONICAL_JSON, maxNodes: -1 }, { ...AGENT_BACKUP_CANONICAL_JSON, maxOutputChars: 1.5 }]) { try { canonicalJsonString({ a: 1 }, options) } catch { refused += 1 } }
+    assert.strictEqual(refused, 3)
+  })
