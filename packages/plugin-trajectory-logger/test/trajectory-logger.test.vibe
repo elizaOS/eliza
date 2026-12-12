@@ -65,6 +65,41 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
   })
 })
 
+it.effect(`Summary token totals ignore non-finite and negative reported counts (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-tokens", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  service.logLlmCall({
+    stepId,
+    model: "gpt-5",
+    systemPrompt: "sys",
+    userPrompt: "plan",
+    response: "act",
+    purpose: "reasoning",
+    promptTokens: Number.NaN,
+    completionTokens: -5,
+    latencyMs: 85,
+    runId,
+  })
+  service.logLlmCall({
+    stepId,
+    model: "gpt-5",
+    systemPrompt: "sys",
+    userPrompt: "plan",
+    response: "act",
+    purpose: "reasoning",
+    promptTokens: 30,
+    completionTokens: 12,
+    latencyMs: 85,
+    runId,
+  })
+  const summary = service.listSummaries().find((item) => item.id === runId)
+  try Effect.try(() => {
+    assert.strictEqual(summary?.totalPromptTokens, 30)
+    assert.strictEqual(summary?.totalCompletionTokens, 12)
+  })
+})
+
 it.effect(`Enforce bounded active and completed ring-buffer capacity with FIFO eviction (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
   const service = new TrajectoryLoggerService(undefined, { maxActive: 1, maxCompleted: 2 })
   const first = service.startTrajectory("agent-1", { trajectoryId: "r1" })
