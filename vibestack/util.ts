@@ -1286,15 +1286,25 @@ function unescapeTitle(raw: string) {
   return { text, offset };
 }
 
+export function jvmSource(text: string) {
+  const comments: CitationRange[] = [];
+  const code = text.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (part: string, at: number) => {
+    if (part.startsWith("/")) comments.push([at, at + part.length]);
+    return part.replace(/[^\r\n]/g, " ");
+  });
+  return { comments, code };
+}
+
 function citationMatches(file: string, text: string, specDir: string, includeDocs: boolean, script?: ScriptRegistration) {
   const found: { start: number; end: number; citation: Citation }[] = [];
   if (!text.includes(specDir + "/")) return found;
   let ranges: CitationRange[];
   if (file.endsWith(".rs")) ranges = rustLex(text).comments;
+  else if (/\.(?:java|kt)$/.test(file)) ranges = jvmSource(text).comments;
   else if (file.endsWith(".py")) {
     const { comments, docstrings } = scanPythonLines(text.split("\n"));
     ranges = includeDocs ? [...comments, ...docstrings].sort(([a], [b]) => a - b) : comments;
-  } else if (/\.(?:[cm]?[jt]sx?|vibex?|java)$/i.test(file)) ranges = scriptCitationRanges(file, text, script);
+  } else if (/\.(?:[cm]?[jt]sx?|vibex?)$/i.test(file)) ranges = scriptCitationRanges(file, text, script);
   else ranges = [[0, text.length]];
   const pattern = citationMatcher(specDir).global;
   let line = 1;
@@ -1759,7 +1769,7 @@ export function findCodeBraceBlockEnd(lines: readonly string[], startIdx: number
   let inTripleQuote = false;
   let rawHashes = -1;
   const isRust = ext === ".rs";
-  const supportsTriple = ext === ".swift" || ext === ".kt";
+  const supportsTriple = ext === ".swift" || ext === ".kt" || ext === ".java";
 
   for (let i = startIdx; i < lines.length; i += 1) {
     const line = lines[i]!;

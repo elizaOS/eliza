@@ -43,7 +43,7 @@ import {
 } from "./stories.ts";
 
 export const QA_SCHEMA_VERSION = 1 as const;
-export const QA_INDEX_VERSION = 6 as const;
+export const QA_INDEX_VERSION = 7 as const;
 export const QA_CACHE_DIR = ".cache/qa";
 export const QA_RECEIPTS_FILE = ".cache/qa/receipts.json";
 export const QA_INDEX_FILE = ".cache/qa/index.json";
@@ -293,7 +293,8 @@ const KNOWN_EXACT_EXT_RE = /\.(?:[cm]?ts|tsx|vibex?|css|json|mjs|cjs)$/;
 const FROM_IMPORT_RE = /\b(?:import|export)\s+(?:type\s+)?[^;"'=(]*?\s+from\s+(["'])([^"'\r\n]+)\1/g;
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+(["'])([^"'\r\n]+)\1/g;
 const CALL_IMPORT_RE = /\b(?:import|require)\s*\(\s*(["'])([^"'\r\n]+)\1/g;
-const SCANNABLE_CODE_FILE = /\.(?:html?|[cm]?[jt]sx?|vibex?|rs|py|sol|swift|kt)$/;
+const SCANNABLE_CODE_FILE = /\.(?:html?|[cm]?[jt]sx?|vibex?|rs|py|sol)$/;
+const TARGET_MODULE_FILE = /\.(?:swift|kt|java)$/;
 const IGNORED_UNMAPPED = /^(?:\.cache\/|\.spec-cache\/|\.studio\/|gen\/|spec\/lock\.json$|pnpm-lock\.yaml$|package-lock\.json$|yarn\.lock$|Cargo\.lock$|uv\.lock$|Package\.resolved$|gradle\.lockfile$|\.gitignore$)/;
 const STORY_CONFIG_FILES = [
   "vibestack.json",
@@ -1367,59 +1368,40 @@ function extractSolidityImports(
   }
 }
 
-function listTargetSourceFiles(
-  root: string,
-  targetDir: string,
-  ext: ".swift" | ".kt",
-  memo: QaFingerprintMemo,
-): readonly string[] {
+function gradleDirs(root: string, absFile: string, memo: QaFingerprintMemo) {
+  let moduleDir: string | undefined;
+  if (!toRelWithinRoot(root, absFile)) return { moduleDir: root, projectDir: root };
+  for (let dir = path.dirname(absFile);; dir = path.dirname(dir)) {
+    const has = (name: string) => isFileMemo(path.join(dir, name), memo) || isFileMemo(path.join(dir, name + ".kts"), memo);
+    if (!moduleDir && has("build.gradle")) moduleDir = dir;
+    if (has("settings.gradle") || dir === root || path.dirname(dir) === dir) return { moduleDir: moduleDir ?? dir, projectDir: dir };
+  }
+}
+
+function targetSources(root: string, absFile: string, memo: QaFingerprintMemo): readonly string[] {
+  const swift = absFile.endsWith(".swift");
+  const targetDir = swift
+    ? findEnclosingManifestDir(root, absFile, "Package.swift") ?? root
+    : gradleDirs(root, absFile, memo).moduleDir;
+  const pattern = swift ? "Sources/**/*.swift" : "src/main/{java,kotlin}/**/*.{java,kt}";
   memo.targetModuleFiles ??= new Map();
-  const key = `${targetDir}\0${ext}`;
+  const key = `${targetDir}\0${pattern}`;
   const cached = memo.targetModuleFiles.get(key);
   if (cached !== undefined) return cached;
 
   const out: string[] = [];
-  if (fs.statSync(targetDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const entry of fs.globSync(`**/*${ext}`, {
-      cwd: targetDir,
-      withFileTypes: true,
-      exclude: (entry) => UNREAD.test(entry.name),
-    })) {
-      if (!entry.isFile()) continue;
-      const hit = resolveExactWithinRoot(root, path.join(entry.parentPath, entry.name), memo);
-      if (hit) out.push(hit);
-    }
+  for (const entry of fs.globSync(pattern, {
+    cwd: targetDir,
+    withFileTypes: true,
+    exclude: (entry) => UNREAD.test(entry.name),
+  })) {
+    if (!entry.isFile()) continue;
+    const hit = resolveExactWithinRoot(root, path.join(entry.parentPath, entry.name), memo);
+    if (hit) out.push(hit);
   }
   out.sort();
   memo.targetModuleFiles.set(key, out);
   return out;
-}
-
-function extractTargetModuleClosure(
-  root: string,
-  absFile: string,
-  ext: ".swift" | ".kt",
-  memo: QaFingerprintMemo,
-  found: Set<string>,
-): void {
-  const selfRel = toRelWithinRoot(root, absFile);
-  if (ext === ".swift") {
-    const swiftPkgDir = findEnclosingManifestDir(root, absFile, "Package.swift") ?? root;
-    const sourcesDir = path.join(swiftPkgDir, "Sources");
-    for (const file of listTargetSourceFiles(root, sourcesDir, ".swift", memo)) {
-      if (file !== selfRel) found.add(file);
-    }
-    return;
-  }
-  const gradleDir =
-    findEnclosingManifestDir(root, absFile, "build.gradle.kts")
-    ?? findEnclosingManifestDir(root, absFile, "build.gradle")
-    ?? root;
-  for (const sub of ["src/main/kotlin", "src/main/java"]) {
-    for (const file of listTargetSourceFiles(root, path.join(gradleDir, sub), ".kt", memo)) {
-      if (file !== selfRel) found.add(file);
-    }
-  }
 }
 
 /** Extract direct local/workspace/module dependencies of a source or test file across all supported languages. */
@@ -1466,8 +1448,9 @@ export function extractDirectImports(
     hasUnresolvedImport = extractPythonImports(resolvedRoot, absFile, text, activeMemo, found, aliases);
   } else if (ext === ".sol") {
     extractSolidityImports(resolvedRoot, absFile, text, activeMemo, found);
-  } else if (ext === ".swift" || ext === ".kt") {
-    extractTargetModuleClosure(resolvedRoot, absFile, ext, activeMemo, found);
+  } else if (TARGET_MODULE_FILE.test(absFile)) {
+    const self = toRelWithinRoot(resolvedRoot, absFile);
+    for (const file of targetSources(resolvedRoot, absFile, activeMemo)) if (file !== self) found.add(file);
   } else {
     const { map: workspaceMap } = getWorkspaceMap(resolvedRoot, activeMemo);
     for (const pattern of [FROM_IMPORT_RE, SIDE_EFFECT_IMPORT_RE, CALL_IMPORT_RE]) {
@@ -1496,6 +1479,7 @@ export function extractDirectImports(
 function directImportsOf(root: string, file: string, memo: QaFingerprintMemo): readonly string[] {
   const cached = memo.directImports.get(file);
   if (cached !== undefined) return cached;
+  if (TARGET_MODULE_FILE.test(file)) return targetSources(root, path.join(root, file), memo);
   if (!SCANNABLE_CODE_FILE.test(file)) {
     memo.directImports.set(file, []);
     return [];
@@ -1642,13 +1626,16 @@ function collectImportClosure(
     const id = queueIds[i];
     const depth = queueDepths[i];
     if (depth >= maxDepth) continue;
+    const wholeModule = TARGET_MODULE_FILE.test(memo.idToFile[id]);
     for (const targetId of directImportIdsOf(root, id, memo)) {
       const marks = ensureCapacity(targetId);
       if (marks[targetId] !== epoch) {
         marks[targetId] = epoch;
         visitedIds.push(targetId);
-        queueIds.push(targetId);
-        queueDepths.push(depth + 1);
+        if (!wholeModule) {
+          queueIds.push(targetId);
+          queueDepths.push(depth + 1);
+        }
         const pkgIdx = memo.idToPkgIdx[targetId];
         if (pkgIdx >= 0) pkgIdxSet.add(pkgIdx);
       }
@@ -1888,6 +1875,10 @@ function collectStoryConfigAndLock(
   for (const file of [...story.srcFiles, ...story.testFiles, ...story.qaFiles, ...story.prototypeFiles, ...story.uiFiles, ...story.supportFiles]) {
     const prefix = longestCodeDirPrefix(file, memo.codeDirs);
     if (prefix) dirs.add(prefix);
+    if (/\.(?:kt|java)$/.test(file)) {
+      const { projectDir, moduleDir } = gradleDirs(root, path.join(root, file), memo);
+      for (const dir of [projectDir, moduleDir]) if (dir !== root) dirs.add(toPosix(path.relative(root, dir)) + "/");
+    }
   }
 
   for (const idx of pkgIndices) {
@@ -1905,12 +1896,14 @@ function collectStoryConfigAndLock(
   }
   const python = story.testFiles.some((file) => file.endsWith(".py"));
   const node = story.testFiles.some((file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file));
-  const dirsKey = JSON.stringify([rust, python, node, [...dirs].sort()]);
+  const jvm = story.testFiles.some((file) => /\.(?:kt|java)$/.test(file));
+  const dirsKey = JSON.stringify([rust, python, node, jvm, [...dirs].sort()]);
   let configInfo = memo.configChunks.get(dirsKey);
   if (!configInfo) {
     const configSet = new Set<string>();
     const parts: string[] = [];
     if (node) parts.push("\0NODE\0" + nodeTestEnvironment());
+    if (jvm) parts.push("\0GRADLE-v2\0");
     if (python) parts.push("\0PYTEST-v2\0" + targetEnvironment("python"));
     let rustIssue: string | undefined;
     if (rust) {

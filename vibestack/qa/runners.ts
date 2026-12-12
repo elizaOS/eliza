@@ -9,7 +9,7 @@ import { polyglotTestNames } from "../testing/check.ts";
 import { rustTestModule } from "../testing/rust-lex.ts";
 import { parseJunitXml, type ParsedJunitTestCase } from "../testing/junit.ts";
 import { fileCitations, findCodeBraceBlockEnd, readRawCargoPackageName, scanRustTestFns } from "../util.ts";
-import type { QaStory } from "./stories.ts";
+import { gradleTarget, type QaStory } from "./stories.ts";
 
 export type QaRunnerId = "vitest" | "cargo" | "pytest" | "foundry" | "swift" | "gradle";
 
@@ -67,7 +67,7 @@ export { parseJunitXml };
 const SAFE_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SAFE_TARGET_NAME_RE = /^[A-Za-z0-9_-]+$/;
 const SAFE_SWIFT_FILTER_RE = /^[A-Za-z_][A-Za-z0-9_.]*$/;
-const SAFE_GRADLE_FILTER_RE = /^[A-Za-z_][A-Za-z0-9_.*$]*$/;
+const SAFE_GRADLE_FILTER_RE = /^[A-Za-z_][A-Za-z0-9_.$ ]*$/;
 const MISSING_PREBUILD_ERROR_RE = /(?:Cannot find module|Failed to resolve import|ERR_MODULE_NOT_FOUND|ENOENT|Could not resolve)[^\n]*(?:(?:^|[/'"`\s])(?:gen|generated|dist\/test-web|dist)\/|theme\.css)|ModuleNotFoundError:\s*No module named ['"]gen(?:\.|['"])|can't find crate for `[A-Za-z0-9_]*gen`|unresolved import `[A-Za-z0-9_]*gen/i;
 
 function toPosix(rel: string): string {
@@ -260,6 +260,7 @@ export function buildSwiftTestFilter(filters: readonly string[]): string | undef
 }
 
 export function matchAssertionToTestName(assertion: QaAssertionResult, testName: string, file?: string): boolean {
+  if (file && /\.(?:kt|java)$/.test(file)) return assertion.fullName.split(/[([]/, 1)[0] === testName;
   if (assertion.pytestName !== undefined) return assertion.pytestName === testName;
   if (file?.endsWith(".rs")) {
     return assertion.fullName === testName || (assertion.fullName.startsWith(testName + "::")
@@ -279,24 +280,6 @@ interface PolyglotTestSpan {
   readonly name: string;
   readonly startLine: number;
   readonly endLine: number;
-}
-
-function scanKotlinTestFns(lines: readonly string[]): { name: string; lineIdx: number }[] {
-  const found: { name: string; lineIdx: number }[] = [];
-  let sawTestAnno = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i]!.trim();
-    if (/^@Test\b/.test(trimmed)) { sawTestAnno = true; continue; }
-    if (!sawTestAnno) continue;
-    const fnMatch = /^(?:(?:public|internal|override|suspend)\s+)*fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(trimmed);
-    if (fnMatch) {
-      found.push({ name: fnMatch[1]!, lineIdx: i });
-      sawTestAnno = false;
-    } else if (trimmed && !trimmed.startsWith("@") && !trimmed.startsWith("//")) {
-      sawTestAnno = false;
-    }
-  }
-  return found;
 }
 
 function readExistingLines(absFile: string): { text: string; lines: string[] } | undefined {
@@ -334,12 +317,6 @@ function parsePolyglotTestSpans(lines: readonly string[], runnerId: QaRunnerId):
     }
     return { spans, isSkippable: isCStyleAnnotationSkippable };
   }
-  if (runnerId === "gradle") {
-    for (const fn of scanKotlinTestFns(lines)) {
-      spans.push({ name: fn.name, startLine: fn.lineIdx + 1, endLine: findCodeBraceBlockEnd(lines, fn.lineIdx, ".kt") });
-    }
-    return { spans, isSkippable: isCStyleAnnotationSkippable };
-  }
   return { spans, isSkippable: () => false };
 }
 
@@ -360,7 +337,7 @@ export function resolvePolyglotStoryTests(
   const linesByStory = storyCitationLines(absFile, text, selectedStories, specDir);
   if (!linesByStory) return undefined;
   const result = new Map<string, string[]>();
-  if (runnerId === "cargo" || runnerId === "pytest") {
+  if (runnerId === "cargo" || runnerId === "pytest" || runnerId === "gradle") {
     const tests = polyglotTestNames(absFile, specDir);
     const prefix = runnerId === "cargo" ? rustTestModule(absFile)?.prefix ?? "" : "";
     for (const [storyId, citeLines] of linesByStory) {
@@ -591,13 +568,14 @@ async function runClassJunitRunner(
   req: QaBatchRequest,
   started: number,
   readXmlReports: () => readonly string[],
+  exactClasses?: ReadonlyMap<string, string>,
 ): Promise<QaBatchOutcome> {
   const res = await spawnSafe(bin, args, req.ownerDir, undefined, qaSpawnLimits());
   const durationMs = Math.round(performance.now() - started);
   const assertionsByFile = new Map<string, QaAssertionResult[]>(req.testFiles.map((f) => [f, []]));
-  const classToFile = buildClassToFileMap(req.root, req.testFiles);
+  const classToFile = exactClasses ?? buildClassToFileMap(req.root, req.testFiles);
   for (const xml of readXmlReports()) {
-    appendJunitClassAssertions(xml, req.testFiles, assertionsByFile, classToFile);
+    appendJunitClassAssertions(xml, req.testFiles, assertionsByFile, classToFile, !!exactClasses);
   }
   return finalizeClassJunitBatch(runnerId, req.testFiles, assertionsByFile, res, durationMs);
 }
@@ -613,10 +591,12 @@ function finalizeClassJunitBatch(
   const fallbackMsg = res.timedOut
     ? `${runnerId} batch timed out`
     : `${res.stderr}\n${res.stdout}`.trim().slice(-2000);
+  const failedCase = runnerId === "gradle" && res.exitCode === 1
+    && [...assertionsByFile.values()].some((tests) => tests.some((entry) => entry.status === "failed"));
   for (const f of testFiles) {
     const list = assertionsByFile.get(f) ?? [];
     if (list.length > 0 || res.exitCode !== 0 || res.timedOut) {
-      fileResults.set(f, summarizeAssertions(list, res.exitCode === 0 && !res.timedOut, durationMs, fallbackMsg));
+      fileResults.set(f, summarizeAssertions(list, !res.timedOut && (res.exitCode === 0 || (failedCase && list.length > 0)), durationMs, fallbackMsg));
     }
   }
   const remediation = detectMissingPrebuildRemediation([res.stderr, res.stdout]);
@@ -649,10 +629,11 @@ function appendJunitClassAssertions(
   xml: string,
   testFiles: readonly string[],
   assertionsByFile: Map<string, QaAssertionResult[]>,
-  classToFile?: ReadonlyMap<string, string>,
+  classToFile: ReadonlyMap<string, string>,
+  exact: boolean,
 ): void {
   for (const tc of parseJunitXml(xml)) {
-    const mapped = mapClassTestToRelFile(tc.classname, testFiles, classToFile);
+    const mapped = exact ? classToFile.get(tc.classname) : mapClassTestToRelFile(tc.classname, testFiles, classToFile);
     if (!mapped) continue;
     assertionsByFile.get(mapped)!.push({
       fullName: tc.classname ? `${tc.classname}.${tc.name}` : tc.name,
@@ -1820,51 +1801,13 @@ export const swiftRunner: QaRunner = {
 // 6. Gradle Runner (`./gradlew test --tests <fqcn>`)
 // ---------------------------------------------------------------------------
 
-function resolveGradleTestFilters(absFile: string, stories: readonly QaStory[], specDir: string): string[] {
-  let text: string;
-  try { text = fs.readFileSync(absFile, "utf8"); } catch { return []; }
-  const pkgMatch = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)/m.exec(text);
-  const pkgPrefix = pkgMatch ? `${pkgMatch[1]!}.` : "";
-  const clsMatch = /^\s*(?:public\s+|internal\s+|open\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\b/m.exec(text);
-  const fqcn = clsMatch ? `${pkgPrefix}${clsMatch[1]!}` : "";
-
-  const surgical = extractCitedTestNames(absFile, stories, specDir, {
-    allTests: (lines) => {
-      const map = new Map<number, string>();
-      for (const fn of scanKotlinTestFns(lines)) {
-        map.set(fn.lineIdx + 1, fqcn ? `${fqcn}.${fn.name}` : fn.name);
-      }
-      return map;
-    },
-    isSkippableBetween: isCStyleAnnotationSkippable,
-    validateName: (n) => SAFE_GRADLE_FILTER_RE.test(n),
-  });
-
-  if (surgical?.length) return surgical;
-  return fqcn && SAFE_GRADLE_FILTER_RE.test(fqcn) ? [fqcn] : [];
-}
-
-function findGradleJunitXmlFiles(ownerDir: string): string[] {
-  const dirsToCheck = [path.join(ownerDir, "build", "test-results", "test")];
-  try {
-    for (const entry of fs.readdirSync(ownerDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "build") continue;
-      dirsToCheck.push(path.join(ownerDir, entry.name, "build", "test-results", "test"));
-    }
-  } catch { /* ignore */ }
-
-  const xmlFiles: string[] = [];
-  for (const dir of dirsToCheck) {
-    if (!fs.existsSync(dir)) continue;
-    try {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isFile() && /^TEST-.*\.xml$/.test(entry.name)) {
-          xmlFiles.push(path.join(dir, entry.name));
-        }
-      }
-    } catch { /* ignore */ }
-  }
-  return xmlFiles.sort();
+function gradleReports(root: string, moduleDir: string) {
+  const dir = path.join(moduleDir, "build", "test-results", "test");
+  if (!fs.existsSync(dir)) return [];
+  assertPathWithinRoot(root, path.relative(root, dir));
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^TEST-.*\.xml$/.test(entry.name))
+    .map((entry) => path.join(dir, entry.name)).sort();
 }
 
 export const gradleRunner: QaRunner = {
@@ -1885,30 +1828,31 @@ export const gradleRunner: QaRunner = {
       );
     }
 
-    const testFilterArgs: string[] = [];
-    for (const relFile of req.testFiles) {
-      for (const target of resolveGradleTestFilters(
-        path.join(req.root, relFile),
-        req.storiesByFile.get(relFile) ?? [],
-        req.specDir,
-      )) {
-        testFilterArgs.push("--tests", target);
+    const target = gradleTarget(req.root, req.testFiles[0] ?? "");
+    if (!target || target.dir !== req.ownerDir) throw new Error("No matching Gradle project for this test batch");
+    const classes = new Map<string, string>();
+    const filters = new Set<string>();
+    for (const file of req.testFiles) {
+      if (gradleTarget(req.root, file)?.moduleDir !== target.moduleDir) throw new Error("Mixed Gradle test modules");
+      const stories = req.storiesByFile.get(file) ?? [];
+      const methods = resolvePolyglotStoryTests(path.join(req.root, file), "gradle", stories, req.specDir);
+      if (!methods?.size) return missingToolOutcome("gradle", "No active Gradle test in " + file, "Cite an active @Test method.");
+      for (const names of methods.values()) {
+        for (const name of names) {
+          const cls = name.slice(0, name.lastIndexOf("."));
+          if (!SAFE_GRADLE_FILTER_RE.test(cls) || (classes.has(cls) && classes.get(cls) !== file)) {
+            throw new Error("Ambiguous or invalid Gradle test class: " + cls);
+          }
+          classes.set(cls, file);
+          filters.add(SAFE_GRADLE_FILTER_RE.test(name) ? name : cls);
+        }
       }
     }
-
-    for (const staleXml of findGradleJunitXmlFiles(req.ownerDir)) {
-      try { fs.unlinkSync(staleXml); } catch { /* ignore */ }
-    }
-
-    const started = performance.now();
-    const args = ["test", ...testFilterArgs, "--continue"];
-    return await runClassJunitRunner("gradle", gradleBin, args, req, started, () => {
-      const xmls: string[] = [];
-      for (const xmlPath of findGradleJunitXmlFiles(req.ownerDir)) {
-        try { xmls.push(fs.readFileSync(xmlPath, "utf8")); } catch { continue; }
-      }
-      return xmls;
-    });
+    const reports = () => gradleReports(req.root, target.moduleDir);
+    for (const staleXml of reports()) fs.unlinkSync(staleXml);
+    const args = [target.task, ...[...filters].flatMap((filter) => ["--tests", filter]), "--continue"];
+    return await runClassJunitRunner("gradle", gradleBin, args, req, performance.now(),
+      () => reports().map((file) => fs.readFileSync(file, "utf8")), classes);
   },
 };
 

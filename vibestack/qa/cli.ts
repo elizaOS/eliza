@@ -35,7 +35,7 @@ import {
   type QaFileOutcome,
   type QaRunner,
 } from "./runners.ts";
-import { storyLinkProblems, discoverCodeDirs, discoverStories, findStories, longestCodeDirPrefix, type QaStory } from "./stories.ts";
+import { storyLinkProblems, discoverCodeDirs, gradleTarget, discoverStories, findStories, longestCodeDirPrefix, type QaStory } from "./stories.ts";
 
 export interface QaCliIo {
   stdout?: (text: string) => void;
@@ -549,12 +549,13 @@ function planQaBatches(
     const ownerLang = ownerConfigFor(root, rawPrefix).lang;
     const runner = selectQaRunner(file, ownerLang);
 
-    let prefix = rawPrefix;
+    const gradle = runner.id === "gradle" ? gradleTarget(root, file) : undefined;
+    let prefix = gradle ? path.relative(root, gradle.moduleDir).split(path.sep).join("/") : rawPrefix;
     if (runner.id === "vitest" && prefix) {
       const candidateDir = path.join(root, prefix);
       if (!hasVitestConfig(candidateDir) && rootHasVitestConfig) prefix = "";
     }
-    const ownerDir = prefix ? path.join(root, prefix) : root;
+    const ownerDir = gradle?.dir ?? (prefix ? path.join(root, prefix) : root);
     const configPath = runner.id === "vitest"
       ? findSubdirVitestConfig(path.join(root, file), ownerDir)
       : undefined;
@@ -586,7 +587,7 @@ function planQaBatches(
       }
     }
 
-    const groupKey = `${runner.id}\0${ownerDir}\0${configPath ?? ""}\0${subProject ?? "default"}`;
+    const groupKey = `${runner.id}\0${ownerDir}\0${gradle?.task ?? ""}\0${configPath ?? ""}\0${subProject ?? "default"}`;
     const existing = groupedBatches.get(groupKey);
     if (existing) existing.files.push(file);
     else {

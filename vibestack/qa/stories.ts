@@ -58,7 +58,7 @@ const PYTHON_TEST_FILE_PATTERN = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/;
 const SOLIDITY_TEST_FILE_PATTERN = /\.t\.sol$/;
 const SOLIDITY_GENERATED_BASE_PATTERN = /(?:^|\/)test\/gen\/[^/]*ConformanceBase\.t\.sol$/;
 const SWIFT_TEST_FILE_PATTERN = /Tests?\.swift$/;
-const KOTLIN_TEST_FILE_PATTERN = /Tests?\.kt$/;
+const JVM_TEST_FILE_PATTERN = /Tests?\.(?:kt|java)$/;
 const POLYGLOT_PROJECT_MANIFESTS = [
   "Cargo.toml",
   "pyproject.toml",
@@ -118,12 +118,12 @@ export function isRunnableTestPath(file: string, dirs?: readonly string[], root?
   if (SOLIDITY_GENERATED_BASE_PATTERN.test(normalized)) return false;
 
   const local = stripLeadingCodeDir(normalized, dirs);
+  if (JVM_TEST_FILE_PATTERN.test(local)) return root ? !!gradleTarget(root, normalized) : /(?:^|\/)src\/test\//.test(normalized);
   if (isTestFile(local)) return true;
   if (RUST_TEST_FILE_PATTERN.test(local)) return true;
   if (PYTHON_TEST_FILE_PATTERN.test(local)) return true;
   if (SOLIDITY_TEST_FILE_PATTERN.test(local)) return true;
   if (SWIFT_TEST_FILE_PATTERN.test(local)) return true;
-  if (KOTLIN_TEST_FILE_PATTERN.test(local)) return true;
   if (local.endsWith(".rs") && root && rustFileHasInlineTests(path.join(root, normalized))) return true;
   return false;
 }
@@ -153,16 +153,34 @@ function parseGradleModules(root: string): string[] {
     if (!fs.existsSync(file)) continue;
     try {
       const text = fs.readFileSync(file, "utf8");
-      for (const callMatch of text.matchAll(/\binclude\s*(?:\(([^)]*)\)|([^\r\n]+))/g)) {
-        const argList = callMatch[1] ?? callMatch[2] ?? "";
+      for (const callMatch of text.matchAll(/^\s*include\s*(?:\(([^)]*)\)|([^\r\n]+))/gm)) {
+        const argList = (callMatch[1] ?? callMatch[2] ?? "").replace(/\/\/[^\n]*/g, "");
         for (const strMatch of argList.matchAll(/["']([^"']+)["']/g)) {
           const raw = strMatch[1]!.trim().replace(/^:+/, "").replaceAll(":", "/");
-          if (raw && !raw.startsWith("..")) modules.push(raw);
+          if (raw.split("/").every((part) => /^[\w-][\w.-]*$/.test(part))) modules.push(raw);
         }
       }
     } catch { /* ignore */ }
   }
   return modules;
+}
+
+export function gradleTarget(root: string, file: string) {
+  const match = /^(?:(.*)\/)?src\/test\/(?:java|kotlin)\/.*Tests?\.(?:java|kt)$/.exec(file);
+  if (!match) return;
+  const moduleDir = path.resolve(root, match[1] ?? "");
+  if (path.relative(root, moduleDir).startsWith("..")) return;
+  const has = (dir: string, name: string) => fs.existsSync(path.join(dir, name));
+  if (!has(moduleDir, "build.gradle") && !has(moduleDir, "build.gradle.kts")) return;
+  for (let dir = moduleDir;; dir = path.dirname(dir)) {
+    const module = path.relative(dir, moduleDir).split(path.sep).join("/");
+    if (has(dir, "settings.gradle") || has(dir, "settings.gradle.kts")) {
+      if (module && !parseGradleModules(dir).includes(module)) return;
+      return { dir, moduleDir, task: module ? ":" + module.replaceAll("/", ":") + ":test" : ":test" };
+    }
+    if (!module && (dir === root || has(dir, "gradlew") || has(dir, "gradlew.bat"))) return { dir, moduleDir, task: ":test" };
+    if (dir === root || dir === path.dirname(dir)) return;
+  }
 }
 
 /** Collect root + spec-owner directories + workspace & polyglot project dirs inside `root` without their own spec tree. */
@@ -225,10 +243,6 @@ export function discoverCodeDirs(root: string): string[] {
     } catch { /* ignore */ }
   }
 
-  for (const mod of parseGradleModules(resolvedRoot)) {
-    tryAdd(mod);
-  }
-
   try {
     for (const entry of fs.readdirSync(resolvedRoot, { withFileTypes: true })) {
       if (!entry.isDirectory() || UNREAD.test(entry.name) || SKIP_DISCOVERY_ROOT_DIRS.has(entry.name) || entry.name === specDir) {
@@ -241,6 +255,10 @@ export function discoverCodeDirs(root: string): string[] {
     }
   } catch { /* ignore */ }
 
+  for (const dir of new Set(["", ...dirs])) {
+    const project = path.join(resolvedRoot, dir);
+    for (const mod of parseGradleModules(project)) tryAdd(path.join(project, mod));
+  }
   return [...dirs].sort();
 }
 
@@ -379,7 +397,7 @@ export function classifyCitations(rows: readonly Citation[], dirs?: readonly str
     const line = Number(row.at.slice(at + 1));
     if (drivers.has(file)) { support.push(row); continue; }
     const local = stripLeadingCodeDir(file, dirs);
-    if (!test.has(file)) test.set(file, isRunnableTestPath(file, dirs));
+    if (!test.has(file)) test.set(file, isRunnableTestPath(file, dirs, JVM_TEST_FILE_PATTERN.test(file) ? root : undefined));
     const qa = isQaPath(file);
     if (qa) flows.push(row);
     if (root && file.endsWith(".rs") && !isTestFile(local) && !isSupportFile(file)) {
@@ -397,14 +415,14 @@ export function classifyCitations(rows: readonly Citation[], dirs?: readonly str
       continue;
     }
     cases.push(row);
-    if (!root || !/\.(?:rs|py|[cm]?[jt]sx?|vibex?)$/.test(file)) {
+    if (!root || !/\.(?:rs|py|kt|java|[cm]?[jt]sx?|vibex?)$/.test(file)) {
       active.push(row);
       continue;
     }
     let matchesTest = matches.get(file);
     if (!matchesTest) {
       const absolute = path.join(root, file);
-      if (/\.(rs|py)$/.test(file)) {
+      if (/\.(rs|py|kt|java)$/.test(file)) {
         const evidence = polyglotTestCitationLines(absolute, local, specDir);
         matchesTest = (_, line) => evidence.has(line);
       } else {
@@ -458,7 +476,7 @@ export function attachCitationsToStories(
 }
 
 function isSupportFile(file: string) {
-  return /(?:^|\/)(?:src\/bin\/driver[^/]*|tests?|__tests__|emulators|fixtures|prototype|drivers|generated|gen)\/|(?:^|\/)(?:driver(?:_[^/]+)?|bombadil)\.[^/]+$/.test(file);
+  return /(?:^|\/)(?:src\/bin\/driver[^/]*|tests?|androidTest|__tests__|emulators|fixtures|prototype|drivers|generated|gen)\/|(?:^|\/)(?:driver(?:_[^/]+)?|bombadil)\.[^/]+$/.test(file);
 }
 
 export function storyLinkProblems(root: string, stories: readonly QaStory[], markup: StoryMarkup, auditAll = false, invalid = new Set<string>()): string[] {

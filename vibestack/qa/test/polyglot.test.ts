@@ -310,6 +310,49 @@ describe("qa/runners parsers and selection", () => {
 });
 
 describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
+  it("links only Gradle unit journeys and selects the cited method in its own package", async () => {
+    const base = "android/lib/src/test/java/";
+    const source = (pkg: string, story: string) => [
+      "package " + pkg + ";",
+      "import org.junit.Test;",
+      "public final class CommandTest {",
+      "  // " + cite("spec/index.md", "Story: " + story),
+      "  @Test public void command() { " + (story === "Stop" ? "throw new AssertionError();" : "") + " }",
+      "  @Test public void unrelated() { throw new AssertionError(); }",
+      "  // " + cite("spec/index.md", "Story: " + story),
+      "  @org.junit.Ignore",
+      "  @Test",
+      "  public void ignored() {}",
+      "}",
+    ].join("\n");
+    const root = makeProject({
+      "spec/index.md": "# Commands\n\n## Story: Start\n\nStart it.\n\n## Story: Stop\n\nStop it.\n",
+      "android/settings.gradle": "// include ':detached'\ninclude ':lib'\n",
+      "android/lib/build.gradle": "plugins { id 'java' }\ndependencies { testImplementation fileTree(dir: new File(gradle.gradleHomeDir, 'lib'), include: ['junit-4*.jar', 'hamcrest-core-*.jar']) }\n",
+      [base + "first/CommandTest.java"]: source("first", "Start"),
+      [base + "second/CommandTest.java"]: source("second", "Stop"),
+      "android/lib/src/androidTest/java/DeviceTest.java": source("device", "Start"),
+      "android/detached/build.gradle": "",
+      "android/detached/src/test/java/CommandTest.java": source("detached", "Start"),
+    });
+    const stories = discoverStories(root);
+    expect(stories[0]!.srcFiles).toEqual([]);
+    for (const [index, pkg] of ["first", "second"].entries()) {
+      const file = base + pkg + "/CommandTest.java";
+      expect(stories[index]!.testFiles).toEqual([file]);
+      expect(stories[index]!.journeyFiles).toEqual([file]);
+      const methods = resolvePolyglotStoryTests(path.join(root, file), "gradle", stories);
+      expect([...methods!.entries()]).toEqual([[stories[index]!.id, [pkg + ".CommandTest.command"]]]);
+    }
+    const gradle = onPath("gradle");
+    if (gradle) {
+      const lib = path.resolve(path.dirname(fs.realpathSync(gradle)), "../lib");
+      if (fs.existsSync(lib) && fs.readdirSync(lib).some((file) => /^junit-4.*\.jar$/.test(file))) {
+        await checkDistinctActions(root, stories);
+      }
+    }
+  }, 120_000);
+
   it("discovers polyglot codeDirs, strips owner prefixes by longest match, and classifies runnable tests", () => {
     const root = makeProject({
       "vibestack.json": JSON.stringify({
@@ -578,8 +621,48 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     const ktTest = extractDirectImports(realRoot, path.join(realRoot, "android/src/test/kotlin/CounterTest.kt"), "");
     expect(ktTest.files).toEqual(["android/src/main/kotlin/Counter.kt"]);
 
+    const native = fs.realpathSync(makeProject({
+      "vibestack.json": JSON.stringify({ spec: { owners: { lib: { dir: "android/lib", lang: "kotlin" } } } }),
+      "spec/index.md": "# Native\n\n## Story: Count\n\nCount.\n",
+      "android/settings.gradle.kts": 'include(":lib")\n',
+      "android/build.gradle.kts": "",
+      "android/lib/build.gradle": 'plugins { id "org.jetbrains.kotlin.jvm" }\n',
+      "android/lib/src/main/kotlin/Counter.kt": "class Counter { fun count() = Increment.next(0) }\n",
+      "android/lib/src/test/kotlin/CounterTest.kt": 'import kotlin.test.Test\nclass CounterTest {\n// spec/index.md, "Story: Count"\n@Test\nfun count() { check(Counter().count() == 1) }\n}\n',
+      "android/lib/src/main/java/Increment.java": "class Increment { static int next(int x) { return x + 1; } }\n",
+      "android/src/main/java/Unrelated.java": "class Unrelated {}\n",
+      "ios/Package.swift": "// swift-tools-version: 5.9\n",
+      "ios/Sources/Core/Counter.swift": '// spec/index.md, "Story: Count"\nstruct Counter {}\n',
+    }));
+    const entry = () => planQa(native).stories[0]!;
+    const initial = entry();
+    recordQaReceipt(native, { storyId: initial.story.id, fingerprint: initial.fingerprint, status: "pass" });
+    settleIndex(native);
+    fs.appendFileSync(path.join(native, "android/src/main/java/Unrelated.java"), "\n");
+    expect(entry().status).toBe("cached");
+    for (const [file, body] of [
+      ["android/lib/src/main/java/Added.java", "class Added {}\n"],
+      ["android/lib/src/main/kotlin/Added.kt", "class Added\n"],
+      ["ios/Sources/Core/Added.swift", "struct Added {}\n"],
+    ] as const) {
+      settleIndex(native);
+      fs.writeFileSync(path.join(native, file), body);
+      changedFingerprint(native, file, initial.fingerprint);
+      expect(entry().status).toBe("stale");
+      fs.unlinkSync(path.join(native, file));
+      expect(entry().status).toBe("cached");
+    }
+    let previous = initial.fingerprint;
+    for (const file of ["android/lib/src/main/java/Increment.java", "android/lib/src/main/kotlin/Counter.kt", "android/lib/build.gradle", "android/settings.gradle.kts"]) {
+      settleIndex(native);
+      fs.appendFileSync(path.join(native, file), "\n");
+      previous = changedFingerprint(native, file, previous);
+    }
+    expect(extractDirectImports(native, path.join(native, "android/lib/src/test/java/CounterTest.java"), "").files)
+      .toEqual(["android/lib/src/main/java/Increment.java", "android/lib/src/main/kotlin/Counter.kt"]);
+
     expect(QA_SCHEMA_VERSION).toBe(1);
-    expect(QA_INDEX_VERSION).toBe(6);
+    expect(QA_INDEX_VERSION).toBe(7);
 
     fs.writeFileSync(
       path.join(root, "tests/calc.rs"),
