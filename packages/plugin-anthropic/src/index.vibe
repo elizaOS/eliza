@@ -1143,7 +1143,7 @@ effect function inference(
       ? emitModelUsageEvent(runtime, modelType, reply.usage, modelName)
       : undefined
     const cachedInput = usageRequested
-      ? (reply.usage?.cache_read_input_tokens ?? 0) + (reply.usage?.cache_creation_input_tokens ?? 0)
+      ? (normalizedUsage?.cacheReadInputTokens ?? 0) + (normalizedUsage?.cacheCreationInputTokens ?? 0)
       : 0
     const usage = normalizedUsage === undefined || cachedInput === 0 ? normalizedUsage : {
       ...normalizedUsage,
