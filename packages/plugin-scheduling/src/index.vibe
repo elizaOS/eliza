@@ -281,36 +281,42 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
+    if (this.gates.has(gate.id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
     this.gates.set(gate.id, gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
+    if (this.completionChecks.has(check.id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
     this.completionChecks.set(check.id, check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    if (this.escalationLadders.has(ladder.id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
     this.escalationLadders.set(ladder.id, ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
+    if (this.anchorProviders.has(provider.id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
     this.anchorProviders.set(provider.id, provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    if (this.consolidationPolicies.has(policy.id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
     this.consolidationPolicies.set(policy.id, policy)
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
+    if (this.tickHooks.has(hook.id)) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
     this.tickHooks.set(hook.id, hook)
     return true
