@@ -219,6 +219,21 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       required: ["name"],
     }))
 
+    try Effect.try(() => assert.strictEqual(formService.getDefinition(" intake ")?.formId, "intake"))
+    const spacedStart = try formService.startSessionEffect(
+      { ownerId: "00000000-0000-4000-8000-0000000000ac", sessionId: "s-spaced" },
+      { formId: " intake " },
+    )
+    try Effect.try(() => assert.deepStrictEqual({
+      formId: spacedStart.session.formId,
+      visible: spacedStart.session.visibleFields,
+      required: spacedStart.session.requiredFields,
+    }, {
+      formId: "intake",
+      visible: ["name"],
+      required: ["name"],
+    }))
+
     const msg = participantMessage(ownerId, "My name is Ada")
     const beforeContext = try promise(() => formContextProvider.get(runtime, msg, emptyState))
     try Effect.try(() => {
