@@ -61,6 +61,16 @@ function configured(settings: EnvironmentProfile) {
     settings.capabilities.every((capability) => capability === "managedGoogle" ? settings.google !== undefined : settings[capability] !== undefined)
 }
 
+function referencesResolve(settings: EnvironmentProfile): boolean {
+  const sealingIds = settings.sealing.keys.map((key) => key.keyId)
+  const entitlementIds = settings.entitlement.publicKeys.map((key) => key.kid)
+  const providerIds = settings.inference?.providers.map((provider) => provider.id) ?? []
+  const unique = (ids: ReadonlyArray<string>) => new Set(ids).size === ids.length
+  return unique(sealingIds) && sealingIds.includes(settings.sealing.currentKeyId) &&
+    unique(entitlementIds) && entitlementIds.includes(settings.entitlement.keyId) &&
+    unique(providerIds) && (settings.inference?.models.every((model) => providerIds.includes(model.provider)) ?? true)
+}
+
 export function specProfile(profile: CloudProfile): SpecProfile {
   return { production: rowOf(profile.environments.production.name, profile.environments.production), staging: rowOf(profile.environments.staging.name, profile.environments.staging) }
 }
@@ -68,8 +78,9 @@ export function specProfile(profile: CloudProfile): SpecProfile {
 export effect function parseProfile(input: unknown): CloudProfile!ProfileInvalid {
   const profile = Schema.decodeUnknownEffect(CloudProfile)(input) catch effect (failure) => { throw new ProfileInvalid({ problem: failure.message }) }
   if (!profileAccepted(specProfile(profile)) ||
-      profile.environments.production.firstPartyOrigins.some(isLoopback) || !configured(profile.environments.production) || !configured(profile.environments.staging)) {
-    throw new ProfileInvalid({ problem: "the profile breaks a deployment rule: distinct origins and databases, a sign-in method and complete documents per environment, configured providers for every enabled capability, maps enabled exactly when a maps provider is set, and no loopback adapter or first-party origin in production" })
+      profile.environments.production.firstPartyOrigins.some(isLoopback) || !configured(profile.environments.production) || !configured(profile.environments.staging) ||
+      !referencesResolve(profile.environments.production) || !referencesResolve(profile.environments.staging)) {
+    throw new ProfileInvalid({ problem: "the profile breaks a deployment rule: distinct origins and databases, a sign-in method and complete documents per environment, configured providers for every enabled capability, sealing/entitlement/model references that resolve to exactly one listed entry, maps enabled exactly when a maps provider is set, and no loopback adapter or first-party origin in production" })
   }
   return profile
 }
