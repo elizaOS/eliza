@@ -1,0 +1,18 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"
+import { assert, it } from "@effect/vitest"
+import { RemindersSnapshot } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a reminders snapshot naming one list, reminder, or subtask twice, or holding two default lists (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  const list = { id: "default", name: "Reminders", color: "accent", icon: "list", isDefault: true, order: 0, createdAtMs: 1700000000000, updatedAtMs: 1700000000000 }
+  const item = { id: "rem-1", listId: "default", title: "Pay rent", notes: "", dueDate: "2026-12-01", dueMinute: 540, alertMinutes: 0, recurrence: "monthly", priority: "high", flagged: true, subtasks: [{ id: "sub-1", title: "Confirm", done: false }], completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: "task-1", revision: 2, createdAtMs: 1700000000000, updatedAtMs: 1700000002000 }
+  const snapshot = { version: 3, updatedAtMs: 1700000002000, lists: [list, { ...list, id: "list-work", name: "Work", isDefault: false, order: 1 }], items: [item], deletedAgentTaskIds: ["task-0"] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)(snapshot)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, lists: [list, list] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, lists: [list, { ...list, id: "list-work" }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, items: [item, item] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, items: [{ ...item, subtasks: [item.subtasks[0], item.subtasks[0]] }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, deletedAgentTaskIds: ["task-0", "task-0"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(RemindersSnapshot)({ ...snapshot, deletedAgentTaskIds: [" "] })._tag, "None")
+  })
+})

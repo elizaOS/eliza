@@ -28,12 +28,16 @@ export schema ReminderSubtask {
   readonly done: boolean
 }
 
+const DistinctSubtasks = Schema.Array(ReminderSubtask).check(Schema.makeFilter((subtasks: ReadonlyArray<{ readonly id: string }>) => new Set(subtasks.map((subtask) => subtask.id)).size === subtasks.length))
+
 export schema ReminderCompletion {
   readonly revision: number
   readonly dueAtMs: number
   readonly completedAtMs: number
   readonly skippedDates?: number
 }
+
+const DistinctCompletions = Schema.Array(ReminderCompletion).check(Schema.makeFilter((history: ReadonlyArray<{ readonly revision: number }>) => new Set(history.map((entry) => entry.revision)).size === history.length))
 
 export schema ReminderItem {
   readonly id: string
@@ -46,10 +50,10 @@ export schema ReminderItem {
   readonly recurrence: ReminderRecurrence
   readonly priority: ReminderPriority
   readonly flagged: boolean
-  readonly subtasks: readonly ReminderSubtask[]
+  readonly subtasks: DistinctSubtasks
   readonly completed: boolean
   readonly completedAtMs: number | null
-  readonly history?: readonly ReminderCompletion[]
+  readonly history?: DistinctCompletions
   readonly snoozedUntilMs: number | null
   readonly notifiedAtMs: number | null
   readonly agentTaskId: string | null
@@ -58,12 +62,18 @@ export schema ReminderItem {
   readonly updatedAtMs: number
 }
 
+const DistinctReminderLists = Schema.Array(ReminderList).check(Schema.makeFilter((lists: ReadonlyArray<{ readonly id: string; readonly isDefault: boolean }>) =>
+  new Set(lists.map((list) => list.id)).size === lists.length &&
+  lists.filter((list) => list.isDefault).length <= 1))
+const DistinctReminderItems = Schema.Array(ReminderItem).check(Schema.makeFilter((items: ReadonlyArray<{ readonly id: string }>) => new Set(items.map((item) => item.id)).size === items.length))
+const DeletedTaskIds = Schema.Array(Schema.String.check(Schema.isPattern(/\S/))).check(Schema.isUnique())
+
 export schema RemindersSnapshot {
   readonly version: number
   readonly updatedAtMs: number
-  readonly lists: readonly ReminderList[]
-  readonly items: readonly ReminderItem[]
-  readonly deletedAgentTaskIds?: readonly string[]
+  readonly lists: DistinctReminderLists
+  readonly items: DistinctReminderItems
+  readonly deletedAgentTaskIds?: DeletedTaskIds
 }
 
 export schema ReminderItemAnswer {
