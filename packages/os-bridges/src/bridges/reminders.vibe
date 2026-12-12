@@ -73,7 +73,7 @@ const Row = Schema.Union([
     alertMinutes: Schema.optionalKey(Alert),
     status: Schema.Literals(["scheduled", "pending", "posted", "permission-denied", "scheduling-failed", "completed", "cancelled"]),
     mode: Schema.Literals(["inexact", "none"]),
-    history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, dueAt: Instant, completedAt: Instant, skippedDates: Schema.Int }))),
+    history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, dueAt: Instant, completedAt: Instant, skippedDates: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }))),
   }),
 ])
 schema Listing { reminders: Row[]; notificationsEnabled: boolean }
