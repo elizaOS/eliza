@@ -8,7 +8,7 @@ import {
   agentEventFields, androidWindowOf, boundIn, calendarCapabilities, calendarOperation, calendarOperationWords, calendarSubjectOf, changeRequestAsAsked, changeRequestComplete,
   changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, deletionScope, eventFormOf, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
   filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
-  sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
+  PayloadRecord, sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
 } from "../src/index.vibe"
 
 module node {
@@ -733,5 +733,18 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       CalendarSharing.deleteConfirmed(true, "Question", true),
       CalendarSharing.deleteConfirmed(false, "Yes", true),
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
+  })
+})
+
+describe("Stored calendar change records", () => {
+  it("refuses a stored change target naming no event", () => {
+    const payload = {
+      action: "cancel_event", account: "owner@example.com",
+      source: { provider: "google", side: "owner", grantId: "grant-1", connectorAccountId: "acct-1", calendarId: "primary" },
+      target: { source: { provider: "google", side: "owner", grantId: "grant-1", connectorAccountId: "acct-1", calendarId: "primary" }, eventId: "evt-1", expectedVersion: "v1" },
+      scope: "instance",
+    }
+    expect(Schema.decodeUnknownOption(PayloadRecord)(payload)._tag).toBe("Some")
+    expect(Schema.decodeUnknownOption(PayloadRecord)({ ...payload, target: { ...payload.target, eventId: "   " } })._tag).toBe("None")
   })
 })
