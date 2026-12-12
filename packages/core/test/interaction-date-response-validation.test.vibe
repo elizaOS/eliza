@@ -1,0 +1,41 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateMessageInteractionResponseOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+function schema(type: "date" | "time" | "datetime") {
+  return {
+    fields: [{ name: "when", type, required: true }],
+    additionalFields: false,
+  } as never
+}
+
+describe("interaction date/time response validation", () => {
+  it("rejects unreal dates and accepts leap day", () => {
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-02-29" }, schema("date")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "banana" }, schema("date")))
+    assert.deepStrictEqual(
+      validateMessageInteractionResponseOrThrow({ when: "2024-02-29" }, schema("date")),
+      { when: "2024-02-29" },
+    )
+  })
+
+  it("rejects out-of-range times", () => {
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "25:00" }, schema("time")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "12:60" }, schema("time")))
+    assert.deepStrictEqual(
+      validateMessageInteractionResponseOrThrow({ when: "23:59:58" }, schema("time")),
+      { when: "23:59:58" },
+    )
+  })
+
+  it("rejects unreal datetimes and accepts ISO datetimes", () => {
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T25:00" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-02-29T10:00:00Z" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00+99:99" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00+14:60" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00+14:01" }, schema("datetime")))
+    assert.deepStrictEqual(
+      validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00:00+07:00" }, schema("datetime")),
+      { when: "2026-01-01T10:00:00+07:00" },
+    )
+  })
+})
