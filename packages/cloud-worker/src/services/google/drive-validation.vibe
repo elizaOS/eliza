@@ -549,6 +549,182 @@ export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>)
   }
 }
 
+const fetchingSheetFunctions = ["IMAGE", "IMPORTDATA", "IMPORTXML", "IMPORTHTML", "IMPORTFEED"] as const
+
+effect function assertFetchingFormulaSafe(formula: string): void!Refused {
+  let index = 0
+  while (index < formula.length) {
+    const char = formula[index] ?? ""
+    if (char === '"') {
+      index += 1
+      while (index < formula.length) {
+        if (formula[index] === '"') {
+          if (formula[index + 1] === '"') {
+            index += 2
+          } else {
+            index += 1
+            break
+          }
+        } else {
+          index += 1
+        }
+      }
+      continue
+    }
+    if (char === "'") {
+      let closing = index + 1
+      while (closing < formula.length) {
+        if (formula[closing] === "'") {
+          if (formula[closing + 1] === "'") closing += 2
+          else break
+        } else closing += 1
+      }
+      if (formula[closing + 1] === "!") {
+        index = closing + 1
+        continue
+      }
+    }
+    const previous = index === 0 ? "" : formula[index - 1] ?? ""
+    const name = /[A-Za-z0-9_.]/.test(previous)
+      ? undefined
+      : fetchingSheetFunctions.find((candidate) => formula.slice(index, index + candidate.length).toUpperCase() === candidate)
+    if (name === undefined) {
+      index += 1
+      continue
+    }
+    let cursor = index + name.length
+    while (cursor < formula.length && /\s/.test(formula[cursor] ?? "")) cursor += 1
+    if (formula[cursor] !== "(") {
+      index += name.length
+      continue
+    }
+    cursor += 1
+    while (cursor < formula.length && /\s/.test(formula[cursor] ?? "")) cursor += 1
+    if (formula[cursor] !== '"') throw refused("InvalidRequest")
+    cursor += 1
+    let url = ""
+    let closed = false
+    while (cursor < formula.length) {
+      const current = formula[cursor] ?? ""
+      if (current === '"') {
+        if (formula[cursor + 1] === '"') {
+          url += '"'
+          cursor += 2
+        } else {
+          closed = true
+          cursor += 1
+          break
+        }
+      } else {
+        url += current
+        cursor += 1
+      }
+    }
+    if (!closed) throw refused("InvalidRequest")
+    while (cursor < formula.length && /\s/.test(formula[cursor] ?? "")) cursor += 1
+    if (formula[cursor] !== "," && formula[cursor] !== ";" && formula[cursor] !== ")") {
+      throw refused("InvalidRequest")
+    }
+    try assertExternalImageUrl(url)
+    index = cursor
+  }
+}
+
+function delimitedCells(data: string, delimiter: string): string[] {
+  const cells: string[] = []
+  let cell = ""
+  let quoted = false
+  let index = 0
+  while (index < data.length) {
+    const char = data[index] ?? ""
+    if (quoted) {
+      if (char === '"') {
+        if (data[index + 1] === '"') {
+          cell += '"'
+          index += 2
+        } else {
+          quoted = false
+          index += 1
+        }
+      } else {
+        cell += char
+        index += 1
+      }
+      continue
+    }
+    if (char === '"' && cell === "") {
+      quoted = true
+      index += 1
+      continue
+    }
+    if (data.startsWith(delimiter, index)) {
+      cells.push(cell)
+      cell = ""
+      index += delimiter.length
+      continue
+    }
+    if (char === "\r" || char === "\n") {
+      cells.push(cell)
+      cell = ""
+      index += char === "\r" && data[index + 1] === "\n" ? 2 : 1
+      continue
+    }
+    cell += char
+    index += 1
+  }
+  cells.push(cell)
+  return cells
+}
+
+effect function assertPasteDataSafe(paste: Readonly<Record<string, unknown>>): void!Refused {
+  const type = paste.type
+  if (type !== undefined && type !== "PASTE_NORMAL" && type !== "PASTE_NO_BORDERS" && type !== "PASTE_FORMULA") return
+  if (paste.data !== undefined && typeof paste.data !== "string") throw refused("InvalidRequest")
+  const data = typeof paste.data === "string" ? paste.data : ""
+  if (paste.html === true) {
+    try assertFetchingFormulaSafe(data)
+    return
+  }
+  const delimiter = typeof paste.delimiter === "string" && paste.delimiter !== "" ? paste.delimiter : "\t"
+  for (const cell of delimitedCells(data, delimiter)) {
+    const text = cell.trim()
+    if (text.startsWith("=") || text.startsWith("+")) try assertFetchingFormulaSafe(text)
+  }
+}
+
+effect function assertCustomFormulasSafe(node: unknown, depth: number): void!Refused {
+  if (depth > 20 || typeof node !== "object" || node === null) return
+  if (Array.isArray(node)) {
+    for (const item of node) try assertCustomFormulasSafe(item, depth + 1)
+    return
+  }
+  const record = node as Readonly<Record<string, unknown>>
+  if (record.type === "CUSTOM_FORMULA" && Array.isArray(record.values)) {
+    for (const value of record.values) {
+      if (typeof value === "object" && value !== null) {
+        const entered = (value as Readonly<Record<string, unknown>>).userEnteredValue
+        if (entered !== undefined && typeof entered !== "string") throw refused("InvalidRequest")
+        if (typeof entered === "string") try assertFetchingFormulaSafe(entered)
+      }
+    }
+  }
+  for (const value of Object.values(record)) {
+    if (typeof value === "object" && value !== null) try assertCustomFormulasSafe(value, depth + 1)
+  }
+}
+
+export effect function assertSheetBatchPasteAndRuleFormulasSafe(requests: ReadonlyArray<unknown>): void!Refused {
+  for (const entry of requests) {
+    if (typeof entry !== "object" || entry === null) throw refused("InvalidRequest")
+    const record = entry as Readonly<Record<string, unknown>>
+    if (record.pasteData !== undefined) {
+      if (typeof record.pasteData !== "object" || record.pasteData === null) throw refused("InvalidRequest")
+      try assertPasteDataSafe(record.pasteData as Readonly<Record<string, unknown>>)
+    }
+    try assertCustomFormulasSafe(record, 0)
+  }
+}
+
 export function isExternalPermissionTarget(ownerEmail: string, type: string, emailAddress?: string, domain?: string): boolean {
   if (type === "anyone") return true
   const normalizedOwner = ownerEmail.trim().toLowerCase()
