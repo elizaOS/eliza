@@ -1,0 +1,28 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+
+const row = (at: unknown) => ({ items: [{ id: "n1", revision: "r1", source: "external", appLabel: "Chat", title: "Hi", text: "hello", at, clearable: true, canOpen: true }], scope: "s1" })
+const history = (at: unknown) => ({ items: [{ id: "h1", appLabel: "Chat", at, state: "mirrored" }] })
+
+effect function refusedList(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { list: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.list()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+effect function refusedHistory(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { notificationHistory: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.mirrorHistory()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.live("A notice row and a history entry carry a real instant (spec/os/android/notificationMirror.md, \"Story: Act on exactly the notice I see\")", () => effect {
+  assert.strictEqual(try refusedList(row(-5)), "malformed")
+  assert.strictEqual(try refusedList(row(1.5)), "malformed")
+  assert.strictEqual(try refusedHistory(history(-1)), "malformed")
+  const client = noticesClient({ name: "TestNotices", plugin: { list: async () => row(1_800_000_000_000) } as never })
+  assert.strictEqual((try promise(() => client.list())).items[0]?.at, 1_800_000_000_000)
+})
+
