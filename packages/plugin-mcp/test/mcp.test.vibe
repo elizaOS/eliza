@@ -6,6 +6,7 @@ import defaultMcpPlugin, {
   createMcpConnectionPolicy,
   createMcpPlugin,
   filterMcpEnv,
+  isAllowedStdioCommand,
   listMcpTools,
   McpConnectionPolicy,
   mcpPlugin,
@@ -604,3 +605,16 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('A path-qualified allowed stdio command admits only that binary, not a same-named one elsewhere (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isAllowedStdioCommand("/usr/bin/node", ["/usr/bin/node"]), true)
+    assert.strictEqual(isAllowedStdioCommand("./node", ["/usr/bin/node"]), false)
+    assert.strictEqual(isAllowedStdioCommand("/tmp/node", ["/usr/bin/node"]), false)
+    assert.strictEqual(isAllowedStdioCommand("node", ["/usr/bin/node"]), false)
+    assert.strictEqual(isAllowedStdioCommand("C:\\tools\\node.exe", ["C:/tools/node.exe"]), true)
+    // A bare allowlist entry keeps matching by basename, as the defaults do.
+    assert.strictEqual(isAllowedStdioCommand("/opt/homebrew/bin/node", ["node"]), true)
+    assert.strictEqual(isAllowedStdioCommand("node", ["node"]), true)
+  })
+})
