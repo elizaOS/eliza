@@ -647,3 +647,14 @@ Tests  8 passed (8)
 Test Files  2 passed (2)
 Tests  28 passed (28)
 The 165 reviewed entries are identical. The combined SHELL story retained the receipt from its uncached run on 8023845c64. An independent trace confirmed the same link and receipt counts.
+
+834ea7f01d. The branch includes the previous eight work branches plus the updates listed below, before the subsequent #42278 refresh. Two Android build story clarifications bring the review to 167 entries in 42 files.
+364cba767d. The generated API 36 consumer failed to reject an invalid port before the fix. One bookmark test and then all 16 installed browser tests passed. A system dialog had intercepted taps in two intervening attempts. No application assertions changed.
+d3270a5d89bd4c281092635e55905bc869fd7cb4d6931f876f64e59852f347f1  bookmark-before.apk
+bb97be940ac094ba1e9b53dcdfc724da6a8b2e3ec76301934d0df3441ab81647  bookmark-after.apk
+54fc8b67a1. Node 26 with JDK 21. The same Calendar reader and creation tests and Android trust build and composition tests passed 9/9 with 0 skipped, up from 6/9. The native fixtures use JVM provider doubles and build fixtures, without device Calendar or signed release validation.
+9722c3745f. The saved eight-event counterexample had lost a pending load on uninstall. 160 local inference tests passed. The scoped command still emitted 296 unrelated errors before the tooling port.
+eb216c57ab. node vibestack/spec.ts conformance localInference__models exited 0.
+✓ traces    packages/plugin-localinference: test/drivers/localInference__models.ts: 2 saved counterexamples, 64 model paths, 7 journeys, 1000 walks of seed 1 (13/13 transitions accepted, 13/13 refused) agree with spec/localInference/models.md
+The two embedded selftests passed. Upstream 92f942b changed the double-target CLI regression from exit 0 to 2. The template check passed and all four template stories had valid passing receipts.
+The earlier host build subsequently completed all eight tasks. The package-filter rerun passed.
