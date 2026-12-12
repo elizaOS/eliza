@@ -46,6 +46,13 @@ export type DeliveryResult =
 
 export type DeliveryPort = (task: ScheduledTaskView) => Promise<DeliveryResult>
 
+/** The instant a deferred delivery is retried at: a non-finite wait retries almost
+ * immediately, and no wait pushes the retry past a day. */
+export function retryAtOf(now: number, afterMs: number): number {
+  if (!Number.isFinite(afterMs)) return now + 1
+  return now + Math.min(86400000, Math.max(1, Math.ceil(afterMs)))
+}
+
 export interface NewTask {
   readonly kind: string
   readonly ownerVisible: boolean
@@ -219,7 +226,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     const result = tryPromise({ try: () => port(task), catch: (cause) => new DeliveryFailed({ cause }) }) catch (failure) => undeliverable(failure.cause)
     switch (result.kind) {
       case "delivered": return { delivery: delivered, note: {} }
-      case "retry": return { delivery: { tag: "RetryAt", retryAt: now + Math.max(1, Math.ceil(result.afterMs)) } as Delivery, note: { reason: result.reason } }
+      case "retry": return { delivery: { tag: "RetryAt", retryAt: retryAtOf(now, result.afterMs) } as Delivery, note: { reason: result.reason } }
       case "undeliverable": return { delivery: { tag: "Undeliverable" } as Delivery, note: { error: result.error } }
     }
   }

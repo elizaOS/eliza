@@ -1,0 +1,12 @@
+// spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails"
+import { assert, it } from "@effect/vitest"
+import { retryAtOf } from "../src/schedule/scheduled-tasks.vibe"
+
+it.effect("a retry wait that is not a real duration still lands on a real instant (spec/agent/schedule/scheduledTasks.md, 'A delivery that cannot happen now is retried at most three times, then the occurrence fails')", () =>
+  effect {
+    assert.strictEqual(retryAtOf(1000, Number.NaN), 1001)
+    assert.strictEqual(retryAtOf(1000, Number.POSITIVE_INFINITY), 1001)
+    assert.strictEqual(retryAtOf(1000, -50), 1001)
+    assert.strictEqual(retryAtOf(1000, 1500.2), 2501)
+    assert.strictEqual(retryAtOf(1000, 100000000000), 1000 + 86400000)
+  })
