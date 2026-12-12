@@ -9,6 +9,14 @@ import type {
 import { trimEndWhitespace } from "../utils/string-boundaries.vibe"
 import { utf8ByteLength } from "../utils/unicode.vibe"
 
+function oneLine(value: string): string {
+  return value.replace(/[\r\n\u2028\u2029]+/g, " ")
+}
+
+function markerName(value: string): string {
+  return value.replace(/[^\w-]+/g, "-")
+}
+
 function serializeForm(block: FormInteraction): string {
   const body = {
     id: block.id,
@@ -17,26 +25,34 @@ function serializeForm(block: FormInteraction): string {
     ...(block.submitLabel ? { submitLabel: block.submitLabel } : {}),
     fields: block.fields,
   }
-  return `[FORM]\n${JSON.stringify(body)}\n[/FORM]`
+  // A literal [/FORM] inside a JSON string would end the block early for the
+  // marker scanner; \/ is the same string once the JSON is parsed back.
+  return `[FORM]\n${JSON.stringify(body).replaceAll("[/", "[\\/")}\n[/FORM]`
 }
 
 function serializeChoice(block: ChoiceInteraction): string {
-  const lines = block.options.map((o) => `${o.value}=${o.label}`).join("\n")
+  const lines = block.options.map((o) => `${oneLine(o.value)}=${oneLine(o.label)}`).join("\n")
   const flags = block.allowCustom ? " allow_custom" : ""
-  return `[CHOICE:${block.scope} id=${block.id}${flags}]\n${lines}\n[/CHOICE]`
+  return `[CHOICE:${markerName(block.scope)} id=${markerName(block.id)}${flags}]\n${lines}\n[/CHOICE]`
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
   const lines = block.options
-    .map(
-      (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
-    )
+    .map((o) => {
+      const payload = oneLine(o.payload)
+      // A bare reply payload that starts with a kind prefix would be read back
+      // as that kind; name the reply kind explicitly for those.
+      const head = o.kind === "reply" && !/^(?:reply|navigate|prompt):/i.test(payload)
+        ? payload
+        : `${o.kind}:${payload}`
+      return `${head}=${oneLine(o.label)}`
+    })
     .join("\n")
-  return `[FOLLOWUPS id=${block.id}]\n${lines}\n[/FOLLOWUPS]`
+  return `[FOLLOWUPS id=${markerName(block.id)}]\n${lines}\n[/FOLLOWUPS]`
 }
 
 function serializeTask(block: TaskInteraction): string {
-  return `[TASK:${block.threadId}]${block.title}[/TASK]`
+  return `[TASK:${markerName(block.threadId)}]${oneLine(block.title).replaceAll("[/TASK]", "[/ TASK]")}[/TASK]`
 }
 
 export function serializeInteractionBlock(block: InteractionBlock): string {

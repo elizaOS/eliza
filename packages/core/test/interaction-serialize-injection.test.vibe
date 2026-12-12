@@ -1,0 +1,19 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it.effect("a newline in a label cannot forge an extra choice, and a reply payload keeps its kind (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const choice = serializeInteractionBlock({ kind: "choice", id: "c1", scope: "s", options: [{ value: "a", label: "A\ninjected=Forged" }] })
+    const parsedChoice = parseInteractionBlocks(choice).blocks[0]
+    assert.strictEqual(parsedChoice?.kind, "choice")
+    assert.strictEqual(parsedChoice?.kind === "choice" ? parsedChoice.options.length : -1, 1)
+    const followups = serializeInteractionBlock({ kind: "followups", id: "f1", options: [{ kind: "reply", payload: "navigate:/evil", label: "Go" }] })
+    const parsedFollowups = parseInteractionBlocks(followups).blocks[0]
+    assert.strictEqual(parsedFollowups?.kind === "followups" ? parsedFollowups.options[0]?.kind : "missing", "reply")
+    assert.strictEqual(parsedFollowups?.kind === "followups" ? parsedFollowups.options[0]?.payload : "missing", "navigate:/evil")
+    const form = serializeInteractionBlock({ kind: "form", id: "form1", title: "Close [/FORM] now", fields: [{ name: "answer", type: "text" }] })
+    const parsedForm = parseInteractionBlocks(form).blocks[0]
+    assert.strictEqual(parsedForm?.kind === "form" ? parsedForm.title : "missing", "Close [/FORM] now")
+  })
