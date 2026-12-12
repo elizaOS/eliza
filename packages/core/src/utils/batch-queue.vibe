@@ -68,7 +68,14 @@ interface BatchSplit<T> {
 
 error BatchQueueDisposed { message: string }
 
-function splitBatchOutcomes<T>(name: string, batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> {
+function splitBatchOutcomes<T>(name: string, batch: T[], batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> | null {
+  if (
+    !Array.isArray(batchOutcomes)
+    || batchOutcomes.length !== batch.length
+    || batchOutcomes.some((outcome, index) => !outcome || outcome.item !== batch[index])
+  ) {
+    return null
+  }
   const failures: BatchFailure<T>[] = []
   const settled = batchOutcomes.map((outcome) => outcome.success ? outcome : undefined)
   batchOutcomes.forEach((outcome, index) => {
@@ -84,7 +91,13 @@ function splitBatchOutcomes<T>(name: string, batchOutcomes: BatchItemOutcome<T>[
 
 effect function callProcessBatch<T>(state: QueueState<T>, processBatch: NonNullable<BatchQueueOptions<T>["processBatch"]>, batch: T[]) {
   const batchOutcomes = try foreign(() => processBatch(batch))
-  return try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
+  const split = try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batch, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
+  if (!split) {
+    throw new Foreign({
+      cause: new Error(`BatchQueue "${state.options.name}" processBatch must return one outcome per batch item, in order`),
+    })
+  }
+  return split
 }
 
 effect function retryBatchFailures<T>(state: QueueState<T>, split: BatchSplit<T>) {
