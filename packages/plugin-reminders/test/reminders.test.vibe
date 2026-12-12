@@ -504,6 +504,7 @@ it.effect("An invalid due time, written or numeric, leaves reminders and their s
     await create("Midnight check", "12:30am")
     await create("Noon check", "12:15pm")
     await create("Evening check", "23:45")
+    await create("Early check", "9:5am")
     const lastMinute = await phone.call("POST", items, { title: "Last minute", dueDate, dueMinute: 1439, alertMinutes: 0 })
     const firstMinute = await phone.call("POST", items, { title: "First minute", dueDate, dueMinute: 0, alertMinutes: 0 })
     const listed = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items)
@@ -566,6 +567,7 @@ it.effect("An invalid due time, written or numeric, leaves reminders and their s
       ["Midnight check", 30, { kind: "once", atIso: "2026-12-04T05:30:00.000Z" }],
       ["Noon check", 12 * 60 + 15, { kind: "once", atIso: "2026-12-04T17:15:00.000Z" }],
       ["Evening check", 23 * 60 + 45, { kind: "once", atIso: "2026-12-05T04:45:00.000Z" }],
+      ["Early check", 9 * 60 + 5, { kind: "once", atIso: "2026-12-04T14:05:00.000Z" }],
       ["Last minute", 1439, { kind: "once", atIso: "2026-12-05T04:59:00.000Z" }],
       ["First minute", 0, { kind: "once", atIso: "2026-12-04T05:00:00.000Z" }],
     ],
