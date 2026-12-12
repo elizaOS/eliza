@@ -72,10 +72,17 @@ function formatFiniteCount(value: unknown): string {
   return count === undefined ? "0" : String(count)
 }
 
+function boundOption(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback
+  if (value === Number.POSITIVE_INFINITY) return value
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback
+}
+
 function normalizePlaintext(value: string, maxLength: number): string {
+  const bound = boundOption(maxLength, DEFAULT_ACTIVITY_MAX_LENGTH)
   const normalized = toWellFormedUnicode(value.replace(/\s+/g, " ").trim())
-  if (normalized.length <= maxLength) return normalized
-  return truncateWellFormed(normalized, Math.max(0, maxLength)).trimEnd()
+  if (normalized.length <= bound) return normalized
+  return truncateWellFormed(normalized, bound).trimEnd()
 }
 
 function firstString(
@@ -687,7 +694,7 @@ export function activityEventToPlaintext(
 
 function formatDuration(ms: unknown): string | null {
   const value = readFiniteNumber(ms)
-  if (value === undefined) return null
+  if (value === undefined || value < 0) return null
   if (value < 1000) return `${Math.round(value)}ms`
   const seconds = value / 1000
   if (seconds < 60) {
@@ -856,8 +863,8 @@ export function trajectoryToPlaintext(
 ): string {
   if (!isRecord(input)) return "Trajectory unavailable"
 
-  const maxItems = options.maxItems ?? DEFAULT_TRAJECTORY_MAX_ITEMS
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxItems = boundOption(options.maxItems, DEFAULT_TRAJECTORY_MAX_ITEMS)
+  const maxFieldLength = boundOption(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const trajectory = trajectoryRecordFromInput(input)
   const id = readString(trajectory.id)
     ?? readString(trajectory.trajectoryId)

@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { activityEventToPlaintext, trajectoryToPlaintext } from "../src/activity-plaintext.vibe"
+
+it.effect("a negative duration is not reported and a NaN bound falls back to the default (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const event = { type: "agent_event", stream: "lifecycle", payload: { type: "run_end", success: true, durationMs: -500 } }
+    assert.strictEqual(activityEventToPlaintext(event)?.plaintext, "Run completed")
+    const long = { type: "agent_event", stream: "assistant", payload: { type: "message", text: "x".repeat(300) } }
+    assert.strictEqual(activityEventToPlaintext(long, { maxLength: Number.NaN })?.plaintext.length, 120)
+    const trajectory = trajectoryToPlaintext({ id: "t1", status: "done", events: [{ type: "tool_call", name: "a" }, { type: "tool_call", name: "b" }] }, { maxItems: -1 })
+    assert.strictEqual(trajectory.includes("- a"), true)
+    assert.strictEqual(trajectory.includes("- b"), true)
+  })
