@@ -150,6 +150,9 @@ it.live("Find the networks around me, join one through Android's approval, see w
   const granted = try promise(() => wifi.requestPermissions({ permissions: ["location"] }))
   const offers = try promise(() => wifi.listAvailableNetworks({ joinable: true, maxAge: 0 }))
   const strongestTwo = try promise(() => wifi.listAvailableNetworks({ joinable: true, limit: 2 }))
+  const noneAsked = try promise(() => wifi.listAvailableNetworks({ joinable: true, limit: 0 }))
+  const negativeLimit = try promise(() => wifi.listAvailableNetworks({ joinable: true, limit: -1 }))
+  const nanLimit = try promise(() => wifi.listAvailableNetworks({ joinable: true, limit: Number.NaN }))
   const mistyped = try promise(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2", password: "wrong horse" }))
   const idle = try promise(() => wifi.getConnectivity())
   const joined = try promise(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2", password: "correct horse battery" }))
@@ -193,7 +196,7 @@ it.live("Find the networks around me, join one through Android's approval, see w
   const onHome = { online: true, validated: true, captivePortal: false, ssid: "home" }
   const offline = { online: false, validated: false, captivePortal: false, ssid: null }
   try Effect.try(() => assert.deepStrictEqual(
-    { capabilities, asked, ungranted, granted, offers, strongestTwo, mistyped, idle, joined, online, radio, connected, panel, afterPanel, held, afterHeld, left, afterLeft, portal, signIn, suggested, flagsWithoutInternet, unknownValidation, saved, afterSaved, refused, panelOpens: phone.panelOpens, joins: phone.joins },
+    { capabilities, asked, ungranted, granted, offers, strongestTwo, noneAsked, negativeLimit, nanLimit, mistyped, idle, joined, online, radio, connected, panel, afterPanel, held, afterHeld, left, afterLeft, portal, signIn, suggested, flagsWithoutInternet, unknownValidation, saved, afterSaved, refused, panelOpens: phone.panelOpens, joins: phone.joins },
     {
       capabilities: { sdk: 34, approvedJoin: true, internetPanel: true },
       asked: { location: "prompt" },
@@ -203,6 +206,9 @@ it.live("Find the networks around me, join one through Android's approval, see w
       granted: { location: "granted" },
       offers: { networks: [lab, { ...home, capabilities: "[WPA2][ESS]" }, cafe] },
       strongestTwo: { networks: [lab, { ...home, capabilities: "[WPA2][ESS]" }] },
+      noneAsked: { networks: [] },
+      negativeLimit: { networks: [] },
+      nanLimit: { networks: [] },
       mistyped: { status: "wrongPassword" },
       idle: offline,
       joined: { status: "connected" },
