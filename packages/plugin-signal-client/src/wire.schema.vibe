@@ -4,6 +4,7 @@ import { Schemas as AgentSchemas, type AgentPolicy, type OpKind, type PolicyMode
 import { Schemas as ConversationSchemas, type ChatKind, type RequestState, type SafetyState } from "../gen/signal__conversation.effect.vibe"
 
 const Text = Schema.String
+const NamedText = Schema.String.check(Schema.isPattern(/\S/))
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
 
@@ -41,7 +42,7 @@ export const SignalAttachmentMimeWire = Schema.Literals([
 ])
 
 export const SignalAttachmentWire = Schema.Struct({
-  id: Text,
+  id: NamedText,
   mime: SignalAttachmentMimeWire,
   size: Count,
   fileName: Schema.optionalKey(Text),
@@ -53,7 +54,7 @@ export const SignalAttachmentWire = Schema.Struct({
 })
 
 export const SignalAttachmentDataWire = Schema.Struct({
-  id: Text,
+  id: NamedText,
   mime: SignalAttachmentMimeWire,
   base64: Text,
   fileName: Schema.optionalKey(Text),
@@ -69,7 +70,7 @@ export const SignalReactionWire = Schema.Struct({
 
 export const SignalQuoteWire = Schema.Struct({
   id: Positive,
-  author: Text,
+  author: NamedText,
   text: Text,
 })
 
@@ -78,7 +79,7 @@ export const SignalReceiptStatusWire = Schema.Literals(["sending", "sent", "deli
 export const SignalMessageWire = Schema.Struct({
   id: Positive,
   chat: SignalChatIdWire,
-  senderId: Text,
+  senderId: NamedText,
   senderName: Schema.optionalKey(Text),
   timestamp: Count,
   text: Text,
@@ -97,7 +98,7 @@ export const SignalMessageWire = Schema.Struct({
 })
 
 export const SignalGroupMemberWire = Schema.Struct({
-  aci: Text,
+  aci: NamedText,
   name: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   role: Schema.Literals(["member", "admin"]),
@@ -105,7 +106,7 @@ export const SignalGroupMemberWire = Schema.Struct({
 
 export const SignalChatWire = Schema.Struct({
   chat: SignalChatIdWire,
-  title: Text,
+  title: NamedText,
   kind: ConversationSchemas.ChatKind,
   phone: Schema.optionalKey(Text),
   aci: Schema.optionalKey(Text),
@@ -121,14 +122,14 @@ export const SignalChatWire = Schema.Struct({
   isMember: Schema.Boolean,
   isAdmin: Schema.Boolean,
   adminOnly: Schema.Boolean,
-  description: Schema.optionalKey(Text),
-  inviteLink: Schema.optionalKey(Text),
+  description: Schema.optionalKey(NamedText),
+  inviteLink: Schema.optionalKey(NamedText),
   inviteLinkEnabled: Schema.optionalKey(Schema.Boolean),
   inviteLinkRequiresApproval: Schema.optionalKey(Schema.Boolean),
   pinnedMessageId: Schema.optionalKey(Positive),
   pinnedUntil: Schema.optionalKey(Count),
   memberCount: Schema.optionalKey(Count),
-  members: Schema.optionalKey(Schema.Array(SignalGroupMemberWire)),
+  members: Schema.optionalKey(Schema.Array(SignalGroupMemberWire).check(Schema.makeFilter((members: ReadonlyArray<{ readonly aci: string }>) => new Set(members.map((member) => member.aci)).size === members.length))),
   typing: Schema.optionalKey(Schema.Boolean),
   lastMessage: Schema.optionalKey(SignalMessageWire),
 })
@@ -150,7 +151,7 @@ export const SignalSafetyNumberWire = Schema.Struct({
 })
 
 export const SignalAccountProfileWire = Schema.Struct({
-  aci: Text,
+  aci: NamedText,
   pni: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   displayName: Text,
@@ -182,7 +183,7 @@ export const SignalPinStatusWire = Schema.Struct({
 
 export const SignalGroupInviteLinkWire = Schema.Struct({
   chat: SignalChatIdWire,
-  inviteLink: Text,
+  inviteLink: NamedText,
   enabled: Schema.Boolean,
   requiresApproval: Schema.Boolean,
 })
@@ -236,7 +237,7 @@ export const SignalReadWire = Schema.Struct({
 
 export const SignalPolicyWire = Schema.Struct({
   mode: AgentSchemas.PolicyMode,
-  autoChats: Schema.Array(SignalChatIdWire),
+  autoChats: Schema.Array(SignalChatIdWire).check(Schema.isUnique()),
   allowAutoReact: Schema.Boolean,
   undoWindowMs: Count,
 })
@@ -262,7 +263,9 @@ export const SignalDecisionWire = Schema.Struct({
 })
 
 export const SignalDevicesReplyWire = Schema.Struct({
-  devices: Schema.Array(SignalDeviceWire),
+  devices: Schema.Array(SignalDeviceWire).check(Schema.makeFilter((devices: ReadonlyArray<{ readonly deviceId: number; readonly isPrimary: boolean }>) =>
+    new Set(devices.map((device) => device.deviceId)).size === devices.length &&
+    devices.filter((device) => device.isPrimary).length <= 1)),
 })
 
 export const SignalAccountEventWire = Schema.Union([
