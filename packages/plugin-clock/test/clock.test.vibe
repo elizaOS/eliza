@@ -5,6 +5,7 @@ import { NotificationService, type ActionResult, type AgentNotification, type IA
 import type { ModuleContext } from "@elizaos/agent-host"
 import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
+import { daysMaskOf } from "../src/agent.vibe"
 
 module host {
   import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -116,6 +117,11 @@ async function startAgent(stateDirectory: string, earlierSnapshot?: string, star
 
 const run = <A>(work: A!ClockFailure) => runPromise(work)
 const refusal = (work: unknown!ClockFailure) => runPromise(Effect.map(Effect.flip(work), (failure) => failure._tag === "ClockRefused" ? failure.status : 0))
+
+it('reads tues and thurs as repeat days (spec/clock/alarms.md, "CLOCK_ALARM creates, changes, rings off, deletes and lists my alarms for me")', () => {
+  assert.deepStrictEqual(daysMaskOf(["tues", "thurs"]), { mask: (1 << 2) | (1 << 4) })
+  assert.deepStrictEqual(daysMaskOf(["funday"]), { unknown: ["funday"] })
+})
 
 function journey(name: string, body: (dir: string) => Promise<void>) {
   it.live(name, () => effect {
