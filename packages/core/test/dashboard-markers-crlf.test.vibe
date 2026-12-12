@@ -1,0 +1,28 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { stripDashboardOnlyMarkers } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+it.effect("CRLF dashboard widget blocks degrade to plain text like LF blocks (spec/core/messaging.md, \"Story: Dispatch through a selected connector account\")", effect () => {
+  const checklist = JSON.stringify({ title: "Plan", items: [{ content: "Ship", status: "completed" }] })
+  const workflow = JSON.stringify({ steps: [{ label: "Build", status: "done" }] })
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(`Before\r\n[CHECKLIST]\r\n${checklist}\r\n[/CHECKLIST]\r\nAfter`),
+    "Before\nPlan:\n- [x] Ship\nAfter",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(`[WORKFLOW]\r\n${workflow}\r\n[/WORKFLOW]`),
+    "1. Build — done",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(`[CHECKLIST]\n${checklist}\n[/CHECKLIST]`),
+    "Plan:\n- [x] Ship",
+  )
+  const markerItem = JSON.stringify({
+    title: "Plan",
+    items: [{ content: "Document the [/CHECKLIST] marker", status: "completed" }],
+  })
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(`[CHECKLIST]\n${markerItem}\n[/CHECKLIST]`),
+    "Plan:\n- [x] Document the [/CHECKLIST] marker",
+  )
+})
