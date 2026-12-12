@@ -83,9 +83,15 @@ function formatServable(format: ResponseFormat | undefined): boolean {
 
 function textChars(message: ChatMessage): number {
   const calls = message.role === "assistant" ? message.tool_calls ?? [] : []
+  const reasoning = message.role === "assistant" ? message.reasoning?.length ?? 0 : 0
   const said = typeof message.content === "string" ? message.content.length
     : partsOf(message).reduce((sum, part) => sum + (part.type === "text" ? part.text.length : 0), 0)
-  return calls.reduce((sum, call) => sum + call.function.name.length + call.function.arguments.length, said)
+  const named = message.role === "tool" ? 0 : message.name?.length ?? 0
+  return calls.reduce((sum, call) => sum + call.function.name.length + call.function.arguments.length, said + reasoning + named)
+}
+
+function jsonChars(value: unknown): number {
+  return value === undefined ? 0 : JSON.stringify(value).length
 }
 
 function asked(tokens: number | undefined): TokenAsk {
@@ -99,6 +105,7 @@ export effect function quote(body: ChatRequest, model: Model, workersAi: boolean
     throw refused("ModelUnavailable")
   }
   const chars = body.messages.reduce((sum, message) => sum + textChars(message), 0)
+    + jsonChars(body.tools) + jsonChars(body.tool_choice) + jsonChars(body.response_format)
   const capped = body.max_completion_tokens !== undefined || body.max_tokens !== undefined
   const counts = quoteCounts(chars, heldOutput(capped, limit))
   const wireLimit = wireOutputCap(capped, workersAi, limit)
