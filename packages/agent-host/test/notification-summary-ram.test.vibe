@@ -1,0 +1,20 @@
+// spec/agent/notificationSummaries.md, "Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission"
+import { assert, it } from "@effect/vitest"
+import { createNotificationSummaryCoordinator } from "../src/notifications/summaries.vibe"
+import { scratch } from "./support/kernel.vibe"
+
+it.effect("an unusable free-RAM reading is no RAM, not eligibility (spec/agent/notificationSummaries.md, \"Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission\")", effect () => {
+  const dir = try scratch("notif-ram")
+  const runtime = { getModelRegistrations: () => [], useModel: async () => "" } as never
+  for (const reading of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    const coordinator = try createNotificationSummaryCoordinator({ runtime, stateDirectory: dir.path, freeRamMb: () => reading })
+    const status = try coordinator.status()
+    try Effect.try(() => {
+      assert.strictEqual(status.freeRamMb, 0)
+      assert.strictEqual(status.localEligible, false)
+    })
+  }
+  const coordinator = try createNotificationSummaryCoordinator({ runtime, stateDirectory: dir.path, freeRamMb: () => 2048.9 })
+  const status = try coordinator.status()
+  try Effect.try(() => assert.strictEqual(status.freeRamMb, 2048))
+})
