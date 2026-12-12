@@ -1,0 +1,14 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"
+import { assert, it } from "@effect/vitest"
+import { parseContactDetail } from "../src/bridges/contacts.vibe"
+
+it.effect("a contact detail cannot repeat an entry or forge its display name (spec/os/android/contacts.md, 'Story: Read my contacts only while I am looking at them')", () =>
+  effect {
+    const detail = { id: "5", lookup: "lookup-5", displayName: "Ada", givenName: "Ada", familyName: "", starred: false, phoneNumbers: [{ number: "123", type: "mobile" }], emailAddresses: [{ address: "ada@example.org", type: "home" }], version: "a".repeat(64) }
+    const ok = try parseContactDetail(detail, "5" as never)
+    assert.strictEqual(ok.displayName, "Ada")
+    const dup = parseContactDetail({ ...detail, phoneNumbers: [...detail.phoneNumbers, { number: "123", type: "mobile" }] }, "5" as never) catch (failure) => failure._tag
+    assert.strictEqual(dup, "MalformedContactReply")
+    const forged = parseContactDetail({ ...detail, displayName: "Ada\nForged" }, "5" as never) catch (failure) => failure._tag
+    assert.strictEqual(forged, "MalformedContactReply")
+  })

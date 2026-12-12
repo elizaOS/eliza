@@ -214,20 +214,30 @@ const Page = Schema.Struct({
   more: Schema.Boolean,
   next: Schema.optionalKey(Schema.String.pipe(Schema.refine(isContactCursor))),
 })
+function distinctEntries(entries: ReadonlyArray<{ readonly type: string }>, key: string): boolean {
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    const identity = JSON.stringify([(entry as Record<string, unknown>)[key], entry.type])
+    if (seen.has(identity)) return false
+    seen.add(identity)
+  }
+  return true
+}
+
 const Detail = Schema.Struct({
   id: Id,
-  lookup: text(1024),
-  displayName: text(CONTACT_MAX_NAME),
+  lookup: cleanText(1024),
+  displayName: Schema.String.check(Schema.isMaxLength(CONTACT_MAX_NAME)).check(Schema.makeFilter((value: string) => !CONTROL.test(value))),
   givenName: Schema.String.pipe(Schema.refine(namePart)),
   familyName: Schema.String.pipe(Schema.refine(namePart)),
   notes: Schema.optionalKey(Schema.String.pipe(Schema.refine(notesText))),
   starred: Schema.Boolean,
   phoneNumbers: Schema.mutable(
     Schema.Array(Schema.Struct({ number: cleanText(CONTACT_MAX_NUMBER), type: Schema.String.pipe(Schema.refine(isPhoneType)) })),
-  ).check(Schema.isMaxLength(CONTACT_MAX_FIELDS)),
+  ).check(Schema.isMaxLength(CONTACT_MAX_FIELDS)).check(Schema.makeFilter((entries) => distinctEntries(entries, "number"))),
   emailAddresses: Schema.mutable(
     Schema.Array(Schema.Struct({ address: cleanText(CONTACT_MAX_ADDRESS), type: Schema.String.pipe(Schema.refine(isEmailType)) })),
-  ).check(Schema.isMaxLength(CONTACT_MAX_FIELDS)),
+  ).check(Schema.isMaxLength(CONTACT_MAX_FIELDS)).check(Schema.makeFilter((entries) => distinctEntries(entries, "address"))),
   version: Version,
 })
 const Saved = Schema.Union([
