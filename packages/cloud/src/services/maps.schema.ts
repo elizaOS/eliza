@@ -142,7 +142,11 @@ export const MapsTransitDetails = Schema.Struct({
   arrivalTime: Schema.optionalKey(instant),
   stopCount: Schema.optionalKey(nonNegative),
   color: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/))),
-});
+}).check(
+  Schema.makeFilter((transit: { readonly departureTime?: string; readonly arrivalTime?: string }) =>
+    transit.departureTime === undefined || transit.arrivalTime === undefined
+    || Date.parse(transit.arrivalTime) >= Date.parse(transit.departureTime)),
+);
 export type MapsTransitDetails = typeof MapsTransitDetails.Type;
 
 export const MapsRouteStep = Schema.Struct({
