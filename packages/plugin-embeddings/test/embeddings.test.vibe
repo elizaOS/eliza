@@ -446,6 +446,14 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
       })
       const defaultWidthVector = await handleTextEmbedding(implicitWidthRuntime, "implicit width")
 
+      const { runtime: queryRuntime } = makeRuntime({
+        EMBEDDING_BASE_URL: `${server.baseUrl}/v1/?api-version=2024-02-01#section`,
+        EMBEDDING_MODEL: "query-model",
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      const queryVector = await handleTextEmbedding(queryRuntime, "query base")
+
       await flushMicrotasks()
 
       assert.strictEqual(singleVector.length, 384)
@@ -454,11 +462,13 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
       assert.strictEqual(defaultWidthVector.length, 1536)
       assert.strictEqual(defaultWidthVector[0], 7)
 
-      assert.strictEqual(server.requests.length, 3)
-      for (const req of server.requests) {
+      assert.strictEqual(queryVector[0], 5)
+      assert.strictEqual(server.requests.length, 4)
+      for (const req of server.requests.slice(0, 3)) {
         assert.strictEqual(req.path, "/embeddings")
         assert.strictEqual(LONE_SURROGATE_ESCAPE.test(req.body), false)
       }
+      assert.strictEqual(server.requests[3]!.path, "/v1/embeddings?api-version=2024-02-01")
       const singleWire = parseJson<Record<string, unknown>>(server.requests[0]!.body)
       const batchWire = parseJson<Record<string, unknown>>(server.requests[1]!.body)
       const implicitWire = parseJson<Record<string, unknown>>(server.requests[2]!.body)
