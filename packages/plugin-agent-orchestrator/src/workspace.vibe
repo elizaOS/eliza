@@ -207,6 +207,9 @@ export effect function captureWorkspaceChangeSet(
   workdir: string,
   baseline?: GitBaselineSnapshot,
 ): WorkspaceChangeSet!WorkspaceOperationError {
+  if (baseline && !baseline.sha) {
+    throw new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_BASELINE_UNAVAILABLE", reason: "The original workspace changes could not be determined." })
+  }
   const branch = tryPromise({
     try: () => execGit(["rev-parse", "--abbrev-ref", "HEAD"], workdir).then((r) => r.stdout.trim() || "HEAD"),
     catch: () => "HEAD",

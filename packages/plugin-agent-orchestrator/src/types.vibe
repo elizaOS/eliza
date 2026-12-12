@@ -451,7 +451,7 @@ export interface ChildSession {
 }
 
 export error ChildSessionFailure { childId: string; reason: string; acceptance?: "rejected" | "unknown" }
-export error SessionCapError { activeWorkers: number; maxWorkers: number; reason: string; acceptance?: "rejected" | "unknown" }
+export error SessionCapError { activeWorkers: number; maxWorkers: number; reason: string; acceptance?: "rejected" | "unknown"; sessionId?: string }
 export error AdmissionQueueFullError { queuedCount: number; maxQueue: number; reason: string }
 export error RecoveryConflictError { taskId: string; reason: string }
 export error WaveConcurrencyCapError { waveId: string; activeLanes: number; maxParallel: number }

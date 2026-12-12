@@ -77,10 +77,12 @@ import {
   type AgentType,
   type ApprovalPreset,
   ChildSessionFailure,
+  SessionCapError,
   type OrchestratorTaskDocument,
   type OrchestratorTaskStatus,
   type SessionInfo,
   type SpawnOptions,
+  type SpawnResult,
 } from "./types.vibe"
 
 export const SUPPORTED_OPS = [
@@ -234,7 +236,7 @@ function buildReceipt(op: TaskOp | "unknown", resourceId: string, outcome: "appl
     observedAt: nowIso,
   }
   if (outcome === "applied") {
-    const accepted = ["spawn_agent", "send", "stop_agent", "cancel", "manage_issues"].includes(op)
+    const accepted = ["create", "spawn_agent", "send", "stop_agent", "cancel", "manage_issues"].includes(op)
     return { ...base, outcome: "applied", commit: { kind: accepted ? "provider_accepted" : "durable", id: resourceId, committedAt: nowIso } }
   }
   if (outcome === "noop") {
@@ -244,8 +246,10 @@ function buildReceipt(op: TaskOp | "unknown", resourceId: string, outcome: "appl
   return { ...base, outcome: "failed", failure: { ...failure, retryable: false } }
 }
 
-function failResult(op: TaskOp | "unknown", code: string, message: string, child?: ChildSessionFailure): ActionResult {
-  const target = child ? { sessionId: child.childId, acceptance: child.acceptance ?? "unknown" } : undefined
+type FailureTarget = ChildSessionFailure | { sessionId: string; taskId?: string; acceptance: "unknown" | "rejected" }
+
+function failResult(op: TaskOp | "unknown", code: string, message: string, child?: FailureTarget): ActionResult {
+  const target = child && "childId" in child ? { sessionId: child.childId, acceptance: child.acceptance ?? "unknown" } : child
   return {
     success: false,
     text: message,
@@ -339,6 +343,36 @@ async function selectAdapter(runtime: IAgentRuntime, acp: AcpService, bag: Bag) 
 
 const laneDependencies = Schema.Record(Schema.String, Schema.Array(Schema.String))
 
+type SpawnFailure = {
+  readonly sessionId?: string
+  readonly acceptance: "unknown" | "rejected"
+  readonly code: string
+  readonly reason: string
+}
+
+type LaneAttempt = { readonly laneId: string } & (
+  | (SpawnResult & { readonly ok: true; readonly output?: string })
+  | (SpawnFailure & { readonly ok: false; readonly label: string; readonly agentType: AgentType; readonly workdir: string; readonly status: "errored" | "refused" })
+)
+
+effect function spawnForTask(acp: AcpService, tasks: OrchestratorTaskService | undefined, opts: SpawnOptions): (SpawnResult | { failure: SpawnFailure })!! {
+  const result = acp.spawnSessionEffect(opts) catch (cause) => {
+    const session = cause instanceof SessionCapError && cause.sessionId ? cause : undefined
+    const acceptance = session ? session.acceptance ?? "unknown" : "rejected"
+    const { code, reason } = failureOf(cause, "SPAWN_FAILED")
+    return { failure: {
+      code, sessionId: session?.sessionId, acceptance,
+      reason: acceptance === "unknown" ? "First prompt delivery is unconfirmed. Check the workspace before retrying." : reason,
+    } satisfies SpawnFailure }
+  }
+  const id = "failure" in result ? result.failure.sessionId : result.queued ? undefined : result.sessionId
+  if (id && opts.taskId && tasks && !tasks.getTask(opts.taskId)?.sessions.some((s) => s.sessionId === id)) {
+    const session = acp.getSession(id)
+    if (session) tasks.attachSession(opts.taskId, session)
+  }
+  return result
+}
+
 async function handleCreate(
   runtime: IAgentRuntime,
   acp: AcpService,
@@ -426,20 +460,7 @@ async function runCreateLanes(
   const completedLaneIds = new Set<string>()
   const capHeld = new Map<string, string>()
   const remaining = [...plan.lanes]
-  const spawned: Array<{
-    readonly laneId: string
-    readonly sessionId: string
-    readonly agentType: string
-    readonly workdir: string
-    readonly status: string
-    readonly label: string
-    readonly ok: boolean
-    readonly queued?: boolean
-    readonly output?: string
-    readonly stopReason?: string
-    readonly code?: string
-    readonly reason?: string
-  }> = []
+  const spawned: LaneAttempt[] = []
   const unfinishedLanes: LaneSpec[] = []
   let waveIndex = 0
   while (remaining.length > 0 && waveIndex < plan.lanes.length + 1) {
@@ -468,7 +489,7 @@ async function runCreateLanes(
         overBudget.push(candidate)
         spawned.push({
           laneId: candidate.id,
-          sessionId: `refused-${candidate.id}`,
+          acceptance: "rejected",
           agentType,
           workdir,
           status: "refused",
@@ -491,31 +512,19 @@ async function runCreateLanes(
       takenLabels.push(label)
       return { laneId: lane.id, label }
     })
-    const waveResults = await runPromise(dispatchParallelBatch(waveLanes, plan.maxParallel, (lane) => effect {
+    const waveResults = await runPromise(dispatchParallelBatch(waveLanes, plan.maxParallel, effect (lane): LaneAttempt!! => {
       const label = waveLabels.find((entry) => entry.laneId === lane.id)?.label ?? lane.id
-      const res = acp.spawnSessionEffect(buildSpawnOptionsFromBag(bag, message, {
+      const res = try spawnForTask(acp, tasks, buildSpawnOptionsFromBag(bag, message, {
         agentType,
         workdir,
         task: lane.task,
         label,
         taskId: doc?.task.id,
-      }, doc, plan.lanes.length === 1)) catch (failure) => ({ failure: failureOf(failure, "SPAWN_FAILED") })
+      }, doc, plan.lanes.length === 1))
       if ("failure" in res) {
-        return { laneId: lane.id, sessionId: `err-${lane.id}`, agentType, workdir, status: "errored", label, ok: false, ...res.failure }
+        return { laneId: lane.id, agentType, workdir, status: res.failure.sessionId ? "errored" : "refused", label, ok: false, ...res.failure }
       }
-      if (res.queued) {
-        return { laneId: lane.id, sessionId: res.sessionId, agentType: res.agentType, workdir: res.workdir, status: res.status, label: res.label, ok: true, queued: true }
-      }
-      if (doc && tasks && !tasks.getTask(doc.task.id)?.sessions.some((s) => s.sessionId === res.sessionId)) {
-        tasks.attachSession(doc.task.id, {
-          id: res.sessionId,
-          agentType: res.agentType,
-          label: res.label,
-          status: res.status,
-          workdir: res.workdir,
-        })
-      }
-      return { laneId: lane.id, sessionId: res.sessionId, agentType: res.agentType, workdir: res.workdir, status: res.status, label: res.label, ok: true, stopReason: res.stopReason, output: cleanForChat(acp.lastTurnOutput(res.sessionId), 1_500) }
+      return { ...res, laneId: lane.id, ok: true, output: res.queued ? undefined : cleanForChat(acp.lastTurnOutput(res.sessionId), 1_500) }
     }))
     for (const item of waveResults) {
       spawned.push(item)
@@ -528,7 +537,8 @@ async function runCreateLanes(
         runSync(effect {
           return waves.stepWave(waveId, { type: "failLane" }) catch () => undefined
         })
-      } else {
+      }
+      if (item.ok ? item.stopReason !== "end_turn" : item.acceptance === "unknown") {
         const lane = waveLanes.find((l) => l.id === item.laneId)
         if (lane) unfinishedLanes.push(lane)
       }
@@ -539,7 +549,7 @@ async function runCreateLanes(
     }
     if (remaining.length > 0) {
       for (const result of waveResults) {
-        if (result.stopReason !== "end_turn" || !result.ok) continue
+        if (!result.ok || result.stopReason !== "end_turn") continue
         if (await acp.finishSession(result.sessionId, "completed")) {
           tasks?.syncSessionStatus(result.sessionId, "completed")
           spawned[spawned.indexOf(result)] = { ...result, status: "completed" }
@@ -548,11 +558,9 @@ async function runCreateLanes(
     }
   }
   const succeeded = spawned.filter((s) => s.ok)
-  if (succeeded.length === 0) {
-    if (doc) tasks?.deleteTask(doc.task.id)
-    const first = spawned.find((s) => s.code)
-    return failResult("create", first?.code ?? "ALL_LANES_FAILED", first?.reason ?? "No coding sessions could be spawned.")
-  }
+  const failed = spawned.find((s) => !s.ok)
+  const admitted = spawned.filter((s) => s.sessionId).length
+  if (doc && !admitted) tasks?.deleteTask(doc.task.id)
   if (baseline?.sha && completedLaneIds.size === plan.lanes.length) {
     await runPromise(effect {
       const changes = captureWorkspaceChangeSet(workdir, baseline) catch () => undefined
@@ -563,27 +571,42 @@ async function runCreateLanes(
       if (finalStatus && finalStatus !== session.status) spawned[spawned.indexOf(session)] = { ...session, status: finalStatus }
     }
   }
-  const current = doc ? tasks?.getTask(doc.task.id) ?? doc : undefined
-  const widgetLine = doc ? `[TASK:${doc.task.id}]${doc.task.title}[/TASK]` : ""
+  const current = doc && admitted ? tasks?.getTask(doc.task.id) ?? doc : undefined
+  const widgetLine = current ? `[TASK:${current.task.id}]${current.task.title}[/TASK]` : ""
   const queued = succeeded.filter((session) => session.queued).length
-  const summaryLines = spawned.map((s) => `- ${s.label} (${s.sessionId}) [${s.agentType}] ${s.queued ? "queued" : s.status}${s.stopReason ? ` (${s.stopReason})` : ""}${s.reason ? `: ${s.reason}` : ""}${s.output ? `\n${s.output}` : ""}`)
+  const summaryLines = spawned.map((s) => {
+    const label = `- ${s.label}${s.sessionId ? ` (${s.sessionId})` : ""} [${s.agentType}]`
+    return s.ok
+      ? `${label} ${s.queued ? "queued" : s.status}${s.stopReason ? ` (${s.stopReason})` : ""}${s.output ? `\n${s.output}` : ""}`
+      : `${label} ${s.status}: ${s.reason}`
+  })
   const notLaunched = remaining.map((lane) => {
     const held = capHeld.get(lane.id)
     if (held) return `- ${lane.id} not launched: ${held}`
     return `- ${lane.id} not launched: waits on ${lane.dependencies.filter((dep) => !completedLaneIds.has(dep)).join(", ") || "a lane sharing its file scope"} that did not complete`
   })
-  const text = [widgetLine, `Started ${succeeded.length - queued}/${plan.lanes.length} session(s), queued ${queued}.`, ...summaryLines, ...notLaunched].filter(Boolean).join("\n")
-  const resourceId = doc?.task.id ?? succeeded[0]!.sessionId
+  const text = [widgetLine, `Started ${admitted - queued}/${plan.lanes.length} session(s), queued ${queued}.`, ...summaryLines, ...notLaunched].filter(Boolean).join("\n")
+  const success = succeeded.length > 0
+  const partial = success && succeeded.length < plan.lanes.length
+  const error = success ? undefined : failed?.code ?? "ALL_LANES_FAILED"
   return {
-    success: true,
+    success,
+    ...(error ? { error } : {}),
     text,
-    effectReceipts: [buildReceipt("create", resourceId, "applied")],
+    effectReceipts: spawned.map((s) => s.ok
+      ? buildReceipt("create", s.sessionId, "applied")
+      : buildReceipt("create", s.sessionId ?? s.laneId, { code: s.code, acceptance: s.acceptance })),
     promptData: {
       op: "create",
-      taskId: doc?.task.id,
+      ...(error ? { ok: false, code: error, message: failed?.reason } : {}),
+      partial,
+      taskId: current?.task.id,
       taskStatus: current?.task.status,
       wavesExecuted: waveIndex,
-      sessions: spawned.map((s) => ({ laneId: s.laneId, id: s.sessionId, label: s.label, agentType: s.agentType, status: s.status, queued: s.queued, stopReason: s.stopReason, output: s.output, failure: s.reason })),
+      sessions: spawned.map((s) => ({
+        laneId: s.laneId, id: s.sessionId, label: s.label, agentType: s.agentType, status: s.status,
+        ...(s.ok ? { queued: s.queued, stopReason: s.stopReason, output: s.output } : { code: s.code, failure: s.reason, acceptance: s.acceptance }),
+      })),
       notLaunchedLaneIds: remaining.map((lane) => lane.id),
       capHeldLaneIds: remaining.filter((lane) => capHeld.has(lane.id)).map((lane) => lane.id),
     },
@@ -615,27 +638,19 @@ async function handleSpawnAgent(
   const label = strParam(bag, "label") ?? pickSubAgentName(acp.listSessions().map((s) => s.label))
   const doc = existing ?? tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
   if (doc && !tasks?.getTask(doc.task.id)) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")
-  const spawned = await runPromise(effect {
-    return acp.spawnSessionEffect(buildSpawnOptionsFromBag(bag, message, {
-      agentType,
-      workdir,
-      task: taskText,
-      label,
-      taskId: doc?.task.id,
-    }, doc, !existing)) catch (failure) => ({ failure: failureOf(failure, "SPAWN_FAILED") })
-  })
+  const spawned = await runPromise(spawnForTask(acp, tasks, buildSpawnOptionsFromBag(bag, message, {
+    agentType,
+    workdir,
+    task: taskText,
+    label,
+    taskId: doc?.task.id,
+  }, doc, !doc?.task.completionCoordinatorSessionId)))
   if ("failure" in spawned) {
-    if (doc && !existing) tasks?.deleteTask(doc.task.id)
-    return failResult("spawn_agent", spawned.failure.code, spawned.failure.reason)
-  }
-  if (doc && tasks && !spawned.queued && !tasks.getTask(doc.task.id)?.sessions.some((s) => s.sessionId === spawned.sessionId)) {
-    tasks.attachSession(doc.task.id, {
-      id: spawned.sessionId,
-      agentType: spawned.agentType,
-      label: spawned.label,
-      status: spawned.status,
-      workdir: spawned.workdir,
-    })
+    const { code, reason, sessionId, acceptance } = spawned.failure
+    if (!sessionId && doc && !existing) tasks?.deleteTask(doc.task.id)
+    return sessionId
+      ? failResult("spawn_agent", code, `Session ${sessionId}: ${reason}`, { sessionId, acceptance, taskId: doc?.task.id })
+      : failResult("spawn_agent", code, reason)
   }
   const output = cleanForChat(acp.lastTurnOutput(spawned.sessionId))
   return {
