@@ -59,7 +59,9 @@ function offers(found: readonly (WiFiNetwork & { security: WiFiSecurity })[], op
   const byRow = new Map(found.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
   const strongest = offeredRows([...byRow.keys()], options?.joinable === true).flatMap((row) => byRow.get(row) ?? []).sort((a, b) => b.rssi - a.rssi)
   const limit = options?.limit
-  return { networks: limit !== undefined && limit > 0 ? strongest.slice(0, limit) : strongest }
+  // A stated limit bounds the list even at zero; an unreadable limit bounds it to
+  // nothing instead of silently returning every network.
+  return { networks: limit === undefined || limit === Number.POSITIVE_INFINITY ? strongest : strongest.slice(0, Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0) }
 }
 
 function reported(read: ConnectivityResult): ConnectivityResult {

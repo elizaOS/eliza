@@ -1,0 +1,14 @@
+// spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../src/bridges/wifi.vibe"
+
+it.effect("a wifi scan limit bounds the offered networks (spec/os/android/wifi.md, 'A scan offers one row per disclosed network name, the strongest usable one')", () =>
+  effect {
+    const row = (ssid: string, rssi: number) => ({ ssid, bssid: "02:00:00:00:00:01", rssi, frequency: 5180, capabilities: "[ESS]", secured: false, security: "open" as const })
+    const client = wifiClient({ listAvailableNetworks: async () => ({ networks: [row("a", -40), row("b", -50), row("c", -60)] }) } as never)
+    assert.strictEqual((try promise(() => client.listAvailableNetworks({ limit: 0 }))).networks.length, 0)
+    assert.strictEqual((try promise(() => client.listAvailableNetworks({ limit: -1 }))).networks.length, 0)
+    assert.strictEqual((try promise(() => client.listAvailableNetworks({ limit: Number.NaN }))).networks.length, 0)
+    assert.strictEqual((try promise(() => client.listAvailableNetworks({ limit: 2.9 }))).networks.length, 2)
+    assert.strictEqual((try promise(() => client.listAvailableNetworks())).networks.length, 3)
+  })
