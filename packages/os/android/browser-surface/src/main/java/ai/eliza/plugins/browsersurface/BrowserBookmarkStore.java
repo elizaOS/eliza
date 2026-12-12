@@ -1,7 +1,6 @@
 package ai.eliza.plugins.browsersurface;
 
 import android.content.SharedPreferences;
-import android.net.Uri;
 import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -41,15 +40,7 @@ public final class BrowserBookmarkStore {
 
   /** HTTPS with a host, no user info, no whitespace or control characters, at most 4096 chars. */
   public static boolean valid(String value) {
-    if (value == null || value.isEmpty() || value.length() > 4096
-        || value.matches("(?s).*[\\x00-\\x20\\x7f].*")) return false;
-    try {
-      Uri uri = Uri.parse(value);
-      return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
-          && uri.getUserInfo() == null;
-    } catch (Exception invalid) {
-      return false;
-    }
+    return BrowserSessionPolicy.validBookmark(value);
   }
 
   /** Saved bookmarks, newest first. Throws when the record is damaged or cannot be opened. */
