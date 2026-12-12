@@ -1,0 +1,26 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { parseScheduledAtIso, resolveScheduledAtIsoInTimeZoneOrThrow } from "../src/services/trigger-scheduling.vibe"
+
+it('a scheduled time on a day that does not exist is not moved to a real day (spec/core/services.md, "Story: Acquire a declared service")', () => {
+  assert.strictEqual(parseScheduledAtIso("2026-02-30T10:00:00Z"), null)
+  assert.strictEqual(parseScheduledAtIso("2026-04-31T10:00:00Z"), null)
+  assert.strictEqual(parseScheduledAtIso("2025-02-29T10:00:00Z"), null)
+  assert.strictEqual(parseScheduledAtIso("2026-02-30"), null)
+  assert.strictEqual(
+    parseScheduledAtIso("2024-02-29T10:00:00Z"),
+    Date.parse("2024-02-29T10:00:00Z"),
+  )
+  assert.strictEqual(
+    parseScheduledAtIso("2026-01-15T10:00:00Z"),
+    Date.parse("2026-01-15T10:00:00Z"),
+  )
+  assert.strictEqual(
+    resolveScheduledAtIsoInTimeZoneOrThrow("2026-02-30T10:00", "Asia/Jakarta"),
+    "2026-02-30T10:00",
+  )
+  assert.strictEqual(
+    resolveScheduledAtIsoInTimeZoneOrThrow("2026-01-15T10:00", "Asia/Jakarta"),
+    "2026-01-15T03:00:00.000Z",
+  )
+})

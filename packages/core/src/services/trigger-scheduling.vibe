@@ -356,6 +356,18 @@ export function computeNextCronRunAtMs(
 
 const OFFSETLESS_ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
 
+const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?=$|[T ])/
+
+function hasRealCalendarDate(value: string): boolean {
+  const matched = ISO_DATE_PREFIX.exec(value.trim())
+  if (matched === null) return true
+  const year = Number(matched[1])
+  const month = Number(matched[2])
+  const day = Number(matched[3])
+  const check = new Date(utcDateMs(year, month - 1, day))
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day
+}
+
 error InvalidTimeZone { message: string }
 
 effect function resolveScheduledAtIsoInTimeZone(
@@ -363,7 +375,7 @@ effect function resolveScheduledAtIsoInTimeZone(
   timezone: string,
 ): string!InvalidTimeZone {
   const trimmed = scheduledAtIso.trim()
-  if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed)) return scheduledAtIso
+  if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed) || !hasRealCalendarDate(trimmed)) return scheduledAtIso
   const wallMs = Date.parse(`${trimmed}Z`)
   if (!Number.isFinite(wallMs)) return scheduledAtIso
   const formatter = buildTzFormatter(timezone)
@@ -384,6 +396,7 @@ effect function resolveScheduledAtIsoInTimeZone(
 export const resolveScheduledAtIsoInTimeZoneOrThrow = thrown(failingAs(RangeError, resolveScheduledAtIsoInTimeZone))
 
 export function parseScheduledAtIso(scheduledAtIso: string): number | null {
+  if (!hasRealCalendarDate(scheduledAtIso)) return null
   const timestamp = Date.parse(scheduledAtIso)
   if (!Number.isFinite(timestamp)) return null
   return timestamp
