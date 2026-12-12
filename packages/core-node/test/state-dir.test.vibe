@@ -13,6 +13,8 @@ it('resolveStateDir honors getHome for tilde paths, expands tilde in XDG_STATE_H
     [
       resolveStateDir({ ELIZA_STATE_DIR: "~/custom-state" }, fakeHome),
       resolveStateDir({ XDG_STATE_HOME: "~/xdg-state" }, fakeHome),
+      resolveStateDir({ XDG_STATE_HOME: "relative/state" }, fakeHome),
+      resolveStateDir({ XDG_STATE_HOME: "../escape" }, fakeHome),
       resolveStateDir({ ELIZA_NAMESPACE: "../../escape" }, fakeHome),
       getElizaNamespace({ ELIZA_NAMESPACE: "../escape" }),
       getElizaNamespace({ ELIZA_NAMESPACE: "nested/ns" }),
@@ -34,6 +36,8 @@ it('resolveStateDir honors getHome for tilde paths, expands tilde in XDG_STATE_H
     [
       "/tmp/eliza-test-home/custom-state",
       "/tmp/eliza-test-home/xdg-state/eliza",
+      "/tmp/eliza-test-home/.local/state/eliza",
+      "/tmp/eliza-test-home/.local/state/eliza",
       "/tmp/eliza-test-home/.local/state/eliza",
       "eliza",
       "eliza",
