@@ -38,6 +38,10 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
     assert.isTrue(relative.due)
     assert.isTrue(insideWindow.due)
     assert.isFalse(outsideWindow.due)
+    const invertedWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 2000, windowEndMs: now + 1000 }, now)
+    assert.isFalse(invertedWindow.due)
+    assert.isNull(invertedWindow.nextFireAtMs)
+    assert.strictEqual(outsideWindow.nextFireAtMs, now + 1000)
   })
 })
 

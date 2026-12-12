@@ -191,7 +191,7 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
   }
   if (spec.kind === "during_window") {
-    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+    return { due, nextFireAtMs: spec.windowEndMs >= spec.windowStartMs && nowMs < spec.windowStartMs ? spec.windowStartMs : null }
   }
   return { due, nextFireAtMs: null }
 }
