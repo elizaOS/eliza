@@ -80,20 +80,42 @@ function replaceDashboardBlocks(
   kind: "CHECKLIST" | "WORKFLOW",
   render: (body: string) => string,
 ): string {
-  const opening = `[${kind}]\n`
-  const closing = `\n[/${kind}]`
+  const opening = `[${kind}]`
+  const closing = `[/${kind}]`
   const chunks: string[] = []
   let cursor = 0
-  while (cursor < text.length) {
-    const start = text.indexOf(opening, cursor)
+  let searchFrom = 0
+  while (searchFrom < text.length) {
+    const start = text.indexOf(opening, searchFrom)
     if (start < 0) break
-    const end = text.indexOf(closing, start + opening.length)
-    if (end < 0) break
+    const bodyStart = start + opening.length
+    const newlineLength = text.startsWith("\r\n", bodyStart)
+      ? 2
+      : text[bodyStart] === "\n" || text[bodyStart] === "\r"
+      ? 1
+      : 0
+    if (newlineLength === 0) {
+      searchFrom = bodyStart
+      continue
+    }
+    const closeStart = text.indexOf(closing, bodyStart + newlineLength)
+    if (closeStart < 0) break
+    const beforeClose = text.slice(bodyStart + newlineLength, closeStart)
+    const bodyEnd = beforeClose.endsWith("\r\n")
+      ? closeStart - 2
+      : beforeClose.endsWith("\n") || beforeClose.endsWith("\r")
+      ? closeStart - 1
+      : -1
+    if (bodyEnd < 0) {
+      searchFrom = bodyStart
+      continue
+    }
     chunks.push(
       text.slice(cursor, start),
-      render(text.slice(start + opening.length, end)),
+      render(text.slice(bodyStart + newlineLength, bodyEnd)),
     )
-    cursor = end + closing.length
+    cursor = closeStart + closing.length
+    searchFrom = cursor
   }
   if (chunks.length === 0) return text
   chunks.push(text.slice(cursor))
@@ -111,6 +133,7 @@ export function stripDashboardOnlyMarkers(text: string): string {
     return text
   }
   return degradeWidgetBlocks(text)
+    .replace(/\r\n?/g, "\n")
     .replace(DASHBOARD_CONFIG_MARKER_RE, "")
     .replace(DASHBOARD_CONNECTOR_MARKER_RE, "")
     .replace(DASHBOARD_BACKGROUND_MARKER_RE, "")
