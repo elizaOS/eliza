@@ -502,7 +502,7 @@ module node {
       await response.body?.cancel().catch(() => undefined)
       throw new Error(`HTTP ${response.status}`)
     }
-    const contentType = (response.headers.get("content-type") ?? "application/octet-stream")
+    const contentType = (response.headers.get("content-type") ?? "")
       .split(";")[0]!
       .trim()
       .toLowerCase()
@@ -572,7 +572,7 @@ module node {
           const rawCt = Array.isArray(res.headers["content-type"])
             ? res.headers["content-type"][0]
             : res.headers["content-type"]
-          const contentType = (rawCt ?? "application/octet-stream").split(";")[0]!.trim().toLowerCase()
+          const contentType = (rawCt ?? "").split(";")[0]!.trim().toLowerCase()
           const chunks: Buffer[] = []
           let total = 0
           res.on("data", (chunk: Buffer) => {
@@ -635,7 +635,7 @@ export async function fetchMediaDataSafe(
             timeoutMs,
           )
         : await fetchBoundedBytes(resolved.url, maxBytes, timeoutMs, options.fetchImpl)
-    const mime = fetched.contentType || attachment.contentType?.toLowerCase() || ""
+    const mime = fetched.contentType || attachment.contentType?.split(";")[0]!.trim().toLowerCase() || ""
     if (!ALLOWED_MEDIA_MIME.has(mime)) {
       throw new ElizaError(`Unsupported X media type: ${mime || "unknown"}`, {
         code: "X_MEDIA_TYPE_UNSUPPORTED",
