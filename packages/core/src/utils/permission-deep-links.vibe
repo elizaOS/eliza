@@ -37,7 +37,7 @@ const MAC_DEEP_LINKS: Record<PermissionId, string> = {
 }
 
 export function getMacPermissionDeepLink(id: PermissionId): string {
-  return MAC_DEEP_LINKS[id] ?? ROOT_PRIVACY
+  return Object.hasOwn(MAC_DEEP_LINKS, id) ? MAC_DEEP_LINKS[id] : ROOT_PRIVACY
 }
 
 module node {
