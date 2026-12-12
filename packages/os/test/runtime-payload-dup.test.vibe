@@ -1,0 +1,17 @@
+// spec/os/build/runtimePayload.md, "A Node runtime file is used only when it matches its ABI's lock entry"
+import { assert, it } from "@effect/vitest"
+import { NodeLockFile, PayloadInventory } from "../src/build/runtime-payload.schema.vibe"
+const hex = "a".repeat(64)
+const entry = { abi: "arm64-v8a", sha256: hex, archiveSha256: hex, url: "https://example.com/node.tar.gz" }
+const lock = (entries: unknown) => ({ version: "26.1.0", ndk: "27.0.0", apiLevel: 35, sourceSha256: hex, buildCommit: "b".repeat(40), entries })
+const file = { path: "agent.mjs", sha256: hex, size: 10 }
+it.effect("A node lock naming one ABI twice, or an inventory naming one path twice, is refused (spec/os/build/runtimePayload.md, \"A Node runtime file is used only when it matches its ABI's lock entry\")", effect () => {
+  const readLock = Schema.decodeUnknownOption(NodeLockFile, { onExcessProperty: "error" })
+  const readInventory = Schema.decodeUnknownOption(PayloadInventory, { onExcessProperty: "error" })
+  try Effect.try(() => assert.deepStrictEqual([
+    readLock(lock([entry]))._tag, readLock(lock([]))._tag,
+    readLock(lock([entry, { ...entry, sha256: "c".repeat(64) }]))._tag,
+    readInventory({ schema: 1, files: [file] })._tag,
+    readInventory({ schema: 1, files: [file, { ...file, size: 11 }] })._tag,
+  ], ["Some", "None", "None", "Some", "None"]))
+})
