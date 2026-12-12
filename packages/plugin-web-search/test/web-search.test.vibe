@@ -185,6 +185,9 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(
       webSearchSourceUrls("Bracketed: [https://example.com/a] and {https://example.net/b}; balanced https://example.org/c_[d]"),
     ).toEqual(["https://example.com/a", "https://example.net/b", "https://example.org/c_[d]"])
+    expect(
+      webSearchSourceUrls("Wow: https://example.com/story! Really? https://example.net/guide? Next: https://example.org/a:"),
+    ).toEqual(["https://example.com/story", "https://example.net/guide", "https://example.org/a"])
 
     const decoded = JSON.stringify({
       results: [
