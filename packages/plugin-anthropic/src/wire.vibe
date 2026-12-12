@@ -89,7 +89,7 @@ export function imageSourceForWire(
     return { type: "url", url: input.toString() }
   }
   if (input instanceof URL) {
-    return { type: "base64", media_type: normalizeImageMediaType(mediaType), data: "" }
+    throw new Error(`Unsupported image URL scheme: ${input.protocol}`)
   }
   if (input instanceof Uint8Array) {
     return {

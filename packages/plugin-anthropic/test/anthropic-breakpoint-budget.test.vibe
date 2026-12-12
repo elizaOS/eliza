@@ -30,5 +30,5 @@ it('Spend cache breakpoints only on real segments (spec/anthropic/index.md, "Pro
   assert.deepStrictEqual(blocks[0]?.cache_control, { type: "ephemeral" })
   assert.strictEqual(blocks[1]?.cache_control, undefined)
   assert.strictEqual(imageSourceForWire(new URL("https://example.com/a.png")).type, "url")
-  assert.notStrictEqual(imageSourceForWire(new URL("file:///tmp/a.png")).type, "url")
+  assert.throws(() => imageSourceForWire(new URL("file:///tmp/a.png")), /Unsupported image URL scheme: file:/)
 })
