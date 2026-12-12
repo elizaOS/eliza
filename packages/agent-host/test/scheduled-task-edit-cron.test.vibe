@@ -1,0 +1,27 @@
+// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"
+import { assert, it } from "@effect/vitest"
+import { scheduledTaskRoutes, type ScheduledTaskPort, type ScheduledTaskRow } from "../src/schedule/scheduled-task-routes.vibe"
+const row: ScheduledTaskRow = {
+  taskId: "task-1", kind: "reminder", ownerVisible: true, promptInstructions: "Stretch",
+  trigger: { kind: "manual" }, metadata: {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined,
+}
+const port: ScheduledTaskPort = {
+  list: () => [row] as never, get: () => row as never,
+  readVerbReceipt: () => "absent" as never,
+  applyVerb: () => ({ kind: "applied", task: row }) as never,
+  fire: () => ({ kind: "notFound" }) as never,
+}
+it.effect('A scheduled-task edit naming no real cron expression or time zone is refused (spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list")', effect () => {
+  const route = scheduledTaskRoutes(port).find((candidate) => candidate.path === "/api/scheduled-tasks/{id}/edit")
+  const edit = async (body: unknown) => {
+    const answer = await route?.handler({ parameters: new Map([["id", "task-1"]]), query: new Map(), body } as never) as { status: number }
+    return answer.status
+  }
+  const outcomes = try Effect.promise(async () => [
+    await edit({ trigger: { kind: "cron", expression: "0 9 * * *", tz: "Asia/Jakarta" } }),
+    await edit({ trigger: { kind: "cron", expression: "not a cron", tz: "Asia/Jakarta" } }),
+    await edit({ trigger: { kind: "cron", expression: "0 9 * * *", tz: "Nowhere/Place" } }),
+    await edit({ promptInstructions: "   " }),
+  ])
+  try Effect.try(() => assert.deepStrictEqual(outcomes, [200, 400, 400, 400]))
+})
