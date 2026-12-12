@@ -1,0 +1,11 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { toAnthropicStreamError } from "../src/errors.vibe"
+
+it('Read only a named provider error type as its status (spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures")', () => {
+  const proto = toAnthropicStreamError({ type: "constructor", message: "boom" }) as { status?: unknown; statusCode?: unknown }
+  assert.strictEqual(proto.status, undefined)
+  assert.strictEqual(proto.statusCode, undefined)
+  const real = toAnthropicStreamError({ type: "rate_limit_error", message: "slow down" }) as { status?: unknown }
+  assert.strictEqual(real.status, 429)
+})
