@@ -271,7 +271,7 @@ export interface DiffGateResult {
 }
 
 const DIFF_SECRET_PATTERNS: readonly RegExp[] = [
-  /(?:sk-[A-Za-z0-9]{24,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/u,
+  /(?:(?<![A-Za-z0-9_-])sk-[A-Za-z0-9]{24,}|(?<![A-Za-z0-9_-])sk-proj-[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/u,
 ]
 
 export function reviewDiff(
@@ -281,8 +281,16 @@ export function reviewDiff(
   const findings: DiffGateFinding[] = []
   let secretCount = 0
   let criticalCount = 0
+  let inHunk = false
+  const addedLines = changeSet.diff.split("\n").filter((line) => {
+    if (line.startsWith("diff --git ")) inHunk = false
+    else if (line.startsWith("@@")) inHunk = true
+    if (!line.startsWith("+")) return false
+    const isFileHeader = !inHunk && /^\+\+\+ (?:b\/\S+|\/dev\/null)(?:\t.*)?$/u.test(line)
+    return !isFileHeader
+  }).join("\n")
   for (const pattern of DIFF_SECRET_PATTERNS) {
-    if (pattern.test(changeSet.diff)) {
+    if (pattern.test(addedLines)) {
       secretCount += 1
       criticalCount += 1
       findings.push({ severity: "critical", check: "secret", message: "Potential secret credential detected in diff." })
