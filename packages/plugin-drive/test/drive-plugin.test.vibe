@@ -300,6 +300,15 @@ it.effect(`Drive plugin registers drive context, excludes confirmed from every L
 
   assert.isTrue(try promise(() => Promise.resolve(driveReadAction.validate!(unlinkedRuntime, unlinkedMsg, {} as State, { parameters: { action: "show_drive" } }))))
   assert.isFalse(try promise(() => Promise.resolve(driveReadAction.validate!(unlinkedRuntime, unlinkedMsg, {} as State, { parameters: { action: "list_files" } }))))
+  const show = drivePlugin.actions?.find((action) => action.name === "DRIVE_SHOW_DRIVE")
+  assert.isDefined(show)
+  const home = try promise(() => show.handler(unlinkedRuntime, unlinkedMsg, undefined, { parameters: {} }))
+  assert.deepEqual(home.data, { app: "drive", tab: "home" })
+  const destination = try promise(() => show.handler(unlinkedRuntime, unlinkedMsg, undefined, {
+    parameters: { tab: "files", folderId: "folder_1", fileId: "file_1", accountId: "conn-owner" },
+  }))
+  assert.isTrue(destination.success)
+  assert.deepEqual(destination.data, { app: "drive", tab: "files", folderId: "folder_1", fileId: "file_1", accountId: "conn-owner" })
 
   const access = try promise(() => driveAccessProvider.get(runtime, msg, {} as State))
   assert.include(access.text ?? "", "google.drive.write")

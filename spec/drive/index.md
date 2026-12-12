@@ -141,12 +141,17 @@ pure val reasonNameValues = Set("", "google_account_changed", "capability_missin
 ### Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action
 
 Every Drive action and provider runs only when the caller is the owner in an
-owner-only audience (`isOwner and ownerAlone`). Allow-listed Drive navigation
-(`OpShow`: opening a Drive tab, folder or file on screen without reading its
-body into LLM context) may run under `PrefDirect` or `explicitOwnerConfirmed`
-and does not require `launch.google.driveChanges` or `CapDriveWrite`. Bounded
-read operations (`OpLook`) require a live Cloud link and `CapDriveRead` (and
-never set `acknowledgeAbuse=true`). Every write and high-risk operation
+owner-only audience (`isOwner and ownerAlone`). For local navigation
+(`OpShow`), the plugin uses `PrefDirect`. `ShowDrive` prepares a destination
+for the host with the app, tab (default `home`) and any supplied folder,
+file and account IDs. It reads no content and needs no Cloud link, Drive
+grant or `launch.google.driveChanges` consent. Success means the destination
+is ready. Only the host can confirm that it opened. Under `PrefReviewEach`,
+the policy requires `explicitOwnerConfirmed` even for this metadata-only
+operation.
+
+Bounded read operations (`OpLook`) require a live Cloud link and
+`CapDriveRead` and never set `acknowledgeAbuse=true`. Every write and high-risk operation
 (`OpMake` create, `OpChange` edit/organize, and `OpHighRisk` sharing,
 permissions, permanent delete, and empty trash) requires a live Cloud link,
 `launch.google.driveChanges`, `CapDriveWrite`, and explicit owner confirmation
@@ -226,7 +231,7 @@ pure def lawDriveProvidersNeverInjectFileBodies(itemCount: int, includesFileBodi
 (`DRIVE_READ`, `DRIVE_EDIT`, `DRIVE_ORGANIZE`, `DRIVE_SHARE`, each calling
 `showsApp(action, "drive")`) plus two owner-only providers (`DRIVE_ACCESS` and
 `DRIVE_RECENT_CONTEXT`). Every action input uses `Maybe*` optional fields so
-omitted fields stay absent and never invent defaults. No LLM action input ever
+the decoder preserves omissions without inventing defaults. No LLM input ever
 accepts a `confirmed` boolean: owner confirmation is supplied exclusively by the
 host/phone's verified approval boundary.
 

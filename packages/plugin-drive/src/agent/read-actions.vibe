@@ -31,7 +31,7 @@ const givenText = (value: MaybeText): string | undefined => (value.tag === "Some
 const givenInt = (value: MaybeInt): number | undefined => (value.tag === "SomeInt" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
 
-const noCloudText = "Google Drive is available only when this agent is linked to Eliza Cloud."
+const noCloudText = "Link this agent to Eliza Cloud to read Google Drive files."
 const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
 
 function decodeBase64Utf8(base64: string): string {
@@ -148,7 +148,7 @@ async function handleReadFileBody(
 }
 
 export const driveReadAction = defineAction(driveRead, {
-  description: "Owner-only Google Drive read and navigation operations: open Drive UI, list/search files, inspect metadata, read Docs/Sheets/Slides/text content (bounded to 64 KiB with untrusted-data framing), list comments, permissions, access proposals, and check storage quota.",
+  description: "Prepare a Google Drive destination for the owner, list or search files, inspect metadata, read Docs/Sheets/Slides/text content (bounded to 64 KiB with untrusted-data framing), list comments, permissions and access proposals, and check storage quota.",
   descriptionCompressed: "Read/browse/search owner's Google Drive, Docs, Sheets, Slides, comments, permissions, and quota.",
   similes: ["DRIVE_SHOW", "DRIVE_LIST_FILES", "DRIVE_SEARCH_FILES", "DRIVE_GET_FILE", "DRIVE_READ_FILE"],
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
@@ -156,8 +156,8 @@ export const driveReadAction = defineAction(driveRead, {
   describe: {
     action: "Drive read operation to perform.",
     fileId: "Target Google Drive file ID.",
-    folderId: "Optional parent folder ID to browse or open.",
-    tab: "Drive app tab to open (home, starred, shared, files, recent, trash, storage).",
+    folderId: "Optional parent folder ID to browse or target.",
+    tab: "Target Drive tab (home, starred, shared, files, recent, trash, storage).",
     corpora: "Drive corpus scope (user, drive, or allDrives).",
     driveId: "Optional Shared Drive ID.",
     trashed: "Whether to list trashed items (default false).",
@@ -186,9 +186,8 @@ export const driveReadAction = defineAction(driveRead, {
       const folderId = givenText(asked.folderId)
       const tab = givenText(asked.tab) ?? "home"
       const accountId = givenText(asked.accountId)
-      const target = fileId ? `file ${fileId}` : folderId ? `folder ${folderId}` : `${tab} tab`
       return {
-        text: `Opening Google Drive (${target}).`,
+        text: "Prepared a Google Drive destination for the host.",
         data: {
           app: "drive",
           tab,
@@ -362,7 +361,7 @@ export function buildPromotedDriveReadActions(): readonly Action[] {
   return promoteSubactionsToActions(driveReadAction, {
     namePrefix: "DRIVE",
     overrides: {
-      show_drive: { description: "Open the Google Drive app on a specific tab, folder, or file.", similes: ["DRIVE_SHOW", "OPEN_DRIVE"] },
+      show_drive: { description: "Prepare a Google Drive tab, folder, or file destination for the host. This action cannot confirm it opened.", similes: ["DRIVE_SHOW", "OPEN_DRIVE"] },
       list_files: { description: "List files in a Google Drive folder, Shared Drive, Starred, Shared, or Trash (1..50 items).", similes: ["DRIVE_LIST_FILES"] },
       search_files: { description: "Search Google Drive files by keyword and optional MIME type (1..50 items).", similes: ["DRIVE_SEARCH_FILES"] },
       get_file_metadata: { description: "Fetch metadata, revision ID, and capabilities for a Google Drive file.", similes: ["DRIVE_GET_FILE"] },
