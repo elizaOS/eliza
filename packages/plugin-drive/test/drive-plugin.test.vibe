@@ -386,7 +386,7 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
     approval: { operation: "share_file", fileId: "file_1", targetLabel: "Anyone with the link", role: "reader", publicBadge: true, externalRecipient: true },
   })
   const shareConfirmed = try promise(() => Promise.resolve(driveShareAction.handler(runtime, boundShareMsg, {} as State, {
-    parameters: { action: "share_file", fileId: "file_1", permType: "anyone", role: "reader" },
+    parameters: { action: "share_file", fileId: "file_1", permType: " Anyone ", role: " Reader " },
   })))
   assert.isTrue(shareConfirmed?.success)
   assert.isTrue(server.state.calls.some((c) => c.method === "POST" && c.path.includes("/files/file_1/permissions")))
@@ -448,7 +448,7 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
 
   const proposalMsg = ownerMessage("drive-full-agent", { approval: { operation: "resolve_access_proposal", fileId: "file_1", targetLabel: "proposal prop_1", role: "commenter" } })
   const resolved = try promise(() => Promise.resolve(driveShareAction.handler(runtime, proposalMsg, {} as State, {
-    parameters: { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "commenter" },
+    parameters: { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: " Commenter " },
   })))
   assert.isTrue(resolved?.success)
 })

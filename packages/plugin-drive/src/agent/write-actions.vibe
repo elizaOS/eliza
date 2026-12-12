@@ -34,6 +34,17 @@ const validPermTypes = new Set<DrivePermissionType>(["user", "group", "domain", 
 const validPermRoles = new Set<DrivePermissionRole>(["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"])
 const validProposalRoles = new Set(["reader", "commenter", "writer"])
 
+function parsePermType(value: string): DrivePermissionType | undefined {
+  const normalized = value.trim().toLowerCase()
+  return validPermTypes.has(normalized as DrivePermissionType) ? normalized as DrivePermissionType : undefined
+}
+
+function parsePermRole(value: string): DrivePermissionRole | undefined {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === "fileorganizer") return "fileOrganizer"
+  return validPermRoles.has(normalized as DrivePermissionRole) ? normalized as DrivePermissionRole : undefined
+}
+
 function base64ByteLength(base64: string): number {
   const cleaned = base64.trim()
   if (cleaned === "") return 0
@@ -524,10 +535,10 @@ export const driveShareAction = defineAction(driveShare, {
   handle: {
     ShareFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      if (!validPermTypes.has(asked.permType as DrivePermissionType)) return { refused: "permType must be user, group, domain, or anyone." }
-      if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, organizer, or owner." }
-      const permType = asked.permType as DrivePermissionType
-      const role = asked.role as DrivePermissionRole
+      const permType = parsePermType(asked.permType)
+      if (permType === undefined) return { refused: "permType must be user, group, domain, or anyone." }
+      const role = parsePermRole(asked.role)
+      if (role === undefined) return { refused: "role must be reader, commenter, writer, fileOrganizer, organizer, or owner." }
       const emailAddress = givenText(asked.emailAddress)
       const domain = givenText(asked.domain)
       if (!isPermissionTargetValid({ type: permType, role, ...(emailAddress ? { emailAddress } : {}), ...(domain ? { domain } : {}) })) {
@@ -568,8 +579,8 @@ export const driveShareAction = defineAction(driveShare, {
     UpdatePermission: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
       if (!isValidDriveId(asked.permissionId)) return invalidIdRefusal("permissionId")
-      if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, organizer, or owner." }
-      const role = asked.role as DrivePermissionRole
+      const role = parsePermRole(asked.role)
+      if (role === undefined) return { refused: "role must be reader, commenter, writer, fileOrganizer, organizer, or owner." }
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
         operation: "update_permission",
@@ -612,13 +623,13 @@ export const driveShareAction = defineAction(driveShare, {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
       if (!isValidDriveId(asked.proposalId)) return invalidIdRefusal("proposalId")
       const rawRole = givenText(asked.role)
-      if (asked.accept && (rawRole === undefined || !validProposalRoles.has(rawRole))) {
+      const role = rawRole === undefined ? undefined : parsePermRole(rawRole)
+      if (asked.accept && (role === undefined || !validProposalRoles.has(role))) {
         return { refused: "Accepting an access request requires role to be reader, commenter, or writer." }
       }
-      if (rawRole !== undefined && !validProposalRoles.has(rawRole)) {
+      if (rawRole !== undefined && (role === undefined || !validProposalRoles.has(role))) {
         return { refused: "role must be reader, commenter, or writer." }
       }
-      const role = rawRole as DrivePermissionRole | undefined
       const action = asked.accept ? "ACCEPT" : "DENY"
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
