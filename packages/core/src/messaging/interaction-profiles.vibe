@@ -417,7 +417,7 @@ export effect function createConnectorInteractionCapabilityProfile(args: {
   const accountId = try nonEmpty(args.accountId, "connector.accountId")
   const targetKind = try nonEmpty(args.targetKind, "target.kind")
   const targetId = try nonEmpty(args.targetId, "target.id")
-  const profileUuid = try stringToUuid(`${INTERACTION_PROFILE_VERSION}:${templateId}:${source}:${accountId}:${targetKind}:${targetId}`)
+  const profileUuid = try stringToUuid(JSON.stringify([INTERACTION_PROFILE_VERSION, templateId, source, accountId, targetKind, targetId]))
   return try normalizeConnectorInteractionCapabilityProfile({
     profileVersion: INTERACTION_PROFILE_VERSION,
     profileId: `ip1:${profileUuid}`,
