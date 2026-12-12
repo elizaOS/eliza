@@ -715,7 +715,9 @@ export function parseAaptAttributeValue(encoded: string): string {
   const typed = /^\(type (0x[0-9a-f]+)\)(0x[0-9a-f]+)$/i.exec(encoded)
   if (typed === null) return encoded.trim()
   if ((typed[1] ?? "").toLowerCase() === "0x12") return (typed[2] ?? "").toLowerCase() === "0x0" ? "false" : "true"
-  return String(Number.parseInt(typed[2] ?? "", 16))
+  const value = Number.parseInt(typed[2] ?? "", 16)
+  const type = (typed[1] ?? "").toLowerCase()
+  return String((type === "0x10" || type === "0x11") && value >= 0x80000000 ? value - 0x100000000 : value)
 }
 
 export function instrumentationDeclarations(tree: string): { readonly name: string; readonly targetPackage: string }[] {
