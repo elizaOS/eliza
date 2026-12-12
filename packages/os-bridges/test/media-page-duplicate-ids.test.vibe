@@ -1,0 +1,14 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { photosClient } from "../src/bridges/media.vibe"
+
+it.effect("a media page cannot repeat an item (spec/os/android/media/catalog.md, 'Story: Page my photos without repeats')", () =>
+  effect {
+    const item = { id: "m1", kind: "image", width: 4, height: 3, date: 1000, size: 12, revision: "r1" }
+    const clientOf = (items: unknown) => photosClient({ list: async () => ({ items, next: "" }) } as never)
+    const ok = try promise(() => clientOf([item]).list())
+    assert.strictEqual(ok.items.length, 1)
+    const dup = try flip(tryPromise(() => clientOf([item, item]).list()))
+    assert.strictEqual(dup.cause instanceof MalformedReply, true)
+  })

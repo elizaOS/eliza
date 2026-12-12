@@ -91,7 +91,9 @@ const itemFields = {
 export const MediaItem = Schema.Struct(itemFields)
 export const ChangedItem = Schema.Struct({ ...itemFields, status: RowStatus })
 
-const PageItems = Schema.Array(MediaItem).check(Schema.isMaxLength(maxCatalogPage))
+const PageItems = Schema.Array(MediaItem).check(Schema.isMaxLength(maxCatalogPage)).check(
+  Schema.makeFilter((items) => new Set(items.map((item) => item.id)).size === items.length),
+)
 const Next = Schema.Union([Schema.Literal(""), Text.pipe(Schema.brand("MediaCursor"))])
 export const MediaPage = Schema.Struct({ items: PageItems, next: Next, access: Schema.optionalKey(LibraryAccess) })
 export const LibraryPage = Schema.Struct({ ...scopeFields, items: PageItems, next: Next })
