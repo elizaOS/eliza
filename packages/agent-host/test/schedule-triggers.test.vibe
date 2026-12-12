@@ -280,6 +280,8 @@ module node {
       prompt({ triggerType: "once", scheduledAtIso: new Date(at - 60_000).toISOString() }),
       prompt({ triggerType: "event", eventKind: "ENTITY_JOINED" }),
       prompt({ ...everyMinute, deliveryConversationId: "no-such-conversation" }),
+      prompt({ triggerType: "once", scheduledAtIso: "2027-02-31T09:00:00.000Z" }),
+      prompt({ triggerType: "once", scheduledAtIso: "Dec 12 2027" }),
     ]
     const answers = []
     for (const body of sent) {
@@ -648,6 +650,7 @@ it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messag
     refused: [
       "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger",
       "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "409 conversation_missing",
+      "400 invalid_trigger", "400 invalid_trigger",
     ],
     unknown: 404,
     prepareAsUser: 404,

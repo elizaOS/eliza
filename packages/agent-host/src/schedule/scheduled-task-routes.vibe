@@ -10,6 +10,7 @@ import {
   runtimeTaskHost, scheduledTaskPort, scheduledTaskService, startScheduledTaskTicks,
   type Created, type DeliveryPort, type NewTask, type ScheduledTaskView, type ScheduledTasks,
 } from "./scheduled-tasks.vibe"
+import { isIsoInstant } from "./trigger-routes.vibe"
 
 export const scheduledTasksModuleName = "@elizaos/agent/scheduled-tasks"
 
@@ -90,7 +91,7 @@ const refusal = {
 } as const satisfies Record<RefusalReason, { status: number; error: string }>
 
 const Text = Schema.String.check(Schema.isMinLength(1))
-const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
+const Instant = Schema.String.check(Schema.makeFilter(isIsoInstant))
 const Trigger = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("once"), atIso: Instant }),
   Schema.Struct({ kind: Schema.Literal("cron"), expression: Text, tz: Text }),
