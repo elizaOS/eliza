@@ -142,8 +142,8 @@ export function parseClampedFloat(
   const parsed = Number(raw)
   if (!Number.isFinite(parsed)) return normalizeFallback(options.fallback)
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
+  const min = options.min !== undefined && !Number.isNaN(options.min) ? options.min : -Infinity
+  const max = options.max !== undefined && !Number.isNaN(options.max) ? options.max : Infinity
   return Math.max(min, Math.min(max, parsed))
 }
 
@@ -169,7 +169,7 @@ export function parseClampedInteger(
   const parsed = Number(raw)
   if (!Number.isSafeInteger(parsed)) return normalizeFallback(options.fallback)
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
+  const min = options.min !== undefined && !Number.isNaN(options.min) ? Math.ceil(options.min) : -Infinity
+  const max = options.max !== undefined && !Number.isNaN(options.max) ? Math.floor(options.max) : Infinity
   return Math.max(min, Math.min(max, parsed))
 }
