@@ -14,6 +14,7 @@ export function parseWebResourceAddress(value: string): URL | undefined {
     !["http:", "https:"].includes(url.protocol)
     || url.username
     || url.password
+    || url.port === "0"
   ) {
     return
   }
