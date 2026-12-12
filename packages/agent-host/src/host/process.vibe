@@ -52,8 +52,9 @@ module node {
   }
 
   import { randomUUID } from "node:crypto"
+  import { delimiter, resolve } from "node:path"
   import { Effect, Redacted, Result, Schema } from "effect"
-  import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, agentEventServiceKey, createCharacter, logger, privacyPlugin, serviceOf, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
+  import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, agentEventServiceKey, createCharacter, loadService, logger, privacyPlugin, serviceContractKey, serviceOf, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
   import { canRequestStop, exitedCode, healthReply, healthStatus } from "../../gen/agent__host__process.ts"
   import { nativeWalletOwner } from "../../gen/agent__access__auth.ts"
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
@@ -79,6 +80,7 @@ module node {
   import { readCompletionRoutes } from "../device-actions/read-completion.vibe"
   import { openDeviceStorage, type DeviceStorageSnapshot } from "../storage/index.vibe"
   import { StoreFailed } from "../storage/fault.vibe"
+  import { privateDirectory } from "../storage/identity.vibe"
   import { logSweeps, scheduleSweeps } from "../storage/retention.vibe"
   import { RuntimeFailed, bootFailureOf, composeAgent, type PluginReload, type Privacy, type SwapResult } from "./compose.vibe"
   import { reservedHostPrefixes } from "../plugins/product.vibe"
@@ -158,6 +160,43 @@ module node {
     return state.failure.tag === "FailedWith" ? state.failure.cause : "Agent"
   }
 
+  const orchestratorPlugin = "@elizaos/plugin-agent-orchestrator"
+  const codingToolsPlugin = "@elizaos/plugin-coding-tools"
+
+  async function initializeServices(runtime: AgentRuntime) {
+    await runtime.initialize({ skipMigrations: true })
+    const required = runtime.plugins
+      .filter(({ name }) => name === codingToolsPlugin || name === orchestratorPlugin)
+      .flatMap(({ services }) => services ?? [])
+    const started = await Promise.allSettled(required.map(({ serviceType }) => {
+      const key = serviceContractKey(serviceType, (instance): instance is object => typeof instance === "object" && instance !== null)
+      return Effect.runPromise(loadService(runtime, key))
+    }))
+    for (const result of started) if (result.status === "rejected") throw result.reason
+  }
+
+  async function pluginSettings({ launch, stateDirectory }: StartAgentInput, agentId: string) {
+    const settings = { ...launch.environment }
+    const { load, product } = launch.policy.plugins
+    const plugins = product === undefined ? load : [...load, product]
+    if (!plugins.includes(orchestratorPlugin)) return settings
+    const account = stringToUuid(JSON.stringify([agentId, launch.callerRole, launch.account?.organizationId, launch.account?.userId]))
+    const base = resolve(stateDirectory, "orchestrator")
+    const directory = resolve(base, account)
+    await privateDirectory(base)
+    await privateDirectory(directory)
+    settings.ORCHESTRATOR_TASK_STORE_PATH = resolve(directory, "tasks.json")
+    settings.ACP_AUDIT_LOG_PATH = resolve(directory, "audit.jsonl")
+    if (!settings.ELIZA_ALLOWED_WORKDIR_ROOTS?.trim() && !settings.CODING_TOOLS_WORKSPACE_ROOTS?.trim()) {
+      const workspace = resolve(directory, "workspaces")
+      if (workspace.includes(delimiter) || workspace.includes(",")) throw new Error("Ambiguous workspace root")
+      await privateDirectory(workspace)
+      settings.ELIZA_ALLOWED_WORKDIR_ROOTS = workspace
+      if (plugins.includes(codingToolsPlugin)) settings.CODING_TOOLS_WORKSPACE_ROOTS = workspace
+    }
+    return settings
+  }
+
   async function boot(input: StartAgentInput, lifecycle: Lifecycle, signal: AbortSignal): Promise<Result.Result<RunningAgent, BootFailure>> {
     const { launch, authority, binding, stateDirectory } = input
     const sources = hostedSources(input)
@@ -231,8 +270,10 @@ module node {
     let closeStore = () => adapter.close()
     releases.set("store", () => closeStore())
     lifecycle.send({ type: "openStore", ok: true })
-    lifecycle.send({ type: "migrate", ok: true })
-    if (signal.aborted) return failed()
+    const role = launch.callerRole === "owner" ? "OWNER" : "USER"
+    const settings = await pluginSettings(input, agentId).catch(() => undefined)
+    lifecycle.send({ type: "migrate", ok: settings !== undefined })
+    if (settings === undefined || signal.aborted) return failed()
 
     const persona = launch.character
     const examples = (persona.messageExamples ?? []).map((group) => ({
@@ -249,7 +290,6 @@ module node {
       style: { all: [...(persona.style?.all ?? [])], chat: [...(persona.style?.chat ?? [])], post: [...(persona.style?.post ?? [])] },
       messageExamples: examples,
     })
-    const role = launch.callerRole === "owner" ? "OWNER" : "USER"
     const permissions = new Set(launch.policy.actions.allowed)
     const user = launch.account ? (validateUuid(launch.account.userId) ?? stringToUuid(`account:${launch.account.userId}`)) : stringToUuid(`device-owner:${agentId}`)
     const ownerId = role === "OWNER" ? user : agentId
@@ -275,7 +315,7 @@ module node {
     let detachReports = () => {}
     let detachInbox = () => {}
     const formed = await Effect.runPromise(Effect.result(composeAgent({
-      agentId, character, settings: { ...launch.environment }, bundled: sources.bundled, modules: sources.modules, hostRoutes: reservedHostPrefixes,
+      agentId, character, settings, bundled: sources.bundled, modules: sources.modules, hostRoutes: reservedHostPrefixes,
       context: { launch, stateDirectory, timeZone: launch.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, epoch: authority.epoch, ...(authority.storageKey === undefined ? {} : { storageKey: authority.storageKey }),
         ...(nativeWallet === undefined ? {} : { nativeWallet }),
         ownerEntityId: ownerId, conversationOwner, binding: () => Effect.runSync(models.state()), publishEvent: events.publishFromModule, viewFeeds: events.viewFeeds,
@@ -287,7 +327,7 @@ module node {
         if (sweeper !== undefined) runtime.registerTaskWorker(sweeper)
       } },
       cloudLink: modelPlugin(launch, models), privacy: privacyOf(launch), worker: pinned === undefined ? { kind: "none" } : { kind: "pinned", expected: pinned.worker.expected, measured: pinned.worker.measured },
-      messageService: (runtime, actionGate) => ownerMessageService(runtime, [role], actionGate, accountFailureOf(() => Effect.runSync(models.read())), launch.timeZone),
+      messageService: (runtime, actionGate) => ownerMessageService(runtime, [role], actionGate, accountFailureOf(() => Effect.runSync(models.read())), launch.timeZone, conversationOwner),
       policy: {
         actionsAllowed: [...permissions], pluginsLoad: [...launch.policy.plugins.load],
         productPlugin: launch.policy.plugins.product === undefined ? { tag: "NoProductPlugin" }
@@ -329,7 +369,7 @@ module node {
     releases.set("runtime", () => coreStop ?? Promise.resolve())
     releases.set("plugins", () => Promise.resolve())
     lifecycle.send({ type: "beginInitialization" })
-    const initialized = await runtime.initialize({ skipMigrations: true }).then(() => true, (error: unknown) => {
+    const initialized = await initializeServices(runtime).then(() => true, (error: unknown) => {
       logger.error({ src: "agent", agentId, phase: "InitializeRuntime", error: String(error) }, "The runtime could not be initialized")
       return false
     })

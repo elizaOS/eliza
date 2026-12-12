@@ -1,6 +1,6 @@
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
 import {
-  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, satisfiesRoleGate, validateSchema, wrapExternalContent,
+  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesRoleGate, validateSchema, wrapExternalContent,
   type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
 } from "@elizaos/core"
 import { readTurnContext } from "@elizaos/agent"
@@ -134,6 +134,17 @@ export const runActionTool: ToolDefinition = {
     },
     required: ["action", "args"],
   },
+}
+
+export function codingContextTool(providers: ReadonlySet<string>): ToolDefinition {
+  return {
+    name: GET_LIVE_CONTEXT_NAME,
+    description: "Read live coding context for this workspace.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["scopes"],
+      properties: { scopes: { type: "array", minItems: 1, items: { type: "string", enum: [...providers].sort() } } },
+    },
+  }
 }
 
 const getLiveContextTool: ToolDefinition = {
@@ -271,7 +282,7 @@ export function executeToolSearch(
   if (kind === "all" || kind === "actions") {
     const visibleActions = allActions.filter((action) => {
       if (action.disclosureGate?.require === "owner_exclusive" && (group || !callerRoles.includes("OWNER"))) return false
-      const gate = action.contextGate?.roleGate ?? action.roleGate
+      const gate = action.contextGate?.roleGate
       if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) return false
       if (action.roleGate !== undefined && !satisfiesRoleGate(callerRoles, action.roleGate)) return false
       return true
@@ -357,15 +368,19 @@ export async function executeGetLiveContext(
   params: Readonly<Record<string, unknown>>,
   callerRoles: readonly RoleGateRole[] = ["GUEST"],
   group = false,
+  codeProviders?: ReadonlySet<string>,
 ): Promise<ActionResult> {
-  const scopes = Array.isArray(params.scopes) ? params.scopes.filter((scope): scope is string => typeof scope === "string" && scope.trim() !== "") : []
+  const scopes = Array.isArray(params.scopes)
+    ? [...new Set(params.scopes.flatMap((scope) => typeof scope === "string" && scope.trim() ? [scope.trim()] : []))]
+    : []
   if (scopes.length === 0) {
     return { success: false, text: "get_live_context requires at least one scope.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
   }
   const profile = plannerProfileOf(runtime)
+  const codingOnly = !hasDeferredToolProfile(runtime)
   const custom = new Map((profile.liveContextScopes ?? []).map((scope) => [scope.name.trim().toLowerCase(), scope]))
   const turnContext = readTurnContext(message)
-  const collected: Record<string, unknown> = {}
+  const collected: Record<string, unknown> = Object.create(null)
   const deniedResult = { available: false, reason: "denied_for_role_or_audience" }
   const localSource = isLocalChannelSource(message.content.source)
   let ownerDisclosureAllowed: boolean | undefined
@@ -380,6 +395,10 @@ export async function executeGetLiveContext(
 
   for (const rawScope of scopes) {
     const key = rawScope.trim().toLowerCase()
+    if (codingOnly && !codeProviders?.has(rawScope)) {
+      collected[rawScope] = deniedResult
+      continue
+    }
     const registered = custom.get(key)
     if (registered !== undefined) {
       const ownerOnly = registered.ownerExclusive ?? (registered.minRole === undefined)
@@ -436,16 +455,22 @@ export async function executeGetLiveContext(
     }
     const provider = runtime.providers.find((item) => item.name.toLowerCase() === key)
     if (provider !== undefined) {
+      if ((resolveProviderContexts(provider).includes("code") && !codeProviders?.has(provider.name))
+          || (profile.deferredProviders !== undefined && !profile.deferredProviders.includes(provider.name))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
       const strictOwnerExclusive = provider.disclosureGate?.require === "owner_exclusive"
       const privateProvider = provider.private === true
-      const gate = provider.contextGate?.roleGate ?? provider.roleGate
-      if (strictOwnerExclusive || privateProvider || (gate === undefined && (group || !callerRoles.includes("OWNER")))) {
+      const gate = provider.contextGate?.roleGate
+      if (strictOwnerExclusive || privateProvider || (gate === undefined && provider.roleGate === undefined && (group || !callerRoles.includes("OWNER")))) {
         if (!(await checkOwnerExclusive(strictOwnerExclusive))) {
           collected[rawScope] = deniedResult
           continue
         }
       }
-      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) {
+      if ((gate !== undefined && !satisfiesRoleGate(callerRoles, gate))
+          || (provider.roleGate !== undefined && !satisfiesRoleGate(callerRoles, provider.roleGate))) {
         collected[rawScope] = deniedResult
         continue
       }

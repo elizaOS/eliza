@@ -10,7 +10,7 @@
 import {
   type Action, type ActionParameterSchema, type ActionResult, type AgentRuntime, type EffectReceipt, type IAgentRuntime, type GenerateTextParams, type GenerateTextResult,
   type AgentContext, type HistorySource, type Memory, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
-  buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, parseInteractionBlocks, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent,
+  buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, parseInteractionBlocks, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent, promotedSubactionDescription, readActionAllowlist, truncateWellFormed,
 } from "@elizaos/core"
 import {
   actionNoteSent, askedAgainAt, looksElsewhere, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, terminatesOnTools, toolActivity, useHostIntent,
@@ -21,7 +21,7 @@ import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllow
 import { ModelRefusal } from "../models/chat.vibe"
 import { asksWhatIs, claimsWork } from "./claims.vibe"
 import type { Ungrounded } from "./clock.vibe"
-import { executeGetLiveContext, executeToolSearch, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { codingContextTool, executeGetLiveContext, executeToolSearch, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 import type { RecordedExchange, RecordedToolResult } from "./tool-record.vibe"
 
@@ -74,6 +74,7 @@ export interface PlannedStep {
   readonly params: Record<string, unknown>
   readonly result: ActionResult
   readonly shown: readonly string[]
+  readonly confirmation?: string
   readonly outcomes: readonly PlanStep[]
   readonly response: number
 }
@@ -286,6 +287,7 @@ export interface PlanInput {
   readonly hostNotes: readonly string[]
   readonly deferredHistory: { readonly rows: readonly HistorySource[]; readonly earlier: number }
   readonly cacheRoomId?: string
+  readonly codeProviders?: ReadonlySet<string>
   readonly group?: boolean
   readonly signal: AbortSignal
   readonly onStreamChunk?: StreamChunkCallback
@@ -339,12 +341,17 @@ export async function replyChecks(runtime: IAgentRuntime, message: Memory, actio
   return checks.filter((check): check is ReplyCheck => check !== undefined)
 }
 
-export function actionNotes(runtime: IAgentRuntime, message: Memory, actions: readonly Action[]): string[] {
-  const names = new Set(actions.map(({ name }) => name))
-  return runtime.actions.flatMap((action) => {
+export function actionNotes(runtime: IAgentRuntime, message: Memory, actions: readonly Action[]) {
+  const persisted: string[] = []
+  const current: string[] = []
+  for (const action of actions) {
     const note = turnNotes.get(action)?.(runtime, message)
-    return note !== undefined && actionNoteSent(names.has(action.name), note.trim() !== "") ? [note] : []
-  })
+    if (note !== undefined && actionNoteSent(true, note.trim() !== "")) {
+      const target = requiresCode(action) ? current : persisted
+      target.push(note)
+    }
+  }
+  return { persisted, current }
 }
 
 function elsewhereOf(runtime: IAgentRuntime, message: Memory, action: Action | undefined, params: Record<string, unknown>): ServedElsewhere | undefined {
@@ -377,13 +384,25 @@ function formless(runtime: AgentRuntime, message: Memory, action: Action): boole
   return form !== undefined && form(runtime, message) === undefined
 }
 
-export function offeredActions(runtime: AgentRuntime, message: Memory, actionGate: PlanInput["actionGate"]): Action[] {
+export function requiresCode(action: Action | undefined): boolean {
+  const contexts = action?.contexts
+  return contexts?.includes("code") === true && !contexts.includes("general")
+}
+
+export function offeredActions(runtime: AgentRuntime, message: Memory, actionGate: PlanInput["actionGate"], coding = false): Action[] {
   const registered = runtime.actions.filter(({ name }) => !messageServiceActions.has(name) && toolNamePattern.test(name))
   const keepDeferredCatalog = hasDeferredToolProfile(runtime)
+  const allowlist = readActionAllowlist()
+  const granted = (action: { name: string }) => (!allowlist || allowlist.has(action.name)) && actionGate(action) === undefined
+  const allowed = registered.filter((action) => {
+    const parent = promotedSubactionDescription(action)?.parent
+    if (requiresCode(action) && (!coding || action.private)) return false
+    return granted(action) && (parent === undefined || granted({ name: parent }))
+  })
   const names = new Set(offered(
     registered.map(({ name }) => name),
-    registered.flatMap((action) => actionGate(action) === undefined ? [action.name] : []),
-    keepDeferredCatalog ? [] : registered.flatMap((action) => formless(runtime, message, action) ? [action.name] : []),
+    allowed.map(({ name }) => name),
+    allowed.flatMap((action) => (!keepDeferredCatalog || requiresCode(action)) && formless(runtime, message, action) ? [action.name] : []),
   ))
   return registered.filter(({ name }) => names.has(name))
 }
@@ -428,18 +447,21 @@ function planStepsOf(action: string, params: Record<string, unknown>, result: Ac
   return [{ outcome: "NoEffect", identity }]
 }
 
-function paramsOf(call: ToolCall): Record<string, unknown> {
-  if (typeof call.arguments !== "string") return { ...call.arguments }
-  try {
-    const parsed: unknown = JSON.parse(call.arguments)
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? { ...parsed } : {}
-  } catch {
-    return {}
+function paramsOf(call: ToolCall): Record<string, unknown> | undefined {
+  let value: unknown = call.arguments
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return undefined
+    }
   }
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined
 }
 
 function restoreScope(call: ToolCall): "history" | "providers" | "full" | undefined {
   const params = paramsOf(call)
+  if (params === undefined) return undefined
   const scope = Object.hasOwn(params, "scope") ? params.scope : "full"
   if (Object.keys(params).some((key) => key !== "scope" && key !== "reason")
     || typeof params.reason !== "string" || !params.reason.trim()) return undefined
@@ -478,7 +500,8 @@ function toolMessage(result: ActionResult, coaching: boolean, failedStep?: numbe
     ...(result.userFacingText === undefined || result.userFacingText === result.text ? {} : { userFacingText: result.userFacingText }),
     error: errorText(result.error),
     effects: (result.effectReceipts ?? []).map(({ operation, outcome, resource }) => ({ operation, outcome, resource: resource.kind })),
-    data: result.data,
+    data: result.promptDataMode === "replace-data" ? result.promptData : result.data,
+    verification: result.verification,
     ...(result.verifiedUserFacing === true || coaching ? {} : { owner: unshownResult }),
     ...(failedStep === undefined ? {} : { report: reportsAs(failedStep) }),
     ...(lookedNowhere ? { lookElsewhere } : {}),
@@ -489,7 +512,22 @@ function toolMessage(result: ActionResult, coaching: boolean, failedStep?: numbe
   } catch {
     text = JSON.stringify({ success: summary.success, text: summary.text, error: summary.error })
   }
-  return text.length > toolMessageLimit ? `${text.slice(0, toolMessageLimit)}…` : text
+  if (text.length <= toolMessageLimit) return text
+  const header = { success: summary.success, truncated: true, report: summary.report, text: "" }
+  const reduced = { ...summary, ...header, error: undefined, userFacingText: undefined }
+  const preview = summary.text ?? summary.error ?? ""
+  let kept: typeof reduced | typeof header = header
+  try {
+    if (JSON.stringify(reduced).length <= toolMessageLimit - 256) kept = reduced
+  } catch {
+    kept = header
+  }
+  const room = toolMessageLimit - JSON.stringify(kept).length
+  let excerpt = truncateWellFormed(preview, room)
+  while (JSON.stringify(excerpt).length - 2 > room) {
+    excerpt = truncateWellFormed(excerpt, Math.floor(excerpt.length / 2))
+  }
+  return JSON.stringify({ ...kept, text: excerpt })
 }
 
 function stoppedAtOutputLimit(error: unknown): boolean {
@@ -578,7 +616,7 @@ function answerOf(value: unknown): { text: string; toolCalls: ToolCall[] } {
 }
 
 function replyText(call: ToolCall): string | undefined {
-  const text = paramsOf(call).text
+  const text = paramsOf(call)?.text
   const prose = typeof text === "string" ? writtenCallFree(text).prose : ""
   return prose.trim() ? prose : undefined
 }
@@ -667,7 +705,7 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   }
 }
 
-export function plannerTools(runtime: AgentRuntime, message: Memory, actions: readonly Action[]): ToolDefinition[] {
+export function plannerTools(runtime: AgentRuntime, message: Memory, actions: readonly Action[], codeProviders?: ReadonlySet<string>): ToolDefinition[] {
   const profile = plannerProfileOf(runtime)
   const coreSet = profile.coreTools !== undefined && profile.coreTools.length > 0 ? new Set(profile.coreTools) : undefined
   const directActions = coreSet === undefined ? actions : actions.filter((action) => coreSet.has(action.name))
@@ -675,7 +713,7 @@ export function plannerTools(runtime: AgentRuntime, message: Memory, actions: re
     .map((tool) => messageServiceActions.has(tool.name) ? tool : withCue(tool))
   const metaTools: ToolDefinition[] = hasDeferredToolProfile(runtime)
     ? pathEMetaTools().map((tool) => tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
-    : []
+    : codeProviders?.size ? [codingContextTool(codeProviders)] : []
   const tools: ToolDefinition[] = [...domainTools, ...metaTools].toSorted(byName)
   if (offersContextRestore(tools.length)) {
     const afterDiscovery = tools.findLastIndex(({ name }) => isDiscoveryActionName(name)) + 1
@@ -729,39 +767,27 @@ function isSafeParallelReadCall(action: Action | undefined, params: Record<strin
   return readOnlyActionNames.has(action.name) || action.tags?.some((tag) => tag.trim().toLowerCase() === "capability:read") === true
 }
 
-function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<string, Action>): boolean {
-  const identities = new Set(work.map((call) => `${isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name}\u0000${canonical(paramsOf(call))}`))
-  const allRead = identities.size === work.length && work.every((call) => {
-    const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
-    return isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName)
-  })
-  return callRunOf(work.length, allRead) === "RunTogether"
+function operationIdentity(call: ToolCall, params: Record<string, unknown>, named: ReadonlyMap<string, Action>): string {
+  if (call.name === RUN_ACTION_NAME && typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)) {
+    const target = unwrapCallTarget(call, params, named)
+    if (target.action !== undefined) return `${target.action.name}\u0000${canonical(target.params)}`
+  }
+  return `${isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name}\u0000${canonical(params)}`
 }
 
-function partitionToolBatch(work: readonly ToolCall[], named: ReadonlyMap<string, Action>): readonly (readonly ToolCall[])[] {
-  const segments: (readonly ToolCall[])[] = []
-  let reads: ToolCall[] = []
-  let readIdentities = new Set<string>()
-  const flushReads = () => {
-    if (reads.length === 0) return
-    segments.push(reads)
-    reads = []
-    readIdentities = new Set<string>()
-  }
-  for (const call of work) {
+function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<string, Action>): boolean {
+  const identities = new Set<string>()
+  const allRead = work.every((call) => {
     const params = paramsOf(call)
-    const identity = `${isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name}\u0000${canonical(params)}`
+    if (params === undefined) return false
     const unwrapped = unwrapCallTarget(call, params, named)
-    if (isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName) && !readIdentities.has(identity)) {
-      reads.push(call)
-      readIdentities.add(identity)
-    } else {
-      flushReads()
-      segments.push([call])
-    }
-  }
-  flushReads()
-  return segments
+    if (!isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName)) return false
+    const key = operationIdentity(call, params, named)
+    if (identities.has(key)) return false
+    identities.add(key)
+    return true
+  })
+  return callRunOf(work.length, allRead) === "RunTogether"
 }
 
 type PlannedCall =
@@ -771,6 +797,7 @@ type PlannedCall =
 
 interface CallRun {
   readonly result: ActionResult
+  readonly confirmation?: string
   readonly captured: readonly string[]
   readonly shownAt?: number
 }
@@ -841,8 +868,13 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
   const admit = async (call: ToolCall): Promise<PlannedCall> => {
     signal.throwIfAborted()
     const params = paramsOf(call)
-    const name = isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name
-    const identity = `${name}\u0000${canonical(params)}`
+    if (params === undefined) {
+      return { kind: "done", call, result: { success: false, text: "Tool arguments must be a JSON object.", data: { executionStatus: "not_started" } } }
+    }
+    if ((call.name === TOOL_SEARCH_NAME || (call.name === GET_LIVE_CONTEXT_NAME && !input.codeProviders?.size) || call.name === RUN_ACTION_NAME) && !hasDeferredToolProfile(runtime)) {
+      return { kind: "done", call, result: { success: false, text: "This tool is unavailable.", data: { executionStatus: "not_started" } } }
+    }
+    const identity = operationIdentity(call, params, named)
     const dispatch = toolDispatch(seen.has(identity), settlements.get(identity) ?? "ToolOpen")
     if (dispatch !== "FreshCall") {
       const text = dispatch === "RetryRefused" ? "This exact operation cannot be retried. Use a different valid operation or correct its arguments."
@@ -967,15 +999,19 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       if (item.kind === "meta") {
         const result = item.call.name === TOOL_SEARCH_NAME
           ? executeToolSearch(runtime, message, allActions, item.params, roles, input.group === true)
-          : await executeGetLiveContext(runtime, message, state, item.params, roles, input.group === true)
+          : await executeGetLiveContext(runtime, message, state, item.params, roles, input.group === true, input.codeProviders)
         return { result, captured: [] }
       }
       const captured: string[] = []
+      let confirmation: string | undefined
       let shownAt: number | undefined
       const result = await executePlannedToolCall(runtime, {
-        message, state, activeContexts: ["general"], userRoles: roles, previousResults,
+        message, state, activeContexts: requiresCode(named.get(item.targetAction)) ? ["general", "code"] : ["general"], userRoles: roles, previousResults,
         callback: async (content) => {
-          if (content.text?.trim()) captured.push(content.text)
+          if (content.text?.trim()) {
+            captured.push(content.text)
+            if (content.source === "coding-tools") confirmation = content.text
+          }
           return []
         },
       }, { id: item.call.id, name: item.targetAction, params: item.params }, {
@@ -991,12 +1027,12 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
           onHandlerStarting: order?.release,
         },
       })
-      return { result, captured, shownAt }
+      return { result, captured, shownAt, ...(!result.success && result.data?.needsOwnerConfirmation === true && confirmation && requiresCode(named.get(item.targetAction)) ? { confirmation } : {}) }
     } finally {
       order?.release()
     }
   }
-  const record = async (item: PlannedCall, { result, captured, shownAt }: CallRun, response: number, batchResults: RecordedToolResult[]): Promise<RecordedCall> => {
+  const record = async (item: PlannedCall, { result, captured, shownAt, confirmation }: CallRun, response: number, batchResults: RecordedToolResult[]): Promise<RecordedCall> => {
     let failedStep: number | undefined
     let lookedNowhere = false
     const coaching = item.kind === "run"
@@ -1010,7 +1046,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       }
       if (!coaching) {
         await input.onStepResult?.(result)
-        steps.push({ action: item.targetAction, cue: cues.get(item.call) ?? "", params: recordedParams(named.get(item.targetAction), item.params), result, shown: shownBy(result, captured), outcomes, response })
+        steps.push({ action: item.targetAction, cue: cues.get(item.call) ?? "", params: recordedParams(named.get(item.targetAction), item.params), result, shown: shownBy(result, captured), ...(confirmation === undefined ? {} : { confirmation }), outcomes, response })
         const failed = outcomes.some(({ outcome }) => outcome === "Failed" || outcome === "Rejected")
         if (failed) failedStep = steps.length
         lookedNowhere = looksElsewhere(failed, isSafeParallelReadCall(named.get(item.targetAction), item.params))
@@ -1028,27 +1064,24 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     const recorded: RecordedCall[] = []
     const batchResults: RecordedToolResult[] = []
     const batch = () => ({ cutOff: recorded.some(({ cutOff }) => cutOff), coached: recorded.every(({ coached }) => coached), toolResults: batchResults })
-    for (const segment of partitionToolBatch(work, named)) {
-      if (canRunBatchInParallel(segment, named)) {
-        const admitted: PlannedCall[] = []
-        for (const call of segment) admitted.push(await admit(call))
-        const previousResults = steps.map(({ result }) => result)
-        let predecessor: Promise<void> | undefined
-        const ran = await Promise.all(admitted.map(async (item) => {
-          const after = predecessor
-          const { promise: dispatched, resolve: release } = Promise.withResolvers<void>()
-          predecessor = after === undefined ? dispatched : after.then(() => dispatched)
-          return { item, run: await perform(item, previousResults, beforeWork, { after, release }) }
-        }))
-        for (const { item, run } of ran) recorded.push(await record(item, run, response, batchResults))
-        if (recorded.some(({ cutOff }) => cutOff)) break
-      } else {
-        for (const call of segment) {
-          const item = await admit(call)
-          const one = await record(item, await perform(item, steps.map(({ result }) => result), beforeWork), response, batchResults)
-          recorded.push(one)
-          if (one.cutOff) return batch()
-        }
+    if (canRunBatchInParallel(work, named)) {
+      const admitted: PlannedCall[] = []
+      for (const call of work) admitted.push(await admit(call))
+      const previousResults = steps.map(({ result }) => result)
+      let predecessor: Promise<void> | undefined
+      const ran = await Promise.all(admitted.map(async (item) => {
+        const after = predecessor
+        const { promise: dispatched, resolve: release } = Promise.withResolvers<void>()
+        predecessor = after === undefined ? dispatched : after.then(() => dispatched)
+        return { item, run: await perform(item, previousResults, beforeWork, { after, release }) }
+      }))
+      for (const { item, run } of ran) recorded.push(await record(item, run, response, batchResults))
+    } else {
+      for (const call of work) {
+        const item = await admit(call)
+        const one = await record(item, await perform(item, steps.map(({ result }) => result), beforeWork), response, batchResults)
+        recorded.push(one)
+        if (one.cutOff) return batch()
       }
     }
     return batch()
@@ -1076,7 +1109,7 @@ function recordedExchangeOf(content: ChatMessage["content"], work: readonly Tool
 export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
   const { runtime, message, signal } = input
   signal.throwIfAborted()
-  const tools = plannerTools(runtime, message, actions)
+  const tools = plannerTools(runtime, message, actions, input.codeProviders)
   const restoreOffered = tools.some(({ name }) => name === restoreContext.name)
   const conversation: ChatMessage[] = [...input.messages]
   const steps: PlannedStep[] = []
@@ -1104,7 +1137,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   let heldAsked = false
   const held = (words: string, toolsLeft: boolean) => {
     const owed = owedReads.find(({ action, reads }) => !called.some((call) => {
-      const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
+      const params = paramsOf(call)
+      if (params === undefined) return false
+      const unwrapped = unwrapCallTarget(call, params, named)
       return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
     }))
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))

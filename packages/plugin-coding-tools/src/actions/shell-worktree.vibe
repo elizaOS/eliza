@@ -1,6 +1,8 @@
 // spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/shellSession.md, "SHELL runs commands and manages background jobs and history for an admin"; spec/codingTools/worktree.md, "WORKTREE enters and exits git worktrees for an admin"
 import {
   defineAction,
+  evaluateOwnerExclusiveDisclosure,
+  getTrustedDeliveryAudience,
   hasOwnerAccess,
   serviceOf,
   type Action,
@@ -25,16 +27,19 @@ import {
   failureToActionResult,
   filedBy,
   given,
+  outputPage,
   readPositiveIntSetting,
   readStringSetting,
   refusedBy,
   settled,
   successActionResult,
   summarizeShellCommand,
+  truncateHeadWithFooter,
   truncateTail,
 } from "../lib/format.vibe"
 import {
   classifyDestructiveCommand,
+  confirmationFrom,
   destructiveCommandDigest,
   extractCompactFailureDiagnostics,
   isForbiddenCommand,
@@ -42,6 +47,7 @@ import {
   redactShellText,
   shellVerificationReceipt,
   verifyAndConsumeDestructiveChallenge,
+  gatedCodingAction,
   type StdinTarget,
 } from "../lib/security.vibe"
 import {
@@ -130,8 +136,14 @@ async function requireOwnerConfirmation(params: {
   readonly command: string
   readonly cwd: string
   readonly reason: string
+  readonly operation: "run" | "start_background" | "exit" | `stdin:${string}`
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly result: ActionResult }> {
-  const challenge = given(params.confirmation.confirmation_challenge)
+  const challenge = given(params.confirmation.confirmation_challenge) ?? confirmationFrom(params.message)
+  if (params.message.entityId === params.runtime.agentId ||
+    (getTrustedDeliveryAudience(params.message) && !evaluateOwnerExclusiveDisclosure(params.message).allowed) ||
+    !(await hasOwnerAccess(params.runtime, params.message))) {
+    return { ok: false, result: failureToActionResult({ reason: "needs_confirmation", message: "only the owner can request or confirm a destructive command" }) }
+  }
   if (given(params.confirmation.confirm) !== true || !challenge) {
     if (!params.callback) {
       return {
@@ -142,33 +154,42 @@ async function requireOwnerConfirmation(params: {
         }),
       }
     }
-    const token = issueDestructiveChallenge({ runtime: params.runtime, command: params.command, executionDirectory: params.cwd, message: params.message })
+    const { runtime, command, cwd, operation, message } = params
+    const request = operation === "exit"
+      ? { action: operation, cleanup: true, force: true }
+      : operation.startsWith("stdin:")
+        ? { action: "write_background", handle: operation.slice(6), stdin: command }
+        : { action: operation, command, cwd }
+    const resumeNote = redactShellText(runtime, JSON.stringify(request))
+    const token = issueDestructiveChallenge({ runtime, command, operation, resumeNote, executionDirectory: cwd, message })
     if (!token) {
       return { ok: false, result: failureToActionResult({ reason: "needs_confirmation", message: "cannot bind a confirmation challenge without message, room and entity ids" }) }
     }
-    await params.callback({
-      text: `Confirm destructive command (${params.reason}) in ${redactShellText(params.runtime, params.cwd)}:\n$ ${redactShellText(params.runtime, params.command)}\nReply with "confirm ${token}" within 5 minutes to run it.`,
-      source: "coding-tools",
-    })
+    try {
+      await params.callback({
+        text: `Confirm destructive command (${params.reason}) in ${redactShellText(params.runtime, params.cwd)}:\n$ ${redactShellText(params.runtime, params.command)}\nReply with "confirm ${token}" within 5 minutes to run it.`,
+        source: "coding-tools",
+      })
+    } catch {
+      return { ok: false, result: failureToActionResult({ reason: "needs_confirmation", message: "could not deliver the owner confirmation challenge" }) }
+    }
     return {
       ok: false,
       result: failureToActionResult(
         {
           reason: "needs_confirmation",
-          message: `destructive command (${params.reason}) needs owner confirmation; a one-time challenge was sent to the owner. Run it again with confirm=true and the challenge from the owner's reply.`,
+          message: `destructive command (${params.reason}) needs owner confirmation. Wait for the owner's reply before retrying.`,
         },
-        { reason: params.reason, cwd: params.cwd },
-        { reason: params.reason },
+        { reason: params.reason, cwd: redactShellText(runtime, cwd), needsOwnerConfirmation: true, retryable: false },
+        { reason: params.reason, needsOwnerConfirmation: true },
       ),
     }
-  }
-  if (!(await hasOwnerAccess(params.runtime, params.message))) {
-    return { ok: false, result: failureToActionResult({ reason: "needs_confirmation", message: "only the owner can confirm a destructive command" }) }
   }
   const verified = verifyAndConsumeDestructiveChallenge({
     runtime: params.runtime,
     token: challenge,
     command: params.command,
+    operation: params.operation,
     executionDirectory: params.cwd,
     message: params.message,
   })
@@ -204,6 +225,7 @@ async function gateBackgroundStdin(params: {
     confirmation: params.confirmation,
     callback: params.callback,
     command: params.stdin,
+    operation: `stdin:${params.snapshot.handle}`,
     cwd: params.snapshot.cwd,
     reason: verdict.reason ?? `${params.snapshot.handle} may run what it reads`,
   })
@@ -226,6 +248,7 @@ function historyOf(runtime: IAgentRuntime): ShellService | null {
 }
 
 async function admitCommand(params: {
+  readonly operation: "run" | "start_background"
   readonly runtime: IAgentRuntime
   readonly message: Memory
   readonly callback: HandlerCallback | undefined
@@ -238,6 +261,9 @@ async function admitCommand(params: {
   if (command.trim().length === 0) {
     return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "command is required" }) }
   }
+  if (command.includes("\0") || command.length > 65_536) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: "command must not contain NUL and must fit the 65,536-character inspection limit" }) }
+  }
   const dialect = platformShellDialect()
   const deniedPattern = isForbiddenCommand(command, extraDeniedCommands(runtime), dialect)
   if (deniedPattern) {
@@ -249,6 +275,7 @@ async function admitCommand(params: {
   if (verdict.destructive) {
     const confirmation = await requireOwnerConfirmation({
       runtime,
+      operation: params.operation,
       message: params.message,
       confirmation: params.confirmation,
       callback: params.callback,
@@ -272,17 +299,19 @@ async function runCommand(
   callback: HandlerCallback | undefined,
   conversationId: string,
   run: ShellRequest<"Run">,
+  signal: AbortSignal | undefined,
 ): Promise<ActionResult> {
+  if (signal?.aborted) return failureToActionResult({ reason: "cancelled", message: "command cancelled before execution" })
   const { command } = run
-  const admitted = await admitCommand({ runtime, message, callback, conversationId, command, cwd: given(run.cwd), confirmation: run })
+  const timeoutRes = resolveShellTimeout(runtime, given(run.timeout))
+  if (!timeoutRes.ok) return failureToActionResult({ reason: "invalid_param", message: timeoutRes.message })
+  const admitted = await admitCommand({ runtime, message, callback, conversationId, operation: "run", command, cwd: given(run.cwd), confirmation: run })
   if (!admitted.ok) return admitted.result
   const { cwd } = admitted
 
-  const timeoutRes = resolveShellTimeout(runtime, given(run.timeout))
-  if (!timeoutRes.ok) return failureToActionResult({ reason: "invalid_param", message: timeoutRes.message })
-
-  const deltaObs = await beginLocalWorkspaceDeltaObservation(cwd)
-  const proc = await runShellProcessNode(command, { cwd, timeoutMs: timeoutRes.ms })
+  const deltaObs = await beginLocalWorkspaceDeltaObservation(cwd, serviceOf(runtime, sandboxServiceKey)?.getBlockedPaths())
+  if (signal?.aborted) return failureToActionResult({ reason: "cancelled", message: "command cancelled before execution" })
+  const proc = await runShellProcessNode(command, { cwd, timeoutMs: timeoutRes.ms, signal })
   const delta = await finishLocalWorkspaceDeltaObservation(deltaObs)
 
   const redactedCmd = redactShellText(runtime, command)
@@ -302,7 +331,7 @@ async function runCommand(
   const errTail = truncateTail(redactedErr, 100, 6144)
   const needsSpill = outTail.truncated || errTail.truncated
   const artifact = needsSpill
-    ? await persistShellOutputArtifact({ conversationId, stdout: redactedOut, stderr: redactedErr })
+    ? await persistShellOutputArtifact({ runtime, conversationId, stdout: redactedOut, stderr: redactedErr }).catch(() => undefined)
     : undefined
 
   const sections: string[] = [`$ ${redactedCmd}`, `[exit ${proc.exitCode}]`]
@@ -310,14 +339,17 @@ async function runCommand(
   if (errTail.text) sections.push(`[stderr]\n${errTail.text}`)
   if (artifact) {
     sections.push(`[Output spilled: handle=${artifact.handle} stdout=${artifact.source.stdout.lines}L/${artifact.source.stdout.bytes}B stderr=${artifact.source.stderr.lines}L/${artifact.source.stderr.bytes}B. Use SHELL action=read_output_artifact]`)
+  } else if (needsSpill) {
+    sections.push("[Output truncated. The command ran, but saving its full output failed.]")
   }
   const deltaCount = delta.created.length + delta.modified.length + delta.deleted.length
-  if (deltaCount > 0) {
-    sections.push(`[Workspace delta: +${delta.created.length} ~${delta.modified.length} -${delta.deleted.length}]`)
+  if (deltaCount > 0 || !delta.complete) {
+    sections.push(`[Workspace delta${delta.complete ? "" : " (partial scan)"}: +${delta.created.length} ~${delta.modified.length} -${delta.deleted.length}]`)
   }
   const combinedOutput = sections.join("\n")
-  const diagnostics = proc.exitCode !== 0 ? extractCompactFailureDiagnostics(`${redactedOut}\n${redactedErr}`) : []
-  const verification = shellVerificationReceipt({ command: redactedCmd, exitCode: proc.exitCode, output: `${redactedOut}\n${redactedErr}` })
+  const output = `${redactedOut}\n${redactedErr}`
+  const diagnostics = proc.exitCode !== 0 ? extractCompactFailureDiagnostics(output) : []
+  const verification = shellVerificationReceipt({ command: redactedCmd, exitCode: proc.exitCode, output })
 
   const fullData: ProviderDataRecord = {
     command: redactedCmd,
@@ -333,9 +365,12 @@ async function runCommand(
     exit_code: proc.exitCode,
     ...(artifact ? { output_artifact_handle: artifact.handle } : {}),
     ...(diagnostics.length > 0 ? { diagnostics } : {}),
-    ...(deltaCount > 0 ? { delta_counts: { created: delta.created.length, modified: delta.modified.length, deleted: delta.deleted.length } } : {}),
+    ...(deltaCount > 0 || !delta.complete ? { delta_counts: { created: delta.created.length, modified: delta.modified.length, deleted: delta.deleted.length, complete: delta.complete } } : {}),
   }
 
+  if (proc.errorCode === "ABORT_ERR") {
+    return failureToActionResult({ reason: "cancelled", message: `command cancelled\n${combinedOutput}` }, fullData, promptData)
+  }
   if (proc.outcome === "spawn_failed" || proc.outcome === "output_overflow") {
     const failureMessage = proc.outcome === "output_overflow"
       ? "command output exceeded the 16 MiB capture buffer"
@@ -360,9 +395,10 @@ async function runCommand(
   }
 }
 
-async function readOutputArtifact(conversationId: string, read: ShellRequest<"ReadOutputArtifact">): Promise<ActionResult> {
+async function readOutputArtifact(runtime: IAgentRuntime, conversationId: string, read: ShellRequest<"ReadOutputArtifact">): Promise<ActionResult> {
   const stream = read.artifact_stream === "Stderr" ? "stderr" : "stdout"
   const pageRes = await readShellOutputArtifactPage({
+    runtime,
     conversationId,
     handle: read.handle,
     stream,
@@ -371,16 +407,16 @@ async function readOutputArtifact(conversationId: string, read: ShellRequest<"Re
   })
   if (!pageRes.ok) return failureToActionResult({ reason: "invalid_param", message: pageRes.message })
   const p = pageRes.page
-  const suffix = p.hasMore ? `\n[More ${stream}: offset=${p.nextOffset}/${p.totalChars} handle=${p.handle}]` : ""
+  const { text, nextOffset } = outputPage(p.content, p.offset, p.totalChars, (next) => `[More ${stream}: offset=${next}/${p.totalChars} handle=${p.handle}]`)
   const summary: ProviderDataRecord = {
     handle: p.handle,
     stream: p.stream,
     offset: p.offset,
-    next_offset: p.nextOffset,
+    next_offset: nextOffset,
     total_chars: p.totalChars,
-    has_more: p.hasMore,
+    has_more: nextOffset < p.totalChars,
   }
-  return successActionResult(p.content + suffix, summary, summary)
+  return successActionResult(text, summary, summary)
 }
 
 function pollBackground(runtime: IAgentRuntime, conversationId: string, poll: ShellRequest<"PollBackground">): ActionResult {
@@ -439,7 +475,7 @@ async function writeBackground(
   return successActionResult(`Wrote ${written.bytesWritten} bytes to ${handle}`, { handle, bytes_written: written.bytesWritten })
 }
 
-export const shellAction: Action = defineAction(shellTool, {
+export const shellAction: Action = gatedCodingAction(defineAction(shellTool, {
   cacheStable: true,
   cacheScope: "agent",
   toolSchemaStrict: true,
@@ -475,6 +511,7 @@ export const shellAction: Action = defineAction(shellTool, {
   summarize: (result, params) => {
     if (!result) return undefined
     const data = result.data as Record<string, unknown> | undefined
+    if (!result.success && typeof data?.exit_code !== "number") return undefined
     const redacted = typeof data?.command === "string"
       ? data.command
       : (typeof params.command === "string" ? redactShellText(undefined, params.command) : undefined)
@@ -483,22 +520,24 @@ export const shellAction: Action = defineAction(shellTool, {
     return cmd ? `${cmd}${typeof code === "number" ? ` [exit ${code}]` : ""}` : undefined
   },
   handle: {
-    Run: async (run, { runtime, message, callback }) => {
+    Run: async (run, { runtime, message, callback, signal }) => {
       const conversationId = conversationIdOf(message)
       if (!conversationId) return refusedBy(NO_ROOM)
-      return filedBy(await runCommand(runtime, message, callback, conversationId, run), conversationId, () => shellTool.debt("shell.run"))
+      return filedBy(await runCommand(runtime, message, callback, conversationId, run, signal), conversationId, () => shellTool.debt("shell.run"))
     },
-    ReadOutputArtifact: async (read, { message }) => {
+    ReadOutputArtifact: async (read, { runtime, message }) => {
       const conversationId = conversationIdOf(message)
-      return settled(conversationId ? await readOutputArtifact(conversationId, read) : NO_ROOM)
+      return settled(conversationId ? await readOutputArtifact(runtime, conversationId, read) : NO_ROOM)
     },
-    StartBackground: async (start, { runtime, message, callback }) => {
+    StartBackground: async (start, { runtime, message, callback, signal }) => {
+      if (signal?.aborted) return refusedBy(failureToActionResult({ reason: "cancelled", message: "background command cancelled before execution" }))
       const conversationId = conversationIdOf(message)
       if (!conversationId) return refusedBy(NO_ROOM)
       const bgSvc = backgroundOf(runtime)
       if (!bgSvc) return refusedBy(NO_BACKGROUND)
-      const admitted = await admitCommand({ runtime, message, callback, conversationId, command: start.command, cwd: given(start.cwd), confirmation: start })
+      const admitted = await admitCommand({ runtime, message, callback, conversationId, operation: "start_background", command: start.command, cwd: given(start.cwd), confirmation: start })
       if (!admitted.ok) return refusedBy(admitted.result)
+      if (signal?.aborted) return refusedBy(failureToActionResult({ reason: "cancelled", message: "background command cancelled before execution" }))
       const started = bgSvc.startSession({ conversationId, command: start.command, cwd: admitted.cwd, history: historyOf(runtime) })
       if (!started.ok) return refusedBy(failureToActionResult({ reason: "invalid_param", message: started.message }))
       const snap = started.snapshot
@@ -532,7 +571,7 @@ export const shellAction: Action = defineAction(shellTool, {
       const text = sessions.length === 0
         ? "(no background sessions)"
         : sessions.map((s) => `- ${s.handle} [${s.status}] ${s.command}`).join("\n")
-      return settled(successActionResult(text, { sessions }, { count: sessions.length, handles: sessions.map((s) => s.handle) }))
+      return settled(successActionResult(truncateHeadWithFooter(text).text, { sessions }, { count: sessions.length, handles: sessions.map((s) => s.handle) }))
     },
     ClearHistory: async (_, { runtime, message }) => {
       const conversationId = conversationIdOf(message)
@@ -547,14 +586,15 @@ export const shellAction: Action = defineAction(shellTool, {
       if (!conversationId) return refusedBy(NO_ROOM)
       const shellSvc = historyOf(runtime)
       if (!shellSvc) return refusedBy(NO_HISTORY)
+      if ((given(view.limit) ?? 1) < 1) return { refused: "History limit must be positive." }
       const entries = shellSvc.getHistory(conversationId, given(view.limit))
       const lines = entries.length === 0
         ? "(no shell history)"
         : entries.map((e, i) => `${i + 1}. [exit ${e.exitCode}] ${e.command} (${e.cwd})`).join("\n")
-      return settled(successActionResult(lines, { count: entries.length, entries }, { count: entries.length }))
+      return settled(successActionResult(truncateHeadWithFooter(lines).text, { count: entries.length, entries }, { count: entries.length }))
     },
   },
-})
+}))
 
 type WorktreeRequest<V extends WorktreeToolInput["tag"]> = Omit<Extract<WorktreeToolInput, { readonly tag: V }>, "tag">
 
@@ -586,9 +626,10 @@ async function enterWorktree(runtime: IAgentRuntime, message: Memory, enter: Wor
     return failureToActionResult({ reason: validated.reason === "blocked" ? "path_blocked" : "invalid_param", message: validated.message })
   }
   const worktreePath = validated.resolved
-  const cwd = session.getCwd(conversationId)
+  const current = await resolveValidatedCwd(runtime, conversationId, session.getCwd(conversationId))
+  if (!current.ok) return current.result
 
-  const gitRes = await runGitCommand({ cwd, gitArgs: ["worktree", "add", "-b", branch, worktreePath, base] })
+  const gitRes = await runGitCommand({ cwd: current.cwd, gitArgs: ["worktree", "add", "-b", branch, "--", worktreePath, base] })
   if (gitRes.exitCode !== 0) {
     return failureToActionResult({ reason: "io_error", message: `git worktree add failed: ${gitRes.stderr.trim()}` })
   }
@@ -616,20 +657,23 @@ async function exitWorktree(
   if (!active) return { result: failureToActionResult({ reason: "invalid_param", message: "no active worktree to exit" }) }
 
   if (cleanup) {
+    const previous = await resolveValidatedCwd(runtime, conversationId, active.previousCwd)
+    if (!previous.ok) return { result: previous.result }
     if (force) {
       const confirmation = await requireOwnerConfirmation({
         runtime,
+        operation: "exit",
         message,
         confirmation: exit,
         callback,
         command: `git worktree remove --force ${active.entered}`,
-        cwd: active.previousCwd,
+        cwd: previous.cwd,
         reason: "git worktree remove --force deletes uncommitted work",
       })
       if (!confirmation.ok) return { result: confirmation.result }
     }
     const gitArgs = force ? ["worktree", "remove", "--force", active.entered] : ["worktree", "remove", active.entered]
-    const gitRes = await runGitCommand({ cwd: active.previousCwd, gitArgs })
+    const gitRes = await runGitCommand({ cwd: previous.cwd, gitArgs })
     if (gitRes.outcome !== "exited" || gitRes.exitCode !== 0) {
       return {
         result: failureToActionResult(
@@ -649,7 +693,7 @@ async function exitWorktree(
   return { result: successActionResult(text, data, data), entered: popped.entered }
 }
 
-export const worktreeAction: Action = defineAction(worktreeTool, {
+export const worktreeAction: Action = gatedCodingAction(defineAction(worktreeTool, {
   cacheStable: true,
   cacheScope: "agent",
   toolSchemaStrict: true,
@@ -676,4 +720,4 @@ export const worktreeAction: Action = defineAction(worktreeTool, {
       return filedBy(result, entered ?? "", () => worktreeTool.debt("worktree.exit"))
     },
   },
-})
+}))

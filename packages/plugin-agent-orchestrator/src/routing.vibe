@@ -17,6 +17,7 @@ import {
   apply as applyWaveState,
   evaluateLaneReadiness,
   initial as initialWaveState,
+  newWave,
   type Event as WaveEvent,
   type LaneReadyState,
   type WaveState,
@@ -209,7 +210,7 @@ export class WaveSupervisor extends Service {
   openWave(owner: string, limits: { readonly maxParallel: number; readonly totalLanes: number; readonly budgetCapCents: number }): string {
     this.opened += 1
     const waveId = `${owner}:wave-${this.opened}`
-    this.waves.set(waveId, { activeLanes: 0, completedLanes: 0, failedLanes: 0, spentCents: 0, ...limits })
+    this.waves.set(waveId, newWave(limits.maxParallel, limits.totalLanes, limits.budgetCapCents))
     return waveId
   }
 
@@ -380,6 +381,9 @@ export class SwarmCoordinatorService extends Service implements ISwarmCoordinato
   override async stop(): Promise<void> {
     this.listeners.clear()
     this.contexts.clear()
+    this.chatCallback = undefined
+    this.wsBroadcast = undefined
+    this.decisionCallback = undefined
   }
 }
 

@@ -22,7 +22,7 @@ pure def lawLongerFileNameNotMatched(follower: PathFollower): bool =
 
 ### Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor
 
-Before a workspace commit, any secret-leak finding, critical diff finding, or oversized diff (`overSizeLimit`) in the staged diff blocks the commit, so nothing reaches a push or pull request. Refined acceptance criteria drop invented unnamed-file checks and maintain a floor of at least three concrete criteria.
+Verification measures tracked and untracked changes relative to the assigned workspace, including a subdirectory of a larger repository. The baseline, changed paths and diff all use that same scope. Before a workspace commit, any secret-leak finding, critical diff finding, or oversized diff (`overSizeLimit`) in the staged diff blocks the commit, so nothing reaches a push or pull request. Refined acceptance criteria drop invented unnamed-file checks and maintain a floor of at least three concrete criteria.
 
 ```quint
 type GateOutcome = GatePass | GateBlock

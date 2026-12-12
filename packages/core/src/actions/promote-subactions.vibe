@@ -40,7 +40,10 @@ export interface PromoteSubactionsOptions {
 
 const PROMOTED_MARKER = Symbol.for("@elizaos/core/promote-subactions/marker")
 
+const PROMOTED_OPERATIONS = Symbol.for("@elizaos/core/promote-subactions/operations")
+
 interface PromotedAction extends Action {
+  [PROMOTED_OPERATIONS]?: ReadonlyMap<string, string>
   [PROMOTED_MARKER]?: {
     parent: string
     parentRoutingHint?: string
@@ -93,6 +96,23 @@ export function promotedParentRoutingHint(
 
 export function promotedSubactionParent(action: Action): string | undefined {
   return (action as PromotedAction)[PROMOTED_MARKER]?.parent
+}
+
+export function relatedActionNames(action: Pick<Action, "name">, params?: Record<string, unknown>): string[] {
+  const promoted = action as PromotedAction
+  const parent = promotedSubactionParent(promoted)
+  if (parent !== undefined) return [parent]
+  const operations = promoted[PROMOTED_OPERATIONS]
+  if (!operations || !params) return []
+  const names = new Set<string>()
+  for (const key of DEFAULT_SUBACTION_KEYS) {
+    const operation = normalizeSubaction(params[key])
+    if (operation === undefined) continue
+    const child = operations.get(operation)
+    if (!child) return [...operations.values()]
+    names.add(child)
+  }
+  return names.size > 0 ? [...names] : [...operations.values()]
 }
 
 export function pinnedDiscriminatorForPromotedChild(
@@ -381,6 +401,11 @@ export function promoteSubactionsToActions(
     return virtual
   })
 
+  Object.defineProperty(parent, PROMOTED_OPERATIONS, {
+    value: new Map(virtuals.map((action, index) => [normalizeSubaction(subactions[index]), action.name])),
+    enumerable: true,
+    configurable: true,
+  })
   attachVirtualSubactions(
     parent,
     virtuals.map((virtual) => virtual.name),

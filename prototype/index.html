@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eliza · Coding</title>
+<style>
+:root {
+  --background: oklch(0.976 0.001 286.4);
+  --foreground: oklch(0.21 0.006 285.9);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.959 0.004 286.3);
+  --primary: oklch(0.511 0.23 277);
+  --primary-foreground: oklch(1 0 0);
+  --muted-foreground: oklch(0.532 0.017 285.8);
+  --accent: oklch(0.958 0.02 279.9);
+  --destructive: oklch(0.577 0.215 27.3);
+  --ok: oklch(0.527 0.137 150.1);
+  --ring: oklch(0.511 0.23 277);
+  --border: oklch(0.92 0.004 286.3);
+  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 0.5rem;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+  --background: oklch(0.17 0.006 285.7);
+  --foreground: oklch(0.944 0.005 286.3);
+  --card: oklch(0.206 0.008 285.7);
+  --muted: oklch(0.25 0.011 285.6);
+  --primary: oklch(0.682 0.173 282.3);
+  --primary-foreground: oklch(0.17 0.006 285.7);
+  --muted-foreground: oklch(0.709 0.016 286);
+  --accent: oklch(0.276 0.072 281.7);
+  --destructive: oklch(0.711 0.166 22.2);
+  --ok: oklch(0.8 0.182 151.7);
+  --ring: oklch(0.682 0.173 282.3);
+  --border: oklch(0.288 0.013 285.6);
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--foreground); background: var(--background); font: 1rem/1.5 var(--sans) }
+header, main { max-width: 48rem; margin: auto; padding: 1.5rem }
+header, nav, summary, .row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap }
+header { padding-top: 2rem }
+header a { margin-left: auto }
+svg, a, .agent { color: var(--primary) }
+svg { width: 1.5rem; height: 1.5rem }
+h1 { margin: 0; letter-spacing: -.035em; font-size: clamp(1.5rem,5vw,2.25rem); line-height: 1.2 }
+p { margin: .5rem 0 1.5rem }
+small, time { color: var(--muted-foreground); font: .875rem/1.5 var(--mono) }
+a { text-underline-offset: .2em; font-size: .9375rem; font-weight: 550 }
+:focus-visible { outline: .15rem solid var(--ring); outline-offset: .25rem }
+section { display: none; scroll-margin-top: 8rem }
+section:target, main:not(:has(section:target)) #task { display: block }
+nav { margin-top: 1.75rem; gap: 1.25rem }
+nav a { padding-block: .625rem }
+nav a:first-child { display: inline-block; text-decoration: none; border-radius: var(--radius); padding: .625rem 1rem; color: var(--primary-foreground); background: var(--primary) }
+details, pre { padding: 1rem; background: var(--card); border-radius: var(--radius) }
+details { margin-top: .5rem }
+summary { cursor: pointer }
+summary::before { content: "›"; color: var(--primary); font-weight: 650 }
+details[open] summary::before { transform: rotate(90deg) }
+summary small { margin-left: auto }
+code, pre { font: .875rem/1.7 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap }
+pre { margin: .5rem 0 }
+details pre { background: var(--muted); margin: 1rem 0 0 }
+ins, del { display: block; text-decoration: none }
+ins, .ok { color: var(--ok) }
+del, .failed { color: var(--destructive) }
+strong { font-weight: 600 }
+.row { margin-top: 2rem; margin-bottom: .75rem }
+progress { width: 100%; accent-color: var(--primary) }
+@media(max-width:32rem) { header, main { padding: 1rem } nav { gap: .75rem } details { padding: .75rem } }
+</style>
+</head>
+<body>
+<header data-proto-id="workspace">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 6 2 12l6 6m8-12 6 6-6 6M14 3l-4 18"/></svg>
+<strong>Eliza</strong><small>shop / develop</small><a href="#task">Start over</a>
+</header>
+<main>
+<section id="task" data-proto-id="task">
+<h1>Fix the empty cart total</h1>
+<p>Return zero for an empty cart. Keep the discount on orders over $50 and run the cart tests.</p>
+<div class="row"><strong class="agent">Eliza</strong> <span>Two independent tasks</span></div>
+<details open data-proto-id="implementation"><summary>Implementation <small>src/cart.ts</small></summary>
+<pre>export function total(items: number[]) {
+  const sum = items.reduce(add)
+  return sum > 50 ? sum * .9 : sum
+}</pre>
+</details>
+<details data-proto-id="verification"><summary>Regression test <small>test/cart.test.ts</small></summary>
+<pre>expect(total([])).toBe(0)
+expect(total([50])).toBe(50)
+expect(total([60])).toBe(54)</pre></details>
+<nav><a href="#running" data-proto-id="start">Start both tasks</a><a href="#stale">File changed</a><a href="#denied">No write access</a></nav>
+</section>
+<section id="running" data-proto-id="running">
+<h1>Checking the fix</h1>
+<p>Both changes are ready. Running the cart tests.</p>
+<progress aria-label="Running cart tests"></progress>
+<pre>$ pnpm exec vitest run test/cart.test.ts</pre>
+<nav><a href="#failed">View results</a><a href="#stopped">Stop run</a></nav>
+</section>
+<section id="stopped" data-proto-id="stopped">
+<h1>Stopped before verification</h1><p>Both edits remain in the workspace. No test result was recorded.</p>
+<nav><a href="#running">Run tests again</a><a href="#task">Back to task</a></nav>
+</section>
+<section id="stale" data-proto-id="stale">
+<h1>Cart changed since the last read</h1>
+<p>I left the file untouched. The latest version includes another contributor’s discount fix.</p>
+<details open><summary>Latest change <small>src/cart.ts</small></summary>
+<pre><del>− return sum >= 50 ? sum * .9 : sum</del><ins>+ return sum > 50 ? sum * .9 : sum</ins></pre></details>
+<nav><a href="#fresh">Read latest revision</a><a href="#task">Back to task</a></nav>
+</section>
+<section id="fresh" data-proto-id="fresh">
+<h1>Keep the discount fix</h1><p>Only the starting value for the sum needs to change.</p>
+<pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins>  return sum > 50 ? sum * .9 : sum</pre>
+<nav><a href="#passed">Apply and test</a><a href="#task">Back to task</a></nav>
+</section>
+<section id="denied" data-proto-id="denied">
+<h1>Editing is unavailable</h1>
+<p>This session cannot change project files. No tasks started.</p>
+<nav><a href="#task">Back to task</a></nav>
+</section>
+<section id="failed" data-proto-id="failed">
+<h1>One check failed</h1>
+<p>The empty cart now returns zero. The first patch also discounted an order of exactly $50.</p>
+<pre><span class="ok">✓</span> Empty cart
+<span class="failed">×</span> Discount threshold
+  Expected 50, got 45
+<span class="ok">✓</span> Order over $50</pre>
+<details open data-proto-id="retry-diff"><summary>Proposed correction <small>src/cart.ts</small></summary>
+<pre><del>− return sum >= 50 ? sum * .9 : sum</del><ins>+ return sum > 50 ? sum * .9 : sum</ins></pre></details>
+<nav><a href="#passed">Apply and retest</a><a href="#task">Back to task</a></nav>
+</section>
+<section id="passed" data-proto-id="passed">
+<h1>Empty carts now total $0</h1>
+<p>All three cart tests passed. Orders over $50 still receive the discount.</p>
+<details open><summary>Final change <small>src/cart.ts</small></summary>
+<pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins>  return sum > 50 ? sum * .9 : sum</pre></details>
+<details data-proto-id="evidence"><summary>Test output <small class="ok">3 passed</small></summary>
+<pre>$ pnpm exec vitest run test/cart.test.ts
+✓ test/cart.test.ts (3 tests)
+Exit code 0</pre></details>
+<nav><a href="#task">New task</a><a href="#confirm">Remove temporary worktree</a></nav>
+</section>
+<section id="confirm" data-proto-id="confirm">
+<h1>Remove the temporary worktree?</h1>
+<p>Uncommitted changes in <code>shop/cart-check</code> will be lost. The main workspace keeps the verified fix.</p>
+<pre>git worktree remove --force shop/cart-check</pre>
+<p>Only the owner can confirm within five minutes.</p>
+<nav><a href="#kept">Keep worktree</a><a href="#removed">Confirm once</a><a href="#expired">Time expired</a></nav>
+</section>
+<section id="kept" data-proto-id="kept"><h1>Worktree kept</h1><p>No cleanup command ran.</p><nav><a href="#passed">Back to results</a></nav></section>
+<section id="removed" data-proto-id="removed"><h1>Temporary worktree removed</h1><p>The verified fix remains in the main workspace.</p><nav><a href="#passed">Back to results</a></nav></section>
+<section id="expired" data-proto-id="expired"><h1>Confirmation expired</h1><p>The worktree is still here.</p><nav><a href="#confirm">Request another confirmation</a><a href="#kept">Keep worktree</a></nav></section>
+</main>
+</body>
+</html>

@@ -47,7 +47,7 @@ pure def sometimesOverflowRejectedBeforeProvider(s: Dispatch): bool = s.phase ==
 
 ### Eligible text failures advance only to registrations with remaining budget
 
-Funding, policy, request errors, speech and cancellation terminate dispatch. Exhausted provider identities remove all of that provider's remaining registrations.
+Funding, policy, request errors, speech and cancellation terminate dispatch. Exhausted provider identities remove all of that provider's remaining registrations. An action's model class orders the candidates within one dispatch. Switching from a small to a large model retains the same cancellation, output, cost and retry history. A provider pin or any emitted output prevents fallback. A local-only action must use a local registration even if a remote registration has the same provider name. Automatic response validation follows the registration that answered.
 
 Configuration has no prior attempts. Every active
 registration has a distinct identity and has yet to be attempted. This makes

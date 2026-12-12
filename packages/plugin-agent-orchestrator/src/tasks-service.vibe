@@ -23,7 +23,7 @@ module node {
     readonly docs = new Map<string, D>()
     onPersistFailure: (error: unknown, taskId: string) => void = () => undefined
 
-    constructor(readonly filePath: string) {
+    constructor(readonly filePath: string, valid: (value: unknown) => value is D) {
       let text: string | undefined
       try {
         text = readFileSync(filePath, "utf8")
@@ -33,11 +33,14 @@ module node {
       if (text === undefined) return
       const parsed: unknown = JSON.parse(text)
       if (!Array.isArray(parsed)) throw new Error(`Task store ${filePath} does not hold a JSON array`)
-      for (const doc of parsed as D[]) this.docs.set(doc.task.id, doc)
+      for (const doc of parsed) {
+        if (!valid(doc) || this.docs.has(doc.task.id)) throw new Error(`Task store ${filePath} contains an invalid or duplicate task`)
+        this.docs.set(doc.task.id, doc)
+      }
     }
 
     /** @throws {never} */
-    saveDocument(doc: D): void {
+    saveDocument(doc: D): boolean {
       const previous = this.docs.get(doc.task.id)
       this.docs.set(doc.task.id, doc)
       try {
@@ -46,7 +49,9 @@ module node {
         if (previous) this.docs.set(doc.task.id, previous)
         else this.docs.delete(doc.task.id)
         this.onPersistFailure(error, doc.task.id)
+        return false
       }
+      return true
     }
 
     /** @throws {never} */
@@ -77,12 +82,13 @@ module node {
     persist(): void {
       mkdirSync(path.dirname(this.filePath), { recursive: true })
       const tmp = `${this.filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-      writeFileSync(tmp, JSON.stringify([...this.docs.values()], null, 2), "utf8")
+      writeFileSync(tmp, JSON.stringify([...this.docs.values()]), { encoding: "utf8", mode: 0o600, flag: "wx" })
       renameSync(tmp, this.filePath)
     }
   }
 }
 import { JsonFileDocumentStore, defaultTaskStorePath, makeTaskId } from node
+import { Schema } from "effect"
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyTaskLifecycle,
@@ -93,9 +99,10 @@ import {
   type Event as TaskLifecycleEvent,
   type TaskLifecycle,
 } from "../gen/agentOrchestrator__taskLifecycle.effect.vibe"
-import { evaluateTask, type Evidence } from "../gen/agentOrchestrator.effect.vibe"
+import { evaluateTask, Schemas, type Evidence } from "../gen/agentOrchestrator.effect.vibe"
 import {
   fromSpecTaskStatus,
+  TERMINAL_TASK_STATUSES,
   RecoveryConflictError,
   TaskLifecycleError,
   toSpecTaskRole,
@@ -104,7 +111,7 @@ import {
   type CreateTaskInput,
   type OrchestratorTaskArtifact,
   type OrchestratorTaskDecision,
-  type OrchestratorTaskDocument,
+  OrchestratorTaskDocument,
   type OrchestratorTaskEvent,
   type OrchestratorTaskMessage,
   type OrchestratorTaskPlanRevision,
@@ -132,7 +139,7 @@ import type { AcpService } from "./acp.vibe"
 export const ORCHESTRATOR_TASK_SERVICE_TYPE = "ORCHESTRATOR_TASK_SERVICE"
 
 export interface TaskStore {
-  saveDocument(doc: OrchestratorTaskDocument): void
+  saveDocument(doc: OrchestratorTaskDocument): boolean
   getDocument(taskId: string): OrchestratorTaskDocument | undefined
   listDocuments(): OrchestratorTaskDocument[]
   deleteDocument(taskId: string): boolean
@@ -141,8 +148,9 @@ export interface TaskStore {
 export class InMemoryTaskStore implements TaskStore {
   readonly docs = new Map<string, OrchestratorTaskDocument>()
 
-  saveDocument(doc: OrchestratorTaskDocument): void {
+  saveDocument(doc: OrchestratorTaskDocument): boolean {
     this.docs.set(doc.task.id, doc)
+    return true
   }
 
   getDocument(taskId: string): OrchestratorTaskDocument | undefined {
@@ -158,7 +166,21 @@ export class InMemoryTaskStore implements TaskStore {
   }
 }
 
-export class FileTaskStore extends JsonFileDocumentStore<OrchestratorTaskDocument> implements TaskStore {}
+const isEvidence = Schema.is(Schemas.Evidence)
+
+function validTaskDocument(value: unknown): value is OrchestratorTaskDocument {
+  if (!Schema.is(OrchestratorTaskDocument)(value)) return false
+  const { task, sessions } = value
+  if (!task.id || task.status !== fromSpecTaskStatus(task.lifecycle.status) || task.archived !== task.lifecycle.archived || task.paused !== task.lifecycle.paused) return false
+  const coordinator = task.completionCoordinatorSessionId
+  return !coordinator || sessions.some((session) => session.sessionId === coordinator && session.role === "coordinator")
+}
+
+export class FileTaskStore extends JsonFileDocumentStore<OrchestratorTaskDocument> implements TaskStore {
+  constructor(filePath: string) {
+    super(filePath, validTaskDocument)
+  }
+}
 
 export interface TaskUsageSummary {
   readonly inputTokens: number
@@ -287,7 +309,7 @@ export interface DurableTurnExecutionResult {
   readonly status: "completed" | "failed"
 }
 
-export const TERMINAL_TASK_STATUSES: ReadonlySet<OrchestratorTaskRecord["status"]> = new Set(["done", "failed", "archived"])
+export { TERMINAL_TASK_STATUSES }
 
 const taskServicesByRuntime = new WeakMap<IAgentRuntime, OrchestratorTaskService>()
 
@@ -392,8 +414,7 @@ export class OrchestratorTaskService extends Service {
         ? [{ id: makeTaskId("plan"), taskId: id, revision: 1, plan: input.currentPlan, createdBy: input.ownerUserId ?? "orchestrator", createdAt: nowIso }]
         : [],
     }
-    this.store.saveDocument(doc)
-    this.notifyChange(id)
+    if (this.store.saveDocument(doc)) this.notifyChange(id)
     return doc
   }
 
@@ -411,35 +432,46 @@ export class OrchestratorTaskService extends Service {
     const entry = doc.sessions.find((s) => s.sessionId === sessionId)
     if (!entry || entry.status === status) return false
     const updatedAt = new Date().toISOString()
-    this.store.saveDocument({
+    if (!this.store.saveDocument({
       ...doc,
       sessions: doc.sessions.map((s) => (s.sessionId === sessionId ? { ...s, status, updatedAt } : s)),
-    })
+    })) return false
     this.notifyChange(doc.task.id)
     return true
   }
 
-  listTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
+  matchingTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
     const docs = this.store.listDocuments()
-    const search = filter.search?.trim().toLowerCase()
-    const filtered = docs.filter((doc) => {
+    const tokens = filter.search?.trim().toLowerCase().split(/\s+/u).filter(Boolean)
+    return docs.filter((doc) => {
+      if (filter.roomId !== undefined && doc.task.roomId !== filter.roomId) return false
+      if (filter.matchesActivity && !filter.matchesActivity(doc.task.lastActivityAt)) return false
       if (!filter.includeArchived && doc.task.archived) return false
       if (filter.taskId && doc.task.id !== filter.taskId) return false
       if (filter.projectId && doc.task.projectId !== filter.projectId) return false
       if (filter.sessionId && !doc.sessions.some((s) => s.sessionId === filter.sessionId)) return false
       if (filter.statuses && filter.statuses.length > 0 && !filter.statuses.includes(doc.task.status)) return false
-      if (search) {
+      if (tokens?.length) {
         const hay = `${doc.task.title} ${doc.task.goal} ${doc.task.summary ?? ""}`.toLowerCase()
-        const tokens = search.split(/\s+/u).filter(Boolean)
         if (!tokens.every((token) => hay.includes(token))) return false
       }
       return true
     })
+  }
+
+  listTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
+    const filtered = this.matchingTasks(filter)
     const limit = Math.max(1, Math.min(filter.limit ?? 50, 100))
     return filtered.slice(0, limit)
   }
 
-  effect transitionTask(taskId: string, event: TaskLifecycleEvent, summary: string, actor = "orchestrator"): OrchestratorTaskDocument!TaskLifecycleError {
+  effect transitionTask(
+    taskId: string,
+    event: TaskLifecycleEvent,
+    summary: string,
+    actor = "orchestrator",
+    prepare?: (next: OrchestratorTaskDocument) => OrchestratorTaskDocument,
+  ): OrchestratorTaskDocument!TaskLifecycleError {
     const doc = this.store.getDocument(taskId)
     if (!doc) {
       throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
@@ -455,8 +487,14 @@ export class OrchestratorTaskService extends Service {
     const nowMs = Date.now()
     const nowIso = new Date(nowMs).toISOString()
     const terminal = isTerminalTaskStatus(nextLifecycle.status)
+    const newGeneration = nextLifecycle.generation !== doc.task.lifecycle.generation
     const nextTask: OrchestratorTaskRecord = {
       ...doc.task,
+      completionCoordinatorSessionId: event.type === "reopenTask" ? undefined : doc.task.completionCoordinatorSessionId,
+      summary: newGeneration ? undefined : event.type === "reportCompletion" ? summary : doc.task.summary,
+      metadata: newGeneration
+        ? { ...doc.task.metadata, acceptanceEvidence: undefined, attemptReflections: [] }
+        : event.type === "reportCompletion" ? { ...doc.task.metadata, acceptanceEvidence: undefined } : doc.task.metadata,
       status: nextStatus,
       paused: nextLifecycle.paused,
       archived: nextLifecycle.archived,
@@ -477,11 +515,13 @@ export class OrchestratorTaskService extends Service {
     const nextDoc: OrchestratorTaskDocument = {
       ...doc,
       task: nextTask,
+      sessions: event.type === "reopenTask" ? doc.sessions.map((s) => ({ ...s, role: "contributor" as const })) : doc.sessions,
       events: [...doc.events, evt],
     }
-    this.store.saveDocument(nextDoc)
+    const updated = prepare ? prepare(nextDoc) : nextDoc
+    if (!this.store.saveDocument(updated)) throw new TaskLifecycleError({ taskId, code: "TASK_STORE_FAILED", reason: "Could not save the task transition." })
     this.notifyChange(taskId)
-    return nextDoc
+    return updated
   }
 
   getLifecycleState(taskId: string): TaskLifecycle | undefined {
@@ -494,8 +534,9 @@ export class OrchestratorTaskService extends Service {
     role?: TaskCompletionRole,
   ): OrchestratorTaskDocument | undefined {
     const doc = this.store.getDocument(taskId)
-    if (!doc || TERMINAL_TASK_STATUSES.has(doc.task.status)) return undefined
-    const assignedRole: TaskCompletionRole = role ?? (doc.task.completionCoordinatorSessionId ? "contributor" : "coordinator")
+    if (!doc || doc.task.paused || doc.task.status === "validating" || TERMINAL_TASK_STATUSES.has(doc.task.status)) return undefined
+    const current = doc.task.completionCoordinatorSessionId
+    const assignedRole: TaskCompletionRole = !current || session.id === current ? "coordinator" : role ?? "contributor"
     const coordinatorId = assignedRole === "coordinator" ? session.id : doc.task.completionCoordinatorSessionId
     const nowIso = new Date().toISOString()
     const entry: OrchestratorTaskSession = {
@@ -509,20 +550,25 @@ export class OrchestratorTaskService extends Service {
       updatedAt: nowIso,
     }
     const existingIdx = doc.sessions.findIndex((s) => s.sessionId === session.id)
-    const sessions = existingIdx >= 0
-      ? doc.sessions.map((s, idx) => (idx === existingIdx ? entry : s))
-      : [...doc.sessions, entry]
-    const activated = runSync(effect { return this.transitionTask(taskId, { type: "activateTask" }, `Attached ${assignedRole} session ${session.id}`) catch () => doc })
-    const refreshed: OrchestratorTaskDocument = {
-      ...activated,
+    const sessions = doc.sessions.map((s, idx) => {
+      if (idx === existingIdx) return { ...entry, attachedAt: s.attachedAt }
+      return s.role === "coordinator" && s.sessionId !== coordinatorId ? { ...s, role: "contributor" as const } : s
+    })
+    if (existingIdx < 0) sessions.push(entry)
+    const attach = (currentDoc: OrchestratorTaskDocument): OrchestratorTaskDocument => ({
+      ...currentDoc,
       task: {
-        ...activated.task,
+        ...currentDoc.task,
         completionCoordinatorSessionId: coordinatorId,
-        boundWorkdir: activated.task.boundWorkdir ?? session.workdir,
+        boundWorkdir: currentDoc.task.boundWorkdir ?? session.workdir,
       },
       sessions,
+    })
+    if (canActivateTask(doc.task.lifecycle)) {
+      return runSync(effect { return this.transitionTask(taskId, { type: "activateTask" }, `Attached ${assignedRole} session ${session.id}`, "orchestrator", attach) catch () => undefined })
     }
-    this.store.saveDocument(refreshed)
+    const refreshed = attach(doc)
+    if (!this.store.saveDocument(refreshed)) return undefined
     this.notifyChange(taskId)
     return refreshed
   }
@@ -534,18 +580,12 @@ export class OrchestratorTaskService extends Service {
     const role: TaskCompletionRole = session?.role === "coordinator" && doc.task.completionCoordinatorSessionId === sessionId
       ? "coordinator"
       : "contributor"
-    const updated = try this.transitionTask(
+    return try this.transitionTask(
       taskId,
       { type: "reportCompletion", role: toSpecTaskRole(role) },
       summary,
       sessionId,
     )
-    const withSummary: OrchestratorTaskDocument = {
-      ...updated,
-      task: { ...updated.task, summary },
-    }
-    this.store.saveDocument(withSummary)
-    return withSummary
   }
 
   effect validateTaskEffect(taskId: string, input: {
@@ -574,45 +614,38 @@ export class OrchestratorTaskService extends Service {
     }
     const actor = input.verifier ?? "verifier"
     const summary = input.summary ?? (input.passed ? "Validation passed." : "Validation failed.")
-    const updated = input.humanOverride
-      ? try this.transitionTask(
-          taskId,
-          { type: "humanOverrideValidation", passed: input.passed, hasEvidence: Boolean(input.evidence?.trim()) },
+    const event: TaskLifecycleEvent = input.humanOverride
+      ? { type: "humanOverrideValidation", passed: input.passed, hasEvidence: Boolean(input.evidence?.trim()) }
+      : input.passed ? { type: "passValidation" } : { type: "failValidation" }
+    return try this.transitionTask(taskId, event, summary, actor, (updated) => {
+      const reflections: AttemptReflection[] = Array.isArray(updated.task.metadata.attemptReflections)
+        ? [...(updated.task.metadata.attemptReflections as AttemptReflection[])]
+        : []
+      if (!input.passed) {
+        reflections.push({
+          attempt: updated.task.lifecycle.autoVerifyAttempts,
+          missing: input.missing ?? [],
           summary,
-          actor,
-        )
-      : input.passed
-        ? try this.transitionTask(taskId, { type: "passValidation" }, summary, actor)
-        : try this.transitionTask(taskId, { type: "failValidation" }, summary, actor)
-    const reflections: AttemptReflection[] = Array.isArray(updated.task.metadata.attemptReflections)
-      ? [...(updated.task.metadata.attemptReflections as AttemptReflection[])]
-      : []
-    if (!input.passed) {
-      reflections.push({
-        attempt: updated.task.lifecycle.autoVerifyAttempts,
-        missing: input.missing ?? [],
+        })
+      }
+      const decision: OrchestratorTaskDecision = {
+        id: makeTaskId("dec"),
+        taskId,
+        kind: input.humanOverride ? "human_override_validation" : "validation",
         summary,
-      })
-    }
-    const decision: OrchestratorTaskDecision = {
-      id: makeTaskId("dec"),
-      taskId,
-      kind: input.humanOverride ? "human_override_validation" : "validation",
-      summary,
-      actor,
-      createdAt: new Date().toISOString(),
-    }
-    const nextDoc: OrchestratorTaskDocument = {
-      ...updated,
-      task: {
-        ...updated.task,
-        summary,
-        metadata: { ...updated.task.metadata, attemptReflections: reflections },
-      },
-      decisions: [...updated.decisions, decision],
-    }
-    this.store.saveDocument(nextDoc)
-    return nextDoc
+        actor,
+        createdAt: new Date().toISOString(),
+      }
+      return {
+        ...updated,
+        task: {
+          ...updated.task,
+          summary,
+          metadata: { ...updated.task.metadata, attemptReflections: reflections },
+        },
+        decisions: [...updated.decisions, decision],
+      }
+    })
   }
 
   effect autoValidateTaskEffect(taskId: string, input: {
@@ -637,35 +670,40 @@ export class OrchestratorTaskService extends Service {
     }) catch effect (failure) => {
       throw new TaskLifecycleError({ taskId, code: "EVALUATION_FAILED", reason: `Independent verification could not run; the task stays validating: ${failure.reason}` })
     }
+    if (this.getLifecycleState(taskId) !== doc.task.lifecycle) {
+      throw new TaskLifecycleError({ taskId, code: "STALE_VALIDATION", reason: "Task changed while the evaluator was working." })
+    }
     const generation = doc.task.lifecycle.generation
     const required = doc.task.acceptanceCriteria
     const evidence: Evidence = {
       taskId,
       evaluatedGeneration: generation,
       provedCriteria: required.filter((criterion) => verdict.satisfied.includes(criterion)),
-      executionSucceeded: true,
+      executionSucceeded: verdict.passed && verdict.missing.length === 0,
     }
     this.recordAcceptanceEvidence(taskId, evidence)
     const decision = evaluateTask({ taskKey: taskId, taskGeneration: generation, requiredCriteria: [...required] }, evidence)
     const passed = verdict.passed && decision === "ReadyForReview"
     const unproved = required.filter((criterion) => !evidence.provedCriteria.includes(criterion))
+    const missing = passed ? [] : [...new Set([...verdict.missing, ...unproved])]
+    const summary = passed || !verdict.passed ? verdict.summary : `${verdict.summary} Acceptance gate: ${decision}; unproved criteria: ${unproved.join("; ")}.`
     const updated = try this.validateTaskEffect(taskId, {
       passed,
-      summary: passed || !verdict.passed ? verdict.summary : `${verdict.summary} Acceptance gate: ${decision}; unproved criteria: ${unproved.join("; ")}.`,
-      missing: passed ? [] : [...new Set([...verdict.missing, ...unproved])],
+      summary,
+      missing,
       verifier: `independent-verifier:${verdict.provider}`,
     })
-    return { task: updated, verdict }
+    return { task: updated, verdict: { ...verdict, passed, missing, summary } }
   }
 
   acceptanceEvidence(taskId: string, generation: number): Evidence | undefined {
-    const recorded = this.store.getDocument(taskId)?.task.metadata.acceptanceEvidence as Evidence | undefined
-    return recorded && recorded.taskId === taskId && recorded.evaluatedGeneration === generation ? recorded : undefined
+    const recorded = this.store.getDocument(taskId)?.task.metadata.acceptanceEvidence
+    return isEvidence(recorded) && recorded.taskId === taskId && recorded.evaluatedGeneration === generation ? recorded : undefined
   }
 
   recordAcceptanceEvidence(taskId: string, evidence: Evidence): void {
     const doc = this.store.getDocument(taskId)
-    if (!doc) return
+    if (!doc || evidence.taskId !== taskId || evidence.evaluatedGeneration !== doc.task.lifecycle.generation) return
     this.store.saveDocument({ ...doc, task: { ...doc.task, metadata: { ...doc.task.metadata, acceptanceEvidence: evidence } } })
   }
 
@@ -715,11 +753,11 @@ export class OrchestratorTaskService extends Service {
       content: input.content,
       createdAt: new Date().toISOString(),
     }
-    this.store.saveDocument({
+    if (!this.store.saveDocument({
       ...doc,
       task: { ...doc.task, lastActivityAt: Date.now(), updatedAt: msg.createdAt },
       messages: [...doc.messages, msg],
-    })
+    })) return undefined
     this.notifyChange(taskId)
     return msg
   }
@@ -733,8 +771,7 @@ export class OrchestratorTaskService extends Service {
       taskId,
       createdAt: new Date().toISOString(),
     }
-    this.store.saveDocument({ ...doc, usage: [...doc.usage, entry] })
-    return entry
+    return this.store.saveDocument({ ...doc, usage: [...doc.usage, entry] }) ? entry : undefined
   }
 
   addArtifact(taskId: string, artifact: Omit<OrchestratorTaskArtifact, "id" | "taskId" | "createdAt">): OrchestratorTaskArtifact | undefined {
@@ -746,8 +783,7 @@ export class OrchestratorTaskService extends Service {
       taskId,
       createdAt: new Date().toISOString(),
     }
-    this.store.saveDocument({ ...doc, artifacts: [...doc.artifacts, entry] })
-    return entry
+    return this.store.saveDocument({ ...doc, artifacts: [...doc.artifacts, entry] }) ? entry : undefined
   }
 
   createPlanRevision(taskId: string, input: {
@@ -768,11 +804,11 @@ export class OrchestratorTaskService extends Service {
       createdBy: input.createdBy ?? "operator",
       createdAt: new Date().toISOString(),
     }
-    this.store.saveDocument({
+    if (!this.store.saveDocument({
       ...doc,
       task: { ...doc.task, currentPlan: input.plan, updatedAt: rev.createdAt, lastActivityAt: Date.now() },
       planRevisions: [...doc.planRevisions, rev],
-    })
+    })) return undefined
     this.notifyChange(taskId)
     return rev
   }
@@ -836,27 +872,39 @@ export class OrchestratorTaskService extends Service {
   effect runDurableTurn(acp: AcpService, taskId: string, prompt: string, workdir: string): DurableTurnExecutionResult!(TaskLifecycleError | RecoveryConflictError) {
     const doc = this.store.getDocument(taskId)
     if (!doc) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
+    if (doc.task.paused || doc.task.status === "validating" || TERMINAL_TASK_STATUSES.has(doc.task.status)) {
+      throw new RecoveryConflictError({ taskId, reason: "Task cannot accept a turn in its current state." })
+    }
     const spawned = acp.spawnSessionEffect({ workdir, taskId, label: doc.task.title.slice(0, 24) }) catch effect (err) => {
       throw new RecoveryConflictError({ taskId, reason: "reason" in err ? err.reason : err.message })
     }
-    this.attachSession(taskId, {
+    if (spawned.queued) {
+      acp.cancelQueued(spawned.sessionId) catch () => false
+      throw new RecoveryConflictError({ taskId, reason: "No worker is available for this turn." })
+    }
+    const attached = this.attachSession(taskId, {
       id: spawned.sessionId,
       agentType: spawned.agentType,
       label: spawned.label,
       status: spawned.status,
       workdir: spawned.workdir,
-    })
+    }, "coordinator")
+    if (!attached) {
+      try Effect.ignore(tryPromise(() => acp.stopSession(spawned.sessionId)))
+      throw new RecoveryConflictError({ taskId, reason: "Could not attach a coordinator to this task." })
+    }
     const result = acp.sendPromptEffect(spawned.sessionId, prompt) catch effect (err) => {
       throw new RecoveryConflictError({ taskId, reason: err.reason })
     }
     this.addMessage(taskId, { senderKind: "sub_agent", direction: "stdout", content: result.output, sessionId: spawned.sessionId })
-    try this.reportSessionCompletion(taskId, spawned.sessionId, result.output)
+    const completed = result.stopReason === "end_turn" && result.status === "ready"
+    if (completed) try this.reportSessionCompletion(taskId, spawned.sessionId, result.output)
     return {
       taskId,
       sessionId: spawned.sessionId,
-      phases: ["provision", "runTurn", "requestApproval", "submit"],
+      phases: ["runTurn"],
       output: result.output,
-      status: "completed",
+      status: completed ? "completed" : "failed",
     }
   }
 

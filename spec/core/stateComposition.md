@@ -31,7 +31,7 @@ pure def alwaysSegmentsInDeclaredOrder(s: Composition): bool = strictlyRanked(s.
 
 ### A composition includes exactly the providers whose gate admits the caller
 
-A provider's gate names the lowest caller role that may see it. Composing for a caller includes every registered provider that admits that role and none that does not, so owner-only state never reaches a guest's prompt and nothing admitted is skipped.
+A provider's gate names the lowest caller role that may see it. A caller must pass both the provider and context role gates when both exist. Only providers selected and admitted for this composition contribute text, values or data, including when parts of the previous composition were cached. Composing for a caller includes every registered provider that admits that role and none that does not, so owner-only state never reaches a guest's prompt and nothing admitted is skipped.
 
 ```quint
 pure val roleValues = Set(0, 1)

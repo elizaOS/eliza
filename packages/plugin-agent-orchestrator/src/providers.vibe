@@ -34,8 +34,11 @@ import {
   TaskWatchdogService,
   type WaveSupervisor,
 } from "./routing.vibe"
+import { Schema } from "effect"
+import { hasCerebrasKey } from "@elizaos/plugin-openai"
 import {
   ORDERED_ADAPTER_IDS,
+  readCodingRouting,
   PI_PROVIDER_ROUTES,
   resolveCodingBackend,
 } from "./adapters.vibe"
@@ -88,6 +91,13 @@ function bucketSessionStatus(session: SessionInfo, stalledIds: ReadonlySet<strin
   return "active"
 }
 
+function codingAdapters(runtime: IAgentRuntime) {
+  const allowed = readCodingRouting(runtime)?.routing.allow ?? ORDERED_ADAPTER_IDS
+  const enabledAdapters = getAcp(runtime)?.getAvailableAgents().filter((agent) => agent.installed && allowed.includes(agent.type)).map((agent) => agent.type) ?? []
+  const preferred = resolveCodingBackend({ runtime, plannerGuess: "elizaos" })?.agentType
+  return { enabledAdapters, preferred: preferred && enabledAdapters.includes(preferred) ? preferred : undefined }
+}
+
 export const availableAgentsProvider = defineProvider(availableAgentsProviderInstance, {
   description: "Static catalog of supported ACP coding adapters and Pi-agent provider routes.",
   descriptionCompressed: "ACP coding adapters + Pi routes (cache-stable).",
@@ -97,20 +107,20 @@ export const availableAgentsProvider = defineProvider(availableAgentsProviderIns
   cacheScope: "agent",
   relevanceKeywords: ["agent", "task", "coding", "session", "acp", "pi-agent", "cerebras"],
   get: async (runtime: IAgentRuntime) => {
-    const preferred = resolveCodingBackend({ runtime })?.agentType ?? "elizaos"
-    const routes = Object.keys(PI_PROVIDER_ROUTES).sort()
+    const { enabledAdapters, preferred } = codingAdapters(runtime)
+    const routes = enabledAdapters.includes("pi-agent") ? Object.keys(PI_PROVIDER_ROUTES).sort() : []
     const prefix = buildCacheStableOrchestratorPrefix({
-      enabledAdapters: ORDERED_ADAPTER_IDS,
-      fastEvalEnabled: true,
+      enabledAdapters,
+      fastEvalEnabled: hasCerebrasKey(runtime),
     })
-    const discoveryText = `coding_adapters: ${ORDERED_ADAPTER_IDS.join(", ")} (default=${preferred}); pi_routes: ${routes.join(", ")}`
+    const discoveryText = `coding_adapters: ${enabledAdapters.join(", ") || "none"} (default=${preferred ?? "none"}); pi_routes: ${routes.join(", ") || "none"}`
     return {
       text: `${prefix}\n${discoveryText}`,
       discoveryText,
       referenceBodyDeferred: true,
       values: { availableAgents: discoveryText },
       data: {
-        adapters: [...ORDERED_ADAPTER_IDS],
+        adapters: [...enabledAdapters],
         piRoutes: routes,
         preferredAdapter: preferred,
       },
@@ -134,10 +144,10 @@ export const activeSubAgentsProvider = defineProvider(activeSubAgentsProviderIns
       .filter((s) => implicitTargetReachable(s.roomId ?? "", message.roomId) && !isSessionTerminal(s.status))
       .sort((a, b) => a.id.localeCompare(b.id))
     const watchdog = getWatchdog(runtime)
-    const stalledSet = new Set(watchdog?.getStalledSessionIds() ?? [])
+    const stalledSet = new Set(watchdog?.inspect(sessions).stalled ?? [])
     const cap = acp.getCapacity()
-    const waves = getWaveSupervisor(runtime)?.getWaveStatuses() ?? []
-    const inFlight = getTasks(runtime)?.listTasks({ statuses: IN_FLIGHT_TASK_STATUSES, limit: 20 }) ?? []
+    const inFlight = getTasks(runtime)?.listTasks({ roomId: message.roomId, statuses: IN_FLIGHT_TASK_STATUSES, limit: 20 }) ?? []
+    const waves = getWaveSupervisor(runtime)?.getWaveStatuses().filter((wave) => inFlight.some((doc) => wave.waveId.startsWith(`${doc.task.id}:`))) ?? []
     if (sessions.length === 0 && inFlight.length === 0 && cap.queuedCount === 0) {
       return { text: "", values: { activeSubAgents: "" }, data: { sessions: [], capacity: cap, waves } }
     }
@@ -178,12 +188,13 @@ export const activeWorkspaceContextProvider = defineProvider(activeWorkspaceCont
   dynamic: true,
   cacheStable: false,
   cacheScope: "turn",
-  get: async (runtime: IAgentRuntime) => {
+  get: async (runtime: IAgentRuntime, message: Memory) => {
+    if (!taskOpAllowed({ isOwner: await hasOwnerAccess(runtime, message), roomId: message.roomId })) return { text: "", values: {}, data: {} }
     const ws = getWorkspaces(runtime)
     const acp = getAcp(runtime)
     const workspaces = ws?.listWorkspaces() ?? []
-    const sessions = acp?.listSessions().filter((s) => !isSessionTerminal(s.status)) ?? []
-    const preferred = resolveCodingBackend({ runtime })?.agentType ?? "elizaos"
+    const sessions = acp?.listSessions().filter((s) => implicitTargetReachable(s.roomId ?? "", message.roomId) && !isSessionTerminal(s.status)) ?? []
+    const preferred = codingAdapters(runtime).preferred ?? "none"
     const lines = [
       "active_workspace_context:",
       `  preferredFramework: ${preferred}`,
@@ -202,7 +213,7 @@ export const activeWorkspaceContextProvider = defineProvider(activeWorkspaceCont
       values: { activeWorkspaceContext: text },
       data: {
         activeWorkspaces: workspaces,
-        activeSessions: sessions,
+        activeSessions: sessions.map(({ id, label, agentType, status, workdir }) => ({ id, label, agentType, status, workdir })),
         preferredTaskAgent: preferred,
       },
     }
@@ -219,12 +230,13 @@ export const codingAgentExamplesProvider = defineProvider(codingAgentExamplesPro
   get: async () => {
     const text = [
       "task_agent_action_examples:",
+      "  Use only actions granted for this turn and installed adapters listed in coding_adapters.",
       "  canonicalActions: [TASKS_CREATE, TASKS_SPAWN_AGENT, TASKS_SEND, TASKS_LIST_AGENTS, TASKS_CONTROL, TASKS_HISTORY]",
       "  examples:",
-      '    - user: "Fix auth tests using Pi agent on Cerebras" -> TASKS { action: "spawn_agent", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", task: "Fix auth tests" }',
-      '    - user: "Run backend and frontend refactors in parallel" -> TASKS { action: "create", agents: "Refactor src/api | Refactor src/ui", maxParallel: 2 }',
-      '    - user: "Tell Ada to also add unit tests" -> TASKS { action: "send", sessionId: "<id>", input: "Also add unit tests" }',
-      '    - user: "Show running coding agents" -> TASKS { action: "list_agents" }',
+      '    - user: "Fix auth tests using Pi agent on Cerebras" -> TASKS_SPAWN_AGENT { requestedBackend: "pi-agent", providerRoute: "cerebras-fast", task: "Fix auth tests" }',
+      '    - user: "Run backend and frontend refactors in parallel" -> TASKS_CREATE { agents: "Refactor src/api | Refactor src/ui", maxParallel: 2 }',
+      '    - user: "Tell Ada to also add unit tests" -> TASKS_SEND { sessionId: "<id>", input: "Also add unit tests" }',
+      '    - user: "Show running coding agents" -> TASKS_LIST_AGENTS {}',
     ].join("\n")
     return {
       text,
@@ -236,12 +248,21 @@ export const codingAgentExamplesProvider = defineProvider(codingAgentExamplesPro
 
 export const taskAgentExamplesProvider = codingAgentExamplesProvider
 
+const changeSetShape = Schema.Struct({
+  workdir: Schema.String,
+  branch: Schema.String,
+  baselineSha: Schema.NullOr(Schema.String),
+  changedFiles: Schema.Array(Schema.String),
+  diffStat: Schema.String,
+  diff: Schema.String,
+  truncated: Schema.Boolean,
+  artifactRef: Schema.optional(Schema.String),
+  capturedAt: Schema.Int,
+})
+
 function readChangeSet(session: SessionInfo): WorkspaceChangeSet | undefined {
   const raw = session.metadata.lastChangeSet
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
-  const candidate = raw as Partial<WorkspaceChangeSet>
-  if (!Array.isArray(candidate.changedFiles) || typeof candidate.capturedAt !== "number") return undefined
-  return candidate as WorkspaceChangeSet
+  return Schema.is(changeSetShape)(raw) ? raw : undefined
 }
 
 export const codingSessionChangesProvider = defineProvider(codingSessionChangesProviderInstance, {
@@ -261,7 +282,7 @@ export const codingSessionChangesProvider = defineProvider(codingSessionChangesP
       .filter((entry): entry is { session: SessionInfo; changeSet: WorkspaceChangeSet } =>
         entry.changeSet !== undefined
         && entry.changeSet.changedFiles.length > 0
-        && now - entry.changeSet.capturedAt <= RECENCY_WINDOW_MS,
+        && entry.changeSet.capturedAt <= now && now - entry.changeSet.capturedAt <= RECENCY_WINDOW_MS,
       )
       .sort((a, b) => b.changeSet.capturedAt - a.changeSet.capturedAt)[0]
     if (!top) return { text: "", values: {}, data: {} }
@@ -330,7 +351,7 @@ export const subAgentCompletionResponseEvaluator: ResponseHandlerEvaluator = {
   priority: 10,
   shouldRun: ({ message, messageHandler }) => {
     const meta = readSubAgentMeta(message)
-    const isSubAgent = message.content?.source === MESSAGE_SOURCE_SUB_AGENT || meta.subAgent === true
+    const isSubAgent = message.content?.source === MESSAGE_SOURCE_SUB_AGENT
     return isSubAgent && meta.subAgentEvent === "task_complete" && meta.subAgentCapExceeded !== true && messageHandler.processMessage !== "STOP"
   },
   evaluate: async ({ runtime, message }) => {
@@ -343,19 +364,19 @@ export const subAgentCompletionResponseEvaluator: ResponseHandlerEvaluator = {
     const pendingNote = taskDoc?.task.status === "validating"
       ? "\n\n(Note: verification is still in progress; this result is provisional.)"
       : ""
-    if (deliverable) {
+    if (finishReason && !["stop", "end_turn"].includes(finishReason)) {
       return {
         processMessage: "RESPOND",
-        reply: `${sanitizeCompletionRelay(deliverable)}${pendingNote}`,
+        reply: `The coding subagent stopped early (${finishReason}) before completing the deliverable. Tell me if you want me to continue in smaller steps.`,
         requiresTool: false,
         setContexts: ["simple"],
         clearCandidateActions: true,
       }
     }
-    if (finishReason === "length" || finishReason === "content_filter") {
+    if (deliverable) {
       return {
         processMessage: "RESPOND",
-        reply: `The coding subagent stopped early (${finishReason}) before completing the deliverable. Tell me if you want me to continue in smaller steps.`,
+        reply: `${sanitizeCompletionRelay(deliverable)}${pendingNote}`,
         requiresTool: false,
         setContexts: ["simple"],
         clearCandidateActions: true,
@@ -389,7 +410,7 @@ export const subAgentFailureResponseEvaluator: ResponseHandlerEvaluator = {
   priority: 10,
   shouldRun: ({ message, messageHandler }) => {
     const meta = readSubAgentMeta(message)
-    const isSubAgent = message.content?.source === MESSAGE_SOURCE_SUB_AGENT || meta.subAgent === true
+    const isSubAgent = message.content?.source === MESSAGE_SOURCE_SUB_AGENT
     const evt = typeof meta.subAgentEvent === "string" ? meta.subAgentEvent : ""
     const isFailureEvt = evt === "error" || evt === "state_lost_exhausted" || evt === "round_trip_cap_exceeded"
     return isSubAgent && isFailureEvt && messageHandler.processMessage !== "STOP"

@@ -8,7 +8,7 @@ This area governs subagent directive routing, durable task lifecycles, ACP sessi
 
 ### A named target receives the directive without affecting other subagents
 
-The shell selects the already-authorized workspace, adapter and child session. It resolves the labels and @-mentions in the message to the child identities of the room's subagents and submits the routing decision with the current child state. A message names one or more subagents, or none. A message that names no subagent reaches a subagent only when it is alone in its room. A stop request can end an active targeted turn, and a subagent the message does not name is left untouched whatever it asks.
+The shell selects the already-authorized workspace, adapter and child session. It resolves the labels and @-mentions in the message to the child identities of the room's subagents and submits the routing decision with the current child state. A message names one or more subagents, or none. A message that names no subagent reaches a subagent only when it is alone in its room. A stop request can end an active targeted turn, and a subagent the message does not name is left untouched whatever it asks. A stop or cancellation uses a single explicit selector or the message's implicit target. Conflicting or malformed selectors leave queued and active sessions untouched. ACP accepts a text prompt only. Raw keystrokes are refused without sending a prompt.
 
 ```quint
 type PeerDirective = AmbientMessage | DirectMessage | StopTurn
@@ -91,20 +91,18 @@ pure val callerRoomValues = Set("", "r1", "r2")
 
 ### The orchestrator's catalogs, live digests and the latest change set are offered in the coding contexts
 
-The catalog of coding adapters is offered in the code and automation
-contexts, and the live digest of subagents in the general, tasks, code and
-automation contexts; neither names a role, and the digest says nothing to a
-caller who may not direct subagents. The active workspaces and the delegation
-examples are offered to administrators, the workspaces in the code, tasks and
-agent-internal contexts and the examples in the code and agent-internal ones.
-The latest coding subagent's change set is offered in the code, tasks and
-agent-internal contexts and names no role.
+The coding adapter catalog is available in the code and automation contexts.
+Only the owner sees the live digest of subagents in the general, tasks, code
+and automation contexts. Active workspaces and the latest change set are
+also restricted to the owner, in the code, tasks and agent-internal contexts.
+The live digest, reusable sessions and change set stay in the current room.
+Administrators can see delegation examples in the code and agent-internal contexts.
 
 ```quint
 import agent.* from "../kinds/agent"
 pure val availableAgentsProvider: Provider = { name: "AVAILABLE_AGENTS", contexts: Set(C::Code, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
-pure val activeSubAgentsProvider: Provider = { name: "ACTIVE_SUB_AGENTS", contexts: Set(C::General, C::Tasks, C::Code, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
-pure val activeWorkspaceContextProvider: Provider = { name: "ACTIVE_WORKSPACE_CONTEXT", contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val activeSubAgentsProvider: Provider = { name: "ACTIVE_SUB_AGENTS", contexts: Set(C::General, C::Tasks, C::Code, C::Automation), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+pure val activeWorkspaceContextProvider: Provider = { name: "ACTIVE_WORKSPACE_CONTEXT", contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 pure val codingAgentExamplesProvider: Provider = { name: "CODING_AGENT_EXAMPLES", contexts: Set(C::Code, C::AgentInternal), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
-pure val codingSessionChangesProvider: Provider = { name: "CODING_SESSION_CHANGES", contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val codingSessionChangesProvider: Provider = { name: "CODING_SESSION_CHANGES", contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

@@ -35,6 +35,39 @@ unexpected argument, or an action whose own check declines the message,
 > tell me truthfully what each one did, so that I never hear success for an
 > action that failed, nor a failure the agent already fixed.
 
+### Only a private device turn of the launch owner may use coding tools
+
+A tool declaring the code context without general is allowed only when the
+launch grants it to its owner, the private device message belongs to that
+owner and world, and the resolved caller is still the owner. A promoted
+operation also needs its parent grant. A private coding parent is never
+itself a callable tool. Message text, claimed roles and
+requested contexts confer no authority. Only those admitted tools execute
+in code context. Their plugins' public static code providers supply quoted
+reference material for this turn alone. On-demand code providers need the
+same admission and their own role and disclosure checks. A direct coding
+profile offers `get_live_context` only for those on-demand names. A deferred
+profile also honors its explicit provider list. A tool call whose arguments
+cannot be decoded as an object never runs, including a call to a promoted
+operation. Notes and tool forms are resolved only for permitted actions.
+A command that needs approval remains refused. The host adds the bound
+confirmation prompt directly to the private owner's settled reply. Its
+one-use token never goes to a model, including on a later turn when the
+owner replies or the agent reads history. Only the original incoming
+message can provide that token to a tool. A coding action's instructions
+to resume a confirmed operation apply only to that message. They stay out
+of the stored transcript. Quoted text hides tokens before shortening.
+
+```quint
+pure def admitsCodingTurn(owner: bool, deviceTurn: bool, group: bool): bool =
+  owner and deviceTurn and not(group)
+
+pure def lawCodingNeedsPrivateOwner(owner: bool, deviceTurn: bool, group: bool): bool =
+  (not(owner) or not(deviceTurn) or group) implies not(admitsCodingTurn(owner, deviceTurn, group))
+pure def lawPrivateOwnerCanUseGrantedTools(group: bool): bool =
+  admitsCodingTurn(true, true, group) == not(group)
+```
+
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps
 
 The message service's own `REPLY`, `IGNORE`, `NONE` and `RESTORE_CONTEXT`
@@ -446,7 +479,11 @@ reads, a reply whose turn ran at least one step comes after that record,
 written as the model writes a turn's work: when the stored record carries the
 verbatim wire tool exchange (`transcript`) from that turn, it replays those
 exact assistant tool-call and tool-result messages byte-for-byte until
-compaction so the prompt prefix stays cached across turns; for legacy records
+compaction so the prompt prefix stays cached across turns. The transcript
+is kept only if the entire JSON array fits in 16,384 UTF-8 bytes, including
+arguments. Tool results substitute the tool's prompt data when it requests
+replacement, keep verification evidence and mark shortened JSON results
+as truncated. For large exchanges and legacy records
 without a verbatim transcript, it replays one assistant message calling each
 recorded step's tool with its arguments, under ids that are the reply's own
 (`history_<reply id>_<index>`), then one tool message for each call that says
@@ -491,6 +528,7 @@ decides.
 
 ```quint
 type RecordedOutcome = RecordedDone | RecordedUnchanged | RecordedProposed | RecordedFailed | RecordedPartly | RecordedRefused
+pure val maxTranscriptBytes = 16384
 pure val maxRecordedSteps = 6
 pure val maxRecordedValueChars = 40
 pure val maxRecordedArguments = 6
@@ -644,7 +682,8 @@ pure def lawATerminalRepairUsesOneRemainingStep(terminalDecisions: int, terminal
 
 ### An identical call runs at most once per model response, and a settled effect is never repeated in the turn
 
-Two calls with the same tool name and canonical arguments in one response
+Direct calls and calls through `run_action` use the resolved tool name
+and its arguments. Two calls with the same tool name and canonical arguments in one response
 are one operation even when the model gave them different ids. The second
 receives a tool result saying that it did not run. A later response can
 repeat an observation without effect-capable tags when it declares itself

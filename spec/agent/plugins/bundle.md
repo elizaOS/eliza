@@ -106,6 +106,9 @@ one of them still emitted bytes, the build fails, so no package row names it.
 The builder's own bundler, Vite, is one of them: agent-host's root exports
 this builder, so every plugin that imports that root reaches it, and the
 device bundle carries a Vite whose `build` and `parseAst` refuse to run.
+The VibeLang compiler plugin `vibelang-vite` follows the same restriction.
+A product bundling coding tools from compiled packages needs neither a
+compiler installation nor a compiler in its device payload.
 So is `encoding`, the optional peer `node-fetch` 2 loads inside a guard
 and uses only to convert a legacy charset: Telegram's Bot API transport,
 telegraf, reaches `node-fetch`, and without the stub the absent peer
@@ -113,7 +116,7 @@ becomes an unreadable input that refuses every build carrying
 `@elizaos/plugin-telegram`.
 
 ```quint
-pure val excludedPackages = Set("canvas", "sharp", "node-llama-cpp", "@node-llama-cpp/linux-arm64", "@node-llama-cpp/linux-x64", "llama-cpp-capacitor", "pty-manager", "@node-rs/argon2", "fsevents", "zlib-sync", "@napi-rs/keyring", "@snazzah/davey", "puppeteer-core", "vite", "encoding")
+pure val excludedPackages = Set("canvas", "sharp", "node-llama-cpp", "@node-llama-cpp/linux-arm64", "@node-llama-cpp/linux-x64", "llama-cpp-capacitor", "pty-manager", "@node-rs/argon2", "fsevents", "zlib-sync", "@napi-rs/keyring", "@snazzah/davey", "puppeteer-core", "vite", "vibelang-vite", "encoding")
 pure val nameValues = Set("canvas", "core")
 pure def contributesExcluded(b: Build): bool =
   b.inputs.some(i => inputDisposition(i) == Contributes and excludedPackages.contains(rowOf(i).name))
