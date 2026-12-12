@@ -1,0 +1,24 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { InferenceSettings, SpeechSettings } from "../src/index.vibe"
+
+it.effect('A profile naming one model twice, or a default voice or model it does not offer, is refused (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const inference = Schema.decodeUnknownOption(InferenceSettings, { onExcessProperty: "error" })
+  const speech = Schema.decodeUnknownOption(SpeechSettings, { onExcessProperty: "error" })
+  const model = { id: "test-chat", provider: "llm", upstreamModel: "upstream-chat", vision: true }
+  const providers = [{ id: "llm", baseUrl: "https://llm.example.com", apiKeyEnv: "LLM_KEY" }]
+  const base = {
+    provider: "speech", baseUrl: "https://speech.example.com", realtimeUrl: "wss://speech.example.com/live", apiKeyEnv: "SPEECH_KEY",
+    tts: { defaultVoiceId: "v1", defaultModelId: "m1", voiceIds: ["v1"], modelIds: ["m1"], microsPerCharacter: 10 },
+    stt: { languageCodes: ["en"], microsPerSecond: 10 },
+  }
+  try Effect.try(() => assert.deepStrictEqual([
+    inference({ providers, models: [model] })._tag,
+    inference({ providers, models: [model, model] })._tag,
+    speech(base)._tag,
+    speech({ ...base, tts: { ...base.tts, defaultVoiceId: "v2" } })._tag,
+    speech({ ...base, tts: { ...base.tts, defaultModelId: "m2" } })._tag,
+    speech({ ...base, tts: { ...base.tts, voiceIds: ["v1", "v1"] } })._tag,
+    speech({ ...base, stt: { languageCodes: ["en", "en"], microsPerSecond: 10 } })._tag,
+  ], ["Some", "None", "Some", "None", "None", "None", "None"]))
+})
