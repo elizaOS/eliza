@@ -76,9 +76,6 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeRows(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
-    // A legacy key can be another owner's escaped key (owner "100%" writes
-    // under the string owner "100%25" computes as its legacy key), so rows
-    // read through the fallback must belong to the requested owner.
     return fromLegacy ? decoded.value.filter((row) => row.ownerId === ownerId) : [...decoded.value]
   }
 
@@ -107,8 +104,6 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeEntries(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
-    // Same legacy-key collision as readRows: entries read through the
-    // fallback must belong to the requested owner and goal.
     return fromLegacy ? decoded.value.filter((entry) => entry.reviewOwner === ownerId && entry.reviewGoal === goalId) : [...decoded.value]
   }
 

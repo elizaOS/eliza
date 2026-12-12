@@ -175,9 +175,6 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     provide layer {
       const goals = try listGoals("100%", "AllGoals")
       const history = try listGoalHistory("100%", "goal-legacy-percent")
-      // Owner "100%" writes under goals:directory:100%25:rows, which is
-      // also the legacy key owner "100%25" computes; seed that key the way
-      // "100%" would and assert "100%25" reads none of it.
       try tryPromise(() => cache.setCache("goals:directory:100%25:rows", [
         { ownerId: "100%", goalId: "goal-escaped", title: "Escaped percent goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
       ]))
