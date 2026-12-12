@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { configuredPolyglotDrivers, polyglotTestCitationLines, rustInlineCitationLines, typeScriptTestCitations } from "../testing/check.ts";
 import { isPrototype, readStoryMarkup, type StoryBinding, type StoryMarkup } from "./markup.ts";
-import { loadConfig, ownerConfigFor } from "../config.ts";
+import { isRecord, loadConfig, ownerConfigFor } from "../config.ts";
 import { readPnpmWorkspaceDirs } from "../emulate/registry.ts";
 import { heading, isKind, isStd, readSpecs, specFiles, type Rule, type Spec } from "../parse.ts";
 import { citations, citationTargets, codeDirOf, codeDirs, companions, isTestFile, jvmSource, owner, parseTomlStringArray, scanRustTestFns, UNREAD, workspacePackages, type Citation } from "../util.ts";
@@ -165,6 +166,22 @@ function parseGradleModules(root: string): string[] {
   return modules;
 }
 
+function gradlePluginIds(root: string, catalog: string) {
+  const ids = new Map<string, string>();
+  try {
+    const file = fs.realpathSync(catalog);
+    const rel = path.relative(fs.realpathSync(root), file);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return ids;
+    const { plugins } = parseToml(fs.readFileSync(file, "utf8"));
+    if (!isRecord(plugins)) return ids;
+    for (const [alias, value] of Object.entries(plugins)) {
+      const id = typeof value === "string" ? value.split(":")[0] : isRecord(value) ? value.id : undefined;
+      if (typeof id === "string" && id) ids.set("libs.plugins." + alias.replace(/[_.-]/g, "."), id);
+    }
+  } catch { return ids; }
+  return ids;
+}
+
 export function gradleTarget(root: string, file: string) {
   const match = /^(?:(.*)\/)?src\/test\/(?:java|kotlin)\/.*Tests?\.(?:java|kt)$/.exec(file);
   if (!match) return;
@@ -180,11 +197,22 @@ export function gradleTarget(root: string, file: string) {
       if (module && !parseGradleModules(dir).includes(module)) return;
       const script = fs.readFileSync(path.join(moduleDir, build), "utf8");
       const { code } = jvmSource(script);
-      const android = [...script.matchAll(/\b(?:id\s*\(?|apply\s*\(?\s*plugin\s*[:=])\s*["']com\.android\.(?:application|library)["']/g)]
-        .some(({ index }) => code[index] !== " " && !/^[^\n;}]*\bapply\s+false\b/.test(code.slice(index)));
+      const applied = (index: number) => code[index] !== " " && !/^[^\n;}]*\bapply\b\s*\(?\s*false\b/.test(code.slice(index));
+      let android = [...script.matchAll(/\b(?:id\s*\(?|apply\s*\(?\s*plugin\s*[:=])\s*["']com\.android\.(?:application|library)["']/g)]
+        .some(({ index }) => applied(index));
+      const catalog = path.join(dir, "gradle", "libs.versions.toml");
+      let ids: Map<string, string> | undefined;
+      let unresolvedAlias = false;
+      for (const alias of code.matchAll(/\balias(?:\s*\(([^)]*)\)|[ \t]+([\w.]+))/g)) {
+        if (!applied(alias.index)) continue;
+        ids ??= gradlePluginIds(root, catalog);
+        const id = ids.get((alias[1] ?? alias[2]!).trim());
+        if (!id) unresolvedAlias = true;
+        if (id === "com.android.application" || id === "com.android.library") android = true;
+      }
       const name = android ? "testDebugUnitTest" : "test";
       const task = (module ? ":" + module.replaceAll("/", ":") : "") + ":" + name;
-      return { dir, moduleDir, task, reportDir: path.join(moduleDir, "build", "test-results", name) };
+      return { dir, moduleDir, task, catalog, unresolvedAlias, reportDir: path.join(moduleDir, "build", "test-results", name) };
     }
     if (dir === root || dir === path.dirname(dir)) return;
   }

@@ -1932,14 +1932,21 @@ function collectStoryConfigAndLock(
     if (node) parts.push("\0NODE\0" + nodeTestEnvironment());
     if (jvm) parts.push("\0GRADLE-v2\0");
     const gradleProjects = new Set<string>();
-    for (const { dir, moduleDir, task } of gradleTests.values()) {
+    let configIssue: string | undefined;
+    for (const { dir, moduleDir, task, catalog, unresolvedAlias } of gradleTests.values()) {
       gradleProjects.add(dir);
       gradleProjects.add(moduleDir);
+      if (unresolvedAlias) configIssue ??= "cannot resolve Gradle plugin alias in " + (toPosix(path.relative(root, moduleDir)) || ".");
+      for (const input of [catalog, path.join(dir, "gradle.properties"), path.join(moduleDir, "gradle.properties")]) {
+        if (!isFileMemo(input, memo)) continue;
+        const file = resolveExactWithinRoot(root, input, memo);
+        if (file) configSet.add(file);
+        else configIssue ??= "cannot safely track external Gradle input " + path.basename(input);
+      }
       const sets = task.endsWith(":testDebugUnitTest") ? "{test,debug,testDebug}" : "test";
       for (const file of moduleSources(root, moduleDir, `src/${sets}/{java,kotlin}/**/*.{java,kt}`, memo)) configSet.add(file);
     }
     if (python) parts.push("\0PYTEST-v2\0" + targetEnvironment("python"));
-    let configIssue: string | undefined;
     if (rust) {
       parts.push("\0CARGO-v2\0" + targetEnvironment("rust"));
       const settings = new Set([...dirs].flatMap((dir) => rustSettingsFiles(path.join(root, dir), true)));
