@@ -50,6 +50,10 @@ module node {
       ? open(target, flags | constants.O_CREAT | constants.O_EXCL).catch((raced: unknown) => code(raced) === "EEXIST" ? open(target, flags) : Promise.reject(raced))
       : Promise.reject(error))
     try {
+      // O_NOFOLLOW stops a symlink leaf, but a hard link leaf is the same
+      // inode as a file outside the workspace: truncating it would write
+      // through the link. A workspace file with another link is refused.
+      if ((await handle.stat()).nlink > 1) throw new Error("workspace write target has another link")
       await handle.truncate(0)
       await handle.writeFile(content, encoding)
     } finally {
