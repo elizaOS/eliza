@@ -1,0 +1,13 @@
+// spec/agent/conversation/replyStream.md, "The frames written rebuild exactly the text the client holds"
+import { assert, it } from "@effect/vitest"
+import { textOf, unitsOf } from "../src/conversation/code-units.vibe"
+
+it.effect("units outside 0..65535 are refused instead of wrapping to another character (spec/agent/conversation/replyStream.md, 'The frames written rebuild exactly the text the client holds')", () =>
+  effect {
+    assert.strictEqual(textOf(unitsOf("héllo")), "héllo")
+    const refused = (units: number[]) => textOf(units) catch (failure) => failure
+    assert.strictEqual(refused([65536]) instanceof RangeError, true)
+    assert.strictEqual(refused([-1]) instanceof RangeError, true)
+    assert.strictEqual(refused([1.5]) instanceof RangeError, true)
+    assert.strictEqual(refused([Number.NaN]) instanceof RangeError, true)
+  })
