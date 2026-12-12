@@ -1203,6 +1203,23 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
             },
             { type: "divider" },
             {
+              type: "rich_text",
+              elements: [{
+                type: "rich_text_section",
+                elements: [
+                  { type: "emoji", name: "rocket" },
+                  { type: "text", text: " Ship it " },
+                  { type: "usergroup", usergroup_id: "SENG" },
+                  { type: "text", text: " " },
+                  { type: "broadcast", range: "channel" },
+                  { type: "text", text: " by " },
+                  { type: "date", timestamp: 1700001000, format: "{date_short}", fallback: "Nov 14" },
+                  { type: "text", text: " due " },
+                  { type: "date", timestamp: 1700001000, format: "{date_short}" },
+                ],
+              }],
+            },
+            {
               type: "context",
               elements: [
                 { type: "image", image_url: "http://insecure.example/drop.png", alt_text: "Dropped" },
@@ -1290,6 +1307,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.include(richMessage?.text ?? "", "Release 1.4 ready")
         assert.include(richMessage?.text ?? "", "<@UPRO|Priya Dev>")
         assert.include(richMessage?.text ?? "", "<#CRELEASE|release-ops>")
+        assert.include(richMessage?.text ?? "", ":rocket: Ship it <!subteam^SENG> <!channel> by Nov 14 due 2023-11-14")
         assert.equal(richMessage?.blocks?.length, 6)
         assert.deepEqual(richMessage?.blocks?.[0], { type: "header", blockId: "h1", text: "Release 1.4 ready" })
         assert.deepEqual(richMessage?.blocks?.[3], {

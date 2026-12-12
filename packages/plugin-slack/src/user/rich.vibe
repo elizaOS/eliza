@@ -276,6 +276,16 @@ function richTextLeafText(node: unknown): string {
   if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
   if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
   if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
+  if (obj["type"] === "emoji" && typeof obj["name"] === "string" && obj["name"] !== "") return `:${obj["name"]}:`
+  if (obj["type"] === "usergroup" && typeof obj["usergroup_id"] === "string" && obj["usergroup_id"] !== "") return `<!subteam^${obj["usergroup_id"]}>`
+  if (obj["type"] === "broadcast" && (obj["range"] === "channel" || obj["range"] === "here" || obj["range"] === "everyone")) return `<!${obj["range"]}>`
+  if (obj["type"] === "date") {
+    if (typeof obj["fallback"] === "string" && obj["fallback"] !== "") return obj["fallback"]
+    if (typeof obj["timestamp"] === "number" && Number.isFinite(obj["timestamp"])) {
+      const date = new Date(obj["timestamp"] * 1000)
+      if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10)
+    }
+  }
   const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
   return nested.map(richTextLeafText).join("")
 }
