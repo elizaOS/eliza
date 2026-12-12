@@ -1,0 +1,376 @@
+// spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import {
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineAction, hasRoleAccess, promoteSubactionsToActions,
+  type Action, type Asked, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused, type State,
+} from "@elizaos/core"
+import {
+  DRIVE_MIME_TYPES, extractDocPlainText, extractSlideTextAndNotes, formatSheetValuesAsText,
+  type DriveFile, type DriveListFilter, type ManagedDriveClient,
+} from "@elizaos/plugin-drive-client"
+import type { MaybeFlag, MaybeInt, MaybeText } from "../../gen/core__actionInput.effect.vibe"
+import { driveRead } from "../../gen/drive.effect.vibe"
+import { agentDriveClient, withVerifiedDriveGrant } from "./cloud.vibe"
+import {
+  DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, evaluateDrivePolicy, formatStorageBytes,
+  isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
+  sanitizeDriveLabel, toldOwner, wrapUntrustedDriveData,
+} from "./safety.vibe"
+
+export const driveContext: ContextDefinition = {
+  id: "drive",
+  label: "Drive",
+  description: "The owner's connected Google Drive, Docs, Sheets, and Slides.",
+  descriptionCompressed: "The owner's Google Drive.",
+  sensitivity: "personal",
+  cacheScope: "agent",
+}
+
+type DriveOutcome = Handled<readonly []> | Refused | Asked
+
+const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given.trim() || undefined : undefined)
+const givenInt = (value: MaybeInt): number | undefined => (value.tag === "SomeInt" ? value.given : undefined)
+const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
+
+const noCloudText = "Google Drive is available only when this agent is linked to Eliza Cloud."
+const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
+
+function decodeBase64Utf8(base64: string): string {
+  return new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)))
+}
+
+function clampLimit(requested: number | undefined, fallback = 25): number {
+  if (requested === undefined || !Number.isSafeInteger(requested)) return fallback
+  return Math.max(1, Math.min(DRIVE_MAX_LIST_ITEMS, requested))
+}
+
+function formatFileLine(file: DriveFile): string {
+  const flags = [
+    file.starred ? "starred" : "",
+    file.trashed ? "trashed" : "",
+    file.shared ? "shared" : "",
+  ].filter((f) => f !== "").join(",")
+  const size = file.size === null ? "" : `, ${formatStorageBytes(file.size)}`
+  const flagStr = flags === "" ? "" : ` [${flags}]`
+  return `- ${sanitizeDriveLabel(file.name, 120)} (${file.mimeType}${size}, modified ${file.modifiedTime ?? "unknown"})${flagStr} [id ${file.id}]`
+}
+
+async function ensureOwnerReadAccess(
+  runtime: IAgentRuntime,
+  message: Memory,
+  state: State | undefined,
+  requireCloud: boolean,
+): Promise<{ readonly ok: true; readonly client: ManagedDriveClient | undefined } | { readonly ok: false; readonly refusal: Refused }> {
+  const isOwner = await hasRoleAccess(runtime, message, "OWNER")
+  const ownerAlone = isOwnerAloneTurn(message, state)
+  const client = agentDriveClient(runtime)
+  const verdict = evaluateDrivePolicy(requireCloud ? "OpLook" : "OpShow", {
+    isOwner,
+    ownerAlone,
+    cloudLinked: client !== undefined,
+    driveChangesEnabled: false,
+    hasReadCap: true,
+    hasWriteCap: false,
+    approvalPref: "PrefDirect",
+    explicitOwnerConfirmed: false,
+  })
+  if (!isOwner || !ownerAlone) {
+    return { ok: false, refusal: { refused: ownerOnlyText, ...toldOwner(ownerOnlyText), data: { refusal: "owner-only" } } }
+  }
+  if (requireCloud && (client === undefined || verdict === "AgentRefused")) {
+    return { ok: false, refusal: { refused: noCloudText, ...toldOwner(noCloudText), data: { refusal: "no-cloud" } } }
+  }
+  return { ok: true, client }
+}
+
+function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
+  return value === "user" || value === "drive" || value === "allDrives" ? value : undefined
+}
+
+function isReadableTextMime(mimeType: string): boolean {
+  return mimeType.startsWith("text/")
+    || mimeType === "application/json"
+    || mimeType === "application/xml"
+    || mimeType === "application/javascript"
+    || mimeType === "application/typescript"
+}
+
+async function handleReadFileBody(
+  client: ManagedDriveClient,
+  fileId: string,
+  requestedRange: string | undefined,
+  requestedMaxBytes: number | undefined,
+  accountId: string | undefined,
+): Promise<DriveOutcome> {
+  const maxBytes = Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, requestedMaxBytes ?? DRIVE_MAX_TEXT_BYTES))
+  const outcome = await runPromise(withVerifiedDriveGrant(client, accountId, false, effect (scope) => {
+    const file = try client.getFile(fileId, scope)
+    if (file.mimeType === DRIVE_MIME_TYPES.doc) {
+      const doc = try client.getDoc(file.id, scope)
+      return { file, bodyText: extractDocPlainText(doc), revisionId: doc.revisionId }
+    }
+    if (file.mimeType === DRIVE_MIME_TYPES.sheet) {
+      const sheet = try client.getSheet(file.id, { includeGridData: false }, scope)
+      const firstTitle = sheet.sheets[0]?.title ?? "Sheet1"
+      const range = requestedRange ?? `'${firstTitle.replaceAll("'", "''")}'!A1:Z50`
+      const values = try client.getSheetValues(file.id, range, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+      return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "" }
+    }
+    if (file.mimeType === DRIVE_MIME_TYPES.slide) {
+      const deck = try client.getSlide(file.id, scope)
+      return { file, bodyText: extractSlideTextAndNotes(deck), revisionId: deck.revisionId }
+    }
+    if (isReadableTextMime(file.mimeType)) {
+      if (file.size === 0) return { file, bodyText: "", revisionId: file.headRevisionId ?? "" }
+      const binary = try client.getFileContent(file.id, { acknowledgeAbuse: false, rangeStart: 0, rangeEnd: maxBytes - 1, previewKind: "agent_text" }, scope)
+      return { file, bodyText: decodeBase64Utf8(binary.dataBase64), revisionId: file.headRevisionId ?? "" }
+    }
+    return {
+      file,
+      bodyText: `Binary file "${sanitizeDriveLabel(file.name, 120)}" (${file.mimeType}, ${file.size === null ? "unknown size" : formatStorageBytes(file.size)}) cannot be extracted as plain text. Open it in the Drive viewer.`,
+      revisionId: file.headRevisionId ?? "",
+    }
+  }))
+  if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+  if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+  const { file, bodyText, revisionId } = outcome.value
+  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes)
+  return {
+    text: framed.text,
+    data: {
+      fileId: file.id,
+      name: file.name,
+      mimeType: file.mimeType,
+      revisionId,
+      truncated: framed.truncated,
+    },
+    filed: [],
+  }
+}
+
+export const driveReadAction = defineAction(driveRead, {
+  description: "Owner-only Google Drive read and navigation operations: open Drive UI, list/search files, inspect metadata, read Docs/Sheets/Slides/text content (bounded to 64 KiB with untrusted-data framing), list comments, permissions, access proposals, and check storage quota.",
+  descriptionCompressed: "Read/browse/search owner's Google Drive, Docs, Sheets, Slides, comments, permissions, and quota.",
+  similes: ["DRIVE_SHOW", "DRIVE_LIST_FILES", "DRIVE_SEARCH_FILES", "DRIVE_GET_FILE", "DRIVE_READ_FILE"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  bounds: { limit: { minimum: 1, maximum: 50 }, maxBytes: { minimum: 256, maximum: 65536 } },
+  describe: {
+    action: "Drive read operation to perform.",
+    fileId: "Target Google Drive file ID.",
+    folderId: "Optional parent folder ID to browse or open.",
+    tab: "Drive app tab to open (home, starred, shared, files, recent, trash, storage).",
+    corpora: "Drive corpus scope (user, drive, or allDrives).",
+    driveId: "Optional Shared Drive ID.",
+    trashed: "Whether to list trashed items (default false).",
+    starred: "Filter to starred items.",
+    sharedWithMe: "Filter to items shared with the owner.",
+    limit: "Max items to return (1..50; default 25).",
+    pageToken: "Opaque pagination token from a previous list response.",
+    query: "Search query text matched against file names and full text.",
+    mimeType: "Optional MIME type filter.",
+    range: "Explicit bounded A1 range for Google Sheets reads (e.g. Sheet1!A1:J50).",
+    maxBytes: "Max UTF-8 text bytes to return (capped at 65536).",
+    accountId: "Optional connected Google account ID or email.",
+  },
+  validate: async (runtime, message, state, options) => {
+    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return false
+    if (agentDriveClient(runtime) !== undefined) return true
+    const params = (options as { readonly parameters?: Readonly<Record<string, unknown>> } | undefined)?.parameters
+    const op = typeof params?.action === "string" ? params.action : typeof params?.subaction === "string" ? params.subaction : undefined
+    return op === undefined || op === "show_drive"
+  },
+  handle: {
+    ShowDrive: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, false)
+      if (!access.ok) return access.refusal
+      const fileId = givenText(asked.fileId)
+      const folderId = givenText(asked.folderId)
+      const tab = givenText(asked.tab) ?? "home"
+      const accountId = givenText(asked.accountId)
+      const target = fileId ? `file ${fileId}` : folderId ? `folder ${folderId}` : `${tab} tab`
+      return {
+        text: `Opening Google Drive (${target}).`,
+        data: {
+          app: "drive",
+          tab,
+          ...(fileId ? { fileId } : {}),
+          ...(folderId ? { folderId } : {}),
+          ...(accountId ? { accountId } : {}),
+        },
+        filed: [],
+      }
+    },
+
+    ListFiles: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const limit = clampLimit(givenInt(asked.limit))
+      const folderId = givenText(asked.folderId)
+      const driveId = givenText(asked.driveId)
+      const corpora = parseCorpora(givenText(asked.corpora))
+      const pageToken = givenText(asked.pageToken)
+      const trashed = givenFlag(asked.trashed)
+      const starred = givenFlag(asked.starred)
+      const sharedWithMe = givenFlag(asked.sharedWithMe)
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.listFiles({
+          ...(folderId ? { parentId: folderId } : {}),
+          ...(driveId ? { driveId } : {}),
+          ...(corpora ? { corpora } : {}),
+          ...(trashed !== undefined ? { trashed } : {}),
+          ...(starred !== undefined ? { starred } : {}),
+          ...(sharedWithMe !== undefined ? { sharedWithMe } : {}),
+          pageSize: limit,
+          ...(pageToken ? { pageToken } : {}),
+        }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const files = outcome.value.files.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const body = files.length === 0 ? "No files matched." : files.map(formatFileLine).join("\n")
+      const framed = wrapUntrustedDriveData("drive:list_files", body)
+      return {
+        text: framed.text,
+        data: { files, nextPageToken: outcome.value.nextPageToken, count: files.length },
+        filed: [],
+      }
+    },
+
+    SearchFiles: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const limit = clampLimit(givenInt(asked.limit))
+      const mimeType = givenText(asked.mimeType)
+      const pageToken = givenText(asked.pageToken)
+      const term = asked.query.trim()
+      if (term === "") return { refused: "Provide a non-empty search query." }
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.listFiles({
+          fullTextContains: term,
+          ...(mimeType ? { mimeType } : {}),
+          trashed: false,
+          pageSize: limit,
+          ...(pageToken ? { pageToken } : {}),
+        }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const files = outcome.value.files.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const body = files.length === 0 ? "No matching files found." : files.map(formatFileLine).join("\n")
+      const framed = wrapUntrustedDriveData("drive:search_files", body)
+      return {
+        text: framed.text,
+        data: { files, nextPageToken: outcome.value.nextPageToken, count: files.length },
+        filed: [],
+      }
+    },
+
+    GetFileMetadata: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.getFile(asked.fileId, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const file = outcome.value
+      const summary = [
+        `Name: ${sanitizeDriveLabel(file.name, 160)}`,
+        `ID: ${file.id}`,
+        `MIME: ${file.mimeType}`,
+        `Size: ${file.size === null ? "Workspace / n/a" : formatStorageBytes(file.size)}`,
+        `Modified: ${file.modifiedTime ?? "unknown"}`,
+        `Head Revision: ${file.headRevisionId ?? "none"}`,
+        `Starred: ${file.starred}, Trashed: ${file.trashed}, Shared: ${file.shared}`,
+        ...(file.description ? [`Description: ${sanitizeDriveLabel(file.description, 240)}`] : []),
+      ].join("\n")
+      const framed = wrapUntrustedDriveData(`drive:metadata:${file.id}`, summary)
+      return { text: framed.text, data: { file }, filed: [] }
+    },
+
+    ReadFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      return handleReadFileBody(access.client, asked.fileId, givenText(asked.range), givenInt(asked.maxBytes), givenText(asked.accountId))
+    },
+
+    ListComments: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const limit = clampLimit(givenInt(asked.limit))
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.listComments(asked.fileId, { pageSize: limit }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const comments = outcome.value.comments.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const lines = comments.length === 0
+        ? "No comments on this file."
+        : comments.map((c) => `- [${c.id}] ${sanitizeDriveLabel(c.author?.displayName ?? "Unknown", 60)}${c.resolved ? " (resolved)" : ""}: ${sanitizeDriveLabel(c.content, 240)}`).join("\n")
+      const framed = wrapUntrustedDriveData(`drive:comments:${asked.fileId}`, lines)
+      return { text: framed.text, data: { comments, nextPageToken: outcome.value.nextPageToken }, filed: [] }
+    },
+
+    ListPermissions: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.listPermissions(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const permissions = outcome.value.permissions.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const lines = permissions.length === 0
+        ? "No permissions listed."
+        : permissions.map((p) => `- [${p.id}] ${p.type} ${p.emailAddress ?? p.domain ?? "(anyone)"}: ${p.role}`).join("\n")
+      const framed = wrapUntrustedDriveData(`drive:permissions:${asked.fileId}`, lines)
+      return { text: framed.text, data: { permissions, nextPageToken: outcome.value.nextPageToken }, filed: [] }
+    },
+
+    ListAccessProposals: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.listAccessProposals(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const proposals = outcome.value.accessProposals.slice(0, DRIVE_MAX_LIST_ITEMS)
+      const lines = proposals.length === 0
+        ? "No pending access requests."
+        : proposals.map((p) => `- [${p.proposalId}] ${p.requesterEmailAddress} requests ${p.rolesAndViews.map((r) => r.role).join("/") || "access"}${p.requestMessage ? `: "${sanitizeDriveLabel(p.requestMessage, 160)}"` : ""}`).join("\n")
+      const framed = wrapUntrustedDriveData(`drive:access_proposals:${asked.fileId}`, lines)
+      return { text: framed.text, data: { accessProposals: proposals, nextPageToken: outcome.value.nextPageToken }, filed: [] }
+    },
+
+    StorageQuota: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const access = await ensureOwnerReadAccess(runtime, message, state, true)
+      if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
+      const outcome = await runPromise(withVerifiedDriveGrant(access.client, givenText(asked.accountId), false, (scope) =>
+        access.client!.getAbout(scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      const q = outcome.value.storageQuota
+      const limitText = q.limit === null ? "unlimited" : formatStorageBytes(q.limit)
+      const text = `Google Drive storage: ${formatStorageBytes(q.usage)} used of ${limitText} (${formatStorageBytes(q.usageInDrive)} in Drive, ${formatStorageBytes(q.usageInDriveTrash)} in Trash).`
+      return { text, data: { storageQuota: q, canCreateDrives: outcome.value.canCreateDrives }, filed: [] }
+    },
+  },
+})
+
+export function buildPromotedDriveReadActions(): readonly Action[] {
+  return promoteSubactionsToActions(driveReadAction, {
+    namePrefix: "DRIVE",
+    overrides: {
+      show_drive: { description: "Open the Google Drive app on a specific tab, folder, or file.", similes: ["DRIVE_SHOW", "OPEN_DRIVE"] },
+      list_files: { description: "List files in a Google Drive folder, Shared Drive, Starred, Shared, or Trash (1..50 items).", similes: ["DRIVE_LIST_FILES"] },
+      search_files: { description: "Search Google Drive files by keyword and optional MIME type (1..50 items).", similes: ["DRIVE_SEARCH_FILES"] },
+      get_file_metadata: { description: "Fetch metadata, revision ID, and capabilities for a Google Drive file.", similes: ["DRIVE_GET_FILE"] },
+      read_file: { description: "Read bounded text from a Google Doc, Sheet range, Slides deck + speaker notes, or plain-text file (<=64 KiB, untrusted-data framed).", similes: ["DRIVE_READ_FILE"] },
+      list_comments: { description: "List bounded comments on a Google Drive file.", similes: ["DRIVE_LIST_COMMENTS"] },
+      list_permissions: { description: "List who has access to a Google Drive file.", similes: ["DRIVE_LIST_PERMISSIONS"] },
+      list_access_proposals: { description: "List pending access requests on a Google Drive file.", similes: ["DRIVE_LIST_ACCESS_PROPOSALS"] },
+      storage_quota: { description: "Check Google Drive storage usage and quota.", similes: ["DRIVE_STORAGE_QUOTA"] },
+    },
+  })
+}

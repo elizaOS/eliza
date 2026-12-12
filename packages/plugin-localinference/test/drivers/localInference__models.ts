@@ -26,12 +26,22 @@ interface Entity {
 
 const textWeights = "driver chat weights";
 const embeddingWeights = "driver embedding weights";
+const piiRouterWeights = "driver pii router weights";
+const piiDetectorWeights = "driver pii detector weights";
 
 const testCatalog: Catalog = {
   model1: { ...curatedModels.model1, source: { kind: "bundle", manifestUrl: "https://hub.test/e2b/eliza-1.manifest.json", fileBase: "https://hub.test/e2b" } },
   model2: {
     ...curatedModels.model2,
     source: { kind: "bundle", manifestUrl: "https://hub.test/bge/bge.manifest.json", fileBase: "https://hub.test/bge" },
+  },
+  model3: {
+    ...curatedModels.model3,
+    source: { kind: "bundle", manifestUrl: "https://hub.test/pii-router/router.manifest.json", fileBase: "https://hub.test/pii-router" },
+  },
+  model4: {
+    ...curatedModels.model4,
+    source: { kind: "bundle", manifestUrl: "https://hub.test/pii-detector/detector.manifest.json", fileBase: "https://hub.test/pii-detector" },
   },
 };
 
@@ -80,6 +90,26 @@ async function createEntity(key: string): Promise<Entity> {
       const body = plan.digestMatches ? embeddingWeights : "tampered embedding weights";
       return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
     }
+    if (request.url.startsWith("https://hub.test/pii-router/")) {
+      const gate = downloads.get("model3");
+      if (gate === undefined) return HttpClientResponse.fromWeb(request, new Response("missing", { status: 404 }));
+      const plan = yield* Deferred.await(gate);
+      if (request.url.endsWith("router.manifest.json")) {
+        return HttpClientResponse.fromWeb(request, new Response(manifestJson("bert-tiny-pii-router", "bert-tiny-pii-router-q8_0.gguf", piiRouterWeights, plan.evalsPassed), { status: 200 }));
+      }
+      const body = plan.digestMatches ? piiRouterWeights : "tampered pii router weights";
+      return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
+    }
+    if (request.url.startsWith("https://hub.test/pii-detector/")) {
+      const gate = downloads.get("model4");
+      if (gate === undefined) return HttpClientResponse.fromWeb(request, new Response("missing", { status: 404 }));
+      const plan = yield* Deferred.await(gate);
+      if (request.url.endsWith("detector.manifest.json")) {
+        return HttpClientResponse.fromWeb(request, new Response(manifestJson("nym-pii-multilingual-small", "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", piiDetectorWeights, plan.evalsPassed), { status: 200 }));
+      }
+      const body = plan.digestMatches ? piiDetectorWeights : "tampered pii detector weights";
+      return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
+    }
     return HttpClientResponse.fromWeb(request, new Response("not found", { status: 404 }));
   }));
 
@@ -93,6 +123,9 @@ async function createEntity(key: string): Promise<Entity> {
     unload: () => Effect.void,
     warmEmbedding: () => Effect.void,
     embed: () => Effect.succeed({ values: [1], space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 1, pooling: "ClsPooling" } }),
+    warmPii: () => Effect.void,
+    unloadPii: () => Effect.void,
+    scanPii: () => Effect.succeed({ routed: true, spans: [] }),
     speechReady: () => Effect.succeed({ synthesis: true, transcription: true }),
     synthesize: () => Effect.succeed({ sampleRate: 16000, samples: new Float32Array(0) }),
     transcribe: () => Effect.succeed(""),
