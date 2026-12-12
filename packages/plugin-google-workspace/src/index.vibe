@@ -308,12 +308,13 @@ const VALID_SCOPES: ReadonlySet<string> = new Set([
   "ContactsRead",
 ])
 
-function filterScopes(raw: readonly string[] | undefined): GoogleScope[] {
+function filterScopes(raw: readonly unknown[] | undefined): GoogleScope[] {
   if (raw === undefined || raw.length === 0) {
     return ["GmailRead", "CalendarRead", "DriveRead", "MeetRead", "ContactsRead"]
   }
   const out: GoogleScope[] = []
   for (const item of raw) {
+    if (typeof item !== "string") continue
     const canonical = [...VALID_SCOPES].find((scope) => scope.toLowerCase() === item.trim().toLowerCase())
     if (canonical !== undefined && !out.includes(canonical as GoogleScope)) out.push(canonical as GoogleScope)
   }

@@ -309,7 +309,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       })
       const connectRoute = googleWorkspaceRoutes.find((route) => route.path === "/api/google-workspace/oauth/connect")!
       const casedConnect = try tryPromise(() => connectRoute.handler({
-        headers: {}, body: { accountId: "personal", redirectUri: "http://127.0.0.1/callback", scopes: [" gmailread ", "GMAILWRITE", "calendarwrite"] },
+        headers: {}, body: { accountId: "personal", redirectUri: "http://127.0.0.1/callback", scopes: [" gmailread ", "GMAILWRITE", "calendarwrite", 42, null] },
       }, runtime))
       try Effect.try(() => {
         assert.strictEqual(casedConnect.status, 200)
