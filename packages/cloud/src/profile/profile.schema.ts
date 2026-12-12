@@ -168,7 +168,21 @@ export const EnvironmentProfile = Schema.Struct({
   inference: Schema.optionalKey(InferenceSettings),
   speech: Schema.optionalKey(SpeechSettings),
   maps: Schema.optionalKey(MapsSettings),
-});
+}).check(Schema.makeFilter((settings) => {
+  const names = [
+    settings.digestKeyEnv,
+    settings.entitlement.signingKeyEnv,
+    ...settings.sealing.keys.map((key) => key.env),
+    ...(settings.mail.kind === "https" ? [settings.mail.apiKeyEnv] : []),
+    ...(settings.sms.kind === "https" ? [settings.sms.accountEnv, settings.sms.tokenEnv] : []),
+    ...(settings.google === undefined ? [] : [settings.google.clientSecretEnv]),
+    ...(settings.billing === undefined ? [] : [settings.billing.secretKeyEnv, settings.billing.webhookSecretEnv]),
+    ...(settings.speech === undefined ? [] : [settings.speech.apiKeyEnv]),
+    ...(settings.maps?.provider === "google" ? [settings.maps.apiKeyEnv] : []),
+    ...new Set((settings.inference?.providers ?? []).flatMap((provider) => "apiKeyEnv" in provider ? [provider.apiKeyEnv] : [])),
+  ]
+  return new Set(names).size === names.length
+}));
 export type EnvironmentProfile = typeof EnvironmentProfile.Type;
 
 export const CloudProfile = Schema.Struct({
