@@ -1,0 +1,17 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect('Count an answer filed under a padded field name (spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph")', () => effect {
+  const resolved = try resolveFormDefinition({
+    formId: "intake",
+    controls: [
+      { name: "name", required: true },
+      { name: "city", required: true, dependsOn: ["name"] },
+    ],
+  })
+  const step = evaluateFormVisibility(resolved, [{ question: " name ", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+  try Effect.try(() => assert.deepStrictEqual(step, { visible: ["name", "city"], required: ["name", "city"] }))
+  const hugeTtl = try exit(resolveFormDefinition({ formId: "ttl", ttlMs: 1e20, controls: [{ name: "name" }] }))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(hugeTtl), true))
+})
