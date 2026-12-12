@@ -67,10 +67,15 @@ reads and slide thumbnails) require `Mail` auth (session or device lease, never
 a bare device key) and `google.drive.read`. Write surfaces (uploads, creates,
 renames, moves, stars, copies, trash/restore, permanent deletes, empty trash,
 permission/access-proposal/comment mutations, and Docs/Sheets/Slides edits)
-require `Session` auth and `google.drive.write`.
-When `expectedAccountId` is named and differs from the selected grant's Google
+require `Session` auth and `google.drive.write`. The shared credential rules
+refuse a live bare device key on a read with `403 access_denied` and
+`device_key_not_allowed`. On a write they refuse that key with
+`401 authentication_required` and `credential_unknown`, and a live device
+lease with `403 access_denied` without a reason.
+When `expectedAccountId` is named and differs from the active grant's Google
 subject, the cloud refuses with `403 access_denied` reason
-`google_account_changed`. Outbound Google API calls reach only the deployment's
+`google_account_changed` before checking the requested capability.
+Outbound Google API calls reach only the deployment's
 allowlisted Google origins (`www.googleapis.com`, `docs.googleapis.com`,
 `sheets.googleapis.com`, `slides.googleapis.com`, or loopback emulator), always
 with `{ redirect: "error" }`, and re-verify the grant after Google responds
@@ -109,10 +114,14 @@ pure def driveRouteAllowed(surface: DriveSurface, auth: DriveAuthority): bool =
   and auth.accountMatch != MatchOtherAccount
   and auth.grantStillValidAfterFetch
 pure def driveRouteRefusal(surface: DriveSurface, auth: DriveAuthority): Refusal =
-  if (not(callerAdmittedForSurface(surface, auth.caller))) refuseFor(AccessDenied, DeviceKeyNotAllowed)
+  if (not(callerAdmittedForSurface(surface, auth.caller))) {
+    if (auth.caller == CallerDeviceLease) refuse(AccessDenied)
+    else if (isDriveWriteSurface(surface)) refuseFor(AuthenticationRequired, CredentialUnknown)
+    else refuseFor(AccessDenied, DeviceKeyNotAllowed)
+  }
+  else if (auth.status == G::Active and auth.accountMatch == MatchOtherAccount) refuseFor(AccessDenied, GoogleAccountChanged)
   else if (not(G::useAllowed(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))))
     G::useRefusal(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))
-  else if (auth.accountMatch == MatchOtherAccount) refuseFor(AccessDenied, GoogleAccountChanged)
   else refuse(GoogleReauthRequired)
 type OutboundOrigin = GoogleDriveOrigin | GoogleDocsOrigin | GoogleSheetsOrigin | GoogleSlidesOrigin | LoopbackEmulatorOrigin | UntrustedOrigin
 pure def outboundGoogleAllowed(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =
@@ -121,17 +130,24 @@ pure val authValues: Set[DriveAuthority] = {
   val okRead: DriveAuthority = { status: G::Active, access: G::AccessLive, scopes: List(ScopeDriveReadonly), accountMatch: MatchSameAccount, caller: CallerDeviceLease, grantStillValidAfterFetch: true }
   val okWrite: DriveAuthority = { ...okRead, scopes: List(ScopeDrive), caller: CallerSession }
   Set(okRead, okWrite, { ...okRead, caller: CallerDeviceKey }, { ...okWrite, caller: CallerDeviceLease },
-    { ...okRead, accountMatch: MatchOtherAccount }, { ...okRead, grantStillValidAfterFetch: false },
+    { ...okRead, accountMatch: MatchOtherAccount }, { ...okRead, accountMatch: MatchOtherAccount, caller: CallerSession },
+    { ...okRead, grantStillValidAfterFetch: false },
     { ...okRead, status: G::Expired }, { ...okWrite, scopes: List(ScopeDriveReadonly) })
 }
 pure def lawDeviceKeyNeverCallsDrive(surface: DriveSurface, auth: DriveAuthority): bool =
-  auth.caller == CallerDeviceKey implies not(driveRouteAllowed(surface, auth))
+  auth.caller == CallerDeviceKey implies (not(driveRouteAllowed(surface, auth))
+    and driveRouteRefusal(surface, auth) == (if (isDriveWriteSurface(surface)) refuseFor(AuthenticationRequired, CredentialUnknown)
+      else refuseFor(AccessDenied, DeviceKeyNotAllowed)))
 pure def lawDeviceLeaseNeverWritesDrive(surface: DriveSurface, auth: DriveAuthority): bool =
-  (isDriveWriteSurface(surface) and auth.caller == CallerDeviceLease) implies not(driveRouteAllowed(surface, auth))
+  (isDriveWriteSurface(surface) and auth.caller == CallerDeviceLease) implies
+    (not(driveRouteAllowed(surface, auth)) and driveRouteRefusal(surface, auth) == refuse(AccessDenied))
 pure def lawWriteSurfaceRequiresDriveWrite(surface: DriveSurface, auth: DriveAuthority): bool =
   (isDriveWriteSurface(surface) and not(driveGrantsCapability(auth.scopes, CapDriveWrite))) implies not(driveRouteAllowed(surface, auth))
 pure def lawAccountMismatchRefusesDriveCall(surface: DriveSurface, auth: DriveAuthority): bool =
   auth.accountMatch == MatchOtherAccount implies (not(driveRouteAllowed(surface, auth)) and wellFormed(driveRouteRefusal(surface, auth)))
+pure def lawActiveAccountMismatchPrecedesScopeCheck(surface: DriveSurface, auth: DriveAuthority): bool =
+  (callerAdmittedForSurface(surface, auth.caller) and auth.status == G::Active and auth.accountMatch == MatchOtherAccount)
+    implies driveRouteRefusal(surface, auth) == refuseFor(AccessDenied, GoogleAccountChanged)
 pure def lawRevokedDuringFetchWithholdsAnswer(surface: DriveSurface, auth: DriveAuthority): bool =
   not(auth.grantStillValidAfterFetch) implies not(driveRouteAllowed(surface, auth))
 pure def lawOutboundGoogleNeverRedirectsOrLeaksToken(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =

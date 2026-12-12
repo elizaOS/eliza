@@ -5,7 +5,7 @@ import { leasedCaller, signedCaller } from "./support/caller.vibe"
 import { check, testCloud } from "./support/cloud.vibe"
 import { createDriveFakeState, mountGoogleDrive } from "./support/fakes/google-drive.ts"
 import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
-import { linkedGrant } from "./support/google-mail.vibe"
+import { errorOf, linkedGrant } from "./support/google-mail.vibe"
 import { signedIn } from "./support/identity-fixture.ts"
 
 const encoder = new TextEncoder()
@@ -67,17 +67,25 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
     const keyCaller = try signedCaller(cloud, "drive-key-only")
     const keyRefused = try cloud.call(`${driveBase}/about`, { headers: keyCaller.headers })
     const leased = try leasedCaller(cloud, "drive-lease-only")
-    const leaseWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: leased.headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" } })
-    const readOnlyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" } })
+    const folder = { name: "Blocked", mimeType: "application/vnd.google-apps.folder" }
+    const keyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: keyCaller.headers, json: folder })
+    const leaseWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: leased.headers, json: folder })
+    const readOnlyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: folder })
     const accountMismatch = try cloud.call(`${driveBase}/about?expectedAccountId=wrong-subject`, { headers })
+    const wrongAccountWrite = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { ...folder, expectedAccountId: "wrong-subject" } })
     try check(() => {
       assert.strictEqual(keyRefused.status, 403)
       assert.strictEqual((keyRefused.body as { readonly reason?: string }).reason, "device_key_not_allowed")
-      assert.strictEqual(leaseWriteRefused.status, 403)
+      assert.deepStrictEqual(errorOf(keyWriteRefused), [401, "authentication_required"])
+      assert.strictEqual((keyWriteRefused.body as { readonly reason?: string }).reason, "credential_unknown")
+      assert.deepStrictEqual(errorOf(leaseWriteRefused), [403, "access_denied"])
+      assert.isUndefined((leaseWriteRefused.body as { readonly reason?: string }).reason)
       assert.strictEqual(readOnlyWriteRefused.status, 403)
       assert.strictEqual((readOnlyWriteRefused.body as { readonly reason?: string }).reason, "capability_missing")
       assert.strictEqual(accountMismatch.status, 403)
       assert.strictEqual((accountMismatch.body as { readonly reason?: string }).reason, "google_account_changed")
+      assert.deepStrictEqual(errorOf(wrongAccountWrite), [403, "access_denied"])
+      assert.strictEqual((wrongAccountWrite.body as { readonly reason?: string }).reason, "google_account_changed")
     })
 
     const aboutOk = try cloud.call(`${driveBase}/about`, { headers })
@@ -150,8 +158,20 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
   }))
 
   it.live("Uploads (multipart + 256 KiB resumable), file mutations, permissions, access proposals, comments, revisions and Trash/Shared Drive Organizer rules", () => scoped(effect {
-    const { cloud, headers } = try driveSetup("drive-writes@example.com")
-    const created = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { name: "Projects", mimeType: "application/vnd.google-apps.folder", folderColorRgb: "#4285f4" } })
+    const { cloud, drive, headers } = try driveSetup("drive-writes@example.com")
+    const folder = { name: "Projects", mimeType: "application/vnd.google-apps.folder", folderColorRgb: "#4285f4" }
+    drive.rateLimitOnce = true
+    const requestTime = try Clock.currentTimeMillis
+    const limited = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: folder })
+    try check(() => {
+      const response = limited.body as { readonly reason?: string; readonly retryable?: boolean; readonly retryAt?: number }
+      assert.deepStrictEqual(errorOf(limited), [429, "rate_limited"])
+      assert.strictEqual(response.reason, "provider_rate_limited")
+      assert.isTrue(response.retryable)
+      assert.isAbove(response.retryAt ?? 0, requestTime)
+      assert.isAbove(Number(limited.headers["retry-after"]), 0)
+    })
+    const created = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: folder })
     const uploaded = try cloud.call(`${driveBase}/files/upload`, {
       method: "POST",
       headers: { ...headers, "idempotency-key": "up-1" },

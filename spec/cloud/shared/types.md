@@ -155,13 +155,14 @@ pure def lawEveryCodeHasAClassStatus(code: RefusalCode): bool = statusOf(code) !
 `authentication_required` always carries a credential reason; a missing or
 malformed bearer is `credential_unknown`. `account_inactive` answers an action
 on an account that is not Active (the operator adding credits, a redeem).
-`device_key_not_allowed` answers a device key on a mail or calendar route,
-which only a session or a device lease may call, except the few the device
-itself calls with its key (`cloud`). `abuse_confirmation_required` answers a
+`device_key_not_allowed` answers a device key on a `Mail` route, including
+Drive reads. Only a session or a device lease may call those routes.
+`abuse_confirmation_required` answers a
 Drive download that Google flagged for malware/abuse without explicit owner
 confirmation. A `rate_limited` reason
-identifies the limit's source. `provider_rate_limited` names the model
-provider, and `cloud_gate_rate_limited` names Cloud's own request gate.
+identifies the limit's source. `provider_rate_limited` names an upstream
+provider, including Google Drive, and `cloud_gate_rate_limited` names
+Cloud's own request gate. A retry time preserves that reason.
 
 ```quint
 type RefusalReason =
