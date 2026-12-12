@@ -25,6 +25,8 @@ export interface ActionParameterSchema {
 
   pattern?: string
 
+  maxItems?: number
+
   minimum?: number
 
   maximum?: number
