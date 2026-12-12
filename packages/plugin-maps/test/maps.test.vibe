@@ -467,18 +467,28 @@ layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Map
     const drive = try send("How far to drive between the same places?", "MAPS_ROUTE", { ...between, travelMode: " driving " }, "Here is the driving route.")
     const refused = try send("How far by transit between the same places?", "MAPS_ROUTE", { ...between, travelMode: " TRANSIT " }, "Cloud Maps does not plan transit routes.")
     const directions = try send("Give me walking directions to Coit Tower.", "MAPS_NAVIGATION_START", { destination: between.destination, travelMode: " WALk " }, "Here are walking directions to Coit Tower.")
+    const cycling = try send("Give me cycling directions to Coit Tower.", "MAPS_NAVIGATION_START", { destination: between.destination, travelMode: " cycling " }, "Here are cycling directions to Coit Tower.")
+    const bike = try send("Give me bike directions to Coit Tower.", "MAPS_NAVIGATION_START", { destination: between.destination, travelMode: " bike " }, "Here are bike directions to Coit Tower.")
+    const blank = try send("Give me directions to Coit Tower.", "MAPS_NAVIGATION_START", { destination: between.destination, travelMode: "  " }, "Here are directions to Coit Tower.")
     const cards = recognizedMapsCards((try readReply(directions.body)).text).map(({ card }) => card)
     const handoff = cards.find((card) => card.kind === "handoff")
+    const cyclingHandoff = recognizedMapsCards((try readReply(cycling.body)).text).map(({ card }) => card).find((card) => card.kind === "handoff")
+    const bikeHandoff = recognizedMapsCards((try readReply(bike.body)).text).map(({ card }) => card).find((card) => card.kind === "handoff")
+    const blankHandoff = recognizedMapsCards((try readReply(blank.body)).text).map(({ card }) => card).find((card) => card.kind === "handoff")
     const routes = bodies.slice(first).filter(({ path }) => path.endsWith("/maps/routes")).map(({ body }) => body)
     const modes = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mode: Schema.String })))(routes)
     try Effect.try(() => {
       const schemas = mapsPlugin.actions?.filter(({ name }) => name === "MAPS_ROUTE" || name === "MAPS_NAVIGATION_START")
         .map((action) => actionToJsonSchema(action).properties.travelMode?.enum)
       assert.deepStrictEqual({
-        statuses: [walk.status, drive.status, refused.status, directions.status], modes: modes.map(({ mode }) => mode),
-        walkingHandoff: handoff?.appleMapsUri?.endsWith("&dirflg=w"), schemas,
+        statuses: [walk.status, drive.status, refused.status, directions.status, cycling.status, bike.status, blank.status], modes: modes.map(({ mode }) => mode),
+        walkingHandoff: handoff?.appleMapsUri?.endsWith("&dirflg=w"),
+        cyclingHandoff: cyclingHandoff?.appleMapsUri?.endsWith("&dirflg=c"),
+        bikeHandoff: bikeHandoff?.appleMapsUri?.endsWith("&dirflg=c"),
+        blankHandoff: blankHandoff?.appleMapsUri?.endsWith("&dirflg=d"), schemas,
       }, {
-        statuses: [200, 200, 200, 200], modes: ["walk", "drive"], walkingHandoff: true,
+        statuses: [200, 200, 200, 200, 200, 200, 200], modes: ["walk", "drive"], walkingHandoff: true,
+        cyclingHandoff: true, bikeHandoff: true, blankHandoff: true,
         schemas: [["drive", "walk", "bicycle", "transit"], ["drive", "walk", "bicycle", "transit"]],
       })
     })
