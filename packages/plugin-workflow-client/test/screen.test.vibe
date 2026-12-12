@@ -11,7 +11,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
-  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
+  HeldAutomationChange, PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
   WorkflowsBuilder, WorkflowsGenerate, WorkflowsRequest, WorkflowsDraftDevice, DraftWords, draftWords, builderJob, generateJob, describeDraft, adoptGeneratedDraft, followAdding, backDraft, renameDraft,
 } from "../src/screen/index.vibe"
 
@@ -930,4 +930,13 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.hour, 7)
     assert.equal(finalState.minute, 30)
   }
+})
+
+it.effect('Refuse a held automation change counting from zero or snoozing for no minutes (spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner")', effect () => {
+  const held = { id: 1, wanted: "Snooze", targetKind: "Task", targetId: "task-1", expectedRevision: 1, taskVerb: { idempotencyKey: "key-1", minutes: 15 } }
+  assert.equal(Schema.decodeUnknownOption(HeldAutomationChange)(JSON.stringify(held))._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(HeldAutomationChange)(JSON.stringify({ ...held, id: 0 }))._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(HeldAutomationChange)(JSON.stringify({ ...held, expectedRevision: 0 }))._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(HeldAutomationChange)(JSON.stringify({ ...held, taskVerb: { idempotencyKey: "key-1", minutes: 0 } }))._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(HeldAutomationChange)(JSON.stringify({ ...held, taskVerb: { idempotencyKey: "key-1", minutes: -5 } }))._tag, "None")
 })
