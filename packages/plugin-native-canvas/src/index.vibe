@@ -32,10 +32,12 @@ schema Layers {
   readonly layers: readonly LayerIdEntry[]
 }
 
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
 schema SnapshotReply {
-  readonly base64: string
-  readonly width: number
-  readonly height: number
+  readonly base64: Schema.NonEmptyString
+  readonly width: PositiveInt
+  readonly height: PositiveInt
   readonly format: "png" | "jpeg" | "webp"
 }
 

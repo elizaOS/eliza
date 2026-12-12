@@ -36,7 +36,7 @@ type CanvasSubscription = {
   [K in keyof CanvasListenerMap]: [eventName: K, listener: (event: CanvasListenerMap[K]) => void]
 }[keyof CanvasListenerMap]
 
-function createFakeCanvas(initialLayers: readonly string[]) {
+function createFakeCanvas(initialLayers: readonly string[], snapshotReply = { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" as const }) {
   const calls: string[] = []
   let touchHandler: ((event: CanvasTouchEvent) => void) | undefined
   let renderHandler: ((event: CanvasRenderEvent) => void) | undefined
@@ -91,7 +91,7 @@ function createFakeCanvas(initialLayers: readonly string[]) {
     eval: async () => ({ result: "" }),
     snapshot: async () => {
       calls.push("snapshot")
-      return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }
+      return snapshotReply
     },
     a2uiPush: async () => {
       calls.push("a2uiPush")
@@ -188,6 +188,7 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
   const retiredSnap = snapshotCanvas({ frame: retiredFrame, canvasId: "drawing" }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
   const badSizeClear = clearCanvas({ frame: invalidSizeFrame, canvasId: "drawing" }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
   const wrongIdPush = pushCanvasUi({ frame: attachedFrame, canvasId: "other", options: { jsonl: "{}" } }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const emptySnap = snapshotCanvas({ frame: attachedFrame, canvasId: "drawing" }, createFakeCanvas(["fg"], { base64: "", width: 0, height: -1, format: "png" }).port) catch () => "refused"
 
   try equal({
     touches,
@@ -196,6 +197,7 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     retiredSnap,
     badSizeClear,
     wrongIdPush,
+    emptySnap: typeof emptySnap === "string" ? emptySnap : "accepted",
   }, {
     touches: [{ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 }],
     touchRemoved: 1,
@@ -203,5 +205,6 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     retiredSnap: "ReadCanvasPixels",
     badSizeClear: "ClearCanvas",
     wrongIdPush: "PushCanvasUi",
+    emptySnap: "refused",
   })
 })
