@@ -136,6 +136,7 @@ function holdOf(blocked: string | undefined): DeletionHold {
 }
 
 const OPERATION_ID = /^[A-Za-z0-9_-]{1,128}$/
+const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Titled = Schema.Struct({ title: Schema.optionalKey(Schema.String) })
 const WireEntry = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(OPERATION_ID)),
@@ -143,8 +144,8 @@ const WireEntry = Schema.Struct({
   phase: Schema.Literals(WIRE_PHASES),
   window: Schema.optionalKey(Schema.Literals(["open", "expired", "clock-changed"])),
   blocked: Schema.optionalKey(Schema.String),
-  expiresAt: Schema.optionalKey(Schema.Number),
-  deadline: Schema.optionalKey(Schema.Struct({ expiresAt: Schema.Number })),
+  expiresAt: Schema.optionalKey(Instant),
+  deadline: Schema.optionalKey(Schema.Struct({ expiresAt: Instant })),
   target: Schema.optionalKey(Schema.Struct({
     row: Schema.optionalKey(Titled),
     fields: Schema.optionalKey(Titled),
@@ -159,13 +160,13 @@ const WireReceipt = Schema.Struct({ phase: Schema.Literals(WIRE_PHASES) })
 const WireStaged = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(OPERATION_ID)),
   kind: Schema.Literals(WIRE_KINDS),
-  deadline: Schema.Struct({ expiresAt: Schema.Int }),
+  deadline: Schema.Struct({ expiresAt: Instant }),
 })
 
 function recordOf(row: typeof WireEntry.Type): string | null {
   if (!isStagedRecordKind(row.kind)) return null
   const key = row.kind === "thread" ? row.target?.threadId : row.target?.id
-  return typeof key === "string" && key.length <= 64 ? key : null
+  return typeof key === "string" && key.length > 0 && key.length <= 64 ? key : null
 }
 
 function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
