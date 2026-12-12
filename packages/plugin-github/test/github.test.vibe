@@ -259,6 +259,11 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     try run(runtime, turn("00000000-0000-4000-8000-000000000042", "label issue 42 fully"), fullLabel, api.layer)
     const fullLabelResult = try run(runtime, turn("00000000-0000-4000-8000-000000000043", "yes"), fullLabel, api.layer)
 
+    const zeroReceiptApi = try Effect.try(() => githubApi({ "POST /repos/octo/projects/issues/42/labels": [{ id: 0, name: "bug" }] }))
+    try run(runtime, turn("00000000-0000-4000-8000-000000000046", "label issue 42 with a zero receipt"), partialLabel, zeroReceiptApi.layer)
+    const zeroReceiptResult = try run(runtime, turn("00000000-0000-4000-8000-000000000047", "yes"), partialLabel, zeroReceiptApi.layer)
+    try Effect.try(() => assert.deepStrictEqual(outcome(zeroReceiptResult), { success: false, text: "GitHub returned no expected label receipt." }))
+
     const creation = { parameters: { action: "issue_create", repo: "octo/projects", title: "Track release", labels: requestedLabels, assignees: ["ALICE", "Bob"] } }
     try run(runtime, turn("00000000-0000-4000-8000-000000000044", "open release issue"), creation, api.layer)
     const createResult = try run(runtime, turn("00000000-0000-4000-8000-000000000045", "yes"), creation, api.layer)
