@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import {
   NOTES_LIST_FILTER_CAPABILITY,
   clipLongTranscript,
+  Instant,
   createNotesClient,
   draftRecoveryMode,
   evaluateTranscriptionWindow,
@@ -249,4 +250,12 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
   })
+})
+
+it.effect('Refuse a stored note instant on a day that does not exist (spec/notes/records.md, "every record is one bounded note")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(Instant)("2026-12-01T00:00:00.000Z")._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(Instant)("2028-02-29T12:00:00Z")._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(Instant)("2026-02-30T00:00:00Z")._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(Instant)("2026-02-29T00:00:00.000Z")._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(Instant)("2026-99-99T99:99:99Z")._tag, "None")
 })
