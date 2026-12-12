@@ -69,8 +69,11 @@ import type { SignalStoreCipher } from "./backends.ts"
 import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
 
 module policyFiles {
-  import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+  import { randomBytes } from "node:crypto"
+  import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
   import { dirname } from "node:path"
+
+  const policyWriteQueues = new Map<string, Promise<void>>()
 
   export async function loadPolicyFile(
     file: string,
@@ -86,17 +89,30 @@ module policyFiles {
     }
   }
 
-  export async function savePolicyFile(
+  export function savePolicyFile(
     file: string,
     policy: unknown,
     cipher?: { readonly seal: (plaintext: string) => string },
   ): Promise<void> {
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    const plain = JSON.stringify(policy)
-    const encoded = cipher !== undefined ? cipher.seal(plain) : plain
-    const tmp = `${file}.tmp`
-    await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
-    await rename(tmp, file)
+    const prior = policyWriteQueues.get(file) ?? Promise.resolve()
+    const run = prior.catch(() => undefined).then(async () => {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      const plain = JSON.stringify(policy)
+      const encoded = cipher !== undefined ? cipher.seal(plain) : plain
+      const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`
+      try {
+        await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
+        await rename(tmp, file)
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => undefined)
+        throw err
+      }
+    })
+    const tracked = run.finally(() => {
+      if (policyWriteQueues.get(file) === tracked) policyWriteQueues.delete(file)
+    })
+    policyWriteQueues.set(file, tracked)
+    return run
   }
 }
 import { loadPolicyFile, savePolicyFile } from policyFiles
@@ -129,6 +145,10 @@ export interface SignalProposalNotices {
 export interface SignalPolicyStorage {
   readonly file: string
   readonly cipher?: SignalStoreCipher
+}
+
+export interface SignalAgentOptions {
+  readonly autoRelease?: boolean
 }
 
 export interface SignalAgent {
@@ -349,11 +369,30 @@ effect function carryAgentEffects(
   return last
 }
 
+effect function hydrateStoredPolicy(machine: AgentMachineService.Shape, policyStorage: SignalPolicyStorage | undefined): void!! {
+  if (policyStorage === undefined) return
+  const stored = tryPromise(() => loadPolicyFile(policyStorage.file, policyStorage.cipher)) catch () => undefined
+  if (stored === undefined) return
+  const parsed = Schema.decodeUnknownOption(SignalPolicyWire)(stored)
+  if (Option.isNone(parsed)) return
+  const p = parsed.value
+  machine.send({
+    type: "stagePolicyChange",
+    nextPolicy: { mode: p.mode, autoChats: [...p.autoChats], allowAutoReact: p.allowAutoReact, undoWindowMs: p.undoWindowMs },
+  }, From.owner) catch () => undefined
+  machine.send({ type: "confirmPolicyChange" }, From.owner) catch () => undefined
+}
+
+function policySnapshot(p: { readonly mode: PolicyMode; readonly autoChats: readonly string[]; readonly allowAutoReact: boolean; readonly undoWindowMs: number }) {
+  return { mode: p.mode, autoChats: [...p.autoChats], allowAutoReact: p.allowAutoReact, undoWindowMs: p.undoWindowMs }
+}
+
 export effect function openSignalAgent(
   account: SignalAccount,
   publish: (event: SignalAccountEvent) => void,
   notices: SignalProposalNotices,
   policyStorage?: SignalPolicyStorage,
+  options?: SignalAgentOptions,
 ): SignalAgent!! {
   const kept = try Ref.make(unasked)
   const machine = try agentOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
@@ -361,21 +400,15 @@ export effect function openSignalAgent(
   const nextId = try Ref.make(Math.max(1, try Clock.currentTimeMillis))
   const noticed = try Ref.make(0)
   const lastReceipt = try Ref.make<SendReceipt | undefined>(undefined)
+  const releaseFiber = try Ref.make<Fiber.Fiber<void, never> | undefined>(undefined)
+  const autoReleaseEnabled = options?.autoRelease !== false
 
-  if (policyStorage !== undefined) {
-    const stored = tryPromise(() => loadPolicyFile(policyStorage.file, policyStorage.cipher)) catch () => undefined
-    if (stored !== undefined) {
-      const parsed = Schema.decodeUnknownOption(SignalPolicyWire)(stored)
-      if (Option.isSome(parsed)) {
-        const p = parsed.value
-        machine.send({
-          type: "stagePolicyChange",
-          nextPolicy: { mode: p.mode, autoChats: [...p.autoChats], allowAutoReact: p.allowAutoReact, undoWindowMs: p.undoWindowMs },
-        }, From.owner) catch () => undefined
-        machine.send({ type: "confirmPolicyChange" }, From.owner) catch () => undefined
-      }
-    }
+  effect function cancelScheduledRelease(): void!! {
+    const fiber = try Ref.getAndSet(releaseFiber, undefined)
+    if (fiber !== undefined) try Fiber.interrupt(fiber)
   }
+
+  try hydrateStoredPolicy(machine, policyStorage)
 
   effect function persistPolicy(policy: SignalPolicy): void!! {
     if (policyStorage === undefined) return
@@ -415,18 +448,15 @@ export effect function openSignalAgent(
   }
 
   try account.onSession(effect (signedIn) => {
+    if (!signedIn) try cancelScheduledRelease()
     machine.send({ type: "sessionChanged", signedIn }, From.agent) catch () => undefined
     if (!signedIn) try pruneMeta(0)
     try shade()
   })
 
   effect function finishPolicy(applied: { readonly state: { readonly policy: AgentSignal["policy"] } }): SignalPolicy!! {
-    const updated: SignalPolicy = {
-      mode: applied.state.policy.mode,
-      autoChats: [...applied.state.policy.autoChats],
-      allowAutoReact: applied.state.policy.allowAutoReact,
-      undoWindowMs: applied.state.policy.undoWindowMs,
-    }
+    try cancelScheduledRelease()
+    const updated = policySnapshot(applied.state.policy)
     try persistPolicy(updated)
     Effect.try(() => publish({ kind: "policy", policy: updated })) catch () => undefined
     return updated
@@ -457,30 +487,25 @@ export effect function openSignalAgent(
     return { id: event.id, told: try carry(acted) }
   }
 
+  effect function runReleaseAutoSend(id: number): SignalDecision!SignalProposalRefused {
+    const now = try Clock.currentTimeMillis
+    const acted = machine.send({ type: "releaseAutoSend", id, now }, From.agent) catch effect () => {
+      throw new SignalProposalRefused({ status: 409, code: "SIGNAL_RELEASE_REFUSED", message: "That auto-reply is not ready to send." })
+    }
+    return { id, told: try carry(acted) }
+  }
+
   return {
     state: () => machine.get(),
-    effect policy() {
-      const p = (try machine.get()).policy
-      return { mode: p.mode, autoChats: [...p.autoChats], allowAutoReact: p.allowAutoReact, undoWindowMs: p.undoWindowMs }
-    },
+    effect policy() { return policySnapshot((try machine.get()).policy) },
     effect stagePolicyChange(next) {
       const staged = machine.send({
         type: "stagePolicyChange",
-        nextPolicy: {
-          mode: next.mode,
-          autoChats: [...next.autoChats],
-          allowAutoReact: next.allowAutoReact,
-          undoWindowMs: next.undoWindowMs,
-        },
+        nextPolicy: policySnapshot(next),
       }, From.owner) catch effect () => {
         throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "Messaging rules cannot be changed right now." })
       }
-      return {
-        mode: staged.state.pendingPolicy.mode,
-        autoChats: [...staged.state.pendingPolicy.autoChats],
-        allowAutoReact: staged.state.pendingPolicy.allowAutoReact,
-        undoWindowMs: staged.state.pendingPolicy.undoWindowMs,
-      }
+      return policySnapshot(staged.state.pendingPolicy)
     },
     effect confirmPolicyChange() {
       const applied = machine.send({ type: "confirmPolicyChange" }, From.owner) catch effect () => {
@@ -492,12 +517,7 @@ export effect function openSignalAgent(
       const dismissed = machine.send({ type: "dismissPolicyChange" }, From.owner) catch effect () => {
         throw new SignalProposalRefused({ status: 409, code: "SIGNAL_POLICY_REFUSED", message: "No messaging rule change is pending." })
       }
-      return {
-        mode: dismissed.state.policy.mode,
-        autoChats: [...dismissed.state.policy.autoChats],
-        allowAutoReact: dismissed.state.policy.allowAutoReact,
-        undoWindowMs: dismissed.state.policy.undoWindowMs,
-      }
+      return policySnapshot(dismissed.state.policy)
     },
     effect updatePolicy(next) {
       if (!(try applyPolicyInternal(next))) {
@@ -564,22 +584,32 @@ export effect function openSignalAgent(
       }, From.agent) catch effect () => {
         throw new SignalProposalRefused({ status: 403, code: "SIGNAL_AUTOSEND_BLOCKED", message: "Auto-reply is not enabled for this chat." })
       }
-      return { id, told: try carry(acted) }
+      const told = try carry(acted)
+      if (autoReleaseEnabled && acted.state.undoSlot.status === "Held") {
+        const until = acted.state.undoSlot.until
+        const scheduled = fork.detached effect {
+          for (;;) {
+            const remaining = until - (try Clock.currentTimeMillis)
+            if (remaining <= 0) break
+            try sleep(`${remaining} millis`)
+          }
+          runReleaseAutoSend(id) catch () => undefined
+          return
+        }
+        const prior = try Ref.getAndSet(releaseFiber, scheduled)
+        if (prior !== undefined) try Fiber.interrupt(prior)
+      }
+      return { id, told }
     },
     effect undoAutoSend(id) {
       const now = try Clock.currentTimeMillis
       const acted = machine.send({ type: "undoAutoSend", id, now }, From.owner) catch effect () => {
         throw new SignalProposalRefused({ status: 409, code: "SIGNAL_UNDO_EXPIRED", message: "That auto-reply can no longer be cancelled." })
       }
+      try cancelScheduledRelease()
       return { id, told: try carry(acted) }
     },
-    effect releaseAutoSend(id) {
-      const now = try Clock.currentTimeMillis
-      const acted = machine.send({ type: "releaseAutoSend", id, now }, From.agent) catch effect () => {
-        throw new SignalProposalRefused({ status: 409, code: "SIGNAL_RELEASE_REFUSED", message: "That auto-reply is not ready to send." })
-      }
-      return { id, told: try carry(acted) }
-    },
+    releaseAutoSend: runReleaseAutoSend,
     approve: (id, revision) => decide({ type: "approve", id, revision }),
     effect readBack(resolveReceipt) {
       const back = machine.send({ type: "readBackSend" }, From.agent) catch effect () => {
@@ -811,7 +841,12 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose forwarding a Signal message to another chat; waits for the owner's approval.",
       describe: { fromChat: "Source chat ID.", toChat: "Destination chat ID.", message: "Message ID to forward." },
       handle: {
-        ProposeSignalForward: ({ fromChat, toChat, message }) => signedIn(() => stage((p) => signalForwardMessage.receipt("signal.propose_forward", p), { opKind: "ForwardMsg", chat: toChat.trim(), targetMsg: message, text: fromChat.trim() }, `Forward to ${toChat.trim()}`)) as Promise<Handled<FiledOn<typeof signalForwardMessage, "ProposeSignalForward">> | Refused>,
+        ProposeSignalForward: ({ fromChat, toChat, message }) => signedIn(effect () => {
+          const src = fromChat.trim()
+          const dst = toChat.trim()
+          if (src === "" || dst === "") return refused("Provide both source and destination Signal chat IDs.", "bounds")
+          return try stage((p) => signalForwardMessage.receipt("signal.propose_forward", p), { opKind: "ForwardMsg", chat: dst, targetMsg: message, text: src }, `Forward to ${dst}`)
+        }) as Promise<Handled<FiledOn<typeof signalForwardMessage, "ProposeSignalForward">> | Refused>,
       },
     }),
     defineAction(signalReactMessage, {
