@@ -214,6 +214,16 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       query: new Map([["filter", "archived"]]),
       body: undefined,
     }))
+    const routeActiveCaps = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", " Active "]]),
+      body: undefined,
+    }))
+    const routeArchivedHyphen = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "ARCHIVED-GOALS"]]),
+      body: undefined,
+    }))
     const routeBadFilter = try tryPromise(() => listRoute!.handler({
       parameters: new Map(),
       query: new Map([["filter", "invalid"]]),
@@ -241,6 +251,10 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeConflict.status, 409)
       assert.strictEqual(routeBadBody.status, 400)
       assert.strictEqual(routeArchived.status, 200)
+      assert.strictEqual(routeActiveCaps.status, 200)
+      assert.include(JSON.stringify(routeActiveCaps.body), '"filter":"ActiveGoals"')
+      assert.strictEqual(routeArchivedHyphen.status, 200)
+      assert.include(JSON.stringify(routeArchivedHyphen.body), '"filter":"ArchivedGoals"')
       assert.strictEqual(routeBadFilter.status, 400)
       assert.strictEqual(routeHistory.status, 200)
     })
