@@ -46,8 +46,8 @@ export interface ClockSnapshot {
 }
 
 schema SnapshotFrame {
-  readonly now: Schema.Int
-  readonly zone: string
+  readonly now: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  readonly zone: Schema.String.check(Schema.isPattern(/\S/))
   readonly alarms: Schema.Unknown
   readonly timers: Schema.Unknown
   readonly world: Schema.Unknown
