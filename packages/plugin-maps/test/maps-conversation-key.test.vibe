@@ -1,0 +1,20 @@
+// spec/maps/routing.md, "Only the owner next turn answers an open question"
+import { assert, it } from "@effect/vitest"
+import { openChoice, pendingChoice, type PlaceChoice } from "../src/routing.vibe"
+
+it('Keep differently split room and entity ids in separate conversations (spec/maps/routing.md, Only the owner next turn answers an open question)', () => {
+  const runtime = {} as never
+  const now = 1_700_000_000_000
+  const choice: PlaceChoice = {
+    operation: "place",
+    field: "placeId",
+    options: [{ providerPlaceId: "place-1" } as never],
+    params: {},
+    askedAt: now,
+  }
+  openChoice(runtime, { id: "m1", roomId: "a|b", entityId: "c" } as never, choice)
+  const colliding = pendingChoice(runtime, { id: "m2", roomId: "a", entityId: "b|c" } as never, now + 1000)
+  const asking = pendingChoice(runtime, { id: "m3", roomId: "a|b", entityId: "c" } as never, now + 1000)
+  assert.isUndefined(colliding)
+  assert.strictEqual(asking, choice)
+})
