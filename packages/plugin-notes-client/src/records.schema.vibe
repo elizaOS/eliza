@@ -96,7 +96,7 @@ export const ImportReceipt = Schema.Struct({
   importedAt: Instant,
 })
 
-const CreationKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId))
+const CreationKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId), Schema.isPattern(/\S/))
 const DocumentWire = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   revision: Revision,
@@ -139,7 +139,7 @@ export const CreateRequest = Schema.Struct({
   ...NoteDraftFields,
   checklist: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(noteLimits.checklistItem))).check(Schema.isMaxLength(noteLimits.checklistItems))),
   forceNew: Schema.optionalKey(Schema.Boolean),
-  creationId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId))),
+  creationId: Schema.optionalKey(CreationKey),
 })
 
 const TextReplace = Schema.Struct({
