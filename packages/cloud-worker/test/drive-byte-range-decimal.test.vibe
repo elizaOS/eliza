@@ -1,0 +1,15 @@
+// spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import { parseByteRange } from "../src/services/google/drive-validation.vibe"
+
+it.effect("byte range query bounds are decimal counts, not coerced numbers (spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds")", () =>
+  effect {
+    const ok = try parseByteRange(undefined, "0", "5")
+    assert.deepStrictEqual(ok, { start: 0, end: 5 })
+    const blank = parseByteRange(undefined, "", "5") catch (failure) => failure.refusal.code
+    assert.strictEqual(blank, "InvalidRequest")
+    const hex = parseByteRange(undefined, "0x10", "20") catch (failure) => failure.refusal.code
+    assert.strictEqual(hex, "InvalidRequest")
+    const exp = parseByteRange(undefined, "1e2", "200") catch (failure) => failure.refusal.code
+    assert.strictEqual(exp, "InvalidRequest")
+  })
