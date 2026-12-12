@@ -7,9 +7,9 @@ the class says what credential it needs:
 |---|---|---|
 | Public | anyone; no credential is read | health, public service document, plans, entitlement keys, sign-in starts, return pages |
 | Signature | anyone; the route verifies the provider's signature | the payment provider's webhook |
-| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
-| Mail | a live session or device lease, never a device key | Google status, accounts, Gmail reads, calendar reads |
-| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Google connect/disconnect, Gmail operations, calendar writes |
+| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect and disconnect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
+| Mail | a live session or device lease, never a device key | Google status, accounts, browser connect initiation, Gmail reads, calendar reads, Drive reads |
+| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Gmail operations, calendar writes, Drive writes |
 | Fresh | a live session signed in or stepped up within 60 minutes | cancel, undo, upgrade, downgrade, payment continuation, portal |
 | Step-up | a live session with a second factor within 5 minutes | unlink a method, change factors |
 | Session family | an issued token for the same family | sign out here |
@@ -270,6 +270,7 @@ pure val presentedValues: Set[Presented] = Set(NoCredential,
 
 ### A mail or calendar route admits a session or a device lease, and never the device key
 
+Mail routes include Google Drive reads, including downloads and exports.
 A live device key on a Mail route is refused `403 access_denied` with reason
 `device_key_not_allowed`: the on-device agent holds the key and reads
 untrusted mail, so it never reaches mail with it. A device lease is accepted
