@@ -5,6 +5,7 @@ import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
 import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
 import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 
@@ -626,6 +627,22 @@ it.effect(`A written number is read as its one dial form: one digit may follow a
       { kind: "grounded", operation: call("+442079460958") },
     ],
     altered: { kind: "refused", verdict: "NumberNotWritten", references: [] },
+  }))
+})
+
+it.effect(`A number spoken with hundred is read whole, as in one eight hundred (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send")`, effect () => {
+  const call = (number: string) => ({ type: "phone_call", target: { kind: "number", number } }) as DeviceOperation
+  try Effect.try(() => assert.deepStrictEqual({
+    spoken: [
+      spokenPhoneNumbers("call one eight hundred five five five one two three four"),
+      spokenPhoneNumbers("call oh eight hundred one two three four five six"),
+      spokenPhoneNumbers("call five five five zero one hundred"),
+      spokenPhoneNumbers("hundred five five five"),
+    ],
+    grounded: groundTelephonyTarget(call("18005551234"), "call one eight hundred five five five one two three four", [], false),
+  }, {
+    spoken: [["18005551234"], ["0800123456"], ["5550100"], ["555"]],
+    grounded: { kind: "grounded", operation: call("18005551234") },
   }))
 })
 
