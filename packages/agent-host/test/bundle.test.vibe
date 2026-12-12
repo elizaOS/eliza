@@ -50,6 +50,25 @@ module node {
     }
   }
 
+  export async function entryFixtures(root: string): Promise<void> {
+    await plant(root, ["live/agent.mjs", "tree/lib/source.mjs"])
+    await writeFile(path.join(root, "tree/lib/package.json"), JSON.stringify({ name: "lib", version: "1" }))
+    await mkdir(path.join(root, "tree/named"))
+    await writeFile(path.join(root, "tree/named/child.mjs"), 'import "../lib/source.mjs"')
+    await symlink(path.join(root, "absent"), path.join(root, "dangling"))
+    await writeFile(path.join(root, "tree/named/package.json"), JSON.stringify({ name: "child", version: "1" }))
+    await writeFile(path.join(root, "tree/forward.mjs"), 'import "./named/child.mjs"')
+    await writeFile(path.join(root, "outside.mjs"), 'import "./tree/named/child.mjs"')
+    await symlink(path.join(root, "outside.mjs"), path.join(root, "tree/named/linked.mjs"))
+  }
+
+  export async function keptBundle(root: string) {
+    return [
+      await listing(root), await listing(path.join(root, "tree")), await listing(path.join(root, "live")),
+      await readFile(path.join(root, "live/agent.mjs"), "utf8"), await readFile(path.join(root, "tree/lib/source.mjs"), "utf8"),
+    ]
+  }
+
   export function listing(dir: string): Promise<string[]> {
     return readdir(dir).then((names) => names.sort())
   }
@@ -63,7 +82,7 @@ module node {
     await writeFile(file, `${await readFile(file, "utf8")}\n`)
   }
 }
-import { consumerEntry, consumerEntryFile, linkFixture, listing, plant, sourceCommit, sourceRoot, tamper, unlinkFixture, withBuilderMarker, writeManifest } from node
+import { consumerEntry, consumerEntryFile, entryFixtures, keptBundle, linkFixture, listing, plant, sourceCommit, sourceRoot, tamper, unlinkFixture, withBuilderMarker, writeManifest } from node
 
 effect function fixturePackage() {
   return try acquireRelease(host("product package link", () => linkFixture()), () => orDie(host("product package unlink", () => unlinkFixture())))
@@ -98,7 +117,7 @@ it.effect('A build from the source root ships the product plugin as a package, l
   try Effect.try(() => assert.instanceOf(refused.cause, BundleManifestUnreadable))
 }, 1_500_000)
 
-it.effect('A build that lists the product plugin among the plugins, or groups a plugin it does not carry, is refused and leaves the previous bundle as it was (spec/agent/plugins/bundle.md, "A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group")', effect () => {
+it.effect('A build that lists the product plugin among the plugins, or groups a plugin it does not carry, is refused and leaves the previous bundle as it was (spec/agent/plugins/bundle.md, "A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group"; spec/agent/plugins/bundle.md, "A consumer entry ships only as a named package\'s code inside the source root, and passes the same load smoke as the generated entry")', effect () => {
   const out = try scratch("bundle-kept")
   try host("previous bundle", () => plant(out.path, ["agent.mjs"]))
   const refused = try Effect.flip(host("bundle build", () =>
@@ -112,6 +131,28 @@ it.effect('A build that lists the product plugin among the plugins, or groups a 
   const grouped = try Effect.flip(host("grouped bundle build", () =>
     buildAgentBundle({ plugins: [], productPlugin: productPlugin.name, profiles: { core: [], views: [], aospOnly: ["@elizaos/plugin-native-phone"], optional: [] }, outDir: out.path, sourceCommit, sourceRoot })))
   try Effect.try(() => assert.strictEqual(grouped.cause instanceof BundleRefused ? grouped.cause.verdict : undefined, "InputsMalformed"))
+  try host("consumer entries", () => entryFixtures(out.path))
+  const tree = out.file("tree")
+  const outDir = out.file("live")
+  const previous = try host("published bytes before refusal", () => keptBundle(out.path))
+  for (const entry of ["missing.mjs", "named", "named/child.mjs/missing", "forward.mjs", "named/linked.mjs"]) {
+    const rejected = try Effect.flip(host("invalid consumer entry", () =>
+      buildAgentBundle({ plugins: [], sourceRoot: tree, entry, outDir, sourceCommit })))
+    const kept = try host("previous bundle and staging", () => keptBundle(out.path))
+    try Effect.try(() => {
+      assert.deepStrictEqual(kept, previous)
+      assert.strictEqual(rejected.cause instanceof BundleRefused ? rejected.cause.verdict : undefined, "InputRefused", entry)
+    })
+  }
+  for (const destination of [out.file("live/agent.mjs"), out.file("dangling"), tree, out.file("tree/named"), out.file("tree/lib")]) {
+    const invalid = try Effect.flip(host("invalid output directory", () =>
+      buildAgentBundle({ plugins: [], sourceRoot: tree, entry: "named/child.mjs", outDir: destination, sourceCommit })))
+    const kept = try host("previous bundle after invalid output", () => keptBundle(out.path))
+    try Effect.try(() => {
+      assert.strictEqual(invalid.cause instanceof BundleRefused ? invalid.cause.verdict : undefined, "InputsMalformed")
+      assert.deepStrictEqual(kept, previous)
+    })
+  }
 })
 
 it.effect('The payload refuses weights, addons and, without local inference, versioned shared libraries and anything off the root (spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon"; spec/agent/plugins/bundle.md, "A bundle without the local inference plugin carries only its required files and manifest, all at its root")', effect () => {
