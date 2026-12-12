@@ -1,0 +1,14 @@
+// spec/os/android/media/trash.md, "A batch names 1 to 20 distinct items and reports each one in its order"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { photosClient } from "../src/bridges/media.vibe"
+
+it.effect("a batch outcome item must be the row item (spec/os/android/media/trash.md, 'A batch names 1 to 20 distinct items and reports each one in its order')", () =>
+  effect {
+    const item = (id: string) => ({ id, kind: "image", width: 4, height: 3, date: 1000, size: 12, revision: "r2" })
+    const clientOf = (outcomes: unknown) => photosClient({ changeMany: async () => ({ status: "complete", outcomes }) } as never)
+    const ok = try promise(() => clientOf([{ id: "m1", status: "trashed", item: item("m1") }]).changeMany("trash" as never, [{ id: "m1", revision: "r1" } as never]))
+    assert.strictEqual(ok.status, "complete")
+    const wrong = try flip(tryPromise(() => clientOf([{ id: "m1", status: "trashed", item: item("m2") }]).changeMany("trash" as never, [{ id: "m1", revision: "r1" } as never])))
+    assert.strictEqual(wrong.cause instanceof MalformedReply, true)
+  })
