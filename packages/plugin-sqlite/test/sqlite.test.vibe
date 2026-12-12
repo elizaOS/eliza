@@ -116,6 +116,8 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0.5, count: 1 })
           assert.strictEqual(ranked.length, 1)
           assert.strictEqual(ranked[0]?.id, MEM_1)
+          await adapter.createMemories([{ tableName: "messages", memory: { id: "00000000-0000-0000-0000-000000000053" as UUID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "metadata vector" }, metadata: { profile: { x: 1, y: 2 } }, createdAt: 30 } }])
+          assert.strictEqual(await adapter.countMemories({ tableName: "messages", metadata: { profile: { y: 2, x: 1 } } }), 1)
 
           const relIds = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
           assert.strictEqual(relIds.length, 1)
