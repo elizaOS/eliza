@@ -100,7 +100,9 @@ export const TransitDetails = Schema.Struct({
   arrivalTime: Schema.optionalKey(Instant),
   stopCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   color: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))),
-})
+}).check(Schema.makeFilter((ride: { readonly departureTime?: string; readonly arrivalTime?: string }) =>
+  ride.departureTime === undefined || ride.arrivalTime === undefined ||
+  Date.parse(ride.arrivalTime) >= Date.parse(ride.departureTime)))
 export type TransitDetails = typeof TransitDetails.Type
 
 export const RouteStep = Schema.Struct({

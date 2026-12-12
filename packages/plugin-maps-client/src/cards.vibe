@@ -17,6 +17,8 @@ export const mapsCardMaxPlaces = 10
 
 const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, limit)))
 const Uri = Schema.String.check(Schema.makeFilter(allowedMapsUri))
+const GeoUri = Schema.String.check(Schema.makeFilter((uri: string) => uri.startsWith("geo:") && allowedMapsUri(uri)))
+const HttpsMapsUri = Schema.String.check(Schema.makeFilter((uri: string) => uri.startsWith("https:") && allowedMapsUri(uri)))
 const Nonnegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const MapsCardPlace = Schema.Struct({
@@ -26,7 +28,7 @@ export const MapsCardPlace = Schema.Struct({
   provider: Text(64),
   providerPlaceId: Text(512),
   formattedAddress: Schema.optionalKey(Text(1000)),
-  categories: Schema.Array(Text(80)).check(Schema.isMaxLength(32)),
+  categories: Schema.Array(Text(80)).check(Schema.isMaxLength(32), Schema.isUnique()),
 })
 export type MapsCardPlace = typeof MapsCardPlace.Type
 
@@ -37,17 +39,20 @@ export schema MapsCardRouteOption { distanceMeters: Nonnegative; durationSeconds
 export const MapsCard = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("place"), place: MapsCardPlace, attribution: Attribution }),
   Schema.Struct({
-    kind: Schema.Literal("places"), query: Text(500), places: Schema.Array(MapsCardPlace).check(Schema.isMaxLength(mapsCardMaxPlaces)),
+    kind: Schema.Literal("places"), query: Text(500), places: Schema.Array(MapsCardPlace).check(Schema.isMaxLength(mapsCardMaxPlaces),
+      Schema.makeFilter((places: ReadonlyArray<{ readonly provider: string; readonly providerPlaceId: string }>) =>
+        new Set(places.map((place) => `${place.provider}:${place.providerPlaceId}`)).size === places.length)),
     nextCursor: Schema.NullOr(Text(2048)), attribution: Attribution, near: Schema.optionalKey(MapsCardPlace),
   }),
   Schema.Struct({
     kind: Schema.Literal("route"), origin: MapsCardPlace, destination: MapsCardPlace, travelMode: TravelMode,
-    distanceMeters: Nonnegative, durationSeconds: Nonnegative, warnings: Schema.Array(Text(500)).check(Schema.isMaxLength(32)),
-    alternatives: Schema.optionalKey(Schema.Array(MapsCardRouteOption).check(Schema.isMaxLength(3))), attribution: Attribution,
+    distanceMeters: Nonnegative, durationSeconds: Nonnegative, warnings: Schema.Array(Text(500)).check(Schema.isMaxLength(32), Schema.isUnique()),
+    alternatives: Schema.optionalKey(Schema.Array(MapsCardRouteOption).check(Schema.isMaxLength(3),
+      Schema.makeFilter((options: ReadonlyArray<{ readonly recommended: boolean }>) => options.filter((option) => option.recommended).length <= 1))), attribution: Attribution,
   }),
   Schema.Struct({
     kind: Schema.Literal("handoff"), handoffKind: Schema.Literals(["share", "navigate"]), place: MapsCardPlace,
-    geoUri: Uri, appleMapsUri: Uri, webUri: Uri, sharedAt: Schema.optionalKey(Text(40)),
+    geoUri: GeoUri, appleMapsUri: HttpsMapsUri, webUri: HttpsMapsUri, sharedAt: Schema.optionalKey(Text(40)),
   }),
   Schema.Struct({
     kind: Schema.Literal("locate"), intent: Schema.Literals(["place-near", "route-origin"]), prompt: Text(500),
