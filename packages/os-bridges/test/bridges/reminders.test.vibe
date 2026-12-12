@@ -1,0 +1,32 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+
+const row = (alertMinutes: unknown, leadMinutes: unknown) => ({
+  id: "rem-1", title: "Pills", body: "", occurrenceId: "occ-1",
+  target: { sourceId: "src", sourceRevision: "r1", reminderId: "rem-1", occurrenceId: "occ-1", revision: "r1" },
+  createdAt: 1, at: 1_800_000_000_000, dueAt: 1_800_000_000_000, alertMinutes,
+  status: "scheduled", mode: "inexact", history: [],
+  recurrence: { rule: "daily", zone: "UTC", date: "2026-12-13", time: "08:00", leadMinutes },
+})
+
+effect function refused(alertMinutes: unknown, leadMinutes: unknown) {
+  const client = remindersClient({
+    name: "TestReminders",
+    plugin: { listReminders: async () => ({ reminders: [row(alertMinutes, leadMinutes)], notificationsEnabled: true }) } as never,
+  })
+  const { cause } = try flip(tryPromise(() => client.list()))
+  return cause instanceof MalformedReply ? `malformed ${cause.method}` : cause
+}
+
+it.live("A reminder listing names a whole, non-negative alert lead or none (spec/os/android/reminderAlarms.md, \"Story: Get my reminder at its time, even after a reboot\")", () => effect {
+  assert.strictEqual(try refused(-30, 0), "malformed listReminders")
+  assert.strictEqual(try refused(1.5, 0), "malformed listReminders")
+  assert.strictEqual(try refused(0, -5), "malformed listReminders")
+  const client = remindersClient({
+    name: "TestReminders",
+    plugin: { listReminders: async () => ({ reminders: [row(15, 15), row(null, 0)], notificationsEnabled: true }) } as never,
+  })
+  assert.strictEqual((try promise(() => client.list())).reminders.length, 2)
+})

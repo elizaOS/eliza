@@ -31,7 +31,8 @@ export { remindersPlugin }
 export error ReminderNotAllowed { action: ReminderAction; id: string; standing: ReminderStanding }
 
 const Instant = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
-const Alert = Schema.NullOr(Schema.Number)
+const AlertMinutes = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_080 }))
+const Alert = Schema.NullOr(AlertMinutes)
 const Target = Schema.Struct({
   sourceId: Schema.String,
   sourceRevision: Schema.String,
@@ -40,7 +41,7 @@ const Target = Schema.Struct({
   revision: Schema.String,
   timingVersion: Schema.optionalKey(Schema.Literal(2)),
 })
-schema Recurrence { rule: "daily" | "weekdays" | "weekly"; zone: string; date: string; time: string; leadMinutes: number }
+const Recurrence = Schema.Struct({ rule: Schema.Literals(["daily", "weekdays", "weekly"]), zone: Schema.String, date: Schema.String, time: Schema.String, leadMinutes: AlertMinutes })
 const Base = {
   id: Schema.String,
   title: Schema.String,
