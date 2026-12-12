@@ -307,7 +307,7 @@ effect function dispatchOp(
       if (cmd.op === "remove") return map(account.removeGroupMember(eff.chat, cmd.target), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "promote") return map(account.updateGroup(eff.chat, { promoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "demote") return map(account.updateGroup(eff.chat, { demoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "admin-only") return map(account.updateGroup(eff.chat, { adminOnly: cmd.target === "true" || cmd.target === "1" }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "admin-only") return map(account.updateGroup(eff.chat, { adminOnly: ["true", "1", "yes", "on"].includes(cmd.target.trim().toLowerCase()) }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "create") return map(account.createGroup(cmd.target || "New Group", cmd.members, 0, false), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       return "not-delivered"
     }

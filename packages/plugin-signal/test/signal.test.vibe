@@ -474,6 +474,14 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const pGroup = (try agent.pending()).pending
   const dGroup = pGroup !== undefined ? try agent.approve(pGroup.id, pGroup.revision) : undefined
   const groupsPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+  const wAdmin = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_GROUP", {
+    chat: groupsPage.chats[0]?.chat ?? "",
+    groupAction: "set_admin_only",
+    target: "yes",
+  }))
+  const pAdmin = (try agent.pending()).pending
+  const dAdmin = pAdmin !== undefined ? try agent.approve(pAdmin.id, pAdmin.revision) : undefined
+  const adminPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
 
   const wVerify = try tryPromise(() => invokeAction(actions, "SIGNAL_VERIFY_SAFETY_NUMBER", { chat: "aci:alice" }))
   const pVerify = (try agent.pending()).pending
@@ -520,7 +528,7 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
       ["rStatus", rStatus], ["rChats", rChats], ["rRead", rRead], ["rSearch", rSearch],
       ["rSum", rSum], ["rDev", rDev], ["rSafety", rSafety], ["wSend", wSend],
       ["wReply", wReply], ["wFwd", wFwd], ["wReact", wReact], ["wEdit", wEdit],
-      ["wDel", wDel], ["wChat", wChat], ["wGroup", wGroup], ["wVerify", wVerify], ["wLinkDev", wLinkDev],
+      ["wChat", wChat], ["wGroup", wGroup], ["wAdmin", wAdmin], ["wVerify", wVerify], ["wLinkDev", wLinkDev],
     ]
     for (const [label, r] of namedResults) {
       assert.strictEqual((r as ActionResult | undefined)?.success, true, `${label}: ${String((r as ActionResult | undefined)?.text)}`)
@@ -535,6 +543,8 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(dDel?.told, "Delivered")
     assert.strictEqual(dChat?.told, "Delivered")
     assert.strictEqual(dGroup?.told, "Delivered")
+    assert.strictEqual(dAdmin?.told, "Delivered")
+    assert.strictEqual(adminPage.chats[0]?.adminOnly, true)
     assert.strictEqual(groupsPage.chats[0]?.title, "Ops: 2026")
     assert.strictEqual(groupsPage.chats[0]?.members?.length, 2)
     assert.strictEqual(dVerify?.told, "Delivered")
