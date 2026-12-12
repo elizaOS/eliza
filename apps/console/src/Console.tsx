@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { AgentLink, DevReport } from "../gen/console.ts";
 import type { Machine } from "../gen/console.effect.vibe";
 import { useMachine } from "../gen/console.react.ts";
+import { reportMatchesFilter } from "./filter.ts";
 
 export interface ConsoleProps {
   runtime: ManagedRuntime.ManagedRuntime<Machine, unknown>;
@@ -66,7 +67,7 @@ export function Console({ runtime }: ConsoleProps) {
   if (!state) return null;
   const { link, log, focus } = state;
   const shown = log.map((report, index) => ({ report, key: log.length - index }))
-    .filter(({ report }) => reportName(report).includes(filter) && (focus === "" || !("name" in report) || report.name === focus));
+    .filter(({ report }) => reportMatchesFilter(filter, reportName(report), report.tag, reportDetail(report)) && (focus === "" || !("name" in report) || report.name === focus));
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
       <header className="flex items-center gap-3">
@@ -76,7 +77,7 @@ export function Console({ runtime }: ConsoleProps) {
       </header>
       {link.tag === "Serving" && (
         <nav aria-label="Plugins" className="flex flex-wrap gap-2">
-          {link.plugins.map((name) => (
+          {[...new Set(link.plugins)].map((name) => (
             <Button key={name} size="sm" aria-pressed={focus === name} variant={focus === name ? "primary" : "outline"} disabled={!can({ type: "focusOn", name })} onClick={() => void send({ type: "focusOn", name })}>{name}</Button>
           ))}
         </nav>
