@@ -1,0 +1,14 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../src/bridges/reminders.vibe"
+
+it.effect("a listing cannot carry two rows for one reminder id (spec/os/android/reminderAlarms.md, 'Story: Get my reminder at its time, even after a reboot')", () =>
+  effect {
+    const row = (id: string) => ({ id, title: "Tea", body: "", occurrenceId: "occ-1", target: { sourceId: "s", sourceRevision: "1", reminderId: id, occurrenceId: "occ-1", revision: "1" }, createdAt: 1, undated: true, status: "todo", mode: "none", history: [] })
+    const client = (reminders: unknown) => remindersClient({ plugin: { listReminders: async () => ({ reminders, notificationsEnabled: true }) } as never })
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => client([row("1"), row("2")]).list())
+    assert.strictEqual(ok.reminders.length, 2)
+    const dup = try promise(() => failureOf(client([row("1"), row("1")]).list()))
+    assert.strictEqual(dup, "MalformedReply")
+  })
