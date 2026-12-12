@@ -212,7 +212,13 @@ effect function requireConfirmation(
   )
 
   const existing = try foreign(() => args.runtime.getCache<PendingConfirmation>(cacheKey))
-  const live = existing && Date.now() - existing.createdAt <= existing.ttlMs
+  const now = Date.now()
+  const live = existing
+      && Number.isFinite(existing.createdAt)
+      && Number.isFinite(existing.ttlMs)
+      && existing.ttlMs > 0
+      && existing.createdAt <= now
+      && now - existing.createdAt <= existing.ttlMs
     ? existing
     : undefined
   if (live) {
