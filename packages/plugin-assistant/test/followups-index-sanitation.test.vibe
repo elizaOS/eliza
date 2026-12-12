@@ -1,0 +1,15 @@
+// spec/assistant/followups.md, "Each tick reconciles every follow-up against its approval before any is delivered"
+import { assert, it } from "@effect/vitest"
+import { sanitizeFollowupIndex } from "../src/followups.vibe"
+
+it('Sanitize a stored follow-up index so ids and approvals cannot collide (spec/assistant/followups.md, Each tick reconciles every follow-up)', () => {
+  const row = (followupId: number, approvalId: string) => ({
+    followupId, approvalId, title: "  ", seenResolved: false, completed: false, prompt: true, sent: false, nextAt: Number.NaN,
+  })
+  const clean = sanitizeFollowupIndex({ nextId: 2, followups: [row(2, " a "), row(2, "a"), row(2, "b"), row(0, "  ")] })
+  assert.deepStrictEqual(clean.followups.map((record) => [record.followupId, record.approvalId, record.title, record.nextAt]), [
+    [2, "a", "a", 0],
+    [3, "b", "b", 0],
+  ])
+  assert.strictEqual(clean.nextId, 4)
+})

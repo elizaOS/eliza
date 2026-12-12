@@ -39,8 +39,36 @@ function approvalOf(view: ApprovalView | undefined): ApprovalState {
   }
 }
 
+export function sanitizeFollowupIndex(index: { readonly nextId: number; readonly followups: readonly FollowupRecord[] }) {
+  const seenApprovals = new Set<string>()
+  const seenIds = new Set<number>()
+  const kept: FollowupRecord[] = []
+  let highest = 0
+  for (const record of index.followups) {
+    const approvalId = record.approvalId.trim()
+    if (approvalId === "" || seenApprovals.has(approvalId)) continue
+    seenApprovals.add(approvalId)
+    let followupId = record.followupId
+    if (!Number.isSafeInteger(followupId) || followupId < 1 || seenIds.has(followupId)) {
+      followupId = highest + 1
+      while (seenIds.has(followupId)) followupId += 1
+    }
+    seenIds.add(followupId)
+    highest = Math.max(highest, followupId)
+    kept.push({
+      ...record,
+      followupId,
+      approvalId,
+      title: record.title.trim() || approvalId,
+      nextAt: Number.isFinite(record.nextAt) ? record.nextAt : 0,
+    })
+  }
+  const stated = Number.isSafeInteger(index.nextId) ? index.nextId : 1
+  return { nextId: Math.max(stated, highest + 1, 1), followups: kept }
+}
+
 export effect function followupIndex() {
-  return (try readRecord(indexKey, decodeIndex)) ?? { nextId: 1, followups: [] }
+  return sanitizeFollowupIndex((try readRecord(indexKey, decodeIndex)) ?? { nextId: 1, followups: [] })
 }
 
 export interface TickReport {
