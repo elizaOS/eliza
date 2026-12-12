@@ -233,6 +233,22 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     try Effect.try(() => assert.strictEqual(visibleAfterIndexRefusal.length, 0))
   })
 
+  it.effect("Refuses a malformed stored document index instead of overwriting it (spec/knowledge/index.md, \"Story: Track each document through ingestion, indexing, pinning, sharing, and removal\")", () => effect {
+    const cache = new Map<string, unknown>([["knowledge:documents:index", { ids: "doc-kept" }]])
+    const service = new KnowledgeService(undefined, {
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+    })
+    const listed = try exit(service.listDocumentsEffect("owner-1", false))
+    const ingested = try exit(service.ingestDocumentEffect({
+      docId: "doc-new", ownerId: "owner-1", title: "New", content: "Fresh content.", autoIndex: false,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(listed), true)
+      assert.strictEqual(Exit.isFailure(ingested), true)
+      assert.deepStrictEqual(cache.get("knowledge:documents:index"), { ids: "doc-kept" })
+    })
+  })
   it.effect("A refused completion leaves the document indexing and recoverable (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
     let payloadWrites = 0
     const refusingCompletion = knowledgeRuntime((key) => {
