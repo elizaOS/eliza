@@ -64,6 +64,7 @@ export class WebFrames {
   }
 
   create(id: string, privateTab: boolean): void {
+    if (id.trim() === "") return
     if (!this.tabs.has(id)) this.tabs.set(id, { privateTab, addresses: [], position: -1, frame: null })
   }
 
@@ -138,6 +139,11 @@ export class WebFrames {
   }
 
   present(placement: FramePlacement | null): void {
+    if (placement !== null
+      && (placement.id.trim() === ""
+        || !Number.isFinite(placement.x) || !Number.isFinite(placement.y)
+        || !Number.isFinite(placement.width) || !Number.isFinite(placement.height)
+        || placement.width < 0 || placement.height < 0)) return
     const previous = this.placement
     if (previous === placement || (previous !== null && placement !== null
       && previous.id === placement.id && previous.x === placement.x && previous.y === placement.y

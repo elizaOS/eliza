@@ -1,0 +1,16 @@
+// spec/browser/screen/address.md, "A browser frame can be shown for the latest request, with no secure mark"
+import { assert, it } from "@effect/vitest"
+import { WebFrames } from "../src/screen/frames.vibe"
+
+it('Refuse a frame placement with unreadable geometry and a tab naming nothing (spec/browser/screen/address.md, A browser frame can be shown for the latest request)', () => {
+  const frames = new WebFrames(() => undefined)
+  frames.create("  ", false)
+  assert.strictEqual(frames.navigate("  ", 1, "https://example.com/"), false)
+  frames.create("tab-1", false)
+  frames.present({ id: "tab-1", x: 0, y: 0, width: Number.NaN, height: 100 })
+  assert.strictEqual(frames.snapshot().placement, null)
+  frames.present({ id: "tab-1", x: 0, y: 0, width: -10, height: 100 })
+  assert.strictEqual(frames.snapshot().placement, null)
+  frames.present({ id: "tab-1", x: 1, y: 2, width: 300, height: 200 })
+  assert.deepStrictEqual(frames.snapshot().placement, { id: "tab-1", x: 1, y: 2, width: 300, height: 200 })
+})
