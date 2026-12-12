@@ -317,7 +317,7 @@ export function safeXdotoolKey(key: string): string {
     shift: "Shift_L",
   }
   const lower = key.trim().toLowerCase()
-  return map[lower] ?? key.trim()
+  return Object.hasOwn(map, lower) ? map[lower] : key.trim()
 }
 
 export type ComputerUseTrajectoryTextField =
