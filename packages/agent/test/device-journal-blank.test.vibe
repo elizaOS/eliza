@@ -1,0 +1,39 @@
+// spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"
+import { assert, it } from "@effect/vitest"
+import { DeviceExecution, type DeviceExecutionPorts, type JournalIdentity } from "../src/client/device-execution.vibe"
+
+const identity: JournalIdentity = {
+  ownerId: "owner-1", agentId: "agent-1", origin: "http://127.0.0.1:31337",
+  installationId: "agent-1", enrollmentId: "enrollment-1",
+}
+
+it('A journal entry naming no proposal, owner, digest, or operation is unreadable (spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback")', async () => {
+  const base = {
+    proposalId: "proposal-1", revision: 1, ...identity, digest: "digest-1",
+    operationId: "proposal-1", operation: "{}", attempt: {}, evidence: {}, acknowledged: false,
+  }
+  const entries = [
+    { ...base, proposalId: "  " }, { ...base, ownerId: "" }, { ...base, digest: " " },
+    { ...base, operationId: "" }, { ...base, operation: "  " }, { ...base, evidence: { code: " " } },
+  ]
+  for (const entry of entries) {
+    const ports: DeviceExecutionPorts<unknown> = {
+      identity,
+      journal: {
+        get: () => Promise.resolve(entry),
+        edit: () => Promise.resolve(false),
+        list: () => Promise.resolve([entry]),
+      },
+      agent: {
+        decide: () => Promise.resolve(undefined),
+        claim: () => Promise.resolve(undefined),
+        receipt: () => Promise.resolve(undefined),
+        reconcile: () => Promise.resolve(undefined),
+      },
+      validate: () => undefined,
+      execute: () => Promise.resolve(undefined),
+      readBack: () => Promise.resolve(undefined),
+    }
+    assert.deepStrictEqual(await new DeviceExecution(ports).recover("proposal-1", 1), { kind: "history" })
+  }
+})
