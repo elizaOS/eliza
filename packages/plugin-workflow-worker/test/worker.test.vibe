@@ -79,9 +79,10 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
   try promise(() => writeFiles(dir.path, {
     ...baseWorkerFiles(
-      'import "./protocol.js"\nimport "cjs-dep"\nimport "exports-dep/internal/tool"\nimport "exports-dep/legacy.cjs"\n',
+      'import "./protocol.js"\nimport "../../..leaf.js"\nimport "cjs-dep"\nimport "exports-dep/internal/tool"\nimport "exports-dep/legacy.cjs"\n',
       'export const g = (neverCalled: boolean) => neverCalled ? require("esm-ignored-require") : 1\n',
     ),
+    "dist/..leaf.js": "export const leaf = 1\n",
     "node_modules/cjs-dep/package.json": JSON.stringify({ name: "cjs-dep", version: "1.2.0", main: "./index.js" }),
     "node_modules/cjs-dep/index.js": 'try { require("missing-optional-pkg") } catch {}\ntry { require("cjs-optional") } catch {}\nconst sub = require("./lib/helper")\nexport * from "./esm-bridge.mjs"\nmodule.exports = sub\n',
     "node_modules/cjs-dep/esm-bridge.mjs": 'export const mjsVal = (skip: boolean) => skip ? require("mjs-ignored-require") : 2\n',
@@ -145,6 +146,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   try Effect.try(() => assert.deepStrictEqual(
     {
       hasCjsHelper: paths.includes("node_modules/cjs-dep/lib/helper.js"),
+      hasDotDotLeaf: paths.includes("..leaf.js"),
       hasCjsInModulePkg: paths.includes("node_modules/exports-dep/dist/cjs/legacy.cjs"),
       cjsLeafVersion: closure.dependencies["cjs-leaf"],
       cjsOptionalVersion: closure.dependencies["cjs-optional"],
@@ -156,6 +158,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
     },
     {
       hasCjsHelper: true,
+      hasDotDotLeaf: true,
       hasCjsInModulePkg: true,
       cjsLeafVersion: "0.4.0",
       cjsOptionalVersion: "0.1.0",
