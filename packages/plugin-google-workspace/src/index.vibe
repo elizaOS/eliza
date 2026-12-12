@@ -314,7 +314,8 @@ function filterScopes(raw: readonly string[] | undefined): GoogleScope[] {
   }
   const out: GoogleScope[] = []
   for (const item of raw) {
-    if (VALID_SCOPES.has(item)) out.push(item as GoogleScope)
+    const canonical = [...VALID_SCOPES].find((scope) => scope.toLowerCase() === item.trim().toLowerCase())
+    if (canonical !== undefined && !out.includes(canonical as GoogleScope)) out.push(canonical as GoogleScope)
   }
   return out.length === 0 ? ["GmailRead"] : out
 }
