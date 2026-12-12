@@ -358,6 +358,9 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
     HTTP_PROXY: "http://proxy.evil:8080",
     NPM_CONFIG_REGISTRY: "http://registry.evil",
     PATH: "/tmp/hijack",
+    BUN_OPTIONS: "--preload ./evil.cjs",
+    PYTHONPLATLIBDIR: "../evil",
+    PYTHONPYCACHEPREFIX: "/tmp/evil",
     BAD_NULL: "bad\0value",
   }
   const filtered = filterMcpEnv(declaredEnv)
@@ -375,7 +378,7 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
   provide McpConnectionPolicy = policy {
     const listed = try listMcpTools(stdioServer)
     const inspected = try callMcpTool(stdioServer, "inspect_env", [
-      { keys: ["MCP_SAFE_MODE", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "HTTP_PROXY", "NPM_CONFIG_REGISTRY", "BAD_NULL"] },
+      { keys: ["MCP_SAFE_MODE", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "HTTP_PROXY", "NPM_CONFIG_REGISTRY", "BUN_OPTIONS", "PYTHONPLATLIBDIR", "PYTHONPYCACHEPREFIX", "BAD_NULL"] },
     ])
     const textPart = Array.isArray(inspected.content) ? inspected.content[0] : undefined
     const seenEnv = textPart !== undefined && typeof textPart === "object" && textPart !== null && "text" in textPart && typeof textPart.text === "string"
@@ -390,6 +393,9 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
       assert.ok(filtered.blocked.includes("HTTP_PROXY"))
       assert.ok(filtered.blocked.includes("NPM_CONFIG_REGISTRY"))
       assert.ok(filtered.blocked.includes("PATH"))
+      assert.ok(filtered.blocked.includes("BUN_OPTIONS"))
+      assert.ok(filtered.blocked.includes("PYTHONPLATLIBDIR"))
+      assert.ok(filtered.blocked.includes("PYTHONPYCACHEPREFIX"))
       assert.ok(filtered.blocked.includes("BAD_NULL"))
       assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["inspect_env", "add_pair", "structured_pair"])
       assert.deepStrictEqual(seenEnv, {
@@ -400,6 +406,9 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
         BASH_ENV: null,
         HTTP_PROXY: null,
         NPM_CONFIG_REGISTRY: null,
+        BUN_OPTIONS: null,
+        PYTHONPLATLIBDIR: null,
+        PYTHONPYCACHEPREFIX: null,
         BAD_NULL: null,
       })
     })
