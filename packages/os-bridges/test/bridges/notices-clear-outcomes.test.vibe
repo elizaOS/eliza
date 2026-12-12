@@ -1,0 +1,18 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+
+effect function refused(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { clear: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.clear([{ id: "a", revision: "r1", source: "external" }])))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.live("A clear reply answers each notice once (spec/os/android/notificationMirror.md, \"Story: Act on exactly the notice I see\")", () => effect {
+  assert.strictEqual(try refused({ outcomes: [{ id: "a", status: "requested" }, { id: "a", status: "unavailable" }] }), "malformed")
+  const client = noticesClient({ name: "TestNotices", plugin: { clear: async () => ({ outcomes: [{ id: "a", status: "requested" }, { id: "b", status: "unavailable" }] }) } as never })
+  assert.strictEqual((try promise(() => client.clear([]))).length, 2)
+})
+

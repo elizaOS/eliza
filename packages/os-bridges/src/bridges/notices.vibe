@@ -200,7 +200,8 @@ schema History { items: HistoryRow[] }
 schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
 schema Rows { items: Row[]; scope: string }
 schema Outcome { id: string; status: "requested" | "unavailable" }
-schema Outcomes { outcomes: Outcome[] }
+const UniqueOutcomes = Schema.mutable(Schema.Array(Outcome)).check(Schema.makeFilter((outcomes) => new Set(outcomes.map((outcome) => outcome.id)).size === outcomes.length))
+schema Outcomes { outcomes: UniqueOutcomes }
 const Done = Schema.Unknown
 
 export function noticesClient(options: NoticesClientOptions = {}): NoticesClient {
