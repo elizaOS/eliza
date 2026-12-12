@@ -1,0 +1,34 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it("byte sizes with an out-of-range precision use the default instead of throwing (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    {
+      negative: formatByteSize(1536, { precision: -1 }),
+      tooLarge: formatByteSize(1536, { precision: 101 }),
+      infinite: formatByteSize(1536, { precision: Number.POSITIVE_INFINITY }),
+      notANumber: formatByteSize(1536, { precision: Number.NaN }),
+      perUnit: formatByteSize(1536, { kbPrecision: -2 }),
+      zero: formatByteSize(1536, { precision: 0 }),
+      two: formatByteSize(1536, { precision: 2 }),
+      fractional: formatByteSize(1536, { precision: 1.9 }),
+      ordinary: formatByteSize(1536),
+      bytes: formatByteSize(5),
+      unknown: formatByteSize(null),
+    },
+    {
+      negative: "1.5 KB",
+      tooLarge: "1.5 KB",
+      infinite: "1.5 KB",
+      notANumber: "1.5 KB",
+      perUnit: "1.5 KB",
+      zero: "2 KB",
+      two: "1.50 KB",
+      fractional: "1.5 KB",
+      ordinary: "1.5 KB",
+      bytes: "5 B",
+      unknown: "unknown",
+    },
+  )
+})
