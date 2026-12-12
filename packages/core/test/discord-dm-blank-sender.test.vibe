@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { isDiscordDmSenderAllowed } from "../src/discord-dm-policy.vibe"
 
-it.effect("a blank Discord sender id is never allowed by a blank allowlist entry (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")", () =>
+it.effect('a blank Discord sender id is never allowed by a blank allowlist entry (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () =>
   effect {
     assert.strictEqual(isDiscordDmSenderAllowed({ dmPolicy: "allowlist", dmAllowFrom: [""] }, ""), false)
     assert.strictEqual(isDiscordDmSenderAllowed({ dmPolicy: "pairing", ownerDiscordUserIds: [" "] }, " "), false)
