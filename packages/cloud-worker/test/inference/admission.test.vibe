@@ -161,7 +161,7 @@ describe("WP5 Inference: chat admission", () => {
     }
     try check(() => assert.deepStrictEqual(answers, {
       unsupportedField: "400 invalid_request unsupported_field",
-      planningTurn: { counts: { inputTokens: 17, cachedTokens: 0, outputTokens: 8 }, wireLimit: { tag: "AskFor", tokens: 8 }, micros: 39, image: false },
+      planningTurn: { counts: { inputTokens: 57, cachedTokens: 0, outputTokens: 8 }, wireLimit: { tag: "AskFor", tokens: 8 }, micros: 87, image: false },
       emptyCacheKey: "400 invalid_request",
       emptyMessages: "400 invalid_request",
       tooManyTokens: "400 invalid_request",
@@ -176,7 +176,7 @@ describe("WP5 Inference: chat admission", () => {
       allOfOpen: "400 invalid_request",
       prefixItemsOpen: "400 invalid_request",
       tupleItemsOpen: "400 invalid_request",
-      accepted: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 64 }, wireLimit: { tag: "AskFor", tokens: 64 }, micros: 166, image: true },
+      accepted: { counts: { inputTokens: 93, cachedTokens: 0, outputTokens: 64 }, wireLimit: { tag: "AskFor", tokens: 64 }, micros: 266, image: true },
       defaultOutput: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 500 }, wireLimit: { tag: "NoAsk" }, micros: 1212, image: false },
       shortDefaultOutput: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 500 }, wireLimit: { tag: "NoAsk" }, micros: 1212, image: false }
     }))
