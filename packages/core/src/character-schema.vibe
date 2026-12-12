@@ -149,6 +149,11 @@ export const styleSchema = z
     "Style configuration defining how the character communicates across different contexts",
   )
 
+const secretValuesSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean()]),
+)
+
 const settingsKnownKeys = new Set([
   "shouldRespondModel",
   "providersTotalTimeoutMs",
@@ -175,6 +180,7 @@ export const settingsSchema = z
     defaultFrequencyPenalty: z.number().optional(),
     defaultPresencePenalty: z.number().optional(),
     extra: z.record(z.string(), jsonValueSchema).optional(),
+    secrets: secretValuesSchema.optional(),
   })
   .passthrough()
   .transform((value) => {
@@ -209,8 +215,7 @@ export const settingsSchema = z
     "Character-specific settings like avatar URL, preferences, and configuration",
   )
 
-export const secretsSchema = z
-  .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+export const secretsSchema = secretValuesSchema
   .default({})
   .describe(
     "Secret values and API keys (should not be committed to version control)",
