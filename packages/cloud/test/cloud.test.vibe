@@ -54,6 +54,7 @@ import {
   type ChatChunk,
   type EntitlementKey,
 } from "../src/index.vibe"
+import { MailAddress } from "../src/profile/profile.schema.ts"
 
 module node {
   import { vi } from "vitest"
@@ -687,4 +688,20 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
   })
+})
+
+it.effect('The mail sender names an address that can exist (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const read = Schema.decodeUnknownOption(MailAddress)
+  const addresses = [
+    "sign-in@mail.example.com",
+    "first.last+tag@mail.example.com",
+    "first+tag.last@mail.example.com",
+    "o'brien@mail.example.com",
+    ".sign-in@mail.example.com",
+    "sign-in.@mail.example.com",
+    "sign..in@mail.example.com",
+    "sign-in+@mail.example.com",
+    "sign-in+tag.@mail.example.com",
+  ]
+  assert.deepStrictEqual(addresses.map((address) => Option.isSome(read(address))), [true, true, true, true, false, false, false, false, false])
 })
