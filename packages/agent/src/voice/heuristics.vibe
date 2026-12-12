@@ -205,7 +205,8 @@ export function endOfTurnAnswer(units: number, status: number, body: unknown): E
 }
 
 export function heardPath(conversationId: string, messageId: string): string {
-  return `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/heard`
+  const segment = (id: string) => id === "." || id === ".." ? id.replaceAll(".", "%2E") : encodeURIComponent(id)
+  return `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/heard`
 }
 
 export type { HeardBody }

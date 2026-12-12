@@ -123,6 +123,7 @@ it.effect("Report what of an interrupted reply I heard: the route, the body and 
   ]
   try Effect.try(() => {
     assert.strictEqual(heardPath("room/1", id), `/api/conversations/room%2F1/messages/${id}/heard`)
+    assert.strictEqual(heardPath("..", "."), "/api/conversations/%2E%2E/messages/%2E/heard")
     assert.deepStrictEqual([heardBody(" The first \n sentence. "), heardBody("  ")],
       [{ heardText: " The first \n sentence. " }, { nothingHeard: true }])
     const outcomes = statuses.map(([status, body]) => decodeHeardReply(status, id, body))
