@@ -137,7 +137,10 @@ function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): Rem
   if (id !== undefined) return snapshot.items.find((item) => item.id === id)
   const title = givenText(target.title)?.toLowerCase()
   if (title === undefined) return undefined
-  return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
+  const exact = snapshot.items.filter((item) => item.title.toLowerCase() === title)
+  if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined
+  const partial = snapshot.items.filter((item) => item.title.toLowerCase().includes(title))
+  return partial.length === 1 ? partial[0] : undefined
 }
 
 export function overdue(item: ReminderItem, now: number, timeZone: string): boolean {
@@ -333,7 +336,9 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "toggle_subtask": {
       const title = givenText(change.subtaskTitle)?.toLowerCase()
       if (title === undefined) return refused("Please specify a subtask to toggle.")
-      const chosen = item.subtasks.find((sub) => sub.title.toLowerCase() === title) ?? item.subtasks.find((sub) => sub.title.toLowerCase().includes(title))
+      const exactSubtasks = item.subtasks.filter((sub) => sub.title.toLowerCase() === title)
+      const partialSubtasks = item.subtasks.filter((sub) => sub.title.toLowerCase().includes(title))
+      const chosen = exactSubtasks.length === 1 ? exactSubtasks[0] : exactSubtasks.length > 0 ? undefined : partialSubtasks.length === 1 ? partialSubtasks[0] : undefined
       if (chosen === undefined) return refused("No matching subtask found.")
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
