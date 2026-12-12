@@ -1,0 +1,16 @@
+// spec/agent/views.md, "A claim names its request's exact binding and succeeds once"
+import { assert, it } from "@effect/vitest"
+import { viewRoutes } from "../src/views/routes.vibe"
+
+it.effect("view routes refuse blank identities (spec/agent/views.md, 'A claim names its request's exact binding and succeeds once')", () =>
+  effect {
+    const views = { prepare: async () => undefined, claim: async () => ({ ok: true }), answer: async () => true }
+    const route = viewRoutes(views as never).find((entry) => entry.path.endsWith("/interact-claim"))
+    assert.isDefined(route)
+    const body = { clientId: "client-1", requestId: "   ", viewId: "inbox", viewType: "gui", installationId: "install-1" }
+    const blank = try promise(() => route?.handler({ body, query: new Map(), parameters: new Map(), headers: new Headers() } as never) ?? Promise.resolve(undefined))
+    assert.strictEqual((blank as { status: number }).status, 400)
+    const headers = new Headers({ "x-elizaos-client-id": "bad client!" })
+    const fallback = try promise(() => route?.handler({ body: { ...body, requestId: "req-1" }, query: new Map(), parameters: new Map(), headers } as never) ?? Promise.resolve(undefined))
+    assert.strictEqual((fallback as { status: number }).status, 200)
+  })
