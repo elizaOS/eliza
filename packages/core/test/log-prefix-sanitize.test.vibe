@@ -7,6 +7,8 @@ it.effect("a configured name cannot forge extra log-prefix brackets or lines (sp
     const before = process.env.APP_CLI_NAME
     process.env.APP_CLI_NAME = "x]\n[forged"
     assert.strictEqual(resolveLogPrefix(), "[xforged]")
+    process.env.APP_CLI_NAME = "x\u0085\u2028\u2029forged"
+    assert.strictEqual(resolveLogPrefix(), "[xforged]")
     process.env.APP_CLI_NAME = "]\n["
     const fallen = resolveLogPrefix()
     assert.strictEqual(fallen.includes("\n"), false)

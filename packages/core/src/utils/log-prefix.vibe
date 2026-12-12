@@ -14,7 +14,7 @@ import { processArgs } from node
 let cachedPrefix: string | null = null
 
 function sanitizePrefixName(name: string): string {
-  return name.replace(/[\[\]\u0000-\u001F\u007F]/g, "").trim()
+  return name.replace(/[\[\]\u0000-\u001F\u007F-\u009F\u2028\u2029]/g, "").trim()
 }
 
 function prefixFromPackageName(name: string): string {
