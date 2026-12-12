@@ -11,7 +11,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
-  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
+  PromptSchema, ScheduledTask, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
   WorkflowsBuilder, WorkflowsGenerate, WorkflowsRequest, WorkflowsDraftDevice, DraftWords, draftWords, builderJob, generateJob, describeDraft, adoptGeneratedDraft, followAdding, backDraft, renameDraft,
 } from "../src/screen/index.vibe"
 
@@ -930,4 +930,11 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.hour, 7)
     assert.equal(finalState.minute, 30)
   }
+})
+
+it.effect('Refuse a scheduled task naming no kind or no state (spec/workflow/screen/automations.md, "Story: See my automations")', effect () => {
+  const task = { taskId: "task-1", kind: "personal-assistant.reminder", ownerVisible: true, promptInstructions: "Water plants", state: { status: "scheduled" }, trigger: { kind: "manual" } }
+  assert.equal(Schema.decodeUnknownOption(ScheduledTask)(task)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(ScheduledTask)({ ...task, kind: "  " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(ScheduledTask)({ ...task, state: { status: "" } })._tag, "None")
 })
