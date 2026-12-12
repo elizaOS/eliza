@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { addLanguageRule } from "../src/character-language.vibe"
+
+it.effect("an unknown language gets the default rule and no leading space (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(addLanguageRule("Be kind.", "toString" as never), "Be kind. Default to natural English unless the user clearly switches languages.")
+    assert.strictEqual(addLanguageRule("", "ko"), "Default to natural Korean unless the user clearly switches languages.")
+    assert.strictEqual(addLanguageRule("Be kind.  ", "ko"), "Be kind. Default to natural Korean unless the user clearly switches languages.")
+  })
