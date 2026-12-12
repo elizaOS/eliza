@@ -2243,3 +2243,22 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live(`Workflow search holds a word only where a word starts (spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds")`, effect () => {
+  const rig = try harness()
+  try saved(rig, manual("Concatenate reports", greeting.steps))
+  try saved(rig, manual("Cat feeder", greeting.steps))
+  const runtime = chatRuntime()
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const askContext = (text: string) => promise(() => activeWorkflowsProvider.get(runtime, { content: { text } } as Memory, {} as Parameters<Provider["get"]>[2]))
+  const pickNames = (result: { readonly data?: unknown }) => ((result.data as { readonly workflows?: readonly { readonly name: string }[] } | undefined)?.workflows ?? []).map(({ name }) => name)
+  const cat = try askContext("pause my cat workflow")
+  const repo = try askContext("pause my repo workflow")
+  try check(() => assert.deepStrictEqual({
+    cat: pickNames(cat),
+    repo: pickNames(repo),
+  }, {
+    cat: ["Cat feeder"],
+    repo: ["Concatenate reports"],
+  }))
+})
