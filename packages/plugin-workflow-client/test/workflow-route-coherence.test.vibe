@@ -1,0 +1,17 @@
+// spec/workflow/screen/automations.md, "Story: See my automations"
+import { assert, it } from "@effect/vitest"
+import { PromptSchema, ScheduledTask } from "../src/screen/routes.vibe"
+
+it.effect('Refuse a prompt or scheduled task whose timing disagrees with its kind (spec/workflow/screen/automations.md, "Story: See my automations")', effect () => {
+  const prompt = { id: "p1", displayName: "Digest", instructions: "Summarize", enabled: true, revision: 1, timezone: "UTC", triggerType: "once", scheduledAtIso: "2026-12-02T07:00:00Z" }
+  const task = { taskId: "t1", kind: "prompt", ownerVisible: true, promptInstructions: "Summarize", state: { status: "Scheduled" }, trigger: { kind: "once", atIso: "2026-12-02T07:00:00Z", tz: "UTC" } }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(PromptSchema)(prompt)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(PromptSchema)({ ...prompt, scheduledAtIso: "not-a-date" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(PromptSchema)({ ...prompt, timezone: "Mars/Olympus" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ScheduledTask)(task)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ScheduledTask)({ ...task, trigger: { kind: "once" } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ScheduledTask)({ ...task, trigger: { kind: "manual", expression: "0 7 * * *" } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ScheduledTask)({ ...task, trigger: { kind: "cron", expression: " " } })._tag, "None")
+  })
+})

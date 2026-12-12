@@ -22,16 +22,21 @@ export function checkedWorkflowRequest(request: WorkflowRequest, current: boolea
 
 const Identifier = Schema.NonEmptyString
 
-const Once = { triggerType: Schema.Literal("once"), scheduledAtIso: Schema.NonEmptyString }
-const Recurring = { triggerType: Schema.Literal("cron"), cronExpression: Schema.NonEmptyString }
-const OnEvent = { triggerType: Schema.Literal("event"), eventKind: Schema.NonEmptyString }
+const RouteNonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const RouteInstant = RouteNonBlank.check(Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))))
+const RouteZone = RouteNonBlank.check(Schema.makeFilter((zone: string) => {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); return true } catch { return false }
+}))
+const Once = { triggerType: Schema.Literal("once"), scheduledAtIso: RouteInstant }
+const Recurring = { triggerType: Schema.Literal("cron"), cronExpression: RouteNonBlank }
+const OnEvent = { triggerType: Schema.Literal("event"), eventKind: RouteNonBlank }
 const PromptFields = {
   id: Identifier,
   displayName: Schema.String,
   instructions: Schema.String,
   enabled: Schema.Boolean,
   revision: Schema.Int,
-  timezone: Schema.NonEmptyString,
+  timezone: RouteZone,
 }
 export const PromptSchema = Schema.Union([
   Schema.Struct({ ...PromptFields, ...Once }),
@@ -42,14 +47,27 @@ export type Prompt = typeof PromptSchema.Type
 type TimingOf<Variant> = Variant extends Prompt ? Omit<Variant, keyof typeof PromptFields> : never
 export type PromptTiming = TimingOf<Prompt>
 
-export schema ScheduledTask {
-  readonly taskId: Identifier
-  readonly kind: string
-  readonly ownerVisible: boolean
-  readonly promptInstructions: string
-  readonly state: { readonly status: string; readonly firedAt?: string; readonly lastDecisionLog?: string }
-  readonly trigger: { readonly kind: "once" | "cron" | "manual"; readonly atIso?: string; readonly expression?: string; readonly tz?: string }
-}
+export const ScheduledTask = Schema.Struct({
+  taskId: Identifier,
+  kind: Schema.String,
+  ownerVisible: Schema.Boolean,
+  promptInstructions: Schema.String,
+  state: Schema.Struct({
+    status: Schema.String,
+    firedAt: Schema.optionalKey(Schema.String),
+    lastDecisionLog: Schema.optionalKey(Schema.String),
+  }),
+  trigger: Schema.Struct({
+    kind: Schema.Literals(["once", "cron", "manual"]),
+    atIso: Schema.optionalKey(RouteInstant),
+    expression: Schema.optionalKey(RouteNonBlank),
+    tz: Schema.optionalKey(RouteZone),
+  }).check(Schema.makeFilter((trigger: { readonly kind: string; readonly atIso?: string; readonly expression?: string }) =>
+    trigger.kind === "once" ? trigger.atIso !== undefined && trigger.expression === undefined
+      : trigger.kind === "cron" ? trigger.expression !== undefined && trigger.atIso === undefined
+        : trigger.atIso === undefined && trigger.expression === undefined)),
+})
+export type ScheduledTask = typeof ScheduledTask.Type
 
 export schema PromptRun {
   readonly startedAt: Schema.Int
@@ -71,8 +89,12 @@ export effect function readAgentFailure() {
   return map(agentAsk(HttpClientRequest.get("/api/status"), AgentFailure), ({ lastCloudFailure }) => lastCloudFailure?.kind) catch () => undefined
 }
 
-schema Triggers { readonly triggers: readonly PromptSchema[] }
-schema Tasks { readonly tasks: readonly ScheduledTask[] }
+const DistinctPrompts = Schema.Array(PromptSchema).check(Schema.makeFilter((prompts: ReadonlyArray<{ readonly id: string }>) =>
+  new Set(prompts.map((prompt) => prompt.id)).size === prompts.length))
+const DistinctTasks = Schema.Array(ScheduledTask).check(Schema.makeFilter((tasks: ReadonlyArray<{ readonly taskId: string }>) =>
+  new Set(tasks.map((task) => task.taskId)).size === tasks.length))
+schema Triggers { readonly triggers: DistinctPrompts }
+schema Tasks { readonly tasks: DistinctTasks }
 schema TriggerRuns { readonly runs: readonly PromptRun[] }
 export schema TriggerReply { readonly trigger: PromptSchema }
 export schema TaskReply { readonly task: ScheduledTask }
