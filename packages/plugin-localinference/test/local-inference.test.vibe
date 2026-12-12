@@ -67,6 +67,7 @@ function fakeEngine() {
     pooling: "ClsPooling" as "ClsPooling" | "MeanPooling",
     failLoad: false,
     holdLoad: undefined as LoadHold | undefined,
+    holdPiiScan: undefined as LoadHold | undefined,
     piiScanner: ((_request: PiiScanRequest): readonly PiiDetectedSpan[] => []) as (request: PiiScanRequest) => readonly PiiDetectedSpan[],
   }
   const engine: InferenceEngine.Shape = {
@@ -91,6 +92,11 @@ function fakeEngine() {
     effect scanPii(request: PiiScanRequest) {
       scanRequests.push(request)
       calls.push(`scanPii ${request.detector.model.name}${request.router ? `+${request.router.model.name}` : ""}`)
+      const hold = controls.holdPiiScan
+      if (hold !== undefined) {
+        try Deferred.succeed(hold.started, undefined)
+        try Deferred.await(hold.released)
+      }
       return { routed: true, spans: controls.piiScanner(request) }
     },
     effect speechReady() { return { synthesis: true, transcription: true } },
@@ -770,6 +776,16 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     assert.isFalse(seenPrompts[2]!.includes("Nadia"))
     assert.include(replyReenabled, "Nadia")
     assert.isAbove(scanRequests.length, scansBeforeDisable)
+controls.holdPiiScan = { name: "pii-scan", started: try Deferred.make<void>(), released: try Deferred.make<void>() }
+const scanning = recognizer.recognize("Patient Nadia in flight.")
+try Deferred.await(controls.holdPiiScan.started)
+const disabling = service.setEnabled!(false)
+assert.strictEqual(calls.filter((entry) => entry === "unloadPii").length, 1)
+try Deferred.succeed(controls.holdPiiScan.released, undefined)
+try promise(() => scanning)
+try promise(() => disabling)
+assert.strictEqual(recognizer.cacheSize, 0)
+assert.strictEqual(calls.filter((entry) => entry === "unloadPii").length, 2)
 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
