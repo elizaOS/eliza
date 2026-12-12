@@ -17,11 +17,15 @@ export {
   type SignalAccountTransport,
   type SignalChatQuery,
   type SignalCreateGroupInput,
+  type SignalGroupInviteLinkInput,
   type SignalMigrateStartInput,
   type SignalMigrateVerifyInput,
   type SignalProfilePinInput,
   type SignalRegisterStartInput,
   type SignalUpdateGroupInput,
+  type SignalUpdatePinInput,
+  type SignalUpdatePrivacyInput,
+  type SignalUpdateProfileInput,
   type SignalUploadAttachmentInput,
 } from "./client.vibe"
 export {
