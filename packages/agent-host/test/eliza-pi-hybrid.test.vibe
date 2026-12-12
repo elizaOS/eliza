@@ -36,11 +36,12 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
         return { success: false, text: "Approval required.", data: { needsOwnerConfirmation: true, executionStatus: "not_started" } }
       }
       revisions.push(revision)
+      const empty = revisions.length > 1
       return {
         success: true, text: "Checked " + revision + "🌐".repeat(3200),
         data: { local: "PRIVATE_WORKSPACE_PATH" },
-        promptDataMode: "replace-data", promptData: { output_artifact_handle: "artifact-4" },
-        verification: { kind: "test", status: "passed", exitCode: 0 },
+        promptDataMode: "replace-data", promptData: empty ? { diagnostics: [revision] } : { output_artifact_handle: "artifact-4" },
+        verification: { kind: "test", status: empty ? "no_tests" : "passed", exitCode: 0 },
       }
     },
   }
@@ -85,8 +86,8 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
       { name: "run_action", arguments: { action: tool.name.toLowerCase(), args: { revision: "b1234" } } }),
     text("[answer] The revision passed."),
     toolCalls("", { name: tool.name, arguments: { revision: "検".repeat(6400) } }),
-    text("[answer] The next revision passed."),
-    text("[answer] Both revisions passed."),
+    text("[answer] The next revision collected no tests."),
+    text("[answer] The first revision passed. The second collected no tests."),
   ))
   try sendMessage(owner, id, "Check the current revision once.")
   try sendMessage(owner, id, "Check the next revision.")
@@ -95,6 +96,12 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   const liveTool = (request: typeof sent[number] | undefined) => JSON.stringify(request?.tools?.find((item) => item.function.name === "get_live_context") ?? {})
   const ownerTool = liveTool(sent[0])
   const visible = JSON.stringify(sent[1]?.messages.filter(({ role }) => role === "tool"))
+  const latest = sent[3]?.messages.findLast(({ role }) => role === "tool")?.content
+  try Effect.try(() => {
+    assert.isTrue(typeof latest === "string" && latest.length <= 4000)
+    const check: unknown = JSON.parse(String(latest))
+    assert.deepInclude(check, { success: true, truncated: true, verification: { kind: "test", status: "no_tests", exitCode: 0 } })
+  })
   const replay = JSON.stringify(sent.at(-1)?.messages)
   try Effect.sync(() => cloud.replaceScript(
     toolCalls("", { name: tool.name, arguments: { revision: "approval" } }),

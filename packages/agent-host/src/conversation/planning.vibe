@@ -506,22 +506,20 @@ function toolMessage(result: ActionResult, coaching: boolean, failedStep?: numbe
     ...(failedStep === undefined ? {} : { report: reportsAs(failedStep) }),
     ...(lookedNowhere ? { lookElsewhere } : {}),
   }
-  let text: string
-  try {
-    text = JSON.stringify(summary)
-  } catch {
-    text = JSON.stringify({ success: summary.success, text: summary.text, error: summary.error })
+  const encoded = (value: object) => {
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return undefined
+    }
   }
-  if (text.length <= toolMessageLimit) return text
+  const full = encoded(summary)
+  if (full !== undefined && full.length <= toolMessageLimit) return full
   const header = { success: summary.success, truncated: true, report: summary.report, text: "" }
   const reduced = { ...summary, ...header, error: undefined, userFacingText: undefined }
+  const receipt = { ...header, verification: summary.verification }
+  const kept = [reduced, receipt].find((value) => (encoded(value)?.length ?? Infinity) <= toolMessageLimit - 256) ?? header
   const preview = summary.text ?? summary.error ?? ""
-  let kept: typeof reduced | typeof header = header
-  try {
-    if (JSON.stringify(reduced).length <= toolMessageLimit - 256) kept = reduced
-  } catch {
-    kept = header
-  }
   const room = toolMessageLimit - JSON.stringify(kept).length
   let excerpt = truncateWellFormed(preview, room)
   while (JSON.stringify(excerpt).length - 2 > room) {
