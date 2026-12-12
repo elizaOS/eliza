@@ -1,0 +1,8 @@
+// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
+import { assert, it } from "@effect/vitest"
+import { spokenWordsOf, wordsOf } from "../src/voice/heuristics.vibe"
+
+it("voice words read the same in composed and decomposed form (spec/agent/voice/session.md, \"Filler, sound annotations and the assistant's own echo are never a turn\")", () => {
+  assert.deepStrictEqual(wordsOf("cafe\u0301"), wordsOf("caf\u00e9"))
+  assert.deepStrictEqual(spokenWordsOf("[laughter] cafe\u0301"), ["caf\u00e9"])
+})
