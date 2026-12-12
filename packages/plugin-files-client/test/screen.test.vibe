@@ -11,6 +11,7 @@ import {
   filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
 } from "../src/screen/index.vibe"
 import * as From from "../src/screen/senders.auth.vibe"
+import { TrashRecord } from "../src/storage/trash-journal.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -744,4 +745,13 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it.effect('Refuse a trash journal record naming nothing, counting bytes below zero, or deleted before the epoch (spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row")', effect () => {
+  const record = { name: "gamma.txt", origin: "/docs/gamma.txt", directory: false, size: 12, mimeType: "text/plain", row: { phase: "InTrash", journal: true, resident: true, deletedAt: 1000 } }
+  assert.equal(Schema.decodeUnknownOption(TrashRecord)(record)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(TrashRecord)({ ...record, name: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(TrashRecord)({ ...record, size: -1 })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(TrashRecord)({ ...record, row: { ...record.row, deletedAt: -5 } })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(TrashRecord)({ ...record, directory: true, size: 0, mimeType: "" })._tag, "Some")
 })
