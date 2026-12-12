@@ -30,3 +30,16 @@ it('sanitizeUserVisibleModelOutput still unwraps a single whole json fence aroun
     fieldPath: ["messageToUser"],
   })
 })
+
+it('sanitizeUserVisibleModelOutput still unwraps a single bare ``` fence around a reply envelope (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  const output = sanitizeUserVisibleModelOutput(
+    ["```", '{ "messageToUser": "Your alarm is set for 7am." }', "```"].join("\n"),
+  )
+
+  assert.deepStrictEqual(output, {
+    kind: "text",
+    text: "Your alarm is set for 7am.",
+    format: "plain",
+    fieldPath: ["messageToUser"],
+  })
+})
