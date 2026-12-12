@@ -5,6 +5,7 @@ import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const PeerKeyWire = Schema.String.check(Schema.isPattern(/^(?:user|chat|channel):[1-9][0-9]{0,15}$/))
 export const PhotoVersionWire = Schema.String.check(Schema.isPattern(/^-?[1-9][0-9]{0,19}$/), Schema.isTrimmed())
@@ -84,7 +85,7 @@ export const MessageEntityWire = Schema.Struct({
 })
 
 export const WebPageWire = Schema.Struct({
-  url: Text,
+  url: NonBlank,
   displayUrl: Schema.optionalKey(Text),
   siteName: Schema.optionalKey(Text),
   title: Schema.optionalKey(Text),
@@ -93,10 +94,10 @@ export const WebPageWire = Schema.Struct({
 })
 
 export const InlineButtonWire = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
-  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({ kind: Schema.Literal("callback"), text: NonBlank, data: NonBlank }),
+  Schema.Struct({ kind: Schema.Literal("url"), text: NonBlank, url: NonBlank }),
+  Schema.Struct({ kind: Schema.Literal("webApp"), text: NonBlank, url: NonBlank }),
+  Schema.Struct({ kind: Schema.Literal("switchInline"), text: NonBlank, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
 ])
 
 export const ReplyMarkupWire = Schema.Union([
