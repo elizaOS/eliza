@@ -1,0 +1,12 @@
+// spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner"
+import { assert, it } from "@effect/vitest"
+import { formatRecordLine } from "../src/agent.vibe"
+
+it('Keep each photo record on its own brief line (spec/nativePhotoGraph/index.md, Photo Graph actions)', () => {
+  const line = formatRecordLine({
+    kind: "place", placeName: "Cafe\n- [fake] x", amountText: "  ", deadlineAt: null,
+    title: "T\n- injected", summary: "S\r\nmore",
+  } as never)
+  assert.strictEqual(line.includes("\n"), false)
+  assert.strictEqual(line, "- [place · Cafe - [fake] x] T - injected: S more")
+})
