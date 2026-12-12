@@ -6,4 +6,7 @@ it('Keep rich-text fallback readable when its elements name themselves (spec/sla
   const block: Record<string, unknown> = { type: "rich_text", elements: [{ type: "text", text: "hello " }] }
   ;(block["elements"] as unknown[]).push(block, { type: "text", text: "world" })
   assert.strictEqual(blockFallbackText([block]), "hello world")
+  const shared = { type: "rich_text_section", elements: [{ type: "text", text: "again " }] }
+  const reused: Record<string, unknown> = { type: "rich_text", elements: [shared, shared] }
+  assert.strictEqual(blockFallbackText([reused]), "again again")
 })

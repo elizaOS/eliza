@@ -273,12 +273,17 @@ function richTextLeafText(node: unknown, seen: Set<object> = new Set()): string 
   const obj = recordOf(node)
   if (obj === undefined || seen.has(obj)) return ""
   seen.add(obj)
-  if (typeof obj["text"] === "string") return obj["text"]
-  if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
-  if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
-  if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
-  const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
-  return nested.map((entry) => richTextLeafText(entry, seen)).join("")
+  let text: string
+  if (typeof obj["text"] === "string") text = obj["text"]
+  else if (obj["type"] === "user" && typeof obj["user_id"] === "string") text = `<@${obj["user_id"]}>`
+  else if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") text = `<#${obj["channel_id"]}>`
+  else if (obj["type"] === "link" && typeof obj["url"] === "string") text = typeof obj["text"] === "string" ? obj["text"] : obj["url"]
+  else {
+    const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
+    text = nested.map((entry) => richTextLeafText(entry, seen)).join("")
+  }
+  seen.delete(obj)
+  return text
 }
 
 export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefined): string {
