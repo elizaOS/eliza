@@ -1266,6 +1266,9 @@ it.effect('Check-ins come at the times I chose: the morning one at eight until I
     try stateOwnerZone("pacific")
     try followOwnerClock("s10")
     try equal(rowsOf(seen, checkinKind).filter((row) => row.status === "Scheduled").map((row) => row.trigger), [cron("0 22 * * *", "America/Los_Angeles"), cron("45 6 * * *", "America/Los_Angeles")])
+    seen.tasks.set("orphan-1", { taskId: "orphan-1", kind: checkinKind, promptInstructions: "Night check-in", trigger: cron("0 3 * * *", "America/Los_Angeles"), metadata: { checkin: "night" }, status: "Scheduled", revision: 1, key: "orphan-1" })
+    try reconcileCheckins("s11")
+    try equal([seen.tasks.get("orphan-1")?.status, rowsOf(seen, checkinKind).filter((row) => row.status === "Scheduled").length], ["Dismissed", 2])
   }
 })
 
