@@ -20,5 +20,5 @@ export { CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, namedCalendarReadT
 export { type LocalDate, addDaysToLocalDate, buildUtcDateFromLocalParts, createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, deviceTimeZone, displayDay, displayWallTime, getZonedDateParts, knownTimeZone, requestTimeZone, startOfCivilDay, statedYearCreate } from "./clock.vibe"
 export { providerTimestamps } from "./feed/cache.vibe"
 export { digestText } from "./linked-sync/linked.vibe"
-export { EventRecord, FieldsRecord, PayloadRecord } from "./mutations/records.schema.vibe"
+export { EventRecord, FailureRecord, FieldsRecord, PayloadRecord, SourceKeyRecord } from "./mutations/records.schema.vibe"
 export * from "./screen/index.vibe"
