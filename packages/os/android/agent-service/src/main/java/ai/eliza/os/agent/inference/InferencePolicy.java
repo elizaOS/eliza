@@ -11,6 +11,7 @@ public final class InferencePolicy {
   /** The operations the host offers; anything else, text generation among them, is refused. */
   public enum Op {
     CAPABILITIES("capabilities"), LOAD("load"), UNLOAD("unload"), WARM_EMBEDDING("warmEmbedding"), EMBED("embed"),
+    WARM_PII("warmPii"), UNLOAD_PII("unloadPii"), SCAN_PII("scanPii"),
     SYNTHESIZE("synthesize"), TRANSCRIBE("transcribe"), CANCEL_SPEECH("cancelSpeech"), END_OF_TURN("endOfTurn");
 
     public final String wire;
