@@ -1,0 +1,30 @@
+// spec/nativeWifi/index.md, "A confirmed join names the same network and Android observed link"
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi, NativeWifiRefused, openNativeWifiPanel, wifiClient, type WiFiPlugin } from "../src/index.vibe"
+
+it.effect('Refuse to join or report a network that names nothing (spec/nativeWifi/index.md, A confirmed join names the same network)', effect () => {
+  const calls = { addNetworkWithApproval: 0, openInternetPanel: 0 }
+  const plugin: WiFiPlugin = {
+    checkPermissions: async () => ({ location: "granted" }),
+    requestPermissions: async () => ({ location: "granted" }),
+    getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+    openInternetPanel: async () => { calls.openInternetPanel += 1 },
+    getWifiState: async () => ({ enabled: true, connected: false, rssi: -55 }),
+    getConnectedNetwork: async () => ({ network: null }),
+    listAvailableNetworks: async () => ({ networks: [] }),
+    connectToNetwork: async () => ({ success: true }),
+    disconnectFromNetwork: async () => ({ success: true }),
+    getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }),
+    addNetworkWithApproval: async () => { calls.addNetworkWithApproval += 1; return { status: "connected" } },
+  }
+  const client = wifiClient(plugin)
+  const joinRefused = joinNativeWifi({ ssid: "   " }, client) catch (error) =>
+    error instanceof NativeWifiRefused ? "refused" : "unexpected"
+  const panelRefused = openNativeWifiPanel("", client) catch (error) =>
+    error instanceof NativeWifiRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(joinRefused, "refused")
+    assert.strictEqual(panelRefused, "refused")
+    assert.deepStrictEqual(calls, { addNetworkWithApproval: 0, openInternetPanel: 0 })
+  })
+})

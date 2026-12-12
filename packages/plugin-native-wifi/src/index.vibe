@@ -6,13 +6,17 @@ export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
 import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 
+export error NativeWifiRefused { reason: string }
+
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
+  if (requestedNetworkId.trim() === "") throw new NativeWifiRefused({ reason: "A network name is required." })
   const panel = try tryPromise(() => device.openInternetPanel())
   const awaitingApproval = panel === "Opened"
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  if (network.ssid.trim() === "") throw new NativeWifiRefused({ reason: "A network name is required." })
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
