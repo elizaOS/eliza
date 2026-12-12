@@ -1,0 +1,20 @@
+// spec/codingTools/index.md, "Story: Read and edit my authorized project files"
+import { assert, it } from "@effect/vitest"
+import { CodingAgentContextSchema, CodingIterationSchema, CommandResultSchema } from "../src/types.vibe"
+
+it.effect('Refuse a coding record whose success, sizes, or times disagree with themselves (spec/codingTools/index.md, "Story: Read and edit my authorized project files")', effect () => {
+  const command = { command: "ls", exitCode: 0, stdout: "", stderr: "", executedIn: "/tmp", durationMs: 5, success: true }
+  const iteration = { index: 0, startedAt: 1000, completedAt: 2000, fileOperations: [], commandResults: [command], errors: [], feedback: [], selfCorrected: false }
+  const context = { sessionId: "s", taskDescription: "t", workingDirectory: "/tmp", connector: { type: "local-fs", basePath: "/tmp", available: true }, interactionMode: "manual-guidance", maxIterations: 2, active: true, iterations: [iteration], allFeedback: [], createdAt: 1000, updatedAt: 2000 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(CommandResultSchema)(command)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(CommandResultSchema)({ ...command, exitCode: 1 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CommandResultSchema)({ ...command, durationMs: -5 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CodingIterationSchema)(iteration)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(CodingIterationSchema)({ ...iteration, completedAt: 500 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CodingAgentContextSchema)(context)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(CodingAgentContextSchema)({ ...context, iterations: [iteration, iteration] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CodingAgentContextSchema)({ ...context, maxIterations: 1, iterations: [iteration, { ...iteration, index: 1 }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CodingAgentContextSchema)({ ...context, updatedAt: 500 })._tag, "None")
+  })
+})

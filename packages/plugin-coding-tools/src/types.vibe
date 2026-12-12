@@ -71,7 +71,7 @@ export function success<T>(value: T): ToolResult<T> {
 export const FileOperationSchema = Schema.Struct({
   type: Schema.Literals(["read", "write", "edit", "list", "search"]),
   target: Schema.String,
-  size: Schema.optionalKey(Schema.Int),
+  size: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 })
 
 export const CommandResultSchema = Schema.Struct({
@@ -80,15 +80,16 @@ export const CommandResultSchema = Schema.Struct({
   stdout: Schema.String,
   stderr: Schema.String,
   executedIn: Schema.String,
-  durationMs: Schema.optionalKey(Schema.Number),
+  durationMs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   success: Schema.Boolean,
-})
+}).check(Schema.makeFilter((result: { readonly exitCode: number; readonly success: boolean }) =>
+  result.success === (result.exitCode === 0)))
 
 export const CapturedErrorSchema = Schema.Struct({
   category: Schema.Literals(["compile", "runtime", "test", "lint", "other"]),
   message: Schema.String,
   filePath: Schema.optionalKey(Schema.String),
-  line: Schema.optionalKey(Schema.Int),
+  line: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   raw: Schema.optionalKey(Schema.String),
 })
 
@@ -111,7 +112,9 @@ export const CodingIterationSchema = Schema.Struct({
   feedback: Schema.Array(HumanFeedbackSchema),
   selfCorrected: Schema.Boolean,
   summary: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((iteration: { readonly index: number; readonly startedAt: number; readonly completedAt?: number }) =>
+  iteration.index >= 0 && iteration.startedAt >= 0 &&
+  (iteration.completedAt === undefined || iteration.completedAt >= iteration.startedAt)))
 
 export const ConnectorTypeSchema = Schema.Literals([
   "local-fs",
@@ -140,13 +143,15 @@ export const CodingAgentContextSchema = Schema.Struct({
   workingDirectory: Schema.String,
   connector: ConnectorConfigSchema,
   interactionMode: InteractionModeSchema,
-  maxIterations: Schema.Int,
+  maxIterations: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   active: Schema.Boolean,
   iterations: Schema.Array(CodingIterationSchema),
   allFeedback: Schema.Array(HumanFeedbackSchema),
-  createdAt: Schema.Int,
-  updatedAt: Schema.Int,
-})
+  createdAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  updatedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+}).check(Schema.makeFilter((context: { readonly maxIterations: number; readonly iterations: ReadonlyArray<{ readonly index: number }>; readonly createdAt: number; readonly updatedAt: number }) =>
+  context.updatedAt >= context.createdAt && context.iterations.length <= context.maxIterations &&
+  new Set(context.iterations.map((iteration) => iteration.index)).size === context.iterations.length))
 
 export type CodingFileOperation = typeof FileOperationSchema.Type
 export type CodingCommandResult = typeof CommandResultSchema.Type
