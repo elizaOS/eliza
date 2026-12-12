@@ -4,6 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { route as plannedRoute } from "../src/client/contracts.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
@@ -747,4 +748,11 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect('refuses a route fetched in the future like a place already is (spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown")', effect () => {
+  const refused = try Effect.flip(plannedRoute(route, provider))
+  const accepted = try plannedRoute({ ...route, fetchedAt: 1000 }, provider)
+  assert.strictEqual(refused.code, "invalid-response")
+  assert.strictEqual(accepted.id, "route-1")
 })
