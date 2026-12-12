@@ -1,6 +1,8 @@
 // spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
 
 const Text = Schema.String
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Texts = Schema.Array(Schema.String)
 const OptNullText = Schema.optionalKey(Schema.NullOr(Text))
 const OptBool = Schema.optionalKey(Schema.Boolean)
@@ -138,7 +140,7 @@ const PermissionTypeWire = Schema.Literals(["user", "group", "domain", "anyone"]
 const PermissionRoleWire = Schema.Literals(["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"])
 
 export const DrivePermissionWire = Schema.Struct({
-  id: Text,
+  id: NonBlank,
   type: PermissionTypeWire,
   role: PermissionRoleWire,
   emailAddress: OptNullText,
@@ -159,9 +161,9 @@ export const DrivePermissionsListWire = Schema.Struct({
 })
 
 export const DriveAccessProposalWire = Schema.Struct({
-  proposalId: Text,
-  fileId: Text,
-  requesterEmailAddress: Text,
+  proposalId: NonBlank,
+  fileId: NonBlank,
+  requesterEmailAddress: NonBlank,
   recipientEmailAddress: OptNullText,
   requestMessage: OptNullText,
   createTime: OptNullText,
@@ -177,7 +179,7 @@ export const DriveAccessProposalsListWire = Schema.Struct({
 })
 
 export const DriveReplyWire = Schema.Struct({
-  id: Text,
+  id: NonBlank,
   content: Text,
   htmlContent: OptNullText,
   author: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
@@ -190,7 +192,7 @@ export const DriveReplyWire = Schema.Struct({
 export const DriveReplyEnvelopeWire = Schema.Struct({ reply: DriveReplyWire })
 
 export const DriveCommentWire = Schema.Struct({
-  id: Text,
+  id: NonBlank,
   content: Text,
   htmlContent: OptNullText,
   quotedFileContent: Schema.optionalKey(Schema.NullOr(Schema.Struct({
@@ -214,7 +216,7 @@ export const DriveCommentsListWire = Schema.Struct({
 })
 
 export const DriveRevisionWire = Schema.Struct({
-  id: Text,
+  id: NonBlank,
   mimeType: OptNullText,
   modifiedTime: OptNullText,
   keepForever: OptBool,
@@ -231,15 +233,15 @@ export const DriveRevisionsListWire = Schema.Struct({
 })
 
 export const DriveBinaryPayloadWire = Schema.Struct({
-  fileId: Text,
-  mimeType: Text,
+  fileId: NonBlank,
+  mimeType: NonBlank,
   size: Schema.Number,
   totalBytes: Schema.Number,
   rangeStart: Schema.Number,
   rangeEnd: Schema.Number,
   partial: Schema.Boolean,
   dataBase64: Text,
-  sha256: Text,
+  sha256: Sha256,
 })
 
 export const DriveExportPayloadWire = Schema.Struct({
@@ -248,15 +250,15 @@ export const DriveExportPayloadWire = Schema.Struct({
   mimeType: Text,
   size: Schema.Number,
   dataBase64: Text,
-  sha256: Text,
+  sha256: Sha256,
 })
 
 export const DriveDownloadPayloadWire = Schema.Struct({
-  fileId: Text,
-  mimeType: Text,
+  fileId: NonBlank,
+  mimeType: NonBlank,
   size: Schema.Number,
   dataBase64: Text,
-  sha256: Text,
+  sha256: Sha256,
 })
 
 export const DriveResumableSessionWire = Schema.Struct({
@@ -338,13 +340,13 @@ export const DriveSlideEnvelopeWire = Schema.Struct({
 
 export const DriveSlideThumbnailWire = Schema.Struct({
   fileId: Text,
-  pageObjectId: Text,
+  pageObjectId: NonBlank,
   size: Schema.Number,
   mimeType: Text,
   width: Schema.Number,
   height: Schema.Number,
   dataBase64: Text,
-  sha256: Text,
+  sha256: Sha256,
   issuedAt: Schema.Number,
   expiresAt: Schema.Number,
 })
