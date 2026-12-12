@@ -180,7 +180,7 @@ export const BotCommandWire = Schema.Struct({
 })
 
 export const BotCommandsWire = Schema.Struct({
-  commands: Schema.Array(BotCommandWire),
+  commands: Schema.Array(BotCommandWire).check(Schema.makeFilter((commands: ReadonlyArray<{ readonly command: string }>) => new Set(commands.map((entry) => entry.command)).size === commands.length)),
 })
 
 export const WebAppWire = Schema.Struct({
@@ -235,9 +235,15 @@ export const FilterWire = Schema.Literals(["all", "unread", "personal", "groups"
 
 export const ChatPageWire = Schema.Struct({
   chats: Schema.Array(ChatWire), folders: Schema.Array(FolderWire), cursor: Text, found: Count, unread: Count, mentions: Count, now: Count,
-})
+}).check(Schema.makeFilter((page: { readonly chats: ReadonlyArray<{ readonly chat: string; readonly unread: number; readonly mentions: number }>; readonly folders: ReadonlyArray<{ readonly id: number }>; readonly found: number; readonly unread: number; readonly mentions: number }) =>
+  new Set(page.chats.map((chat) => chat.chat)).size === page.chats.length &&
+  new Set(page.folders.map((folder) => folder.id)).size === page.folders.length &&
+  page.found === page.chats.length &&
+  page.unread === page.chats.reduce((sum, chat) => sum + chat.unread, 0) &&
+  page.mentions === page.chats.reduce((sum, chat) => sum + chat.mentions, 0)))
 
 export const MessagePageWire = Schema.Struct({ messages: Schema.Array(MessageWire), cursor: Text, unread: Count, readUpTo: Count })
+  .check(Schema.makeFilter((page: { readonly messages: ReadonlyArray<{ readonly id: number }> }) => new Set(page.messages.map((message) => message.id)).size === page.messages.length))
 
 export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire), chats: Schema.Array(ChatWire), cursor: Text })
 
@@ -328,7 +334,9 @@ export const PeerProfileWire = Schema.Struct({
   membersOffset: Schema.optionalKey(Count),
   nextMembersOffset: Schema.optionalKey(Count),
   canViewMembers: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((profile: { readonly members?: ReadonlyArray<{ readonly id: string }>; readonly membersOffset?: number; readonly nextMembersOffset?: number }) =>
+  (profile.members === undefined || new Set(profile.members.map((member) => member.id)).size === profile.members.length) &&
+  (profile.nextMembersOffset === undefined || profile.membersOffset === undefined || profile.nextMembersOffset > profile.membersOffset)))
 
 export const MeProfileWire = Schema.Struct({
   user: PersonWire,

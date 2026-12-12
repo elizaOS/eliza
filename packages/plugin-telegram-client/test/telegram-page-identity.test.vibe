@@ -1,0 +1,17 @@
+// spec/telegram/chats.md, "Story: Read my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { BotCommandsWire, ChatPageWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Telegram page naming one chat or folder twice, or counting a page it does not hold (spec/telegram/chats.md, "Story: Read my Telegram chats")', effect () => {
+  const chat = { chat: "chat:1", title: "Family", kind: "group", unread: 2, mentions: 1, pinned: false, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 10 }
+  const page = { chats: [chat], folders: [{ id: 1, title: "Work" }], cursor: "", found: 1, unread: 2, mentions: 1, now: 1000 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(ChatPageWire)(page)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ChatPageWire)({ ...page, chats: [chat, chat], found: 2, unread: 4, mentions: 2 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ChatPageWire)({ ...page, folders: [{ id: 1, title: "Work" }, { id: 1, title: "Home" }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ChatPageWire)({ ...page, found: 5 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ChatPageWire)({ ...page, unread: 9 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(BotCommandsWire)({ commands: [{ command: "start", description: "Start" }] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(BotCommandsWire)({ commands: [{ command: "start", description: "Start" }, { command: "start", description: "Again" }] })._tag, "None")
+  })
+})
