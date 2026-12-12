@@ -1,6 +1,13 @@
 // spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"; spec/notes/trash.md, "An erase that may or may not have committed never reports success"
 module edge {
   function canonical(value: unknown): string {
+    // JSON.stringify collapses NaN/Infinity to "null" and throws on
+    // BigInt, so distinct draft values would compare equal to a stored
+    // null (or to each other). Give non-JSON scalars their own tokens;
+    // strings stay quoted, so no token can collide with a string value.
+    if (typeof value === "number" && !Number.isFinite(value)) return String(value)
+    if (typeof value === "bigint") return `${value}n`
+    if (value === undefined || typeof value === "function" || typeof value === "symbol") return `#${typeof value}`
     if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]"
     if (value !== null && typeof value === "object") {
       const record = value as Record<string, unknown>
@@ -23,7 +30,7 @@ module edge {
     try {
       return canonical(value)
     } catch {
-      return "null"
+      return "#unserializable"
     }
   }
 }

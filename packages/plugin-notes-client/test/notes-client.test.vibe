@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import {
   NOTES_LIST_FILTER_CAPABILITY,
+  canonicalJson,
   clipLongTranscript,
   createNotesClient,
   draftRecoveryMode,
@@ -16,6 +17,7 @@ import {
   planAudioRetention,
   resetFixtureDraft,
   retainFailedSaveDraft,
+  sameJson,
   settleAudioRetention,
   temporaryAfterClose,
   type DraftChangeMap,
@@ -249,4 +251,13 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
   })
+})
+
+it.effect('JSON equality keeps non-JSON scalars distinct from null (spec/notes/client.md, "A save owns the captured draft and adopts only the server\'s exact target")', () => effect {
+  assert.isFalse(sameJson(Number.NaN, null))
+  assert.isFalse(sameJson(Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY))
+  assert.isFalse(sameJson(undefined, null))
+  assert.isFalse(sameJson({ at: Number.NaN }, { at: null }))
+  assert.isTrue(sameJson({ b: 1, a: [2, 3] }, { a: [2, 3], b: 1 }))
+  assert.notEqual(canonicalJson(Number.NaN), canonicalJson(null))
 })
