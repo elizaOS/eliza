@@ -1,6 +1,7 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
 export const slackUploadMaxBodyBytes = 6_291_456
@@ -166,8 +167,8 @@ export const SlackOpenedWire = Schema.Struct({ channel: Text })
 export const SlackFrontWire = Schema.Struct({ accountId: Schema.optionalKey(Text), channel: Schema.optionalKey(Text) })
 
 export const SlackSendOutcomeWire = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("sent"), ts: Text }),
-  Schema.Struct({ kind: Schema.Literal("not_sent"), reason: Text }),
+  Schema.Struct({ kind: Schema.Literal("sent"), ts: NonBlank }),
+  Schema.Struct({ kind: Schema.Literal("not_sent"), reason: NonBlank }),
   Schema.Struct({ kind: Schema.Literal("unconfirmed") }),
 ])
 
