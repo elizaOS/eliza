@@ -1,0 +1,8 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { queryOf } from "../src/client/answer.vibe"
+it.effect('No NaN or Infinity is sent as a cloud query value (spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service")', effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    queryOf({ limit: Number.NaN, page: Number.POSITIVE_INFINITY, floor: Number.NEGATIVE_INFINITY, size: 25, cursor: "abc", missing: undefined }),
+    { size: "25", cursor: "abc" }))
+})
