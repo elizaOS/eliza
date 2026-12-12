@@ -1,0 +1,28 @@
+// spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+import { assert, it } from "@effect/vitest"
+import { DeviceSettingRefused, applyVolume, type SystemClient } from "../src/index.vibe"
+
+it.effect('Refuse a volume write when the device reports the stream twice (spec/nativeSettings/index.md, A setting write is admitted by its current capability and valid level)', effect () => {
+  let setVolumeCalls = 0
+  const device = {
+    getDeviceSettings: async () => ({
+      brightness: 0.5,
+      brightnessMode: "manual",
+      canWriteSettings: true,
+      volumes: [
+        { stream: "music", current: 7, max: 15 },
+        { stream: "music", current: 3, max: 7 },
+      ],
+    }),
+    setVolume: async () => {
+      setVolumeCalls += 1
+      return { reading: { kind: "reported", level: 10 } }
+    },
+  } as unknown as SystemClient
+  const outcome = applyVolume("music", 10, device) catch (error) =>
+    error instanceof DeviceSettingRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(outcome, "refused")
+    assert.strictEqual(setVolumeCalls, 0)
+  })
+})
