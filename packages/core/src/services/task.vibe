@@ -925,10 +925,13 @@ export effect function getTaskStatus(runner: TaskRunner, taskId: UUID) {
   const executing = task.id ? runner.executingTasks.has(task.id) : false
   let nextRunAt: number | undefined
   if (task.tags?.includes("repeat")) {
-    const meta = task.metadata
-    const interval = meta?.updateInterval ?? 0
-    const notBefore = meta?.notBefore ?? 0
-    nextRunAt = lastRanAt(task) + interval - notBefore
+    nextRunAt = repeatDueAt(
+      task,
+      runner.runtime.adapter?.supportsAtomicTaskWake === true,
+    )
+  } else {
+    const dueAt = resolveDueTime(task)
+    nextRunAt = dueAt !== null && Number.isFinite(dueAt) ? dueAt : undefined
   }
   return {
     task,
