@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { findFenceSpanAt, isSafeFenceBreak, parseFenceSpans } from "../src/markdown/code.vibe"
+
+it.effect("the opening line of a fence is inside the fence (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const text = "before\n```ts\ncode\n```\nafter"
+    const spans = parseFenceSpans(text)
+    assert.strictEqual(spans.length, 1)
+    const start = spans[0]?.start ?? -1
+    assert.strictEqual(findFenceSpanAt(spans, start)?.start, start)
+    assert.isFalse(isSafeFenceBreak(spans, start))
+    assert.isTrue(isSafeFenceBreak(spans, 0))
+  })
