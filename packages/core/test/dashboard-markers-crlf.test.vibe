@@ -17,4 +17,12 @@ it.effect("CRLF dashboard widget blocks degrade to plain text like LF blocks (sp
     stripDashboardOnlyMarkers(`[CHECKLIST]\n${checklist}\n[/CHECKLIST]`),
     "Plan:\n- [x] Ship",
   )
+  const markerItem = JSON.stringify({
+    title: "Plan",
+    items: [{ content: "Document the [/CHECKLIST] marker", status: "completed" }],
+  })
+  assert.strictEqual(
+    stripDashboardOnlyMarkers(`[CHECKLIST]\n${markerItem}\n[/CHECKLIST]`),
+    "Plan:\n- [x] Document the [/CHECKLIST] marker",
+  )
 })
