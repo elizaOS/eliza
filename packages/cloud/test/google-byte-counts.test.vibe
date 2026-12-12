@@ -1,0 +1,54 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/mailOperations.md, "Capabilities offer exactly the reads and changes the grant allows, and each change comes with the read its review needs"
+import { assert, it } from "@effect/vitest"
+import { CloudError } from "../src/client/errors.vibe"
+import { googleCalls } from "../src/client/google.vibe"
+
+const card = {
+  id: "msg_1", threadId: "thr_1", subject: "Schedule", from: "Ada <ada@example.com>", to: ["grace@example.com"], cc: [],
+  snippet: "See you Monday", receivedAt: "2026-06-01T10:00:00.000Z", labels: ["INBOX"], isUnread: true,
+  isImportant: true, likelyReplyNeeded: false, triageScore: 10, triageReason: "fyi", metadata: { historyId: "1001" },
+}
+const answer = (body: unknown) => ({
+  headers: { get: () => null },
+  text: async () => JSON.stringify(body),
+  arrayBuffer: async () => new ArrayBuffer(0),
+  stream: () => new ReadableStream(),
+})
+const clientOf = (body: unknown) => googleCalls({ call: async () => answer(body) } as never)
+const readOf = (size: unknown) => ({
+  message: card, bodyText: "Hello", bodyHtml: null, bodyHtmlStatus: "none",
+  attachments: [{ partId: "2", name: "notes.txt", mimeType: "text/plain", size, supported: true }],
+})
+const capsOf = (maxBytes: unknown) => ({
+  version: 1, from: "ada@example.com", kinds: ["archive"], attachmentPolicy: { mimeTypes: ["text/plain"], maxBytes },
+})
+const reviewOf = (size: unknown) => ({
+  version: 1,
+  receipt: {
+    requestId: "req_1", kind: "send", reviewDigest: "a".repeat(64), state: "prepared", providerResult: null,
+    rejectionCode: null, createdAt: "2026-06-01T10:00:00.000Z", dispatchedAt: null, finishedAt: null,
+  },
+  review: {
+    from: "ada@example.com", to: ["grace@example.com"], cc: [], bcc: [], subject: "Hi", bodyText: "Hello",
+    attachments: [{ name: "notes.txt", mimeType: "text/plain", size, sha256: "b".repeat(64) }], forwardedAttachments: [],
+  },
+  providerExactlyOnce: false,
+})
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof CloudError ? "refused" : cause
+}
+
+it.effect("A Google reply with a negative or fractional byte count is refused (spec/cloud/services/google/mailRead.md, \"Story: Read my mail through the grant I chose\")", effect () => {
+  const read = try tryPromise(() => clientOf(readOf(2048)).gmailRead({ grantId: "conn_1", messageId: "msg_1" }))
+  const caps = try tryPromise(() => clientOf(capsOf(1024)).gmailCapabilities({ grantId: "conn_1" }))
+  try Effect.try(() => assert.deepStrictEqual([read.attachments[0]?.size, caps.attachmentPolicy.maxBytes], [2048, 1024]))
+  const refusedReplies = [
+    try refused(() => clientOf(readOf(-5)).gmailRead({ grantId: "conn_1", messageId: "msg_1" })),
+    try refused(() => clientOf(readOf(1.5)).gmailRead({ grantId: "conn_1", messageId: "msg_1" })),
+    try refused(() => clientOf(capsOf(-1024)).gmailCapabilities({ grantId: "conn_1" })),
+    try refused(() => clientOf(reviewOf(-1)).gmailPrepare({ grantId: "conn_1", requestId: "req_1", proposal: { kind: "archive", messageId: "msg_1", expectedHistoryId: "1001" } })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["refused", "refused", "refused", "refused"]))
+})
