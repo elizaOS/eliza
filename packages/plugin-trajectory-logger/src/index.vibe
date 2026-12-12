@@ -231,6 +231,9 @@ export class TrajectoryLoggerService extends Service {
       const target = this.activeMap.get(event.runId)
       this.activeMap.delete(event.runId)
       if (target) {
+        for (const step of target.steps) {
+          if (step.stepId) this.stepToTrajectory.delete(step.stepId)
+        }
         target.endTime = Date.now()
         target.errored = event.errored
         target.status = event.errored ? "error" : "completed"

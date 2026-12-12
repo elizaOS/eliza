@@ -1,0 +1,27 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect('Forget step routing when a run finishes through the buffer (spec/trajectoryLogger/index.md, Bounded active and completed buffers)', effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 4, maxCompleted: 4 })
+  const first = service.startTrajectory("agent-1", { trajectoryId: "run-a" })
+  const stepId = service.startStep(first, { timestamp: 1000 })
+  try service.dispatchBufferEvent({ type: "finishRun", runId: first, errored: false })
+  const second = service.startTrajectory("agent-1", { trajectoryId: "run-b" })
+  service.logLlmCall({
+    stepId,
+    model: "gpt-5",
+    systemPrompt: "sys",
+    userPrompt: "plan",
+    response: "act",
+    purpose: "reasoning",
+    promptTokens: 10,
+    completionTokens: 5,
+    latencyMs: 10,
+    runId: second,
+  })
+  try Effect.try(() => {
+    assert.strictEqual(service.getTrajectory(second)?.records.length, 1)
+    assert.strictEqual(service.getTrajectory(first)?.records.length, 0)
+  })
+})
