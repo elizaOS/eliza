@@ -110,15 +110,28 @@ export interface LanePlan {
   readonly maxParallel: number
 }
 
+function normalizeScopePath(path: string): string {
+  const parts: string[] = []
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue
+    if (part === "..") parts.pop()
+    else parts.push(part)
+  }
+  return parts.join("/")
+}
+
 export function extractScopePaths(text: string): readonly string[] {
   const matches = text.match(/\b(?:src|packages|spec|test|apps)\/[A-Za-z0-9_./-]+\b/gu) ?? []
-  return [...new Set(matches)].sort()
+  return [...new Set(matches.map(normalizeScopePath).filter((path) => path !== ""))].sort()
 }
 
 export function scopeSetsOverlap(left: readonly string[], right: readonly string[]): boolean {
-  for (const a of left) {
-    for (const b of right) {
-      if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) return true
+  for (const rawA of left) {
+    const a = normalizeScopePath(rawA)
+    if (a === "") continue
+    for (const rawB of right) {
+      const b = normalizeScopePath(rawB)
+      if (b !== "" && (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`))) return true
     }
   }
   return false
