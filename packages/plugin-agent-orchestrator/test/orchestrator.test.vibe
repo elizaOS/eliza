@@ -755,6 +755,11 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const dagValid = validateLaneDependencyGraph(plan.lanes)
   const lane2Collision = laneReadiness(plan.lanes[1]!, new Set(), [plan.lanes[0]!])
   const lane3Waiting = laneReadiness(plan.lanes[2]!, new Set(), [plan.lanes[0]!])
+  const aliasedPlan = createDeterministicLanePlan({
+    parts: ["Refactor packages/a/src/x.ts", "Update packages/a/src/../src/x.ts", "Touch packages//b/src/y.ts"],
+    maxParallel: 2,
+  })
+  const aliasedCollision = laneReadiness(aliasedPlan.lanes[1]!, new Set(), [aliasedPlan.lanes[0]!])
   const waves = new WaveSupervisor()
   const w1 = try waves.stepWave("wave-1", { type: "launchLane", laneCost: 2 })
   const w2 = try waves.stepWave("wave-1", { type: "launchLane", laneCost: 2 })
@@ -920,6 +925,9 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(isolated.OPENAI_BASE_URL, "https://api.cerebras.ai/v1")
     assert.strictEqual(dagValid.valid, true)
     assert.strictEqual(lane2Collision, "LaneScopeCollision")
+    assert.deepStrictEqual(aliasedPlan.lanes[1]!.scopePaths, ["packages/a/src/x.ts"])
+    assert.deepStrictEqual(aliasedPlan.lanes[2]!.scopePaths, ["packages/b/src/y.ts"])
+    assert.strictEqual(aliasedCollision, "LaneScopeCollision")
     assert.strictEqual(lane3Waiting, "LaneWaitingDeps")
     assert.strictEqual(w1.activeLanes, 1)
     assert.strictEqual(w2.activeLanes, 2)
