@@ -2,7 +2,7 @@
 import { sameJson } from "@elizaos/plugin-notes-client"
 import { canonicalDocument, eraseOutcome, notesSchemaVersion, type EraseCommit } from "../gen/notes__trash.effect.vibe"
 import { committedRevision, importSettled, importStep } from "../gen/notes__records.effect.vibe"
-import { emptyNotesDocument, NotesRefused, recordingReservationsAdmit, snapshotOf, type Change, type NotesDocument } from "./collection.vibe"
+import { makeEmptyNotesDocument, NotesRefused, recordingReservationsAdmit, snapshotOf, type Change, type NotesDocument } from "./collection.vibe"
 import { importPriorDocument, type PriorDocumentText } from "./prior.vibe"
 import { noteLimits, StoredDocument } from "@elizaos/plugin-notes-client"
 import type { NotesSnapshot } from "@elizaos/plugin-notes-client"
@@ -46,7 +46,7 @@ effect function foreign<A>(reason: string, call: () => Promise<A>): A!NotesUnava
 }
 
 effect function decode(raw: unknown): NotesDocument!NotesUnavailable {
-  if (raw === undefined || raw === null) return emptyNotesDocument
+  if (raw === undefined || raw === null) return makeEmptyNotesDocument()
   const stored = decodeStored(raw)
   if (Option.isNone(stored)) throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The stored Notes document needs review; nothing was read." })
   const value = stored.value
@@ -80,11 +80,11 @@ export function notesStore(storage: NotesStorage, prior?: PriorImport): NotesSto
     switch (importStep("NothingSaved", found === undefined ? "PriorAbsent" : document === undefined ? "PriorInvalid" : "PriorValid")) {
       case "KeepCollection":
       case "StartEmpty":
-        return emptyNotesDocument
+        return makeEmptyNotesDocument()
       case "ImportNeedsReview":
         throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The earlier Notes document needs review; nothing was imported and Notes did not start empty." })
       case "ImportPrior": {
-        if (document === undefined) return emptyNotesDocument
+        if (document === undefined) return makeEmptyNotesDocument()
         const outcome = try commit(plain(document))
         if (!importSettled(outcome === "CommitSaved", outcome === "CommitUnknownApplied")) {
           storeReady = false

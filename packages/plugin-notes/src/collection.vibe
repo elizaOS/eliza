@@ -53,8 +53,16 @@ export interface NotesQuery {
 const refused = (code: NotesRefusalCode, message: string, candidateIds?: readonly string[]) =>
   new NotesRefused({ code, message, ...(candidateIds === undefined ? {} : { candidateIds }) })
 
+export function makeEmptyNotesDocument(): NotesDocument {
+  return { schemaVersion: 1, revision: 0, notes: [], trash: [], creations: {}, recordingCleanup: [] }
+}
+
 export function snapshotOf(document: NotesDocument): NotesSnapshot {
-  return { notes: document.notes, revision: document.revision, trash: document.trash }
+  return {
+    notes: document.notes.map((note) => structuredClone(note)),
+    revision: document.revision,
+    trash: document.trash.map((entry) => ({ note: structuredClone(entry.note), deletedAt: entry.deletedAt })),
+  }
 }
 
 effect function requireRevision(document: NotesDocument, needsRevision: boolean, expected: number | undefined): void!NotesRefused {
