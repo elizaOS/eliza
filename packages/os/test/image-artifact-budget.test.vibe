@@ -1,0 +1,15 @@
+// spec/os/build/sourceIntegrity.md, "A tracked entry is admitted only with its committed bytes, kind and execute bits"
+import { assert, it } from "@effect/vitest"
+import { readArtifact } from "../src/image/artifact.vibe"
+
+it("an artifact read refuses a byte budget that cannot bound it (spec/os/build/sourceIntegrity.md, \"A tracked entry is admitted only with its committed bytes, kind and execute bits\")", async () => {
+  for (const maximum of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5]) {
+    let refused = false
+    try {
+      await readArtifact("missing-artifact", maximum)
+    } catch (error) {
+      refused = error instanceof Error && error.message.includes("positive safe byte budget")
+    }
+    assert.strictEqual(refused, true)
+  }
+})
