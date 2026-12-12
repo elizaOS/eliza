@@ -1,0 +1,26 @@
+// spec/agent/notificationSummaries.md, "Story: Summarize notifications without leaking secrets or exceeding consent"
+import { assert, it } from "@effect/vitest"
+import { createNotificationSummaryCoordinator } from "../src/notifications/summaries.vibe"
+import { scratch } from "./support/kernel.vibe"
+
+it.effect("A summary is stamped at a real instant and status reports a real free-RAM figure (spec/agent/notificationSummaries.md, \"Story: Summarize notifications without leaking secrets or exceeding consent\")", effect () => {
+  const dir = try scratch("notif-stamp")
+  const coordinator = try createNotificationSummaryCoordinator({
+    runtime: { getModelRegistrations: () => [], useModel: async () => "" } as never,
+    stateDirectory: dir.path,
+    freeRamMb: () => Number.NaN,
+    now: () => 1_800_000_000_000,
+  })
+  try coordinator.updatePolicy({ summarizationEnabled: true, cloudFallbackEnabled: false })
+  const summarized = try coordinator.summarize({
+    id: "stamp-1", packageName: "com.example.chat",
+    title: "Coffee", text: "See you at 2pm.", timestampMs: 9_000_000_000_000_000,
+  })
+  const status = try coordinator.status()
+  const digest = try coordinator.digest()
+  try Effect.try(() => {
+    assert.strictEqual(summarized.result.timestampMs, 1_800_000_000_000)
+    assert.strictEqual(digest.entries[0]?.timestampMs, 1_800_000_000_000)
+    assert.strictEqual(status.freeRamMb, 0)
+  })
+})
