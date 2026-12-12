@@ -1,0 +1,23 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
+import { assert, it } from "@effect/vitest"
+import { answerAcpPermission, InMemorySessionStore } from "../src/acp.vibe"
+
+it('Keep a stored session under the id it was created with (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits")', () => {
+  const store = new InMemorySessionStore()
+  const session = { id: "s1", status: "idle" } as never
+  store.create(session)
+  let duplicateRefused = false
+  try {
+    store.create(session)
+  } catch {
+    duplicateRefused = true
+  }
+  assert.strictEqual(duplicateRefused, true)
+  const updated = store.update("s1", { id: "s2" } as never)
+  assert.strictEqual(updated?.id, "s1")
+  assert.strictEqual(store.get("s2"), undefined)
+  assert.deepStrictEqual(
+    answerAcpPermission("autonomous", { options: [{ optionId: "  ", kind: "allow_once" }] }),
+    { outcome: { outcome: "cancelled" } },
+  )
+})

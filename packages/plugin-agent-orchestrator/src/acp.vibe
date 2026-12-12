@@ -346,6 +346,9 @@ export class InMemorySessionStore implements SessionStore {
   readonly sessions = new Map<string, SessionInfo>()
 
   create(session: SessionInfo): void {
+    if (session.id.trim() === "" || this.sessions.has(session.id)) {
+      throw new Error(`ACP session "${session.id}" already exists or names nothing`)
+    }
     this.sessions.set(session.id, session)
   }
 
@@ -360,7 +363,7 @@ export class InMemorySessionStore implements SessionStore {
   update(sessionId: string, patch: Partial<SessionInfo>): SessionInfo | undefined {
     const existing = this.sessions.get(sessionId)
     if (!existing) return undefined
-    const next: SessionInfo = { ...existing, ...patch }
+    const next: SessionInfo = { ...existing, ...patch, id: existing.id }
     this.sessions.set(sessionId, next)
     return next
   }
@@ -384,7 +387,8 @@ const AUTO_ALLOW_PRESETS: ReadonlySet<string> = new Set(["autonomous", "permissi
 export function answerAcpPermission(preset: string, params: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
   const options = Array.isArray(params.options)
     ? params.options.filter((o): o is { readonly optionId: string; readonly kind?: unknown } =>
-        typeof o === "object" && o !== null && typeof (o as { optionId?: unknown }).optionId === "string")
+        typeof o === "object" && o !== null && typeof (o as { optionId?: unknown }).optionId === "string" &&
+        (o as { optionId: string }).optionId.trim() !== "")
     : []
   const wanted = AUTO_ALLOW_PRESETS.has(preset) ? "allow_once" : "reject_once"
   const chosen = options.find((o) => o.kind === wanted)
