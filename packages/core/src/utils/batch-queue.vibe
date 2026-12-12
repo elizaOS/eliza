@@ -101,7 +101,7 @@ effect function callProcessBatch<T>(state: QueueState<T>, processBatch: NonNulla
   const split = try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batch, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
   if (!split) {
     throw new Foreign({
-      cause: new Error(`BatchQueue "${state.options.name}" processBatch must return one outcome per batch item, in order`),
+      cause: new Error(`BatchQueue "${state.options.name}" processBatch must return exactly one outcome per batch item`),
     })
   }
   return split
