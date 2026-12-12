@@ -1,0 +1,15 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"
+import { assert, it } from "@effect/vitest"
+import { DriveStorageQuotaWire } from "../src/client/wire.schema.vibe"
+
+it.effect('Refuse a Drive storage quota counting bytes in no real form, or holding more in Drive and trash than it uses (spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts")', effect () => {
+  const quota = { limit: "15000000000", usage: "1000", usageInDrive: 700, usageInDriveTrash: "200" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(DriveStorageQuotaWire)(quota)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveStorageQuotaWire)({ ...quota, usage: "12x" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveStorageQuotaWire)({ ...quota, limit: -5 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveStorageQuotaWire)({ ...quota, usage: 1.5 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveStorageQuotaWire)({ ...quota, usageInDrive: 900, usageInDriveTrash: 200 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveStorageQuotaWire)({ limit: null, usage: 0 })._tag, "Some")
+  })
+})

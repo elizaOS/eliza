@@ -118,20 +118,29 @@ export const DriveSharedDriveListWire = Schema.Struct({
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
+const QuotaBytes = Schema.Union([
+  Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  Schema.String.check(Schema.isPattern(/^(?:0|[1-9][0-9]*)$/)),
+])
+const quotaValue = (value: number | string | null | undefined) => value === undefined || value === null ? undefined : Number(value)
 export const DriveStorageQuotaWire = Schema.Struct({
-  limit: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
-  usage: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
-  usageInDrive: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
-  usageInDriveTrash: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
-})
+  limit: Schema.optionalKey(Schema.NullOr(QuotaBytes)),
+  usage: Schema.optionalKey(QuotaBytes),
+  usageInDrive: Schema.optionalKey(QuotaBytes),
+  usageInDriveTrash: Schema.optionalKey(QuotaBytes),
+}).check(Schema.makeFilter((quota: { readonly usage?: number | string; readonly usageInDrive?: number | string; readonly usageInDriveTrash?: number | string }) => {
+  const usage = quotaValue(quota.usage)
+  if (usage === undefined) return true
+  return (quotaValue(quota.usageInDrive) ?? 0) + (quotaValue(quota.usageInDriveTrash) ?? 0) <= usage
+}))
 
 export const DriveAboutWire = Schema.Struct({
   user: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
   storageQuota: Schema.optionalKey(Schema.NullOr(DriveStorageQuotaWire)),
   canCreateDrives: OptBool,
-  folderColorPalette: Schema.optionalKey(Texts),
-  exportFormats: OptStringListMap,
-  importFormats: OptStringListMap,
+  folderColorPalette: Schema.optionalKey(Texts.check(Schema.isUnique())),
+  exportFormats: Schema.optionalKey(Schema.Record(Schema.String, Texts.check(Schema.isUnique()))),
+  importFormats: Schema.optionalKey(Schema.Record(Schema.String, Texts.check(Schema.isUnique()))),
 })
 
 const PermissionTypeWire = Schema.Literals(["user", "group", "domain", "anyone"])
