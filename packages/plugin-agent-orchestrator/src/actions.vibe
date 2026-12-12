@@ -312,6 +312,10 @@ async function handleCreate(
   const parts = agentsRaw
     ? agentsRaw.split("|").map((p) => p.trim()).filter(Boolean).slice(0, 8)
     : [rawTask]
+  if (bag.dependencies !== undefined && bag.dependencies !== null
+    && (typeof bag.dependencies !== "object" || Array.isArray(bag.dependencies))) {
+    return failResult("create", "LANE_DEPENDENCY_INVALID", "Lane dependencies must map each lane id to a list of lane ids.")
+  }
   const rawDeps = typeof bag.dependencies === "object" && bag.dependencies !== null && !Array.isArray(bag.dependencies)
     ? bag.dependencies as Record<string, unknown>
     : undefined
