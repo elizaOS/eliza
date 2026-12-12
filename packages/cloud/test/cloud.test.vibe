@@ -350,7 +350,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
   })
   const command = try commandFromResponse(commands.items[0])
   const payment = try paymentFromResponse({ url: "https://billing.stripe.com/pay/1" })
-  const checkoutOpen = try checkoutFromResponse({ status: "open", commandId: "chk_1", checkoutUrl: "https://checkout.stripe.com/c/pay/cs_1", sessionId: "cs_1", expiresAt: now + 600_000 })
+  const checkoutOpen = try checkoutFromResponse({ status: "open", commandId: "chk_1", checkoutUrl: "https://checkout.stripe.com/c/pay/cs_1", sessionId: "cs_1", expiresAt: Date.now() + 600_000 })
   const checkoutDone = try checkoutFromResponse({ status: "completed", commandId: "chk_1" })
   const redeemed = try redeemResultFromResponse({
     replayed: false,
