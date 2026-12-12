@@ -691,8 +691,8 @@ final class ElizaLocalInferenceTests: XCTestCase {
             }
         }
 
-        // Pre-stage local GGUF placeholders for chat models + bge-small-en-v1.5.
-        for modelId in ["qwen3.5-4b-q4", "gemma-4-e2b-it-q4", "bge-small-en-v1.5"] {
+        // Pre-stage local GGUF placeholders for chat models + bge-small-en-v1.5 + PII detector.
+        for modelId in ["qwen3.5-4b-q4", "gemma-4-e2b-it-q4", "bge-small-en-v1.5", "nym-pii-multilingual-small"] {
             let entry = try XCTUnwrap(LocalLlmCatalog.entry(id: modelId))
             let fileURL = LocalLlmCatalog.modelFileURL(for: entry, baseDirectory: tempDir)
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -707,11 +707,13 @@ final class ElizaLocalInferenceTests: XCTestCase {
             cannedRawOutput: #"<tool_call>{"name":"VIEWS","arguments":{"viewId":"notes"}}</tool_call>"#
         )
         let embedBackend = MockInferenceBackend(cannedEmbedding: unit384)
+        let piiBackend = MockInferenceBackend()
 
         let coordinator = LocalInferenceCoordinator(
             baseDirectory: tempDir,
             chatBackend: chatBackend,
-            embeddingBackend: embedBackend
+            embeddingBackend: embedBackend,
+            piiBackend: piiBackend
         )
 
         // 1. Activate chat model Qwen 3.5 4B.
@@ -781,5 +783,18 @@ final class ElizaLocalInferenceTests: XCTestCase {
         try await coordinator.delete(modelId: "bge-small-en-v1.5")
         XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
         XCTAssertNil(coordinator.activeEmbeddingModelId)
+
+        // 8. PII slot loads and unloads independently without disturbing active chat model.
+        XCTAssertNil(coordinator.activePiiModelId)
+        let piiWarmed = await coordinator.ensurePiiModelLoaded(verifyChecksum: false)
+        XCTAssertTrue(piiWarmed)
+        XCTAssertEqual(coordinator.activePiiModelId, "nym-pii-multilingual-small")
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        await coordinator.unloadPii()
+        XCTAssertNil(coordinator.activePiiModelId)
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        let piiMetrics = await piiBackend.metrics()
+        XCTAssertEqual(piiMetrics.loads, ["nym-pii-multilingual-small"])
+        XCTAssertEqual(piiMetrics.unloads, 1)
     }
 }

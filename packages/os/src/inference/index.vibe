@@ -79,6 +79,7 @@ export service AndroidInferenceEngine {
   warmEmbedding(model: InstalledModel): void!(EngineUnavailable | EngineFailed)
   embed(model: InstalledModel, text: string): EngineVector!(EngineUnavailable | EngineFailed)
   warmPii(models: PiiModels): void!(EngineUnavailable | EngineFailed)
+  unloadPii(): void!!
   scanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed)
   speechReady(): SpeechReadiness!!
   synthesize(text: string): Pcm!(EngineUnavailable | EngineFailed)
@@ -223,6 +224,7 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
       const request = try piiModelRequest(models)
       try ask(socket, "pii", { op: "warmPii", ...request }, Done)
     },
+    unloadPii: effect () => map(ask(socket, "pii", { op: "unloadPii" }, Done), () => undefined) catch () => undefined,
     scanPii: (request) => effect {
       const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
       const reply = try ask(socket, "pii", {

@@ -32,7 +32,7 @@ operation the host does not offer, text generation among them, is
 inside the consumer's model storage, or the request is `PATH_REFUSED`.
 
 ```quint
-type HostOp = OpCapabilities | OpLoad | OpUnload | OpWarmEmbedding | OpEmbed | OpWarmPii | OpPiiScan | OpSynthesize | OpTranscribe | OpCancelSpeech | OpEndOfTurn | OpNotOffered
+type HostOp = OpCapabilities | OpLoad | OpUnload | OpWarmEmbedding | OpEmbed | OpWarmPii | OpUnloadPii | OpPiiScan | OpSynthesize | OpTranscribe | OpCancelSpeech | OpEndOfTurn | OpNotOffered
 type RequestVerdict = RequestServed | PeerRefused | FrameTooLarge | OpRefused | PathRefused
 pure val textFrameBytes = 1048576
 pure val audioFrameBytes = 16777216
@@ -60,8 +60,8 @@ score needs a loaded model. Embeddings run on their own session, and PII
 scans run on their own independent context, each opened when warmed or
 first used. A pass holds its own context until it ends, so speech or
 end-of-turn, embedding, and PII passes may run at once, while loading,
-unloading and the idle or memory-pressure release
-free each context only after the pass on it. A caller hanging up cancels
+unloading (including explicit PII unload via `releasePii`) and the idle or
+memory-pressure release free each context only after the pass on it. A caller hanging up cancels
 only its own speech pass. A queued speech request whose disconnect is
 observed before admission never starts. An explicit cancel request can
 target the active synthesis or transcription. A cancelled pass ends as

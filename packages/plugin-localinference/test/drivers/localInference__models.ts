@@ -124,6 +124,7 @@ async function createEntity(key: string): Promise<Entity> {
     warmEmbedding: () => Effect.void,
     embed: () => Effect.succeed({ values: [1], space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 1, pooling: "ClsPooling" } }),
     warmPii: () => Effect.void,
+    unloadPii: () => Effect.void,
     scanPii: () => Effect.succeed({ routed: true, spans: [] }),
     speechReady: () => Effect.succeed({ synthesis: true, transcription: true }),
     synthesize: () => Effect.succeed({ sampleRate: 16000, samples: new Float32Array(0) }),

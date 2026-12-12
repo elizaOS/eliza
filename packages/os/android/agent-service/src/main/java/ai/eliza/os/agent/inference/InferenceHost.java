@@ -309,6 +309,7 @@ public final class InferenceHost {
         case WARM_EMBEDDING: return warm(request);
         case EMBED: return embed(request);
         case WARM_PII: return warmPii(request);
+        case UNLOAD_PII: return unloadPii();
         case SCAN_PII: return scanPii(request);
         case SYNTHESIZE: return synthesize(request.optString("text", ""), speech);
         case TRANSCRIBE: return transcribe(request.optString("pcmBase64", ""), request.optInt("sampleRate", 0), speech);
@@ -563,6 +564,13 @@ public final class InferenceHost {
       lastPiiPassAt = clock.getAsLong();
       return ok().toString();
     }
+  }
+
+  private String unloadPii() throws JSONException {
+    synchronized (piiLock) {
+      closePiiLocked();
+    }
+    return ok().toString();
   }
 
   private String scanPii(JSONObject request) throws JSONException, Refusal {

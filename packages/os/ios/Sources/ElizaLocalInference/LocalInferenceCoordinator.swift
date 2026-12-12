@@ -405,6 +405,30 @@ public final class LocalInferenceCoordinator {
         activeEmbeddingStatusLabel = "idle"
     }
 
+    /// Ensures the dedicated PII detector slot is loaded if installed on disk,
+    /// without disturbing the active chat or embedding model.
+    @discardableResult
+    public func ensurePiiModelLoaded(modelId: String? = nil, verifyChecksum: Bool = false) async -> Bool {
+        if let loaded = loadedPiiInfo, modelId == nil || loaded.modelId == modelId {
+            return true
+        }
+        let candidates: [LocalLlmCatalogEntry]
+        if let requested = modelId, let entry = LocalLlmCatalog.entry(id: requested),
+           entry.role == .piiDetector || entry.role == .piiRouter {
+            candidates = [entry]
+        } else {
+            candidates = LocalLlmCatalog.entries.filter { $0.role == .piiDetector }
+        }
+        for candidate in candidates {
+            if LocalLlmCatalog.isInstalled(candidate, baseDirectory: baseDirectory) {
+                if (try? await activate(modelId: candidate.id, verifyChecksum: verifyChecksum)) != nil {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     /// Unloads ONLY the dedicated PII model, keeping any active chat or embedding model resident.
     public func unloadPii() async {
         await piiEngine.unload()

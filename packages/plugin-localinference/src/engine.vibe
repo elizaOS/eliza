@@ -67,6 +67,7 @@ export service InferenceEngine {
   warmEmbedding(model: InstalledModel): void!(EngineUnavailable | EngineFailed)
   embed(model: InstalledModel, text: string): EngineVector!(EngineUnavailable | EngineFailed)
   warmPii(models: PiiModels): void!(EngineUnavailable | EngineFailed)
+  unloadPii(): void!!
   scanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed)
   speechReady(): SpeechReadiness!!
   synthesize(text: string): Pcm!(EngineUnavailable | EngineFailed)

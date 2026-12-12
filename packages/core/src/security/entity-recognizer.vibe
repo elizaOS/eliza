@@ -76,8 +76,12 @@ export interface PiiEntityRecognizer {
 
 export const PII_ENTITY_RECOGNIZER_SERVICE = "pii_entity_recognizer"
 
+export const LOCAL_PII_REDACTION_ENABLED_SETTING = "ELIZA_LOCAL_PII_REDACTION_ENABLED"
+
 export interface PiiEntityRecognizerService {
   getRecognizer(): PiiEntityRecognizer | null
+  isEnabled?(): boolean
+  setEnabled?(enabled: boolean): Promise<void>
 }
 
 export interface RegexEntityRecognizerOptions {

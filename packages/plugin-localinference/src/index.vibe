@@ -11,8 +11,9 @@ export {
   type LocalModelsApi, type ModelView, type ModelsView, type SlotName,
 } from "./models.vibe"
 export {
-  PII_ROUTER_ENABLED_SETTING, PiiScrubRefused, createLocalPiiRecognizer, createLocalPiiRecognizerService, scanPiiLocally, scrubPiiLocally,
-  type LocalPiiOptions,
+  LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, PiiScrubRefused,
+  createLocalPiiController, createLocalPiiRecognizer, createLocalPiiRecognizerService, isLocalPiiEnabled, scanPiiLocally, scrubPiiLocally, setLocalPiiEnabled,
+  type LocalPiiController, type LocalPiiOptions,
 } from "./pii.vibe"
 export { localInferenceModule, localInferencePlugin, localInferencePluginName, localInferenceProvider } from "./plugin.vibe"
 export { endOfTurnPath, localInferenceRoutes } from "./routes.vibe"

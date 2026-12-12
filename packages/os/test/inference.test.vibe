@@ -39,7 +39,7 @@ module host {
   function answer(request: Record<string, unknown>): unknown {
     switch (request.op) {
       case "capabilities": return { ok: true, synthesis: true, transcription: true }
-      case "load": case "unload": case "warmEmbedding": case "warmPii": return { ok: true }
+      case "load": case "unload": case "warmEmbedding": case "warmPii": case "unloadPii": return { ok: true }
       case "embed": return { ok: true, embedding: [0.6, 0.8] }
       case "scanPii": {
         const text = String(request.text ?? "")
@@ -191,13 +191,15 @@ it.live("Warm and scan PII over UDS with UTF-8 byte-to-UTF-16 offset conversion 
       const engine = try AndroidInferenceEngine
       const warmed = try outcome(engine.warmPii({ detector }))
       const scanned = try outcome(engine.scanPii({ detector, text, nerThreshold: 0.35, mode: "recall_first" }))
+      try engine.unloadPii()
       const unpinned = try outcome(engine.scanPii({ detector: bundled, text }))
-      return { warmed, scanned, unpinned }
+      return { warmed, scanned, unpinned, ops: running.requests.map((request) => request.op) }
     }
   }, promise(() => running.close()))
 
   try Effect.try(() => {
     assert.deepStrictEqual(result.warmed, { value: undefined })
+    assert.deepStrictEqual(result.ops, ["warmPii", "scanPii", "unloadPii"])
     assert.strictEqual(result.unpinned.failed, "EngineUnavailable: eliza-1-2b has no pinned digest")
     const value = result.scanned.value!
     assert.strictEqual(value.routed, true)

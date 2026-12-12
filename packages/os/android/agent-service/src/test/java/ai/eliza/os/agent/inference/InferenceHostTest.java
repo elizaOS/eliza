@@ -236,6 +236,18 @@ public final class InferenceHostTest {
       assertEquals(closesAfterMalformed + 1, piiCloses.get());
       assertEquals(0, contextCloses.get());
 
+      JSONObject warmedAgain = new JSONObject(host.answer(InferencePolicy.Op.WARM_PII, piiReq, null));
+      assertTrue(warmedAgain.getBoolean("ok"));
+      int closesBeforeUnload = piiCloses.get();
+      JSONObject unloadedPii = new JSONObject(host.answer(InferencePolicy.Op.UNLOAD_PII, new JSONObject(), null));
+      assertTrue(unloadedPii.getBoolean("ok"));
+      assertEquals(closesBeforeUnload + 1, piiCloses.get());
+      assertEquals(0, contextCloses.get());
+
+      JSONObject scannedAfterUnload = new JSONObject(host.answer(InferencePolicy.Op.SCAN_PII, piiReq, null));
+      assertTrue(scannedAfterUnload.getBoolean("ok"));
+      assertEquals(1, scannedAfterUnload.getJSONArray("spans").length());
+
       host.release("test");
       assertEquals(1, contextCloses.get());
     } finally {

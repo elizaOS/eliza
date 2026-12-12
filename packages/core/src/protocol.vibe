@@ -1106,6 +1106,7 @@ export {
   GazetteerEntityRecognizer,
   hasNonLatinScript,
   isSecretEntityKind,
+  LOCAL_PII_REDACTION_ENABLED_SETTING,
   PII_ENTITY_RECOGNIZER_SERVICE,
   type PiiEntityKind,
   type PiiEntityRecognizer,

@@ -1,11 +1,16 @@
-// spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+// spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"
 import {
   CachingEntityRecognizer,
   canonicalKind,
   hasNonLatinScript,
+  loadService,
+  LOCAL_PII_REDACTION_ENABLED_SETTING,
   mintSurrogate,
   PII_ENTITY_RECOGNIZER_SERVICE,
+  PII_SWAP_ENABLED_SETTING,
   Service,
+  serviceContractKey,
+  serviceOf,
   type EntitySpan,
   type IAgentRuntime,
   type PiiEntityRecognizer,
@@ -18,11 +23,14 @@ import {
 import { InferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel, type PiiScanMode, type PiiScanResult } from "./engine.vibe"
 import type { LocalModelsApi } from "./models.vibe"
 
+export { LOCAL_PII_REDACTION_ENABLED_SETTING }
+
 export const PII_ROUTER_ENABLED_SETTING = "ELIZA_LOCAL_PII_ROUTER_ENABLED"
 
-export error PiiScrubRefused { reason: "no-model" | "malformed-input" }
+export error PiiScrubRefused { reason: "no-model" | "malformed-input" | "disabled" }
 
 export interface LocalPiiOptions {
+  readonly enabled?: boolean
   readonly routerEnabled?: boolean
   readonly routeThreshold?: number
   readonly nerThreshold?: number
@@ -30,14 +38,30 @@ export interface LocalPiiOptions {
   readonly maxCacheEntries?: number
 }
 
+export interface LocalPiiController {
+  readonly recognizer: CachingEntityRecognizer
+  isEnabled(): boolean
+  isRouterEnabled(): boolean
+  bindRuntime(runtime: IAgentRuntime): void
+  setEnabled(enabled: boolean): Promise<void>
+  warmIfEnabled(): Promise<void>
+  stop(): Promise<void>
+}
+
 const DEFAULT_NER_THRESHOLD = 0.35
 const DEFAULT_SCAN_MODE: PiiScanMode = "recall_first"
 
+function parseOptionalBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value
+  if (typeof value !== "string") return undefined
+  const normalized = value.trim().toLowerCase()
+  if (["1", "true", "yes"].includes(normalized)) return true
+  if (["0", "false", "no"].includes(normalized)) return false
+  return undefined
+}
+
 function isSettingEnabled(runtime: IAgentRuntime, key: string): boolean {
-  const value = runtime.getSetting(key)
-  return typeof value === "string"
-    ? ["1", "true", "yes"].includes(value.trim().toLowerCase())
-    : value === true
+  return parseOptionalBoolean(runtime.getSetting(key)) === true
 }
 
 function echoesSpan(replacement: string, span: string): boolean {
@@ -101,6 +125,7 @@ export effect function scanPiiLocally(
   text: string,
   options: LocalPiiOptions = {},
 ): { readonly detector: InstalledModel; readonly result: PiiScanResult }!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
+  if (options.enabled === false) throw new PiiScrubRefused({ reason: "disabled" })
   const engine = try InferenceEngine
   const detector = try models.piiDetectorModel()
   if (detector === undefined) throw new PiiScrubRefused({ reason: "no-model" })
@@ -118,19 +143,38 @@ export effect function scanPiiLocally(
   return { detector, result }
 }
 
-export function createLocalPiiRecognizer(
+export function createLocalPiiController(
   models: LocalModelsApi,
   engine: InferenceEngine.Shape,
   options: LocalPiiOptions = {},
-): CachingEntityRecognizer {
+): LocalPiiController {
+  let enabled = options.enabled ?? true
+  let routerEnabled = options.routerEnabled ?? false
+  let boundRuntime: IAgentRuntime | undefined = undefined
+  let runtimeResolved = false
+  let explicitlyToggled = options.enabled !== undefined
+  let pending: Promise<void> = Promise.resolve()
+
+  const serialize = (work: () => Promise<void>): Promise<void> => {
+    const run = pending.then(work, work)
+    pending = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  const currentOptions = (): LocalPiiOptions => ({
+    ...options,
+    enabled,
+    routerEnabled,
+  })
+
   const inner: PiiEntityRecognizer = {
     name: "local-inference-pii",
     recognize(text: string): Promise<EntitySpan[]> {
-      if (!text) return Promise.resolve([])
+      if (!text || !enabled) return Promise.resolve([])
       const work = Effect.provideService(
         effect {
           return (
-            map(scanPiiLocally(models, text, options), ({ result }): EntitySpan[] =>
+            map(scanPiiLocally(models, text, currentOptions()), ({ result }): EntitySpan[] =>
               result.spans.map((span): EntitySpan => ({
                 kind: canonicalKind(span.kind),
                 value: span.value,
@@ -150,38 +194,113 @@ export function createLocalPiiRecognizer(
       return runPromise(work)
     },
   }
-  return new CachingEntityRecognizer(inner, {
+
+  const recognizer = new CachingEntityRecognizer(inner, {
     maxEntries: options.maxCacheEntries,
     cacheKeyPrefix: () => {
+      if (!enabled) return null
       const detector = Effect.runSync(models.piiDetectorModel())
       if (detector === undefined) return null
-      const router = options.routerEnabled === true ? Effect.runSync(models.piiRouterModel()) : undefined
+      const router = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
       return [
         detector.model.name,
         router?.model.name ?? "",
-        options.routerEnabled === true ? "r1" : "r0",
+        routerEnabled ? "r1" : "r0",
         options.routeThreshold ?? "def",
         options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
         options.mode ?? DEFAULT_SCAN_MODE,
       ].join(":")
     },
   })
+
+  return {
+    recognizer,
+    isEnabled(): boolean {
+      return enabled
+    },
+    isRouterEnabled(): boolean {
+      return routerEnabled
+    },
+    bindRuntime(runtime: IAgentRuntime): void {
+      boundRuntime = runtime
+      if (options.routerEnabled === undefined) {
+        routerEnabled = isSettingEnabled(runtime, PII_ROUTER_ENABLED_SETTING)
+      }
+      if (!runtimeResolved && !explicitlyToggled) {
+        const explicitSetting = parseOptionalBoolean(runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))
+        enabled = explicitSetting ?? isSettingEnabled(runtime, PII_SWAP_ENABLED_SETTING)
+      }
+      runtimeResolved = true
+    },
+    setEnabled(next: boolean): Promise<void> {
+      return serialize(async () => {
+        explicitlyToggled = true
+        if (!next) {
+          enabled = false
+          boundRuntime?.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, false)
+          recognizer.clear()
+          await runPromise(engine.unloadPii())
+          return
+        }
+        const detector = Effect.runSync(models.piiDetectorModel())
+        const router = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
+        if (detector !== undefined) {
+          await runPromise(engine.warmPii(router !== undefined ? { detector, router } : { detector }))
+        }
+        enabled = true
+        boundRuntime?.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, true)
+      })
+    },
+    warmIfEnabled(): Promise<void> {
+      return serialize(async () => {
+        if (!enabled) return
+        const detector = Effect.runSync(models.piiDetectorModel())
+        if (detector === undefined) return
+        const router = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
+        await runPromise(Effect.catch(
+          engine.warmPii(router !== undefined ? { detector, router } : { detector }),
+          (failure) => logWarning("The local PII detector could not be warmed", { model: detector.model.name, reason: failure.reason }),
+        ))
+      })
+    },
+    stop(): Promise<void> {
+      return serialize(async () => {
+        enabled = false
+        recognizer.clear()
+        await runPromise(engine.unloadPii())
+      })
+    },
+  }
+}
+
+export function createLocalPiiRecognizer(
+  models: LocalModelsApi,
+  engine: InferenceEngine.Shape,
+  options: LocalPiiOptions = {},
+): CachingEntityRecognizer {
+  return createLocalPiiController(models, engine, options).recognizer
+}
+
+function isLocalPiiController(value: LocalPiiOptions | LocalPiiController): value is LocalPiiController {
+  return "recognizer" in value && "setEnabled" in value
 }
 
 export function createLocalPiiRecognizerService(
   models: LocalModelsApi,
   engine: InferenceEngine.Shape,
-  options: LocalPiiOptions = {},
+  optionsOrController: LocalPiiOptions | LocalPiiController = {},
 ): ServiceClass {
+  const shared = isLocalPiiController(optionsOrController) ? optionsOrController : undefined
+  const serviceOptions = shared === undefined ? optionsOrController as LocalPiiOptions : {}
   return class LocalPiiRecognizerService extends Service implements PiiEntityRecognizerService {
     static serviceType = PII_ENTITY_RECOGNIZER_SERVICE
     capabilityDescription = "On-device PII entity recognizer backed by local inference"
-    private readonly recognizer: CachingEntityRecognizer
+    private readonly controller: LocalPiiController
 
     constructor(runtime?: IAgentRuntime) {
       super(runtime)
-      const routerEnabled = options.routerEnabled ?? (runtime ? isSettingEnabled(runtime, PII_ROUTER_ENABLED_SETTING) : false)
-      this.recognizer = createLocalPiiRecognizer(models, engine, { ...options, routerEnabled })
+      this.controller = shared ?? createLocalPiiController(models, engine, serviceOptions)
+      if (runtime !== undefined) this.controller.bindRuntime(runtime)
     }
 
     static async start(runtime: IAgentRuntime): Promise<LocalPiiRecognizerService> {
@@ -189,12 +308,44 @@ export function createLocalPiiRecognizerService(
     }
 
     getRecognizer(): PiiEntityRecognizer {
-      return this.recognizer
+      return this.controller.recognizer
+    }
+
+    isEnabled(): boolean {
+      return this.controller.isEnabled()
+    }
+
+    async setEnabled(enabled: boolean): Promise<void> {
+      await this.controller.setEnabled(enabled)
     }
 
     async stop(): Promise<void> {
-      this.recognizer.clear()
+      await this.controller.stop()
     }
+  }
+}
+
+const piiRecognizerServiceKey = serviceContractKey(
+  PII_ENTITY_RECOGNIZER_SERVICE,
+  (found): found is Service & Partial<PiiEntityRecognizerService> =>
+    typeof found === "object" && found !== null,
+)
+
+export function isLocalPiiEnabled(runtime: IAgentRuntime): boolean {
+  const existing = serviceOf(runtime, piiRecognizerServiceKey)
+  if (existing?.isEnabled !== undefined) return existing.isEnabled()
+  const explicit = parseOptionalBoolean(runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))
+  return explicit ?? isSettingEnabled(runtime, PII_SWAP_ENABLED_SETTING)
+}
+
+export async function setLocalPiiEnabled(runtime: IAgentRuntime, enabled: boolean): Promise<void> {
+  runtime.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, enabled)
+  const existing = serviceOf(runtime, piiRecognizerServiceKey)
+  const service = existing ?? (runtime.hasService(PII_ENTITY_RECOGNIZER_SERVICE)
+    ? await runPromise(Effect.catch(loadService(runtime, piiRecognizerServiceKey), () => Effect.succeed(null)))
+    : null)
+  if (service?.setEnabled !== undefined) {
+    await service.setEnabled(enabled)
   }
 }
 
