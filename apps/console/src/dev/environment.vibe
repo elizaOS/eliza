@@ -155,7 +155,7 @@ module node {
       spawned.send({ kind: "start", plugins: modules } satisfies ToAgent)
       spawned.on("message", (raw: unknown) => {
         const message = fromAgent(raw)
-        if (spawned !== child || message === undefined) return
+        if (closing || spawned !== child || message === undefined) return
         switch (message.kind) {
           case "invoke":
             return void server?.environments.agent.hot.handleInvoke(message.payload as HotPayload).then((answer) => toChild({ kind: "invoked", id: message.id, answer }))
@@ -239,7 +239,7 @@ module node {
     const plugin: Plugin = {
       name: "eliza-agent-dev",
       config: () => ({
-        server: { host: "localhost", fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "launch.json", "**/launch.json"] } },
+        server: { host: "127.0.0.1", fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "launch.json", "**/launch.json"] } },
         environments: {
           agent: {
             consumer: "server",
@@ -250,7 +250,13 @@ module node {
           },
         },
       }),
-      configureServer(devServer) {
+      async configureServer(devServer) {
+        const initial = server === undefined
+        modules = await Promise.all(plugins.map(async (name) => {
+          const resolved = await devServer.environments.agent.pluginContainer.resolveId(name, options.launch)
+          if (resolved === null) throw new Error(`${name} does not resolve from ${options.launch}`)
+          return { name, id: resolved.id }
+        }))
         server = devServer
         devServer.environments.client.hot.on("eliza:console", (_data: unknown, client: { send(payload: HotPayload): void }) => {
           const state = consoleState.runSync(Machine.use((current) => current.get()))
@@ -268,17 +274,15 @@ module node {
             response.end()
           })
         })
-        void Promise.all(plugins.map(async (name) => {
-          const resolved = await devServer.environments.agent.pluginContainer.resolveId(name, options.launch)
-          if (resolved === null) throw new Error(`${name} does not resolve from ${options.launch}`)
-          return { name, id: resolved.id }
-        })).then((resolved) => {
-          modules = resolved
-          spawnAgent()
-        })
+        if (initial) spawnAgent()
       },
-      async closeServer() {
+      async closeServer(context) {
         closing = true
+        const delays = Array.from(pending.values(), ({ fiber }) => fiber)
+        if (respawn !== undefined) delays.push(respawn)
+        await Effect.runPromise(Fiber.interruptAll(delays))
+        pending.clear()
+        respawn = undefined
         const running = child
         if (running !== undefined && running.exitCode === null && running.signalCode === null) {
           const exited = new Promise((done) => running.once("exit", done))
@@ -286,6 +290,12 @@ module node {
           const forceExit = Effect.runFork(Effect.delay(Effect.sync(() => running.kill("SIGKILL")), Duration.millis(5000)))
           await exited
           Effect.runFork(Fiber.interrupt(forceExit))
+        }
+        if (context?.reason === "restart") {
+          closing = false
+          restarting = false
+          restart("HostChanged")
+          return
         }
         await consoleState.dispose()
         rmSync(directory, { recursive: true, force: true })

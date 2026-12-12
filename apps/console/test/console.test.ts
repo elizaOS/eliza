@@ -1,12 +1,11 @@
 // spec/console/index.md, "Story: See each saved change reach my running agent"; spec/console/index.md, "Story: Reach my running agent only from my own console"
 import { cpSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
 import { chromium, type Page } from "playwright";
-import { expect, it } from "vitest";
+import { assert, expect, it, onTestFinished } from "vitest";
 import { serveConsole } from "../src/dev/environment.vibe";
 
 const consoleRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -43,8 +42,13 @@ function verdictOf(data: unknown) {
 }
 
 function scratchConsole(): string {
-  mkdirSync(join(consoleRoot, ".cache"), { recursive: true });
-  const scratch = mkdtempSync(join(consoleRoot, ".cache", "console-"));
+  const cache = join(consoleRoot, "../../.cache");
+  mkdirSync(cache, { recursive: true });
+  const workspace = mkdtempSync(join(cache, "console-"));
+  onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
+  symlinkSync(join(consoleRoot, "node_modules"), join(workspace, "node_modules"), "junction");
+  const scratch = join(workspace, "app");
+  mkdirSync(scratch);
   for (const entry of ["index.html", "vite.config.ts", "src", "gen"]) cpSync(join(consoleRoot, entry), join(scratch, entry), { recursive: true });
   const tsconfig = JSON.parse(readFileSync(join(consoleRoot, "tsconfig.json"), "utf8")) as Record<string, unknown>;
   writeFileSync(join(scratch, "tsconfig.json"), JSON.stringify({ ...tsconfig, extends: join(consoleRoot, "../../tsconfig.base.json") }));
@@ -67,19 +71,9 @@ function scratchConsole(): string {
   return scratch;
 }
 
-
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const probe = createNetServer().listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as AddressInfo;
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
-function call(port: number, path: string, headers: Record<string, string>, method = "GET", body?: unknown): Promise<Answer> {
+function call(url: string, path: string, headers: Record<string, string>, method = "GET", body?: unknown): Promise<Answer> {
   return new Promise((resolve, reject) => {
-    const sent = request({ host: "localhost", port, path, method, headers: { host: `localhost:${port}`, ...headers } }, (response) => {
+    const sent = request(new URL(path, url), { method, headers }, (response) => {
       const chunks: Buffer[] = [];
       response.on("data", (chunk: Buffer) => chunks.push(chunk));
       response.on("end", () => {
@@ -114,10 +108,10 @@ function hmrMessages(url: string, token: string) {
 
 it("A saved plugin swaps inside the running agent, keeping its conversations, and the console page takes each saved change without reloading (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/agent/plugins/profile.md, \"Story: Swap a listed plugin's code while the agent runs\"; spec/console/index.md, \"The proxy adds the bearer only for a same-origin caller holding the console session\"; spec/console/index.md, \"The launch token leaves the console server only in the launch frame and the proxied bearer\")", async () => {
   const scratch = scratchConsole();
-  const port = await freePort();
-  const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
+  const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port: 0 });
+  const url = server.resolvedUrls?.local[0];
+  assert(url);
   const browser = await chromium.launch();
-  const url = `http://localhost:${port}/`;
   const hmr = hmrMessages(url, server.config.webSocketToken);
   try {
     const up = (await hmr.next(hmr.agent("agentUp"))).data as { instance: string; epoch: number; plugins: string[] };
@@ -128,7 +122,8 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     await page.goto(url, { timeout: 300_000 });
     const [cookie] = await page.context().cookies();
     const session = { cookie: `${cookie.name}=${cookie.value}`, "sec-fetch-site": "same-origin" };
-    const write = { ...session, origin: `http://localhost:${port}`, "content-type": "application/json" };
+    const { origin, port, hostname } = new URL(url);
+    const write = { ...session, origin, "content-type": "application/json" };
     const plugins = page.getByRole("navigation", { name: "Plugins", exact: true }).and(page.locator(`${consoleStory}[data-quint="servedPlugins"]`));
     const plugin = plugins.getByRole("button", { name: fixtureName, exact: true }).and(page.locator(`${consoleStory}[data-quint="focusOn"]`));
     expect(await plugin.getAttribute("aria-pressed")).toBe("false");
@@ -142,21 +137,23 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       focused: await plugin.getAttribute("aria-pressed"),
     });
 
-    const conversation = await call(port, "/agent/api/conversations", write, "POST", { title: "Kept across swaps" });
+    const conversation = await call(url, "/agent/api/conversations", write, "POST", { title: "Kept across swaps" });
     const before = {
-      ping: (await call(port, "/agent/api/fixture/ping", session)).json,
-      instance: ((await call(port, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
+      ping: (await call(url, "/agent/api/fixture/ping", session)).json,
+      instance: ((await call(url, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
     };
     const refusals = await Promise.all([
-      call(port, "/agent/api/status", { ...session, "sec-fetch-site": "same-site", origin: "http://localhost:3999" }),
-      call(port, "/agent/api/status", {}),
-      call(port, "/agent/api/status", { ...session, "sec-fetch-site": "cross-site", origin: "http://192.168.1.9" }),
-      call(port, "/agent/api/status", { ...session, host: "evil.local" }),
-      call(port, "/agent/api/status", { "sec-fetch-site": "same-origin" }),
-      call(port, "/agent/api/conversations", { ...write, origin: "http://localhost:3999" }, "POST", { title: "Refused" }),
-      call(port, "/launch.json", session),
-      call(port, `/@fs${join(scratch, "launch.json")}`, session),
-      call(port, `/@fs${join(directory, "state", readdirSync(join(directory, "state"), { recursive: true, withFileTypes: true }).find((entry) => entry.isFile())?.name ?? "")}`, session),
+      call(url, "/agent/api/status", { ...session, "sec-fetch-site": "same-site", origin: "http://localhost:3999" }),
+      call(url, "/agent/api/status", {}),
+      call(url, "/agent/api/status", { ...session, "sec-fetch-site": "cross-site", origin: "http://192.168.1.9" }),
+      call(url, "/agent/api/status", { ...session, host: "evil.local" }),
+      call(url, "/agent/api/status", { "sec-fetch-site": "same-origin" }),
+      call(url, "/agent/api/conversations", { ...write, origin: "http://localhost:3999" }, "POST", { title: "Refused" }),
+      call(url, "/agent/api/conversations", { ...write, origin: `http://${hostname}:3999` }, "POST", { title: "Refused" }),
+      call(url, "/agent/api/conversations", { ...write, origin: `http://localhost:${port}` }, "POST", { title: "Refused" }),
+      call(url, "/launch.json", session),
+      call(url, `/@fs${join(scratch, "launch.json")}`, session),
+      call(url, `/@fs${join(directory, "state", readdirSync(join(directory, "state"), { recursive: true, withFileTypes: true }).find((entry) => entry.isFile())?.name ?? "")}`, session),
     ]);
 
     writeFileSync(join(scratch, "src/Console.tsx"), readFileSync(join(scratch, "src/Console.tsx"), "utf8").replace("`Epoch ${link.epoch}`", "`Agent epoch ${link.epoch}`"));
@@ -181,9 +178,9 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const v2 = verdictOf((await swapped).data);
     await changes(page).getByText(/generation 2/).waitFor({ timeout: 60_000 });
     const after = {
-      ping: (await call(port, "/agent/api/fixture/ping", session)).json,
-      instance: ((await call(port, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
-      conversations: JSON.stringify((await call(port, "/agent/api/conversations", session)).json).includes("Kept across swaps"),
+      ping: (await call(url, "/agent/api/fixture/ping", session)).json,
+      instance: ((await call(url, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
+      conversations: JSON.stringify((await call(url, "/agent/api/conversations", session)).json).includes("Kept across swaps"),
     };
 
     const unloaded = hmr.next(hmr.agent("notLoaded"));
@@ -193,7 +190,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const claimed = hmr.next(hmr.agent("swapDone"));
     writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(3, "/api/conversations/fixture"));
     const claim = verdictOf((await claimed).data);
-    const stillV2 = (await call(port, "/agent/api/fixture/ping", session)).json;
+    const stillV2 = (await call(url, "/agent/api/fixture/ping", session)).json;
 
     const returning = await browser.newPage();
     await returning.goto(url);
@@ -227,7 +224,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       up: true,
       conversation: 201,
       before: { pong: 1 },
-      refusals: [403, 403, 403, 403, 403, 403, 403, 403, 403],
+      refusals: [403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403],
       allowOrigin: 0,
       v2: { type: "swapDone", name: fixtureName, verdict: { tag: "Swapped", name: fixtureName, generation: 2 } },
       after: { ping: { pong: 2 }, instance: before.instance, conversations: true },
@@ -241,12 +238,26 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       afterTokens: { loaded: "first", filter: "fixture", focused: "true" },
       reportsHoldNoPathOrToken: true,
     });
+
+    const restored = hmr.next(hmr.agent("swapDone"));
+    writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(4));
+    await restored;
+    await page.close();
+    await server.restart();
+    expect(existsSync(directory)).toBe(true);
+    const reconnected = await browser.newPage();
+    await reconnected.goto(url);
+    await reconnected.getByRole("button", { name: fixtureName, exact: true }).waitFor({ timeout: 120_000 });
+    const ping = async () => (await call(url, "/agent/api/fixture/ping", session)).json;
+    expect(await ping()).toEqual({ pong: 4 });
+    expect(JSON.stringify((await call(url, "/agent/api/conversations", session)).json)).toContain("Kept across swaps");
+    writeFileSync(join(scratch, "fixture/index.js"), fixturePlugin(5));
+    await expect.poll(ping, { timeout: 60_000 }).toEqual({ pong: 5 });
   } finally {
     hmr.close();
     await browser.close();
     await server.close();
     expect(existsSync(directory)).toBe(false);
-    rmSync(scratch, { recursive: true, force: true });
   }
 }, 900_000);
 
@@ -255,10 +266,10 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
   const launch = join(scratch, "launch.json");
   const document = JSON.parse(readFileSync(launch, "utf8")) as Record<string, unknown>;
   writeFileSync(launch, JSON.stringify({ ...document, schema: 0 }));
-  const port = await freePort();
   const root = pathToFileURL(scratch + "/");
-  const { server } = await serveConsole({ root, launch: pathToFileURL(launch), port });
-  const url = "http://localhost:" + port + "/";
+  const { server } = await serveConsole({ root, launch: pathToFileURL(launch), port: 0 });
+  const url = server.resolvedUrls?.local[0];
+  assert(url);
   const hmr = hmrMessages(url, server.config.webSocketToken);
   const exited = hmr.agent("agentExited");
   const down = hmr.next((message) => exited(message) && hmr.seen.filter(exited).length === 5);
@@ -279,7 +290,6 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
     hmr.close();
     await browser.close();
     await server.close();
-    rmSync(scratch, { recursive: true, force: true });
   }
 }, 180_000);
 
@@ -300,8 +310,7 @@ process.on("message", () => {})
 process.stdin.resume()
 writeFileSync(${JSON.stringify(ready)}, "")
 `);
-  const port = await freePort();
-  const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
+  const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port: 0 });
   let shutdown: Promise<void> | undefined;
   try {
     await expect.poll(() => existsSync(ready), { interval: 100, timeout: 60_000 }).toBe(true);
@@ -313,6 +322,5 @@ writeFileSync(${JSON.stringify(ready)}, "")
   } finally {
     const closing = shutdown ?? server.close();
     await Effect.runPromise(Effect.timeoutOption(Effect.promise(() => closing.catch(() => undefined)), Duration.seconds(65)));
-    rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
