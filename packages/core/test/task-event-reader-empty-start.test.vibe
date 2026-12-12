@@ -1,0 +1,49 @@
+// spec/core/taskEventReader.md, "A generation owns its pending read and every publish boundary rechecks it"
+import { assert, it } from "@effect/vitest"
+import { TaskEventReader } from "../src/messaging/task-events.vibe"
+
+it("starting a task event reader with an empty task id stops it instead of throwing (spec/core/taskEventReader.md, \"A generation owns its pending read and every publish boundary rechecks it\")", async () => {
+  let reads = 0
+  const reader = new TaskEventReader({
+    pollIntervalMs: 60000,
+    changed: () => undefined,
+    read: async () => {
+      reads += 1
+      return {
+        events: [{
+          schemaVersion: 1,
+          eventId: "task-1#0",
+          taskId: "task-1",
+          sequence: 0,
+          epoch: 0,
+          kind: "create",
+          at: 0,
+          status: "active",
+        }],
+        cursor: 0,
+        hasMore: false,
+        task: {
+          id: "task-1",
+          revision: 0,
+          epoch: 0,
+          status: "active",
+          hasUnknownOutcome: false,
+        },
+      }
+    },
+  })
+  await reader.start("")
+  assert.strictEqual(reads, 0)
+  await reader.start("task-1")
+  assert.strictEqual(reads, 1)
+  await reader.start("")
+  assert.strictEqual(reads, 1)
+  let rejected = false
+  try {
+    await reader.start("bad id!")
+  } catch {
+    rejected = true
+  }
+  assert.strictEqual(rejected, true)
+  reader.stop()
+})
