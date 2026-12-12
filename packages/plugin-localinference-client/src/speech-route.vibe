@@ -31,9 +31,9 @@ const connectFailures = new Set(["voice-stt-connect", "voice-tts-connect", "voic
 
 export function serviceLimitOf(limit: ObservedLimit | undefined, nowMs: number): ServiceLimit {
   if (limit === undefined) return { tag: "NoServiceLimit" }
-  if (typeof limit.resetsAt === "number" && limit.resetsAt > nowMs) return { tag: "LimitedUntil", untilMs: limit.resetsAt }
-  const observedAt = typeof limit.observedAt === "number" ? limit.observedAt : nowMs
-  if (typeof limit.retryAfterMs === "number") return { tag: "LimitedUntil", untilMs: observedAt + limit.retryAfterMs }
+  if (typeof limit.resetsAt === "number" && Number.isFinite(limit.resetsAt) && limit.resetsAt > nowMs) return { tag: "LimitedUntil", untilMs: limit.resetsAt }
+  const observedAt = typeof limit.observedAt === "number" && Number.isFinite(limit.observedAt) ? limit.observedAt : nowMs
+  if (typeof limit.retryAfterMs === "number") return { tag: "LimitedUntil", untilMs: observedAt + (Number.isFinite(limit.retryAfterMs) && limit.retryAfterMs >= 0 ? limit.retryAfterMs : untimedRateLimitMs) }
   if (limit.kind === "rate-limited") return { tag: "LimitedUntil", untilMs: observedAt + untimedRateLimitMs }
   return limit.resetsAt == null ? { tag: "LimitedUntilCleared" } : { tag: "NoServiceLimit" }
 }
