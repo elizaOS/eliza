@@ -1,0 +1,13 @@
+// spec/os/android/deletionWindow.md, "A record waiting in its window is hidden from its list only while queued with its clock intact"
+import { assert, it } from "@effect/vitest"
+import { hiddenRecords } from "../../src/bridges/deletion-window.vibe"
+import type { DeferredDeletionEntry } from "../../src/bridges/deletion-window.vibe"
+
+it("an empty deletion record hides no list row (spec/os/android/deletionWindow.md, \"A record waiting in its window is hidden from its list only while queued with its clock intact\")", () => {
+  const entry = (record: string): DeferredDeletionEntry => ({
+    id: "op-1", kind: "MessageRecord", phase: "Queued", window: "WindowOpen",
+    hold: "NotHeld", expiresAt: null, title: null, record,
+  })
+  assert.deepStrictEqual([...hiddenRecords([entry("")], "message")], [])
+  assert.deepStrictEqual([...hiddenRecords([entry("row-1")], "message")], ["row-1"])
+})
