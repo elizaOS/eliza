@@ -658,3 +658,30 @@ eb216c57ab. node vibestack/spec.ts conformance localInference__models exited 0.
 ✓ traces    packages/plugin-localinference: test/drivers/localInference__models.ts: 2 saved counterexamples, 64 model paths, 7 journeys, 1000 walks of seed 1 (13/13 transitions accepted, 13/13 refused) agree with spec/localInference/models.md
 The two embedded selftests passed. Upstream 92f942b changed the double-target CLI regression from exit 0 to 2. The template check passed and all four template stories had valid passing receipts.
 The earlier host build subsequently completed all eight tasks. The package-filter rerun passed.
+
+5830d63a7e. Updated integration after the cargo, browser host, task and consumer changes. 167 items reviewed, 42 documents. No further prose or model delta against 538e62434a.
+a86deba019. Reproduction: active returned after a resumed task had reached done. The live ACP regression now sees done in stored state, the thread and planner. The package passed 81 tests.
+2fb0f0f5e8. Native shell version-only checks now carry no verification receipt. All 90 package tests passed. Actual zero-exit commands that reported a passed check before the correction:
+node --test -v
+pnpm exec vitest -v
+pnpm exec eslint -v
+pnpm exec tsc -b --dry packages/plugin-coding-tools/tsconfig.json
+pnpm exec tsc -b -d packages/plugin-coding-tools/tsconfig.json
+Uncached story passed in 90553 ms including discovery. spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+Uncached story passed in 37031 ms including discovery. spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"
+Uncached story passed in 196884 ms including discovery. spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"
+phone consumer host tests passed: 23
+reminders consumer host tests passed: 10
+messages consumer host tests passed: 9
+media consumer host tests passed: 5
+browsersurface consumer host tests passed: 2
+The consumer contract run hit its 300 s coordinator limit first. The rerun allowed 1500 s at the coordinator and left per-case deadlines in place.
+a3a82b332f. A stale malformed parcel caused an extra unbind. The same journey now keeps the current page ticket live and still rejects malformed current pixels.
+f56430a30e. Generated browser instrumentation APK SHA256 c8cf6e96257942f2d3785e02a58af19945b21b3d17c5c8b41d5b65d339c061c5. API 36. The first run had three failures including dimmed pixels under a system dialog. A retry exposed the repeated synthetic down time. With distinct gesture times and matching navigation scale, the 33 installed tests passed.
+eadceff63f. Missing cargo-deny coverage previously stopped at a missing clippy-driver. The focused test now reaches its intended assertion. Upstream Rust and polyglot selection passed 56 tests with two skips. Downstream Rust file passed 18 tests with one skip.
+Upstream #473 passed 49 of 49 local tasks. #474 passed 26 hosted jobs with 3 skips. Both merged trees have no tracked product references.
+02b9939b97. Three selftests passed including cache identity, hook installation and the end-to-end tool commands.
+The 538e62434a acceptance attempt did not record sign-off. Its two non-review failures were the Rust fixture and console exploration. No proof requirement was lowered. The updated trace lists five incomplete links and one model-only story. All 104 coding-related stories still have links.
+673d866ac4. A competing IPv4 listener could be selected while the console served the app on IPv6. This reproduced the no-actions error. The original failure lacked the chosen origin. A separate session exposed state loss under server.restart().
+The console now pins its own address. The port collision fixture recorded zero requests to the unrelated service. All three console tests passed concurrently with 317 Bombadil actions in 60 seconds. The next plugin swap preserved the conversation after restart and the final close removed its private directory.
+This head has the same 167 reviewed items and story coverage as 5830d63a7e. All 104 coding-related stories have trace links. No sign-off result is implied by coverage.
