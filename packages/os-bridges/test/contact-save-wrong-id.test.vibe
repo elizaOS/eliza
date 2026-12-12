@@ -1,0 +1,12 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"
+import { assert, it } from "@effect/vitest"
+import { parseContactSave } from "../src/bridges/contacts.vibe"
+
+it.effect("a save reply for an update must name the reviewed contact (spec/os/android/contacts.md, 'Story: Read my contacts only while I am looking at them')", () =>
+  effect {
+    const version = "a".repeat(64)
+    const ok = try parseContactSave({ status: "saved", id: "5", version }, "5" as never)
+    assert.strictEqual(ok.status, "saved")
+    const wrong = parseContactSave({ status: "saved", id: "6", version }, "5" as never) catch (failure) => failure._tag
+    assert.strictEqual(wrong, "MalformedContactReply")
+  })
