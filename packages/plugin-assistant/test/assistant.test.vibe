@@ -1272,6 +1272,18 @@ it.effect('Check-ins come at the times I chose: the morning one at eight until I
   }
 })
 
+it.effect('A check-in task left unrecorded by a failed reconcile is adopted on the retry, not dismissed into switching the slot off (spec/assistant/checkin.md, "Story: Check in on me at the times I chose")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    seen.tasks.set("task-1", { taskId: "task-1", kind: checkinKind, promptInstructions: "Morning check-in", trigger: { kind: "cron", expression: "30 7 * * *", tz: "America/New_York" }, metadata: { checkin: "morning" }, status: "Scheduled", revision: 1, key: "checkin:morning" })
+    const chosen = try setCheckinTimes({ morning: "07:30", night: "22:00" }, "r1")
+    try reconcileCheckins("r2")
+    try reconcileCheckins("r3")
+    try equal([chosen.success, try checkinSchedules(), rowsOf(seen, checkinKind).map((row) => [row.metadata.checkin, row.status])],
+      [true, { morning: "07:30", night: "22:00" }, [["morning", "Scheduled"], ["night", "Scheduled"]]])
+  }
+})
+
 it.effect(`Brief me on my morning, evening or week: the kind and days are the planner's reading of my words, a choice outside the lists counts as none, an unnamed brief follows my clock, a weekly one covers seven days, every source is told or said unchecked, and only the evening one recaps what I finished today (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone")`, effect () => {
   const { runtime, prompts } = ownerTurnRuntime()
   const owner = "00000000-0000-4000-8000-000000000001" as UUID
