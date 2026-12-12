@@ -110,7 +110,6 @@ export effect function enableFocus(request: FocusRequest) {
   const targets = try installedTargets(backend, request.blockKind, requested)
   provide stored(key) {
     const gate = try Machine
-    try expireDue(gate, backend, try gate.get(), now)
     const block = try gate.receive({
       type: "requestBlock",
       ownerId: request.ownerId,

@@ -80,6 +80,7 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
           return (Effect.provide(effect {
             const now = try Clock.currentTimeMillis
             const deadline = now + input.durationMinutes * 60_000
+            try reconcileFocus(owner.ownerId, input.blockKind)
             const applied = try enableFocus({
               ownerId: From.owner(owner.ownerId),
               blockKind: input.blockKind,
