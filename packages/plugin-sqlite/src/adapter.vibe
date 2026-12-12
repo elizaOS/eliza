@@ -83,10 +83,22 @@ module node {
     return draft
   }
 
+  function canonicalJson(value: unknown): string | undefined {
+    if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry) ?? "null").join(",")}]`
+    if (typeof value === "object" && value !== null) {
+      const entries = Object.entries(value)
+        .map(([key, entry]) => [key, canonicalJson(entry)] as const)
+        .filter((entry): entry is readonly [string, string] => entry[1] !== undefined)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${entry}`).join(",")}}`
+    }
+    return JSON.stringify(value)
+  }
+
   function objectMatches(value: Record<string, unknown> | undefined, criteria: Record<string, unknown> | undefined): boolean {
     if (!criteria) return true
     if (!value) return false
-    return Object.entries(criteria).every(([k, expected]) => JSON.stringify(value[k]) === JSON.stringify(expected))
+    return Object.entries(criteria).every(([k, expected]) => canonicalJson(value[k]) === canonicalJson(expected))
   }
 
   function decodeJson<T>(raw: unknown): T {
