@@ -90,63 +90,71 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
   },
   handle: {
     Send: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const res = await service.sendConnectorMessage({ channelId: input.channelId, text: input.text, accountId })
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const res = await service.sendConnectorMessage({ channelId, text: input.text, accountId })
       return res.ok
-        ? { text: `Sent ${res.messageIds.length} message part(s) to ${input.channelId}.`, data: { messageIds: [...res.messageIds] }, filed: [] }
+        ? { text: `Sent ${res.messageIds.length} message part(s) to ${channelId}.`, data: { messageIds: [...res.messageIds] }, filed: [] }
         : { refused: res.error ?? "Failed to send Discord message." }
     }),
     Edit: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const messageId = nonEmpty(input.messageId)
       const text = nonEmpty(input.text)
       if (!messageId || !text) return { refused: "edit requires messageId and text." }
-      const ok = await service.editConnectorMessage(input.channelId, messageId, text, accountId)
+      const ok = await service.editConnectorMessage(channelId, messageId, text, accountId)
       return ok ? { text: `Edited message ${messageId}.`, filed: [] } : { refused: "Failed to edit message." }
     }),
     Delete: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const messageId = nonEmpty(input.messageId)
       if (!messageId) return { refused: "delete requires messageId." }
-      const ok = await service.deleteConnectorMessage(input.channelId, messageId, accountId)
+      const ok = await service.deleteConnectorMessage(channelId, messageId, accountId)
       return ok ? { text: `Deleted message ${messageId}.`, filed: [] } : { refused: "Failed to delete message." }
     }),
     React: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const messageId = nonEmpty(input.messageId)
       const emoji = nonEmpty(input.emoji)
       if (!messageId || !emoji) return { refused: "react requires messageId and emoji." }
-      const ok = await service.reactConnectorMessage(input.channelId, messageId, emoji, accountId)
+      const ok = await service.reactConnectorMessage(channelId, messageId, emoji, accountId)
       return ok ? { text: `Reacted with ${emoji} on ${messageId}.`, filed: [] } : { refused: "Failed to react." }
     }),
     Pin: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const messageId = nonEmpty(input.messageId)
       if (!messageId) return { refused: "pin requires messageId." }
-      const ok = await service.pinConnectorMessage(input.channelId, messageId, accountId)
+      const ok = await service.pinConnectorMessage(channelId, messageId, accountId)
       return ok ? { text: `Pinned message ${messageId}.`, filed: [] } : { refused: "Failed to pin message." }
     }),
     ReadHistory: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 15, 50))
-      const msgs = await service.fetchConnectorMessages({ channelId: input.channelId, limit, accountId })
+      const msgs = await service.fetchConnectorMessages({ channelId, limit, accountId })
       const lines = msgs.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No recent messages.", data: { count: msgs.length }, filed: [] }
     }),
     Search: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const query = nonEmpty(input.query)
       if (!query) return { refused: "search requires query." }
       const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 10, 25))
-      const matches = await service.searchConnectorMessages({ channelId: input.channelId, query, limit, accountId })
+      const matches = await service.searchConnectorMessages({ channelId, query, limit, accountId })
       const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
       return { text: lines.join("\n") || "No matching messages.", data: { count: matches.length }, filed: [] }
     }),
     CreateThread: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const name = nonEmpty(input.name)
       if (!name) return { refused: "create_thread requires name." }
-      const created = await service.createConnectorThread({ channelId: input.channelId, name, messageId: maybeText(input.messageId), accountId })
+      const created = await service.createConnectorThread({ channelId, name, messageId: maybeText(input.messageId), accountId })
       return created
         ? { text: `Created thread "${created.name}" (${created.id}).`, data: { id: created.id, name: created.name }, filed: [] }
         : { refused: "Failed to create thread." }
@@ -203,16 +211,18 @@ export const discordServerAction: Action = defineAction(discordServer, {
       return { text, data: { count: channels.length }, filed: [] }
     }),
     GetUser: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.userId)) return { refused: "get_user requires a valid snowflake userId." }
-      const user = await service.getConnectorUser(input.userId, accountId)
+      const userId = normalizeSnowflake(input.userId)
+      if (!userId) return { refused: "get_user requires a valid snowflake userId." }
+      const user = await service.getConnectorUser(userId, accountId)
       return user
         ? { text: `${user.displayName} (@${user.username}, ${user.id})`, data: { ...user }, filed: [] }
         : { refused: "Discord user not found." }
     }),
     GetChannelInfo: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
-      if (!isValidSnowflake(input.channelId)) return { refused: "get_channel_info requires a valid snowflake channelId." }
-      const topic = await service.getChannelTopic(input.channelId, accountId)
-      return { text: `Channel ${input.channelId}: topic=${topic ?? "(none)"}`, data: { channelId: input.channelId, topic: topic ?? "" }, filed: [] }
+      const channelId = normalizeSnowflake(input.channelId)
+      if (!channelId) return { refused: "get_channel_info requires a valid snowflake channelId." }
+      const topic = await service.getChannelTopic(channelId, accountId)
+      return { text: `Channel ${channelId}: topic=${topic ?? "(none)"}`, data: { channelId, topic: topic ?? "" }, filed: [] }
     }),
     ManageServer: async (input, { runtime, message }) => withService(runtime, input.accountId, async (service, accountId) => {
       const verb = normalizeGuildManagementOperation(input.operation)

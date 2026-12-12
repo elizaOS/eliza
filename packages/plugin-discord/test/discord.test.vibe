@@ -315,17 +315,19 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     ]
     const actionRuntimeBase = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
     const stubService = new DiscordService(actionRuntimeBase)
-    stubService.fetchConnectorMessages = async () => stubMessages
-    stubService.searchConnectorMessages = async () => stubMessages
+    const seenChannelIds: string[] = []
+    stubService.fetchConnectorMessages = async (params: { channelId: string }) => { seenChannelIds.push(params.channelId); return stubMessages }
+    stubService.searchConnectorMessages = async (params: { channelId: string }) => { seenChannelIds.push(params.channelId); return stubMessages }
     const actionRuntime = try makeRuntime(
       { DISCORD_APPLICATION_ID: "123456789012345678" },
       { discord: stubService },
     )
-    const historyRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: "800000000000000001" } }))
+    const historyRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: " 800000000000000001 " } }))
     const searchRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "x" } }))
     try Effect.try(() => {
       assert.isTrue(historyRes.success)
       assert.isTrue(searchRes.success)
+      assert.deepStrictEqual(seenChannelIds, ["800000000000000001", "800000000000000001"])
       const expected = `[msg-1] Alice: ${"x".repeat(239)}\n[msg-2] Bob: ${"y".repeat(240)}`
       assert.strictEqual(historyRes.text, expected)
       assert.strictEqual(searchRes.text, expected)
