@@ -1,0 +1,24 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { WalletActivity, WalletHoldings, WalletRequests, WalletStatus } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a wallet status, holdings, requests, or activity naming one account, asset, request, or operation twice (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', effect () => {
+  const account = { family: "evm", address: "0x0000000000000000000000000000000000000001", connected: true, chainId: "1", network: "Ethereum", nativeSymbol: "ETH", nativeDecimals: 18, canSend: true }
+  const status = { custody: "ready", canHold: true, accounts: [account], importedKeys: [{ family: "evm", address: account.address }] }
+  const holding = { family: "evm", chainId: "1", asset: "ETH", symbol: "ETH", decimals: 18, atomicUnits: "1000" }
+  const holdings = { holdings: [holding], unread: ["solana"] }
+  const request = { id: 1, family: "evm", asset: "ETH", symbol: "ETH", recipient: "0x0000000000000000000000000000000000000002", amount: "1", asker: "owner" }
+  const operation = { intentId: "intent-1", family: "evm", chainId: "1", asset: "ETH", symbol: "ETH", decimals: 18, atomicUnits: "1000", recipient: request.recipient, maximumFee: "10", reservedAt: 1700000000000, status: "pending", operationRef: "op-1" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(WalletStatus)(status)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, accounts: [account, account] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletStatus)({ ...status, importedKeys: [status.importedKeys[0], status.importedKeys[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletHoldings)(holdings)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletHoldings)({ ...holdings, holdings: [holding, holding] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletHoldings)({ ...holdings, unread: ["evm", "evm"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletRequests)({ requests: [request] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletRequests)({ requests: [request, request] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletActivity)({ operations: [operation] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletActivity)({ operations: [operation, operation] })._tag, "None")
+  })
+})

@@ -20,11 +20,14 @@ export schema WalletKeyAddress {
   readonly address: string
 }
 
+const DistinctWalletAccounts = Schema.Array(WalletAccount).check(Schema.makeFilter((accounts: ReadonlyArray<{ readonly family: string; readonly address: string }>) => new Set(accounts.map((account) => `${account.family}:${account.address}`)).size === accounts.length))
+const DistinctWalletKeys = Schema.Array(WalletKeyAddress).check(Schema.makeFilter((keys: ReadonlyArray<{ readonly family: string; readonly address: string }>) => new Set(keys.map((key) => `${key.family}:${key.address}`)).size === keys.length))
+
 export schema WalletStatus {
   readonly custody: CustodyState
   readonly canHold: boolean
-  readonly accounts: readonly WalletAccount[]
-  readonly importedKeys?: readonly WalletKeyAddress[]
+  readonly accounts: DistinctWalletAccounts
+  readonly importedKeys?: DistinctWalletKeys
 }
 
 // spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
@@ -88,9 +91,12 @@ export schema WalletHolding {
   readonly atomicUnits: string
 }
 
+const DistinctWalletHoldings = Schema.Array(WalletHolding).check(Schema.makeFilter((holdings: ReadonlyArray<{ readonly family: string; readonly chainId: string; readonly asset: string }>) => new Set(holdings.map((holding) => `${holding.family}:${holding.chainId}:${holding.asset}`)).size === holdings.length))
+const DistinctUnreadFamilies = Schema.Array(WalletFamilyName).check(Schema.isUnique())
+
 export schema WalletHoldings {
-  readonly holdings: readonly WalletHolding[]
-  readonly unread: readonly WalletFamilyName[]
+  readonly holdings: DistinctWalletHoldings
+  readonly unread: DistinctUnreadFamilies
   readonly account?: WalletKeyAddress
 }
 
@@ -114,8 +120,10 @@ export schema WalletRequestRow {
   readonly asker: "owner" | "agent"
 }
 
+const DistinctWalletRequests = Schema.Array(WalletRequestRow).check(Schema.makeFilter((requests: ReadonlyArray<{ readonly id: number }>) => new Set(requests.map((request) => request.id)).size === requests.length))
+
 export schema WalletRequests {
-  readonly requests: readonly WalletRequestRow[]
+  readonly requests: DistinctWalletRequests
 }
 
 export schema WalletQuote {
@@ -181,8 +189,10 @@ export schema WalletOperation {
   readonly service?: string
 }
 
+const DistinctWalletOperations = Schema.Array(WalletOperation).check(Schema.makeFilter((operations: ReadonlyArray<{ readonly intentId: string }>) => new Set(operations.map((operation) => operation.intentId)).size === operations.length))
+
 export schema WalletActivity {
-  readonly operations: readonly WalletOperation[]
+  readonly operations: DistinctWalletOperations
 }
 
 export schema WalletSpendLimits {
