@@ -245,6 +245,9 @@ effect function actionParameterSchemaToJsonSchema(
   if (schema.pattern !== undefined) {
     jsonSchema.pattern = schema.pattern
   }
+  if (schema.maxItems !== undefined) {
+    jsonSchema.maxItems = schema.maxItems
+  }
 
   if (schema.type === "object") {
     const properties: Record<string, JsonSchema> = {}

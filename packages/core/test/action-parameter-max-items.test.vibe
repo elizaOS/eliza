@@ -1,0 +1,19 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, it } from "@effect/vitest"
+import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
+
+it("enforces a declared maxItems bound on array action parameters (spec/core/actionPlanning.md, \"Only a registered action with valid arguments and a permitted role is invoked\")", () => {
+  const action = {
+    name: "TAG",
+    parameters: [{
+      name: "tags",
+      required: true,
+      schema: { type: "array", items: { type: "string" }, maxItems: 2 },
+    }],
+  } as never
+  const result = validateToolArgsOrThrow(action, { tags: ["a", "b", "c"] })
+  assert.strictEqual(result.valid, false)
+  assert.isTrue(result.errors.some((e) => e.includes("maximum 2")))
+  const ok = validateToolArgsOrThrow(action, { tags: ["a", "b"] })
+  assert.strictEqual(ok.valid, true)
+})
