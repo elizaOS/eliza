@@ -1,0 +1,13 @@
+// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"
+import { assert, it } from "@effect/vitest"
+import { readingLabelOf, truncateCodePoints } from "../src/screen/reading.vibe"
+
+it('Bound reading truncation and fall back for a blank page label (spec/browser/screen/reading.md, Review an excerpt to ask about)', () => {
+  assert.strictEqual(truncateCodePoints("hello", -1), "")
+  assert.strictEqual(truncateCodePoints("hello", Number.NaN), "")
+  assert.strictEqual(truncateCodePoints("hello", 2.9), "he")
+  assert.strictEqual(truncateCodePoints("a\u{1f600}b", 2), "a\u{1f600}")
+  assert.strictEqual(readingLabelOf("   ", "Untitled page"), "Untitled page")
+  assert.strictEqual(readingLabelOf("  Example Title  ", "Untitled page"), "Example Title")
+  assert.strictEqual(readingLabelOf(undefined, "Untitled page"), "Untitled page")
+})
