@@ -774,3 +774,17 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })
+
+it.effect(`WAV decoding stays inside the declared RIFF chunk (spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route")`, () => effect {
+  const wav = encodeWav({ sampleRate: 16000, samples: new Float32Array([0, 0.5, -0.5]) })
+  assert.strictEqual(decodeWav(wav)?.samples.length, 3)
+  // Declare the RIFF chunk over after the fmt chunk (offset 36), leaving
+  // the data chunk as trailing bytes outside the file's own boundary.
+  const bounded = new Uint8Array(wav)
+  new DataView(bounded.buffer).setUint32(4, 28, true)
+  assert.isUndefined(decodeWav(bounded))
+  // Streaming writers leave 0xffffffff as the unknown final size.
+  const streamed = new Uint8Array(wav)
+  new DataView(streamed.buffer).setUint32(4, 0xffffffff, true)
+  assert.strictEqual(decodeWav(streamed)?.samples.length, 3)
+})
