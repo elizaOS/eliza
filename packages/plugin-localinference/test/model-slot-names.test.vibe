@@ -1,0 +1,17 @@
+// spec/localInference/models.md, "Story: Run a model of my choice on my device"
+import { assert, it } from "@effect/vitest"
+import { modelNamed } from "../src/catalog.vibe"
+import { slotNamed } from "../src/models.vibe"
+
+it('Read a catalog model or slot named in any case or padded (spec/localInference/models.md, Run a model of my choice on my device)', () => {
+  assert.strictEqual(modelNamed("eliza-1-2b")?.name, "eliza-1-2b")
+  assert.strictEqual(modelNamed(" Eliza-1-2B ")?.name, "eliza-1-2b")
+  assert.strictEqual(modelNamed("BGE-SMALL-EN-V1.5")?.name, "bge-small-en-v1.5")
+  assert.isUndefined(modelNamed("unknown"))
+  assert.isUndefined(modelNamed("  "))
+  assert.strictEqual(slotNamed("TEXT_SMALL"), "TextSmallSlot")
+  assert.strictEqual(slotNamed("text_small"), "TextSmallSlot")
+  assert.strictEqual(slotNamed(" Text_Embedding "), "EmbeddingSlot")
+  assert.isUndefined(slotNamed("unknown"))
+  assert.isUndefined(slotNamed("  "))
+})
