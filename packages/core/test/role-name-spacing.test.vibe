@@ -1,0 +1,9 @@
+// spec/core/roles.md, "Resolved roles rank from guest to owner"
+import { assert, it } from "@effect/vitest"
+import { hasAtLeastRole } from "../src/access-control/role-primitives.vibe"
+
+it("a padded role name ranks as that role (spec/core/roles.md, \"Resolved roles rank from guest to owner\")", () => {
+  assert.strictEqual(hasAtLeastRole(" admin ", "ADMIN"), true)
+  assert.strictEqual(hasAtLeastRole("guest", "ADMIN"), false)
+  assert.strictEqual(hasAtLeastRole(undefined, "ADMIN"), false)
+})
