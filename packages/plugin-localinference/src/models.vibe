@@ -78,6 +78,8 @@ export interface LocalModelsApi {
   embeddingModel(): (InstalledModel | undefined)!!
   piiRouterModel(): (InstalledModel | undefined)!!
   piiDetectorModel(): (InstalledModel | undefined)!!
+  withPii<A, E, R>(work: A!E!R): A!E!R
+  onPiiChange(listener: () => void): () => void
   textModel(): (InstalledModel | undefined)!!
   close(): void!!
 }
@@ -233,12 +235,6 @@ function modelsView(state: LocalModels, catalog: Catalog, unreadable: string | u
   }
 }
 
-function defaultSlotModel(state: LocalModels, catalog: Catalog, slot: ModelSlot, match: (model: CatalogModel) => boolean): CatalogId | undefined {
-  if (assignedTo(state, slot) !== "") return undefined
-  const found = Object.values(catalog).find((model) => match(model) && installed(state, model.id))
-  return found !== undefined && canAssignModel(state, slot, found.id) ? found.id : undefined
-}
-
 function assignedInstalledId(state: LocalModels, slot: ModelSlot): CatalogId | undefined {
   const assigned = assignedTo(state, slot)
   return isCatalogId(assigned) && installed(state, assigned) ? assigned : undefined
@@ -264,6 +260,10 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   const fibers = new Map<CatalogId, Fiber.Fiber<void, never>>()
   let loading: Fiber.Fiber<void, never> | undefined = undefined
   const lock = Semaphore.makeUnsafe(1)
+  const piiListeners = new Set<() => void>()
+  const notifyPiiChange = () => {
+    for (const listener of piiListeners) listener()
+  }
   const directoryOf = (model: CatalogModel) => model.source.kind === "pinned" ? modelsDirectory : path.join(modelsDirectory, model.name)
 
   const readText = (file: string) => read(fs.readFileString(file))
@@ -390,11 +390,17 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     try change({ type: "finishDownload", modelId: model.id, digestMatches: true, evalsPassed: true })
   }
 
+  effect function assignDefault(slot: ModelSlot, matches: (model: CatalogModel) => boolean) {
+    const state = try models.get()
+    if (assignedTo(state, slot) !== "") return
+    const model = Object.values(catalog).find((entry) => matches(entry) && canAssignModel(state, slot, entry.id))
+    if (model === undefined || (assignmentsText.kind !== "absent" && installed(start, model.id))) return
+    change({ type: "assignModel", slot, modelId: model.id }) catch () => undefined
+  }
+
   for (const model of Object.values(catalog)) (adoptStaged(model) catch () => undefined)
-  const embedderId = defaultSlotModel(try models.get(), catalog, "EmbeddingSlot", (model) => model.embedding !== undefined)
-  if (embedderId !== undefined) (change({ type: "assignModel", slot: "EmbeddingSlot", modelId: embedderId }) catch () => undefined)
-  const detectorId = defaultSlotModel(try models.get(), catalog, "PiiDetectorSlot", (model) => model.role === "PiiDetectorRole")
-  if (detectorId !== undefined) (change({ type: "assignModel", slot: "PiiDetectorSlot", modelId: detectorId }) catch () => undefined)
+  try assignDefault("EmbeddingSlot", (model) => model.embedding !== undefined)
+  try assignDefault("PiiDetectorSlot", (model) => model.role === "PiiDetectorRole")
 
   return {
     catalog,
@@ -424,9 +430,17 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       if (held.fiber !== undefined) try Fiber.interrupt(held.fiber)
       return held.cancelled
     },
-    effect assign(slot, id) {
-      return try change({ type: "setAssignment", slot, modelId: id ?? "" })
-    },
+    assign: (slot, id) => lock.withPermits(1)(Effect.uninterruptible(effect {
+      const event = { type: "setAssignment", slot, modelId: id ?? "" } satisfies Event
+      const before = try models.get()
+      if (!enabled(before, event)) throw new Rejected({ event, state: before })
+      const previous = assignedTo(before, slot)
+      const piiChanged = (slot === "PiiDetectorSlot" || slot === "PiiRouterSlot") && previous !== event.modelId
+      if (piiChanged && previous !== "") try engine.unloadPii()
+      const assigned = try changed(event)
+      if (piiChanged) notifyPiiChange()
+      return assigned
+    })),
     activate: (id) => lock.withPermits(1)(Effect.uninterruptible(effect {
       const activated = try changed({ type: "activateModel", modelId: id })
       const load = onExit(engine.load(installedOf(id)), effect (exit) => {
@@ -442,19 +456,21 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       try engine.unload()
       return deactivated
     }),
-    uninstall: (id) => lock.withPermits(1)(effect {
+    uninstall: (id) => lock.withPermits(1)(Effect.uninterruptible(effect {
       const before = try models.get()
       const event = { type: "uninstallModel", modelId: id } satisfies Event
       if (!enabled(before, event)) throw new Rejected({ event, state: before })
       if (before.active === id) { try stopLoading(); try engine.unload() }
-      if (isPiiSlotModel(before, id)) try engine.unloadPii()
+      const piiChanged = isPiiSlotModel(before, id)
+      if (piiChanged) try engine.unloadPii()
       const removed = try changed(event)
+      if (piiChanged) notifyPiiChange()
       const directory = directoryOf(catalog[id])
       for (const file of files.get(id) ?? []) (fs.remove(path.join(directory, file.path)) catch () => undefined)
       files.delete(id)
       if (catalog[id].source.kind === "bundle") (fs.remove(directory, { recursive: true }) catch () => undefined)
       return removed
-    }),
+    })),
     verifyAssignments: () => lock.withPermits(1)(effect {
       const text = try readText(assignmentsFile)
       const decoded = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
@@ -471,7 +487,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       try changed({ type: "modelUnreadable", modelId: id })
       return true
     }),
-    repairAssignments: () => lock.withPermits(1)(effect {
+    repairAssignments: () => lock.withPermits(1)(Effect.uninterruptible(effect {
       const text = try readText(assignmentsFile)
       const repaired = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
       if (repaired === undefined) throw new AssignmentsUnreadable({ path: assignmentsFile })
@@ -483,8 +499,9 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
         if (model !== undefined && canAssignModel(state, slot, model.id)) state = try models.send({ type: "assignModel", slot, modelId: model.id })
       }
       try persist()
+      if (assignedTo(readable, "PiiDetectorSlot") !== assignedTo(state, "PiiDetectorSlot") || assignedTo(readable, "PiiRouterSlot") !== assignedTo(state, "PiiRouterSlot")) notifyPiiChange()
       return readable
-    }),
+    })),
     effect embeddingModel() {
       const state = try models.get()
       const assigned = assignedTo(state, "EmbeddingSlot")
@@ -493,12 +510,18 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     },
     effect piiRouterModel() { const id = assignedInstalledId(try models.get(), "PiiRouterSlot"); return id === undefined ? undefined : installedOf(id) },
     effect piiDetectorModel() { const id = assignedInstalledId(try models.get(), "PiiDetectorSlot"); return id === undefined ? undefined : installedOf(id) },
+    withPii: (work) => lock.withPermits(1)(work),
+    onPiiChange(listener) {
+      piiListeners.add(listener)
+      return () => { piiListeners.delete(listener) }
+    },
     effect textModel() {
       const state = try models.get()
       const id = localTextModel(state.active, state.activeStatus)
       return isCatalogId(id) ? installedOf(id) : undefined
     },
     effect close() {
+      piiListeners.clear()
       try stopLoading()
       for (const fiber of [...fibers.values()]) try Fiber.interrupt(fiber)
     },

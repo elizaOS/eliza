@@ -113,14 +113,17 @@ pure def stepUnreadableAssignmentsAreKept(before: LocalModels, after: LocalModel
 
 ### Only an installed model whose evaluations passed is activated
 
-Activation assigns the model to every slot its role serves and starts
+Only a chat model can be active in the text engine. An embedding model,
+PII router or PII detector runs through its assigned slot independently.
+Activation assigns the chat model to every slot its role serves and starts
 loading it. Loading ends ready or failed. An idle engine has no active
 model; a failed load retains the selected model and its failed status, so
 requests can report that it is unavailable.
 
 ```quint
 pure def canActivateModel(s: LocalModels, modelId: str): bool =
-  installed(s, modelId) and modelOf(s, modelId).evalsPassed and s.assignmentsReadable and s.activeStatus != ActiveLoading
+  installed(s, modelId) and modelOf(s, modelId).role == ChatRole and modelOf(s, modelId).evalsPassed and
+  s.assignmentsReadable and s.activeStatus != ActiveLoading
 pure def activateModel(s: LocalModels, modelId: str): LocalModels = {
   val role = modelOf(s, modelId).role
   { ...s, active: modelId, activeStatus: ActiveLoading,
@@ -131,7 +134,8 @@ pure def finishLoading(s: LocalModels, loaded: bool): LocalModels = { ...s, acti
 pure def canDeactivateModel(s: LocalModels): bool = s.active != ""
 pure def deactivateModel(s: LocalModels): LocalModels = { ...s, active: "", activeStatus: ActiveIdle }
 pure def alwaysActiveModelPassedItsChecks(s: LocalModels): bool =
-  (s.active == "") == (s.activeStatus == ActiveIdle) and (s.active != "" implies (installed(s, s.active) and modelOf(s, s.active).evalsPassed))
+  (s.active == "") == (s.activeStatus == ActiveIdle) and
+  (s.active != "" implies (installed(s, s.active) and modelOf(s, s.active).role == ChatRole and modelOf(s, s.active).evalsPassed))
 ```
 
 ### Removing a model first unloads it and clears every slot that named it
