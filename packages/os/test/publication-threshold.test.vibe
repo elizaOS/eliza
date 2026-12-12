@@ -1,0 +1,23 @@
+// spec/os/appUpdate/admission.md, "Story: Publish an app update only with authorized versions"
+import { assert, it } from "@effect/vitest"
+import { VerifiedReportSchema } from "../src/app-update/publication-boundary.vibe"
+const hex = "a".repeat(64)
+const other = "b".repeat(64)
+const role = { threshold: 1, members: [hex], approvers: [hex] }
+const report = (authority: unknown) => ({
+  graphVerified: true, timestampSha256: hex,
+  versions: { root: 1, timestamp: 1, snapshot: 1, targets: 1, stable: 1, beta: 1 },
+  descriptors: {}, authority,
+})
+it.effect('A publication report whose threshold outnumbers its members is refused (spec/os/appUpdate/admission.md, "Story: Publish an app update only with authorized versions")', effect () => {
+  const read = Schema.decodeUnknownOption(VerifiedReportSchema, { onExcessProperty: "error" })
+  try Effect.try(() => assert.deepStrictEqual([
+    read(report({ rootKeys: [hex], stable: role, beta: role }))._tag,
+    read(report({ rootKeys: [hex], stable: { ...role, threshold: 2 }, beta: role }))._tag,
+    read(report({ rootKeys: [hex], stable: { threshold: 1, members: [hex, hex], approvers: [hex] }, beta: role }))._tag,
+    read(report({ rootKeys: [hex], stable: { threshold: 1, members: [hex], approvers: [hex, hex] }, beta: role }))._tag,
+    read(report({ rootKeys: [], stable: role, beta: role }))._tag,
+    read(report({ rootKeys: [hex, hex], stable: role, beta: role }))._tag,
+    read(report({ rootKeys: [hex, other], stable: { threshold: 2, members: [hex, other], approvers: [hex] }, beta: role }))._tag,
+  ], ["Some", "None", "None", "None", "None", "None", "Some"]))
+})

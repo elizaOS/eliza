@@ -161,13 +161,19 @@ const RoleEvidence = Schema.Struct({
   threshold: PublisherInteger,
   members: Schema.Array(DigestText).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
   approvers: Schema.Array(DigestText).check(Schema.isMinLength(1), Schema.isMaxLength(16))
-})
-const VerifiedReportSchema = Schema.Struct({
+}).check(Schema.makeFilter((role) => role.threshold <= role.members.length
+  && new Set(role.members).size === role.members.length
+  && new Set(role.approvers).size === role.approvers.length))
+export const VerifiedReportSchema = Schema.Struct({
   graphVerified: Schema.Literal(true),
   timestampSha256: DigestText,
   versions: RoleVersionsSchema,
   descriptors: Schema.Record(Schema.String, Schema.Unknown),
-  authority: Schema.Struct({ rootKeys: Schema.Array(DigestText), stable: RoleEvidence, beta: RoleEvidence })
+  authority: Schema.Struct({
+    rootKeys: Schema.Array(DigestText).check(Schema.isMinLength(1),
+      Schema.makeFilter((keys) => new Set(keys).size === keys.length)),
+    stable: RoleEvidence, beta: RoleEvidence
+  })
 })
 export type VerifiedReport = typeof VerifiedReportSchema.Type
 
