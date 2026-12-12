@@ -6,6 +6,7 @@ import { routes as grantRoutes } from "../src/billing/grant-codes.vibe"
 import { routes as invoiceRoutes } from "../src/billing/invoices.vibe"
 import { routes as snapshotRoutes } from "../src/billing/snapshot.vibe"
 import { json, matchRoute, type Method, type Route, type RouteArea, type RouteContext } from "../src/http/routes.vibe"
+import { limitedBody } from "../src/worker-platform.vibe"
 import { signedCaller } from "./support/caller.vibe"
 import { check, serveOnStore, testCloud, type TestCloud } from "./support/cloud.vibe"
 import { callCloud, type Answer, type CallInit } from "./support/http.ts"
@@ -180,4 +181,24 @@ describe("WP0 Foundation: HTTP shell", () => {
       }
     ))
   })
+
+  it.live("Refuses a body made of unbounded empty chunks instead of buffering chunk records forever", () => effect {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 10; i++) controller.enqueue(new Uint8Array())
+        controller.close()
+      }
+    })
+    const refused = try promise(() => limitedBody({ body: stream }, 4))
+    const accepted = try promise(() => limitedBody({ body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([104, 105]))
+        controller.close()
+      }
+    }) }, 4))
+    try check(() => {
+      assert.strictEqual(refused, null)
+      assert.deepStrictEqual([...(accepted ?? [])], [104, 105])
+    })
+  }))
 })
