@@ -1,0 +1,11 @@
+// spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB"
+import { assert, it } from "@effect/vitest"
+import { mapsTransitOf } from "../src/providers/maps.vibe"
+
+it.effect("a prototype-named vehicle type falls back to transit (spec/cloud/services/maps.md, 'A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB')", () =>
+  effect {
+    const reply = (type: string) => ({ transitLine: { nameShort: "M1", vehicle: { type } }, stopDetails: { departureStop: { name: "A" }, arrivalStop: { name: "B" } } })
+    assert.strictEqual(mapsTransitOf(reply("BUS") as never)?.vehicle, "bus")
+    assert.strictEqual(mapsTransitOf(reply("toString") as never)?.vehicle, "transit")
+    assert.strictEqual(mapsTransitOf(reply("constructor") as never)?.vehicle, "transit")
+  })
