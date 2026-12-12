@@ -1,0 +1,44 @@
+// spec/core/storage.md, "Every page read checks current authorization and expected revision"
+import { assert, it } from "@effect/vitest"
+import { queryDocumentsInMemoryOrThrow } from "../src/database/document-list-query.vibe"
+import { stringToUuid, type Memory } from "../src/index.vibe"
+
+const agentId = stringToUuid("document-list-timestamp-agent")
+const entityId = stringToUuid("document-list-timestamp-entity")
+const roomId = stringToUuid("document-list-timestamp-room")
+
+const documentAt = (createdAt: number, timestamp: unknown): Memory => ({
+  id: stringToUuid("document-list-timestamp-document"),
+  entityId,
+  agentId,
+  roomId,
+  createdAt,
+  content: { text: "Quarterly report" },
+  metadata: { type: "document", scope: "global", timestamp } as Memory["metadata"],
+})
+
+const listed = (createdAt: number, timestamp: unknown): boolean =>
+  queryDocumentsInMemoryOrThrow([documentAt(createdAt, timestamp)], {
+    agentId,
+    requesterEntityId: entityId,
+    requesterRoomIds: [roomId],
+    requesterRole: "OWNER",
+    limit: 10,
+    offset: 0,
+    timeRangeStart: 2000,
+    timeRangeEnd: 3000,
+  }).documents.length === 1
+
+it.effect("A document metadata timestamp that is not a safe integer falls back to its creation time for the time range (spec/core/storage.md, \"Every page read checks current authorization and expected revision\")", () => effect {
+  // createdAt 1000 is before the range, so an impossible timestamp must not
+  // pull the document into it; createdAt 2500 is inside, so an impossible
+  // timestamp must not push it out either.
+  for (const timestamp of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2500.5, 2 ** 53]) {
+    assert.isFalse(listed(1000, timestamp))
+    assert.isTrue(listed(2500, timestamp))
+  }
+  assert.isTrue(listed(1000, 2500))
+  assert.isFalse(listed(2500, 1000))
+  assert.isFalse(listed(1000, "2500"))
+  assert.isTrue(listed(2500, undefined))
+})
