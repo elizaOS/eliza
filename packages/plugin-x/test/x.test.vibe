@@ -927,7 +927,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               service.createDirectMessageGroupForAccount(undefined, { participantIds: ["700", "701"], text: "hello group" }),
             )
             const recentTargets = try promise(() => service.listRecentConnectorTargets())
-            const userCtx = try promise(() => service.getConnectorUserContext("alice"))
+            const userCtx = try promise(() => service.getConnectorUserContext(" @alice"))
 
             const boundedPost = try promise(() =>
               xAction.handler(runtime, emptyMemory(), {} as State, {

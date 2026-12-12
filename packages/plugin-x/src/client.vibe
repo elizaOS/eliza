@@ -539,7 +539,7 @@ export class XApiClient {
   }
 
   async getProfile(username: string): Promise<TwitterProfile | null> {
-    const handle = username.replace(/^@/u, "").trim()
+    const handle = username.trim().replace(/^@/u, "").trim()
     if (!handle) return null
     try {
       const raw: RawUserV2 | undefined = this.apiBaseUrl

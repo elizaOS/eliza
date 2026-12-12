@@ -1158,7 +1158,7 @@ export class XService extends Service {
     accountId?: string,
   ): Promise<{ readonly profile: TwitterProfile; readonly recentTweets: readonly Tweet[] } | null> {
     const handle = await this.getAccountHandle(accountId)
-    const cleaned = usernameOrId.replace(/^@/u, "").trim()
+    const cleaned = usernameOrId.trim().replace(/^@/u, "").trim()
     if (!cleaned) return null
     const profile = await handle.api.queue.add(
       () => handle.api.getProfile(cleaned),
@@ -1176,7 +1176,7 @@ export class XService extends Service {
     query: string,
     accountId?: string,
   ): Promise<readonly { readonly id: string; readonly username: string; readonly name: string }[]> {
-    const cleaned = query.replace(/^@/u, "").trim()
+    const cleaned = query.trim().replace(/^@/u, "").trim()
     if (!cleaned) return []
     const handle = await this.getAccountHandle(accountId)
     const profile = await handle.api.queue.add(
