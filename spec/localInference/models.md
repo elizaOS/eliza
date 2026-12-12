@@ -2,13 +2,16 @@
 
 The device keeps a curated catalog of models it may run. A model is
 downloaded, verified and installed; assigned to the model slots the agent
-uses (small and large text, embeddings, speech output and transcription);
+uses (small and large text, embeddings, speech output, transcription,
+and local PII routing and detection);
 and one installed model is active, loaded into the inference engine. The
 agent host's model settings read this state; a client changes it only
 through these events.
 
-Each catalog model has a role: a chat model serves every slot, an
-embedding model only the embedding slot. The model's manifest records
+Each catalog model has a role: a chat model serves the text, embedding
+and speech slots, an embedding model only the embedding slot, a PII router
+model only the PII router slot, and a PII detector model only the PII
+detector slot. The model's manifest records
 whether its evaluations passed; a model whose evaluations failed is a
 candidate that may be installed and inspected but never activated.
 
@@ -21,17 +24,21 @@ candidate that may be installed and inspected but never activated.
 ### Only a model in the curated catalog is downloaded, and only when it is not already present
 
 ```quint
-type ModelRole = ChatRole | EmbeddingRole
+type ModelRole = ChatRole | EmbeddingRole | PiiRouterRole | PiiDetectorRole
 type InstallPhase = NotInstalled | Downloading | Installed | Unreadable
 type LocalModel = { role: ModelRole, install: InstallPhase, evalsPassed: bool }
-type ModelSlot = TextSmallSlot | TextLargeSlot | EmbeddingSlot | SpeechSlot | TranscriptionSlot
+type ModelSlot = TextSmallSlot | TextLargeSlot | EmbeddingSlot | SpeechSlot | TranscriptionSlot | PiiRouterSlot | PiiDetectorSlot
 type ActiveStatus = ActiveIdle | ActiveLoading | ActiveReady | ActiveFailed
 type LocalModels = { models: str -> LocalModel, active: str, activeStatus: ActiveStatus, assignments: ModelSlot -> str, assignmentsReadable: bool }
-pure val catalog = Set("model1", "model2")
+pure val catalog = Set("model1", "model2", "model3", "model4")
 pure val absentModel: LocalModel = { role: ChatRole, install: NotInstalled, evalsPassed: false }
-pure val allSlots = List(TextSmallSlot, TextLargeSlot, EmbeddingSlot, SpeechSlot, TranscriptionSlot)
+pure val allSlots = List(TextSmallSlot, TextLargeSlot, EmbeddingSlot, SpeechSlot, TranscriptionSlot, PiiRouterSlot, PiiDetectorSlot)
 pure val initial: LocalModels = {
-  models: Map().put("model1", { role: ChatRole, install: NotInstalled, evalsPassed: false }).put("model2", { role: EmbeddingRole, install: NotInstalled, evalsPassed: false }),
+  models: Map()
+    .put("model1", { role: ChatRole, install: NotInstalled, evalsPassed: false })
+    .put("model2", { role: EmbeddingRole, install: NotInstalled, evalsPassed: false })
+    .put("model3", { role: PiiRouterRole, install: NotInstalled, evalsPassed: false })
+    .put("model4", { role: PiiDetectorRole, install: NotInstalled, evalsPassed: false }),
   active: "", activeStatus: ActiveIdle, assignments: Map(), assignmentsReadable: true
 }
 pure def modelOf(s: LocalModels, modelId: str): LocalModel = s.models.getOr(modelId, absentModel)
@@ -39,7 +46,7 @@ pure def installed(s: LocalModels, modelId: str): bool = catalog.contains(modelI
 pure def assignedTo(s: LocalModels, slot: ModelSlot): str = s.assignments.getOr(slot, "")
 pure def withInstall(modelId: str, s: LocalModels, install: InstallPhase, evalsPassed: bool): LocalModels =
   { ...s, models: s.models.put(modelId, { ...modelOf(s, modelId), install: install, evalsPassed: evalsPassed }) }
-pure val modelIdValues = Set("", "model1", "model2", "model3")
+pure val modelIdValues = Set("", "model1", "model2", "model3", "model4", "model5")
 pure def canStartDownload(s: LocalModels, modelId: str): bool = catalog.contains(modelId) and modelOf(s, modelId).install == NotInstalled
 pure def startDownload(s: LocalModels, modelId: str): LocalModels = withInstall(modelId, s, Downloading, false)
 ```
@@ -60,12 +67,18 @@ pure def finishDownload(s: LocalModels, modelId: str, digestMatches: bool, evals
 
 ### A slot is assigned only to an installed model whose role serves it, one slot per change
 
-An embedding model serves only the embedding slot. Assigning or clearing
+An embedding model serves only the embedding slot, a PII router model
+serves only the PII router slot, and a PII detector model serves only
+the PII detector slot. Assigning or clearing
 one slot reads, changes and writes the assignments under one lock, so two
 changes never lose one another and no other slot changes.
 
 ```quint
-pure def servesSlot(role: ModelRole, slot: ModelSlot): bool = role == ChatRole or slot == EmbeddingSlot
+pure def servesSlot(role: ModelRole, slot: ModelSlot): bool =
+  if (role == EmbeddingRole) slot == EmbeddingSlot
+  else if (role == PiiRouterRole) slot == PiiRouterSlot
+  else if (role == PiiDetectorRole) slot == PiiDetectorSlot
+  else slot != PiiRouterSlot and slot != PiiDetectorSlot
 pure def canAssignModel(s: LocalModels, slot: ModelSlot, modelId: str): bool =
   s.assignmentsReadable and installed(s, modelId) and servesSlot(modelOf(s, modelId).role, slot)
 pure def assignModel(s: LocalModels, slot: ModelSlot, modelId: str): LocalModels = { ...s, assignments: s.assignments.put(slot, modelId) }
@@ -171,6 +184,7 @@ pure def leadsToLoadingSettles(s: LocalModels, later: LocalModels): bool =
 pure def sometimesActiveModelReady(s: LocalModels): bool = s.activeStatus == ActiveReady
 pure def sometimesLoadFailed(s: LocalModels): bool = s.activeStatus == ActiveFailed
 pure def sometimesEmbeddingModelAssigned(s: LocalModels): bool = assignedTo(s, EmbeddingSlot) == "model2"
+pure def sometimesPiiDetectorAssigned(s: LocalModels): bool = assignedTo(s, PiiDetectorSlot) == "model4"
 pure def sometimesUnreadableAssignmentsKept(s: LocalModels): bool = not(s.assignmentsReadable) and assignedTo(s, TextLargeSlot) != ""
 pure def sometimesCandidateInstalled(s: LocalModels): bool = installed(s, "model1") and not(modelOf(s, "model1").evalsPassed)
 pure def sometimesModelUnreadable(s: LocalModels): bool = modelOf(s, "model2").install == Unreadable and installed(s, "model1")
