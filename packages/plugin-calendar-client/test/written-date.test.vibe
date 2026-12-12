@@ -1,6 +1,6 @@
 // spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first"; spec/calendar/readClock.md, "Story: See and create times in the zone I am asking about"
 import { describe, expect, it } from "@effect/vitest"
-import { parseExplicitLocalDate } from "../src/index.vibe"
+import { parseExplicitLocalDate, startOfCivilDay } from "../src/index.vibe"
 
 describe("parseExplicitLocalDate", () => {
   const now = new Date("2026-02-11T12:00:00Z")
@@ -31,5 +31,14 @@ describe("parseExplicitLocalDate", () => {
   it("reads no date out of clock ranges", () => {
     expect(read("from 0900 to 1100")).toBeUndefined()
     expect(read("at 11:30-13:30")).toBeUndefined()
+  })
+})
+
+describe("startOfCivilDay", () => {
+  it("has no start for a civil day the zone skipped, and keeps its neighbours (spec/calendar/readClock.md, \"Story: See and create times in the zone I am asking about\")", () => {
+    expect(startOfCivilDay({ year: 2011, month: 12, day: 30 }, "Pacific/Apia")).toBeUndefined()
+    expect(startOfCivilDay({ year: 2011, month: 12, day: 29 }, "Pacific/Apia")).toBe(Date.parse("2011-12-29T10:00:00Z"))
+    expect(startOfCivilDay({ year: 2011, month: 12, day: 31 }, "Pacific/Apia")).toBe(Date.parse("2011-12-30T10:00:00Z"))
+    expect(startOfCivilDay({ year: 2026, month: 3, day: 8 }, "America/New_York")).toBe(Date.parse("2026-03-08T05:00:00Z"))
   })
 })
