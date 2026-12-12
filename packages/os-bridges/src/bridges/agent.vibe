@@ -17,7 +17,9 @@ export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
 
-const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
+const AgentCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const AgentHttpStatus = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }))
+const statusFacts = { available: Schema.Boolean, epoch: AgentCount, requestBodyLimit: AgentCount }
 const Status = Schema.Union([
   Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) }),
   Schema.Struct({
@@ -27,13 +29,13 @@ const Status = Schema.Union([
     error: Schema.optionalKey(Schema.String),
   }),
 ])
-const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
+const Response = Schema.Struct({ status: AgentHttpStatus, data: Schema.Unknown })
 schema CallId { id: string }
 schema Abort { aborted: boolean }
-const delivered = { id: Schema.String, index: Schema.Int }
+const delivered = { id: Schema.String, index: AgentCount }
 const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
 const StreamData = Schema.Union([
-  Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String) }),
+  Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: AgentHttpStatus, headers: Schema.Record(Schema.String, Schema.String) }),
   Schema.Struct({ ...delivered, kind: Schema.Literal("chunk"), dataBase64: Schema.String }),
 ])
 const StreamEnd = Schema.Union([
@@ -47,10 +49,10 @@ const AgentEvent = Schema.Union([
 ])
 schema Unavailable { kind: "unavailable" }
 const Review = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("reviewable"), reviewToken: Schema.String, retainedCount: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("reviewable"), reviewToken: Schema.String, retainedCount: AgentCount }),
   Unavailable,
 ])
-const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: Schema.Int }), Unavailable])
+const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: AgentCount }), Unavailable])
 const WalletExport: Schema.Codec<WalletPrivateKeyReveal> = Schema.Struct({ kind: Schema.Literals(["shown", "cancelled", "unavailable"]) })
 const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
   Schema.Struct({
