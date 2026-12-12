@@ -291,7 +291,7 @@ export function normalizeCaptionText(text: string): string {
     const entry = blocks[index]!
     const first = entry[0]!.trim()
     if (isWebVtt && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
-    const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
+    const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3}\s+-->/.test(line))
     if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
     const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
     for (const line of payload) {
