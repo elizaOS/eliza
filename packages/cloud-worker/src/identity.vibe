@@ -165,7 +165,10 @@ export function leaseAccount(request: Request, db: Client): Promise<string | nul
   const token = bearerToken(request.headers.get("authorization") ?? undefined)
   if (token === undefined || !leaseAccessPattern.test(token)) return Promise.resolve(null)
   return runPromise(Effect.provide(effect {
-    const caller = authenticate(request.headers.get("authorization") ?? undefined, "MailAccess", false) catch () => ({ kind: "anonymous" } as const)
+    const caller = authenticate(request.headers.get("authorization") ?? undefined, "MailAccess", false) catch effect (failure) => {
+      if (failure instanceof Refused && (failure.refusal.code === "AuthenticationRequired" || failure.refusal.code === "AccessDenied")) return { kind: "anonymous" } as const
+      throw failure
+    }
     return caller.kind === "lease" ? caller.userId : null
   }, Layer.merge(cryptoServices, Layer.effect(Store, clientStore(db)))))
 }
