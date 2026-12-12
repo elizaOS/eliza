@@ -295,14 +295,14 @@ export function parseToonKeyValue<T = Record<string, unknown>>(
     const rawValue = line.slice(colonIndex + 1).trimStart()
     const value = parseToonScalar(rawValue.trim())
     if (arrayIndex === undefined) {
-found = true
+      found = true
       defineOwnValue(result, key, value)
       continue
     }
 
     const index = Number.parseInt(arrayIndex, 10)
-if (!Number.isSafeInteger(index) || index > MAX_TOON_ARRAY_INDEX) continue
-found = true
+    if (!Number.isSafeInteger(index) || index > MAX_TOON_ARRAY_INDEX) continue
+    found = true
     const current = result[key]
     const values = Array.isArray(current) ? current : []
     values[index] = value
