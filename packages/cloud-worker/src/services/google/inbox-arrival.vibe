@@ -57,13 +57,21 @@ export effect function observeInboxWatch<E, R>(watch: InboxWatch | undefined, no
     fields: "historyId,nextPageToken,history(id,messagesAdded(message(id)))",
   })
   const visited = new Set<string>()
+  const seenRecords = new Set<string>()
+  const seenAdditions = new Set<string>()
   for (let pageCount = 1; pageCount <= inboxWatchPageLimit; pageCount += 1) {
     const page = try parsed(ArrivalHistory, try read("/history?" + query))
     const records = page.history ?? []
     const additions = records.flatMap((entry) => entry.messagesAdded ?? [])
     const validPage = historyId.test(page.historyId) && !historyBefore(page.historyId, watch.historyId) &&
       records.every(({ id }) => historyId.test(id) && historyBefore(watch.historyId, id) && !historyBefore(page.historyId, id)) &&
-      additions.every(({ message }) => providerId.test(message.id))
+      additions.every(({ message }) => providerId.test(message.id)) &&
+      new Set(records.map(({ id }) => id)).size === records.length &&
+      new Set(additions.map(({ message }) => message.id)).size === additions.length &&
+      records.every(({ id }) => !seenRecords.has(id)) &&
+      additions.every(({ message }) => !seenAdditions.has(message.id))
+    for (const { id } of records) seenRecords.add(id)
+    for (const { message } of additions) seenAdditions.add(message.id)
     const token = page.nextPageToken
     const continuation = token === undefined ? "EndOfHistory"
       : token.length > 0 && token.length <= 2048 && !visited.has(token) ? "FreshPageToken" : "InvalidPageToken"

@@ -1,0 +1,15 @@
+// spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately"
+import { assert, it } from "@effect/vitest"
+import { observeInboxWatch } from "../src/services/google/inbox-arrival.vibe"
+
+it.effect("an inbox history page cannot repeat a record or an added message (spec/cloud/services/google/mailRead.md, 'Story: Notice new mail while I sign in privately')", () =>
+  effect {
+    const watch = { historyId: "5", expiresAt: 9999999999 } as never
+    const pageOf = (history: unknown) => () => effect { return { historyId: "9", history } }
+    const ok = try observeInboxWatch(watch, 1000, pageOf([{ id: "7", messagesAdded: [{ message: { id: "m1" } }] }]) as never)
+    assert.strictEqual(ok.arrived, true)
+    const dupRecord = observeInboxWatch(watch, 1000, pageOf([{ id: "7", messagesAdded: [{ message: { id: "m1" } }] }, { id: "7", messagesAdded: [{ message: { id: "m2" } }] }]) as never) catch (failure) => failure._tag
+    assert.strictEqual(dupRecord, "InboxHistoryInvalid")
+    const dupMessage = observeInboxWatch(watch, 1000, pageOf([{ id: "7", messagesAdded: [{ message: { id: "m1" } }] }, { id: "8", messagesAdded: [{ message: { id: "m1" } }] }]) as never) catch (failure) => failure._tag
+    assert.strictEqual(dupMessage, "InboxHistoryInvalid")
+  })
