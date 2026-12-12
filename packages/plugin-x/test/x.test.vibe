@@ -80,6 +80,11 @@ module node {
   }
 
   /** @throws {never} */
+  export function untypedMediaResponse(): Response {
+    return new Response(new Uint8Array([1, 2, 3]))
+  }
+
+  /** @throws {never} */
   export function createTestAgentRuntime(agentId: UUID, settings: Record<string, string>): AgentRuntime {
     return new AgentRuntime({
       agentId,
@@ -88,7 +93,7 @@ module node {
     })
   }
 }
-import { apiRefusal, createTestAgentRuntime } from node
+import { apiRefusal, createTestAgentRuntime, untypedMediaResponse } from node
 
 const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
 const ROOM_ID = "00000000-0000-0000-0000-000000000002" as UUID
@@ -462,6 +467,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const media = try promise(() =>
               fetchMediaDataSafe([{ url: `${server.baseUrl}/media.png` }], { allowLoopback: true }),
             )
+            const untypedMedia = try promise(() =>
+              fetchMediaDataSafe(
+                [{ url: `${server.baseUrl}/media.png`, contentType: "image/png; charset=binary" }],
+                { allowLoopback: true, fetchImpl: async () => untypedMediaResponse() },
+              ).catch((e: unknown) => e),
+            )
             const unknownAcct = try promise(() =>
               resolveTwitterAccountConfig(runtime, { accountId: "unrecognized-account" }),
             )
@@ -472,6 +483,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(brokerCreds.kind, "oauth2")
               assert.strictEqual(media.length, 1)
               assert.strictEqual(media[0]?.mediaType, "image/png")
+              assert.strictEqual(Array.isArray(untypedMedia) ? untypedMedia[0]?.mediaType : String(untypedMedia), "image/png")
               assert.strictEqual(unknownAcct.TWITTER_API_KEY, "")
               assert.strictEqual(
                 resolveCloudApiKeyForXEndpoint("https://evil.example/api/v1/x", "secret-cloud-key"),
