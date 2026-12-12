@@ -1,0 +1,14 @@
+// spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import { DriveBinaryPayloadWire, DriveDownloadPayloadWire, DriveExportPayloadWire } from "../src/index.vibe"
+
+it('A Drive payload counting bytes below zero, in fractions, or backwards is refused (spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds")', () => {
+  const binary = { fileId: "file-1", mimeType: "text/plain", size: 3, totalBytes: 3, rangeStart: 0, rangeEnd: 2, partial: false, dataBase64: "QUJD", sha256: "abc" }
+  assert.equal(Schema.decodeUnknownOption(DriveBinaryPayloadWire)(binary)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DriveBinaryPayloadWire)({ ...binary, size: 0, totalBytes: 0, rangeEnd: 0 })._tag, "Some")
+  for (const bad of [{ size: -1 }, { size: 1.5 }, { totalBytes: -3 }, { rangeStart: -1 }, { rangeStart: 2, rangeEnd: 0 }]) {
+    assert.equal(Schema.decodeUnknownOption(DriveBinaryPayloadWire)({ ...binary, ...bad })._tag, "None")
+  }
+  assert.equal(Schema.decodeUnknownOption(DriveExportPayloadWire)({ fileId: "file-1", mimeType: "text/plain", size: -1, dataBase64: "QUJD", sha256: "abc" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DriveDownloadPayloadWire)({ fileId: "file-1", mimeType: "text/plain", size: 1.5, dataBase64: "QUJD", sha256: "abc" })._tag, "None")
+})
