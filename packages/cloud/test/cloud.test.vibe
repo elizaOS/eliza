@@ -593,6 +593,7 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
       { maxAge: 3600, staleWhileRevalidate: 60, mustRevalidate: true },
       { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false },
       { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false },
+      { maxAge: 3600, staleWhileRevalidate: 0, mustRevalidate: false },
     ],
     refusals: ["NoRoute", "UnsupportedMode", "UnsupportedRegion", "ProviderInvalidResponse", undefined],
   })
