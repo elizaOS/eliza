@@ -1,0 +1,22 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { recentErrorsProvider } from "../src/runtime/recent-errors-provider.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { State } from "../src/types/state.vibe"
+
+it("future-dated and undated errors are not surfaced as recent errors (spec/core/diagnostics.md, \"Story: Observe a failure without failing the reporting path\")", async () => {
+  const now = Date.now()
+  const runtime = {
+    getRecentReportedErrors: () => [
+      { scope: "future", code: "FUTURE", message: "from next year", at: now + 365 * 24 * 60 * 60 * 1000 },
+      { scope: "undated", code: "UNDATED", message: "no time", at: Number.NaN },
+      { scope: "recent", code: "RECENT", message: "just failed", at: now - 1000 },
+    ],
+    redactSecrets: (text: string) => text,
+  } as unknown as IAgentRuntime
+  const result = await recentErrorsProvider.get(runtime, {} as Memory, {} as State)
+  const codes = (result.data?.recentErrors as Array<{ code: string }>).map((entry) => entry.code)
+  assert.deepStrictEqual(codes, ["RECENT"])
+  assert.strictEqual((result.text ?? "").includes("from next year"), false)
+})
