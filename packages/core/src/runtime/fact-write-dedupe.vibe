@@ -98,7 +98,7 @@ export function mergeStrongerFactMetadata(
   if (
     typeof next.confidence === "number"
     && Number.isFinite(next.confidence)
-    && (typeof kept.confidence !== "number" || next.confidence > kept.confidence)
+    && (typeof kept.confidence !== "number" || !Number.isFinite(kept.confidence) || next.confidence > kept.confidence)
   ) {
     upgrades.confidence = next.confidence
   }
