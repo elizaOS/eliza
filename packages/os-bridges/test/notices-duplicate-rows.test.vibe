@@ -1,0 +1,15 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../src/bridges/notices.vibe"
+
+it.effect("a delivery, mirror, or choice reply names each channel and app once (spec/os/android/noticeRoutes.md, 'Story: Keep my notices to the account I am signed in to')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const channel = { id: "alerts", name: "Alerts", importance: 3, blocked: false, groupBlocked: false }
+    const delivery = { appEnabled: true, permissionGranted: true, interruption: "all", channels: [channel, channel], scope: "own" }
+    const client = noticesClient({ plugin: { status: async () => delivery, notificationApps: async () => ({ apps: [{ packageName: "a.example", label: "A" }, { packageName: "a.example", label: "A again" }] }) } } as never)
+    const dupChannel = try promise(() => failureOf(client.delivery()))
+    assert.strictEqual(dupChannel, "MalformedReply")
+    const dupChoice = try promise(() => failureOf(client.mirrorChoices()))
+    assert.strictEqual(dupChoice, "MalformedReply")
+  })
