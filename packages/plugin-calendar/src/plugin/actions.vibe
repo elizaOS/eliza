@@ -305,8 +305,10 @@ function connectionNote(found: CalendarSearchResult): string {
   return found.connection === "NoAccountConnected" ? " No calendar account is connected, so only the agent's own calendar was read." : ""
 }
 
+const unreadCaveat = " Some calendars could not be read, so this may be incomplete."
+
 function readResult(subaction: Subaction, found: CalendarSearchResult, events: readonly CalendarEvent[], zone: string, empty: string): ActionResult {
-  const caveat = `${found.complete ? "" : " Some calendars could not be read, so this may be incomplete."}${connectionNote(found)}`
+  const caveat = `${found.complete ? "" : unreadCaveat}${connectionNote(found)}`
   const text = events.length === 0 ? `${empty}${caveat}` : `${events.map((event) => line(event, zone)).join("\n")}${caveat}`
   return {
     success: true, text,
@@ -1110,7 +1112,7 @@ export const calendarProvider = defineProvider(calendarContextProvider, {
     const zone = createTimeZone(zonesOf(calendarAsk(message, await ownerZone(runtime))))
     const lines = found.events.map((event) => `- ${line(event, zone)}`)
     return {
-      text: `${lines.length === 0 ? "No calendar events in the next 24 hours." : `Calendar, next 24 hours${found.complete ? "" : " (some calendars unread)"}:\n${lines.join("\n")}`}${connectionNote(found)}`,
+      text: `${lines.length === 0 ? `No calendar events in the next 24 hours.${found.complete ? "" : unreadCaveat}` : `Calendar, next 24 hours${found.complete ? "" : " (some calendars unread)"}:\n${lines.join("\n")}`}${connectionNote(found)}`,
       data: { events: [...found.events], complete: found.complete, connection: connectionWire[found.connection] },
     }
   },
