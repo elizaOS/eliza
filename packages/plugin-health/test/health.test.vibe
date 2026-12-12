@@ -250,6 +250,7 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      backgroundActive: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", classification: "active", foreground: false }),
     }
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
