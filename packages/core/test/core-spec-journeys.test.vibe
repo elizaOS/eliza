@@ -6,6 +6,7 @@ import {
   authorizeCapabilityDispatch,
   beginTrustedDeliveryAudienceTurn,
   bindCapabilityRequest,
+  buildDocumentSourceProjection,
   CapabilityAuthorizationCoordinator,
   CapabilityError,
   ChannelType,
@@ -73,6 +74,7 @@ import {
 import { createCompletedActionNavigationState } from "../src/views/completed-action-navigation.vibe"
 import { findViewActionHandoffOrThrow } from "../src/views/view-action-handoff.vibe"
 import { Foreign } from "../src/edge.vibe"
+import { kernel } from "./support/kernel.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 
 module fs {
@@ -623,5 +625,31 @@ it.live(
       const m = try SourceSweepMachine
       assert.isDefined(try m.get())
     }
+    try scoped(effect {
+      const runtime = try kernel()
+      try host(async () => {
+        const roomId: UUID = "00000000-0000-4000-8000-000000001111"
+        const documentId: UUID = "00000000-0000-4000-8000-000000001112"
+        const scope = { agentId: runtime.agentId, entityId: runtime.agentId, roomId }
+        const mediaUrl = "file:///archive/scan.png"
+        const { segments } = buildDocumentSourceProjection({
+          ...scope, text: "archived scan", documentId, documentMetadata: { source: "archive", mediaUrl },
+        })
+        const segment = segments[0]
+        if (!segment) throw new Error("The archived scan has no source segment")
+        const source = await runtime.createMemory(segment, "document_fragments")
+        const ordinary = await runtime.createMemory({ ...scope, content: { text: "ordinary note" } }, "memories")
+        const collected = await runtime.getAllMemories()
+        const sources = collected.filter((row) => row.id === source)
+        assert.strictEqual(sources.length, 1)
+        assert.isTrue(collected.some((row) => row.id === ordinary))
+        const metadata = sources[0]?.metadata
+        assert.strictEqual(metadata && "mediaUrl" in metadata ? metadata.mediaUrl : undefined, mediaUrl)
+        assert.isNull(await runtime.getMemoryById(documentId))
+        await runtime.clearAllAgentMemories()
+        assert.isNull(await runtime.getMemoryById(source))
+        assert.isNull(await runtime.getMemoryById(ordinary))
+      })
+    })
   },
 )

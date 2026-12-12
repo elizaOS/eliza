@@ -5998,7 +5998,9 @@ console.log(JSON.stringify({
   const tsconfig = JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2024", strict: true, noEmit: true, types: ["node"] }, files: ["imports.ts"] })
   try node(consumer, WRITE, [consumer, { "imports.ts": importsTs, "tsconfig.json": tsconfig }])
   const compiled = try host(() => runNode({ file: `${consumer}/node_modules/typescript/bin/tsc`, args: ["--noEmit", "-p", consumer], cwd: consumer, timeoutMs: 300_000 }))
+  // spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"
   const consumerTypes = try record("PackedTypes", "consumer compilation", [
+    ...(required.size === 0 ? ["the consumer baseline supplied no live imports to compile"] : []),
     ...unlistedConsumerNames,
     ...compiled.stdout.split("\n").filter((line) => line.includes("error TS")),
     ...(compiled.status === 0 ? [] : [`tsc exit ${compiled.status}`]),
