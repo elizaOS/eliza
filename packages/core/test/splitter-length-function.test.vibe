@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { splitWithSettings, splitterSettings } from "../src/utils/recursive-character-text-splitter.vibe"
+
+it.effect("a NaN or negative measured length is refused before splitting (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const ok = try splitWithSettings(try splitterSettings({ chunkSize: 10, chunkOverlap: 0 }), "hello world again")
+    assert.isTrue(ok.length > 1)
+    const nan = splitWithSettings(try splitterSettings({ chunkSize: 10, chunkOverlap: 0, lengthFunction: () => Number.NaN }), "hello world again") catch (failure) => failure._tag
+    assert.strictEqual(nan, "InvalidSplitterLength")
+    const negative = splitWithSettings(try splitterSettings({ chunkSize: 10, chunkOverlap: 0, lengthFunction: () => -1 }), "hello world again") catch (failure) => failure._tag
+    assert.strictEqual(negative, "InvalidSplitterLength")
+  })

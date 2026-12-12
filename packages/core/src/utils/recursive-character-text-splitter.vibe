@@ -14,6 +14,7 @@ export interface RecursiveCharacterTextSplitterParams {
 export type SplitterSettings = Required<RecursiveCharacterTextSplitterParams>
 
 export error OverlapNotBelowChunkSize { message: string }
+export error InvalidSplitterLength { message: string }
 
 export effect function splitterSettings(fields?: RecursiveCharacterTextSplitterParams): SplitterSettings!OverlapNotBelowChunkSize {
   const chunkSize = fields?.chunkSize ?? 1000
@@ -63,7 +64,11 @@ function warnOversized(size: number, settings: SplitterSettings): void {
 }
 
 effect function measure(settings: SplitterSettings, text: string) {
-  return try foreign(() => settings.lengthFunction(text))
+  const length = try foreign(() => settings.lengthFunction(text))
+  if (!Number.isFinite(length) || length < 0) {
+    throw new InvalidSplitterLength({ message: "lengthFunction must return a non-negative finite number" })
+  }
+  return length
 }
 
 effect function mergeSplits(settings: SplitterSettings, splits: string[], separator: string) {
