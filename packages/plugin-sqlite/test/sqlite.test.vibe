@@ -116,6 +116,10 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0.5, count: 1 })
           assert.strictEqual(ranked.length, 1)
           assert.strictEqual(ranked[0]?.id, MEM_1)
+          await adapter.createMemories([{ tableName: "messages", memory: { id: "00000000-0000-0000-0000-000000000052" as UUID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "huge vector" }, embedding: [1e308, 1e308, 0], createdAt: 30 } }])
+          const hugeRanked = await adapter.searchMemories({ tableName: "messages", embedding: [1e308, 1e308, 0], match_threshold: 0.99, count: 1 })
+          assert.strictEqual(hugeRanked.length, 1)
+          assert.isTrue(Number.isFinite(hugeRanked[0]?.similarity) && (hugeRanked[0]?.similarity ?? 0) > 0.99)
 
           const relIds = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
           assert.strictEqual(relIds.length, 1)
