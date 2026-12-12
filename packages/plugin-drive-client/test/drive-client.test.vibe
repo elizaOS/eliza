@@ -259,6 +259,26 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
 
   const doc = try client.getDoc("file_123", { grantId: "conn-1" })
   assert.equal(extractDocPlainText(doc), "Hello Drive")
+  const tabbed = {
+    documentId: "file_123",
+    title: "Tabbed",
+    revisionId: "rev_1",
+    body: null,
+    raw: {},
+    tabs: [{
+      tabProperties: { title: "Main" },
+      documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: "main\n" } }] } }] } },
+      childTabs: [{
+        tabProperties: { title: "Sub" },
+        documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: "subtab\n" } }] } }] } },
+        childTabs: [{
+          tabProperties: { title: "Deep" },
+          documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: "deep\n" } }] } }] } },
+        }],
+      }],
+    }],
+  }
+  assert.equal(extractDocPlainText(tabbed), "# Main\nmain\n# Sub\nsubtab\n# Deep\ndeep")
   const updated = try client.batchUpdateDoc("file_123", "rev_1", [
     buildDocInsertText(1, "Updated "),
     buildDocUpdateTextStyle(1, 8, { bold: true }),
