@@ -181,3 +181,9 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     deniedRefused: "refused",
   })
 })
+
+it.effect(`A status reply counting blocked apps below zero is refused (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")`, effect () => {
+  const { port } = createFakeAppBlocker(buildAppBlockerStatus({ blockedCount: -3 }))
+  const refused = getStatus(port) catch () => "refused"
+  try checkEqual(refused, "refused")
+})
