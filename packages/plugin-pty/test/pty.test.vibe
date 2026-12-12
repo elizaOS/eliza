@@ -14,6 +14,7 @@ import {
   ptyRoutes,
   ptySessionAction,
   resetDevCloudEnvAuthorityForTests,
+  resolveClaudeCliBin,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
   type PtyRouteInput,
@@ -574,6 +575,11 @@ describe("PtyService idle-timeout configuration and routes", () => {
     for (const [key, value] of saved) fsTools.setEnv(key, value)
     saved.clear()
     resetDevCloudEnvAuthorityForTests()
+  })
+
+  it('resolves vendor CLIs only from absolute PATH entries (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    expect(resolveClaudeCliBin({ env: { PATH: ".:bin:/opt/tools" }, exists: () => true })).toBe("/opt/tools/claude")
+    expect(() => resolveClaudeCliBin({ env: { PATH: ".:bin" }, exists: () => true })).toThrow("Could not locate")
   })
 
   it('validates PTY_IDLE_TIMEOUT_MS runtime and env settings (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
