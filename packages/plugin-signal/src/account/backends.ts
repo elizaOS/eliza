@@ -1,6 +1,10 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
 import { randomBytes, randomInt, randomUUID } from "node:crypto"
+import { Option, Schema } from "effect"
 import {
+  SignalChatWire,
+  SignalMessageWire,
+  SignalSafetyNumberWire,
   signalMaxAttachmentBytes,
   type SignalAccountProfile,
   type SignalAttachment,
@@ -14,8 +18,11 @@ import {
 } from "@elizaos/plugin-signal-client"
 import type { SignalAccountUpdate, SignalAuthResult, SignalUserApi } from "./api.vibe"
 import {
+  CACHED_ATTACHMENT_TTL_MS,
   DEFAULT_TIMEOUT_MS,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_CACHED_ATTACHMENTS,
+  MAX_CACHED_MESSAGES_PER_CHAT,
   MAX_RESPONSE_BYTES,
   asDisappearingTimer,
   asRecord,
@@ -27,6 +34,7 @@ import {
   normalizeAttachmentMime,
   normalizeWireChatId,
   paginateSlice,
+  parseSignalServiceUrl,
   readBool,
   readNum,
   readStr,
@@ -58,6 +66,52 @@ const MAX_PERSISTED_MESSAGES_PER_CHAT = 200
 interface StoredAttachmentEntry {
   readonly data: SignalAttachmentData
   readonly size: number
+  readonly cachedAt: number
+}
+
+const decodeStoredChat = Schema.decodeUnknownOption(SignalChatWire)
+const decodeStoredMessage = Schema.decodeUnknownOption(SignalMessageWire)
+const decodeStoredSafety = Schema.decodeUnknownOption(SignalSafetyNumberWire)
+
+function pruneCachedAttachments(cache: Map<string, StoredAttachmentEntry>, now: number): void {
+  for (const [id, entry] of cache.entries()) {
+    if (now - entry.cachedAt > CACHED_ATTACHMENT_TTL_MS) cache.delete(id)
+  }
+  while (cache.size >= MAX_CACHED_ATTACHMENTS) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+function storeCachedAttachment(cache: Map<string, StoredAttachmentEntry>, id: string, data: SignalAttachmentData, size: number): void {
+  const now = Date.now()
+  cache.delete(id)
+  pruneCachedAttachments(cache, now)
+  cache.set(id, { data, size, cachedAt: now })
+}
+
+function serializeWireAttachments(attachments: readonly SignalAttachment[]): readonly Record<string, unknown>[] {
+  return attachments.map((a) => ({
+    id: a.id,
+    mime: a.mime,
+    contentType: a.mime,
+    size: a.size,
+    ...(a.fileName === undefined ? {} : { fileName: a.fileName }),
+    ...(a.voiceNote === true ? { voiceNote: true } : {}),
+    ...(a.caption === undefined ? {} : { caption: a.caption }),
+  }))
+}
+
+function requireComposableHttpChat(state: HttpServiceState, chat: string, verb: string): SignalChat | undefined {
+  const current = state.chats.get(chat)
+  if (current?.safetyState === "Changed") {
+    throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", `Safety number changed. Verify before ${verb}.`)
+  }
+  if (current?.requestState === "PendingRequest" || current?.requestState === "Blocked") {
+    throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", `Accept the message request before ${verb}.`)
+  }
+  return current
 }
 
 interface HttpServiceState {
@@ -227,7 +281,8 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
   }
 
   const appendMessage: HttpServiceCtx["appendMessage"] = (chat, message) => {
-    state.messages.set(chat, [message, ...(state.messages.get(chat) ?? [])])
+    const nextRows = [message, ...(state.messages.get(chat) ?? [])].slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
+    state.messages.set(chat, nextRows)
     const current = state.chats.get(chat)
     if (current !== undefined) state.chats.set(chat, { ...current, lastMessage: message })
     return message
@@ -250,18 +305,25 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
   }
 
   const hydrate = async () => {
-    const loaded = await loadPersistedState(storage).catch(() => undefined)
+    const loaded = await loadPersistedState(storage)
     if (loaded === undefined) return
     if (Array.isArray(loaded.chats)) {
       for (const item of loaded.chats) {
-        const rec = asRecord(item)
-        const chatId = readStr(rec, "chat")
-        if (chatId !== undefined && chatId !== "") state.chats.set(chatId, rec as unknown as SignalChat)
+        const parsed = decodeStoredChat(item)
+        if (Option.isSome(parsed)) state.chats.set(parsed.value.chat, parsed.value)
       }
     }
     const rawMsgs = asRecord(loaded.messages)
     for (const [chatId, list] of Object.entries(rawMsgs)) {
-      if (Array.isArray(list)) state.messages.set(chatId, list as SignalMessage[])
+      if (Array.isArray(list)) {
+        const decoded: SignalMessage[] = []
+        for (const row of list) {
+          const parsed = decodeStoredMessage(row)
+          if (Option.isSome(parsed)) decoded.push(parsed.value)
+          if (decoded.length >= MAX_CACHED_MESSAGES_PER_CHAT) break
+        }
+        state.messages.set(chatId, decoded)
+      }
     }
     state.privacy = mergePrivacySettings(asRecord(loaded.privacy), state.privacy)
     const idKey = readStr(loaded, "identityPublicKey")
@@ -272,8 +334,8 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     }
     const safeties = asRecord(loaded.safetyNumbers)
     for (const [k, v] of Object.entries(safeties)) {
-      const rec = asRecord(v)
-      if (readStr(rec, "digits60") !== undefined) state.safetyNumbers.set(k, rec as unknown as SignalSafetyNumber)
+      const parsed = decodeStoredSafety(v)
+      if (Option.isSome(parsed)) state.safetyNumbers.set(k, parsed.value)
     }
     const nextId = readNum(loaded, "nextMsgId")
     if (nextId !== undefined && nextId > state.nextMsgId) state.nextMsgId = Math.trunc(nextId)
@@ -376,6 +438,12 @@ function applyProvisioningPayload(state: HttpServiceState, raw: unknown): void {
   if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
     const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
     applyDecodedProvisionBytes(state, bytes)
+    return
+  }
+  if (typeof Blob !== "undefined" && raw instanceof Blob) {
+    void raw.arrayBuffer().then((buf) => {
+      applyDecodedProvisionBytes(state, new Uint8Array(buf))
+    }).catch(() => undefined)
   }
 }
 
@@ -465,6 +533,7 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       const wsEndpoint = wsUrlOf(origin, "/v1/websocket/provisioning/")
       try {
         const ws = new WebSocket(wsEndpoint)
+        ws.binaryType = "arraybuffer"
         state.provisioningWs = ws
         ws.addEventListener("message", (event) => {
           applyProvisioningPayload(state, event.data)
@@ -474,14 +543,18 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
         })
         await new Promise<void>((resolve) => {
           const timer = AbortSignal.timeout(400)
+          const onUuidMessage = () => {
+            if (state.provisioningUuid !== undefined) done()
+          }
           const done = () => {
+            ws.removeEventListener("message", onUuidMessage)
+            ws.removeEventListener("error", done)
+            ws.removeEventListener("close", done)
             timer.removeEventListener("abort", done)
             signal.removeEventListener("abort", done)
             resolve()
           }
-          ws.addEventListener("message", () => {
-            if (state.provisioningUuid !== undefined) done()
-          })
+          ws.addEventListener("message", onUuidMessage)
           ws.addEventListener("error", done, { once: true })
           ws.addEventListener("close", done, { once: true })
           timer.addEventListener("abort", done, { once: true })
@@ -784,7 +857,7 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
 }
 
 function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
-  const { state, emit, appendMessage } = ctx
+  const { state, emit, appendMessage, persist } = ctx
   const deliverMessage = (chatRaw: string, senderRaw: string, text: string, timestamp: number, attachments?: readonly SignalAttachment[], out = false, senderName?: string) => {
     const chat = normalizeWireChatId(chatRaw)
     const existingChat = state.chats.get(chat)
@@ -824,6 +897,7 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
       state.chats.set(chat, { ...existingChat, unread: existingChat.unread + 1, lastMessage: message })
     }
     appendMessage(chat, message)
+    void persist()
     state.point += 1
     emit({ kind: "message", update: { point: state.point, message, kind, isPendingRequest: existingChat?.requestState === "PendingRequest" || isPendingRequest } })
   }
@@ -858,19 +932,22 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
       if (rows !== undefined) {
         const timestamps = new Set(Array.isArray(envelope.timestamps) ? envelope.timestamps.filter((v): v is number => typeof v === "number") : [])
         state.messages.set(chat, rows.map((m) => (m.out && (timestamps.size === 0 || timestamps.has(m.timestamp) || timestamps.has(m.id)) ? { ...m, receiptStatus: nextStatus } : m)))
+        void persist()
       }
       emit(receiptType === "read" ? { kind: "read", chat } : { kind: "changed", chat })
       return
     }
     if (type === "safety" && chatRaw !== "") {
       const chat = normalizeWireChatId(chatRaw)
-      const nextState = readStr(envelope, "state") === "Verified" ? "Verified" : "Changed"
+      const requested = readStr(envelope, "state") === "Verified" ? "Verified" : "Changed"
+      const existing = state.chats.get(chat)
+      if (requested === "Verified") return
       const newKey = readStr(envelope, "identityKey")
       if (newKey !== undefined && newKey !== "") state.peerIdentityKeys.set(chat, newKey)
       state.safetyNumbers.delete(chat)
-      const existing = state.chats.get(chat)
-      if (existing !== undefined) state.chats.set(chat, { ...existing, safetyState: nextState })
-      emit({ kind: "safety", chat, state: nextState })
+      if (existing !== undefined) state.chats.set(chat, { ...existing, safetyState: "Changed" })
+      void persist()
+      emit({ kind: "safety", chat, state: "Changed" })
       return
     }
     const body = readStr(envelope, "body") ?? readStr(envelope, "text") ?? ""
@@ -894,17 +971,18 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
     }
     return
   }
-  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
-    const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+  const handleBinaryBytes = (bytes: Uint8Array) => {
     try {
       const env = decodeSignalEnvelope(bytes)
       if (env.content === undefined) return
       const content = decodeSignalContent(env.content)
       if (content.typingMessage !== undefined) {
-        const chat = normalizeWireChatId(content.typingMessage.groupId ?? env.sourceServiceId ?? "")
-        if (chat !== "") emit({ kind: "typing", chat, typing: content.typingMessage.action === 0 })
+        const rawTypingChat = content.typingMessage.groupId ?? env.sourceServiceId ?? ""
+        if (rawTypingChat.trim() !== "") {
+          emit({ kind: "typing", chat: normalizeWireChatId(rawTypingChat), typing: content.typingMessage.action === 0 })
+        }
       }
-      if (content.receiptMessage !== undefined && env.sourceServiceId !== undefined) {
+      if (content.receiptMessage !== undefined && env.sourceServiceId !== undefined && env.sourceServiceId.trim() !== "") {
         const chat = normalizeWireChatId(env.sourceServiceId)
         emit(content.receiptMessage.type === 1 ? { kind: "read", chat } : { kind: "changed", chat })
       }
@@ -922,11 +1000,19 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
             ...(a.caption === undefined ? {} : { caption: a.caption }),
           }]
         })
-        if (chat !== "" && (dm.body !== "" || attachments.length > 0)) {
+        if (chat.trim() !== "" && (dm.body !== "" || attachments.length > 0)) {
           deliverMessage(chat, env.sourceServiceId ?? chat, dm.body, dm.timestamp ?? env.timestamp, attachments, false)
         }
       }
     } catch { return }
+  }
+  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+    const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    handleBinaryBytes(bytes)
+    return
+  }
+  if (typeof Blob !== "undefined" && raw instanceof Blob) {
+    void raw.arrayBuffer().then((buf) => handleBinaryBytes(new Uint8Array(buf))).catch(() => undefined)
   }
 }
 
@@ -1111,9 +1197,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
 
   return {
     async send(chat, text, _key, attachmentIds, signal, observeReceipt) {
-      const current = state.chats.get(chat)
-      if (current?.safetyState === "Changed") throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed. Verify before sending.")
-      if (current?.requestState === "PendingRequest" || current?.requestState === "Blocked") throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", "Accept the message request before sending.")
+      const current = requireComposableHttpChat(state, chat, "sending")
       const resolvedAttachments = resolveAttachments(attachmentIds)
       if (text.trim() === "" && resolvedAttachments.length === 0) {
         throw new SignalWireError(400, "INVALID_ARGUMENT", "Enter a message or attach a file.")
@@ -1121,15 +1205,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, {
         type: "data",
         body: text,
-        attachments: resolvedAttachments.map((a) => ({
-          id: a.id,
-          mime: a.mime,
-          contentType: a.mime,
-          size: a.size,
-          ...(a.fileName === undefined ? {} : { fileName: a.fileName }),
-          ...(a.voiceNote === true ? { voiceNote: true } : {}),
-          ...(a.caption === undefined ? {} : { caption: a.caption }),
-        })),
+        attachments: serializeWireAttachments(resolvedAttachments),
       }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "SEND_FAILED", "Could not send message.")
       const id = state.nextMsgId++
@@ -1152,9 +1228,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       return msg
     },
     async reply(chat, replyTo, text, _key, attachmentIds, signal, observeReceipt) {
-      const current = state.chats.get(chat)
-      if (current?.safetyState === "Changed") throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed. Verify before replying.")
-      if (current?.requestState === "PendingRequest" || current?.requestState === "Blocked") throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", "Accept the message request before replying.")
+      requireComposableHttpChat(state, chat, "replying")
       const resolvedAttachments = resolveAttachments(attachmentIds)
       if (text.trim() === "" && resolvedAttachments.length === 0) {
         throw new SignalWireError(400, "INVALID_ARGUMENT", "Enter a reply or attach a file.")
@@ -1164,7 +1238,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         type: "data",
         body: text,
         quote: { id: replyTo, text: quoted?.text ?? "" },
-        ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
+        ...(resolvedAttachments.length > 0 ? { attachments: serializeWireAttachments(resolvedAttachments) } : {}),
       }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "SEND_FAILED", "Could not send reply.")
       const id = state.nextMsgId++
@@ -1188,9 +1262,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       return msg
     },
     async forward(fromChat, toChat, message, signal) {
-      const targetChat = state.chats.get(toChat)
-      if (targetChat?.safetyState === "Changed") throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed. Verify before forwarding.")
-      if (targetChat?.requestState === "PendingRequest" || targetChat?.requestState === "Blocked") throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", "Accept the message request before forwarding.")
+      requireComposableHttpChat(state, toChat, "forwarding")
       const source = (state.messages.get(fromChat) ?? []).find((m) => m.id === message)
       if (source === undefined || source.deletedForMe === true || source.deletedForEveryone === true) {
         throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
@@ -1198,7 +1270,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(toChat)}`, {
         type: "data",
         body: source.text,
-        ...(source.attachments !== undefined && source.attachments.length > 0 ? { attachments: source.attachments } : {}),
+        ...(source.attachments !== undefined && source.attachments.length > 0 ? { attachments: serializeWireAttachments(source.attachments) } : {}),
       }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "SEND_FAILED", "Could not forward message.")
       const id = state.nextMsgId++
@@ -1220,18 +1292,21 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       return forwarded
     },
     async react(chat, message, emoji, signal) {
+      requireComposableHttpChat(state, chat, "reacting")
       const rows = state.messages.get(chat) ?? []
       const target = rows.find((m) => m.id === message)
       if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", reaction: { targetSentTimestamp: message, emoji, remove: emoji === "" } }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "REACT_FAILED", "Could not send reaction.")
-      const updated: SignalMessage = { ...target, reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...target.reactions.filter((r) => r.emoji !== emoji), { emoji, count: 1, chosen: true }] }
+      const cleared = target.reactions.filter((r) => !r.chosen && r.emoji !== emoji)
+      const updated: SignalMessage = { ...target, reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...cleared, { emoji, count: 1, chosen: true }] }
       state.messages.set(chat, rows.map((m) => m.id === message ? updated : m))
       await persist()
       emit({ kind: "changed", chat })
       return updated
     },
     async edit(chat, message, text, signal) {
+      requireComposableHttpChat(state, chat, "editing")
       const rows = state.messages.get(chat) ?? []
       const target = rows.find((m) => m.id === message)
       if (target === undefined || !target.out) throw new SignalWireError(403, "EDIT_FORBIDDEN", "Only your own messages can be edited.")
@@ -1249,6 +1324,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       const target = rows.find((m) => m.id === message)
       if (target === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
       if (forEveryone) {
+        requireComposableHttpChat(state, chat, "deleting for everyone")
         if (!target.out) throw new SignalWireError(403, "DELETE_FORBIDDEN", "Only your own messages can be deleted for everyone.")
         const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", deleteForEveryone: { targetSentTimestamp: message } }, signal)
         if (res.status >= 400) throw errorFromStatus(res.status, res.data, "DELETE_FAILED", "Could not delete message for everyone.")
@@ -1295,7 +1371,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         ...(options?.voiceNote === true ? { voiceNote: true } : {}),
         ...(options?.caption === undefined ? {} : { caption: options.caption }),
       }
-      state.attachments.set(stored.id, { data: stored, size: decoded.length })
+      storeCachedAttachment(state.attachments, stored.id, stored, decoded.length)
       return stored
     },
     async getAttachment(id, signal) {
@@ -1308,9 +1384,15 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         throw errorFromStatus(res.status, parsed, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
       }
       if (res.contentType.toLowerCase().includes("application/json")) {
-        const data = asRecord(JSON.parse(res.bytes.toString("utf8")))
+        let data: Record<string, unknown>
+        try {
+          data = asRecord(JSON.parse(res.bytes.toString("utf8")))
+        } catch {
+          throw new SignalWireError(502, "SIGNAL_MALFORMED_JSON", "Signal attachment response was not valid JSON.")
+        }
         const mime = normalizeAttachmentMime(readStr(data, "mime") ?? readStr(data, "contentType"))
         const base64 = readStr(data, "base64") ?? readStr(data, "dataBase64") ?? ""
+        const decodedSize = base64 !== "" ? decodeValidatedBase64(base64, signalMaxAttachmentBytes).length : 0
         const fileName = readStr(data, "fileName") ?? readStr(data, "filename")
         const found: SignalAttachmentData = {
           id,
@@ -1318,13 +1400,13 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
           base64,
           ...(fileName === undefined || fileName === "" ? {} : { fileName }),
         }
-        state.attachments.set(id, { data: found, size: Buffer.from(base64, "base64").length })
+        storeCachedAttachment(state.attachments, id, found, decodedSize)
         return found
       }
       const mime = normalizeAttachmentMime(res.contentType)
       const base64 = res.bytes.toString("base64")
       const found: SignalAttachmentData = { id, mime, base64 }
-      state.attachments.set(id, { data: found, size: res.bytes.length })
+      storeCachedAttachment(state.attachments, id, found, res.bytes.length)
       return found
     },
   }
@@ -1352,6 +1434,7 @@ function httpSyncMethods(ctx: HttpServiceCtx): Pick<SignalUserApi, "catchUp" | "
           let ws: WebSocket
           try {
             ws = new WebSocket(url)
+            ws.binaryType = "arraybuffer"
           } catch {
             resolve(1006)
             return
@@ -1612,7 +1695,7 @@ export function createSignalServiceHttpApi(
   timeoutMs = DEFAULT_TIMEOUT_MS,
   storage?: SignalBackendStorage,
 ): SignalUserApi {
-  const ctx = makeHttpContext(baseUrl.replace(/\/+$/, ""), timeoutMs, storage)
+  const ctx = makeHttpContext(parseSignalServiceUrl(baseUrl), timeoutMs, storage)
   return {
     ...registrationAndLinkMethods(ctx),
     ...migrationAndAccountSettingsMethods(ctx),

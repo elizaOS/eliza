@@ -21,8 +21,12 @@ import {
 import type { SignalAccountUpdate, SignalAuthResult, SignalUserApi } from "./api.vibe"
 import {
   BARE_UUID_RE,
+  CACHED_ATTACHMENT_TTL_MS,
   DEFAULT_TIMEOUT_MS,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_BRIDGE_MSG_IDS,
+  MAX_CACHED_ATTACHMENTS,
+  MAX_CACHED_MESSAGES_PER_CHAT,
   MAX_RESPONSE_BYTES,
   MEDIA_TIMEOUT_MS,
   asDisappearingTimer,
@@ -43,10 +47,8 @@ import {
   wipePersistedState,
   type SignalBackendStorage,
 } from "./backend-shared.ts"
-import { SignalWireError, computeSafetyNumber60, decodeValidatedBase64 } from "./wire.ts"
+import { SignalWireError, decodeValidatedBase64 } from "./wire.ts"
 
-const MAX_STAGED_ATTACHMENTS = 32
-const STAGED_ATTACHMENT_TTL_MS = 15 * 60_000
 const EVENT_POLL_INTERVAL_MS = 750
 
 interface StagedLoopbackAttachment {
@@ -166,9 +168,80 @@ function numericMessageId(rawId: unknown, timestamp: number, state: LoopbackStat
   while (state.numToBridgeMsgId.has(candidate) && state.numToBridgeMsgId.get(candidate) !== key) {
     candidate = candidate >= 0x7fffffff ? 1 : candidate + 1
   }
+  while (state.bridgeMsgIdToNum.size >= MAX_BRIDGE_MSG_IDS) {
+    const oldestKey = state.bridgeMsgIdToNum.keys().next().value
+    if (oldestKey === undefined) break
+    const oldestNum = state.bridgeMsgIdToNum.get(oldestKey)
+    state.bridgeMsgIdToNum.delete(oldestKey)
+    if (oldestNum !== undefined) state.numToBridgeMsgId.delete(oldestNum)
+  }
   state.bridgeMsgIdToNum.set(key, candidate)
   state.numToBridgeMsgId.set(candidate, key)
   return candidate
+}
+
+function toBridgeMessageId(id: number, state: LoopbackState): string | number {
+  return state.numToBridgeMsgId.get(id) ?? id
+}
+
+function requireComposableLoopbackChat(state: LoopbackState, wire: string, verb: string): SignalChat | undefined {
+  const current = state.chats.get(wire)
+  if (current?.safetyState === "Changed") {
+    throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", `Safety number changed. Verify before ${verb}.`)
+  }
+  if (current?.requestState === "PendingRequest" || current?.requestState === "Blocked") {
+    throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", `Accept the message request before ${verb}.`)
+  }
+  return current
+}
+
+function resolveStagedAttachments(state: LoopbackState, attachmentIds: readonly string[]): StagedLoopbackAttachment[] {
+  if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
+  }
+  if (new Set(attachmentIds).size !== attachmentIds.length) {
+    throw new SignalWireError(400, "INVALID_ARGUMENT", "Duplicate attachment IDs are not allowed.")
+  }
+  const resolved: StagedLoopbackAttachment[] = []
+  for (const attId of attachmentIds) {
+    const staged = state.stagedAttachments.get(attId)
+    if (staged === undefined) {
+      throw new SignalWireError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
+    }
+    resolved.push(staged)
+  }
+  return resolved
+}
+
+function mergeCachedMessages(existing: readonly SignalMessage[], incoming: readonly SignalMessage[]): SignalMessage[] {
+  const byId = new Map<number, SignalMessage>()
+  for (const m of existing) byId.set(m.id, m)
+  for (const m of incoming) byId.set(m.id, m)
+  return [...byId.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
+}
+
+function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
+  const rec = asRecord(raw)
+  const req = readStr(rec, "requestState")
+  const safety = readStr(rec, "safetyState")
+  const timer = readNum(rec, "disappearingSeconds")
+  const mutedUntil = readNum(rec, "mutedUntil")
+  const pinnedMessageId = readNum(rec, "pinnedMessageId")
+  const pinnedUntil = readNum(rec, "pinnedUntil")
+  const unreadBaseline = readNum(rec, "unreadBaseline")
+  return {
+    ...(readBool(rec, "pinned") === undefined ? {} : { pinned: readBool(rec, "pinned") }),
+    ...(readBool(rec, "muted") === undefined ? {} : { muted: readBool(rec, "muted") }),
+    ...(mutedUntil !== undefined && mutedUntil >= 0 ? { mutedUntil: Math.trunc(mutedUntil) } : {}),
+    ...(readBool(rec, "archived") === undefined ? {} : { archived: readBool(rec, "archived") }),
+    ...(readBool(rec, "blocked") === undefined ? {} : { blocked: readBool(rec, "blocked") }),
+    ...(req === "Accepted" || req === "PendingRequest" || req === "Blocked" ? { requestState: req } : {}),
+    ...(safety === "Unverified" || safety === "Verified" || safety === "Changed" ? { safetyState: safety } : {}),
+    ...(timer !== undefined ? { disappearingSeconds: asDisappearingTimer(timer) } : {}),
+    ...(pinnedMessageId !== undefined && pinnedMessageId > 0 ? { pinnedMessageId: Math.trunc(pinnedMessageId) } : {}),
+    ...(pinnedUntil !== undefined && pinnedUntil >= 0 ? { pinnedUntil: Math.trunc(pinnedUntil) } : {}),
+    ...(unreadBaseline !== undefined && unreadBaseline >= 0 ? { unreadBaseline: Math.trunc(unreadBaseline) } : {}),
+  }
 }
 
 function decodeBridgeAttachment(raw: unknown): SignalAttachment | undefined {
@@ -446,6 +519,9 @@ function makeLoopbackBridgeRequester(baseUrl: string, bearerToken: string, defau
             }
             chunks.push(chunk)
           })
+          res.on("error", (err) => {
+            settle(() => reject(new SignalWireError(502, "BRIDGE_UNREACHABLE", err.message)))
+          })
           res.on("end", () => {
             const status = res.statusCode ?? 502
             const text = Buffer.concat(chunks).toString("utf8")
@@ -532,9 +608,9 @@ function applyLoopbackOverlay(state: LoopbackState, chat: string, patch: Partial
 
 function pruneStagedAttachments(state: LoopbackState, now: number): void {
   for (const [id, entry] of state.stagedAttachments.entries()) {
-    if (now - entry.stagedAt > STAGED_ATTACHMENT_TTL_MS) state.stagedAttachments.delete(id)
+    if (now - entry.stagedAt > CACHED_ATTACHMENT_TTL_MS) state.stagedAttachments.delete(id)
   }
-  while (state.stagedAttachments.size >= MAX_STAGED_ATTACHMENTS) {
+  while (state.stagedAttachments.size >= MAX_CACHED_ATTACHMENTS) {
     const oldest = state.stagedAttachments.keys().next().value
     if (oldest === undefined) break
     state.stagedAttachments.delete(oldest)
@@ -830,9 +906,20 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
       try {
-        await bridgeJson("POST", `/chats/${encodeURIComponent(bridgeChat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }, signal)
+        await bridgeJson("POST", `/chats/${encodeURIComponent(bridgeChat)}/mute`, muted && mutedUntil !== undefined ? { muted: true, mutedUntil } : { muted }, signal)
       } catch (err) { if (!isBridgeNotFound(err)) throw err }
-      applyLoopbackOverlay(state, wire, { muted, ...(mutedUntil === undefined ? {} : { mutedUntil }) })
+      if (muted && mutedUntil !== undefined) {
+        applyLoopbackOverlay(state, wire, { muted: true, mutedUntil })
+      } else {
+        const prev = state.chatOverlays.get(wire) ?? {}
+        const { mutedUntil: _droppedOverlay, ...restOverlay } = prev
+        state.chatOverlays.set(wire, { ...restOverlay, muted })
+        const existing = state.chats.get(wire)
+        if (existing !== undefined) {
+          const { mutedUntil: _droppedChat, ...restChat } = existing
+          state.chats.set(wire, { ...restChat, muted })
+        }
+      }
       await persistOverlays()
       emit({ kind: "changed", chat: wire })
     },
@@ -877,8 +964,9 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
     async pinMessage(chat, message, pinnedUntil, signal) {
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
+      const bridgeMsg = message === null ? null : toBridgeMessageId(message, state)
       try {
-        await bridgeJson("POST", `/chats/${encodeURIComponent(bridgeChat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }, signal)
+        await bridgeJson("POST", `/chats/${encodeURIComponent(bridgeChat)}/pin-message`, { message: bridgeMsg, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }, signal)
       } catch (err) { if (!isBridgeNotFound(err)) throw err }
       const prev = state.chatOverlays.get(wire) ?? {}
       if (message === null) {
@@ -1004,35 +1092,23 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
     async safetyNumber(chat, signal) {
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
-      try {
-        const body = await bridgeJson("GET", `/safety-number/${encodeURIComponent(bridgeChat)}`, undefined, signal)
-        const digits60 = readStr(body, "digits60")
-        const fingerprint = readStr(body, "fingerprint")
-        if (digits60 !== undefined && digits60 !== "") {
-          const rawState = readStr(body, "state")
-          const safetyState: SafetyState = rawState === "Verified" || rawState === "Changed" || rawState === "Unverified"
-            ? rawState
-            : (state.chats.get(wire)?.safetyState ?? "Unverified")
-          const entry: SignalSafetyNumber = {
-            chat: wire,
-            digits60,
-            fingerprint: fingerprint ?? digits60.replace(/\s+/g, "").slice(0, 32),
-            state: safetyState,
-          }
-          state.safetyNumbers.set(wire, entry)
-          return entry
-        }
-      } catch (err) {
-        if (!isBridgeNotFound(err)) throw err
+      const body = await callBridgeOrUnsupported("Safety numbers", () =>
+        bridgeJson("GET", `/safety-number/${encodeURIComponent(bridgeChat)}`, undefined, signal),
+      )
+      const digits60 = readStr(body, "digits60")
+      if (digits60 === undefined || digits60 === "") {
+        throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge safety number response is incomplete.")
       }
-      const existing = state.safetyNumbers.get(wire)
-      if (existing !== undefined) return existing
-      const computed = computeSafetyNumber60(state.profile?.aci ?? "aci:self", wire, state.profile?.aci ?? "aci:self", wire)
+      const fingerprint = readStr(body, "fingerprint")
+      const rawState = readStr(body, "state")
+      const safetyState: SafetyState = rawState === "Verified" || rawState === "Changed" || rawState === "Unverified"
+        ? rawState
+        : (state.chats.get(wire)?.safetyState ?? "Unverified")
       const entry: SignalSafetyNumber = {
         chat: wire,
-        digits60: computed.digits60,
-        fingerprint: computed.fingerprint,
-        state: state.chats.get(wire)?.safetyState ?? "Unverified",
+        digits60,
+        fingerprint: fingerprint ?? digits60.replace(/\s+/g, "").slice(0, 32),
+        state: safetyState,
       }
       state.safetyNumbers.set(wire, entry)
       return entry
@@ -1040,21 +1116,19 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
     async verifySafetyNumber(chat, signal) {
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
-      let digits60: string | undefined
-      let fingerprint: string | undefined
-      try {
-        const body = await bridgeJson("POST", `/safety-number/${encodeURIComponent(bridgeChat)}/verify`, {}, signal)
-        digits60 = readStr(body, "digits60")
-        fingerprint = readStr(body, "fingerprint")
-      } catch (err) {
-        if (!isBridgeNotFound(err)) throw err
-      }
+      const body = await callBridgeOrUnsupported("Safety number verification", () =>
+        bridgeJson("POST", `/safety-number/${encodeURIComponent(bridgeChat)}/verify`, {}, signal),
+      )
       const existing = state.safetyNumbers.get(wire)
-      const fallback = existing ?? computeSafetyNumber60(state.profile?.aci ?? "aci:self", wire, state.profile?.aci ?? "aci:self", wire)
+      const digits60 = readStr(body, "digits60") ?? existing?.digits60
+      if (digits60 === undefined || digits60 === "") {
+        throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge safety number verification response is incomplete.")
+      }
+      const fingerprint = readStr(body, "fingerprint") ?? existing?.fingerprint ?? digits60.replace(/\s+/g, "").slice(0, 32)
       const verified: SignalSafetyNumber = {
         chat: wire,
-        digits60: digits60 ?? fallback.digits60,
-        fingerprint: fingerprint ?? fallback.fingerprint,
+        digits60,
+        fingerprint,
         state: "Verified",
         verifiedAt: Date.now(),
       }
@@ -1092,10 +1166,10 @@ function handleBridgeEventItem(
     return
   }
   if (type === "safety" && wireChat !== "") {
-    const nextState = readStr(rec, "state") === "Verified" ? "Verified" : "Changed"
-    applyLoopbackOverlay(state, wireChat, { safetyState: nextState })
+    if (readStr(rec, "state") === "Verified") return
+    applyLoopbackOverlay(state, wireChat, { safetyState: "Changed" })
     state.safetyNumbers.delete(wireChat)
-    emit({ kind: "safety", chat: wireChat, state: nextState })
+    emit({ kind: "safety", chat: wireChat, state: "Changed" })
     return
   }
   if (type === "read" && wireChat !== "") {
@@ -1113,7 +1187,7 @@ function handleBridgeEventItem(
     if (msg === undefined) return
     const existingRows = state.messages.get(msg.chat) ?? []
     if (!existingRows.some((m) => m.id === msg.id)) {
-      state.messages.set(msg.chat, [msg, ...existingRows])
+      state.messages.set(msg.chat, [msg, ...existingRows].slice(0, MAX_CACHED_MESSAGES_PER_CHAT))
     }
     const existingChat = state.chats.get(msg.chat)
     const kind = existingChat?.kind ?? (msg.chat === "note:self" ? "NoteToSelf" : msg.chat.startsWith("group:") ? "GroupV2" : "DirectChat")
@@ -1179,9 +1253,11 @@ async function mutateLoopbackMessage(
 ): Promise<SignalMessage> {
   const { state, bridgeJson, emit } = ctx
   const wire = normalizeWireChatId(chat)
+  requireComposableLoopbackChat(state, wire, feature.toLowerCase())
   const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
+  const bridgeMessage = toBridgeMessageId(message, state)
   const body = await callBridgeOrUnsupported(feature, () =>
-    bridgeJson("POST", path, { chatId: bridgeChat, message, ...extraBody }, signal),
+    bridgeJson("POST", path, { chatId: bridgeChat, message: bridgeMessage, ...extraBody }, signal),
   )
   const decoded = decodeBridgeMessage(body.message, wire, state)
   const rows = state.messages.get(wire) ?? []
@@ -1204,80 +1280,70 @@ function toStagedAttachmentData(staged: StagedLoopbackAttachment) {
   }
 }
 
-function loopbackMessageMethods(ctx: LoopbackCtx): Pick<
+function serializeStagedAttachments(attachments: readonly StagedLoopbackAttachment[]): readonly Record<string, unknown>[] {
+  return attachments.map((att) => ({
+    contentType: att.mime,
+    ...(att.fileName === undefined ? {} : { fileName: att.fileName }),
+    ...(att.voiceNote === true ? { voiceNote: true } : {}),
+    ...(att.caption === undefined ? {} : { caption: att.caption }),
+    dataBase64: att.base64,
+  }))
+}
+
+async function sendLoopbackPayload(
+  ctx: LoopbackCtx,
+  chat: string,
+  text: string,
+  attachmentIds: readonly string[],
+  signal: AbortSignal,
+  observeReceipt?: (messageId: number) => void,
+  extra?: { readonly forwarded?: boolean },
+): Promise<SignalMessage> {
+  const { state, timeoutMs, bridgeJson, emit } = ctx
+  const mediaTimeout = Math.max(timeoutMs, MEDIA_TIMEOUT_MS)
+  const wire = normalizeWireChatId(chat)
+  const current = requireComposableLoopbackChat(state, wire, extra?.forwarded === true ? "forwarding" : "sending")
+  const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
+  let body: Record<string, unknown>
+  let consumedAttachments: StagedLoopbackAttachment[] = []
+  if (attachmentIds.length > 0) {
+    const resolved = resolveStagedAttachments(state, attachmentIds)
+    body = await bridgeJson(
+      "POST",
+      "/send-media",
+      { chatId: bridgeChat, text, attachments: serializeStagedAttachments(resolved) },
+      signal,
+      mediaTimeout,
+    )
+    consumedAttachments = resolved
+  } else {
+    if (text.trim() === "") {
+      throw new SignalWireError(400, "INVALID_ARGUMENT", "Enter a message or attach a file.")
+    }
+    body = await bridgeJson("POST", "/send", { chatId: bridgeChat, text }, signal)
+  }
+  const decoded = decodeBridgeMessage(body.message, wire, state)
+  if (readBool(body, "sent") !== true || decoded === undefined) {
+    throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge send response is incomplete.")
+  }
+  const msg: SignalMessage = extra?.forwarded === true ? { ...decoded, forwarded: true } : decoded
+  for (const att of consumedAttachments) state.stagedAttachments.delete(att.id)
+  observeReceipt?.(msg.id)
+  state.messages.set(wire, [msg, ...(state.messages.get(wire) ?? [])].slice(0, MAX_CACHED_MESSAGES_PER_CHAT))
+  if (current !== undefined) state.chats.set(wire, { ...current, lastMessage: msg })
+  emit({ kind: "changed", chat: wire })
+  return msg
+}
+
+function loopbackMessageMethods(
+  ctx: LoopbackCtx,
+  media: Pick<SignalUserApi, "uploadAttachment" | "getAttachment">,
+): Pick<
   SignalUserApi,
   | "history" | "search" | "send" | "reply" | "forward" | "react" | "edit" | "remove" | "markRead" | "sendTyping"
 > {
   const { state, timeoutMs, bridgeJson, emit, persistOverlays } = ctx
   const mediaTimeout = Math.max(timeoutMs, MEDIA_TIMEOUT_MS)
-
-  async function sendPayload(
-    chat: string,
-    text: string,
-    attachmentIds: readonly string[],
-    signal: AbortSignal,
-    observeReceipt?: (messageId: number) => void,
-    extra?: { readonly forwarded?: boolean },
-  ): Promise<SignalMessage> {
-    const wire = normalizeWireChatId(chat)
-    const current = state.chats.get(wire)
-    if (current?.safetyState === "Changed") {
-      throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed. Verify before sending.")
-    }
-    if (current?.requestState === "PendingRequest" || current?.requestState === "Blocked") {
-      throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", "Accept the message request before sending.")
-    }
-    const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
-    let body: Record<string, unknown>
-    let consumedAttachments: StagedLoopbackAttachment[] = []
-    if (attachmentIds.length > 0) {
-      if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
-        throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
-      }
-      if (new Set(attachmentIds).size !== attachmentIds.length) {
-        throw new SignalWireError(400, "INVALID_ARGUMENT", "Duplicate attachment IDs are not allowed.")
-      }
-      const resolved: StagedLoopbackAttachment[] = []
-      for (const attId of attachmentIds) {
-        const staged = state.stagedAttachments.get(attId)
-        if (staged === undefined) {
-          throw new SignalWireError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
-        }
-        resolved.push(staged)
-      }
-      body = await bridgeJson(
-        "POST",
-        "/send-media",
-        {
-          chatId: bridgeChat,
-          text,
-          attachments: resolved.map((att) => ({
-            contentType: att.mime,
-            ...(att.fileName === undefined ? {} : { fileName: att.fileName }),
-            ...(att.voiceNote === true ? { voiceNote: true } : {}),
-            ...(att.caption === undefined ? {} : { caption: att.caption }),
-            dataBase64: att.base64,
-          })),
-        },
-        signal,
-        mediaTimeout,
-      )
-      consumedAttachments = resolved
-    } else {
-      body = await bridgeJson("POST", "/send", { chatId: bridgeChat, text }, signal)
-    }
-    const decoded = decodeBridgeMessage(body.message, wire, state)
-    if (readBool(body, "sent") !== true || decoded === undefined) {
-      throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge send response is incomplete.")
-    }
-    const msg: SignalMessage = extra?.forwarded === true ? { ...decoded, forwarded: true } : decoded
-    for (const att of consumedAttachments) state.stagedAttachments.delete(att.id)
-    observeReceipt?.(msg.id)
-    state.messages.set(wire, [msg, ...(state.messages.get(wire) ?? [])])
-    if (current !== undefined) state.chats.set(wire, { ...current, lastMessage: msg })
-    emit({ kind: "changed", chat: wire })
-    return msg
-  }
 
   return {
     async history(chat, cursor, limit, signal) {
@@ -1295,9 +1361,12 @@ function loopbackMessageMethods(ctx: LoopbackCtx): Pick<
       }
       decoded.sort((a, b) => b.timestamp - a.timestamp)
       const deleted = state.deletedMessageIds.get(wire)
-      const merged = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
-      state.messages.set(wire, merged)
-      const visible = merged.filter((m) => m.deletedForMe !== true)
+      const pageRows = decoded.map((m) => (deleted?.has(m.id) === true ? { ...m, deletedForMe: true } : m))
+      const cached = cursor.trim() === ""
+        ? pageRows.slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
+        : mergeCachedMessages(state.messages.get(wire) ?? [], pageRows)
+      state.messages.set(wire, cached)
+      const visible = pageRows.filter((m) => m.deletedForMe !== true)
       const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
       return {
         messages: visible,
@@ -1353,37 +1422,75 @@ function loopbackMessageMethods(ctx: LoopbackCtx): Pick<
       return { messages: page.items, chats: [...chatMap.values()], cursor: page.cursor }
     },
     send: (chat, text, _key, attachmentIds, signal, observeReceipt) =>
-      sendPayload(chat, text, attachmentIds, signal, observeReceipt),
+      sendLoopbackPayload(ctx, chat, text, attachmentIds, signal, observeReceipt),
     async reply(chat, replyTo, text, _key, attachmentIds, signal, observeReceipt) {
       const wire = normalizeWireChatId(chat)
+      const current = requireComposableLoopbackChat(state, wire, "replying")
+      const resolvedAttachments = attachmentIds.length > 0 ? resolveStagedAttachments(state, attachmentIds) : []
+      if (text.trim() === "" && resolvedAttachments.length === 0) {
+        throw new SignalWireError(400, "INVALID_ARGUMENT", "Enter a reply or attach a file.")
+      }
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
+      const bridgeReplyTo = toBridgeMessageId(replyTo, state)
       const body = await callBridgeOrUnsupported("Quoted replies", () =>
-        bridgeJson("POST", "/reply", {
-          chatId: bridgeChat,
-          replyTo,
-          text,
-          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-        }, signal),
+        bridgeJson(
+          "POST",
+          "/reply",
+          {
+            chatId: bridgeChat,
+            replyTo: bridgeReplyTo,
+            text,
+            ...(resolvedAttachments.length > 0 ? { attachments: serializeStagedAttachments(resolvedAttachments) } : {}),
+          },
+          signal,
+          resolvedAttachments.length > 0 ? mediaTimeout : undefined,
+        ),
       )
       const msg = decodeBridgeMessage(body.message, wire, state)
       if (msg === undefined) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge reply response is incomplete.")
+      for (const att of resolvedAttachments) state.stagedAttachments.delete(att.id)
       observeReceipt?.(msg.id)
-      state.messages.set(wire, [msg, ...(state.messages.get(wire) ?? [])])
+      state.messages.set(wire, [msg, ...(state.messages.get(wire) ?? [])].slice(0, MAX_CACHED_MESSAGES_PER_CHAT))
+      if (current !== undefined) state.chats.set(wire, { ...current, lastMessage: msg })
       emit({ kind: "changed", chat: wire })
       return msg
     },
     async forward(fromChat, toChat, message, signal) {
       const fromWire = normalizeWireChatId(fromChat)
+      const toWire = normalizeWireChatId(toChat)
+      requireComposableLoopbackChat(state, toWire, "forwarding")
       const rows = state.messages.get(fromWire) ?? []
       const source = rows.find((m) => m.id === message)
-      if (source === undefined) throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
-      return sendPayload(toChat, source.text, [], signal, undefined, { forwarded: true })
+      if (source === undefined || source.deletedForMe === true || source.deletedForEveryone === true) {
+        throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
+      }
+      const stagedIds: string[] = []
+      if (source.attachments !== undefined && source.attachments.length > 0) {
+        for (const att of source.attachments.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
+          const downloaded = await media.getAttachment(att.id, signal)
+          const staged = await media.uploadAttachment(
+            downloaded.mime,
+            downloaded.base64,
+            downloaded.fileName ?? att.fileName,
+            {
+              ...(downloaded.voiceNote === true || att.voiceNote === true ? { voiceNote: true } : {}),
+              ...(downloaded.caption !== undefined ? { caption: downloaded.caption } : att.caption !== undefined ? { caption: att.caption } : {}),
+            },
+            signal,
+          )
+          stagedIds.push(staged.id)
+        }
+      }
+      return sendLoopbackPayload(ctx, toChat, source.text, stagedIds, signal, undefined, { forwarded: true })
     },
     async react(chat, message, emoji, signal) {
-      return mutateLoopbackMessage(ctx, chat, message, "Message reactions", "/react", { emoji }, (target) => ({
-        ...target,
-        reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...target.reactions.filter((r) => r.emoji !== emoji), { emoji, count: 1, chosen: true }],
-      }), signal)
+      return mutateLoopbackMessage(ctx, chat, message, "Message reactions", "/react", { emoji }, (target) => {
+        const cleared = target.reactions.filter((r) => !r.chosen && r.emoji !== emoji)
+        return {
+          ...target,
+          reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...cleared, { emoji, count: 1, chosen: true }],
+        }
+      }, signal)
     },
     async edit(chat, message, text, signal) {
       return mutateLoopbackMessage(ctx, chat, message, "Message editing", "/edit", { text }, (target) => ({
@@ -1396,14 +1503,16 @@ function loopbackMessageMethods(ctx: LoopbackCtx): Pick<
     async remove(chat, message, forEveryone, signal) {
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
+      const bridgeMessage = toBridgeMessageId(message, state)
       const rows = state.messages.get(wire) ?? []
       if (forEveryone) {
+        requireComposableLoopbackChat(state, wire, "deleting for everyone")
         await callBridgeOrUnsupported("Delete for everyone", () =>
-          bridgeJson("POST", "/delete", { chatId: bridgeChat, message, forEveryone: true }, signal),
+          bridgeJson("POST", "/delete", { chatId: bridgeChat, message: bridgeMessage, forEveryone: true }, signal),
         )
         state.messages.set(wire, rows.map((m) => (m.id === message ? { ...m, text: "", deletedForEveryone: true } : m)))
       } else {
-        try { await bridgeJson("POST", "/delete", { chatId: bridgeChat, message, forEveryone: false }, signal) } catch (err) { if (!isBridgeNotFound(err)) throw err }
+        try { await bridgeJson("POST", "/delete", { chatId: bridgeChat, message: bridgeMessage, forEveryone: false }, signal) } catch (err) { if (!isBridgeNotFound(err)) throw err }
         const deleted = state.deletedMessageIds.get(wire) ?? new Set<number>()
         deleted.add(message)
         state.deletedMessageIds.set(wire, deleted)
@@ -1414,8 +1523,9 @@ function loopbackMessageMethods(ctx: LoopbackCtx): Pick<
     async markRead(chat, upTo, signal) {
       const wire = normalizeWireChatId(chat)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
+      const bridgeUpTo = toBridgeMessageId(upTo, state)
       if (state.privacy.readReceipts) {
-        try { await bridgeJson("POST", "/read", { chatId: bridgeChat, upTo }, signal) } catch (err) { if (!isBridgeNotFound(err)) throw err }
+        try { await bridgeJson("POST", "/read", { chatId: bridgeChat, upTo: bridgeUpTo }, signal) } catch (err) { if (!isBridgeNotFound(err)) throw err }
       }
       const prev = state.chatOverlays.get(wire) ?? {}
       let current = state.chats.get(wire)
@@ -1573,22 +1683,22 @@ export function createAndroidLoopbackSignalApi(
   }
   const hydrateOverlays = async () => {
     if (state.overlaysLoaded) return
+    const loaded = await loadPersistedState(storage)
     state.overlaysLoaded = true
-    const loaded = await loadPersistedState(storage).catch(() => undefined)
     if (loaded === undefined) return
     const overlays = asRecord(loaded.overlays)
     for (const [chatId, value] of Object.entries(overlays)) {
-      const rec = asRecord(value)
-      state.chatOverlays.set(chatId, rec)
+      state.chatOverlays.set(chatId, decodeOverlayRecord(value))
     }
     state.privacy = mergePrivacySettings(asRecord(loaded.privacy), state.privacy)
   }
   const ctx: LoopbackCtx = { state, timeoutMs, storage, bridgeJson, emit, persistOverlays, hydrateOverlays }
+  const mediaAndSync = loopbackMediaAndSyncMethods(ctx)
   return {
     ...loopbackAccountMethods(ctx),
     ...loopbackChatListMethods(ctx),
     ...loopbackGroupAndSafetyMethods(ctx),
-    ...loopbackMessageMethods(ctx),
-    ...loopbackMediaAndSyncMethods(ctx),
+    ...loopbackMessageMethods(ctx, mediaAndSync),
+    ...mediaAndSync,
   }
 }
