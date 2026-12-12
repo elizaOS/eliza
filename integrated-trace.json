@@ -1,0 +1,703 @@
+{
+  "revision": "30bbddffaf2bdd5de697c2f5dc0e2de8a9154eeb",
+  "command": "node vibestack/spec.ts qa trace --json",
+  "exitCode": 1,
+  "summary": {
+    "total": 1171,
+    "linked": 1155,
+    "passing": 0,
+    "modelOnly": 1,
+    "incomplete": 15
+  },
+  "scope": "Agent, coding tools and orchestrator plus all unlinked stories across the workspace. These links measure discovery. A new checkout has no execution receipts.",
+  "stories": [
+    {
+      "id": "spec/agent/access/auth.md, \"Story: Admit only the supervising host\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/access/routes.md, \"Story: Admit only the routes a product lists\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/access/transport.md, \"Story: Answer each local request exactly once\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/access/transport.md, \"Story: Stream a response and end it once\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/access/transport.md, \"Story: Close the listeners once\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/approvals.md, \"Story: Resolve what I reviewed, only on the screen\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/approvals.md, \"Story: See the requests waiting for me\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/client/runtimeClient.md, \"Story: Call the runtime for my current account\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/client/runtimeClient.md, \"Story: Reach a runtime that is not running yet\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/client/runtimeClient.md, \"Story: Understand why the runtime refused\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/client/turns.md, \"Story: Stop a reply without sending the next message against an uncertain room\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/client/turns.md, \"Story: Get the reply to my message even when the stream drops\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/conversations.md, \"Story: Create and find my conversations\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/conversations.md, \"Story: Read history a page at a time\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/conversations.md, \"Story: Fork a conversation at a message without changing the original\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/conversations.md, \"Story: Remove private text I sent by mistake\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/events.md, \"Story: Hear about my conversations while my screen is open\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/events.md, \"Story: Stop hearing when I leave\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/events.md, \"Story: Learn when something keeps going wrong\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/planning.md, \"Story: Ask the agent to do something and hear what happened\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/planning.md, \"Story: Ask what time it is and hear my own clock\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/planning.md, \"Story: Hear only what my phone read or did\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/planning.md, \"Story: Let my plugins learn from a finished turn\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/replyStream.md, \"Story: See a reply as it is written\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/turnContext.md, \"Story: Tell the agent what my screen shows, and nothing more\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/turns.md, \"Story: Send one message and get one reply even when the request repeats\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/turns.md, \"Story: Stop a reply and know whether it stopped\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/turns.md, \"Story: Remember what of a spoken reply was heard\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/conversation/turns.md, \"Story: Read my own private data in my own conversation\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/capabilities.md, \"Story: Offer the agent only what my device advertised\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/direct.md, \"Story: Let the agent show me things without asking each time\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/direct.md, \"Story: One operation at a time\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/execution.md, \"Story: Approve a device operation on the screen that reviewed it\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/execution.md, \"Story: Preserve a device result when the screen retires\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/index.md, \"Story: Enroll my device and revoke it\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/index.md, \"Story: Approve a device request once and learn exactly what happened\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/index.md, \"Story: Complete the original request with the result I shared\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/index.md, \"Story: Propose what I asked for on my phone, in my own words\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/operations.md, \"Story: Propose only operations the device can check\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/operations.md, \"Story: Learn exactly what the device did\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/replyDraft.md, \"Story: Draft a reply I can edit and send myself\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/surfaces.md, \"Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/telephony.md, \"Story: Call or text the person I named, as I named them\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/telephony.md, \"Story: Draft my text to the person I addressed, and read the sender only as I asked\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/telephony.md, \"Story: Tell me about the texts on my phone\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/telephony.md, \"Story: Tell me about the calls on my phone\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/deviceActions/telephony.md, \"Story: Hear what my phone did with a call, text or contact change, as far as it shows\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/launch.md, \"Story: Start the agent from one launch document\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/launch.md, \"Story: Keep the credential out of every file and reply\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/launch.md, \"Story: Tell the supervisor why the process ended\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/process.md, \"Story: Boot from a launch and serve only when ready\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/process.md, \"Story: Tell the host whether the agent can answer\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/process.md, \"Story: Stop on a signal and exit with an honest code\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/host/resources.md, \"Story: Release everything I acquired, once\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/models/binding.md, \"Story: Answer with the backend the host chose\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/models/binding.md, \"Story: Keep the account state honest\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/models/binding.md, \"Story: Hold only the key the host admitted for this backend\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/models/binding.md, \"Story: Give plugins the owner's cloud link\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/notifications.md, \"Story: Read my notices and mark them read from my own client\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/notificationSummaries.md, \"Story: Summarize notifications without leaking secrets or exceeding consent\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/bundle.md, \"Story: Ship one agent bundle whose contents and actions are known\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/bundle.md, \"Story: Declare which bundled plugins each device variant may load\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/bundle.md, \"Story: Start the agent from my own entry with my device's services\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/profile.md, \"Story: Load only the plugins my product lists\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/profile.md, \"Story: Register my product's own actions and routes\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/profile.md, \"Story: Run my workflows only in the pinned worker\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/plugins/profile.md, \"Story: Swap a listed plugin's code while the agent runs\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/schedule/scheduledTasks.md, \"Story: Keep a recurring task exact through retries, races and restarts\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/schedule/scheduledTasks.md, \"Story: Answer a scheduled task from my list\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/schedule/triggers.md, \"Story: Run a trigger now or on schedule without losing my edits\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/schedule/triggers.md, \"Story: Deliver a prompt only to the conversation I chose\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/storage/database.md, \"Story: Keep one agent identity for my data across restarts\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/storage/database.md, \"Story: Keep the agent's records in one store that never loses a committed write\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/storage/database.md, \"Story: Forget old logs on schedule\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/surfaceChannel.md, \"Story: Retire delivered page commands without repeating a possible effect\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/index.md, \"Story: Run one task operation without losing or repeating its effect\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/index.md, \"Story: Finish a task and wait for its actuator to let go\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/store.md, \"Story: Refuse task storage when custody cannot be verified\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/store.md, \"Story: Keep records a build cannot read\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/wire.md, \"Story: Admit only the documented task commands\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/wire.md, \"Story: Show a task's choice in the chat\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/tasks/wire.md, \"Story: Stop a task even before its creation reply arrives\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/views.md, \"Story: Declare my views once\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/views.md, \"Story: Switch to the view the agent named\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/views.md, \"Story: Answer what the agent asks a view\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/views.md, \"Story: Stop waiting when my agent stops\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/clientAudio.md, \"Story: Record and play speech in the screen without losing a segment\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/clientAudio.md, \"Story: Dictate into my draft without losing my own words\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/clientAudio.md, \"Story: Have my words recognised on this device while I speak\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/session.md, \"Story: Send my words once I finish speaking\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/session.md, \"Story: Send only what I meant\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/session.md, \"Story: Report what of an interrupted reply I heard\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agent/voice/session.md, \"Story: Show which phase the voice session is in\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agentOrchestrator/index.md, \"Story: Direct an authorized task to the intended subagent and evaluate its result\"",
+      "status": "linked",
+      "bindings": [
+        {
+          "file": "prototype/index.html",
+          "line": 83,
+          "id": "spec/agentOrchestrator/index.md, \"Story: Direct an authorized task to the intended subagent and evaluate its result\""
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 127,
+          "id": "spec/agentOrchestrator/index.md, \"Story: Direct an authorized task to the intended subagent and evaluate its result\"",
+          "quint": "evaluateTask"
+        }
+      ]
+    },
+    {
+      "id": "spec/agentOrchestrator/lanesAndRouting.md, \"Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget\"",
+      "status": "linked",
+      "bindings": [
+        {
+          "file": "prototype/index.html",
+          "line": 97,
+          "id": "spec/agentOrchestrator/lanesAndRouting.md, \"Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget\"",
+          "quint": "launchLane"
+        }
+      ]
+    },
+    {
+      "id": "spec/agentOrchestrator/sessionAdmission.md, \"Story: Admit coding agent sessions within concurrency and disk limits\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/agentOrchestrator/taskLifecycle.md, \"Story: Track an orchestrated coding task from creation through verified completion\"",
+      "status": "linked",
+      "bindings": [
+        {
+          "file": "prototype/index.html",
+          "line": 99,
+          "id": "spec/agentOrchestrator/taskLifecycle.md, \"Story: Track an orchestrated coding task from creation through verified completion\"",
+          "quint": "isInFlightTaskStatus"
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 138,
+          "id": "spec/agentOrchestrator/taskLifecycle.md, \"Story: Track an orchestrated coding task from creation through verified completion\"",
+          "quint": "alwaysDoneRequiresValidation"
+        }
+      ]
+    },
+    {
+      "id": "spec/agentOrchestrator/verification.md, \"Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/codingTools/fileSession.md, \"Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks\"",
+      "status": "linked",
+      "bindings": [
+        {
+          "file": "prototype/index.html",
+          "line": 110,
+          "id": "spec/codingTools/fileSession.md, \"Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks\"",
+          "quint": "canEditFile"
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 117,
+          "id": "spec/codingTools/fileSession.md, \"Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks\"",
+          "quint": "readFile"
+        }
+      ]
+    },
+    {
+      "id": "spec/codingTools/index.md, \"Story: Read and edit my authorized project files\"",
+      "status": "linked",
+      "bindings": [
+        {
+          "file": "prototype/index.html",
+          "line": 87,
+          "id": "spec/codingTools/index.md, \"Story: Read and edit my authorized project files\"",
+          "quint": "mayReadFile"
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 122,
+          "id": "spec/codingTools/index.md, \"Story: Read and edit my authorized project files\"",
+          "quint": "mayEditFile"
+        }
+      ]
+    },
+    {
+      "id": "spec/codingTools/index.md, \"Story: Enforce sandbox confinement and bounded tool outputs\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/codingTools/shellSession.md, \"Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts\"",
+      "status": "linked",
+      "bindings": [
+        {
+          "file": "prototype/index.html",
+          "line": 106,
+          "id": "spec/codingTools/shellSession.md, \"Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts\"",
+          "quint": "killBackground"
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 152,
+          "id": "spec/codingTools/shellSession.md, \"Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts\"",
+          "quint": "issueChallenge"
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 159,
+          "id": "spec/codingTools/shellSession.md, \"Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts\""
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 160,
+          "id": "spec/codingTools/shellSession.md, \"Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts\"",
+          "quint": "consumeChallenge"
+        },
+        {
+          "file": "prototype/index.html",
+          "line": 161,
+          "id": "spec/codingTools/shellSession.md, \"Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts\"",
+          "quint": "canConsumeChallenge"
+        }
+      ]
+    },
+    {
+      "id": "spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/codingTools/worktree.md, \"Story: Enter and exit git worktrees without losing the previous working directory\"",
+      "status": "linked",
+      "bindings": []
+    },
+    {
+      "id": "spec/core/consumerContracts.md, \"Story: Replace an imported Eliza contract from a reviewed consumer trace\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/bridge.md, \"Story: Keep my app's page alive and honest through its Activity's life\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/deepLinks.md, \"Story: Receive an alert for the current reminder occurrence\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/media/albums.md, \"Story: Keep album members I can no longer see\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/media/catalog.md, \"Story: Stop reads when my photo access changes\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/media/editCopy.md, \"Story: Recover the same copy after an interruption\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/media/isolatedPdf.md, \"Story: Open a reviewed PDF when Android has no viewer\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/media/isolatedPdf.md, \"Story: Read one page at a time\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/media/photoReplace.md, \"Story: Get my photo back after an interrupted write\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/messages.md, \"Story: Keep every message I receive\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/android/reminderAlarms.md, \"Story: Finish or put off a reminder without losing track of it\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/browser/surface/dock.md, \"Story: Open a website in the owned browser beside my app\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/browser/surface/lifecycle.md, \"Story: Let the page take input only where and when I can see it\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/browser/tabHost/storage.md, \"Story: Keep my bookmarks whole\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/index.md, \"Story: Sign in with a saved password in the private browser\"",
+      "status": "incomplete",
+      "bindings": []
+    },
+    {
+      "id": "spec/os/launcherUpdate/index.md, \"Story: Settings rows\"",
+      "status": "model-only",
+      "bindings": []
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+Direct an authorized task to the intended subagent and evaluate its result
+
+Earlier implementation with expanded regression journey
+orch-directive-red
+actual: [ [ 'ChildSessionFailure', 'rejected' ] ],
+  expected: [
+    [ 'sess-66983f71-98a', 'rejected' ],
+    [ 'sess-dc15f695-675', 'applied' ]
+  ],
+orch-directive-red-explicit
+actual: [ [ 'SessionCapError', 'rejected' ] ],
+  expected: [ [ 'sess-24a6af06-f76', 'unknown' ] ],
+
+After 17b0babb3a
+pnpm -C packages/plugin-agent-orchestrator test --maxWorkers=1
+Test Files  6 passed (6)
+Tests  81 passed (81)
+
+node vibestack/spec.ts qa run --changed --base 1b05ea45a3 --story agentorchestrator --no-cache --json
+PASS  spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+PASS  spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"
+PASS  spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
+PASS  spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
+PASS  spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
