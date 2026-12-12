@@ -141,6 +141,14 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       assert.ok(refused instanceof PdfExtractionFailed)
       assert.strictEqual(refused.reason, "The input is not a PDF.")
 
+      const crossing = await service.extractText(utf8Bytes(`${"x".repeat(1021)}%PDF-1.4 garbage`)).catch((err: unknown) => err)
+      assert.ok(crossing instanceof PdfExtractionFailed)
+      assert.strictEqual(crossing.reason, "The input is not a PDF.")
+
+      const inside = await service.extractText(utf8Bytes(`${"x".repeat(1019)}%PDF-1.4 garbage`)).catch((err: unknown) => err)
+      assert.ok(inside instanceof PdfExtractionFailed)
+      assert.strictEqual(inside.reason, "The PDF could not be opened.")
+
       for (const range of [{ startPage: 0 }, { startPage: 4 }, { startPage: 3, endPage: 2 }]) {
         const invalidRange = await service.extractText(pdf, range).catch((err: unknown) => err)
         assert.ok(invalidRange instanceof PdfExtractionFailed)
