@@ -1166,7 +1166,7 @@ module node {
           `INSERT INTO eliza_memories (tenant_id, agent_id, id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
            ON CONFLICT (tenant_id, agent_id, id) DO UPDATE
-           SET table_name = EXCLUDED.table_name, is_unique = EXCLUDED.is_unique, embedding = EXCLUDED.embedding, data = EXCLUDED.data`,
+           SET entity_id = EXCLUDED.entity_id, room_id = EXCLUDED.room_id, world_id = EXCLUDED.world_id, created_at = EXCLUDED.created_at, table_name = EXCLUDED.table_name, is_unique = EXCLUDED.is_unique, embedding = EXCLUDED.embedding, data = EXCLUDED.data`,
           values,
         )
       }
