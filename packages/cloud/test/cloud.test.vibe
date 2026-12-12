@@ -46,6 +46,7 @@ import {
   reviewFromResponse,
   routesByName,
   segmenter,
+  SynthesisBody,
   subscriptionView,
   unlistedRoutes,
   usageFrame,
@@ -687,4 +688,12 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
   })
+})
+
+it.effect('Batch speech refuses a reply with nothing to say (spec/cloud/services/speech.md, "Story: Speak a reply as audio")', effect () => {
+  const decode = Schema.decodeUnknownOption(SynthesisBody, { onExcessProperty: "error" })
+  assert.deepStrictEqual(
+    [{ text: "Hello." }, { text: "   " }, { text: "\n\t" }, { text: "Hello.", previousText: "  " }].map((body) => decode(body)._tag),
+    ["Some", "None", "None", "Some"]
+  )
 })
