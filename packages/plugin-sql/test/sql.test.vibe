@@ -61,6 +61,16 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
 
+    const componentId = "00000000-0000-0000-0000-000000000170" as UUID
+    await adapter.createComponents([{ id: componentId, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 100, data: { name: "Alice" } }])
+    await adapter.patchComponents([{ componentId, ops: [
+      { op: "set", path: "__proto__.pollutedByPatch", value: "yes" },
+      { op: "set", path: "constructor.prototype.pollutedByPatch", value: "yes" },
+      { op: "set", path: "name", value: "Alicia" },
+    ] }])
+    assert.isUndefined(Reflect.get({}, "pollutedByPatch"))
+    assert.deepStrictEqual((await adapter.getComponentsByIds([componentId]))[0]?.data, { name: "Alicia" })
+
     assert.isTrue(await adapter.compareAndSetCache("state", undefined, { v: 1 }))
     assert.isFalse(await adapter.compareAndSetCache("state", undefined, { v: 2 }))
     assert.isTrue(await adapter.compareAndSetCache("state", { v: 1 }, { v: 2 }))
