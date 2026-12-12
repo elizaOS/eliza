@@ -272,6 +272,7 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(classified.androidLauncher, "InactivityPlaceholder")
       assert.strictEqual(classified.unconfirmed, "UnconfirmedUse")
       assert.strictEqual(classified.foreground, "ForegroundUse")
+      assert.strictEqual(classified.backgroundActive, "UnconfirmedUse")
       assert.strictEqual(screenSignalIsActive("ForegroundUse"), true)
       assert.strictEqual(screenSignalIsActive("DeviceLocked"), false)
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
