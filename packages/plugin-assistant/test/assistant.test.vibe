@@ -778,6 +778,13 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
     try changeTodos({ op: "create", content: "walk" }, heard("c17", "add walk"))
     const confirmedClear = try changeTodos({ op: "clear" }, heard("c18", "yes"))
     try equal([confirmedClear.effectReceipts?.[0]?.outcome, (try currentTodos()).todos.map(({ content }) => content)], ["applied", ["walk"]])
+    const walkId = (try currentTodos()).todos[0]?.todoId
+    try changeTodos({ op: "create", content: `t-${walkId}` }, heard("r1", "add the literal reference"))
+    const shadowed = try changeTodos({ op: "complete", target: `t-${walkId}` }, heard("r2", "done with that"))
+    try changeTodos({ op: "create", content: "t-9999" }, heard("r3", "add t-9999"))
+    const literalOnly = try changeTodos({ op: "complete", target: "t-9999" }, heard("r4", "done with t-9999"))
+    try equal([shadowed.success, shadowed.data?.outcome, literalOnly.success, (try currentTodos()).todos.map(({ content, todoStatus }) => [content, todoStatus])],
+      [false, "ambiguous", true, [["walk", "TodoPending"], [`t-${walkId}`, "TodoPending"], ["t-9999", "TodoCompleted"]]])
   }
 })
 
