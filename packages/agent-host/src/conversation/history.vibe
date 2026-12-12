@@ -48,8 +48,10 @@ module node {
     if (
       fields.type !== "message-content-segment" || messageId === null || sourceKind === undefined
       || typeof fields.sourceRevision !== "string" || fields.segmentVersion !== 1
-      || typeof fields.ordinal !== "number" || typeof fields.byteStart !== "number" || typeof fields.byteEnd !== "number"
-      || typeof fields.segmentSha256 !== "string" || typeof fields.timestamp !== "number"
+      || typeof fields.ordinal !== "number" || !Number.isSafeInteger(fields.ordinal) || fields.ordinal < 0
+      || typeof fields.byteStart !== "number" || !Number.isSafeInteger(fields.byteStart) || fields.byteStart < 0
+      || typeof fields.byteEnd !== "number" || !Number.isSafeInteger(fields.byteEnd) || fields.byteEnd < fields.byteStart
+      || typeof fields.segmentSha256 !== "string" || typeof fields.timestamp !== "number" || !Number.isFinite(fields.timestamp) || fields.timestamp < 0
       || (fields.attachmentIdHash !== undefined && typeof fields.attachmentIdHash !== "string")
     ) return undefined
     return {
