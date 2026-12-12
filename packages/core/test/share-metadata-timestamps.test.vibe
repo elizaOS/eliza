@@ -1,0 +1,43 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import { parseArtifactShareMetadata } from "../src/access-control/artifact-disclosure.vibe"
+import { parseShareGrantList } from "../src/access-control/memory-scope.vibe"
+
+const ENTITY_ID = "00000000-0000-4000-8000-000000000003"
+const ROOM_ID = "00000000-0000-4000-8000-000000000004"
+
+it("share metadata does not keep an impossible timestamp (spec/core/authorization.md, \"Memory and artifact scopes preserve their distinct compatibility decisions\")", () => {
+  for (const grantedAtMs of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+    assert.deepStrictEqual(
+      parseShareGrantList([{ entityId: ENTITY_ID, mode: "full", grantedAtMs }]),
+      [{ entityId: ENTITY_ID, mode: "full" }],
+    )
+  }
+  assert.deepStrictEqual(
+    parseShareGrantList([
+      { entityId: ENTITY_ID, mode: "redacted", grantedAtMs: 1_700_000_000_000 },
+    ]),
+    [{ entityId: ENTITY_ID, mode: "redacted", grantedAtMs: 1_700_000_000_000 }],
+  )
+
+  for (const atMs of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+    assert.deepStrictEqual(
+      parseArtifactShareMetadata({
+        share: { grants: [], roomSnapshot: { roomId: ROOM_ID, entityIds: [ENTITY_ID], atMs } },
+      }),
+      { grants: [] },
+    )
+  }
+  assert.deepStrictEqual(
+    parseArtifactShareMetadata({
+      share: {
+        grants: [],
+        roomSnapshot: { roomId: ROOM_ID, entityIds: [ENTITY_ID], atMs: 1_700_000_000_000 },
+      },
+    }),
+    {
+      grants: [],
+      roomSnapshot: { roomId: ROOM_ID, entityIds: [ENTITY_ID], atMs: 1_700_000_000_000 },
+    },
+  )
+})
