@@ -75,8 +75,8 @@ export interface FormServiceHost {
 const indexCacheKey = "form:sessions:index"
 
 effect function sessionKey(ref: FormReference) {
-  if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
-  if (ref.sessionId === "") throw new MissingFormIdentity({ field: "session" })
+  if (ref.ownerId.trim() === "") throw new MissingFormIdentity({ field: "owner" })
+  if (ref.sessionId.trim() === "") throw new MissingFormIdentity({ field: "session" })
   return "form:" + ref.ownerId.length + ":" + ref.ownerId + ":" + ref.sessionId
 }
 
