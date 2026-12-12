@@ -198,7 +198,7 @@ export function laptopFixture({ files, remote, machine = POOL, box = "b", prepar
   const laptop = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-laptop-"));
   const home = fs.mkdtempSync("/tmp/vsb-");
   dirs.push(laptop, home);
-  const dir = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], include: [], node: process.versions.node, ...remote } }), ...files });
+  const dir = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], provision: [], include: [], node: process.versions.node, ...remote } }), ...files });
   write(dir, ".git/vibestack-remote.json", "{}");
   write(laptop, ".config/vibestack/remote.json", JSON.stringify(machine));
   const agent = agentDigest(agentFiles());
