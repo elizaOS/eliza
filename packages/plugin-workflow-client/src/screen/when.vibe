@@ -67,7 +67,9 @@ module words {
         const local = start + day * 86_400_000
         if (!allowed.includes(new Date(local).getUTCDay())) continue
         const wall = local + (Number(hour) * 60 + Number(minute)) * 60000
-        const at = wall - offsetMinutes(wall, zone) * 60000
+        const first = wall - offsetMinutes(wall, zone) * 60000
+    const refined = wall - offsetMinutes(first, zone) * 60000
+    const at = refined + offsetMinutes(refined, zone) * 60000 === wall ? refined : first
         if (at >= now) return at
       }
     } catch {

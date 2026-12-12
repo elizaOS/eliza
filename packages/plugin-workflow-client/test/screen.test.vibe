@@ -751,6 +751,17 @@ it.effect(`A schedule with an impossible clock field is shown as written, not as
   ))
 })
 
+it.effect(`nextClock refines the zone offset at the candidate instant across a daylight-saving change`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      nextClock("30 3 * * *", "America/Anchorage", Date.parse("2026-03-08T12:00:00Z")) === Date.parse("2026-03-09T11:30:00Z"),
+      nextClock("30 3 * * *", "America/Adak", Date.parse("2026-11-01T12:00:00Z")) === Date.parse("2026-11-01T13:30:00Z"),
+      nextClock("30 2 * * *", "America/Adak", Date.parse("2026-03-08T12:00:00Z")) === Date.parse("2026-03-08T12:30:00Z"),
+    ],
+    [true, true, true],
+  ))
+})
+
 it.effect(`Choose when a workflow runs, adopt a generated draft on its baseline, close the prompt, and keep the builder to its owner across a restart (spec/workflow/screen/builder.md, "Story: Choose when a workflow runs"; spec/workflow/screen/builder.md, "Story: Use a draft the agent wrote"; spec/workflow/screen/builder.md, "Story: Keep the builder to its owner and through a restart"; spec/workflow/screen/generate.md, "Story: Close the prompt")`, effect () => {
   const generatedSpec = {
     version: 1,
