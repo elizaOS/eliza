@@ -1,0 +1,15 @@
+// spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series"
+import { assert, it } from "@effect/vitest"
+import { CalendarRowRecord } from "../src/series/rows.schema.vibe"
+
+it.effect('Refuse a stored calendar row naming nothing, excluding one occurrence twice, or overriding no series (spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series")', effect () => {
+  const row = { id: "evt-1", calendarId: "primary", title: "Standup", body: "", location: "", begin: 1000, end: 2000, revision: "rev-1", seriesId: "series-1", occurrenceBegin: 1000, excluded: [3000] }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(CalendarRowRecord)(row)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(CalendarRowRecord)({ ...row, id: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CalendarRowRecord)({ ...row, revision: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CalendarRowRecord)({ ...row, excluded: [3000, 3000] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CalendarRowRecord)({ ...row, seriesId: undefined })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(CalendarRowRecord)({ ...row, who: ["a@example.com", "a@example.com"] })._tag, "None")
+  })
+})

@@ -5,24 +5,24 @@ import type { CalendarRecurrence } from "./recurrence-rule.vibe"
 const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(8_640_000_000_000_000))
 
 export const CalendarRowRecord = Schema.Struct({
-  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
-  calendarId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024), Schema.isPattern(/\S/)),
+  calendarId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024), Schema.isPattern(/\S/)),
   title: Schema.String.check(Schema.isMaxLength(500)),
   body: Schema.String.check(Schema.isMaxLength(16_000)),
   location: Schema.String.check(Schema.isMaxLength(2_000)),
   begin: Instant,
   end: Instant,
-  revision: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  revision: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256), Schema.isPattern(/\S/)),
   allDay: Schema.optionalKey(Schema.Boolean),
-  timeZone: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+  timeZone: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/\S/))),
   repeat: Schema.optionalKey(Schema.Literals(["none", "daily", "weekdays", "weekly"])),
-  who: Schema.optionalKey(Schema.Array(Schema.String)),
+  who: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/\S/))).check(Schema.isUnique())),
   responses: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  seriesId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))),
+  seriesId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/\S/))),
   occurrenceBegin: Schema.optionalKey(Instant),
-  excluded: Schema.optionalKey(Schema.Array(Instant)),
+  excluded: Schema.optionalKey(Schema.Array(Instant).check(Schema.isUnique())),
   until: Schema.optionalKey(Instant),
-}).check(Schema.makeFilter((row) => row.end >= row.begin))
+}).check(Schema.makeFilter((row) => row.end >= row.begin && (row.occurrenceBegin === undefined || row.seriesId !== undefined)))
 
 export const WriteScopeRecord = Schema.Literals(["instance", "this_and_following", "series"])
 
