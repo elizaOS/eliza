@@ -110,8 +110,8 @@ const visibilitiesByName: Readonly<Record<VisibilityName, NotificationVisibility
 const packageNamePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
 const maxPackageNameLength = 128
 
-const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})\s*$/i
-const digitCodePattern = /(?:^|[^\d])(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})(?:$|[^\d])/i
+const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4}|\d(?:[-\s]\d){3,7})\s*$/i
+const digitCodePattern = /(?:^|[^\d])(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4}|\d(?:[-\s]\d){3,7})(?:$|[^\d])/i
 const alphanumericCodeTokenPattern =
   /(?:^|[^A-Za-z0-9])([A-Za-z0-9]{4,8}|[A-Za-z0-9]{3,4}-[A-Za-z0-9]{3,4})(?=$|[^A-Za-z0-9])/g
 const durationOrOrdinalPattern = /^\d+(?:s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|am|pm|st|nd|rd|th)$/i
@@ -167,7 +167,7 @@ const financialPackages = new Set<string>([
 const financialPackageSegmentPattern =
   /(?:^|\.)(?:bank|banking|wallet|pay|payments|venmo|paypal|cashapp|zelle|coinbase|brokerage|creditunion|crypto|ledger|metamask|phantom|stripe)(?:\.|$)/i
 const financialContentPattern =
-  /\b(?:wire\s+transfer|ach\s+transfer|bank\s+account|routing\s+number|account\s+balance|available\s+balance|card\s+ending\s+in|credit\s+card|debit\s+card|cvv|cvc|social\s+security|ssn|tax\s+return|direct\s+deposit|fraud\s+alert|unauthorized\s+charge|card\s+declined|pin\s+changed|atm\s+withdrawal|crypto\s+transfer|wallet\s+seed)\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d{4}[-\s]){3}\d{4}\b/i
+  /\b(?:wire\s+transfer|ach\s+transfer|bank\s+account|routing\s+number|account\s+balance|available\s+balance|card\s+ending\s+in|credit\s+card|debit\s+card|cvv|cvc|social\s+security|ssn|tax\s+return|direct\s+deposit|fraud\s+alert|unauthorized\s+charge|card\s+declined|pin\s+changed|atm\s+withdrawal|crypto\s+transfer|wallet\s+seed)\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d{4}[-\s]){3}\d{4}\b|\b\d{4}[-\s]\d{6}[-\s]\d{5}\b/i
 
 const promotionsPattern = /\b(?:sale|promo|promotion|discount|coupon|deal|deals|offer|offers|off\s+today|free\s+shipping|limited\s+time|flash\s+sale|save\s+\d+%)\b/i
 const newsPattern = /\b(?:breaking|headline|newsletter|digest|briefing|report|article|editorial|news)\b/i
