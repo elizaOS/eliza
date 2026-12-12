@@ -1,0 +1,11 @@
+// spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import { buildDriveQuery } from "../src/services/google/drive-validation.vibe"
+
+it.effect("a modified window that cannot contain any file is refused before it is asked (spec/cloud/services/google/drive.md, 'Story: List, search, read, stream and export Drive files safely within bounds')", () =>
+  effect {
+    assert.isTrue((try flip(buildDriveQuery({ modifiedAfter: "2026-01-02T00:00:00Z", modifiedBefore: "2026-01-01T00:00:00Z" }))).cause !== undefined)
+    assert.isTrue((try flip(buildDriveQuery({ modifiedAfter: "2026-01-01T00:00:00Z", modifiedBefore: "2026-01-01T00:00:00Z" }))).cause !== undefined)
+    const query = try buildDriveQuery({ modifiedAfter: "2026-01-01T00:00:00Z", modifiedBefore: "2026-01-02T00:00:00Z" })
+    assert.isTrue(query.includes("modifiedTime >"))
+  })

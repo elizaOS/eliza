@@ -220,6 +220,11 @@ export effect function buildDriveQuery(filters: StructuredListFilters): string!R
     if (!emailPattern.test(filters.readerEmail) || filters.readerEmail.length > 254) throw refused("InvalidRequest")
     clauses.push(`'${escapeDriveQueryValue(filters.readerEmail)}' in readers`)
   }
+  if (filters.modifiedAfter !== undefined && filters.modifiedBefore !== undefined) {
+    const after = Date.parse(filters.modifiedAfter)
+    const before = Date.parse(filters.modifiedBefore)
+    if (!Number.isFinite(after) || !Number.isFinite(before) || after >= before) throw refused("InvalidRequest")
+  }
   return clauses.join(" and ")
 }
 
