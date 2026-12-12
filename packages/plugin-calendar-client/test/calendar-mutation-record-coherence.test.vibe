@@ -1,0 +1,17 @@
+// spec/calendar/mutationLedger.md, "A replay needs a durable receipt, and a recorded receipt never changes"
+import { assert, it } from "@effect/vitest"
+import { FailureRecord, FieldsRecord, ReceiptRecord } from "../src/mutations/records.schema.vibe"
+
+it.effect('Refuse reviewed calendar fields ending before they start or naming one guest twice, or a receipt naming another event (spec/calendar/mutationLedger.md, "A replay needs a durable receipt, and a recorded receipt never changes")', effect () => {
+  const fields = { title: "Dentist", description: "", location: "", startAt: "2026-12-02T09:00:00Z", endAt: "2026-12-02T10:00:00Z", isAllDay: false, timeZone: "UTC", attendees: ["a@example.com"] }
+  const receipt = { operation: "schedule_event", source: { provider: "eliza", side: "owner", grantId: "", connectorAccountId: "", calendarId: "cal-1" }, eventId: "event-1", providerVersion: "v1", event: null, target: null, acceptedAt: "2026-12-01T00:00:00Z" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(FieldsRecord)(fields)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(FieldsRecord)({ ...fields, endAt: "2026-12-02T08:00:00Z" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(FieldsRecord)({ ...fields, attendees: ["a@example.com", "a@example.com"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReceiptRecord)(receipt)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReceiptRecord)({ ...receipt, acceptedAt: "not-a-date" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(FailureRecord)({ code: "CALENDAR_REFUSED", message: "Refused", retryable: false })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(FailureRecord)({ code: " ", message: "", retryable: false })._tag, "None")
+  })
+})

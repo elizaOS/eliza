@@ -60,8 +60,9 @@ export const FieldsRecord = Schema.Struct({
   endAt: Schema.String,
   isAllDay: Schema.Boolean,
   timeZone: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
-  attendees: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(320), Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)))),
-})
+  attendees: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(320), Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/))).check(Schema.isUnique())),
+}).check(Schema.makeFilter((fields: { readonly startAt: string; readonly endAt: string }) =>
+  Number.isFinite(Date.parse(fields.startAt)) && Number.isFinite(Date.parse(fields.endAt)) && Date.parse(fields.endAt) >= Date.parse(fields.startAt)))
 
 const Target = Schema.Struct({
   source: SourceKeyRecord,
@@ -70,10 +71,10 @@ const Target = Schema.Struct({
 })
 
 export const PayloadRecord = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("schedule_event"), account: Schema.String, source: SourceKeyRecord, fields: FieldsRecord, recurrence: Schema.NullOr(RecurrenceRecord) }),
-  Schema.Struct({ action: Schema.Literal("modify_event"), account: Schema.String, target: Target, scope: WriteScopeRecord, fields: FieldsRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
-  Schema.Struct({ action: Schema.Literal("cancel_event"), account: Schema.String, target: Target, scope: WriteScopeRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
-  Schema.Struct({ action: Schema.Literal("respond_invitation"), account: Schema.String, target: Target, scope: Schema.Literals(["instance", "series"]),
+  Schema.Struct({ action: Schema.Literal("schedule_event"), account: Schema.String.check(Schema.isPattern(/\S/)), source: SourceKeyRecord, fields: FieldsRecord, recurrence: Schema.NullOr(RecurrenceRecord) }),
+  Schema.Struct({ action: Schema.Literal("modify_event"), account: Schema.String.check(Schema.isPattern(/\S/)), target: Target, scope: WriteScopeRecord, fields: FieldsRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ action: Schema.Literal("cancel_event"), account: Schema.String.check(Schema.isPattern(/\S/)), target: Target, scope: WriteScopeRecord, notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ action: Schema.Literal("respond_invitation"), account: Schema.String.check(Schema.isPattern(/\S/)), target: Target, scope: Schema.Literals(["instance", "series"]),
     response: Schema.Literals(["accepted", "tentative", "declined"]), notifyAttendees: Schema.optionalKey(Schema.Literal(true)) }),
 ])
 
@@ -85,13 +86,16 @@ export const ReceiptRecord = Schema.Struct({
   event: Schema.NullOr(EventRecord),
   target: Schema.NullOr(EventRecord),
   acceptedAt: Schema.String,
-})
+}).check(Schema.makeFilter((receipt: { readonly eventId: string; readonly event: { readonly id: string } | null; readonly target: { readonly id: string } | null; readonly acceptedAt: string }) =>
+  Number.isFinite(Date.parse(receipt.acceptedAt)) &&
+  (receipt.event === null || receipt.event.id === receipt.eventId) &&
+  (receipt.target === null || receipt.target.id === receipt.eventId)))
 
-export const FailureRecord = Schema.Struct({ code: Schema.String, message: Schema.String, retryable: Schema.Boolean })
+export const FailureRecord = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/\S/)), message: Schema.String.check(Schema.isPattern(/\S/)), retryable: Schema.Boolean })
 
 export const ReceiptRow = Schema.Struct({ token: Schema.Int.check(Schema.isGreaterThan(0)), receipt: ReceiptRecord })
 
-export const RequestRow = Schema.Struct({ digest: Schema.String.check(Schema.isMinLength(1)), payload: PayloadRecord })
+export const RequestRow = Schema.Struct({ digest: Schema.String.check(Schema.isPattern(/\S/)), payload: PayloadRecord })
 
 type Assignable<A, B extends A> = B
 export type StoredEvent = Assignable<CalendarEvent, typeof EventRecord.Type>
