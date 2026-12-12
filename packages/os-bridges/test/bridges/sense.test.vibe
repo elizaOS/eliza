@@ -54,3 +54,10 @@ it.effect('Start voice only from a voice answer on an unlocked, visible assistan
     ], [true, true, false, false, false, false])
   })
 })
+
+it.effect("Name the listener chip when the native label is blank (spec/os/voice/listener.md, \"The status chip and host can pause listening, and the host can turn it off, but neither can start it\")", () => effect {
+  assert.deepStrictEqual(
+    parseListenerStatus({ available: true, state: "OFF", label: "   ", consented: true, listening: false, microphoneOpen: false }),
+    { available: true, state: "OFF", label: "Listening off", consented: true, listening: false, microphoneOpen: false },
+  )
+})
