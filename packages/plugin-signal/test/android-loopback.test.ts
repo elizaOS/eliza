@@ -951,3 +951,24 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('createChat preserves phone recipients, does not collide distinct recipients, and rejects invalid ids (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const signal = new AbortController().signal
+  const apis = [createSignalServiceHttpApi("http://signal.test"), createAndroidLoopbackSignalApi("http://127.0.0.1:1", "token")]
+  for (const [index, api] of apis.entries()) {
+    const phone = await api.createChat("+14155550132", undefined, signal)
+    assert.strictEqual(phone.chat, "+14155550132")
+    const bare = await api.createChat("alice", undefined, signal)
+    assert.strictEqual(bare.chat, "aci:alice")
+    for (const invalid of ["alice@example.com", "aliceexample.com", "!!!", "", "aci:", "group:bad id", "+0123"]) {
+      const error = await api.createChat(invalid, undefined, signal).then(() => undefined, (cause: unknown) => cause)
+      assert.ok(error instanceof SignalWireError, `expected rejection for ${JSON.stringify(invalid)}`)
+      assert.strictEqual(error.status, 400)
+      assert.strictEqual(error.code, "INVALID_RECIPIENT")
+    }
+    if (index === 0) {
+      const page = await api.chats({ filter: "all", query: "", cursor: "", limit: 25 }, signal)
+      assert.strictEqual(page.found, 2)
+    }
+  }
+})

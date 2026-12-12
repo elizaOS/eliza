@@ -39,6 +39,7 @@ import {
   normalizeAttachmentMime,
   normalizeWireChatId,
   paginateSlice,
+  parseRecipientChatId,
   readBool,
   readNum,
   readStr,
@@ -868,7 +869,8 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
     },
     createChat(recipient, title) {
       const trimmed = recipient.trim()
-      const wireId = normalizeWireChatId(trimmed)
+      let wireId: string
+      try { wireId = parseRecipientChatId(trimmed) } catch (cause) { return Promise.reject(cause) }
       const bridgeId = toBridgeChatId(wireId, state.bridgeChatIds)
       state.bridgeChatIds.set(wireId, bridgeId)
       const existing = state.chats.get(wireId)
