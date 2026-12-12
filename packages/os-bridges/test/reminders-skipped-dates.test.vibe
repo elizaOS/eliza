@@ -1,0 +1,29 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { remindersClient } from "../src/bridges/reminders.vibe"
+
+const at = Date.UTC(2026, 10, 20, 9)
+const listingOf = (skippedDates: unknown) => ({
+  notificationsEnabled: true,
+  reminders: [{
+    id: "r1", title: "Standup", body: "", occurrenceId: "o1",
+    target: { sourceId: "s1", sourceRevision: "sr1", reminderId: "r1", occurrenceId: "o1", revision: "v1" },
+    createdAt: at - 86400000, at, dueAt: at, alertMinutes: 10, status: "scheduled", mode: "inexact",
+    history: [{ occurrenceId: "o0", dueAt: at - 86400000, completedAt: at - 86300000, skippedDates }],
+  }],
+})
+const clientOf = (listing: unknown) => remindersClient({ plugin: { listReminders: async () => listing } as never })
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("A reminder history counting skipped dates below zero is refused (spec/os/android/bridge.md, \"Story: Report a device change only as Android confirmed it\")", effect () => {
+  const listing = try tryPromise(() => clientOf(listingOf(2)).list())
+  const row = listing.reminders[0] as { history: { skippedDates: number }[] } | undefined
+  try Effect.try(() => assert.deepStrictEqual([row?.history[0]?.skippedDates], [2]))
+  const refusedReplies = [try refused(() => clientOf(listingOf(-4)).list())]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["malformed"]))
+})
