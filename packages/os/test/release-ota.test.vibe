@@ -315,3 +315,14 @@ it.layer(NodeServices.layer)("release OTA manifests, channel doctor, and device 
     },
   )
 })
+
+it.effect("an APK manifest publishedAt that is only whitespace is blank, and a padded one is stored trimmed (spec/os/image/product.md, \"Story: Enroll my product's update channel\")", () => effect {
+  const policy = { allowedHosts: ["updates.example.test"], pinnedSignerSha256: SIGNER }
+  const manifest = {
+    schema: "grace-update/v1", variant: "tablet", versionCode: 11, versionName: "1.1.0",
+    apkUrl: "https://updates.example.test/grace-11.apk", sha256: DIGEST, sizeBytes: 42, signerSha256: SIGNER,
+  }
+  const blank = validateApkReleaseManifest({ ...manifest, publishedAt: "   " }, policy)
+  const padded = validateApkReleaseManifest({ ...manifest, publishedAt: " 2026-12-12T00:00:00Z " }, policy)
+  assert.deepStrictEqual([blank.ok, padded.ok && padded.value.publishedAt], [false, "2026-12-12T00:00:00Z"])
+})
