@@ -160,7 +160,7 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(
       webSearchSourceUrls(
         `${JSON.stringify({ results: [{ url: "https://example.com/a" }, { url: "https://www.google.com/search?q=a" }] })}\n` +
-          "Source: https://news.example.org/story). Ignore https://u:p@example.net/private and https://www.google.com/preferences and https://google.com/advanced_search and https://www.google.com/url?q=https%3A%2F%2Fnews.example.org%2Fstory",
+          "Source: https://news.example.org/story). Ignore https://u:p@example.net/private and https://www.google.com/preferences and https://google.com/advanced_search and https://www.google.com/url?q=https%3A%2F%2Fnews.example.org%2Fstory and https://www.google.com./search?q=b and https://google.com./url?q=https%3A%2F%2Fnews.example.org%2Fstory",
       ),
     ).toEqual(["https://example.com/a", "https://news.example.org/story"])
 
