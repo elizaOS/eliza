@@ -1,17 +1,18 @@
-// spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins"; spec/agent/plugins/bundle.md, "An excluded package never ships"; spec/agent/plugins/bundle.md, "A build pins the workflow worker's digest exactly when it carries the workflow plugin"; spec/agent/plugins/bundle.md, "A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group"; spec/agent/plugins/bundle.md, "A variant's load list is its core, view and, on an AOSP image, AOSP-only plugins in group order, then the optional plugins the product chose"
+// spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins"; spec/agent/plugins/bundle.md, "An excluded package never ships"; spec/agent/plugins/bundle.md, "A build pins the workflow worker's digest exactly when it carries the workflow plugin"; spec/agent/plugins/bundle.md, "A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group"; spec/agent/plugins/bundle.md, "A variant's load list is its core, view and, on an AOSP image, AOSP-only plugins in group order, then the optional plugins the product chose"; spec/agent/plugins/bundle.md, "A consumer entry ships only as a named package's code inside the source root, and passes the same load smoke as the generated entry"
 module node {
   import { spawn } from "node:child_process"
   import { createHash, randomUUID } from "node:crypto"
   import { once } from "node:events"
   import { existsSync } from "node:fs"
-  import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
+  import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
   import { createRequire, isBuiltin } from "node:module"
   import { tmpdir } from "node:os"
   import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+  import { createSerialise, logger } from "@elizaos/core"
   import { Schema } from "effect"
   import { build, parseAst, type Plugin } from "vite"
   import {
-    buildVerdict, excludedPackages, inputDisposition, localInferencePlugin, manifestReadable, packageRows, pluginsWellFormed, profilesWellFormed,
+    buildVerdict, excludedPackages, inputDisposition, localInferencePlugin, manifestReadable, namedIdentity, packageRows, pluginsWellFormed, profilesWellFormed,
     workflowPlugin, type Build, type BuildVerdict, type BundleInput, type BundleManifest as ManifestFacts, type ExternalImport,
     type ListedAction, type LoadSmoke, type PayloadFile, type WorkerDigest,
   } from "../../gen/agent__plugins__bundle.ts"
@@ -61,7 +62,9 @@ module node {
   const noWorker: WorkerDigest = { tag: "NoWorker" }
   const didNotBoot: LoadSmoke = { tag: "DidNotBoot" }
   const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
-  const missing = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+  const fileError = (error: unknown, ...codes: string[]) =>
+    typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && codes.includes(error.code)
+  const missing = (error: unknown) => fileError(error, "ENOENT")
 
   function manifestFacts(manifest: BundleManifest): ManifestFacts {
     return {
@@ -75,7 +78,11 @@ module node {
     }
   }
 
-  export async function readBundleManifest(dir: string): Promise<BundleManifest> {
+  export function readBundleManifest(dir: string): Promise<BundleManifest> {
+    return serialisePublication(() => readManifestFiles(dir))
+  }
+
+  async function readManifestFiles(dir: string): Promise<BundleManifest> {
     try {
       const manifest = readManifest(await readFile(join(dir, "manifest.json"), "utf8"))
       if (manifestReadable(manifestFacts(manifest), digest(await readFile(join(dir, "agent.mjs"))))) return manifest
@@ -90,8 +97,7 @@ module node {
     return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep)
   }
 
-  async function sourcePackage(root: string, file: string, emittedBytes: number, manifests: Map<string, BundleInput["identity"]>): Promise<SourceInput> {
-    const source = await realpath(file)
+  async function sourcePackage(root: string, source: string, emittedBytes: number, manifests: Map<string, BundleInput["identity"]>): Promise<SourceInput> {
     if (!inside(root, source)) return { input: { emittedBytes, insideSource: false, identity: { tag: "Unreadable" } } }
     for (let directory = dirname(source); inside(root, directory); directory = dirname(directory)) {
       let identity = manifests.get(directory)
@@ -110,6 +116,17 @@ module node {
       if (directory === root || directory === dirname(directory)) break
     }
     return { input: { emittedBytes, insideSource: true, identity: { tag: "Unreadable" } } }
+  }
+
+  async function resolveConsumerEntry(root: string, entry: string): Promise<string> {
+    try {
+      const file = await realpath(resolve(root, entry))
+      const { input } = await sourcePackage(root, file, 0, new Map())
+      if (input.insideSource && namedIdentity(input.identity) && (await stat(file)).isFile()) return file
+    } catch (error) {
+      if (!fileError(error, "ENOENT", "ENOTDIR", "ELOOP")) throw error
+    }
+    throw new BundleRefused({ verdict: "InputRefused", detail: JSON.stringify({ refusedInputs: [entry] }) })
   }
 
   function inputFile(id: string, requireFromVite: NodeJS.Require): string | undefined {
@@ -217,6 +234,32 @@ module node {
     }) })
   }
 
+  async function checkDestination(outDir: string, sourceRoot: string, sources: ReadonlySet<string>): Promise<void> {
+    const refused = new BundleRefused({ verdict: "InputsMalformed", detail: "Use a separate bundle output directory outside the source files" })
+    const status = await lstat(outDir).catch((cause: unknown) => {
+      if (fileError(cause, "ENOTDIR", "ELOOP")) throw refused
+      if (!missing(cause)) throw cause
+      return undefined
+    })
+    if (status === undefined) return
+    if (!status.isDirectory()) throw refused
+    const destination = await realpath(outDir)
+    for (const source of sources) if (inside(destination, source)) throw refused
+    if (inside(sourceRoot, destination)) {
+      const files = await readdir(destination)
+      if (files.length > 0 && !(files.includes("agent.mjs") && files.includes("manifest.json"))) throw refused
+    }
+  }
+
+  // spec/core/atomicPublication.md, "The final path changes only after a complete temporary file is renamed"
+  const serialisePublication = createSerialise()
+
+  async function removeStaging(directory: string): Promise<void> {
+    await rm(directory, { recursive: true, force: true }).catch((cause: unknown) => {
+      logger.warn({ src: "agent:bundle", directory, error: String(cause) }, "Temporary bundle cleanup failed")
+    })
+  }
+
   async function publish(staging: string, outDir: string): Promise<void> {
     const backup = join(dirname(outDir), `.agent-bundle-old-${randomUUID()}`)
     let moved = false
@@ -231,7 +274,7 @@ module node {
       if (moved) await rename(backup, outDir)
       throw error
     }
-    if (moved) await rm(backup, { recursive: true, force: true })
+    if (moved) await removeStaging(backup)
   }
 
   export async function buildFrom(options: BuildAgentBundle, moduleUrl: string): Promise<BundleManifest> {
@@ -244,13 +287,15 @@ module node {
     const sourceRoot = await realpath(options.sourceRoot ?? process.cwd())
     const outDir = resolve(options.outDir)
     const parent = dirname(outDir)
-    await mkdir(parent, { recursive: true })
-    const staging = await mkdtemp(join(parent, ".agent-bundle-"))
     const emitted = new Map<string, number>()
     const externals: ExternalImport[] = []
     const fromSource = agentCliModule.endsWith(".vibe")
     const entry = bundleEntrySource({ plugins, productPlugin })
-    const consumerEntry = options.entry === undefined ? undefined : await realpath(resolve(sourceRoot, options.entry))
+    const consumerEntry = options.entry === undefined ? undefined : await resolveConsumerEntry(sourceRoot, options.entry)
+    const sources = new Set([sourceRoot, process.cwd(), agentCliModule])
+    if (consumerEntry !== undefined) sources.add(consumerEntry)
+    const destinationReady = () => checkDestination(outDir, sourceRoot, sources)
+    await destinationReady()
     const shell: Plugin = {
       name: "eliza-agent-bundle",
       enforce: "pre",
@@ -281,6 +326,8 @@ module node {
       },
     }
     const vibelang = fromSource ? [(await import("vibelang-vite")).default()] : []
+    await mkdir(parent, { recursive: true })
+    const staging = await mkdtemp(join(parent, ".agent-bundle-"))
     try {
       await build({
         configFile: false,
@@ -319,9 +366,11 @@ module node {
       const manifests = new Map<string, BundleInput["identity"]>()
       for (const [id, emittedBytes] of emitted) {
         const file = inputFile(id, requireFromVite)
-        const source = file === undefined
+        const canonical = file === undefined ? undefined : await realpath(file)
+        if (canonical !== undefined) sources.add(dirname(canonical))
+        const source = canonical === undefined
           ? { input: { emittedBytes, insideSource: false, identity: { tag: "Unreadable" as const } } }
-          : await sourcePackage(sourceRoot, file, emittedBytes, manifests)
+          : await sourcePackage(sourceRoot, canonical, emittedBytes, manifests)
         inputs.push(source.input)
         if (inputDisposition(source.input) === "RefusesBuild") refusedInputs.push(id)
         if (source.directory !== undefined && source.input.identity.tag === "Identified") {
@@ -364,10 +413,16 @@ module node {
         ...(profiles === undefined ? {} : { profiles: groupLists(profiles) }),
       }
       await writeFile(join(staging, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n")
-      const written = await readBundleManifest(staging)
-      await publish(staging, outDir)
+      const written = await readManifestFiles(staging)
+      await serialisePublication(async () => {
+        await destinationReady()
+        await publish(staging, outDir)
+      })
       return written
-    } finally { await rm(staging, { recursive: true, force: true }) }
+    } catch (error) {
+      await removeStaging(staging)
+      throw error
+    }
   }
 }
 import { buildFrom, type BuildAgentBundle } from node
