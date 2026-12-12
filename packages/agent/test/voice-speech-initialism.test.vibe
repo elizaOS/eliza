@@ -1,0 +1,13 @@
+// spec/agent/voice/clientAudio.md, "Cloud speech goes in pieces, a short first one and none larger than one request"
+import { assert, it } from "@effect/vitest"
+import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect("cloud speech does not end the first piece at an initialism", () => effect {
+  const text = "The meeting moved to the U.S. office downtown and everyone from the regional team will join by video while the local crew sets up the room and checks the microphones before the clients arrive for the afternoon session together."
+  const pieces = try planCloudSpeechChunks(text)
+  try Effect.try(() => {
+    assert.isAbove(pieces[0]?.length ?? 0, 200)
+    assert.isFalse((pieces[0] ?? "").endsWith("U.S."))
+    assert.strictEqual(pieces.join(" "), text)
+  })
+})
