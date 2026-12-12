@@ -79,14 +79,14 @@ const clampNumber = (
   min?: number,
   max?: number,
 ): number => {
-  const next = asFiniteNumber(value)
-  if (next === undefined) {
-    return fallback
-  }
+  const candidate = asFiniteNumber(value) ?? fallback
   const floor = typeof min === "number" ? min : Number.NEGATIVE_INFINITY
   const ceiling = typeof max === "number" ? max : Number.POSITIVE_INFINITY
-  return Math.min(Math.max(next, floor), ceiling)
+  return Math.min(Math.max(candidate, floor), ceiling)
 }
+
+const nanSafeDefault = (value: number, safe: number): number =>
+  Number.isNaN(value) ? safe : value
 
 export function resolveRetryConfig(
   defaults: Required<RetryConfig>,
@@ -94,16 +94,16 @@ export function resolveRetryConfig(
 ): Required<RetryConfig> {
   const attempts = Math.max(
     1,
-    Math.round(clampNumber(overrides?.attempts, defaults.attempts, 1)),
+    Math.round(clampNumber(overrides?.attempts, nanSafeDefault(defaults.attempts, 1), 1)),
   )
   const minDelayMs = Math.max(
     0,
-    Math.round(clampNumber(overrides?.minDelayMs, defaults.minDelayMs, 0)),
+    Math.round(clampNumber(overrides?.minDelayMs, nanSafeDefault(defaults.minDelayMs, 0), 0)),
   )
   const maxDelayMs = Math.max(
     minDelayMs,
-    Math.round(clampNumber(overrides?.maxDelayMs, defaults.maxDelayMs, 0)),
+    Math.round(clampNumber(overrides?.maxDelayMs, nanSafeDefault(defaults.maxDelayMs, 0), 0)),
   )
-  const jitter = clampNumber(overrides?.jitter, defaults.jitter, 0, 1)
+  const jitter = clampNumber(overrides?.jitter, nanSafeDefault(defaults.jitter, 0), 0, 1)
   return { attempts, minDelayMs, maxDelayMs, jitter }
 }
