@@ -538,8 +538,8 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
               JSON.stringify({
                 id: "123456789",
                 recording_files: [
-                  { id: "f-vtt", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript", download_url: `${baseUrl}/files/transcript.vtt` },
-                  { id: "f-audio", file_type: "M4A", file_extension: "M4A", recording_type: "audio_only", download_url: `${baseUrl}/files/audio.m4a` },
+                  { id: "f-vtt", file_type: "TRANSCRIPT", file_extension: "", recording_type: "audio_transcript", download_url: `${baseUrl}/files/transcript.vtt` },
+                  { id: "f-audio", file_type: "M4A", file_extension: ".M4A ", recording_type: "audio_only", download_url: `${baseUrl}/files/audio.m4a` },
                 ],
               }),
             )
