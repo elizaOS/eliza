@@ -524,6 +524,8 @@ effect function refusalFrom(result: HttpClientResponse.HttpClientResponse, cloud
 
 function usageOf(usage: WireUsage | null | undefined): TokenUsage | undefined {
   if (usage === undefined || usage === null) return undefined
+  const counts = [usage.prompt_tokens, usage.completion_tokens, usage.total_tokens]
+  if (!counts.every((count) => Number.isSafeInteger(count) && count >= 0)) return undefined
   const cached = usage.prompt_tokens_details?.cached_tokens
   const reasoning = usage.completion_tokens_details?.reasoning_tokens
   return {
