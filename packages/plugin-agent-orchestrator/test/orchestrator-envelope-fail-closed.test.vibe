@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { parseCompletionEnvelope } from "../src/verification.vibe"
+
+it('Read a completion envelope fail-closed on status and booleans (spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly")', () => {
+  assert.strictEqual(parseCompletionEnvelope(JSON.stringify({ status: "partial", summary: "done" })), undefined)
+  assert.strictEqual(parseCompletionEnvelope(JSON.stringify({ status: "completed", summary: "  " })), undefined)
+  const envelope = parseCompletionEnvelope(JSON.stringify({
+    status: "completed",
+    summary: "done",
+    changedFiles: [" src/a.ts ", "src/a.ts", ""],
+    tests: [{ command: "bun test", passed: "false", exitCode: 1.5 }],
+    criteria: [{ criterion: "works", satisfied: "false" }],
+  }))
+  assert.deepStrictEqual(envelope?.changedFiles, ["src/a.ts"])
+  assert.deepStrictEqual(envelope?.tests, [{ command: "bun test", passed: false, exitCode: 1 }])
+  assert.deepStrictEqual(envelope?.criteria, [{ criterion: "works", satisfied: false, evidence: undefined }])
+})

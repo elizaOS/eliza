@@ -171,24 +171,34 @@ export function parseCompletionEnvelope(rawText: string): CompletionEnvelope | u
   if (!body.startsWith("{")) return undefined
   try {
     const parsed = JSON.parse(body) as Record<string, unknown>
-    if (typeof parsed.summary !== "string") return undefined
-    const status = parsed.status === "blocked" || parsed.status === "failed" ? parsed.status : "completed"
+    if (typeof parsed.summary !== "string" || parsed.summary.trim() === "") return undefined
+    if (parsed.status !== "completed" && parsed.status !== "blocked" && parsed.status !== "failed") return undefined
+    const status = parsed.status
     const changedFiles = Array.isArray(parsed.changedFiles)
-      ? parsed.changedFiles.filter((f): f is string => typeof f === "string")
+      ? [...new Set(parsed.changedFiles
+          .filter((f): f is string => typeof f === "string")
+          .map((f) => f.trim())
+          .filter((f) => f !== ""))]
       : []
     const tests = Array.isArray(parsed.tests)
-      ? (parsed.tests as Record<string, unknown>[]).filter((t) => typeof t?.command === "string").map((t) => ({
-          command: String(t.command),
-          passed: Boolean(t.passed),
-          exitCode: typeof t.exitCode === "number" ? t.exitCode : (t.passed ? 0 : 1),
-        }))
+      ? (parsed.tests as Record<string, unknown>[])
+          .filter((t) => typeof t?.command === "string" && t.command.trim() !== "")
+          .map((t) => ({
+            command: String(t.command).trim(),
+            passed: t.passed === true,
+            exitCode: typeof t.exitCode === "number" && Number.isSafeInteger(t.exitCode)
+              ? t.exitCode
+              : (t.passed === true ? 0 : 1),
+          }))
       : []
     const criteria = Array.isArray(parsed.criteria)
-      ? (parsed.criteria as Record<string, unknown>[]).filter((c) => typeof c?.criterion === "string").map((c) => ({
-          criterion: String(c.criterion),
-          satisfied: Boolean(c.satisfied),
-          evidence: typeof c.evidence === "string" ? c.evidence : undefined,
-        }))
+      ? (parsed.criteria as Record<string, unknown>[])
+          .filter((c) => typeof c?.criterion === "string" && c.criterion.trim() !== "")
+          .map((c) => ({
+            criterion: String(c.criterion).trim(),
+            satisfied: c.satisfied === true,
+            evidence: typeof c.evidence === "string" && c.evidence.trim() !== "" ? c.evidence : undefined,
+          }))
       : []
     return { status, summary: parsed.summary, changedFiles, tests, criteria }
   } catch {
