@@ -120,14 +120,23 @@ export class WorkspaceRegistry {
   readonly config: DiskBudgetConfig
 
   constructor(config?: Partial<DiskBudgetConfig>) {
+    const capBytes = config?.capBytes
+    const minFreeBytes = config?.minFreeBytes
     this.config = {
-      capBytes: config?.capBytes ?? DEFAULT_WORKSPACE_DISK_CAP_BYTES,
-      minFreeBytes: config?.minFreeBytes ?? DEFAULT_WORKSPACE_MIN_FREE_BYTES,
+      capBytes: capBytes !== undefined && Number.isFinite(capBytes) && capBytes > 0
+        ? Math.floor(capBytes)
+        : DEFAULT_WORKSPACE_DISK_CAP_BYTES,
+      minFreeBytes: minFreeBytes !== undefined && Number.isFinite(minFreeBytes) && minFreeBytes >= 0
+        ? Math.floor(minFreeBytes)
+        : DEFAULT_WORKSPACE_MIN_FREE_BYTES,
     }
   }
 
-  register(record: WorkspaceRecord): void {
-    this.records.set(record.id, record)
+  register(record: WorkspaceRecord): boolean {
+    const id = record.id.trim()
+    if (id === "" || this.records.has(id)) return false
+    this.records.set(id, { ...record, id })
+    return true
   }
 
   markTerminal(id: string): boolean {

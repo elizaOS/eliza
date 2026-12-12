@@ -1,0 +1,14 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+import { assert, it } from "@effect/vitest"
+import { WorkspaceRegistry } from "../src/workspace.vibe"
+
+it('Keep one workspace record per named id under a readable disk budget (spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed")', () => {
+  const registry = new WorkspaceRegistry({ capBytes: Number.NaN, minFreeBytes: -1 })
+  assert.strictEqual(registry.config.capBytes, 10 * 1024 * 1024 * 1024)
+  assert.strictEqual(registry.config.minFreeBytes, 1024 * 1024 * 1024)
+  const record = { id: " ws-1 ", path: "/tmp/ws-1", kind: "scratch" as const, createdAt: "2026-01-01T00:00:00.000Z", terminal: false }
+  assert.strictEqual(registry.register(record), true)
+  assert.strictEqual(registry.register({ ...record, id: "ws-1", path: "/tmp/other" }), false)
+  assert.strictEqual(registry.register({ ...record, id: "   " }), false)
+  assert.deepStrictEqual(registry.list().map((entry) => entry.path), ["/tmp/ws-1"])
+})
