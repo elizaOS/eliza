@@ -141,7 +141,19 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     assert.include(listedCancelled?.text ?? "", "Buy organic oat milk")
     assert.isTrue(listedOpen?.success)
     assert.notInclude(listedOpen?.text ?? "", "Buy organic oat milk")
+    assert.include(listedOpen?.text ?? "", "Buy sourdough bread")
+    const startedBread = await todosAction.handler(runtime, msg(27, "start bread"), undefined, {
+      parameters: { action: "start", target: "t-2" },
+    })
+    assert.isTrue(startedBread?.success)
+    const listedActive = await todosAction.handler(runtime, msg(28, "list active"), undefined, {
+      parameters: { action: "list_todos", status: "active" },
+    })
+    assert.isTrue(listedActive?.success)
+    assert.include(listedActive?.text ?? "", "Buy sourdough bread")
+    assert.notInclude(listedActive?.text ?? "", "Buy organic oat milk")
     assert.isFalse(listedBogus?.success)
+    assert.include(listedBogus?.text ?? "", "pending, in_progress, completed, cancelled, or open")
 
     const deleted = await todosAction.handler(runtime, msg(21, "delete"), undefined, {
       parameters: { action: "delete", target: "t-1" },
