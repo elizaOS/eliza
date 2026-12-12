@@ -1100,6 +1100,10 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
     try Effect.try(() => assert.deepStrictEqual([refusal, offered, declined], [refusal, { status: "pending" }, { status: "cancelled", metadata: { scope: "all" } }]))
   }
 
+  const holdOffered = try confirm("j02-hold-offer", dm, "delete all my notes", "hold-on")
+  const holdDeclined = try confirm("j02-hold-refuse", dm, "yes, hold on", "hold-on")
+  const holdControl = try confirm("j02-hold-control", other, "yes, hold the door open and proceed")
+  try Effect.try(() => assert.deepStrictEqual([holdOffered, holdDeclined, holdControl], [{ status: "pending" }, { status: "cancelled", metadata: { scope: "all" } }, { status: "confirmed", metadata: { scope: "all" } }]))
   // spec/core/responseEvaluation.md, "Story: Apply response evaluator decisions in priority order"; spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
   const classifierError = new Error("classifier offline")
   runtime.registerResponseHandlerEvaluator({ name: "z-patch", priority: 20, shouldRun: async () => true, evaluate: async () => ({ reply: "patched reply" }) })
