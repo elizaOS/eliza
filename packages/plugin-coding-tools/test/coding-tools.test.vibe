@@ -1027,6 +1027,7 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       assert.equal(shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "0 tests" })?.status, "no_tests")
       const unmatched = 'No projects matched the filters in "/repo"'
       const partial = 'No projects matched the filters "absent" in "/repo"'
+      const scope = "Scope: 2 of 4 workspace projects"
       for (const kind of ["test", "build", "lint", "typecheck"]) {
         const command = "pnpm --filter absent run " + kind
         assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: unmatched }), undefined)
@@ -1034,11 +1035,20 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         const output = kind === "test" ? "" : 'None of the selected packages has a "' + kind + '" script'
         assert.equal(shellVerificationReceipt({ command: "pnpm -F empty " + kind, exitCode: 0, output }), undefined)
         assert.equal(shellVerificationReceipt({ command: "pnpm -F absent -F empty " + kind, exitCode: 0, output: partial + "\n" + output }), undefined)
+        const selected = "pnpm -F one -F two run " + kind
+        assert.equal(shellVerificationReceipt({ command: selected, exitCode: 0, output: scope + "\n" + output }), undefined)
+        assert.equal(shellVerificationReceipt({ command: selected, exitCode: 0, output: partial + "\r\n\x1b[33m" + scope + "\x1b[0m\r\n" + output }), undefined)
+        assert.equal(shellVerificationReceipt({ command: selected, exitCode: 1, output: scope + "\n" + output })?.status, "failed")
       }
       assert.equal(shellVerificationReceipt({ command: "pnpm --filter missing exec vitest run", exitCode: 0, output: "\x1b[33m" + unmatched + "\x1b[0m" }), undefined)
       assert.equal(shellVerificationReceipt({ command: "pnpm -F active exec tsc", exitCode: 0, output: "" })?.status, "passed")
       const reports = [
         ["pnpm -F absent -F active test", partial + "\nTests  2 passed", 0, "passed"],
+        ["pnpm -F absent -F active exec tsc", partial, 0, "passed"],
+        ["pnpm -F one -F two test", scope + "\nitems/one test: Tests 3 skipped (3)\nitems/two test: Tests 4 skipped (4)", 0, "no_tests"],
+        ["pnpm -F one -F two test", scope + "\nitems/one test: No test files found\nitems/two test: Tests 4 passed (4)", 0, "passed"],
+        ["pnpm -F one -F two test", scope + "\nitems/one test: Tests 3 failed (3)\nitems/two test: Tests 4 passed (4)", 0, "failed"],
+        ["pnpm -F one -F two test", "Scope: all 2 workspace projects\nitems/one test$ echo no tests found\nitems/two test: Tests 2 passed", 0, "passed"],
         ["node --test", "# tests 0", 0, "no_tests"],
         ["node --test", "\x1b[34mℹ tests 0\x1b[39m", 0, "no_tests"],
         ["node --test", "ℹ tests 3\nℹ pass 0\nℹ skipped 3", 0, "no_tests"],
