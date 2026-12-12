@@ -1,0 +1,35 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { calendarClient } from "../src/bridges/calendar.vibe"
+
+const begin = Date.UTC(2026, 10, 20, 9)
+const listingOf = (calendarId: unknown, eventId: unknown, eventCalendarId: unknown) => ({
+  status: "ready",
+  calendars: [{ id: calendarId, name: "Device", writable: true, local: true }],
+  events: [{
+    id: eventId, calendarId: eventCalendarId, title: "Standup", begin, end: begin + 3600000,
+    allDay: false, recurring: false,
+  }],
+  truncated: false,
+})
+const clientOf = (listing: unknown) => calendarClient({ plugin: { list: async () => listing } as never })
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(call))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("A calendar listing naming no calendar or event is refused (spec/os/android/calendar.md, \"Story: Read my calendar and open Android's editor\")", effect () => {
+  const listing = try tryPromise(() => clientOf(listingOf("7", "1", "7")).list({ begin, end: begin + 3600000 }))
+  try Effect.try(() => assert.deepStrictEqual(
+    listing.status === "ready" ? [listing.calendars[0]?.id, listing.events[0]?.id, listing.events[0]?.calendarId] : [],
+    ["7", "1", "7"],
+  ))
+  const refusedReplies = [
+    try refused(() => clientOf(listingOf("", "1", "7")).list({ begin, end: begin + 3600000 })),
+    try refused(() => clientOf(listingOf("7", "  ", "7")).list({ begin, end: begin + 3600000 })),
+    try refused(() => clientOf(listingOf("7", "1", "")).list({ begin, end: begin + 3600000 })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedReplies, ["malformed", "malformed", "malformed"]))
+})
