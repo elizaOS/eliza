@@ -16,6 +16,17 @@ export const pageSlots = {
 
 export type PageSlot = keyof typeof pageSlots
 
+function escaped(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;")
+}
+
+export function fillPageSlots(source: string, slots: Readonly<Partial<Record<PageSlot, string>>>): string {
+  return source.replace(/\{\{(deploymentName|displayName|intentHref|purpose)\}\}/g, (found, slot: PageSlot) => {
+    const value = slots[slot]
+    return value === undefined ? found : escaped(value)
+  })
+}
+
 export const pageFile = (template: PageTemplate): string => {
   switch (template.kind) {
     case "returnToApp":
