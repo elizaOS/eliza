@@ -1,6 +1,6 @@
 // spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window"
 import { parseIsoInstant } from "@elizaos/core"
-import { absentDay, statedNetworkDayOfMonth, statedNetworkWeekday, type AvailabilityWindow, type NetworkDayMonth } from "../gen/network.effect.vibe"
+import { absentDay, statedNetworkDayOfMonth, statedNetworkWeekday, type AvailabilityCue, type AvailabilityWindow, type NetworkDayMonth } from "../gen/network.effect.vibe"
 
 const dayMs = 86_400_000
 const weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
@@ -61,4 +61,35 @@ export function statedNetworkWindow(text: string, today: number): AvailabilityWi
   let until = ends === undefined ? absentDay : dayOf(ends, today)
   if (ends !== undefined && ends.kind !== "fixed" && begins >= 0 && until >= 0 && until <= begins) until = dayOf(ends, begins)
   return { begins, ends: until }
+}
+
+const cuePatterns: readonly (readonly [AvailabilityCue, RegExp])[] = [
+  ["TravelCue", /\b(?:travel(?:ing|ling)?|out of town|away)\b/gu],
+  ["PauseCue", /\b(?:pause|stop matching|take a break)\b/gu],
+  ["BusyCue", /\b(?:busy|swamped|booked|unavailable)\b/gu],
+  ["OpenCue", /\b(?:open|available|resume|back)\b/gu],
+]
+const negatedBefore = /(?:\bnot|\bnever|\bno longer|\bisn'?t|\baren'?t|\bwasn'?t|\bweren'?t|\bdon'?t|\bdo not|\bcan'?t|\bcannot)(?:\s+(?:really|very|so|too|currently|still|going to be|be|being))*\s*$/u
+
+const windowEndTail = /\b(?:until|till|when|then|after)\b/u
+const datedReturn = /^\s+(?:on|from)\s+(?:the\s+)?(?:\d|mon|tue|wed|thu|fri|sat|sun|next|tomorrow)/u
+
+export function networkAvailabilityCue(text: string): AvailabilityCue {
+  const words = text.toLowerCase().replace(/’/gu, "'")
+  const hits: { readonly at: number; readonly cue: AvailabilityCue; readonly read: AvailabilityCue; readonly word: string }[] = []
+  for (const [cue, pattern] of cuePatterns) {
+    for (const found of words.matchAll(pattern)) {
+      const at = found.index ?? 0
+      const clause = words.slice(0, at).split(/[,.;]|\bbut\b/u).at(-1) ?? ""
+      const read = negatedBefore.test(clause) ? (cue === "OpenCue" ? "BusyCue" : "OpenCue") : cue
+      hits.push({ at, cue, read, word: found[0] })
+    }
+  }
+  let latest: { readonly at: number; readonly cue: AvailabilityCue } | undefined
+  for (const hit of hits.sort((a, b) => a.at - b.at)) {
+    const windowEnd = hit.cue === "OpenCue" && hit.read === "OpenCue" && latest !== undefined && latest.cue !== "OpenCue"
+      && (windowEndTail.test(words.slice(latest.at, hit.at)) || datedReturn.test(words.slice(hit.at + hit.word.length)))
+    if (!windowEnd) latest = { at: hit.at, cue: hit.read }
+  }
+  return latest?.cue ?? "NoCue"
 }

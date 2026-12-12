@@ -4,7 +4,7 @@ import { AgentRuntime, stringToUuid } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { networkWindow, validNetworkAvailability, type AvailabilityRequest } from "../gen/network.effect.vibe"
-import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+import { isoEpochDay, networkAvailabilityCue, statedNetworkWindow } from "../src/dates.vibe"
 import { createNetworkEdgePlugin, postNetwork } from "../src/index.vibe"
 
 module node {
@@ -169,6 +169,30 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
     try equal([validNetworkAvailability(request), networkWindow(request)], [true, { begins: -1, ends: on("2026-10-20") }])
     const today = { ...request, words: { ...request.words, statedWindow: statedNetworkWindow("I'm in Lisbon until the 14th", on(wednesday)) } }
     try equal([validNetworkAvailability(today), networkWindow(today)], [true, { begins: -1, ends: on(wednesday) }])
+  })
+})
+
+describe(`Network availability cue (spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => {
+  it.effect(`reads a negated or superseded availability statement as the state the member states last`, effect () => {
+    try equal([
+      "I'm not available from Friday",
+      "I'm not open this week",
+      "I'm not busy anymore, I'm open",
+      "No longer traveling, I'm back and available",
+      "I'm back to being busy this week",
+      "I'm traveling until Friday",
+      "Please pause matching for now",
+      "Tell Sam I said hello",
+      "I'm traveling until Friday, back on Monday",
+      "I'm away next week and back on the 20th",
+      "I'm out of town until the 20th, then available again",
+      "Pause my matches until I'm back",
+      "Take a break until I'm back from leave",
+      "I'm busy until I get back from my trip",
+      "I'm swamped until the launch is out, then open",
+      "I was traveling last week, now I'm back",
+    ].map(networkAvailabilityCue), ["BusyCue", "BusyCue", "OpenCue", "OpenCue", "BusyCue", "TravelCue", "PauseCue", "NoCue",
+      "TravelCue", "TravelCue", "TravelCue", "PauseCue", "PauseCue", "BusyCue", "BusyCue", "OpenCue"])
   })
 })
 
