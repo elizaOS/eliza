@@ -337,3 +337,19 @@ it.live("The dock reports its state and each helper event once, and a web host r
     },
   ))
 })
+
+it.live("A surface load progress is a percent between none and done (spec/os/browser/surface/lifecycle.md, \"A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model\")", () => effect {
+  const over = surfaceDevice({ "browser-tab:a": { ...shown, progress: 140 } }, realm)
+  const under = surfaceDevice({ "browser-tab:a": { ...shown, progress: -5 } }, realm)
+  const heard: SurfaceNotice[] = []
+  const listening = try tryPromise(() => onSurfaceNotice(realm, (notice) => heard.push(notice), over.plugin))
+  emit(over, "navigationChanged", { ...realm, id: "browser-tab:a", progress: 140 })
+  emit(over, "navigationChanged", { ...realm, id: "browser-tab:a", progress: 40 })
+  try tryPromise(() => listening.remove())
+  assert.deepStrictEqual(
+    [(try refusal(() => surfaceState(realm, "browser-tab:a", over.plugin))).startsWith("MalformedReply"),
+     (try refusal(() => surfaceState(realm, "browser-tab:a", under.plugin))).startsWith("MalformedReply"),
+     heard.length],
+    [true, true, 1],
+  )
+})
