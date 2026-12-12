@@ -7,9 +7,24 @@ const between = (minimum: number, maximum: number) => Schema.Finite.check(Schema
 const int = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const instantFields = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-](\d{2}):(\d{2}))$/;
+const realInstant = (value: string): boolean => {
+  const fields = instantFields.exec(value);
+  if (fields === null || !Number.isFinite(Date.parse(value))) return false;
+  const year = Number(fields[1]);
+  const month = Number(fields[2]);
+  const day = Number(fields[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+  const offsetHour = Number(fields[8] ?? 0);
+  const offsetMinute = Number(fields[9] ?? 0);
+  return day >= 1 && day <= daysInMonth
+    && Number(fields[4]) <= 23 && Number(fields[5]) <= 59 && Number(fields[6] ?? 0) <= 59
+    && offsetMinute <= 59 && (offsetHour < 14 || (offsetHour === 14 && offsetMinute === 0));
+};
 const instant = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))),
+  Schema.isPattern(instantFields),
+  Schema.makeFilter(realInstant),
 );
 
 export const strictParse = { onExcessProperty: "error" } as const;
