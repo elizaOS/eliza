@@ -1,0 +1,13 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { normalizeImageDescription } from "../src/media/image-description-cache.vibe"
+
+it("whitespace-only image description fields are absent (spec/core/media.md, \"Story: Fetch an attachment through its correct trust boundary\")", () => {
+  assert.strictEqual(normalizeImageDescription({ title: "  ", description: "   ", text: "" }), null)
+  assert.strictEqual(normalizeImageDescription(JSON.stringify({ title: " ", description: "\t " })), null)
+  assert.deepStrictEqual(normalizeImageDescription({ title: "Receipt" }), { title: "Receipt", description: "", text: "" })
+  assert.deepStrictEqual(
+    normalizeImageDescription({ title: " ", description: "A cat on a mat" }),
+    { title: "Image", description: "A cat on a mat", text: "A cat on a mat" },
+  )
+})
