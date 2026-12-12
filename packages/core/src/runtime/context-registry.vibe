@@ -101,12 +101,14 @@ export effect function tryRegisterContextDefinitions(current: ContextDefinitions
   const added: AgentContext[] = []
   const skipped: AgentContext[] = []
   const toAdd: ContextDefinition[] = []
+  const seen = new Set<AgentContext>(current.keys())
   for (const definition of definitions) {
     const normalized = normalizeDefinition(definition)
-    if (current.has(normalized.id)) {
+    if (seen.has(normalized.id)) {
       skipped.push(normalized.id)
       continue
     }
+    seen.add(normalized.id)
     toAdd.push(definition)
     added.push(normalized.id)
   }
