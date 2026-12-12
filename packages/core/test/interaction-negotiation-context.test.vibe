@@ -1,0 +1,39 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { BUTTON_INTERACTION_PROFILE } from "../src/messaging/interaction-profile-catalog.vibe"
+import {
+  createConnectorInteractionCapabilityProfileOrThrow,
+  negotiateInteractionDeliveryOrThrow,
+} from "../src/messaging/interaction-profiles.vibe"
+
+it.effect("invalid native negotiation context values do not bypass button limits (spec/core/messaging.md, \"Story: Dispatch through a selected connector account\")", effect () => {
+  const profile = createConnectorInteractionCapabilityProfileOrThrow({
+    template: BUTTON_INTERACTION_PROFILE,
+    source: "discord",
+    accountId: "acct",
+    targetKind: "channel",
+    targetId: "room",
+  })
+  const block = {
+    kind: "choice" as const,
+    id: "pick",
+    scope: "room",
+    options: [
+      { value: "a", label: "A" },
+      { value: "b", label: "B" },
+    ],
+  }
+  assert.strictEqual(negotiateInteractionDeliveryOrThrow(block, profile, {}).mode, "native")
+  assert.notStrictEqual(
+    negotiateInteractionDeliveryOrThrow(block, profile, { callbackBytes: Number.NaN }).mode,
+    "native",
+  )
+  assert.notStrictEqual(
+    negotiateInteractionDeliveryOrThrow(block, profile, { buttonsPerRow: 0 }).mode,
+    "native",
+  )
+  assert.notStrictEqual(
+    negotiateInteractionDeliveryOrThrow(block, profile, { callbackBytes: -1 }).mode,
+    "native",
+  )
+})

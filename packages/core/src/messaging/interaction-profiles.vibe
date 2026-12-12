@@ -452,6 +452,10 @@ export interface InteractionNegotiationContext {
 
 const OPAQUE_CALLBACK_WIRE_BYTES = 36
 
+function invalidNativeCount(value: number | undefined): boolean {
+  return value !== undefined && (!Number.isSafeInteger(value) || value < 1)
+}
+
 function utf8Bytes(value: string | undefined): number {
   return value ? utf8ByteLength(value) : 0
 }
@@ -467,6 +471,9 @@ function nativeBlockLimitations(
     case "choice": {
       const buttonIssues: string[] = []
       if (limits.buttons.supported) {
+        if (invalidNativeCount(context.buttonsPerRow) || invalidNativeCount(context.callbackBytes)) {
+          buttonIssues.push("invalid negotiation context")
+        }
         if (block.options.length > limits.buttons.maxPerMessage) {
           buttonIssues.push("option count")
         }
@@ -518,6 +525,9 @@ function nativeBlockLimitations(
       break
     }
     case "followups": {
+      if (invalidNativeCount(context.buttonsPerRow) || invalidNativeCount(context.callbackBytes)) {
+        issues.push("invalid negotiation context")
+      }
       if (!limits.buttons.supported) issues.push("no native button primitive")
       if (block.options.length > limits.buttons.maxPerMessage) {
         issues.push("option count")
@@ -622,7 +632,9 @@ function nativeBlockLimitations(
     else if (
       limits.edits.windowMs !== null
       && (context.sourceMessageCreatedAt === undefined
-        || context.now === undefined)
+        || context.now === undefined
+        || !Number.isFinite(context.sourceMessageCreatedAt)
+        || !Number.isFinite(context.now))
     ) {
       issues.push("edit window unknown")
     } else if (
