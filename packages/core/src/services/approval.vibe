@@ -394,7 +394,7 @@ effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOpti
             ? [(option as { name: string }).name]
             : [])
         : [])
-    if (offered.length > 0 && !offered.includes(selectedOption)) {
+    if (!offered.includes(selectedOption)) {
       throw new ElizaError("Approval selection is not one of the offered options", {
         code: "APPROVAL_OPTION_UNKNOWN",
         context: { taskId, selectedOption },
