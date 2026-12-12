@@ -776,9 +776,12 @@ effect function validateDocumentRevisionReplacement(
   const revision = replacementMetadata?.documentRevision
   const sourceStorage = replacementMetadata?.sourceStorage
   const hasCanonicalSource = replacementMetadata?.sourceSegmentVersion === 1
-    && typeof replacementMetadata.sourceSegmentCount === "number"
-    && typeof replacementMetadata.sourceByteLength === "number"
+    && Number.isSafeInteger(replacementMetadata.sourceSegmentCount)
+    && (replacementMetadata.sourceSegmentCount as number) >= 0
+    && Number.isSafeInteger(replacementMetadata.sourceByteLength)
+    && (replacementMetadata.sourceByteLength as number) >= 0
     && typeof replacementMetadata.sourceFingerprint === "string"
+    && replacementMetadata.sourceFingerprint.trim().length > 0
     && ((sourceStorage === "inline"
       && typeof replacement.content.text === "string")
       || (sourceStorage === "segments"
@@ -847,8 +850,14 @@ effect function validateDocumentRevisionReplacement(
       || (isSourceSegment
         && (metadata.sourceSegmentVersion !== 1
           || typeof metadata.sourceSegmentSha256 !== "string"
-          || typeof metadata.sourceByteStart !== "number"
-          || typeof metadata.sourceByteEnd !== "number"))
+          || !/^[0-9a-f]{64}$/i.test(metadata.sourceSegmentSha256)
+          || !Number.isSafeInteger(metadata.sourceByteStart)
+          || !Number.isSafeInteger(metadata.sourceByteEnd)
+          || (metadata.sourceByteStart as number) < 0
+          || (metadata.sourceByteEnd as number)
+            < (metadata.sourceByteStart as number)
+          || (metadata.sourceByteEnd as number)
+            > (replacementMetadata?.sourceByteLength as number)))
       || typeof fragment.content.text !== "string"
       || (fragment.embedding !== undefined
         && (!Array.isArray(fragment.embedding)
