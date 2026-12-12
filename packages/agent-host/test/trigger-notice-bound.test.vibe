@@ -1,0 +1,9 @@
+// spec/agent/schedule/triggers.md, "A run that stored a reply leaves the owner one notice that opens its conversation"
+import { assert, it } from "@effect/vitest"
+import { noticeBody } from "../src/schedule/trigger-delivery.vibe"
+
+it("the trigger notice body stays whole at its bound (spec/agent/schedule/triggers.md, \"A run that stored a reply leaves the owner one notice that opens its conversation\")", () => {
+  assert.strictEqual(noticeBody(`${"x".repeat(398)}\u{1F600}tail`), `${"x".repeat(398)}\u2026`)
+  assert.strictEqual(noticeBody("short reply"), "short reply")
+  assert.strictEqual(noticeBody("y".repeat(401)), `${"y".repeat(399)}\u2026`)
+})
