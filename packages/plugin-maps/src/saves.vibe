@@ -139,6 +139,11 @@ export function savedPlaceFiles(root: string, runtime: AgentRuntime): AgentSaved
 }
 const maxAttempts = 16
 
+function afterLatest(now: number, latest: string | undefined): string {
+  const parsed = latest === undefined ? Number.NaN : Date.parse(latest)
+  return isoTime(Number.isFinite(parsed) ? Math.max(now, parsed + 1) : now)
+}
+
 function applied(change: Change, saves: Saves): boolean {
   const current = saves.savedPlaces.find((saved) => saved.id === change.result.id)
   return current !== undefined && JSON.stringify(current) === JSON.stringify(change.result)
@@ -199,13 +204,13 @@ export function agentSaves(store: AgentSavedPlaceStore) {
           savedPlace: prior.result, replayed: true, commitId: prior.mutationId, committedAt: prior.committedAt, key, currentlyApplied: applied(prior, saves), current,
           receipt: {
             receiptId, operation: "maps.saved-place.save", resource: { kind: "maps.saved-place", id: prior.result.id }, artifacts: [],
-            idempotency: { key, replayed: true }, observedAt: isoTime(Math.max(now, Date.parse(prior.committedAt) + 1)), outcome: "noop",
+            idempotency: { key, replayed: true }, observedAt: afterLatest(now, prior.committedAt), outcome: "noop",
             reason: applied(prior, saves) ? "Reused the previously committed saved place." : "Replayed a historical save that a later change superseded.",
           },
         }
       }
       const latest = saves.changes.at(-1)?.committedAt
-      const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
+      const committedAt = afterLatest(now, latest)
       const commit = mutationId()
       const savedPlace: AgentSavedPlace = { id, ownerEntityId, place, label: name, createdAt: existing?.createdAt ?? committedAt, updatedAt: committedAt }
       const next: Saves = {
@@ -234,7 +239,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       if (removed === undefined) return undefined
       const now = try Clock.currentTimeMillis
       const latest = saves.changes.at(-1)?.committedAt
-      const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
+      const committedAt = afterLatest(now, latest)
       const commit = mutationId()
       const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== id) }
       if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue

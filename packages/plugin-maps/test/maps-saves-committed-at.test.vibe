@@ -1,0 +1,32 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { agentSaves, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+it.effect('Save a place after a stored change whose commit time cannot be read (spec/maps/savedPlaces.md, A save under a known key repeats its first outcome)', effect () => {
+  const place = { provider: "eliza-cloud", providerPlaceId: "tower", name: "Coit Tower", coordinates: { latitude: 37.8024, longitude: -122.4058 } }
+  const stored = {
+    version: 1,
+    ownerEntityId: "owner-1",
+    savedPlaces: [],
+    changes: [{
+      key: "old-key", digest: "digest", mutationId: "mutation-old", committedAt: "garbage",
+      result: { id: "maps-place:old", ownerEntityId: "owner-1", place, label: "Old", createdAt: "garbage", updatedAt: "garbage" },
+    }],
+  }
+  let revision = 1
+  let text = JSON.stringify(stored)
+  const store: AgentSavedPlaceStore = {
+    read: () => sync(() => ({ revision, text })),
+    write: (_owner, expected, next) => sync(() => {
+      if (expected !== revision) return false
+      revision += 1
+      text = next
+      return true
+    }),
+  }
+  const outcome = try agentSaves(store).save("owner-1", place, "Work")
+  try Effect.try(() => {
+    assert.strictEqual(outcome.replayed, false)
+    assert.strictEqual(Number.isFinite(Date.parse(outcome.committedAt)), true)
+  })
+})
