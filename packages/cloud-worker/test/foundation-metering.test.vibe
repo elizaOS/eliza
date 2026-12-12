@@ -306,6 +306,7 @@ describe("WP0 Foundation: metering and funds", () => {
     const userId = "speech-day-owner"
     const legacy = { userId, day, now }
     const requested = { id: "speech-day-1", userId, day, cacheScope: "speech-cache" }
+    // spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"
     const seed = realtimeSpeechPerDay - 3 * minute
     provide Store = cloud.store {
       try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)", [userId, day, seed, now])

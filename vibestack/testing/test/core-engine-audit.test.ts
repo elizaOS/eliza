@@ -441,9 +441,9 @@ describe("installed, toolchain, gen-fast, and cache fixes", () => {
     const prevCi = process.env.CI;
     process.env.CI = "true";
     try {
-      const rec = "1:100:42:1700000000123456789:1700000000123456789 1:101:84:1700000001999999999:1700000001999999999";
-      const cur = "2:200:42:1700000000000000000:1700000009000000000 2:201:84:1700000001000000000:1700000009000000000";
-      const sameInodeMutated = "1:100:42:1700000000123456789:1700000009000000000 1:101:84:1700000001999999999:1700000009000000000";
+      const rec = "1:100:42:1700000000123456789:1700000000123456789:384 1:101:84:1700000001999999999:1700000001999999999:384";
+      const cur = "2:200:42:1700000000000000000:1700000009000000000:384 2:201:84:1700000001000000000:1700000009000000000:384";
+      const sameInodeMutated = "1:100:42:1700000000123456789:1700000009000000000:384 1:101:84:1700000001999999999:1700000009000000000:384";
       expect(stampsMatchRestored(rec, cur)).toBe(true);
       expect(stampsMatchRestored(rec, sameInodeMutated)).toBe(false);
     } finally {
@@ -453,8 +453,8 @@ describe("installed, toolchain, gen-fast, and cache fixes", () => {
   });
 
   it("handles malformed BigInt fields in parseStamps without throwing", () => {
-    const parsed = parseStamps([["/tmp/x", "abc:1:2:3:4"]]);
-    expect(parsed).toEqual([["/tmp/x", false, -1n, -1n, -1n, -1n, -1n]]);
+    const parsed = parseStamps([["/tmp/x", "abc:1:2:3:4:384"]]);
+    expect(parsed).toEqual([["/tmp/x", false, -1n, -1n, -1n, -1n, -1n, -1n]]);
   });
 
   it("preserves fresh transient .tmp/.seed files in collectGarbage and prunes stale ones", () => {

@@ -11,15 +11,18 @@ import {
   mintSurrogate,
   ModelType,
   PII_ENTITY_RECOGNIZER_SERVICE,
+  PII_SWAP_ENABLED_SETTING,
   type PiiEntityRecognizer,
   type PiiEntityRecognizerService,
   type Plugin,
   privacyPlugin,
+  PseudonymSession,
   RegexEntityRecognizer,
   Service,
   type TextStreamResult,
   withOwnerReplyScope,
 } from "../src/index.vibe"
+import { LOCAL_PII_REDACTION_ENABLED_SETTING } from "../src/security/entity-recognizer.vibe"
 import { host, kernel } from "./support/kernel.vibe"
 
 function captureTextModelPlugin(name: string, seenPrompts: string[]): Plugin {
@@ -187,6 +190,13 @@ it.live(
         assert.strictEqual(providerPrompt.includes("担当の"), true)
         assert.strictEqual(providerPrompt.includes("さん"), true)
         assert.strictEqual(restoredReply, `ACK: ${prompt}`)
+      })
+      try host(async () => {
+        runtime.setSetting(PII_SWAP_ENABLED_SETTING, false)
+        runtime.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, true)
+        await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "Call Priya Raman today" }, "er-gazetteer-provider")
+        assert.strictEqual(seenPrompts.length, 2)
+        assert.isFalse(seenPrompts[1]!.includes("Priya Raman"))
       })
     },
 )
@@ -375,6 +385,14 @@ it.live(
         assert.strictEqual(canonicalKind("I-MEDICAL_RECORD_NUMBER"), "medical_id")
         assert.strictEqual(isSecretEntityKind("B-CREDIT_DEBIT_CARD"), true)
         assert.strictEqual(isSecretEntityKind("B-SSN"), false)
+        for (const [kind, value] of [["person", "Nadia"], ["phone", "555"], ["email", "example.com"]] as const) {
+          const session = new PseudonymSession({ salt: "case23" })
+          const input = `Patient ${value} arrived.`
+          session.learnSpans(input, [{ kind, value, start: 8, end: 8 + value.length }])
+          const outgoing = session.substituteText(input)
+          assert.isFalse(outgoing.toLowerCase().includes(value.toLowerCase()))
+          assert.strictEqual(session.restoreText(outgoing), input)
+        }
         assert.match(mintSurrogate("salt", "ssn", "321-54-9876", 0), /^900-\d{2}-\d{4}$/)
         assert.match(mintSurrogate("salt", "ip_address", "10.20.30.40", 0), /^192\.0\.2\.\d+$/)
         assert.match(mintSurrogate("salt", "iban", "DE89370400440532013000", 0), /^XX00TEST\d{10}$/)
@@ -399,6 +417,15 @@ it.live(
         assert.isAtLeast(callsAfterTurnOne, 1)
         assert.isAbove(cached.hits, hitsBeforeTurnThree)
         assert.strictEqual(recognizeCalls, callsAfterTurnTwo)
+      })
+      try host(async () => {
+        const request = cached.recognize("Contact Sora")
+        cached.clear()
+        assert.strictEqual((await request)[0]?.value, "Sora")
+        assert.strictEqual(cached.cacheSize, 0)
+        const calls = recognizeCalls
+        await cached.recognize("Contact Sora")
+        assert.strictEqual(recognizeCalls, calls + 1)
       })
     },
 )

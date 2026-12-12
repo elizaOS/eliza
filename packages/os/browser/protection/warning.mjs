@@ -38,6 +38,7 @@ document.querySelector("#cancel").onclick = () => {
   document.querySelector("#ask").hidden = false;
   document.querySelector("#ask").focus();
 };
+// spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones"
 document.querySelector("#confirm").onclick = async () => {
   const button = document.querySelector("#confirm");
   button.disabled = true;

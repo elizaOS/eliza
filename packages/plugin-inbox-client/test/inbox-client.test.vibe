@@ -259,6 +259,7 @@ it.effect(`Drive Inbox screen mailbox, message safety, ledger and grants (${stor
   }
 })
 
+// spec/inbox/screen/drafts.md, "Story: Write a message"
 it.effect(`Drive Inbox screen drafts, letter edits, sender roles, and reviewed operations (${story.screenAccess}; ${story.screenDraftsHand}; ${story.screenDraftsSent}; ${story.screenDraftsClash}; ${story.screenDraftsEdit}; ${story.screenDraftsAside}; ${story.screenDraftsEarlier}; ${story.screenLetterChange}; ${story.screenLetterSave}; ${story.screenLetterSent}; ${story.screenSendSave}; ${story.screenSendArchive}; ${story.screenSendRestore}; ${story.screenSendBulk}; ${story.screenSendReset})`, effect () => {
   assert.isTrue(acceptable("ana@example.com"))
   assert.isFalse(acceptable("bad address"))

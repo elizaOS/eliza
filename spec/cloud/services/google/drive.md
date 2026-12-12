@@ -67,10 +67,15 @@ reads and slide thumbnails) require `Mail` auth (session or device lease, never
 a bare device key) and `google.drive.read`. Write surfaces (uploads, creates,
 renames, moves, stars, copies, trash/restore, permanent deletes, empty trash,
 permission/access-proposal/comment mutations, and Docs/Sheets/Slides edits)
-require `Session` auth and `google.drive.write`.
-When `expectedAccountId` is named and differs from the selected grant's Google
+require `Session` auth and `google.drive.write`. The shared credential rules
+refuse a live bare device key on a read with `403 access_denied` and
+`device_key_not_allowed`. On a write they refuse that key with
+`401 authentication_required` and `credential_unknown`, and a live device
+lease with `403 access_denied` without a reason.
+When `expectedAccountId` is named and differs from the active grant's Google
 subject, the cloud refuses with `403 access_denied` reason
-`google_account_changed`. Outbound Google API calls reach only the deployment's
+`google_account_changed` before checking the requested capability.
+Outbound Google API calls reach only the deployment's
 allowlisted Google origins (`www.googleapis.com`, `docs.googleapis.com`,
 `sheets.googleapis.com`, `slides.googleapis.com`, or loopback emulator), always
 with `{ redirect: "error" }`, and re-verify the grant after Google responds
@@ -109,10 +114,14 @@ pure def driveRouteAllowed(surface: DriveSurface, auth: DriveAuthority): bool =
   and auth.accountMatch != MatchOtherAccount
   and auth.grantStillValidAfterFetch
 pure def driveRouteRefusal(surface: DriveSurface, auth: DriveAuthority): Refusal =
-  if (not(callerAdmittedForSurface(surface, auth.caller))) refuseFor(AccessDenied, DeviceKeyNotAllowed)
+  if (not(callerAdmittedForSurface(surface, auth.caller))) {
+    if (auth.caller == CallerDeviceLease) refuse(AccessDenied)
+    else if (isDriveWriteSurface(surface)) refuseFor(AuthenticationRequired, CredentialUnknown)
+    else refuseFor(AccessDenied, DeviceKeyNotAllowed)
+  }
+  else if (auth.status == G::Active and auth.accountMatch == MatchOtherAccount) refuseFor(AccessDenied, GoogleAccountChanged)
   else if (not(G::useAllowed(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))))
     G::useRefusal(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))
-  else if (auth.accountMatch == MatchOtherAccount) refuseFor(AccessDenied, GoogleAccountChanged)
   else refuse(GoogleReauthRequired)
 type OutboundOrigin = GoogleDriveOrigin | GoogleDocsOrigin | GoogleSheetsOrigin | GoogleSlidesOrigin | LoopbackEmulatorOrigin | UntrustedOrigin
 pure def outboundGoogleAllowed(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =
@@ -121,17 +130,24 @@ pure val authValues: Set[DriveAuthority] = {
   val okRead: DriveAuthority = { status: G::Active, access: G::AccessLive, scopes: List(ScopeDriveReadonly), accountMatch: MatchSameAccount, caller: CallerDeviceLease, grantStillValidAfterFetch: true }
   val okWrite: DriveAuthority = { ...okRead, scopes: List(ScopeDrive), caller: CallerSession }
   Set(okRead, okWrite, { ...okRead, caller: CallerDeviceKey }, { ...okWrite, caller: CallerDeviceLease },
-    { ...okRead, accountMatch: MatchOtherAccount }, { ...okRead, grantStillValidAfterFetch: false },
+    { ...okRead, accountMatch: MatchOtherAccount }, { ...okRead, accountMatch: MatchOtherAccount, caller: CallerSession },
+    { ...okRead, grantStillValidAfterFetch: false },
     { ...okRead, status: G::Expired }, { ...okWrite, scopes: List(ScopeDriveReadonly) })
 }
 pure def lawDeviceKeyNeverCallsDrive(surface: DriveSurface, auth: DriveAuthority): bool =
-  auth.caller == CallerDeviceKey implies not(driveRouteAllowed(surface, auth))
+  auth.caller == CallerDeviceKey implies (not(driveRouteAllowed(surface, auth))
+    and driveRouteRefusal(surface, auth) == (if (isDriveWriteSurface(surface)) refuseFor(AuthenticationRequired, CredentialUnknown)
+      else refuseFor(AccessDenied, DeviceKeyNotAllowed)))
 pure def lawDeviceLeaseNeverWritesDrive(surface: DriveSurface, auth: DriveAuthority): bool =
-  (isDriveWriteSurface(surface) and auth.caller == CallerDeviceLease) implies not(driveRouteAllowed(surface, auth))
+  (isDriveWriteSurface(surface) and auth.caller == CallerDeviceLease) implies
+    (not(driveRouteAllowed(surface, auth)) and driveRouteRefusal(surface, auth) == refuse(AccessDenied))
 pure def lawWriteSurfaceRequiresDriveWrite(surface: DriveSurface, auth: DriveAuthority): bool =
   (isDriveWriteSurface(surface) and not(driveGrantsCapability(auth.scopes, CapDriveWrite))) implies not(driveRouteAllowed(surface, auth))
 pure def lawAccountMismatchRefusesDriveCall(surface: DriveSurface, auth: DriveAuthority): bool =
   auth.accountMatch == MatchOtherAccount implies (not(driveRouteAllowed(surface, auth)) and wellFormed(driveRouteRefusal(surface, auth)))
+pure def lawActiveAccountMismatchPrecedesScopeCheck(surface: DriveSurface, auth: DriveAuthority): bool =
+  (callerAdmittedForSurface(surface, auth.caller) and auth.status == G::Active and auth.accountMatch == MatchOtherAccount)
+    implies driveRouteRefusal(surface, auth) == refuseFor(AccessDenied, GoogleAccountChanged)
 pure def lawRevokedDuringFetchWithholdsAnswer(surface: DriveSurface, auth: DriveAuthority): bool =
   not(auth.grantStillValidAfterFetch) implies not(driveRouteAllowed(surface, auth))
 pure def lawOutboundGoogleNeverRedirectsOrLeaksToken(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =
@@ -433,9 +449,10 @@ pure def lawDocEditConflictReturnsPreconditionFailed(edit: DocEditAsk): bool =
 
 ### Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes
 
-Sheets reads (`spreadsheets.get` / `values.get`) require an explicit bounded A1
-range of at most 200 rows by 50 columns per page and at most 2 MiB of payload
-so large spreadsheets never exhaust worker or WebView memory; Sheets writes
+Sheets metadata reads (`spreadsheets.get` with `includeGridData=false`) may
+omit ranges. Grid and value reads require explicit A1 ranges. A request may
+contain up to 20 ranges, each bounded to 200 rows by 50 columns. All Sheets
+reads, including metadata, share a 2 MiB response limit. Sheets writes
 (`values.update`, `values.append`, `spreadsheets.batchUpdate`) bound payloads
 to 2 MiB and accept only `USER_ENTERED` or `RAW` (Sheets v4 does not offer
 `writeControl.requiredRevisionId`, whereas Slides v1 `batchUpdate` supports
@@ -456,8 +473,11 @@ type SheetReadAsk = { explicitRange: bool, rows: int, cols: int, payloadBytes: i
 type SlideThumbSize = ThumbSmall | ThumbMedium | ThumbLarge
 pure val sheetPageMaxRows: int = 200
 pure val sheetPageMaxCols: int = 50
+pure val sheetRangeMaxCount: int = 20
 pure val sheetPayloadMaxBytes: int = 2 * mebibyte
 pure val slideThumbTtlMs: Millis = 30 * millisPerMinute
+pure def sheetRangesAllowed(includeGridData: bool, rangeCount: int): bool =
+  rangeCount >= 0 and rangeCount <= sheetRangeMaxCount and (not(includeGridData) or rangeCount > 0)
 pure def sheetReadAllowed(sheet: SheetReadAsk): bool =
   sheet.explicitRange and sheet.rows >= 1 and sheet.rows <= sheetPageMaxRows
   and sheet.cols >= 1 and sheet.cols <= sheetPageMaxCols
@@ -473,8 +493,12 @@ pure val sheetValues = Set(
   { explicitRange: true, rows: 10, cols: 51, payloadBytes: 100 },
   { explicitRange: true, rows: 10, cols: 10, payloadBytes: 2097153 })
 pure val payloadBytesValues = Set(-1, 0, 1024, 2097152, 2097153)
+pure val includeGridDataValues = Set(false, true)
+pure val rangeCountValues = Set(-1, 0, 1, 20, 21)
 pure val issuedAtValues = Set(0, 1000)
 pure val nowAtValues = Set(0, 1000, 1800000, 1800999, 1801000)
+pure def lawOnlyMetadataCanOmitSheetRanges(includeGridData: bool, rangeCount: int): bool =
+  sheetRangesAllowed(includeGridData, rangeCount) implies (rangeCount <= sheetRangeMaxCount and (rangeCount == 0 implies not(includeGridData)))
 pure def lawSheetReadMustBeBounded(sheet: SheetReadAsk): bool =
   sheetReadAllowed(sheet) implies (sheet.explicitRange and sheet.rows <= sheetPageMaxRows and sheet.cols <= sheetPageMaxCols and sheet.payloadBytes <= sheetPayloadMaxBytes)
 pure def lawSlideThumbnailExpiresAfterThirtyMinutes(issuedAt: Millis, nowAt: Millis): bool =
@@ -490,9 +514,26 @@ is at most 2,000 characters long, references a PNG, JPEG or GIF at most 50 MiB
 and 25 megapixels, and never follows redirects. Because Google stores the
 inserted URL in the document (`content_uri` / `source_url`) visible to all file
 collaborators, any signed upload URL must name one object, expire quickly and
-carry no reusable credential.
+carry no reusable credential. A URL check alone can only validate the location.
+The worker requires trusted evidence of the exact content's size, dimensions
+and format. The current edit routes receive only caller-supplied JSON, so
+they reject unverified image insertions, replacements and background fills
+before contacting Google. The managed client rejects the entire batch before
+submission and the assistant explains how to remove the image operation
+before requesting approval. Both check nested fields, ignoring case and
+underscores in field names. The worker never probes an arbitrary URL.
 
 ```quint
+pure val externalImageFields: Set[str] = Set("insertinlineimage", "createimage", "replaceimage", "replaceallshapeswithimage", "stretchedpicturefill")
+pure def requiresVerifiedImage(normalizedField: str): bool = externalImageFields.contains(normalizedField)
+type ExternalImageLocation = {
+  isHttps: bool,
+  hasHost: bool,
+  hasCredentials: bool,
+  blockedHost: bool,
+  privateIp: bool,
+  urlUnits: int
+}
 type ExternalImageUrl = {
   isHttps: bool,
   hasHost: bool,
@@ -500,6 +541,7 @@ type ExternalImageUrl = {
   blockedHost: bool,
   privateIp: bool,
   urlUnits: int,
+  verifiedContent: bool,
   imageBytes: int,
   imageMegapixels: int,
   supportedFormat: bool
@@ -507,18 +549,24 @@ type ExternalImageUrl = {
 pure val externalImageUrlMaxUnits: int = 2000
 pure val externalImageMaxBytes: int = 50 * mebibyte
 pure val externalImageMaxMegapixels: int = 25
+pure def externalImageLocationAllowed(location: ExternalImageLocation): bool =
+  location.isHttps and location.hasHost and not(location.hasCredentials) and not(location.blockedHost) and not(location.privateIp)
+  and location.urlUnits >= 1 and location.urlUnits <= externalImageUrlMaxUnits
 pure def externalImageUrlAllowed(img: ExternalImageUrl): bool =
-  img.isHttps and img.hasHost and not(img.hasCredentials) and not(img.blockedHost) and not(img.privateIp)
-  and img.urlUnits >= 1 and img.urlUnits <= externalImageUrlMaxUnits
+  img.verifiedContent and externalImageLocationAllowed({
+    isHttps: img.isHttps, hasHost: img.hasHost, hasCredentials: img.hasCredentials,
+    blockedHost: img.blockedHost, privateIp: img.privateIp, urlUnits: img.urlUnits
+  })
   and img.imageBytes > 0 and img.imageBytes <= externalImageMaxBytes
   and img.imageMegapixels > 0 and img.imageMegapixels <= externalImageMaxMegapixels
   and img.supportedFormat
 pure val safeImg: ExternalImageUrl = {
   isHttps: true, hasHost: true, hasCredentials: false, blockedHost: false, privateIp: false,
-  urlUnits: 64, imageBytes: 1048576, imageMegapixels: 4, supportedFormat: true
+  urlUnits: 64, verifiedContent: true, imageBytes: 1048576, imageMegapixels: 4, supportedFormat: true
 }
 pure val imgValues = Set(
   safeImg,
+  { ...safeImg, verifiedContent: false },
   { ...safeImg, isHttps: false },
   { ...safeImg, hasCredentials: true },
   { ...safeImg, blockedHost: true },
@@ -527,6 +575,8 @@ pure val imgValues = Set(
   { ...safeImg, imageBytes: 52428801 },
   { ...safeImg, imageMegapixels: 26 },
   { ...safeImg, supportedFormat: false })
+pure def lawExternalImageRequiresVerifiedContent(img: ExternalImageUrl): bool =
+  externalImageUrlAllowed(img) implies img.verifiedContent
 pure def lawExternalImageBlocksPrivateIpAndNonHttps(img: ExternalImageUrl): bool =
   (not(img.isHttps) or img.privateIp or img.blockedHost or img.hasCredentials) implies not(externalImageUrlAllowed(img))
 pure def lawExternalImageRespectsGoogleBounds(img: ExternalImageUrl): bool =
@@ -578,7 +628,10 @@ pure def lawPermanentWipeRequiresOwnerConfirmation(req: TrashRequest): bool =
 `user` and `group` require an `emailAddress`, `domain` requires a `domain`, and
 `anyone` requires neither and is always marked public. Granting `anyone`
 (public link) or sharing to an external recipient always requires explicit
-owner confirmation; an unconfirmed request is refused `403 access_denied`.
+owner confirmation. An otherwise valid public or external share without
+confirmation is refused with `403 access_denied`.
+Neither operation transfers ownership. A request for the `owner` role returns
+`400 invalid_request` for every target, even with confirmation.
 
 ```quint
 type PermissionType = PermUser | PermGroup | PermDomain | PermAnyone
@@ -587,11 +640,12 @@ type PermissionAsk = { permType: PermissionType, permRole: PermissionRole, hasEm
 type PermissionOutcome = PermissionAllowed | PermissionRefused({ refusal: Refusal })
 pure def permissionShapeValid(perm: PermissionAsk): bool = {
   val pt = perm.permType
-  match pt {
+  if (perm.permRole == PermOwner) false
+  else match pt {
     | PermUser => perm.hasEmail and not(perm.hasDomain)
     | PermGroup => perm.hasEmail and not(perm.hasDomain)
     | PermDomain => perm.hasDomain and not(perm.hasEmail)
-    | PermAnyone => not(perm.hasEmail) and not(perm.hasDomain) and perm.permRole != PermOwner and perm.permRole != PermOrganizer and perm.permRole != PermFileOrganizer
+    | PermAnyone => not(perm.hasEmail) and not(perm.hasDomain) and perm.permRole != PermOrganizer and perm.permRole != PermFileOrganizer
   }
 }
 pure def isHighRiskShare(perm: PermissionAsk): bool =
@@ -607,7 +661,12 @@ pure val permValues = Set(
   { permType: PermDomain, permRole: PermReader, hasEmail: false, hasDomain: true, externalRecipient: false, ownerConfirmed: true },
   { permType: PermAnyone, permRole: PermReader, hasEmail: false, hasDomain: false, externalRecipient: true, ownerConfirmed: true },
   { permType: PermAnyone, permRole: PermReader, hasEmail: false, hasDomain: false, externalRecipient: true, ownerConfirmed: false },
+  { permType: PermUser, permRole: PermOwner, hasEmail: true, hasDomain: false, externalRecipient: false, ownerConfirmed: true },
+  { permType: PermGroup, permRole: PermOwner, hasEmail: true, hasDomain: false, externalRecipient: false, ownerConfirmed: true },
+  { permType: PermDomain, permRole: PermOwner, hasEmail: false, hasDomain: true, externalRecipient: false, ownerConfirmed: true },
   { permType: PermAnyone, permRole: PermOwner, hasEmail: false, hasDomain: false, externalRecipient: true, ownerConfirmed: true })
+pure def lawSharingCannotTransferOwnership(perm: PermissionAsk): bool =
+  perm.permRole == PermOwner implies permissionOutcome(perm) != PermissionAllowed
 pure def lawPublicShareRequiresExplicitOwnerConfirmation(perm: PermissionAsk): bool =
   (perm.permType == PermAnyone and not(perm.ownerConfirmed)) implies permissionOutcome(perm) != PermissionAllowed
 pure def lawExternalShareRequiresExplicitOwnerConfirmation(perm: PermissionAsk): bool =

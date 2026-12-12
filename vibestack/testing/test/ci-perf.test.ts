@@ -37,12 +37,112 @@ afterEach(() => {
 });
 
 describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache sync", () => {
+  it("tracks forwarded workspace fixtures, configuration and imports from another generated owner", () => {
+    const root = makeTempDir();
+    const write = (file: string, data: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), data);
+    };
+    write("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    write("package.json", JSON.stringify({ scripts: { test: "pnpm --filter @demo/web test" } }));
+    write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
+    write("apps/web/test/demo.test.ts", 'import { step } from "../../api/gen/counter.ts";\n');
+    const fingerprint = () => testInputs(path.join(root, "apps/web"));
+    const saved = { NODE_PATH: process.env.NODE_PATH, CI: process.env.CI };
+    try {
+      const modules = path.join(root, "node_modules");
+      const prefix = [path.join(modules, "vitest/node_modules"), modules, path.resolve(root, "../node_modules")].join(path.delimiter);
+      const win = process.platform === "win32";
+      const shim = "node_modules/.bin/" + (win ? "vitest.cmd" : "vitest");
+      const launch = win ? `@SET "NODE_PATH=${prefix};%NODE_PATH%"` : `export NODE_PATH="${prefix}:$NODE_PATH"`;
+      write("node_modules/vitest/package.json", JSON.stringify({ name: "vitest" }));
+      write(shim, launch);
+      const key = (...entries: string[]) => {
+        process.env.NODE_PATH = entries.join(path.delimiter);
+        return fingerprint();
+      };
+      delete process.env.CI;
+      const clean = key();
+      expect(clean).toBeTruthy();
+      expect(key(prefix)).toBe(clean);
+      const custom = key("first", "second");
+      expect(custom).not.toBe(clean);
+      expect(key(prefix, prefix, "first", "second")).toBe(custom);
+      expect(key(prefix, "second", "first")).not.toBe(custom);
+      expect(key("first", prefix, "second")).not.toBe(custom);
+      expect(key(modules)).not.toBe(clean);
+      process.env.CI = "true";
+      expect(key(prefix)).not.toBe(clean);
+      delete process.env.CI;
+      write(shim, "echo " + launch);
+      expect(key(prefix)).not.toBe(key());
+      write(shim, launch);
+      write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run && node report.js" } }));
+      expect(key(prefix)).not.toBe(key());
+      write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    const first = fingerprint();
+    expect(first).toBeTruthy();
+    write("test/fixtures/input.json", "123");
+    expect(fingerprint()).not.toBe(first);
+    write("package.json", "{}");
+    const independent = fingerprint();
+    write("test/fixtures/input.json", "124");
+    expect(fingerprint()).toBe(independent);
+    write("vibestack.json", "{}");
+    const configured = fingerprint();
+    expect(configured).not.toBe(independent);
+    write("apps/api/gen/counter.ts", "export const step = 1;");
+    const generated = fingerprint();
+    expect(generated).not.toBe(configured);
+    write("apps/api/gen/counter.ts", "export const step = 2;");
+    expect(fingerprint()).not.toBe(generated);
+    const owner = path.join(root, "apps/web");
+    const declare = (input: string) => write("apps/web/turbo.json", JSON.stringify({
+      extends: ["//"], tasks: { test: { inputs: ["$TURBO_DEFAULT$", input] } },
+    }));
+    declare("$TURBO_ROOT$/packages/*/src/**/*.vibe");
+    const other = () => (["types", "driver"] as const).map((kind) => testInputs(owner, "normal", kind));
+    const otherBefore = other();
+    const empty = fingerprint();
+    const peer = "packages/peer/src/actions/index.vibe";
+    write(peer, "export const action = 1");
+    const included = fingerprint();
+    expect(included).toBeTruthy();
+    expect(included).not.toBe(empty);
+    write("packages/peer/test/check.vibe", "export const check = 1");
+    write("packages/peer/src/notes.txt", "unrelated");
+    expect(fingerprint()).toBe(included);
+    write(peer, "export const action = 2");
+    expect(testInputs(owner, "normal", "tests", { fresh: true })).not.toBe(included);
+    expect(other()).toEqual(otherBefore);
+    fs.unlinkSync(path.join(root, peer));
+    expect(fingerprint()).toBe(empty);
+    fs.symlinkSync(path.join(root, "apps/api/gen"), path.join(root, "packages/peer/src/linked"), "junction");
+    expect(fingerprint()).toBeUndefined();
+    fs.unlinkSync(path.join(root, "packages/peer/src/linked"));
+    declare("$TURBO_ROOT$/../outside.vibe");
+    expect(fingerprint()).toBeUndefined();
+    declare("!$TURBO_ROOT$/packages/*/src/**/*.vibe");
+    expect(fingerprint()).toBeUndefined();
+    write("apps/web/turbo.json", '{"tasks":{"test":{"inputs":[');
+    expect(fingerprint()).toBeUndefined();
+  });
+
   it("accepts complete 1..N sharded test receipts and rejects incomplete or mismatched shards", () => {
     const dir = makeTempDir();
     const fp = "abc123fingerprint";
     expect(hasCompleteTestReceipt(dir, "normal", fp)).toBe(false);
 
     fs.mkdirSync(path.join(dir, ".cache"), { recursive: true });
+    fs.writeFileSync(testReceipt(dir), JSON.stringify({ fingerprint: fp, shard: { index: 1, count: 3 } }));
+    expect(hasCompleteTestReceipt(dir, "normal", fp)).toBe(false);
     fs.writeFileSync(testShardReceipt(dir, "normal", 1, 3), JSON.stringify({ fingerprint: fp, shard: { index: 1, count: 3 } }));
     fs.writeFileSync(testShardReceipt(dir, "normal", 2, 3), JSON.stringify({ fingerprint: fp, shard: { index: 2, count: 3 } }));
     expect(hasCompleteTestReceipt(dir, "normal", fp)).toBe(false);
@@ -55,6 +155,24 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
 
     fs.writeFileSync(testReceipt(dir, "nightly"), JSON.stringify({ fingerprint: fp }));
     expect(hasCompleteTestReceipt(dir, "nightly", fp)).toBe(true);
+  });
+
+  it("invalidates test and driver results when Node resolution or the runtime environment changes", () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, "package.json"), "{}");
+    const inputs = () => (["tests", "driver", "types"] as const).map((read) => testInputs(dir, "normal", read));
+    const before = inputs();
+    for (const key of ["NODE_ENV", "NODE_PATH", "NODE_OPTIONS", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]) {
+      const old = process.env[key];
+      try {
+        process.env[key] = key === "TZ" ? (old === "UTC" ? "America/New_York" : "UTC") : "changed";
+        expect(inputs().map((value, i) => value !== before[i]), key).toEqual([true, true, false]);
+      } finally {
+        if (old === undefined) delete process.env[key];
+        else process.env[key] = old;
+      }
+    }
+    expect(inputs()).toEqual(before);
   });
 
   it("writes and validates typecheck receipts and invalidates on source edits", () => {
@@ -182,21 +300,24 @@ describe("U2: restored CI cache stamp matching", () => {
     try {
       delete process.env.CI;
       delete process.env.GITHUB_ACTIONS;
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:42:1700000000123456789:1700000009000000000")).toBe(false);
+      const recorded = "1:100:42:1700000000123456789:1700000000123456789:384";
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000123456789:1700000009000000000:384")).toBe(false);
 
       process.env.CI = "true";
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:42:1700000000123456789:1700000009000000000")).toBe(true);
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:42:1700000000000000000:1700000009000000000")).toBe(true);
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "1:100:42:1700000000123456789:1700000009000000000")).toBe(false);
-      expect(stampsMatchRestored("1:100:42:1700000000123456789:1700000000123456789", "2:200:43:1700000000123456789:1700000009000000000")).toBe(false);
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000123456789:1700000009000000000:384")).toBe(true);
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000000000000:1700000009000000000:384")).toBe(true);
+      expect(stampsMatchRestored(recorded, "1:100:42:1700000000123456789:1700000009000000000:384")).toBe(false);
+      expect(stampsMatchRestored(recorded, "2:200:43:1700000000123456789:1700000009000000000:384")).toBe(false);
+
+      expect(stampsMatchRestored(recorded, "2:200:42:1700000000000000000:1700000009000000000:448")).toBe(false);
 
       const dir = makeTempDir();
       const file = path.join(dir, "tool.dll");
       fs.writeFileSync(file, "payload-bytes");
       const stat = fs.statSync(file, { bigint: true });
-      const shiftedStamp = `${stat.dev + 1n}:${stat.ino + 1n}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}`;
+      const shiftedStamp = `${stat.dev + 1n}:${stat.ino + 1n}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}:${stat.mode & 0o700n}`;
       expect(sameParsed(parseStamps([[file, shiftedStamp]]), true)).toBe(true);
-      const inPlaceEdited = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}`;
+      const inPlaceEdited = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs + 5000n}:${stat.mode & 0o700n}`;
       expect(sameParsed(parseStamps([[file, inPlaceEdited]]), true)).toBe(false);
     } finally {
       if (prevCi === undefined) delete process.env.CI;

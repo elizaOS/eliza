@@ -96,6 +96,8 @@ export function Tooltip({
   );
 }
 
+export type StoryBinding = { "data-story"?: string; "data-quint"?: string };
+
 /** A small button that is only an icon, named by `label` with an instant tooltip. */
 export const IconButton = ({
   name,
@@ -108,7 +110,8 @@ export const IconButton = ({
   side = "bottom",
   align = "center",
   className,
-}: {
+  ...binding
+}: StoryBinding & {
   name: IconName;
   label: string;
   shortcut?: string;
@@ -122,6 +125,7 @@ export const IconButton = ({
 }) => (
   <Tooltip label={label} shortcut={shortcut} side={side} align={align}>
     <Button
+      {...binding}
       variant={active ? "secondary" : "ghost"}
       size="icon"
       disabled={disabled}

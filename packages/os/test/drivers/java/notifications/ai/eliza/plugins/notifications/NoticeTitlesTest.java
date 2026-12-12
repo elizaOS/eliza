@@ -1,4 +1,5 @@
 // spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"
+// spec/os/android/notificationProjection.md, "A failed approval publication forgets its route only on a definite terminal receipt"; spec/os/android/deepLinks.md, "Story: Open the exact result from my notification"
 package ai.eliza.plugins.notifications;
 
 import java.nio.charset.StandardCharsets;
@@ -100,6 +101,10 @@ public final class NoticeTitlesTest {
     check("succeeded".equals(coordinator.postApproval(id, binding, route("owner", "titled"), title, expires, now)), "a titled approval is published");
     check(poster.active.get(id).equals(title + "\n" + BODY) && poster.posts == 1, "Android shows the approval's own title over the configured body");
     check(digest(title).equals(new JSONObject(store.values.get(APPROVALS)).getJSONObject(id).getString("digest")), "the receipt digest covers the title");
+    String liveToken = routes.token(id);
+    refused(() -> coordinator.postApproval(id, binding, route("owner", "titled"), title, expires, now, away), "a retry after leaving the app");
+    check(liveToken != null && liveToken.equals(routes.token(id)) && poster.active.containsKey(id) && poster.posts == 1,
+        "a failed retry preserves a live approval and its tap token without posting again");
 
     refused(() -> delivery.publishApproval(id, binding, expires, now + minute), "the configured title for a titled approval");
     refused(() -> delivery.publishApproval(id, binding, "Other title", expires, now + minute), "another title for the same approval");
@@ -139,6 +144,9 @@ public final class NoticeTitlesTest {
     String result = "result-" + "5".repeat(64);
     check("succeeded".equals(tapCoordinator.postStep(result, binding, route("owner", "tapped"), "Done", BODY, () -> {})), "a result notice is published");
     tapRoutes.capture(tapRoutes.token(result));
+    JSONObject reopened = new NoticeRoutes(tapStore, ROUTES).pending();
+    check(reopened.getBoolean("retained") && result.equals(reopened.getString("operationId")) && binding.equals(reopened.getString("bindingHash"))
+        && "tapped".equals(reopened.getString("runId")) && "owner".equals(reopened.getString("ownerId")), "the posted result opens only its confirmed route after restart");
     check(tapCoordinator.withdrawOtherOwners(NoticeOwner.fromRoute(route("second", "x")), now + minute) == 1, "another owner's fence withdraws the result");
     check(tapRoutes.pending().length() == 0, "the withdrawn tap is not offered to the new owner");
     check("consumed".equals(new JSONObject(tapStore.values.get("host-routes:v1")).getJSONObject(result).getString("state")), "the ended other-owner tap is settled, freeing its route");

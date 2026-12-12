@@ -17,7 +17,7 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -376,6 +376,36 @@ function buildFilesQuery(filter: DriveListFilter, pageSize: number, pageToken: s
 }
 
 function driveAccountAndReadMethods(call: DriveCall) {
+  effect function exportFile(
+    fileId: string,
+    mimeType: string,
+    options: { readonly sourceMimeType?: string } = {},
+    scope?: DriveScopeContext,
+  ): DriveExportPayload!DriveFailure {
+    const id = try assertValidDriveId("fileId", fileId)
+    const target = try present("mimeType", mimeType)
+    if (options.sourceMimeType !== undefined && !isExportPairSupported(options.sourceMimeType, target)) {
+      throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${options.sourceMimeType}` })
+    }
+    const payload = try mapError(call(`${driveBase}/files/${id}/export${query({
+      ...scopeQuery(scope),
+      mimeType: target,
+      sourceMimeType: options.sourceMimeType,
+    })}`, { method: "GET" }), error =>
+      error instanceof DriveProtocolFailed && error.status === 413
+        ? new DriveProtocolFailed({ code: "http", status: 413, errorCode: error.errorCode, reason: "export_size_limit_exceeded" })
+        : error)
+    const raw = try decoded(DriveExportPayloadWire, payload)
+    return {
+      fileId: raw.fileId,
+      sourceMimeType: raw.sourceMimeType ?? null,
+      mimeType: raw.mimeType,
+      size: raw.size,
+      dataBase64: raw.dataBase64,
+      sha256: raw.sha256,
+    }
+  }
+
   return {
     effect driveAccounts(side: "owner" | "agent" = "owner"): DriveAccount[]!DriveFailure {
       const rows = try decoded(DriveAccountsWire, try call(`${googleBase}/accounts${query({ side })}`, { method: "GET" }))
@@ -465,31 +495,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       })}`, { method: "GET", ...(headers === undefined ? {} : { headers }) }))
     },
 
-    effect exportFile(
-      fileId: string,
-      mimeType: string,
-      options: { readonly sourceMimeType?: string } = {},
-      scope?: DriveScopeContext,
-    ): DriveExportPayload!DriveFailure {
-      const id = try assertValidDriveId("fileId", fileId)
-      const target = try present("mimeType", mimeType)
-      if (options.sourceMimeType !== undefined && !isExportPairSupported(options.sourceMimeType, target)) {
-        throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${options.sourceMimeType}` })
-      }
-      const raw = try decoded(DriveExportPayloadWire, try call(`${driveBase}/files/${id}/export${query({
-        ...scopeQuery(scope),
-        mimeType: target,
-        sourceMimeType: options.sourceMimeType,
-      })}`, { method: "GET" }))
-      return {
-        fileId: raw.fileId,
-        sourceMimeType: raw.sourceMimeType ?? null,
-        mimeType: raw.mimeType,
-        size: raw.size,
-        dataBase64: raw.dataBase64,
-        sha256: raw.sha256,
-      }
-    },
+    exportFile,
 
     effect downloadWorkspaceFile(
       fileId: string,
@@ -514,21 +520,14 @@ function driveAccountAndReadMethods(call: DriveCall) {
       options: { readonly sourceMimeType?: string } = {},
       scope?: DriveScopeContext,
     ): DriveDownloadPayload!DriveFailure {
-      const id = try assertValidDriveId("fileId", fileId)
-      const target = try present("mimeType", mimeType)
-      if (options.sourceMimeType !== undefined && !isExportPairSupported(options.sourceMimeType, target)) {
-        throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${options.sourceMimeType}` })
-      }
-      const exported = try Effect.result(call(`${driveBase}/files/${id}/export${query({
-        ...scopeQuery(scope),
-        mimeType: target,
-        sourceMimeType: options.sourceMimeType,
-      })}`, { method: "GET" }))
+      const exported = try Effect.result(exportFile(fileId, mimeType, options, scope))
       if (Result.isSuccess(exported)) {
-        const raw = try decoded(DriveExportPayloadWire, exported.success)
-        return { fileId: raw.fileId, mimeType: raw.mimeType, size: raw.size, dataBase64: raw.dataBase64, sha256: raw.sha256 }
+        const { fileId, mimeType, size, dataBase64, sha256 } = exported.success
+        return { fileId, mimeType, size, dataBase64, sha256 }
       }
       if (!isDriveExportTooLarge(exported.failure)) throw exported.failure
+      const id = try assertValidDriveId("fileId", fileId)
+      const target = try present("mimeType", mimeType)
       return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
         method: "POST",
         body: { ...scopeBody(scope), mimeType: target },
@@ -1032,7 +1031,8 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveDocBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const rev = try present("requiredRevisionId", requiredRevisionId)
-      if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
+      const issue = workspaceBatchIssue(requests)
+      if (issue) throw issue
       const raw = try decoded(DriveDocBatchUpdateWire, try call(`${driveBase}/docs/${id}/batch-update`, {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
@@ -1207,7 +1207,8 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveSlideBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const rev = try present("requiredRevisionId", requiredRevisionId)
-      if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
+      const issue = workspaceBatchIssue(requests)
+      if (issue) throw issue
       const raw = try decoded(DriveSlideBatchUpdateWire, try call(`${driveBase}/slides/${id}/batch-update`, {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },

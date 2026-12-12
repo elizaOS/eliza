@@ -134,6 +134,7 @@ export function actionFailureResult(
   }
 }
 
+// spec/core/actionReceipts.md, "Story: Drain action callbacks with exact receipt evidence"
 effect function deliverSettledCallback(args: {
   runtime: IAgentRuntime
   action: Action

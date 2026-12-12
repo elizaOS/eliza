@@ -5,7 +5,7 @@ import { LaunchDocument } from "@elizaos/agent"
 import type { LocalRoute } from "@elizaos/agent-host"
 import {
   AgentRuntime, assertValidScrubResult, BGE_SMALL_VECTOR_SPACE, getEmbeddingVectorSpace, ModelType,
-  PII_ENTITY_RECOGNIZER_SERVICE, privacyPlugin, withOwnerReplyScope,
+  PII_ENTITY_RECOGNIZER_SERVICE, PII_SWAP_ENABLED_SETTING, privacyPlugin, withOwnerReplyScope,
   type CachingEntityRecognizer, type PiiEntityRecognizerService, type PiiScrubResult,
 } from "@elizaos/core"
 import { HttpClient } from "effect/http"
@@ -66,6 +66,7 @@ function fakeEngine() {
   const controls = {
     pooling: "ClsPooling" as "ClsPooling" | "MeanPooling",
     failLoad: false,
+    failScan: false,
     holdLoad: undefined as LoadHold | undefined,
     piiScanner: ((_request: PiiScanRequest): readonly PiiDetectedSpan[] => []) as (request: PiiScanRequest) => readonly PiiDetectedSpan[],
   }
@@ -86,11 +87,15 @@ function fakeEngine() {
       calls.push(`embed ${model.model.name} ${text}`)
       return { values: Array.from({ length: 384 }, (_, index) => index === 0 ? 3 : index === 1 ? 4 : 0), space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 384, pooling: controls.pooling } }
     },
-    effect warmPii(models) { calls.push(`warmPii ${models.detector.model.name}${models.router ? `+${models.router.model.name}` : ""}`) },
+    effect warmPii(models) {
+      calls.push(`warmPii ${models.detector.model.name}${models.router ? `+${models.router.model.name}` : ""}`)
+      if (controls.failLoad) throw new EngineFailed({ capability: "pii", reason: "out of memory" })
+    },
     effect unloadPii() { calls.push("unloadPii") },
     effect scanPii(request: PiiScanRequest) {
       scanRequests.push(request)
       calls.push(`scanPii ${request.detector.model.name}${request.router ? `+${request.router.model.name}` : ""}`)
+      if (controls.failScan) throw new EngineFailed({ capability: "pii", reason: "malformed spans" })
       return { routed: true, spans: controls.piiScanner(request) }
     },
     effect speechReady() { return { synthesis: true, transcription: true } },
@@ -174,6 +179,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     try models.download("model1")
     try settled(models, "model1")
     const modelRoutes = localInferenceRoutes(models, engine)
+    assert.deepStrictEqual(try call(modelRoutes, "POST", "/api/local-inference/active", { body: { modelId: testCatalog.model2.name } }), { status: 409, body: { error: "not-allowed" } })
     const abandoned = try holdLoad("abandoned")
     controls.holdLoad = abandoned
     const loading = try call(modelRoutes, "POST", "/api/local-inference/active", { body: { modelId: "eliza-1-2b" } })
@@ -308,9 +314,14 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     const plain = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
     try promise(() => Promise.resolve(withoutEmbeddings.init?.({}, plain)))
     assert.isUndefined(plain.getModel(ModelType.TEXT_EMBEDDING))
+    try promise(() => Promise.resolve(withoutEmbeddings.dispose?.()))
     const unassigned = try openLocalModels(state, testCatalog)
     try unassigned.assign("EmbeddingSlot", undefined)
     assert.strictEqual(try map(Effect.flip(embedText(unassigned, "anything")), (failure) => failure._tag === "EmbeddingRefused" ? failure.reason : failure._tag), "no-model")
+    try unassigned.close()
+    const reopened = try openLocalModels(state, testCatalog)
+    assert.isUndefined(try reopened.embeddingModel())
+    try reopened.close()
   }
 })
 
@@ -536,6 +547,10 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.deepStrictEqual((try opened.view()).models[2].slots, [])
     try opened.assign("PiiRouterSlot", "model3")
     assert.strictEqual(try refusalOf(opened.assign("TextLargeSlot", "model4")), "Rejected")
+    const routes = localInferenceRoutes(opened, engine)
+    for (const modelId of [testCatalog.model4.name, testCatalog.model3.name]) {
+      assert.deepStrictEqual(try call(routes, "POST", "/api/local-inference/active", { body: { modelId } }), { status: 409, body: { error: "not-allowed" } })
+    }
     try opened.close()
 
     const launch = try Schema.decodeUnknownEffect(LaunchDocument)({
@@ -564,7 +579,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
         },
       ],
     }))
-    const loggedCalls: unknown[] = []
+    const loggedCalls: Parameters<typeof runtime.adapter.createLogs>[0] = []
     runtime.registerDatabaseAdapter({
       isReady: async () => true,
       initialize: async () => undefined,
@@ -579,7 +594,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
       createRoomParticipants: async (ids: string[]) => ids,
       getAllWorlds: async () => [],
       getWorlds: async () => [],
-      createLogs: async (logs: unknown[]) => {
+      createLogs: async (logs: typeof loggedCalls) => {
         loggedCalls.push(...logs)
       },
     } as never)
@@ -641,9 +656,12 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
-    const scrubLogs = loggedCalls.filter((entry) => (entry as { type?: string }).type === `useModel:${ModelType.PII_SCRUB}`)
-    for (const entry of scrubLogs) {
-      assert.isUndefined((entry as { body?: { prompt?: unknown } }).body?.prompt)
+    const scrubLogs = loggedCalls.filter((entry) => entry.type === `useModel:${ModelType.PII_SCRUB}`)
+    assert.isNotEmpty(scrubLogs)
+    for (const { body } of scrubLogs) {
+      assert.isObject(body)
+      assert.isUndefined("prompt" in body ? body.prompt : undefined)
+      assert.isUndefined("systemPrompt" in body ? body.systemPrompt : undefined)
     }
 
     const dynamicModels = try openLocalModels(state, testCatalog)
@@ -654,11 +672,40 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     try dynamicModels.assign("PiiDetectorSlot", "model4")
     const afterAssign = try promise(() => dynamicRecognizer.recognize("Patient Nadia"))
     assert.strictEqual(afterAssign.some((span) => span.value === "Nadia"), true)
+    const unloads = calls.filter((entry) => entry === "unloadPii").length
+    try dynamicModels.assign("PiiDetectorSlot", undefined)
+    assert.strictEqual(calls.filter((entry) => entry === "unloadPii").length, unloads + 1)
+    assert.strictEqual(dynamicRecognizer.cacheSize, 0)
     try dynamicModels.close()
     try promise(() => Promise.resolve(plugin.dispose?.()))
+
+    const restarted = try localInferencePlugin(engine, { launch, stateDirectory: state }, testCatalog)
+    const lateRuntime = try Effect.try(() => new AgentRuntime({
+      character: { name: "Eliza", bio: [], settings: { [LOCAL_PII_REDACTION_ENABLED_SETTING]: true } },
+    }))
+    try promise(() => Promise.resolve(restarted.init?.({}, lateRuntime)))
+    assert.isUndefined(lateRuntime.getModel(ModelType.PII_SCRUB))
+    const detectorName = testCatalog.model4.name
+    const assignDetector = (modelId: string | null) => call(restarted.routes, "POST", "/api/local-inference/assignments", { body: { slot: "PII_DETECTOR", modelId } })
+    assert.strictEqual((try assignDetector(detectorName))?.status, 200)
+    const scrub = () => lateRuntime.getModel(ModelType.PII_SCRUB)!(lateRuntime, { text: "Patient Nadia", candidateSpans: ["Nadia"], rulesetVersion: "v1" })
+    const lateResult = (try promise(scrub)) as PiiScrubResult
+    assert.strictEqual(lateResult.verdicts[0]?.kind, "pii")
+    controls.failScan = true
+    assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(scrub))))
+    controls.failScan = false
+    assert.strictEqual((try assignDetector(null))?.status, 200)
+    const scans = scanRequests.length
+    assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(scrub))))
+    assert.strictEqual(scanRequests.length, scans)
+    assert.strictEqual((try assignDetector(detectorName))?.status, 200)
+    assert.strictEqual(lateRuntime.getModelRegistrations().filter((registration) => registration.modelType === ModelType.PII_SCRUB).length, 1)
+    assert.strictEqual(((try promise(scrub)) as PiiScrubResult).modelId, detectorName)
+    try promise(() => Promise.resolve(restarted.dispose?.()))
   }
 })
 
+// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"
 it.live('Toggle local PII redaction at runtime: start disabled without loading, enable to warm and redact, disable to unload and clear cache, and re-enable (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change")', () => effect {
   const published = hub()
   const { engine, calls, scanRequests, controls } = fakeEngine()
@@ -770,6 +817,31 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     assert.isFalse(seenPrompts[2]!.includes("Nadia"))
     assert.include(replyReenabled, "Nadia")
     assert.isAbove(scanRequests.length, scansBeforeDisable)
+
+    runtime.setSetting(PII_SWAP_ENABLED_SETTING, false)
+    assert.isTrue(isLocalPiiEnabled(runtime))
+    const explicitReply = try promise(() =>
+      withOwnerReplyScope("pii-toggle-room-4", (restore) =>
+        runtime.useModel(ModelType.TEXT_LARGE, { prompt: "Patient Nadia checked in." }, "capture-toggle-provider").then((out) => restore(String(out))),
+      ),
+    )
+    assert.isFalse(seenPrompts[3]!.includes("Nadia"))
+    assert.include(explicitReply, "Nadia")
+
+    try promise(() => setLocalPiiEnabled(runtime, false))
+    controls.failLoad = true
+    assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(() => setLocalPiiEnabled(runtime, true)))))
+    assert.isFalse(isLocalPiiEnabled(runtime))
+    assert.strictEqual(String(try Effect.try(() => runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))), "false")
+    controls.failLoad = false
+    const remove = try call(plugin.routes, "POST", "/api/local-inference/assignments", { body: { slot: "PII_DETECTOR", modelId: null } })
+    assert.strictEqual(remove?.status, 200)
+    assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(() => setLocalPiiEnabled(runtime, true)))))
+    assert.isFalse(isLocalPiiEnabled(runtime))
+    assert.strictEqual(String(try Effect.try(() => runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))), "false")
+    const bare = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+    assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(() => setLocalPiiEnabled(bare, true)))))
+    assert.isFalse(isLocalPiiEnabled(bare))
 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }

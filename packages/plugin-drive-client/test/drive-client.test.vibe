@@ -8,6 +8,7 @@ import {
   DriveChangesDisabled,
   DriveProtocolFailed,
   DriveUnreachable,
+  buildDocInsertInlineImage,
   buildDocInsertText,
   buildDocUpdateParagraphStyle,
   buildDocUpdateTextStyle,
@@ -15,6 +16,7 @@ import {
   buildSheetAddTab,
   buildSheetFreezeRows,
   buildSlideCreate,
+  buildSlideCreateImage,
   buildSlideInsertText,
   chooseDriveUploadMode,
   classifyDriveError,
@@ -103,9 +105,9 @@ it.effect(`Failure classifier maps every Drive transport error to an actionable 
   assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 403, errorCode: "access_denied", reason: "abuse_confirmation_required" })), "abuse-warning")
   assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 412, errorCode: "precondition_failed", reason: "" })), "revision-conflict")
   assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "FAILED_PRECONDITION", reason: "" })), "revision-conflict")
-  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "" })), "export-too-large")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "" })), "content-too-large")
   assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 429, errorCode: "rate_limited", reason: "provider_rate_limited" })), "rate-limited")
-  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 503, errorCode: "provider_unavailable", reason: "" })), "offline")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 503, errorCode: "provider_unavailable", reason: "" })), "service-unavailable")
   assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "invalid_request", reason: "" })), "rejected")
 
   assert.equal(driveBackoffDelayMs(429, 0, true), 1000)
@@ -161,6 +163,8 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isNull(parseBoundedSheetRange("Sheet1!A1:ZZ10"))
 
   assert.isTrue(isExternalImageUrlSafe("https://images.example.com/chart.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://intranet/chart.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://images.metadata.goog/chart.png"))
   assert.isFalse(isExternalImageUrlSafe("http://images.example.com/chart.png"))
   assert.isFalse(isExternalImageUrlSafe("https://127.0.0.1/secret.png"))
   assert.isFalse(isExternalImageUrlSafe("https://169.254.169.254/latest/meta-data"))
@@ -181,6 +185,9 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer" }))
   assert.isTrue(isPermissionTargetValid({ type: "anyone", role: "reader" }))
   assert.isFalse(isPermissionTargetValid({ type: "anyone", role: "owner" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "owner", emailAddress: "a@b.com" }))
+  assert.isFalse(isPermissionTargetValid({ type: "group", role: "owner", emailAddress: "group@b.com" }))
+  assert.isFalse(isPermissionTargetValid({ type: "domain", role: "owner", domain: "b.com" }))
 })
 
 it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes, validates inputs, and falls back from 413 export to files.download (${story.exportCap})`, effect () => {
@@ -198,7 +205,7 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
       const method = options.method ?? "GET"
       calls.push({ method, path, ...(options.body === undefined ? {} : { body: options.body }) })
       if (path.startsWith("/api/v1/eliza/google/drive/files/file_123/export")) {
-        throw new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "export_size_limit_exceeded" })
+        throw new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "" })
       }
       if (path === "/api/v1/eliza/google/drive/files/file_123/download" && method === "POST") {
         return { fileId: "file_123", mimeType: DRIVE_MIME_TYPES.pdf, size: 12_000_000, dataBase64: "JVBERi0=", sha256: "a".repeat(64) }
@@ -253,12 +260,24 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.include(calls[0]?.path ?? "", "parentId=folder_1")
   assert.include(calls[0]?.path ?? "", "pageSize=10")
 
+  const refused = try Effect.flip(client.exportFile("file_123", DRIVE_MIME_TYPES.pdf))
+  assert.equal(classifyDriveError(refused), "export-too-large")
   const exported = try client.exportWorkspaceWithFallback("file_123", DRIVE_MIME_TYPES.pdf, { sourceMimeType: DRIVE_MIME_TYPES.doc }, { grantId: "conn-1" })
   assert.equal(exported.size, 12_000_000)
   assert.equal(calls.some((c) => c.path === "/api/v1/eliza/google/drive/files/file_123/download" && c.method === "POST"), true)
 
   const doc = try client.getDoc("file_123", { grantId: "conn-1" })
   assert.equal(extractDocPlainText(doc), "Hello Drive")
+  const imageUrl = "https://example.com/image.png"
+  const writesBefore = calls.length
+  const blockedDoc = try Effect.flip(client.batchUpdateDoc("file_123", "rev_1", [
+    buildDocInsertText(1, "Updated "),
+    buildDocInsertInlineImage(1, imageUrl),
+  ]))
+  assert.equal(blockedDoc._tag, "DriveValidationFailed")
+  const blockedSlide = try Effect.flip(client.batchUpdateSlide("deck_1", "rev_1", [buildSlideCreateImage("slide_1", imageUrl)]))
+  assert.equal(blockedSlide._tag, "DriveValidationFailed")
+  assert.equal(calls.length, writesBefore)
   const updated = try client.batchUpdateDoc("file_123", "rev_1", [
     buildDocInsertText(1, "Updated "),
     buildDocUpdateTextStyle(1, 8, { bold: true }),

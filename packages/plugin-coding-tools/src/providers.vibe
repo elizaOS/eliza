@@ -1,24 +1,20 @@
 // spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/index.md, "The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
-import { defineProvider, serviceOf, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
+import { offeredOnlyWhere } from "@elizaos/agent-host"
+import { actionGateNeedsCallerRoles, canActionRun, defineProvider, resolveActionCallerRoles, resolveActionGateFailure, serviceOf, type Action, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
 import { availableToolsProvider as toolsInstance, shellHistoryProvider as historyInstance } from "../gen/codingTools.effect.vibe"
 import { shellServiceKey } from "./services/services.vibe"
-import { codingWebSearchAvailable, webSearchAction } from "./actions/web-ops.vibe"
+import { truncateHead } from "./lib/format.vibe"
+import { editAction, fileAction, readAction, writeAction } from "./actions/file-ops.vibe"
+import { shellAction, worktreeAction } from "./actions/shell-worktree.vibe"
+import { codingWebSearchAvailable, isCodingWebFetchEnabled, webFetchAction, webSearchAction } from "./actions/web-ops.vibe"
 
-const TOOL_NAMES = [
-  "EDIT",
-  "FILE",
-  "READ",
-  "SHELL",
-  "WEB_FETCH",
-  "WORKTREE",
-  "WRITE",
-] as const
+const webTools = new Map<Action, (runtime: IAgentRuntime) => boolean>([
+  [webFetchAction, isCodingWebFetchEnabled],
+  [webSearchAction, codingWebSearchAvailable],
+])
+for (const [action, available] of webTools) offeredOnlyWhere(action, available)
 
-const TOOL_GUIDE = [
-  "# Coding tools",
-  "Core loop: READ (supports batch paths[] and line_numbers), EDIT (supports multi-hunk edits[]), WRITE (new files or overwrite=true), FILE (grep/glob/ls + batch patterns[]), SHELL (foreground/background/artifact paging/history), WORKTREE (enter/exit), WEB_FETCH.",
-  "Rules: read before editing; pass exact text or hunks[] instead of full rewrites; page large outputs via ref/artifact handles; run focused verification (test/typecheck/lint) directly without masking exit codes.",
-]
+export const codingActions = [readAction, writeAction, editAction, fileAction, shellAction, worktreeAction, ...webTools.keys()]
 
 export const availableToolsProvider = defineProvider(toolsInstance, {
   description: "Catalog of native workspace coding tools.",
@@ -26,11 +22,17 @@ export const availableToolsProvider = defineProvider(toolsInstance, {
   position: -10,
   cacheStable: false,
   cacheScope: "turn",
-  get: async (runtime): Promise<ProviderResult> => {
-    const codingTools = codingWebSearchAvailable(runtime) ? [webSearchAction.name, ...TOOL_NAMES] : [...TOOL_NAMES]
+  get: async (runtime, message): Promise<ProviderResult> => {
+    const registered = new Set(runtime.actions.map(({ name }) => name))
+    const candidates = codingActions.filter((action) => registered.has(action.name) && webTools.get(action)?.(runtime) !== false)
+    const userRoles = candidates.some(({ name }) => actionGateNeedsCallerRoles({ name }))
+      ? await resolveActionCallerRoles(runtime, message)
+      : undefined
+    const enabled = candidates.filter(({ name }) => canActionRun({ name }, { message, userRoles }))
+    if (enabled.length === 0) return { text: "", data: { codingTools: [] } }
     return {
-      text: [...TOOL_GUIDE, ...codingTools.map((name) => `- ${name}`)].join("\n"),
-      data: { codingTools },
+      text: ["# Coding tools", ...enabled.map(({ name, descriptionCompressed, description }) => `- ${name} ${descriptionCompressed ?? description}`)].join("\n"),
+      data: { codingTools: enabled.map(({ name }) => name) },
     }
   },
 })
@@ -42,11 +44,16 @@ export const shellHistoryProvider = defineProvider(historyInstance, {
   cacheStable: false,
   cacheScope: "turn",
   get: async (runtime: IAgentRuntime, message: Memory, _state: State): Promise<ProviderResult> => {
+    if (await resolveActionGateFailure(runtime, shellAction, { message, evaluateContexts: false })) return { text: "" }
     const conversationId = message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
     if (!conversationId) return { text: "", discoveryText: "Shell history: 0 commands", referenceBodyDeferred: true }
     const shellSvc = serviceOf(runtime, shellServiceKey)
     if (!shellSvc) return { text: "", discoveryText: "Shell history: unavailable", referenceBodyDeferred: true }
-    const recent = shellSvc.getHistory(conversationId, 10)
+    const recent = shellSvc.getHistory(conversationId, 10).map(({ command, cwd, exitCode }) => ({
+      command: truncateHead(command, 3, 512).text,
+      cwd,
+      exitCode,
+    }))
     if (recent.length === 0) {
       return { text: "", discoveryText: "Shell history: 0 commands", referenceBodyDeferred: true, data: { count: 0 } }
     }
@@ -60,7 +67,7 @@ export const shellHistoryProvider = defineProvider(historyInstance, {
       text,
       discoveryText,
       referenceBodyDeferred: true,
-      data: { count: recent.length, commands: recent.map((e) => ({ command: e.command, exitCode: e.exitCode, cwd: e.cwd })) },
+      data: { count: recent.length, commands: recent },
     }
   },
 })

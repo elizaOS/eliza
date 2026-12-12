@@ -1,4 +1,4 @@
-// spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins"; spec/agent/plugins/bundle.md, "An excluded package never ships"; spec/agent/plugins/bundle.md, "A build pins the workflow worker's digest exactly when it carries the workflow plugin"; spec/agent/plugins/bundle.md, "A manifest is read only for its own bundle bytes and only when it is one a build could write"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group"; spec/agent/plugins/bundle.md, "A variant's load list is its core, view and, on an AOSP image, AOSP-only plugins in group order, then the optional plugins the product chose"
+// spec/agent/plugins/bundle.md, "Story: Ship one agent bundle whose contents and actions are known"; spec/agent/plugins/bundle.md, "A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins"; spec/agent/plugins/bundle.md, "An excluded package never ships"; spec/agent/plugins/bundle.md, "A build pins the workflow worker's digest exactly when it carries the workflow plugin"; spec/agent/plugins/bundle.md, "A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest"; spec/agent/plugins/bundle.md, "Profile groups name only bundled plugins, each in one group"; spec/agent/plugins/bundle.md, "A variant's load list is its core, view and, on an AOSP image, AOSP-only plugins in group order, then the optional plugins the product chose"
 module node {
   import { spawn } from "node:child_process"
   import { createHash, randomUUID } from "node:crypto"
@@ -7,7 +7,7 @@ module node {
   import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
   import { createRequire, isBuiltin } from "node:module"
   import { tmpdir } from "node:os"
-  import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
+  import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
   import { Schema } from "effect"
   import { build, parseAst, type Plugin } from "vite"
   import {
@@ -55,7 +55,7 @@ module node {
   const entryId = "\0eliza-agent-bundle-entry"
   const excludedPrefix = "\0eliza-excluded:"
   const builderToolPrefix = "\0eliza-builder-tool:"
-  const builderTools: Readonly<Record<string, readonly string[]>> = { vite: ["build", "parseAst"] }
+  const builderTools: Readonly<Record<string, readonly string[]>> = { vite: ["build", "parseAst"], "vibelang-vite": [] }
   const rolldownRuntime = "\0rolldown/runtime.js"
   const compiledModule = /^(.+\.vibex?)\.[^./\\]+\.jsx?$/
   const noWorker: WorkerDigest = { tag: "NoWorker" }
@@ -87,23 +87,26 @@ module node {
 
   function inside(root: string, file: string): boolean {
     const path = relative(root, file)
-    return !isAbsolute(path) && path !== ".." && !path.startsWith("../")
+    return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep)
   }
 
-  async function sourcePackage(root: string, file: string, emittedBytes: number): Promise<SourceInput> {
+  async function sourcePackage(root: string, file: string, emittedBytes: number, manifests: Map<string, BundleInput["identity"]>): Promise<SourceInput> {
     const source = await realpath(file)
     if (!inside(root, source)) return { input: { emittedBytes, insideSource: false, identity: { tag: "Unreadable" } } }
     for (let directory = dirname(source); inside(root, directory); directory = dirname(directory)) {
-      try {
-        const bytes = await readFile(join(directory, "package.json"))
-        const metadata = decodePackage(bytes.toString("utf8"))
-        if (metadata._tag === "Some") {
-          const identity = { tag: "Identified" as const, ...metadata.value, manifestSha256: digest(bytes) }
-          return { input: { emittedBytes, insideSource: true, identity }, directory }
+      let identity = manifests.get(directory)
+      if (identity === undefined) {
+        identity = { tag: "Unreadable" }
+        try {
+          const bytes = await readFile(join(directory, "package.json"))
+          const metadata = decodePackage(bytes.toString("utf8"))
+          if (metadata._tag === "Some") identity = { tag: "Identified", ...metadata.value, manifestSha256: digest(bytes) }
+        } catch (error) {
+          if (!missing(error)) throw error
         }
-      } catch (error) {
-        if (!missing(error)) throw error
+        manifests.set(directory, identity)
       }
+      if (identity.tag === "Identified") return { input: { emittedBytes, insideSource: true, identity }, directory }
       if (directory === root || directory === dirname(directory)) break
     }
     return { input: { emittedBytes, insideSource: true, identity: { tag: "Unreadable" } } }
@@ -313,11 +316,12 @@ module node {
       const inputs: BundleInput[] = []
       const refusedInputs: string[] = []
       const directories = new Map<string, string>()
+      const manifests = new Map<string, BundleInput["identity"]>()
       for (const [id, emittedBytes] of emitted) {
         const file = inputFile(id, requireFromVite)
         const source = file === undefined
           ? { input: { emittedBytes, insideSource: false, identity: { tag: "Unreadable" as const } } }
-          : await sourcePackage(sourceRoot, file, emittedBytes)
+          : await sourcePackage(sourceRoot, file, emittedBytes, manifests)
         inputs.push(source.input)
         if (inputDisposition(source.input) === "RefusesBuild") refusedInputs.push(id)
         if (source.directory !== undefined && source.input.identity.tag === "Identified") {

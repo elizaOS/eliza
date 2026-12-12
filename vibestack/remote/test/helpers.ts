@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach } from "vitest";
+import { afterAll } from "vitest";
 import { agentDigest, agentFiles } from "../agent.ts";
 import { digest } from "../machine.ts";
 import { requirementsFor } from "../project.ts";
@@ -11,7 +11,7 @@ import { decodeFromBox, encode, isJobKey, lineReader, type FromBox, type JobKey,
 
 export const dirs: string[] = [];
 export function registerCleanup() {
-  afterEach(() => {
+  afterAll(() => {
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 }
@@ -198,7 +198,7 @@ export function laptopFixture({ files, remote, machine = POOL, box = "b", prepar
   const laptop = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-laptop-"));
   const home = fs.mkdtempSync("/tmp/vsb-");
   dirs.push(laptop, home);
-  const dir = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], include: [], node: process.versions.node, ...remote } }), ...files });
+  const dir = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], provision: [], include: [], node: process.versions.node, ...remote } }), ...files });
   write(dir, ".git/vibestack-remote.json", "{}");
   write(laptop, ".config/vibestack/remote.json", JSON.stringify(machine));
   const agent = agentDigest(agentFiles());

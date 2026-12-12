@@ -36,6 +36,7 @@ export type ToolFailureReason =
   | "no_match"
   | "unchanged"
   | "command_failed"
+  | "cancelled"
   | "needs_confirmation"
   | "timeout"
   | "source_loss"
@@ -68,10 +69,12 @@ export function success<T>(value: T): ToolResult<T> {
   return { ok: true, value }
 }
 
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 export const FileOperationSchema = Schema.Struct({
   type: Schema.Literals(["read", "write", "edit", "list", "search"]),
   target: Schema.String,
-  size: Schema.optionalKey(Schema.Int),
+  size: Schema.optionalKey(count),
 })
 
 export const CommandResultSchema = Schema.Struct({
@@ -80,30 +83,30 @@ export const CommandResultSchema = Schema.Struct({
   stdout: Schema.String,
   stderr: Schema.String,
   executedIn: Schema.String,
-  durationMs: Schema.optionalKey(Schema.Number),
+  durationMs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   success: Schema.Boolean,
-})
+}).check(Schema.makeFilter((result) => !result.success || result.exitCode === 0))
 
 export const CapturedErrorSchema = Schema.Struct({
   category: Schema.Literals(["compile", "runtime", "test", "lint", "other"]),
   message: Schema.String,
   filePath: Schema.optionalKey(Schema.String),
-  line: Schema.optionalKey(Schema.Int),
+  line: Schema.optionalKey(count),
   raw: Schema.optionalKey(Schema.String),
 })
 
 export const HumanFeedbackSchema = Schema.Struct({
-  id: Schema.String,
-  timestamp: Schema.Int,
+  id: Schema.NonEmptyString,
+  timestamp: count,
   text: Schema.String,
-  iterationRef: Schema.optionalKey(Schema.Int),
+  iterationRef: Schema.optionalKey(count),
   type: Schema.Literals(["correction", "guidance", "approval", "rejection"]),
 })
 
 export const CodingIterationSchema = Schema.Struct({
-  index: Schema.Int,
-  startedAt: Schema.Int,
-  completedAt: Schema.optionalKey(Schema.Int),
+  index: count,
+  startedAt: count,
+  completedAt: Schema.optionalKey(count),
   generatedCode: Schema.optionalKey(Schema.String),
   fileOperations: Schema.Array(FileOperationSchema),
   commandResults: Schema.Array(CommandResultSchema),
@@ -111,7 +114,7 @@ export const CodingIterationSchema = Schema.Struct({
   feedback: Schema.Array(HumanFeedbackSchema),
   selfCorrected: Schema.Boolean,
   summary: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((iteration) => iteration.completedAt === undefined || iteration.completedAt >= iteration.startedAt))
 
 export const ConnectorTypeSchema = Schema.Literals([
   "local-fs",
@@ -135,18 +138,25 @@ export const InteractionModeSchema = Schema.Literals([
 ])
 
 export const CodingAgentContextSchema = Schema.Struct({
-  sessionId: Schema.String,
+  sessionId: Schema.NonEmptyString,
   taskDescription: Schema.String,
   workingDirectory: Schema.String,
   connector: ConnectorConfigSchema,
   interactionMode: InteractionModeSchema,
-  maxIterations: Schema.Int,
+  maxIterations: Schema.Int.check(Schema.isGreaterThan(0)),
   active: Schema.Boolean,
   iterations: Schema.Array(CodingIterationSchema),
   allFeedback: Schema.Array(HumanFeedbackSchema),
-  createdAt: Schema.Int,
-  updatedAt: Schema.Int,
-})
+  createdAt: count,
+  updatedAt: count,
+}).check(Schema.makeFilter((context) =>
+  context.updatedAt >= context.createdAt &&
+  context.iterations.length <= context.maxIterations &&
+  (!context.active || context.iterations.length < context.maxIterations) &&
+  context.iterations.every((iteration, index) => iteration.index === index) &&
+  context.allFeedback.every(({ iterationRef }) => iterationRef === undefined || iterationRef < context.iterations.length) &&
+  new Set(context.allFeedback.map((feedback) => feedback.id)).size === context.allFeedback.length
+))
 
 export type CodingFileOperation = typeof FileOperationSchema.Type
 export type CodingCommandResult = typeof CommandResultSchema.Type
@@ -168,7 +178,7 @@ export function createCodingAgentContext(params: {
   readonly now?: number
 }): CodingAgentContext {
   const now = params.now ?? Date.now()
-  return {
+  return CodingAgentContextSchema.make({
     sessionId: params.sessionId,
     taskDescription: params.taskDescription,
     workingDirectory: params.workingDirectory,
@@ -180,21 +190,24 @@ export function createCodingAgentContext(params: {
     allFeedback: [],
     createdAt: now,
     updatedAt: now,
-  }
+  })
 }
 
 export function appendCodingIteration(context: CodingAgentContext, iteration: CodingIteration, now = Date.now()): CodingAgentContext {
-  return {
+  if (!context.active) return context
+  return CodingAgentContextSchema.make({
     ...context,
+    active: context.iterations.length + 1 < context.maxIterations,
     iterations: [...context.iterations, iteration],
-    updatedAt: now,
-  }
+    updatedAt: Math.max(context.updatedAt, now),
+  })
 }
 
 export function appendCodingFeedback(context: CodingAgentContext, feedback: CodingHumanFeedback, now = Date.now()): CodingAgentContext {
-  return {
+  if (context.allFeedback.some(({ id }) => id === feedback.id)) return context
+  return CodingAgentContextSchema.make({
     ...context,
     allFeedback: [...context.allFeedback, feedback],
-    updatedAt: now,
-  }
+    updatedAt: Math.max(context.updatedAt, now),
+  })
 }

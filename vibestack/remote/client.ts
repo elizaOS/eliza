@@ -954,6 +954,7 @@ function remoteNeedsChromium(root: string): boolean {
 /**
  * Provisioning for a project that names none. A project on vibestack, and vibestack's own checkout, run
  * `doctor --install`, which installs every tool `pnpm check` runs through vibestack's own Playwright and Quint.
+ * Non-Node repos with `vibestack.json` or `spec/` use global `vibestack doctor --install` instead of pnpm.
  * Any other project gets Playwright's Chromium when its root declares Playwright and explore is not skipped,
  * and Quint's evaluator where its lockfile has Quint.
  */
@@ -963,6 +964,7 @@ export function defaultProvision(root: string): string[] {
   const declares = (name: string) => ["dependencies", "devDependencies"].some((field) => manifest[field]?.[name] !== undefined);
   if (exists(root, "vibestack/spec.ts")) return ["node vibestack/spec.ts doctor --install"];
   if (declares("vibestack")) return ["pnpm exec vibestack doctor --install"];
+  if (!hasPkg && (exists(root, "vibestack.json") || exists(root, "spec"))) return ["vibestack doctor --install"];
   return [
     ...((declares("playwright") || declares("@playwright/test")) && remoteNeedsChromium(root) ? ["pnpm exec playwright install --with-deps chromium"] : []),
     ...(readText(path.join(root, "pnpm-lock.yaml")).includes("@informalsystems/quint") ? [QUINT_EVALUATOR] : []),

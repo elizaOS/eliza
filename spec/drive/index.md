@@ -76,7 +76,9 @@ exactly what happened without guessing: network loss (`DriveOffline`),
 revoked/expired Google grant (`DriveReauthRequired`), mismatched Google account
 (`DriveAccountChanged`), missing Drive read/write scope
 (`DriveCapabilityMissing`), Docs/Slides/Drive revision mismatch
-(`DriveRevisionConflict`), 10 MiB export cap (`DriveExportTooLarge`), Google
+(`DriveRevisionConflict`), 10 MiB Workspace export cap (`DriveExportTooLarge`),
+another oversized request or response (`DriveContentTooLarge`), Cloud or
+provider failure (`DriveServiceUnavailable`), Google
 malware flag (`DriveAbuseWarning`), rate limit (`DriveRateLimited`), disabled
 `google.driveChanges` switch (`DriveChangesOff`), or another non-retryable
 refusal (`DriveRejected`).
@@ -88,7 +90,7 @@ type DriveFailureSource =
   | SrcCloudStatus({ httpStatus: int, codeName: str, reasonName: str })
 type DriveFailureKind =
   | DriveOffline | DriveReauthRequired | DriveAccountChanged | DriveCapabilityMissing | DriveRevisionConflict
-  | DriveExportTooLarge | DriveAbuseWarning | DriveRateLimited | DriveChangesOff | DriveRejected
+  | DriveExportTooLarge | DriveContentTooLarge | DriveServiceUnavailable | DriveAbuseWarning | DriveRateLimited | DriveChangesOff | DriveRejected
 pure def classifyDriveFailure(src: DriveFailureSource): DriveFailureKind = match src {
   | SrcConnectionLost => DriveOffline
   | SrcChangesOff => DriveChangesOff
@@ -97,10 +99,11 @@ pure def classifyDriveFailure(src: DriveFailureSource): DriveFailureKind = match
       else if (s.httpStatus == 403 and s.reasonName == "google_account_changed") DriveAccountChanged
       else if (s.httpStatus == 403 and s.reasonName == "capability_missing") DriveCapabilityMissing
       else if (s.httpStatus == 412 or (s.httpStatus == 409 and s.codeName == "stale_revision")) DriveRevisionConflict
-      else if (s.httpStatus == 413) DriveExportTooLarge
+      else if (s.httpStatus == 413 and s.reasonName == "export_size_limit_exceeded") DriveExportTooLarge
+      else if (s.httpStatus == 413) DriveContentTooLarge
       else if (s.httpStatus == 403 and s.reasonName == "abuse_confirmation_required") DriveAbuseWarning
       else if (s.httpStatus == 429) DriveRateLimited
-      else if (s.httpStatus >= 500) DriveOffline
+      else if (s.httpStatus >= 500) DriveServiceUnavailable
       else DriveRejected
 }
 pure val srcValues = Set(
@@ -112,6 +115,7 @@ pure val srcValues = Set(
   SrcCloudStatus({ httpStatus: 403, codeName: "access_denied", reasonName: "abuse_confirmation_required" }),
   SrcCloudStatus({ httpStatus: 412, codeName: "precondition_failed", reasonName: "" }),
   SrcCloudStatus({ httpStatus: 413, codeName: "content_too_large", reasonName: "" }),
+  SrcCloudStatus({ httpStatus: 413, codeName: "content_too_large", reasonName: "export_size_limit_exceeded" }),
   SrcCloudStatus({ httpStatus: 429, codeName: "rate_limited", reasonName: "provider_rate_limited" }),
   SrcCloudStatus({ httpStatus: 503, codeName: "provider_unavailable", reasonName: "" }),
   SrcCloudStatus({ httpStatus: 400, codeName: "invalid_request", reasonName: "" }))
@@ -119,6 +123,10 @@ pure def lawChangesOffNeverMisclassifiedAsReauth(src: DriveFailureSource): bool 
   src == SrcChangesOff implies classifyDriveFailure(src) == DriveChangesOff
 pure def lawPreconditionFailedIsAlwaysRevisionConflict(codeName: str, reasonName: str): bool =
   classifyDriveFailure(SrcCloudStatus({ httpStatus: 412, codeName: codeName, reasonName: reasonName })) == DriveRevisionConflict
+pure def lawOnlyOversizedExportsSuggestDownload(src: DriveFailureSource): bool = match src {
+  | SrcCloudStatus(s) => (classifyDriveFailure(src) == DriveExportTooLarge) iff (s.httpStatus == 413 and s.reasonName == "export_size_limit_exceeded")
+  | _ => classifyDriveFailure(src) != DriveExportTooLarge
+}
 pure val codeNameValues = Set("", "precondition_failed", "stale_revision", "google_reauth_required")
 pure val reasonNameValues = Set("", "google_account_changed", "capability_missing", "abuse_confirmation_required")
 ```
@@ -133,19 +141,30 @@ pure val reasonNameValues = Set("", "google_account_changed", "capability_missin
 ### Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action
 
 Every Drive action and provider runs only when the caller is the owner in an
-owner-only audience (`isOwner and ownerAlone`). Allow-listed Drive navigation
-(`OpShow`: opening a Drive tab, folder or file on screen without reading its
-body into LLM context) may run under `PrefDirect` or `explicitOwnerConfirmed`
-and does not require `launch.google.driveChanges` or `CapDriveWrite`. Bounded
-read operations (`OpLook`) require a live Cloud link and `CapDriveRead` (and
-never set `acknowledgeAbuse=true`). Every write and high-risk operation
+owner-only audience (`isOwner and ownerAlone`). For local navigation
+(`OpShow`), the plugin uses `PrefDirect`. `ShowDrive` prepares a destination
+for the host with the app, tab (default `home`) and any supplied folder,
+file and account IDs. It reads no content and needs no Cloud link, Drive
+grant or `launch.google.driveChanges` consent. Success means the destination
+is ready. Only the host can confirm that it opened. Under `PrefReviewEach`,
+the policy requires `explicitOwnerConfirmed` even for this metadata-only
+operation.
+
+Bounded read operations (`OpLook`) require a live Cloud link and
+`CapDriveRead` and never set `acknowledgeAbuse=true`. Every write and high-risk operation
 (`OpMake` create, `OpChange` edit/organize, and `OpHighRisk` sharing,
 permissions, permanent delete, and empty trash) requires a live Cloud link,
 `launch.google.driveChanges`, `CapDriveWrite`, and explicit owner confirmation
 (`explicitOwnerConfirmed`) supplied exclusively by the host/phone's verified
 owner-approval boundary (never by LLM action arguments) — none of them ever
-auto-runs under `PrefDirect`. High-risk approval cards always name the exact
-file, target recipient or public badge, and role verified by the host. Providers
+auto-runs under `PrefDirect`. The host keeps the original approval card and,
+after the owner confirms, passes it to `runApprovedDriveAction` once. A copied
+card, message metadata and model arguments cannot grant approval. The action
+rechecks the runtime, owner, room, exact connection, full decoded input and
+current sharing target before acting. A different account, revision, payload,
+recipient or decision requires fresh review. High-risk approval cards name
+the exact file, verified target recipient or public badge and applicable role.
+Docs and Slides edits both require the revision read by the caller. Providers
 (`DRIVE_ACCESS`, `DRIVE_RECENT_CONTEXT`) emit at most 10 metadata-only recent
 items and never auto-load file bodies into system prompts; agent file reads wrap
 untrusted content in untrusted-data framing and cap extracted text at 64 KiB and
@@ -212,7 +231,7 @@ pure def lawDriveProvidersNeverInjectFileBodies(itemCount: int, includesFileBodi
 (`DRIVE_READ`, `DRIVE_EDIT`, `DRIVE_ORGANIZE`, `DRIVE_SHARE`, each calling
 `showsApp(action, "drive")`) plus two owner-only providers (`DRIVE_ACCESS` and
 `DRIVE_RECENT_CONTEXT`). Every action input uses `Maybe*` optional fields so
-omitted fields stay absent and never invent defaults. No LLM action input ever
+the decoder preserves omissions without inventing defaults. No LLM input ever
 accepts a `confirmed` boolean: owner confirmation is supplied exclusively by the
 host/phone's verified approval boundary.
 
@@ -235,7 +254,7 @@ type DriveEditInput =
   | CreateSlide({ title: str, folderId: AI::MaybeText, accountId: AI::MaybeText })
   | EditDoc({ fileId: str, requiredRevisionId: str, operationsJson: str, accountId: AI::MaybeText })
   | EditSheet({ fileId: str, range: str, valuesJson: str, valueInputOption: AI::MaybeText, accountId: AI::MaybeText })
-  | EditSlide({ fileId: str, requiredRevisionId: AI::MaybeText, operationsJson: str, accountId: AI::MaybeText })
+  | EditSlide({ fileId: str, requiredRevisionId: str, operationsJson: str, accountId: AI::MaybeText })
   | AddComment({ fileId: str, content: str, quotedText: AI::MaybeText, accountId: AI::MaybeText })
 type DriveOrganizeInput =
   | CreateFolder({ name: str, parentId: AI::MaybeText, accountId: AI::MaybeText })

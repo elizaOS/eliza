@@ -67,6 +67,8 @@ pure def lawConfigurationNeverSuppliesAProcessOnlyKey(entry: EnvEntry, source: E
 
 ### A secret never appears in a log line
 
+Model diagnostics and trajectories apply the same redaction to prompts and responses as ordinary log lines. The credential patterns include Cerebras keys and one-use coding confirmation tokens, even in ordinary prose.
+
 Before a log line is written, a field whose name marks it sensitive, or whose value contains a known secret or matches a credential pattern, has its value replaced by a redaction marker. A field that cannot be read, such as one behind a throwing getter, is written as a distinct failure marker, never as its value. Classification happens at the sink; a caller cannot mark a field safe to bypass masking. Other fields are written as they are.
 
 ```quint

@@ -8,18 +8,23 @@ import { Evaluator } from "@informalsystems/quint/dist/src/runtime/impl/evaluato
 import { newTraceRecorder } from "@informalsystems/quint/dist/src/runtime/trace.js";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Model } from "../../gen.ts";
+import { emitPythonOwner } from "../../gen/python.ts";
 import { rustCrateName } from "../../gen/rust.ts";
 import type { Json } from "../../gen/types.ts";
 import { readSpecs, type Spec } from "../../parse.ts";
-import { allTargets, getTarget, pythonTarget, requireTarget, rustTarget, tsTarget, vibelangTarget } from "../index.ts";
+import { exec } from "../../run.ts";
+import { allTargets, ensureTargetsLoaded, getTarget, requireTarget } from "../index.ts";
+import { pythonTarget } from "../python.ts";
+import { rustTarget } from "../rust.ts";
+import { tsTarget, vibelangTarget } from "../ts.ts";
 import {
   canonicalWireJson,
   compileSpecsWithQuint,
   createTempTracker,
   emitAndPrepareRustRoot,
-  emitAndRunPythonScript,
   loadGeneratedTsModule,
-  runCargoTestWithFallback,
+  makeTestOwnerConfig,
+  writeEmittedFiles,
 } from "./_helpers.ts";
 
 const temps = createTempTracker();
@@ -86,14 +91,14 @@ function runTsTarget(models: Map<string, Model>, mainModule: string): Promise<Re
   return loadGeneratedTsModule(makeTempDir("vs-diff-ts-"), models, mainModule);
 }
 
-function runRustEval(
+async function runRustEval(
   specs: Spec[],
   models: Map<string, Model>,
   needed: readonly string[],
   namespace: string,
   mainModule: string,
   rustBody: string,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const root = makeTempDir("vs-diff-rust-");
   const genDir = emitAndPrepareRustRoot(root, specs, models, needed, namespace);
   const crate = rustCrateName(namespace);
@@ -110,20 +115,30 @@ function runRustEval(
     "",
   ].join("\n");
   fs.writeFileSync(path.join(genDir, "tests", "diff_eval.rs"), harness, "utf8");
-  runCargoTestWithFallback(root, path.join(genDir, "Cargo.toml"), "diff_eval", cargoTargetDir(), "Rust differential test failed");
+  const env = { ...process.env, CARGO_TARGET_DIR: cargoTargetDir() };
+  const args = ["test", "--manifest-path", path.join(genDir, "Cargo.toml"), "--test", "diff_eval", "--quiet"];
+  let r = await exec("cargo", args, root, env);
+  if (r.status !== 0 && /download|network|connect|query/i.test(`${r.stdout}\n${r.stderr}`)) {
+    r = await exec("cargo", [args[0], "--offline", ...args.slice(1)], root, env);
+  }
+  if (r.status !== 0) throw new Error(`Rust differential test failed:\n${r.stdout}\n${r.stderr}`);
   return JSON.parse(fs.readFileSync(outFile, "utf8")) as Record<string, unknown>;
 }
 
-function runPythonEval(
+async function runPythonEval(
   specs: Spec[],
   models: Map<string, Model>,
   needed: readonly string[],
   namespace: string,
   pyScript: string,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const root = makeTempDir("vs-diff-py-");
-  const stdout = emitAndRunPythonScript(root, specs, models, needed, namespace, pyScript, [], "Python differential eval failed");
-  return JSON.parse(stdout) as Record<string, unknown>;
+  const owner = makeTestOwnerConfig("python", "pyright", "pytest");
+  const { files } = emitPythonOwner({ specs, models, needed, namespace, owner, root, ownerDir: root });
+  writeEmittedFiles(path.join(root, "gen"), files);
+  const r = await exec("python3", ["-c", pyScript], root, { ...process.env, PYTHONPATH: root, PYTHONDONTWRITEBYTECODE: "1" });
+  if (r.status !== 0) throw new Error(`Python differential eval failed (exit ${r.status}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
+  return JSON.parse(r.stdout) as Record<string, unknown>;
 }
 
 const CORNER_SPEC_MD = `# Differential Corner Cases
@@ -572,23 +587,24 @@ function buildFuzzSpec(count: number, seed: number): { md: string; exprs: Genera
 }
 
 describe("TargetBackend registry registration", () => {
-  it("registers rustTarget and pythonTarget alongside vibelangTarget and tsTarget", () => {
-    expect(getTarget("vibelang")).toBe(vibelangTarget);
-    expect(getTarget("ts")).toBe(tsTarget);
-    expect(getTarget("rust")).toBe(rustTarget);
-    expect(getTarget("python")).toBe(pythonTarget);
+  it("registers rustTarget and pythonTarget alongside vibelangTarget and tsTarget", async () => {
+    const expected = [
+      ["vibelang", vibelangTarget],
+      ["ts", tsTarget],
+      ["rust", rustTarget],
+      ["python", pythonTarget],
+    ] as const;
+    await ensureTargetsLoaded(expected.map(([id]) => id));
+    for (const [id, target] of expected) expect(getTarget(id)).toBe(target);
     expect(requireTarget("rust")).toBe(rustTarget);
     expect(requireTarget("python")).toBe(pythonTarget);
     const ids = allTargets().map((t) => t.id);
-    expect(ids).toContain("vibelang");
-    expect(ids).toContain("ts");
-    expect(ids).toContain("rust");
-    expect(ids).toContain("python");
+    for (const [id] of expected) expect(ids).toContain(id);
   });
 });
 
 describe("4-way differential equivalence (Quint == TS == Rust == Python)", () => {
-  it("matches identically across all 4 engines on truncating div/mod, std/num boundaries, adversarial maps, collections, records, and sums", async () => {
+  it.concurrent("matches identically across all 4 engines on truncating div/mod, std/num boundaries, adversarial maps, collections, records, and sums", async () => {
     const { specs, models, quintEvaluated } = await compileAndEvalQuint(
       { "spec/corner.md": CORNER_SPEC_MD },
       "corner",
@@ -597,7 +613,24 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
 
     const quintCanonical = canonicalJson(quintEvaluated.initial);
 
-    const tsMod = await runTsTarget(models, "corner");
+    const [tsMod, rustOut, pyOut] = await Promise.all([
+      runTsTarget(models, "corner"),
+      runRustEval(
+        specs,
+        models,
+        ["num", "corner"],
+        "diff-corner",
+        "corner",
+        "    let out = corner::initial();",
+      ),
+      runPythonEval(
+        specs,
+        models,
+        ["num", "corner"],
+        "diff-corner",
+        "import json\nfrom gen import corner\nprint(json.dumps(corner.encode_state(corner.initial)))",
+      ),
+    ]);
     const tsInitial = tsMod.initial as { quads: { zeroMulNeg: number }; advMap: Record<string, number> };
     expect(Object.is(tsInitial.quads.zeroMulNeg, 0)).toBe(true);
     expect(Object.getPrototypeOf(tsInitial.advMap)).toBeNull();
@@ -607,24 +640,7 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
     expect(tsEncoded).not.toContain("$__proto__");
     expect(tsEncoded).toContain('"$prefixed":60');
     const tsCanonical = canonicalJson(JSON.parse(tsEncoded));
-
-    const rustOut = runRustEval(
-      specs,
-      models,
-      ["num", "corner"],
-      "diff-corner",
-      "corner",
-      "    let out = corner::initial();",
-    );
     const rustCanonical = canonicalJson(rustOut);
-
-    const pyOut = runPythonEval(
-      specs,
-      models,
-      ["num", "corner"],
-      "diff-corner",
-      "import json\nfrom gen import corner\nprint(json.dumps(corner.encode_state(corner.initial)))",
-    );
     const pyCanonical = canonicalJson(pyOut);
 
     expect(tsCanonical).toBe(quintCanonical);
@@ -666,7 +682,7 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
     expect(parsed.advMap["-1"]).toBe(80);
   }, 120_000);
 
-  it("matches identically across all 4 engines on seeded randomized expressions (VIBESTACK_DIFF_FUZZ_COUNT)", async () => {
+  it.concurrent("matches identically across all 4 engines on seeded randomized expressions (VIBESTACK_DIFF_FUZZ_COUNT)", async () => {
     const rawCount = Number.parseInt(process.env.VIBESTACK_DIFF_FUZZ_COUNT ?? "100", 10);
     const count = Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 100;
     const rawSeed = Number.parseInt(process.env.VIBESTACK_DIFF_FUZZ_SEED ?? "42", 10);
@@ -682,7 +698,24 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
     const quintBatches = (quintEvaluated.initial as { batches: unknown[][] }).batches.flat();
     expect(quintBatches).toHaveLength(count);
 
-    const tsMod = await runTsTarget(models, "fuzz");
+    const [tsMod, rustOut, pyOut] = await Promise.all([
+      runTsTarget(models, "fuzz"),
+      runRustEval(
+        specs,
+        models,
+        ["fuzz"],
+        "diff-fuzz",
+        "fuzz",
+        "    let out = fuzz::initial();",
+      ),
+      runPythonEval(
+        specs,
+        models,
+        ["fuzz"],
+        "diff-fuzz",
+        "import json\nfrom gen import fuzz\nprint(json.dumps(fuzz.encode_state(fuzz.initial)))",
+      ),
+    ]);
     const fuzzModel = models.get("fuzz")!;
     const fuzzStateVal = fuzzModel.ir.vals.find((v) => v.name === "initial")!;
     const fuzzStateType: Json = fuzzStateVal.typeAnnotation ?? fuzzModel.ir.typeOf(fuzzStateVal.id);
@@ -690,24 +723,9 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
     const tsBatches = tsCanonicalInitial.batches.flat();
     expect(tsBatches).toHaveLength(count);
 
-    const rustOut = runRustEval(
-      specs,
-      models,
-      ["fuzz"],
-      "diff-fuzz",
-      "fuzz",
-      "    let out = fuzz::initial();",
-    );
     const rustBatches = (rustOut.batches as unknown[][]).flat();
     expect(rustBatches).toHaveLength(count);
 
-    const pyOut = runPythonEval(
-      specs,
-      models,
-      ["fuzz"],
-      "diff-fuzz",
-      "import json\nfrom gen import fuzz\nprint(json.dumps(fuzz.encode_state(fuzz.initial)))",
-    );
     const pyBatches = (pyOut.batches as unknown[][]).flat();
     expect(pyBatches).toHaveLength(count);
 
@@ -723,7 +741,7 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
     }
   }, 180_000);
 
-  it("handles Set().union(Set()).size() cleanly in TS and typed empty set unions across all 4 engines", async () => {
+  it.concurrent("handles Set().union(Set()).size() cleanly in TS and typed empty set unions across all 4 engines", async () => {
     const polyEmptyMd = [
       "# Empty Set Union Regression",
       "",
@@ -740,15 +758,6 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
       "```",
       "",
     ].join("\n");
-
-    const { models, quintEvaluated } = await compileAndEvalQuint(
-      { "spec/emptySet.md": polyEmptyMd },
-      "emptySet",
-      ["initial"],
-    );
-    const tsMod = await runTsTarget(models, "emptySet");
-    expect(canonicalJson(tsMod.initial)).toBe(canonicalJson(quintEvaluated.initial));
-    expect(tsMod.initial).toEqual({ polySize: 0, typedSize: 0 });
 
     const typedEmptyMd = [
       "# Typed Empty Set Union Regression",
@@ -767,28 +776,32 @@ describe("4-way differential equivalence (Quint == TS == Rust == Python)", () =>
       "",
     ].join("\n");
 
-    const bundle = await compileAndEvalQuint(
-      { "spec/empty.md": typedEmptyMd },
-      "empty",
-      ["initial"],
-    );
+    const [{ models, quintEvaluated }, bundle] = await Promise.all([
+      compileAndEvalQuint({ "spec/emptySet.md": polyEmptyMd }, "emptySet", ["initial"]),
+      compileAndEvalQuint({ "spec/empty.md": typedEmptyMd }, "empty", ["initial"]),
+    ]);
     const qCanon = canonicalJson(bundle.quintEvaluated.initial);
-    const tsTyped = await runTsTarget(bundle.models, "empty");
-    const rustTyped = runRustEval(
-      bundle.specs,
-      bundle.models,
-      ["empty"],
-      "diff-empty-set",
-      "empty",
-      "    let out = empty::initial();",
-    );
-    const pyTyped = runPythonEval(
-      bundle.specs,
-      bundle.models,
-      ["empty"],
-      "diff-empty-set",
-      "import json\nfrom gen import empty\nprint(json.dumps(empty.encode_state(empty.initial)))",
-    );
+    const [tsMod, tsTyped, rustTyped, pyTyped] = await Promise.all([
+      runTsTarget(models, "emptySet"),
+      runTsTarget(bundle.models, "empty"),
+      runRustEval(
+        bundle.specs,
+        bundle.models,
+        ["empty"],
+        "diff-empty-set",
+        "empty",
+        "    let out = empty::initial();",
+      ),
+      runPythonEval(
+        bundle.specs,
+        bundle.models,
+        ["empty"],
+        "diff-empty-set",
+        "import json\nfrom gen import empty\nprint(json.dumps(empty.encode_state(empty.initial)))",
+      ),
+    ]);
+    expect(canonicalJson(tsMod.initial)).toBe(canonicalJson(quintEvaluated.initial));
+    expect(tsMod.initial).toEqual({ polySize: 0, typedSize: 0 });
     expect(canonicalJson(tsTyped.initial)).toBe(qCanon);
     expect(canonicalJson(rustTyped)).toBe(qCanon);
     expect(canonicalJson(pyTyped)).toBe(qCanon);

@@ -346,6 +346,7 @@ public final class SelectedDocuments {
       return null;
     }
   }
+  // spec/os/android/files/documentGrants.md, "A rename rebinds the same selection to the provider's returned document only while access allows"
   public synchronized JSObject rename(String id, String name) {
     Context context = owner;
     Uri uri = resolve(id);

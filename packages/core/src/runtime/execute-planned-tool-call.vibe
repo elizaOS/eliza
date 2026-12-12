@@ -597,7 +597,7 @@ effect function admitCaller(run: PlannedRun, ctx: ExecutePlannedToolCallContext)
   if (action.disclosureGate?.require === "owner_exclusive") {
     try renewExpiredTrustedDeliveryAudience(runtime, executorCtx.message)
   }
-  const gateFailure = try actionGateFailure(action, executorCtx)
+  const gateFailure = try actionGateFailure(action, { ...executorCtx, plannedParameters: run.toolCall.params ?? {} })
   if (gateFailure) {
     return early(failureResult(action.name, gateFailure), gateCapture(run, "role-context", "denied"))
   }
@@ -834,10 +834,11 @@ effect function deliverOwnerExclusiveCallback(
   )
 }
 
-effect function currentExecutionFailure(run: PlannedRun, executorCtx: ExecutePlannedToolCallContext) {
+effect function currentExecutionFailure(run: PlannedRun, executorCtx: ExecutePlannedToolCallContext, parameters: HandlerOptions["parameters"]) {
   const { runtime, action } = run
   const currentGateFailure = try actionGateFailure(action, {
     ...executorCtx,
+    plannedParameters: parameters ?? {},
     userRoles: (try actionGateNeedsCallerRoles(action))
       ? try resolveActionCallerRoles(runtime, executorCtx.message)
       : executorCtx.userRoles,
@@ -858,7 +859,7 @@ effect function invokePlannedAction(
   const { dispatch, abortSignal } = run.options
   const after = dispatch?.after
   if (after !== undefined) try foreign(() => runDetached(promise(() => after), abortSignal))
-  const failure = try currentExecutionFailure(run, executorCtx)
+  const failure = try currentExecutionFailure(run, executorCtx, handlerOptions.parameters)
   if (failure !== undefined) return failure
 
   const piiSwapSession = getTrajectoryContext()?.piiSwapSession
@@ -876,7 +877,7 @@ effect function invokePlannedAction(
   const notified = try foreignSync(() => dispatch?.onAdmitted())
   if (notified !== undefined) {
     try foreign(() => runDetached(promise(() => notified), abortSignal))
-    const changed = try currentExecutionFailure(run, executorCtx)
+    const changed = try currentExecutionFailure(run, executorCtx, handlerOptions.parameters)
     if (changed !== undefined) return changed
   }
   observeOwnerToolExecution(runtime, () => ({

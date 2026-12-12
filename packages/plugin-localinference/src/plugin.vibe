@@ -68,19 +68,24 @@ function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models
     Effect.runFork(Effect.catch(engine.warmEmbedding(embedder), (failure) => logWarning("The local embedding model could not be warmed", { model: embedder.model.name, reason: failure.reason })))
   }
   pii.bindRuntime(runtime)
-  const piiDetector: InstalledModel | undefined = Effect.runSync(models.piiDetectorModel())
-  if (piiDetector !== undefined) {
+  const refreshPii = () => {
+    const piiDetector = Effect.runSync(models.piiDetectorModel())
+    if (piiDetector === undefined) return
+    if (pii.isEnabled()) void pii.warmIfEnabled()
+    if (runtime.getModelRegistrations().some((entry) => entry.modelType === ModelType.PII_SCRUB && entry.provider === localInferenceProvider)) return
     runtime.registerModel(ModelType.PII_SCRUB, (_agent, params: unknown) => {
-      if (!pii.isEnabled()) return Promise.reject(new PiiScrubRefused({ reason: "disabled" }))
+      if (!pii.isEnabled()) {
+        const reason = Effect.runSync(models.piiDetectorModel()) === undefined ? "no-model" : "disabled"
+        return Promise.reject(new PiiScrubRefused({ reason }))
+      }
       const parsed = scrubParamsOf(params)
       return parsed === undefined
         ? Promise.reject(new PiiScrubRefused({ reason: "malformed-input" }))
-        : serve(scrubPiiLocally(models, parsed, { enabled: pii.isEnabled(), routerEnabled: pii.isRouterEnabled() }), params)
+        : serve(scrubPiiLocally(models, parsed, { routerEnabled: pii.isRouterEnabled() }), params)
     }, localInferenceProvider, localPriority, { local: true, displayModel: piiDetector.model.name })
-    if (pii.isEnabled()) {
-      void pii.warmIfEnabled()
-    }
   }
+  models.onPiiChange(refreshPii)
+  refreshPii()
   runtime.registerModel(ModelType.TEXT_TO_SPEECH, (_agent, params: unknown) => {
     const text = textOf(params)
     return text === undefined ? Promise.reject(new SpeechInputRefused({ reason: "empty-text" })) : serve(speakLocally(text), params)

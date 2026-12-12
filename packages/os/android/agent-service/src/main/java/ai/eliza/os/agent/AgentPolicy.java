@@ -344,6 +344,7 @@ public final class AgentPolicy {
     }
   }
 
+  // spec/os/agentService/lifecycle.md, "Any exit after readiness is a crash, and every crash is restarted after the health delay"
   private boolean observeExit(int code) {
     String exited = "the agent exited with code " + code;
     return switch (phase) {
@@ -396,6 +397,7 @@ public final class AgentPolicy {
     return true;
   }
 
+  // spec/os/agentService/lifecycle.md, "A newer key of the same account is pushed to a running agent and never changes the phase"
   private boolean credentialReplaced(long version) {
     if (!credentialHeld || version <= credentialVersion || version <= delivered) return false;
     credentialVersion = version;
@@ -456,6 +458,7 @@ public final class AgentPolicy {
     return true;
   }
 
+  // spec/os/agentService/lifecycle.md, "Only the exact review token of this failure moves the data aside, and then the agent may start"
   private boolean archiveRecovery(RecoveryToken token) {
     if (phase != Phase.FAILED || failure != Cause.STORAGE || !recoveryMatches(token, false)) return false;
     recovery = new Recovery(token, true);
@@ -474,6 +477,7 @@ public final class AgentPolicy {
     return recovery != null && recovery.archiving() == archiving && recovery.token().equals(token);
   }
 
+  // spec/os/agentService/lifecycle.md, "A hold is taken only with no child, blocks every start and is released only for its target or an ended attempt"
   private boolean holdForUpdate(UpdateTarget target) {
     if (hold != null || target == null || !target.valid() || staleEpoch != 0) return false;
     switch (phase) {

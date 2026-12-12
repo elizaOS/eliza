@@ -1,11 +1,12 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
-import { type TaskLifecycle, type TaskRole, type TaskStatus } from "../gen/agentOrchestrator__taskLifecycle.effect.vibe"
+import { Schema } from "effect"
+import { parseState, type TaskLifecycle, type TaskRole, type TaskStatus } from "../gen/agentOrchestrator__taskLifecycle.effect.vibe"
 import { type AdmissionPool, type PriorityLevel, type SessionSlotStatus } from "../gen/agentOrchestrator__sessionAdmission.effect.vibe"
 import { type BackendId } from "../gen/agentOrchestrator__lanesAndRouting.effect.vibe"
 
 export type AgentType = "elizaos" | "pi-agent" | "claude" | "codex" | "kimi" | "grok" | (string & {})
 
-export type KnownAdapterId = "elizaos" | "pi-agent" | "claude" | "codex" | "kimi" | "grok"
+export schema KnownAdapterId = "elizaos" | "pi-agent" | "claude" | "codex" | "kimi" | "grok"
 
 export type SubscriptionExecutionMode = "user-attended" | "unattended"
 
@@ -25,7 +26,7 @@ export interface SubscriptionExecutionAuthorization {
 
 export type ApprovalPreset = "readonly" | "standard" | "permissive" | "autonomous" | "verifier"
 
-export type SessionStatus =
+export schema SessionStatus =
   | "running"
   | "ready"
   | "busy"
@@ -119,7 +120,6 @@ export interface SpawnResult {
 
 export interface SendOptions {
   readonly timeoutMs?: number
-  readonly keys?: string
 }
 
 export interface PromptResult {
@@ -176,7 +176,7 @@ export type SessionEventCallback = (
 
 export type AcpEventCallback = (sessionId: string, message: AcpJsonRpcMessage) => void
 
-export type OrchestratorTaskStatus =
+export schema OrchestratorTaskStatus =
   | "open"
   | "active"
   | "waiting_on_user"
@@ -187,17 +187,17 @@ export type OrchestratorTaskStatus =
   | "archived"
   | "interrupted"
 
-export type OrchestratorTaskPriority = "low" | "normal" | "high" | "urgent"
+export schema OrchestratorTaskPriority = "low" | "normal" | "high" | "urgent"
 
-export type UsageState = "measured" | "estimated" | "unavailable"
+export schema UsageState = "measured" | "estimated" | "unavailable"
 
-export type TaskCompletionRole = "coordinator" | "contributor"
+export schema TaskCompletionRole = "coordinator" | "contributor"
 
-export type TaskMessageSenderKind = "user" | "orchestrator" | "sub_agent" | "system"
+export schema TaskMessageSenderKind = "user" | "orchestrator" | "sub_agent" | "system"
 
-export type TaskMessageDirection = "stdout" | "stderr" | "stdin" | "keys" | "system"
+export schema TaskMessageDirection = "stdout" | "stderr" | "stdin" | "keys" | "system"
 
-export type ArtifactVerificationStatus = "pending" | "passed" | "failed" | "unknown"
+export schema ArtifactVerificationStatus = "pending" | "passed" | "failed" | "unknown"
 
 export const TERMINAL_TASK_STATUSES: ReadonlySet<OrchestratorTaskStatus> = new Set([
   "done",
@@ -222,7 +222,10 @@ export interface AttemptReflection {
   readonly summary: string
 }
 
-export interface TaskProviderPolicy {
+const TaskMetadata = Schema.Record(Schema.String, Schema.Unknown)
+const StoredLifecycle = Schema.declare<TaskLifecycle>((input): input is TaskLifecycle => parseState(input) !== undefined)
+
+export schema TaskProviderPolicy {
   readonly framework?: KnownAdapterId
   readonly providerSource?: string
   readonly model?: string
@@ -230,9 +233,9 @@ export interface TaskProviderPolicy {
   readonly allowBackends?: readonly KnownAdapterId[]
 }
 
-export interface OrchestratorTaskSession {
+export schema OrchestratorTaskSession {
   readonly sessionId: string
-  readonly agentType: AgentType
+  readonly agentType: string
   readonly label: string
   readonly status: SessionStatus
   readonly role: TaskCompletionRole
@@ -241,17 +244,17 @@ export interface OrchestratorTaskSession {
   readonly updatedAt: string
 }
 
-export interface OrchestratorTaskEvent {
+export schema OrchestratorTaskEvent {
   readonly id: string
   readonly taskId: string
   readonly type: string
   readonly sessionId?: string
   readonly summary: string
-  readonly data: Readonly<Record<string, unknown>>
+  readonly data: TaskMetadata
   readonly createdAt: string
 }
 
-export interface OrchestratorTaskMessage {
+export schema OrchestratorTaskMessage {
   readonly id: string
   readonly taskId: string
   readonly senderKind: TaskMessageSenderKind
@@ -261,7 +264,7 @@ export interface OrchestratorTaskMessage {
   readonly createdAt: string
 }
 
-export interface OrchestratorTaskUsage {
+export schema OrchestratorTaskUsage {
   readonly id: string
   readonly taskId: string
   readonly sessionId?: string
@@ -275,7 +278,7 @@ export interface OrchestratorTaskUsage {
   readonly createdAt: string
 }
 
-export interface OrchestratorTaskArtifact {
+export schema OrchestratorTaskArtifact {
   readonly id: string
   readonly taskId: string
   readonly kind: string
@@ -286,7 +289,7 @@ export interface OrchestratorTaskArtifact {
   readonly createdAt: string
 }
 
-export interface OrchestratorTaskDecision {
+export schema OrchestratorTaskDecision {
   readonly id: string
   readonly taskId: string
   readonly kind: string
@@ -295,18 +298,18 @@ export interface OrchestratorTaskDecision {
   readonly createdAt: string
 }
 
-export interface OrchestratorTaskPlanRevision {
+export schema OrchestratorTaskPlanRevision {
   readonly id: string
   readonly taskId: string
   readonly revision: number
   readonly basePlanRevisionId?: string
-  readonly plan: Readonly<Record<string, unknown>>
+  readonly plan: TaskMetadata
   readonly editSummary?: string
   readonly createdBy: string
   readonly createdAt: string
 }
 
-export interface OrchestratorTaskRecord {
+export schema OrchestratorTaskRecord {
   readonly id: string
   readonly title: string
   readonly goal: string
@@ -316,7 +319,7 @@ export interface OrchestratorTaskRecord {
   readonly originalRequest: string
   readonly summary?: string
   readonly acceptanceCriteria: readonly string[]
-  readonly currentPlan?: Readonly<Record<string, unknown>>
+  readonly currentPlan?: TaskMetadata
   readonly ownerUserId?: string
   readonly worldId?: string
   readonly projectId?: string
@@ -330,16 +333,16 @@ export interface OrchestratorTaskRecord {
   readonly providerPolicy?: TaskProviderPolicy
   readonly paused: boolean
   readonly archived: boolean
-  readonly lifecycle: TaskLifecycle
+  readonly lifecycle: StoredLifecycle
   readonly createdAt: string
   readonly updatedAt: string
   readonly closedAt?: string | null
   readonly archivedAt?: string | null
   readonly lastActivityAt: number
-  readonly metadata: Record<string, unknown>
+  readonly metadata: TaskMetadata
 }
 
-export interface OrchestratorTaskDocument {
+export schema OrchestratorTaskDocument {
   readonly task: OrchestratorTaskRecord
   readonly sessions: readonly OrchestratorTaskSession[]
   readonly events: readonly OrchestratorTaskEvent[]
@@ -351,6 +354,8 @@ export interface OrchestratorTaskDocument {
 }
 
 export interface TaskListFilter {
+  readonly roomId?: string
+  readonly matchesActivity?: (lastActivityAt: number) => boolean
   readonly statuses?: readonly OrchestratorTaskStatus[]
   readonly search?: string
   readonly includeArchived?: boolean
@@ -445,8 +450,8 @@ export interface ChildSession {
   readonly running: boolean
 }
 
-export error ChildSessionFailure { childId: string; reason: string }
-export error SessionCapError { activeWorkers: number; maxWorkers: number; reason: string }
+export error ChildSessionFailure { childId: string; reason: string; acceptance?: "rejected" | "unknown" }
+export error SessionCapError { activeWorkers: number; maxWorkers: number; reason: string; acceptance?: "rejected" | "unknown" }
 export error AdmissionQueueFullError { queuedCount: number; maxQueue: number; reason: string }
 export error RecoveryConflictError { taskId: string; reason: string }
 export error WaveConcurrencyCapError { waveId: string; activeLanes: number; maxParallel: number }

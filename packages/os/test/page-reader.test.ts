@@ -1,12 +1,15 @@
 // spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"; spec/os/browser/pageCommands.md, "An observation belongs to the live binding it was read under, and a read or an input holds none"
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { Schema } from "effect";
 import { chromium, type Browser, type CDPSession, type Locator, type Page, type Request } from "playwright";
 import ts from "typescript";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createCommandHandler } from "../browser/src/command-handler.mjs";
+import { compileAdapter } from "./drivers/jvm-adapter.ts";
 import { nativeControlProgram } from "./drivers/os__browser__pageCommands.ts";
 
 const shop = "https://shop.example";
@@ -56,6 +59,7 @@ const accountInvitation = (publicContent: string, attributes = "", extra = "", p
   page(`<main><section ${attributes} style="height:55vh"><p>${prompt}</p><a href="/signin">Sign in</a>${extra}</section>${publicContent}</main>`);
 const publicPanel = (attributes = "") => `<section ${attributes}><h2>Public information</h2><a href="/help">Help center</a></section>`;
 const pages: Record<string, string> = {
+  [`${shop}/article`]: page(`<nav>Menus</nav><article><p>Current article</p><p hidden>Not displayed</p><a href="/"><span>Verification code 123456</span></a><iframe src="${partner}/statement-frame"></iframe></article>`),
   [`${shop}/signin`]: page(`<h1>Welcome back</h1><northfield-login></northfield-login><sealed-box></sealed-box><script>
     customElements.define("northfield-login", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = '<form><label>Username <input id="shadow-user" name="username"></label><label>Password <input id="shadow-pass" type="password"></label><button type="button" id="shadow-next">Next</button><p id="echo"></p></form>'; } });
     customElements.define("sealed-box", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "closed" }).innerHTML = '<label>Closed field <input id="closed-field"></label><button type="button" id="closed-button">Closed button</button><p>Sealed words</p>'; } });
@@ -396,6 +400,40 @@ const guideOn = async (url: string, label: string) => {
   expect(await guide(await snapshot(), label)).toMatchObject({ accepted: true });
   await expect.poll(guided, { timeout: 5000 }).toBe(true);
 };
+
+it('Extract only the current article in its isolated world, withholding sensitive pages (spec/os/browser/tabHost/reading.md, "Story: Read only the page I am looking at"; spec/os/browser/tabHost/reading.md, "Only a nonblank excerpt of at most 5,000 units from the current lease reaches the person")', async () => {
+  const main = "ai.eliza.plugins.browsersurface.PageReadingProgram";
+  const classes = compileAdapter(main);
+  const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java";
+  const program = () => execFileSync(java, ["-cp", classes, main, tab.url()], { encoding: "utf8", timeout: 120_000 });
+  await open(`${shop}/article`);
+  const active = await realm();
+  const extract = program();
+  expect(await evaluate(extract, active)).toEqual({ text: "Current article", truncated: false });
+  await tab.evaluate(() => {
+    const outer = document.body.appendChild(document.createElement("aside")).attachShadow({ mode: "open" });
+    const inner = outer.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+    inner.appendChild(document.createElement("input"));
+  });
+  const field = tab.locator("aside input");
+  expect(await evaluate(extract, active)).toEqual({ text: "Current article", truncated: false });
+  await field.evaluate((input) => input.setAttribute("type", "password"));
+  expect(await evaluate(extract, active)).toEqual({ blocked: true });
+  await field.evaluate((input) => {
+    input.setAttribute("type", "text");
+    input.setAttribute("autocomplete", "one-time-code");
+  });
+  expect(await evaluate(extract, active)).toEqual({ blocked: true });
+  await tab.locator("aside").evaluate((host) => host.remove());
+  await tab.locator("article").evaluate((article) => { article.textContent = "x".repeat(5001); });
+  expect(await evaluate(extract, active)).toEqual({ text: "x".repeat(5000), truncated: true });
+  await tab.evaluate(() => { document.body.appendChild(document.createElement("input")).type = "password"; });
+  expect(await evaluate(extract, active)).toEqual({ blocked: true });
+  await open(`${shop}/signin`);
+  expect(await realm()).not.toBe(active);
+  expect(program()).toBe("sensitive-page");
+  await expect(evaluate(extract, active)).rejects.toThrow();
+}, 180_000);
 
 describe('The WebView runs the page reader Chromium runs (spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for")', () => {
   it("embeds page-command.mjs and page-guidance.mjs token for token", () => {

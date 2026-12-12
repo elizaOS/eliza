@@ -77,7 +77,13 @@ module android {
       shareMany: unimplemented,
       setFavorite: unimplemented,
       deletePermittedTrash: unimplemented,
-      changeMany: unimplemented,
+      changeMany: async ({ items }) => ({
+        status: "complete",
+        outcomes: items.map(({ id, revision }) => {
+          const row = find(id)
+          return { id, status: row === undefined ? "unverified" : revision === `r${row.revision}` ? "unchanged" : "stale" }
+        }),
+      }),
       summary: unimplemented,
       list: async ({ before, trashed = false, limit = 24 }) => {
         if (device.malformed) return { items: [{ id: "m1" }], next: "" }
@@ -200,7 +206,7 @@ effect function refusal(call: () => Promise<unknown>) {
     cause instanceof UnconfirmedRow ? `unconfirmed ${cause.method} ${cause.id} ${cause.status}` : cause instanceof Error ? cause.message : String(cause))
 }
 
-it.live("Page my photos with a cursor, trash two, delete only the confirmed trash once, change an album as listed and forget a selected document (spec/os/android/media/catalog.md, \"Story: Page my photos without repeats\"; spec/os/android/media/trash.md, \"Story: Trash or restore the exact items I selected\"; spec/os/android/media/trash.md, \"Story: Delete only the trash I confirmed\"; spec/os/android/media/albums.md, \"Story: Change an album only as listed\"; spec/os/android/files/documentGrants.md, \"Story: Keep only the documents I selected\")", () => effect {
+it.live("Page my photos with a cursor, trash two, reject an overstated batch, delete only the confirmed trash once, change an album as listed and forget a selected document (spec/os/android/media/catalog.md, \"Story: Page my photos without repeats\"; spec/os/android/media/review.md, \"Story: Report only the rows that still match what I approved\"; spec/os/android/media/review.md, \"A reply claims success only when every row is verified\"; spec/os/android/media/trash.md, \"Story: Trash or restore the exact items I selected\"; spec/os/android/media/trash.md, \"Story: Delete only the trash I confirmed\"; spec/os/android/media/albums.md, \"Story: Change an album only as listed\"; spec/os/android/files/documentGrants.md, \"Story: Keep only the documents I selected\")", () => effect {
   const device = phone(5)
   const library = photosClient(photos(device), "DevicePhotos")
 
@@ -213,6 +219,9 @@ it.live("Page my photos with a cursor, trash two, delete only the confirmed tras
   const trashedTwo = try promise(() => library.setTrashed(two, true))
   touch(device, three.id)
   const staleTrash = try refusal(() => library.setTrashed(three, true))
+
+  const currentBatch = try promise(() => library.changeMany("trash", [trashedOne, trashedTwo]))
+  const mixedBatch = try promise(() => library.changeMany("trash", [trashedOne, three]))
 
   const trash = try promise(() => library.list({ trashed: true }))
   const cancelled = try promise(() => library.prepareDeleteTrash({ items: trash.items }))
@@ -250,6 +259,8 @@ it.live("Page my photos with a cursor, trash two, delete only the confirmed tras
       pages: [first, second, last].map((page) => [page.items.map((row) => row.id), page.next]),
       trashedRows: [trashedOne, trashedTwo].map((row) => [row.id, row.status, row.revision, row.trashed]),
       staleTrash,
+      currentBatch,
+      mixedBatch,
       trash: trash.items.map((row) => row.id),
       cancelled: cancelled.count,
       cancelledUse,
@@ -275,6 +286,8 @@ it.live("Page my photos with a cursor, trash two, delete only the confirmed tras
       pages: [[["m1", "m2"], "m2"], [["m3", "m4"], "m4"], [["m5"], null]],
       trashedRows: [["m1", "trashed", "r2", true], ["m2", "trashed", "r2", true]],
       staleTrash: "unconfirmed setTrashed m3 stale",
+      currentBatch: { status: "complete", outcomes: [{ id: "m1", status: "unchanged" }, { id: "m2", status: "unchanged" }] },
+      mixedBatch: { status: "partial", outcomes: [{ id: "m1", status: "unchanged" }, { id: "m3", status: "stale" }] },
       trash: ["m1", "m2"],
       cancelled: 2,
       cancelledUse: "Delete confirmation expired. Review trash again.",

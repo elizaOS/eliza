@@ -3,8 +3,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { entry, recall, store } from "../cache.ts";
 import { cacheDirectory, type TargetLang } from "../config.ts";
-import { sameEntries } from "../gen-fast.ts";
-import { effectAdapterTs } from "../gen/effect-ts.ts";
+import { sameEntries } from "./stamps.ts";
+import { effectAdapterTs, everyKindsTs } from "../gen/effect-ts.ts";
 import { reactHook } from "../gen/react.ts";
 import { plainStoreTs } from "../gen/store-ts.ts";
 import { effectAdapterVibe } from "../gen/vibe.ts";
@@ -89,6 +89,8 @@ function emitTsOwner(ctx: EmitContext): EmitResult {
       const hook = reactHook(name, spec.file, model.ts, ctx.owner.runtime, isVibe ? "vibelang" : "ts");
       if (hook) files.push({ path: `${name}.react.ts`, content: hook });
     }
+    const kindsFile = everyKindsTs(name, spec.file, ctx.held?.get(name));
+    if (kindsFile) files.push({ path: `${name}.kinds.ts`, content: kindsFile });
   }
 
   return { files };

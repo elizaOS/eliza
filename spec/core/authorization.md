@@ -188,7 +188,7 @@ pure def lawBlankGateRoleRemainsAMembership(userRoles: Set[str]): bool =
 
 ### Trusted ownership and deliberate grants determine resolved roles
 
-Canonical ownership and verified owner linkage are checked before stored grants. A stored owner grant requires manual provenance. Connector-admin grants require a current whitelist match. Only connector-stamped live metadata participates in the live match. Connector-admin status alone does not grant private-owner disclosure.
+Canonical ownership and verified owner linkage are checked before stored grants. When a room has no world, an action or provider can still recognize a configured owner by the sender's matching UUID or verified principal binding. A missing world grants no other sender that authority. A failed lookup never serves as evidence of ownership. A stored owner grant requires manual provenance. Connector-admin grants require a current whitelist match. Only connector-stamped live metadata participates in the live match. Connector-admin status alone does not grant private-owner disclosure.
 
 ```quint
 type GrantSource = Manual | ConnectorAdmin | CanonicalOwner | UnknownGrant

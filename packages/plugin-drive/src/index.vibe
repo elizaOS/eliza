@@ -5,22 +5,20 @@ import { agentDriveClient, cloudLinkOf, cloudLinkTransport, driveChangesAdmitted
 import { driveAccessProvider, driveRecentContextProvider, readDriveAccessContext, readDriveRecentContext } from "./agent/providers.vibe"
 import { buildPromotedDriveReadActions, driveContext, driveReadAction } from "./agent/read-actions.vibe"
 import {
-  DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, DRIVE_RECENT_MAX_ITEMS, buildDriveApprovalCard, canonicalDriveApprovalDigest,
-  evaluateDrivePolicy, formatStorageBytes, isHostOwnerConfirmed, isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
+  DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, DRIVE_RECENT_MAX_ITEMS,
+  evaluateDrivePolicy, formatStorageBytes, isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
   sanitizeDriveLabel, toldOwner, truncateUtf8, utf8ByteLength, wrapUntrustedDriveData,
   type DriveApprovalBinding, type DriveApprovalRequest,
 } from "./agent/safety.vibe"
-import { buildPromotedDriveWriteActions, driveEditAction, driveOrganizeAction, driveShareAction } from "./agent/write-actions.vibe"
+import { buildPromotedDriveWriteActions, runApprovedDriveAction, driveEditAction, driveOrganizeAction, driveShareAction } from "./agent/write-actions.vibe"
 
 export {
   DRIVE_MAX_LIST_ITEMS,
   DRIVE_MAX_TEXT_BYTES,
   DRIVE_RECENT_MAX_ITEMS,
   agentDriveClient,
-  buildDriveApprovalCard,
   buildPromotedDriveReadActions,
   buildPromotedDriveWriteActions,
-  canonicalDriveApprovalDigest,
   cloudLinkOf,
   cloudLinkTransport,
   driveAccessProvider,
@@ -33,12 +31,12 @@ export {
   driveShareAction,
   evaluateDrivePolicy,
   formatStorageBytes,
-  isHostOwnerConfirmed,
   isOwnerAloneTurn,
   matchDriveAccount,
   observeDriveGrants,
   readDriveAccessContext,
   readDriveRecentContext,
+  runApprovedDriveAction,
   refusedFromFailure,
   refusedFromGrantReason,
   sanitizeDriveLabel,

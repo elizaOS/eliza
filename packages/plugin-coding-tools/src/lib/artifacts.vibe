@@ -1,7 +1,8 @@
 // spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { truncateWellFormed } from "@elizaos/core"
-import { canCreateArtifact, canReadArtifactPage, createArtifact, initial as initialShellSession, readArtifactPage } from "../../gen/codingTools__shellSession.effect.vibe"
-import { newUuid, sha256Hex } from "./security.vibe"
+import { canReadArtifactPage, createArtifact, initial as initialShellSession } from "../../gen/codingTools__shellSession.effect.vibe"
+import { isProtectedSegment, newUuid, sha256Hex } from "./security.vibe"
+import { lineCount } from "./format.vibe"
 
 module node {
   import * as fs from "node:fs/promises"
@@ -19,9 +20,32 @@ module node {
     return full
   }
 
-  export async function readArtifactFile(filePath: string): Promise<string | undefined> {
+  export function artifactIndex(text: string, stride: number) {
+    const offsets = [{ char: 0, byte: 0 }]
+    for (let index = stride; index < text.length; index += stride) {
+      const char = text.charCodeAt(index) >= 0xdc00 && text.charCodeAt(index) <= 0xdfff ? index - 1 : index
+      const last = offsets[offsets.length - 1]
+      offsets.push({ char, byte: last.byte + Buffer.byteLength(text.slice(last.char, char)) })
+    }
+    offsets.push({ char: text.length, byte: Buffer.byteLength(text) })
+    return offsets
+  }
+
+  export async function readArtifactFile(filePath: string, byte: number, length: number): Promise<string | undefined> {
     try {
-      return await fs.readFile(filePath, "utf8")
+      const file = await fs.open(filePath, "r")
+      try {
+        const buf = Buffer.allocUnsafe(length)
+        let position = 0
+        while (position < length) {
+          const { bytesRead } = await file.read(buf, position, length - position, byte + position)
+          if (bytesRead === 0) return undefined
+          position += bytesRead
+        }
+        return buf.toString("utf8")
+      } finally {
+        await file.close()
+      }
     } catch {
       return undefined
     }
@@ -31,40 +55,49 @@ module node {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 
-  export async function snapshotDirectoryFiles(root: string, maxEntries = 2000): Promise<Map<string, string>> {
-    const map = new Map<string, string>()
+  export async function snapshotDirectoryFiles(root: string, blocked: ReadonlySet<string>, protectedSegment: (name: string) => boolean, maxEntries = 2000) {
+    const files = new Map<string, string>()
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".spec-cache"])
+    let complete = true
+    let visited = 0
     async function walk(current: string): Promise<void> {
-      if (map.size >= maxEntries) return
       let entries: readonly { readonly name: string; isDirectory(): boolean; isFile(): boolean }[]
       try {
         entries = await fs.readdir(current, { withFileTypes: true, encoding: "utf8" })
       } catch {
+        complete = false
         return
       }
+      const pending: Promise<void>[] = []
       for (const entry of entries) {
-        if (map.size >= maxEntries) return
-        if (excluded.has(entry.name)) continue
+        if (excluded.has(entry.name) || protectedSegment(entry.name)) continue
         const full = path.join(current, entry.name)
-        const rel = path.relative(root, full).split(path.sep).join("/")
+        if (blocked.has(full)) continue
+        if (visited >= maxEntries) {
+          complete = false
+          break
+        }
+        visited++
         if (entry.isDirectory()) {
+          await Promise.all(pending.splice(0))
           await walk(full)
         } else if (entry.isFile()) {
-          try {
-            const st = await fs.stat(full)
-            map.set(rel, `${st.size}:${Math.trunc(st.mtimeMs)}`)
-          } catch {
-            continue
-          }
+          const rel = path.relative(root, full).split(path.sep).join("/")
+          pending.push(fs.lstat(full).then((st) => {
+            if (st.isFile()) files.set(rel, `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`)
+            else complete = false
+          }, () => { complete = false }))
+          if (pending.length === 8) await Promise.all(pending.splice(0))
         }
       }
+      await Promise.all(pending)
     }
     await walk(root)
-    return map
+    return { files, complete }
   }
 }
 
-import { artifactBaseDir, readArtifactFile, removeArtifactDir, snapshotDirectoryFiles, writeArtifactFile } from node
+import { artifactBaseDir, artifactIndex, readArtifactFile, removeArtifactDir, snapshotDirectoryFiles, writeArtifactFile } from node
 
 export interface FileReadReferenceEntry {
   readonly token: string
@@ -74,17 +107,43 @@ export interface FileReadReferenceEntry {
   readonly issuedAt: number
 }
 
-const fileReadRefs = new Map<string, FileReadReferenceEntry>()
+interface OutputScope {
+  readonly refs: Map<string, FileReadReferenceEntry>
+  readonly artifacts: Map<string, ShellOutputArtifact & { readonly index: Record<ShellOutputArtifactStream, ArtifactIndex> }>
+}
+
+const scopes = new WeakMap<object, OutputScope>()
+const standalone = {}
+
+function outputScope(runtime: object = standalone): OutputScope {
+  let scope = scopes.get(runtime)
+  if (!scope) {
+    scope = { refs: new Map(), artifacts: new Map() }
+    scopes.set(runtime, scope)
+  }
+  return scope
+}
+
+export async function clearRuntimeOutputs(runtime: object): Promise<void> {
+  const scope = scopes.get(runtime)
+  if (!scope) return
+  scopes.delete(runtime)
+  await Promise.all(Array.from(scope.artifacts.values(), (artifact) => removeArtifactDir(artifact.directory)))
+}
+
 const MAX_FILE_READ_REFS = 512
 
 export function publishFileReadReference(input: {
+  readonly runtime?: object
   readonly conversationId: string
   readonly filePath: string
   readonly revision: string
   readonly now?: number
 }): string {
+  const fileReadRefs = outputScope(input.runtime).refs
   const digest = sha256Hex(`${input.conversationId}\0${input.filePath}\0${input.revision}`)
   const token = `file:${digest}`
+  fileReadRefs.delete(token)
   if (fileReadRefs.size >= MAX_FILE_READ_REFS) {
     const oldest = fileReadRefs.keys().next().value
     if (typeof oldest === "string") fileReadRefs.delete(oldest)
@@ -100,18 +159,20 @@ export function publishFileReadReference(input: {
 }
 
 export function resolveFileReadReference(input: {
+  readonly runtime?: object
   readonly conversationId: string
   readonly token: string
 }): FileReadReferenceEntry | undefined {
   if (!/^file:[a-f0-9]{64}$/.test(input.token)) return undefined
-  const entry = fileReadRefs.get(input.token)
+  const entry = outputScope(input.runtime).refs.get(input.token)
   if (!entry || entry.conversationId !== input.conversationId) return undefined
   return entry
 }
 
-export function invalidateFileReadReferences(conversationId: string, filePath: string): void {
+export function invalidateFileReadReferences(conversationId: string, filePath?: string, runtime?: object): void {
+  const fileReadRefs = outputScope(runtime).refs
   for (const [token, entry] of fileReadRefs) {
-    if (entry.conversationId === conversationId && entry.filePath === filePath) {
+    if (entry.conversationId === conversationId && (filePath === undefined || entry.filePath === filePath)) {
       fileReadRefs.delete(token)
     }
   }
@@ -155,17 +216,15 @@ export interface ShellOutputArtifactPage {
 const DEFAULT_ARTIFACT_TTL_MS = 30 * 60 * 1000
 const ARTIFACT_PAGE_DEFAULT_CHARS = 12_000
 const ARTIFACT_PAGE_MAX_CHARS = 20_000
-const artifactRegistry = new Map<string, ShellOutputArtifact>()
+const ARTIFACT_INDEX_STRIDE = 4096
+type ArtifactIndex = ReturnType<typeof artifactIndex>
 
-function measureStream(text: string): ShellStreamMetrics {
-  return {
-    bytes: new TextEncoder().encode(text).byteLength,
-    lines: text.length === 0 ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0),
-    chars: text.length,
-  }
+function measureStream(text: string, index: ArtifactIndex): ShellStreamMetrics {
+  return { bytes: index[index.length - 1].byte, lines: lineCount(text, true), chars: text.length }
 }
 
 export async function persistShellOutputArtifact(options: {
+  readonly runtime?: object
   readonly conversationId: string
   readonly stdout: string
   readonly stderr: string
@@ -173,6 +232,7 @@ export async function persistShellOutputArtifact(options: {
   readonly ttlMs?: number
   readonly now?: number
 }): Promise<ShellOutputArtifact> {
+  const artifactRegistry = outputScope(options.runtime).artifacts
   const now = options.now ?? Date.now()
   for (const [handle, item] of artifactRegistry) {
     if (item.expiresAt <= now) {
@@ -192,6 +252,7 @@ export async function persistShellOutputArtifact(options: {
   }
   const contentRevision = sha256Hex(`${options.stdout}\0${options.stderr}`).slice(0, 16)
   const ttl = Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
+  const index = { stdout: artifactIndex(options.stdout, ARTIFACT_INDEX_STRIDE), stderr: artifactIndex(options.stderr, ARTIFACT_INDEX_STRIDE) }
   const artifact: ShellOutputArtifact = {
     handle,
     conversationId: options.conversationId,
@@ -201,15 +262,16 @@ export async function persistShellOutputArtifact(options: {
     stdoutPath: stdoutPath.value,
     stderrPath: stderrPath.value,
     source: {
-      stdout: measureStream(options.stdout),
-      stderr: measureStream(options.stderr),
+      stdout: measureStream(options.stdout, index.stdout),
+      stderr: measureStream(options.stderr, index.stderr),
     },
   }
-  artifactRegistry.set(handle, artifact)
+  artifactRegistry.set(handle, { ...artifact, index })
   return artifact
 }
 
 export async function readShellOutputArtifactPage(options: {
+  readonly runtime?: object
   readonly conversationId: string
   readonly handle: string
   readonly stream: ShellOutputArtifactStream
@@ -219,6 +281,7 @@ export async function readShellOutputArtifactPage(options: {
   readonly now?: number
 }): Promise<{ readonly ok: true; readonly page: ShellOutputArtifactPage } | { readonly ok: false; readonly message: string }> {
   const now = options.now ?? Date.now()
+  const artifactRegistry = outputScope(options.runtime).artifacts
   const artifact = artifactRegistry.get(options.handle)
   if (!artifact || artifact.conversationId !== options.conversationId || !options.handle.startsWith(`${options.kind ?? "shell"}_`)) {
     return { ok: false, message: `unknown shell output artifact handle: ${options.handle}` }
@@ -228,24 +291,26 @@ export async function readShellOutputArtifactPage(options: {
     await removeArtifactDir(artifact.directory)
     return { ok: false, message: `shell output artifact expired: ${options.handle}` }
   }
-  const raw = await readArtifactFile(options.stream === "stdout" ? artifact.stdoutPath : artifact.stderrPath)
+  const totalChars = artifact.source[options.stream].chars
+  const offset = options.offset ?? 0
+  const limit = Math.min(options.limit ?? ARTIFACT_PAGE_DEFAULT_CHARS, ARTIFACT_PAGE_MAX_CHARS)
+  const specSize = Math.min(Math.max(1, totalChars), 10_000)
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(limit) || offset > totalChars ||
+    !canReadArtifactPage(createArtifact(initialShellSession, specSize), Math.min(offset, specSize), limit)) {
+    return { ok: false, message: "expected an offset within the output and a positive page limit" }
+  }
+  const index = artifact.index[options.stream]
+  const begin = index[Math.floor(offset / ARTIFACT_INDEX_STRIDE)]
+  const end = index[Math.ceil((offset + limit + 1) / ARTIFACT_INDEX_STRIDE)] ?? index[index.length - 1]
+  const raw = await readArtifactFile(options.stream === "stdout" ? artifact.stdoutPath : artifact.stderrPath, begin.byte, end.byte - begin.byte)
   if (raw === undefined) {
     return { ok: false, message: `shell output artifact stream missing: ${options.handle}` }
   }
-  const offset = Math.max(0, Math.floor(options.offset ?? 0))
-  const limit = Math.min(Math.max(1, Math.floor(options.limit ?? ARTIFACT_PAGE_DEFAULT_CHARS)), ARTIFACT_PAGE_MAX_CHARS)
-  const specSize = Math.min(Math.max(1, raw.length), 10_000)
-  const specOffset = Math.min(offset, specSize)
-  if (canCreateArtifact(initialShellSession, specSize)) {
-    const withArt = createArtifact(initialShellSession, specSize)
-    if (canReadArtifactPage(withArt, specOffset, limit)) {
-      readArtifactPage(withArt, specOffset, limit)
-    }
-  }
-  const rest = raw.slice(offset)
+  const rest = raw.slice(offset - begin.char)
   const truncated = truncateWellFormed(rest, limit)
   const firstCodePoint = rest.codePointAt(0)
   const content = truncated.length === 0 && firstCodePoint !== undefined && firstCodePoint > 0xffff ? String.fromCodePoint(firstCodePoint) : truncated
+  if (!content.isWellFormed()) return { ok: false, message: "use the next offset provided by the previous page" }
   const nextOffset = offset + content.length
   return {
     ok: true,
@@ -254,8 +319,8 @@ export async function readShellOutputArtifactPage(options: {
       stream: options.stream,
       offset,
       nextOffset,
-      totalChars: raw.length,
-      hasMore: nextOffset < raw.length,
+      totalChars,
+      hasMore: nextOffset < totalChars,
       content,
       contentRevision: artifact.contentRevision,
       expiresAt: artifact.expiresAt,
@@ -264,12 +329,14 @@ export async function readShellOutputArtifactPage(options: {
 }
 
 export function renewShellOutputArtifactLease(options: {
+  readonly runtime?: object
   readonly conversationId: string
   readonly handle: string
   readonly ttlMs?: number
   readonly now?: number
 }): { readonly ok: true; readonly expiresAt: number } | { readonly ok: false; readonly message: string } {
   const now = options.now ?? Date.now()
+  const artifactRegistry = outputScope(options.runtime).artifacts
   const artifact = artifactRegistry.get(options.handle)
   if (!artifact || artifact.conversationId !== options.conversationId || artifact.expiresAt <= now) {
     return { ok: false, message: `artifact unavailable: ${options.handle}` }
@@ -280,9 +347,11 @@ export function renewShellOutputArtifactLease(options: {
 }
 
 export async function deleteShellOutputArtifact(options: {
+  readonly runtime?: object
   readonly conversationId: string
   readonly handle: string
 }): Promise<boolean> {
+  const artifactRegistry = outputScope(options.runtime).artifacts
   const artifact = artifactRegistry.get(options.handle)
   if (!artifact || artifact.conversationId !== options.conversationId) return false
   artifactRegistry.delete(options.handle)
@@ -293,34 +362,39 @@ export async function deleteShellOutputArtifact(options: {
 export interface LocalWorkspaceDeltaObservation {
   readonly root: string
   readonly before: Map<string, string>
+  readonly complete: boolean
+  readonly blocked: ReadonlySet<string>
 }
 
 export interface WorkspaceDeltaSummary {
+  readonly complete: boolean
   readonly created: readonly string[]
   readonly modified: readonly string[]
   readonly deleted: readonly string[]
 }
 
-export async function beginLocalWorkspaceDeltaObservation(root: string): Promise<LocalWorkspaceDeltaObservation> {
-  const before = await snapshotDirectoryFiles(root)
-  return { root, before }
+export async function beginLocalWorkspaceDeltaObservation(root: string, blockedPaths: readonly string[] = []): Promise<LocalWorkspaceDeltaObservation> {
+  const blocked = new Set(blockedPaths)
+  const { files, complete } = await snapshotDirectoryFiles(root, blocked, isProtectedSegment)
+  return { root, before: files, complete, blocked }
 }
 
 export async function finishLocalWorkspaceDeltaObservation(obs: LocalWorkspaceDeltaObservation): Promise<WorkspaceDeltaSummary> {
-  const after = await snapshotDirectoryFiles(obs.root)
+  const { files: after, complete } = await snapshotDirectoryFiles(obs.root, obs.blocked, isProtectedSegment)
   const created: string[] = []
   const modified: string[] = []
   const deleted: string[] = []
   for (const [rel, sig] of after) {
     const prev = obs.before.get(rel)
-    if (prev === undefined) created.push(rel)
-    else if (prev !== sig) modified.push(rel)
+    if (prev === undefined) {
+      if (obs.complete) created.push(rel)
+    } else if (prev !== sig) modified.push(rel)
   }
   for (const rel of obs.before.keys()) {
-    if (!after.has(rel)) deleted.push(rel)
+    if (complete && !after.has(rel)) deleted.push(rel)
   }
   created.sort()
   modified.sort()
   deleted.sort()
-  return { created, modified, deleted }
+  return { created, modified, deleted, complete: obs.complete && complete }
 }

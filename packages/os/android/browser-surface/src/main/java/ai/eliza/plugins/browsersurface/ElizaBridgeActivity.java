@@ -1,3 +1,4 @@
+// spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"
 package ai.eliza.plugins.browsersurface;
 
 import android.os.Bundle;

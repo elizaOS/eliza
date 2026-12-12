@@ -1300,6 +1300,7 @@ it.live('An automation runs at its reviewed local time or records why it skipped
   const recorded = try rig.client.executions(receipt.workflowId)
   const rearmed = rig.wakeups.get(key)
   try check(() => assert.deepStrictEqual([recorded.map((found) => [found.occurrence?.status, found.occurrence?.scheduledAt]), (rearmed?.dueAt ?? 0) > Date.now()],
+    // spec/core/occurrenceWindow.md, "Story: Record a late occurrence as missed"
     [[["missed", new Date(whileDown).toISOString()], ["missed", new Date(midnight - 86_400_000).toISOString()]], true]))
 })
 

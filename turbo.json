@@ -248,6 +248,7 @@
     },
     "//#test": {
       "dependsOn": [
+        "//#build",
         "//#gen",
         "^build"
       ],

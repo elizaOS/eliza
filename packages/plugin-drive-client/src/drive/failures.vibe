@@ -25,6 +25,8 @@ export type DriveClientFailureKind =
   | "capability-missing"
   | "revision-conflict"
   | "export-too-large"
+  | "content-too-large"
+  | "service-unavailable"
   | "abuse-warning"
   | "rate-limited"
   | "changes-off"
@@ -37,6 +39,8 @@ const failureKindNames = {
   DriveCapabilityMissing: "capability-missing",
   DriveRevisionConflict: "revision-conflict",
   DriveExportTooLarge: "export-too-large",
+  DriveContentTooLarge: "content-too-large",
+  DriveServiceUnavailable: "service-unavailable",
   DriveAbuseWarning: "abuse-warning",
   DriveRateLimited: "rate-limited",
   DriveChangesOff: "changes-off",

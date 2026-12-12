@@ -1,10 +1,11 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"; spec/agent/conversation/planning.md, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
 import { assert, it } from "@effect/vitest"
-import { ChannelType, compactHistory, compactionCheckpointCacheKey, OWNER_EXCLUSIVE_DISCLOSURE_GATE, stringToUuid, type Action, type Memory, type Provider, type UUID } from "@elizaos/core"
+import { ChannelType, compactHistory, compactionCheckpointCacheKey, OWNER_EXCLUSIVE_DISCLOSURE_GATE, processEnv, promoteSubactionsToActions, stringToUuid, type Action, type Memory, type Provider, type UUID } from "@elizaos/core"
 import { configurePlannerProfile } from "../src/index.vibe"
 import type { AgentTurnProcessingOptions } from "../src/conversation/message-service.vibe"
 import { pathEMetaTools, runActionTool, validateDeviceOperation } from "../src/conversation/planner-profile.vibe"
-import { plannerTools, offeredActions } from "../src/conversation/planning.vibe"
+import { plannerTools, offeredActions, turnNotes } from "../src/conversation/planning.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
@@ -15,6 +16,154 @@ import { answerOf, call, cloudFake, deviceKey, host, startInProcess, type InProc
 
 const planning = "spec/agent/conversation/planning.md"
 const contextSpec = "spec/core/context.md"
+
+it.live(`An owner's coding turn uses the launch tools once and replays only their bounded model evidence (${planning}, "Story: Ask the agent to do something and hear what happened"; ${planning}, "An identical call runs at most once per model response, and a settled effect is never repeated in the turn"; ${planning}, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const revisions: string[] = []
+  const token = "ct_confirm_abcdefghijklmnopqrstuvwx"
+  const tool: Action = {
+    name: "PROJECT_CHANGE",
+    description: "Submit a revision for verification.",
+    contexts: ["code"],
+    roleGate: { minRole: "ADMIN" },
+    parameters: [{ name: "revision", description: "Project revision.", required: true, schema: { type: "string" } }],
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options, callback) => {
+      const params = options?.parameters
+      const revision = String(typeof params === "object" && params !== null && "revision" in params ? params.revision : "")
+      if (revision === "approval") {
+        await callback?.({ source: "coding-tools", text: `Reply with confirm ${token}` })
+        return { success: false, text: "Approval required.", data: { needsOwnerConfirmation: true, executionStatus: "not_started" } }
+      }
+      revisions.push(revision)
+      return {
+        success: true, text: "Checked " + revision + "🌐".repeat(3200),
+        data: { local: "PRIVATE_WORKSPACE_PATH" },
+        promptDataMode: "replace-data", promptData: { output_artifact_handle: "artifact-4" },
+        verification: { kind: "test", status: "passed", exitCode: 0 },
+      }
+    },
+  }
+  try Effect.sync(() => turnNotes.set(tool, (_runtime, message) => message.content.text === "confirm " + token ? "Resume operation 448." : undefined))
+  const operations = promoteSubactionsToActions({
+    ...tool, name: "PROJECT_TOOLS", private: true,
+    parameters: [{ name: "action", description: "Operation.", required: true, schema: { type: "string", enum: ["scan"] } }],
+  }, { namePrefix: "PROJECT" })
+  const coding: AgentPlugin = {
+    name: "project-review",
+    description: "Project verification.",
+    actions: [tool, { ...tool, name: "INTERNAL_PROJECT", private: true }, ...operations],
+    providers: [{
+      name: "CURRENT_REVISION", contexts: ["code"], roleGate: { minRole: "ADMIN" },
+      get: async () => ({ text: "Current revision is b1234" }),
+    }, {
+      name: "BUILD_NOTES", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
+      get: async () => ({ text: "Check run 448" }),
+    }, {
+      name: "screen", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
+      get: async () => ({ text: "Build display 12" }),
+    }, {
+      name: "RESTRICTED_NOTES", contexts: ["code"], dynamic: true, contextGate: { roleGate: { noneOf: ["OWNER"] } },
+      get: async () => ({ text: "Restricted notes" }),
+    }],
+    init: async (_config, runtime) => configurePlannerProfile(runtime, {
+      coreTools: [tool.name, "PROJECT_SCAN"],
+      liveContextScopes: [{ name: "build_notes", ownerExclusive: false, read: () => "Unrelated custom scope" }],
+    }),
+  }
+  const launch = {
+    backend: { kind: "cloud" as const, origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+    load: [coding.name], allowed: ["REPLY", "IGNORE", "NONE", tool.name, "INTERNAL_PROJECT", "PROJECT_TOOLS", "PROJECT_SCAN"],
+  }
+  const setup = { frame: { credential: { version: 1, value: deviceKey } }, bundled: new Map([[coding.name, coding]]), modules: builtinModuleFactories }
+  const owner = try startInProcess({ ...setup, launch: { ...launch, callerRole: "owner" } })
+  const { id } = try openConversation(owner)
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: tool.name, arguments: { revision: "b1234" } },
+      { name: tool.name, arguments: [] },
+      { name: "get_live_context", arguments: { scopes: ["BUILD_NOTES", "screen", "build_notes"] } },
+      { name: "run_action", arguments: { action: tool.name.toLowerCase(), args: { revision: "b1234" } } }),
+    text("[answer] The revision passed."),
+    toolCalls("", { name: tool.name, arguments: { revision: "検".repeat(6400) } }),
+    text("[answer] The next revision passed."),
+    text("[answer] Both revisions passed."),
+  ))
+  try sendMessage(owner, id, "Check the current revision once.")
+  try sendMessage(owner, id, "Check the next revision.")
+  try sendMessage(owner, id, "Summarize the checks. Reference " + token)
+  const sent = completionsOf(cloud)
+  const liveTool = (request: typeof sent[number] | undefined) => JSON.stringify(request?.tools?.find((item) => item.function.name === "get_live_context") ?? {})
+  const ownerTool = liveTool(sent[0])
+  const visible = JSON.stringify(sent[1]?.messages.filter(({ role }) => role === "tool"))
+  const replay = JSON.stringify(sent.at(-1)?.messages)
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", { name: tool.name, arguments: { revision: "approval" } }),
+    text("[answer] Approval required."),
+    text(JSON.stringify({ reply: "Approval required.", told: [{ point: 1, sentence: "Approval required." }] })),
+  ))
+  const approval = try sendMessage(owner, id, "Request approval for the cleanup.")
+  try Effect.sync(() => cloud.replaceScript(text("[answer] Waiting for the next action.")))
+  try sendMessage(owner, id, "confirm " + token)
+  const confirmation = JSON.stringify(completionsOf(cloud).at(-1)?.messages)
+  try Effect.sync(() => cloud.replaceScript(text("[answer] No new action.")))
+  try sendMessage(owner, id, "Show the latest status.")
+  const ownerOnly = approval.text.includes(token) && !JSON.stringify(completionsOf(cloud)).includes(token)
+  const transient = confirmation.includes("Resume operation 448.") && !JSON.stringify(completionsOf(cloud).at(-1)?.messages).includes("Resume operation 448.")
+  const offered = () => completionsOf(cloud).at(-1)?.tools?.map((item) => item.function.name).filter((name) => name.startsWith("PROJECT_")) ?? []
+  const denied = try scoped(effect {
+    const env = processEnv()
+    try acquireRelease(Effect.sync(() => {
+      const original = env.ELIZA_ACTION_ALLOWLIST
+      env.ELIZA_ACTION_ALLOWLIST = JSON.stringify(["REPLY", "IGNORE", "NONE", "PROJECT_SCAN"])
+      return original
+    }), (original) => Effect.sync(() => {
+      if (original === undefined) delete env.ELIZA_ACTION_ALLOWLIST
+      else env.ELIZA_ACTION_ALLOWLIST = original
+    }))
+    const before = completionsOf(cloud).length
+    try Effect.sync(() => cloud.replaceScript(text("Ready."), text("[answer] No available check.")))
+    try call(owner, { method: "POST", path: "/api/turns/warm" })
+    for (let waited = 0; waited < 5000 && completionsOf(cloud).length === before; waited += 20) try Effect.sleep(20)
+    assert.equal(completionsOf(cloud).length, before + 1)
+    const warm = offered()
+    try sendMessage(owner, id, "Which checks can you run now?")
+    return { warm, turn: offered(), catalog: JSON.stringify(completionsOf(cloud).at(-1)?.messages).includes("Current revision is b1234") }
+  })
+  try Effect.sync(() => {
+    owner.agent.runtime.setSetting("ELIZA_OWNER_CONTACTS_JSON", "{")
+    cloud.replaceScript(text("[answer] Ownership unavailable."))
+  })
+  try sendMessage(owner, id, "Can you verify the project now?")
+  const unresolved = offered()
+  const member = try startInProcess({ ...setup, launch: { ...launch, callerRole: "user" } })
+  const other = try openConversation(member)
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", { name: "get_live_context", arguments: { scopes: ["CURRENT_REVISION", "BUILD_NOTES", "build_notes", "screen"] } }),
+    text("[answer] No revision available."),
+  ))
+  try sendMessage(member, other.id, "Check the current revision.", { activeContexts: ["code"], role: "OWNER" })
+  const unprivileged = completionsOf(cloud).at(-1)
+  const memberContext = JSON.stringify(unprivileged?.messages.filter(({ role }) => role === "tool") ?? [])
+  try Effect.try(() => assert.deepStrictEqual({
+    denied, unresolved, promoted: sent[0]?.tools?.some((entry) => entry.function.name === "PROJECT_SCAN"),
+    revisions: revisions.map((value) => value.slice(0, 5)),
+    context: JSON.stringify(sent[0]?.messages).includes("Current revision is b1234") && visible.includes("Check run 448"),
+    discoverable: ownerTool.includes("BUILD_NOTES") && !/CURRENT_REVISION|RESTRICTED_NOTES|Check run 448/.test(ownerTool),
+    stable: ownerTool === liveTool(sent.at(-1)),
+    memberDiscovery: liveTool(unprivileged).includes("BUILD_NOTES"),
+    registered: visible.includes("Build display 12") && !visible.includes("Unrelated custom scope"),
+    noShadow: memberContext.includes("denied_for_role_or_audience") && !/Unrelated custom scope|Build display 12|Check run 448/.test(memberContext),
+    privateParent: JSON.stringify(sent[0]?.tools).includes("INTERNAL_PROJECT"),
+    compact: visible.includes("artifact-4") && visible.includes("passed") && !visible.includes("PRIVATE_WORKSPACE_PATH"),
+    bounded: !replay.includes("検".repeat(6000)) && !replay.includes(token),
+    ownerOnly, transient, private: !JSON.stringify(unprivileged?.messages).includes("Current revision is b1234"),
+    offeredToMember: unprivileged?.tools?.some((item) => item.function.name === tool.name),
+  }, {
+    denied: { warm: [], turn: [], catalog: false }, unresolved: [], promoted: true,
+    discoverable: true, stable: true, memberDiscovery: false,
+    revisions: ["b1234", "検検検検検"], context: true, registered: true, noShadow: true, privateParent: false, compact: true, bounded: true, ownerOnly: true, transient: true, private: true, offeredToMember: false,
+  }))
+}, 120_000)
 
 const completionsOf = (cloud: CloudFake) =>
   cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body as {

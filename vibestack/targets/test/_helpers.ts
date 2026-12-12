@@ -85,16 +85,15 @@ export async function typecheckSpecsWithQuint(
   let mainTyped: any;
   for (const s of specs) {
     const input = path.join(dir, `${s.name}.qnt`);
-    const out = path.join(dir, `${s.name}.ir.json`);
-    const loaded = await quintCli.load(options?.passMain ? { input, out, main: s.name } : { input, out });
+    const loaded = await quintCli.load({ input, verbosity: 0, main: options?.passMain ? s.name : undefined });
     const parsed = await loaded.asyncChain(quintCli.parse);
     const typed = await parsed.asyncChain(quintCli.typecheck);
-    quintReporting.writeOutputToJson(out, typed.isRight() ? typed.value : typed.value.stage);
+    const ir = quintReporting.outputJson(typed.isRight() ? typed.value : typed.value.stage);
     if (!typed.isRight()) {
-      throw new Error(`Quint typecheck failed for ${s.name}: ${fs.readFileSync(out, "utf8")}`);
+      throw new Error(`Quint typecheck failed for ${s.name}: ${ir}`);
     }
     if (options?.mainModule && s.name === options.mainModule) mainTyped = typed.value;
-    irs.set(s.name, parseIrJson(fs.readFileSync(out, "utf8")));
+    irs.set(s.name, parseIrJson(ir));
   }
   return { irs, mainTyped };
 }

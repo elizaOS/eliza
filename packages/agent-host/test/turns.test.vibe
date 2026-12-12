@@ -892,7 +892,7 @@ it.live(`Two brief changes in one response run one after the other and each repo
     changed: "Your briefs leave out goals and routines.",
     changes: { hidden: ["goals", "routines"], said: ["Your briefs leave out goals.", "Your briefs leave out goals and routines."], together: 1 },
     read: "Here is your brief.", readsTogether: 2,
-    mixed: "Briefed and hid reminders.", mixedTogether: 2, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
+    mixed: "Briefed and hid reminders.", mixedTogether: 1, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
   }))
 })
 
