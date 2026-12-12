@@ -105,6 +105,9 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
         if (Option.isNone(decoded)) {
           return refused(400, "GOALS_IMPORT_INVALID", "Goal import requires goalId and title, with optional goalStatus and goalReview.")
         }
+        if (decoded.value.goalId.trim() === "" || decoded.value.title.trim() === "") {
+          return refused(400, "GOALS_IMPORT_INVALID", "Goal import requires a non-blank goalId and title.")
+        }
         const row: GoalViewRow = {
           ownerId,
           goalId: decoded.value.goalId.trim(),
