@@ -1,0 +1,56 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"
+import { assert, it } from "@effect/vitest"
+import { requireConfirmationPromise } from "../src/utils/confirmation.vibe"
+import { stringToUuidOrThrow as stringToUuid } from "../src/utils/string-to-uuid.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+
+it("a confirmation reply cannot settle a different action whose name and pending key share a colon boundary (spec/core/confirmation.md, \"Story: Settle an explicit confirmation from the user's reply\")", async () => {
+  const cache = new Map<string, unknown>()
+  const runtime = {
+    getCache: async (key: string) => cache.get(key),
+    setCache: async (key: string, value: unknown) => {
+      cache.set(key, value)
+    },
+    deleteCache: async (key: string) => {
+      cache.delete(key)
+    },
+  } as unknown as IAgentRuntime
+  const roomId = stringToUuid("confirmation-boundary-room")
+  const entityId = stringToUuid("confirmation-boundary-user")
+  const message = (id: string, text: string): Memory => ({
+    id: stringToUuid(id),
+    roomId,
+    entityId,
+    content: { text, source: "chat" },
+  })
+  const first = await requireConfirmationPromise({
+    runtime,
+    message: message("confirmation-boundary-1", "delete the notes"),
+    actionName: "DELETE:all",
+    pendingKey: "notes",
+    prompt: "Delete?",
+    metadata: { scope: "first" },
+  })
+  assert.deepStrictEqual(first, { status: "pending" })
+
+  const second = await requireConfirmationPromise({
+    runtime,
+    message: message("confirmation-boundary-2", "yes"),
+    actionName: "DELETE",
+    pendingKey: "all:notes",
+    prompt: "Delete?",
+    metadata: { scope: "second" },
+  })
+  assert.deepStrictEqual(second, { status: "pending" })
+
+  const settledSecond = await requireConfirmationPromise({
+    runtime,
+    message: message("confirmation-boundary-3", "yes"),
+    actionName: "DELETE",
+    pendingKey: "all:notes",
+    prompt: "Delete?",
+    metadata: { scope: "second" },
+  })
+  assert.deepStrictEqual(settledSecond, { status: "confirmed", metadata: { scope: "second" } })
+})
