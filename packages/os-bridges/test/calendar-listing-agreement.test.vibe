@@ -1,0 +1,18 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android editor"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../src/bridges/calendar.vibe"
+
+it.effect("a listing names each calendar once and every event in a listed calendar (spec/os/android/calendar.md, 'Story: Read my calendar and open Android editor')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const begin = Date.UTC(2026, 11, 13, 9)
+    const calendar = (id: string) => ({ id, writable: true, local: true })
+    const event = (calendarId: string) => ({ id: "e1", calendarId, begin, end: begin + 3600000, allDay: false, recurring: false })
+    const client = (reply: unknown) => calendarClient({ plugin: { list: async () => reply } } as never)
+    const ok = try promise(() => client({ status: "ready", calendars: [calendar("7")], events: [event("7")], truncated: false }).list({ begin, end: begin + 86400000 }))
+    assert.strictEqual(ok.status, "ready")
+    const dup = try promise(() => failureOf(client({ status: "ready", calendars: [calendar("7"), calendar("7")], events: [], truncated: false }).list({ begin, end: begin + 86400000 })))
+    assert.strictEqual(dup, "MalformedReply")
+    const orphan = try promise(() => failureOf(client({ status: "ready", calendars: [calendar("7")], events: [event("9")], truncated: false }).list({ begin, end: begin + 86400000 })))
+    assert.strictEqual(orphan, "MalformedReply")
+  })
