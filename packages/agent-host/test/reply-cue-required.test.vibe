@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"
+import { assert, it } from "@effect/vitest"
+import { withCue } from "../src/conversation/reply-text.vibe"
+
+it.effect("a tool that already names a cue field still gets one cue requirement (spec/agent/conversation/planning.md, 'A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole')", () =>
+  effect {
+    const tool = { name: "open_app", description: "Open", parameters: { type: "object", properties: { cue: { type: "number" }, app: { type: "string" } }, required: ["cue", "app"] } }
+    const wrapped = withCue(tool as never)
+    assert.deepStrictEqual(wrapped.parameters?.required, ["cue", "app"])
+    assert.strictEqual((wrapped.parameters?.properties?.cue as { type?: string } | undefined)?.type, "string")
+  })
