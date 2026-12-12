@@ -37,7 +37,10 @@ export const LegalDocument = Schema.Struct({
   title: text(200),
   revision: text(64),
   sections: Schema.NonEmptyArray(Schema.Struct({ title: text(200), paragraphs: Schema.NonEmptyArray(text(4000)) })),
-});
+}).check(Schema.makeFilter((document) => {
+  const titles = document.sections.map((section) => section.title.trim().toLowerCase())
+  return new Set(titles).size === titles.length
+}));
 export type LegalDocument = typeof LegalDocument.Type;
 
 export const MailDelivery = Schema.Union([

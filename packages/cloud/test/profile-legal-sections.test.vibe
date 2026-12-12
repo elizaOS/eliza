@@ -1,0 +1,14 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { LegalDocument } from "../src/profile/profile.schema.ts"
+
+it.effect('A legal document naming one section twice is refused (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const decode = Schema.decodeUnknownOption(LegalDocument, { onExcessProperty: "error" })
+  const section = (title: string) => ({ title, paragraphs: ["Reviewed text."] })
+  const base = { title: "Terms", revision: "2026-11-01", sections: [section("Scope"), section("Billing")] }
+  try Effect.try(() => assert.deepStrictEqual([
+    decode(base)._tag,
+    decode({ ...base, sections: [section("Scope"), section("Scope")] })._tag,
+    decode({ ...base, sections: [section("Scope"), section(" scope ")] })._tag,
+  ], ["Some", "None", "None"]))
+})
