@@ -244,6 +244,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidKeyguard: classifyScreenSignal({ platform: "android", appId: "com.android.systemui.keyguard", foreground: true }),
       macosLogin: classifyScreenSignal({ platform: "macos", appId: "com.apple.loginwindow" }),
       windowsLock: classifyScreenSignal({ platform: "windows", processName: "LockApp.exe" }),
+      windowsLockPath: classifyScreenSignal({ platform: "windows", processName: "C:\\Windows\\System32\\LogonUI.exe", foreground: true }),
+      unixScreensaverPath: classifyScreenSignal({ platform: "linux", processName: "/usr/libexec/screensaver", foreground: true }),
       screenBlank: classifyScreenSignal({ platform: "macos", screenOn: false, foreground: true }),
       screensaver: classifyScreenSignal({ platform: "macos", appId: "com.apple.screensaver.engine" }),
       idlePlaceholder: classifyScreenSignal({ platform: "ios", appId: "com.apple.springboard.home", foreground: true }),
@@ -265,6 +267,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(classified.androidKeyguard, "DeviceLocked")
       assert.strictEqual(classified.macosLogin, "DeviceLocked")
       assert.strictEqual(classified.windowsLock, "DeviceLocked")
+      assert.strictEqual(classified.windowsLockPath, "DeviceLocked")
+      assert.strictEqual(classified.unixScreensaverPath, "ScreenBlank")
       assert.strictEqual(classified.screenBlank, "ScreenBlank")
       assert.strictEqual(classified.screensaver, "ScreenBlank")
       assert.strictEqual(classified.idlePlaceholder, "InactivityPlaceholder")

@@ -103,7 +103,11 @@ const foregroundLabels = new Set(["foreground", "foreground_use", "active", "act
 function normalizedTokens(input: ScreenEventInput): readonly string[] {
   return [input.appId, input.bundleId, input.processName]
     .filter((value): value is string => typeof value === "string" && value.trim() !== "")
-    .map((value) => value.trim().toLowerCase())
+    .flatMap((value) => {
+      const token = value.trim().toLowerCase()
+      const base = token.split(/[\\/]/u).filter((part) => part !== "").at(-1)
+      return base === undefined || base === token ? [token] : [token, base]
+    })
 }
 
 function normalizedClassification(raw: string | undefined): string {
