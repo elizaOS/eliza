@@ -65,7 +65,9 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       catch: (cause) => cacheFailure("read rows", cause),
     })
     const legacyKey = legacyRowsKey(ownerId)
+    let fromLegacy = false
     if (raw === undefined && legacyKey !== undefined) {
+      fromLegacy = true
       raw = try tryPromise({
         try: () => cache.getCache<unknown>(legacyKey),
         catch: (cause) => cacheFailure("read rows", cause),
@@ -74,7 +76,10 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeRows(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
-    return [...decoded.value]
+    // A legacy key can be another owner's escaped key (owner "100%" writes
+    // under the string owner "100%25" computes as its legacy key), so rows
+    // read through the fallback must belong to the requested owner.
+    return fromLegacy ? decoded.value.filter((row) => row.ownerId === ownerId) : [...decoded.value]
   }
 
   effect function writeRows(ownerId: string, rows: readonly GoalViewRow[]): void!GoalDirectoryFailed {
@@ -91,7 +96,9 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       catch: (cause) => cacheFailure("read check-ins", cause),
     })
     const legacyKey = legacyCheckinsKey(ownerId, goalId)
+    let fromLegacy = false
     if (raw === undefined && legacyKey !== undefined) {
+      fromLegacy = true
       raw = try tryPromise({
         try: () => cache.getCache<unknown>(legacyKey),
         catch: (cause) => cacheFailure("read check-ins", cause),
@@ -100,7 +107,9 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeEntries(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
-    return [...decoded.value]
+    // Same legacy-key collision as readRows: entries read through the
+    // fallback must belong to the requested owner and goal.
+    return fromLegacy ? decoded.value.filter((entry) => entry.reviewOwner === ownerId && entry.reviewGoal === goalId) : [...decoded.value]
   }
 
   effect function writeEntries(ownerId: string, goalId: string, entries: readonly GoalReviewEntry[]): void!GoalDirectoryFailed {

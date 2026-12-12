@@ -175,9 +175,22 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     provide layer {
       const goals = try listGoals("100%", "AllGoals")
       const history = try listGoalHistory("100%", "goal-legacy-percent")
+      // Owner "100%" writes under goals:directory:100%25:rows, which is
+      // also the legacy key owner "100%25" computes; seed that key the way
+      // "100%" would and assert "100%25" reads none of it.
+      try tryPromise(() => cache.setCache("goals:directory:100%25:rows", [
+        { ownerId: "100%", goalId: "goal-escaped", title: "Escaped percent goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      ]))
+      try tryPromise(() => cache.setCache("goals:directory:100%25:checkins:goal-escaped", [
+        { reviewOwner: "100%", reviewGoal: "goal-escaped", recordedAt: 1000, reviewText: "Escaped percent entry" },
+      ]))
+      const escapedGoals = try listGoals("100%25", "AllGoals")
+      const escapedHistory = try listGoalHistory("100%25", "goal-escaped")
       try Effect.try(() => {
         assert.deepStrictEqual(goals.map((row) => row.goalId), ["goal-legacy-percent"])
         assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["Legacy percent entry"])
+        assert.deepStrictEqual(escapedGoals, [])
+        assert.deepStrictEqual(escapedHistory, [])
       })
     }
   })
