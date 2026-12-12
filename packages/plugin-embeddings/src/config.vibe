@@ -170,12 +170,23 @@ export function readInitialPluginConfig(): Record<string, string | null> {
   }
 }
 
+export function embeddingEndpointForLog(endpoint: string | undefined): string {
+  if (endpoint === undefined) return "(unset)"
+  const parsed = URL.parse(endpoint)
+  if (parsed === null) return "(configured)"
+  parsed.username = ""
+  parsed.password = ""
+  parsed.search = ""
+  parsed.hash = ""
+  return parsed.toString()
+}
+
 export function logResolvedConfig(runtime: IAgentRuntime): void {
   const baseURL = getEmbeddingBaseURL(runtime)
   const fallbackBaseURL = getEmbeddingFallbackBaseURL(runtime)
   const model = getEmbeddingModel(runtime)
   const dimensions = getSetting(runtime, "EMBEDDING_DIMENSIONS")?.trim() || String(DEFAULT_EMBEDDING_DIMENSIONS)
   logger.info(
-    `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
+    `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${embeddingEndpointForLog(baseURL)} fallback=${embeddingEndpointForLog(fallbackBaseURL)}`,
   )
 }
