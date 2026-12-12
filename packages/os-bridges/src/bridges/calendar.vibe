@@ -109,7 +109,7 @@ const Listing = Schema.Union([
       allDay: Schema.Boolean,
       recurring: Schema.Boolean,
       creationId: Schema.optionalKey(Schema.String),
-    }))),
+    }).check(Schema.makeFilter((event) => event.end >= event.begin)))),
     truncated: Schema.Boolean,
   }),
   Schema.Struct({ status: Schema.Literal("permission-required") }),
