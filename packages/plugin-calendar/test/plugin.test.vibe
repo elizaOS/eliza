@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/readClock.md, "A request's zone is the stated zone, else the client's zone, else the owner's"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"
-import { assert, it } from "@effect/vitest"
-import { activityLabel } from "@elizaos/agent-host"
+import { assert, describe, it } from "@effect/vitest"
+import { activityLabel, cloudServiceType } from "@elizaos/agent-host"
 import { AgentRuntime, attestAuthenticatedApiDeliveryAudience, canActionRun, disclosureGateFailure, resolveActionContexts, type IAgentRuntime, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
 import {
   calendarAction, calendarAsk, calendarHost, calendarPlugin, calendarProvider, calendarRoutes, CalendarService, calendarServiceType, CalendarWriteNotAccepted, runCalendarAction,
@@ -1297,5 +1297,62 @@ it.effect(`A read with no connected calendar account says that none is connected
     connectedFree: { text: "You're free Mon, Mar 4, 9:00\u2009\u2013\u200910:00 AM UTC.", connection: "connected", events: undefined },
     contextUnconnected: { text: `No calendar events in the next 24 hours.${notConnected}`, connection: "none" },
     contextConnected: { text: "No calendar events in the next 24 hours.", connection: "connected" },
+  })
+})
+
+describe("A failed managed Google calendar load keeps the resident calendar readable and marks Google unavailable (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", () => {
+  function startRuntime(cloud: "registered-broken" | "absent"): IAgentRuntime {
+    const cache = new Map<string, unknown>()
+    const runtimeStub = {
+      agentId: "agent",
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => {
+        cache.set(key, value)
+        return true
+      },
+      deleteCache: async (key: string) => cache.delete(key),
+      getService: () => null,
+      getSecret: () => undefined,
+      hasService: (type: string) => cloud === "registered-broken" && type === cloudServiceType,
+      getServiceLoadPromise: async () => {
+        throw new Error("cloud link unavailable")
+      },
+    }
+    return runtimeStub as unknown as IAgentRuntime
+  }
+
+  it.effect("A registered cloud link that fails to load keeps the resident calendar readable without claiming a complete read (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", effect () => {
+    const runtime = startRuntime("registered-broken")
+    const service = try tryPromise(() => CalendarService.start(runtime))
+    const host = service.currentHost()
+    try Effect.try(() => {
+      assert.notEqual(host, undefined)
+    })
+    if (host === undefined) return
+    const ask = { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "", ownerZone: "UTC" }
+    const created = try runCalendarAction(host, ask, { subaction: "create_event", title: "Dentist", location: "Main St", startAt: "2030-03-04T09:00:00-08:00", endAt: "2030-03-04T10:00:00-08:00", timeZone: "America/Los_Angeles", reviewBeforeCreate: false, statedClock: "none" })
+    try Effect.try(() => {
+      assert.equal(created.success, true)
+    })
+    const found = try host.search({ timeMin: Date.parse("2030-03-01T00:00:00Z"), timeMax: Date.parse("2030-03-10T00:00:00Z") })
+    try Effect.try(() => {
+      assert.deepEqual(found?.events.map((event) => event.title), ["Dentist"])
+      assert.equal(found?.complete, false)
+      assert.deepEqual(found?.unavailable, ["google"])
+    })
+    const failure = try map(Effect.flip(tryPromise(() => service.eventsBetween({ startAt: Date.parse("2030-03-01T00:00:00Z"), endAt: Date.parse("2030-03-10T00:00:00Z") }))), (error) => error)
+    const cause = (failure as { readonly cause?: unknown }).cause
+    try Effect.try(() => {
+      assert.match(String((cause as { readonly message?: unknown }).message ?? cause), /google/)
+    })
+  })
+
+  it.effect("A cloud link that is not registered still starts resident-only (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", effect () => {
+    const runtime = startRuntime("absent")
+    const service = try tryPromise(() => CalendarService.start(runtime))
+    const facts = try tryPromise(() => service.eventsBetween({ startAt: Date.parse("2030-03-01T00:00:00Z"), endAt: Date.parse("2030-03-10T00:00:00Z") }))
+    try Effect.try(() => {
+      assert.deepEqual(facts, [])
+    })
   })
 })
