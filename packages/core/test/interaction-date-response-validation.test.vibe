@@ -30,6 +30,9 @@ describe("interaction date/time response validation", () => {
   it("rejects unreal datetimes and accepts ISO datetimes", () => {
     assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T25:00" }, schema("datetime")))
     assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-02-29T10:00:00Z" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00+99:99" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00+14:60" }, schema("datetime")))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00+14:01" }, schema("datetime")))
     assert.deepStrictEqual(
       validateMessageInteractionResponseOrThrow({ when: "2026-01-01T10:00:00+07:00" }, schema("datetime")),
       { when: "2026-01-01T10:00:00+07:00" },
