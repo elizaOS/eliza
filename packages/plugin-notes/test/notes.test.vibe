@@ -371,6 +371,9 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const oversized = { field: "checklist", index: 0, expectedText: "tent", text: "x".repeat(262_145) } as const
   assert.equal(try code(notes.update({ id: camp.value.note.id }, { authoredEdit: oversized }, camp.snapshot.revision)), "NOTES_VALIDATION_FAILED")
   assert.equal((try notes.snapshot()).revision, camp.snapshot.revision)
+  const campReference = notes.sourceReference(camp.value.note)
+  try notes.update({ id: camp.value.note.id }, { authoredEdit: { field: "checklist", action: "append", text: "stove" } }, camp.snapshot.revision)
+  assert.equal(try code(notes.assertSourceReference(campReference)), "CALENDAR_NOTE_SOURCE_CONFLICT")
 
   const shoppingList = try notes.create({ content: "Shopping List", format: { kind: "list", data: { items: [{ t: "eggs", done: false }, { t: "milk", done: false }, { t: "bread", done: true }] } } })
   const listId = shoppingList.value.note.id
