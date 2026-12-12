@@ -121,6 +121,12 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     recordCheckin: (entry) => serialize(effect {
       if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
       const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
+      // Recording the same check-in again (a retry after an uncertain
+      // write, or a seed replay) must not duplicate the history entry:
+      // insertMissing and upsertGoal are already replay-safe, and an exact
+      // repeat carries no new information. A different text at the same
+      // instant is a distinct check-in and still records.
+      if (existing.some((kept) => kept.reviewOwner === entry.reviewOwner && kept.reviewGoal === entry.reviewGoal && kept.recordedAt === entry.recordedAt && kept.reviewText === entry.reviewText)) return true
       const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
       try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
       return true
