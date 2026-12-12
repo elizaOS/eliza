@@ -1569,6 +1569,29 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual([reflected.status, drafts], ["failed", 1]))
 })
 
+it.live('Send every generate and generateBatch prompt to the model whole, however long', effect () => {
+  const prompts: string[] = []
+  const rig = try harness({ draft: (prompt) => { prompts.push(prompt); return "Your summary" } })
+  const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  const single = await ctx.generate("draft", { prompt: "a".repeat(20000) })
+  const batch = await ctx.generateBatch("fanout", [{ prompt: "b".repeat(20000) }, { prompt: "c".repeat(20000) }])
+  return { single, batch }
+}
+`
+  const created = try rig.request("/api/workflow/workflows", { name: "Long prompts", description: "Drafts a summary", source, mutationId: "55555555-5555-4555-8555-555555555555" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const done = try settled(rig.client, run)
+  try check(() => assert.deepStrictEqual(
+    [done.status, ["a", "b", "c"].map((letter) => prompts.some((prompt) => prompt.includes(letter.repeat(20000))))],
+    ["finished", [true, true, true]],
+    done.error,
+  ))
+})
+
 it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
   const rig = try harness()
   const request = (path: string, body: object) => promise(() => call(rig.routes, path, body))
