@@ -227,7 +227,7 @@ function stringField(record: Record<string, unknown>, key: string): string {
 }
 
 function addContactEntry(map: ContactsMap, handle: string | undefined, name: string | undefined): void {
-  if (!handle || !name) return
+  if (!handle || !name || name.trim() === "") return
   const normalized = normalizeContactHandle(handle)
   if (normalized && !map.has(normalized)) map.set(normalized, { name: name.trim() })
 }
@@ -237,7 +237,7 @@ export function parseContactsOutput(raw: string): ContactsMap {
   if (!raw.trim()) return map
   for (const line of raw.split("\n")) {
     const fields = line.trim().split("\t")
-    if (fields.length >= 3) addContactEntry(map, fields[1], fields[2])
+    if (fields.length >= 3) addContactEntry(map, fields[1], fields.slice(2).join("\t"))
   }
   return map
 }
@@ -254,20 +254,24 @@ function labeledValuesFromNativeRows(
   rows: unknown,
 ): Array<{ readonly label: string | null; readonly value: string }> {
   if (!Array.isArray(rows)) return []
+  const seenValues = new Set<string>()
   return rows.flatMap((entry) => {
     if (!isRecord(entry)) return []
-    const value = stringField(entry, "value")
-    if (!value) return []
-    const label = stringField(entry, "label")
+    const value = stringField(entry, "value").trim()
+    if (!value || seenValues.has(value)) return []
+    seenValues.add(value)
+    const label = stringField(entry, "label").trim()
     return [{ label: label || null, value }]
   })
 }
 
 function fullContactsFromNativeRows(rows: readonly unknown[] | undefined): FullContact[] {
+  const seenIds = new Set<string>()
   return (rows ?? []).flatMap((entry) => {
     if (!isRecord(entry)) return []
-    const id = stringField(entry, "id")
-    if (!id) return []
+    const id = stringField(entry, "id").trim()
+    if (!id || seenIds.has(id)) return []
+    seenIds.add(id)
     return [
       {
         id,

@@ -1,0 +1,27 @@
+// spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety"
+import { assert, it } from "@effect/vitest"
+import { listAllContacts, parseContactsOutput, setNativeContactsBridge } from "../src/contacts.vibe"
+
+it('Keep a blank contact name from hiding the real one (spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")', async () => {
+  const parsed = parseContactsOutput("1\t+15551234567\t   \n2\t+15551234567\tAnn\tLee")
+  assert.strictEqual([...parsed.values()][0]?.name, "Ann\tLee")
+  setNativeContactsBridge({
+    loadContacts: () => null,
+    listAllContacts: () => JSON.stringify({ ok: true, contacts: [
+      { id: " c1 ", name: "Ann", phones: [{ label: " mobile ", value: " +1 " }, { label: "home", value: "+1" }], emails: [] },
+      { id: "c1", name: "Duplicate", phones: [], emails: [] },
+      { id: "  ", name: "Blank", phones: [], emails: [] },
+    ] }),
+    addContact: () => null,
+    updateContact: () => null,
+    deleteContact: () => null,
+  })
+  try {
+    const contacts = await listAllContacts()
+    assert.strictEqual(contacts.length, 1)
+    assert.strictEqual(contacts[0]?.id, "c1")
+    assert.deepStrictEqual(contacts[0]?.phones, [{ label: "mobile", value: "+1" }])
+  } finally {
+    setNativeContactsBridge(null)
+  }
+})
