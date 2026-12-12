@@ -129,7 +129,12 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
   if (matchBytes(buffer, 0, WAV_HEADER) && matchBytes(buffer, 8, WAV_ID)) return "audio/wav"
   const first = buffer[0]
   const second = buffer[1]
-  if (matchBytes(buffer, 0, MP3_ID3) || (first === 0xff && second !== undefined && (second & 0xe0) === 0xe0)) {
+  // ADTS AAC shares the 0xFFF sync but carries layer bits 00; the alias table
+  // already maps audio/aac onto audio/mp4, so report it the same way.
+  if (first === 0xff && second !== undefined && (second & 0xf6) === 0xf0) return "audio/mp4"
+  const mp3FrameSync = first === 0xff && second !== undefined && (second & 0xe0) === 0xe0
+    && (second & 0x18) !== 0x08 && (second & 0x06) !== 0
+  if (matchBytes(buffer, 0, MP3_ID3) || mp3FrameSync) {
     return "audio/mpeg"
   }
   if (matchBytes(buffer, 0, OGG_HEADER)) return "audio/ogg"
