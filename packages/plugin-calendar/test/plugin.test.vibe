@@ -1307,6 +1307,27 @@ it.effect(`A read with no connected calendar account says that none is connected
   })
 })
 
+it.effect(`The upcoming-events context never calls a calendar it could not read empty (spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"; spec/calendar/actions.md, "A read with no connected calendar account says that none is connected, never only that the calendar is empty")`, effect () => {
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  const google = googleCalendar()
+  try host.register(google.port)
+  try host.bindAccount(owner)
+  const service = new CalendarService(undefined, host)
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "CalendarContext", bio: [] } }))
+  runtime.services.set(calendarServiceType as ServiceTypeName, [service])
+  const shown = effect () => {
+    const result = try tryPromise(() => Promise.resolve(calendarProvider.get(runtime, { content: { text: "What's next?" } } as Memory, { values: {}, data: {}, text: "" })))
+    return { text: result.text, complete: at(result.data, "complete") }
+  }
+  const read = try shown()
+  google.health.complete = false
+  const unread = try shown()
+  assert.deepStrictEqual({ read, unread }, {
+    read: { text: "No calendar events in the next 24 hours.", complete: true },
+    unread: { text: "No calendar events in the next 24 hours. Some calendars could not be read, so this may be incomplete.", complete: false },
+  })
+})
+
 describe("A failed managed Google calendar load keeps the resident calendar readable and marks Google unavailable (spec/calendar/actions.md, \"The managed Google calendar is read and changed as one of the active account's calendars\")", () => {
   function startRuntime(cloud: "registered-broken" | "absent"): IAgentRuntime {
     const cache = new Map<string, unknown>()
