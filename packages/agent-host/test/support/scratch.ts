@@ -55,7 +55,7 @@ export interface LaunchOptions {
   readonly timeZone?: string;
   readonly retention?: { readonly days: number; readonly maxRowsPerRoom: number; readonly intervalMinutes: number };
   readonly privacy?: { readonly secretSwap: boolean; readonly piiSwap: boolean };
-  readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean };
+  readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean; readonly driveChanges?: boolean };
   readonly workflowWorker?: { readonly runtimeDir: string; readonly executable: string; readonly sha256: string };
   readonly hostContextRevision?: number;
   readonly environment?: Readonly<Record<string, string>>;
