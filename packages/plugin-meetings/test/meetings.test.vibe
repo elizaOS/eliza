@@ -1151,3 +1151,15 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
     },
   )
 })
+
+it.effect('WebVTT cues survive CR-only line endings (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () => effect {
+  const crOnly = ["WEBVTT", "", "1", "00:00:01.000 --> 00:00:03.500", "<v Alice>Welcome.</v>", "", "2", "00:00:04.000 --> 00:00:07.000", "<v Bob>Thanks.</v>"].join("\r")
+  const cues = parseWebVtt(crOnly)
+  try Effect.try(() => {
+    assert.strictEqual(cues.length, 2)
+    assert.strictEqual(cues[0]?.speakerLabel, "Alice")
+    assert.strictEqual(cues[0]?.text, "Welcome.")
+    assert.strictEqual(cues[1]?.speakerLabel, "Bob")
+    assert.strictEqual(parseWebVtt(crOnly.replaceAll("\r", "\r\n")).length, 2)
+  })
+})
