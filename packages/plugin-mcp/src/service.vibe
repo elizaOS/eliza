@@ -37,17 +37,33 @@ interface ManagedServerEntry {
   lastError?: string
 }
 
+function parseEnabled(raw: unknown): boolean {
+  if (raw === undefined) return true
+  if (typeof raw === "boolean") return raw
+  if (typeof raw === "number") return raw === 1
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase()
+    return normalized === "true" || normalized === "1" || normalized === "yes"
+  }
+  return false
+}
+
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
-  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
+  const enabled = parseEnabled(raw.enabled)
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
   if (raw.transport === "StdioTransport" || raw.type === "stdio") {
     if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
-    const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
+    if (raw.args !== undefined && !(Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string"))) return undefined
+    const args = raw.args ?? []
     const env: Record<string, string> = {}
-    if (isSchemaNode(raw.env)) {
+    if (raw.env !== undefined) {
+      if (!isSchemaNode(raw.env)) return undefined
       for (const [k, v] of Object.entries(raw.env)) {
         if (typeof v === "string") env[k] = v
+        else if (typeof v === "number" && Number.isFinite(v)) env[k] = String(v)
+        else if (typeof v === "boolean") env[k] = String(v)
+        else return undefined
       }
     }
     return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
