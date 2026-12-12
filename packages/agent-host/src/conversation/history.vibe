@@ -52,6 +52,11 @@ module node {
       || typeof fields.segmentSha256 !== "string" || typeof fields.timestamp !== "number"
       || (fields.attachmentIdHash !== undefined && typeof fields.attachmentIdHash !== "string")
     ) return undefined
+    if (
+      fields.sourceRevision.trim().length === 0
+      || !/^[a-f0-9]{64}$/.test(fields.segmentSha256)
+      || (fields.attachmentIdHash !== undefined && !/^[a-f0-9]{64}$/.test(fields.attachmentIdHash))
+    ) return undefined
     return {
       type: "message-content-segment",
       messageId,
