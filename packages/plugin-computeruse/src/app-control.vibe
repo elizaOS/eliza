@@ -272,12 +272,16 @@ export class AppControlCoordinator {
   async resolveApp(query: string): Promise<AppDescriptor | undefined> {
     const apps = await this.listApps()
     const needle = query.trim().toLowerCase()
-    return apps.find((a) =>
+    if (needle === "") return undefined
+    const exact = apps.filter((a) =>
       a.appId.toLowerCase() === needle
       || a.name.toLowerCase() === needle
       || (a.bundleId !== undefined && a.bundleId.toLowerCase() === needle)
       || String(a.pid) === needle
-    ) ?? apps.find((a) => a.name.toLowerCase().includes(needle))
+    )
+    if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined
+    const partial = apps.filter((a) => a.name.toLowerCase().includes(needle))
+    return partial.length === 1 ? partial[0] : undefined
   }
 
   async getAppState(appQuery: string, options: { readonly disableDiff?: boolean } = {}): Promise<AppState> {
