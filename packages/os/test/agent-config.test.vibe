@@ -64,7 +64,7 @@ module node {
     readonly account?: { readonly userId: string; readonly organizationId: string }
     readonly workflowWorker?: { readonly runtimeDir: string; readonly executable: string; readonly sha256: string }
     readonly frame?: { readonly token: string; readonly epoch: number; readonly credential?: { readonly version: number; readonly value: string }; readonly storageKey?: string }
-    readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean }
+    readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean; readonly driveChanges?: boolean }
     readonly broker?: "open" | "failing" | "absent"
   }
 
@@ -173,7 +173,7 @@ const ADMITTED: readonly { readonly name: string; readonly files: Files; readonl
       timeZone: "Europe/Paris",
       hostContextRevision: Number.MAX_SAFE_INTEGER,
       privacy: { secretSwap: true, piiSwap: false },
-      google: { gmailChanges: false, calendarEdits: true },
+      google: { gmailChanges: false, calendarEdits: true, driveChanges: true },
       retention: { days: 0.5, maxRowsPerRoom: 1000, intervalMinutes: 60 },
       environment: { PLUGIN_SETTING: "on" },
     }),
@@ -187,12 +187,12 @@ const ADMITTED: readonly { readonly name: string; readonly files: Files; readonl
   {
     name: "host consent replaced by the owner's saved consent",
     files: files({ ...HOST, model: { backend: "none" }, google: { gmailChanges: false, calendarEdits: false } }),
-    ask: { account: ACCOUNT, google: { gmailChanges: true, calendarEdits: true } },
+    ask: { account: ACCOUNT, google: { gmailChanges: true, calendarEdits: true, driveChanges: true } },
   },
   {
     name: "the owner's saved consent with none in the host file",
     files: files({ ...HOST, model: { backend: "none" } }),
-    ask: { account: ACCOUNT, google: { gmailChanges: false, calendarEdits: true } },
+    ask: { account: ACCOUNT, google: { gmailChanges: false, calendarEdits: true, driveChanges: false } },
   },
   {
     name: "own key without a signed-in account",
@@ -223,6 +223,8 @@ const REFUSED: readonly { readonly name: string; readonly files: Files }[] = [
   { name: "notification text of 201 characters", files: files({ ...HOST, notification: { ...HOST.notification, text: "x".repeat(201) }, model: { backend: "none" } }) },
   { name: "no failure words", files: files({ ...HOST, notification: { channel: "Agent", title: "Agent", text: "Running" }, model: { backend: "none" } }) },
   { name: "a blank failure title", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, title: "   " } }, model: { backend: "none" } }) },
+  { name: "a notification channel of only a non-breaking space", files: files({ ...HOST, notification: { ...HOST.notification, channel: " " }, model: { backend: "none" } }) },
+  { name: "failure words on the status channel's name with non-breaking spaces", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, channel: " Agent " } }, model: { backend: "none" } }) },
   { name: "failure words on the status channel's name", files: files({ ...HOST, notification: { ...HOST.notification, failure: { ...HOST.notification.failure, channel: " Agent" } }, model: { backend: "none" } }) },
   { name: "an empty renderer route list", files: files({ ...HOST, routes: [], model: { backend: "none" } }) },
   { name: "a model named twice", files: files({ ...HOST, model: { backend: "none" }, cloud: { baseUrl: "https://cloud.example" } }) },
@@ -301,13 +303,13 @@ it.effect(`Start my agent with my character, policy and model: the service and t
     const consents: unknown[] = []
     for (const answer of [full, record, replaced, savedOnly]) consents.push((try decodeLaunchDocument((try admittedAnswer(answer)).document)).google)
     assert.deepStrictEqual(consents,
-      [{ gmailChanges: false, calendarEdits: true }, undefined, { gmailChanges: true, calendarEdits: true }, { gmailChanges: false, calendarEdits: true }])
+      [{ gmailChanges: false, calendarEdits: true, driveChanges: true }, undefined, { gmailChanges: true, calendarEdits: true, driveChanges: true }, { gmailChanges: false, calendarEdits: true, driveChanges: false }])
     const [hostOnly] = try Effect.try(() => project([{ ...ADMITTED[2]!.files, account: ACCOUNT }]))
     const replacedText = (try admittedAnswer(replaced)).document
     const hostText = (try admittedAnswer(hostOnly)).document
     const replacedDocument: unknown = try Effect.try(() => JSON.parse(replacedText))
     const hostDocument: Record<string, unknown> = try Effect.try(() => JSON.parse(hostText))
-    assert.deepStrictEqual(replacedDocument, { ...hostDocument, google: { gmailChanges: true, calendarEdits: true } })
+    assert.deepStrictEqual(replacedDocument, { ...hostDocument, google: { gmailChanges: true, calendarEdits: true, driveChanges: true } })
     assert.isFalse((try admittedAnswer(ownKey)).needsAccount)
     const keylessDocument = try decodeLaunchDocument((try admittedAnswer(keyless)).document)
     assert.deepStrictEqual(keylessDocument.policy, { actions: { allowed: ["REPLY", "SEARCH"] }, plugins: { load: ["inbox"], product: "assistant" } })

@@ -1466,7 +1466,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         closed: [Number(states?.total), Number(states?.retired)], forms, pkce: s256(google.tokenRequests[0]?.get("code_verifier") ?? "") === auth.searchParams.get("code_challenge")
       }, {
         rejected: ["401 authentication_required credential_unknown", "400 invalid_request", "400 invalid_request", "400 redirect_mismatch", "400 invalid_request", "400 invalid_request"], none: [],
-        opened: [200, 2, offered, "S256", "false"], pending: ["Pending", "AwaitingCallback", caller.organizationId, caller.userId, true, true, null],
+        opened: [200, 2, offered, "S256", "true"], pending: ["Pending", "AwaitingCallback", caller.organizationId, caller.userId, true, true, null],
         tampered: [400, ""], accepted: [302, registration.connectReturn, { state: appState, result: "connected", connectionId: grantId }, true],
         replay: [400, ""], live: [200, true, ["google.basic_identity", "google.gmail.triage"], granted],
         wrongMailbox: [302, { state: appState, result: "failed" }],

@@ -10,11 +10,17 @@ import type {
   SignalChatPage,
   SignalDevice,
   SignalDisappearingTimer,
+  SignalGroupInviteLink,
+  SignalGroupInviteLinkInput,
   SignalMessagePage,
+  SignalPinStatus,
+  SignalPrivacySettings,
   SignalRead,
   SignalSafetyNumber,
   SignalSearchPage,
   SignalStatus,
+  SignalUpdatePrivacyInput,
+  SignalUpdateProfileInput,
   TransferMethod,
   Transport,
 } from "@elizaos/plugin-signal-client"
@@ -47,45 +53,83 @@ import {
   type SignalAccountUpdate,
   type SignalAuthResult,
   type SignalChatQuery,
+  type SignalCodeDelivery,
   type SignalObserveSendReceipt,
   type SignalUserApi,
 } from "./api.vibe"
+import type { SignalStoreCipher } from "./backends.ts"
 import {
   importBackupWithPassphrase,
   saveProfilePinToServer,
   submitCaptchaToServer,
   submitSvr2PinToServer,
   submitVerifyCodeToServer,
+  updatePinOnServer,
 } from "./sign-in.egress.vibe"
 
 module files {
+  import { randomBytes } from "node:crypto"
   import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
   import { dirname } from "node:path"
 
-  export async function loadSessionFile(file: string): Promise<string | undefined> {
+  const sessionWriteQueues = new Map<string, Promise<void>>()
+
+  export async function loadSessionFile(
+    file: string,
+    cipher?: { readonly open: (encoded: string) => string },
+  ): Promise<{ readonly ok: true; readonly session: string | undefined } | { readonly ok: false }> {
+    let text: string
     try {
-      const text = (await readFile(file, "utf8")).trim()
-      return text === "" ? undefined : text
+      text = (await readFile(file, "utf8")).trim()
+    } catch (err) {
+      const code = typeof err === "object" && err !== null && "code" in err ? (err as { code?: unknown }).code : undefined
+      if (code === "ENOENT") return { ok: true, session: undefined }
+      return { ok: false }
+    }
+    if (text === "") return { ok: true, session: undefined }
+    if (cipher === undefined) return { ok: true, session: text }
+    try {
+      return { ok: true, session: cipher.open(text) }
     } catch {
-      return undefined
+      return { ok: false }
     }
   }
 
-  export async function saveSessionFile(file: string, session: string): Promise<void> {
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    const tmp = `${file}.tmp`
-    await writeFile(tmp, session, { encoding: "utf8", mode: 0o600 })
-    await rename(tmp, file)
+  export function saveSessionFile(
+    file: string,
+    session: string,
+    cipher?: { readonly seal: (plaintext: string) => string },
+  ): Promise<void> {
+    const prior = sessionWriteQueues.get(file) ?? Promise.resolve()
+    const run = prior.catch(() => undefined).then(async () => {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      const encoded = cipher !== undefined ? cipher.seal(session) : session
+      const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`
+      try {
+        await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
+        await rename(tmp, file)
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => undefined)
+        throw err
+      }
+    })
+    const tracked = run.catch(() => undefined).finally(() => {
+      if (sessionWriteQueues.get(file) === tracked) sessionWriteQueues.delete(file)
+    })
+    sessionWriteQueues.set(file, tracked)
+    return run
   }
 
   export async function wipeSessionFile(file: string): Promise<void> {
+    const pending = sessionWriteQueues.get(file)
+    if (pending !== undefined) await pending.catch(() => undefined)
     await rm(file, { force: true }).catch(() => undefined)
     await rm(`${file}.tmp`, { force: true }).catch(() => undefined)
   }
 }
 import { loadSessionFile, saveSessionFile, wipeSessionFile } from files
 
-error SignalCallFailed { code: string; seconds: number }
+error SignalCallFailed { code: string; seconds: number; status?: number; message?: string }
 export error SignalAccountRefused { status: number; code: string; message: string }
 
 export interface SignalNoticePort {
@@ -97,6 +141,7 @@ export interface SignalNoticePort {
 export interface SignalAccountHost {
   readonly api: SignalUserApi | undefined
   readonly sessionFile: string
+  readonly cipher?: SignalStoreCipher
   readonly publish: (event: SignalAccountEvent) => void
   readonly notices: SignalNoticePort | undefined
 }
@@ -112,9 +157,43 @@ export interface SignalNotices {
 }
 
 const noticeLength = 200
-const notConfigured = new SignalAccountRefused({ status: 503, code: "SIGNAL_NOT_CONFIGURED", message: "Signal transport is not configured on this agent." })
-const notSignedIn = new SignalAccountRefused({ status: 409, code: "SIGNAL_SIGNED_OUT", message: "The Signal account is not signed in." })
-const stepRefused = (step: string) => new SignalAccountRefused({ status: 409, code: "SIGNAL_STEP_REFUSED", message: `Signal account cannot run ${step} right now.` })
+const notConfigured = new SignalAccountRefused({ status: 503, code: "SIGNAL_NOT_CONFIGURED", message: "Signal is not available right now." })
+const notSignedIn = new SignalAccountRefused({ status: 409, code: "SIGNAL_SIGNED_OUT", message: "Sign in to Signal first." })
+const stepRefused = () => new SignalAccountRefused({ status: 409, code: "SIGNAL_STEP_REFUSED", message: "That action isn't available right now." })
+const unsupportedFeature = (what: string) => new SignalAccountRefused({ status: 501, code: "BRIDGE_UNSUPPORTED", message: `${what} is not available for this account.` })
+
+function statusForCode(code: string, provided?: number): number {
+  if (provided !== undefined && provided >= 400 && provided <= 599) return provided
+  if (code === "INVALID_ARGUMENT" || code === "INVALID_ATTACHMENT" || code === "INVALID_PHONE" || code === "INVALID_LINK_URI") return 400
+  if (code === "ADMIN_REQUIRED" || code === "EDIT_FORBIDDEN" || code === "DELETE_FORBIDDEN" || code === "CANNOT_UNLINK_PRIMARY" || code === "PIN_MISMATCH" || code === "BACKUP_CORRUPT") return 403
+  if (code === "CHAT_NOT_FOUND" || code === "GROUP_NOT_FOUND" || code === "MESSAGE_NOT_FOUND" || code === "ATTACHMENT_NOT_FOUND") return 404
+  if (code === "SAFETY_NUMBER_CHANGED" || code === "REQUEST_NOT_ACCEPTED" || code === "EDIT_LIMIT_REACHED" || code === "LINK_PENDING") return 409
+  if (code === "PAYLOAD_TOO_LARGE") return 413
+  if (code === "PIN_LOCKED") return 423
+  if (code === "FLOOD_WAIT") return 429
+  if (code === "BRIDGE_UNSUPPORTED") return 501
+  return 502
+}
+
+function humanFailureMessage(code: string, provided?: string): string {
+  if (provided !== undefined && provided.trim() !== "") return provided.trim()
+  switch (code) {
+    case "SAFETY_NUMBER_CHANGED": return "Safety number changed. Verify before sending."
+    case "REQUEST_NOT_ACCEPTED": return "Accept the message request first."
+    case "EDIT_LIMIT_REACHED": return "This message has reached the edit limit."
+    case "ADMIN_REQUIRED": return "Only group admins can make this change."
+    case "EDIT_FORBIDDEN": return "You can only edit your own messages."
+    case "DELETE_FORBIDDEN": return "You can only delete your own messages for everyone."
+    case "CHAT_NOT_FOUND": return "Chat not found."
+    case "GROUP_NOT_FOUND": return "Group not found."
+    case "MESSAGE_NOT_FOUND": return "Message not found."
+    case "ATTACHMENT_NOT_FOUND": return "Attachment not found."
+    case "PAYLOAD_TOO_LARGE": return "Attachment is too large."
+    case "FLOOD_WAIT": return "Too many requests. Try again shortly."
+    case "BRIDGE_UNSUPPORTED": return "This action is not supported on this device."
+    default: return "Could not complete that Signal action. Try again."
+  }
+}
 
 function codeFailure(failure: SignalCallFailed): CodeOutcome {
   if (failure.code === "FLOOD_WAIT") return { tag: "CodeFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
@@ -202,6 +281,7 @@ export interface SignalAccount {
   readonly configured: boolean
   status(): SignalStatus!!
   authState(): Account!!
+  noticesState(): Notices!!
   signedIn(): boolean!!
   frontChat(): string!!
   restore(): void!!
@@ -221,11 +301,15 @@ export interface SignalAccount {
   startLinkQr(deviceName: string): SignalStatus!SignalAccountRefused
   confirmLink(deviceName: string): SignalStatus!SignalAccountRefused
   startDeviceTransfer(): SignalStatus!SignalAccountRefused
-  migrateStart(method: Exclude<TransferMethod, "NoTransfer">): SignalStatus!SignalAccountRefused
+  migrateStart(method: Exclude<TransferMethod, "NoTransfer">, phone?: string): SignalStatus!SignalAccountRefused
   migrateSvrPin(pin: SecretPin): SignalStatus!SignalAccountRefused
   migrateConfirmSas(matched: boolean): SignalStatus!SignalAccountRefused
   migrateImportBackup(passphrase: SecretBackupPassphrase, payload: string, mac: string): SignalStatus!SignalAccountRefused
   signOut(): SignalStatus!SignalAccountRefused
+  updateProfile(update: SignalUpdateProfileInput): SignalAccountProfile!SignalAccountRefused
+  privacy(): SignalPrivacySettings!SignalAccountRefused
+  updatePrivacy(update: SignalUpdatePrivacyInput): SignalPrivacySettings!SignalAccountRefused
+  updatePin(input: { readonly pin?: SecretPin; readonly currentPin?: SecretPin; readonly regLock?: boolean; readonly removePin?: boolean }): SignalPinStatus!SignalAccountRefused
   devices(): (readonly SignalDevice[])!SignalAccountRefused
   stageCompanionLink(uri: string): SignalStatus!SignalAccountRefused
   confirmCompanionLink(): SignalStatus!SignalAccountRefused
@@ -239,26 +323,33 @@ export interface SignalAccount {
   chat(chat: string): (SignalChat | undefined)!SignalAccountRefused
   createChat(recipient: string, title?: string): SignalChat!SignalAccountRefused
   pinChat(chat: string, pinned: boolean): SignalChange!SignalAccountRefused
-  muteChat(chat: string, muted: boolean): SignalChange!SignalAccountRefused
+  muteChat(chat: string, muted: boolean, mutedUntil?: number): SignalChange!SignalAccountRefused
   archiveChat(chat: string, archived: boolean): SignalChange!SignalAccountRefused
+  blockChat(chat: string, blocked: boolean): SignalChange!SignalAccountRefused
+  clearChat(chat: string): SignalChange!SignalAccountRefused
+  deleteChat(chat: string): SignalChange!SignalAccountRefused
+  pinMessage(chat: string, message: number | null, pinnedUntil?: number): SignalChange!SignalAccountRefused
   respondRequest(chat: string, decision: "accept" | "delete" | "block"): SignalChange!SignalAccountRefused
   setDisappearing(chat: string, seconds: SignalDisappearingTimer): SignalChange!SignalAccountRefused
   history(chat: string, cursor: string, limit: number): SignalMessagePage!SignalAccountRefused
   search(text: string, chat: string, cursor: string, limit: number): SignalSearchPage!SignalAccountRefused
   send(chat: string, text: string, key: string, attachmentIds: readonly string[], observeReceipt?: SignalObserveSendReceipt): SignalChange!SignalAccountRefused
-  reply(chat: string, replyTo: number, text: string, key: string, observeReceipt?: SignalObserveSendReceipt): SignalChange!SignalAccountRefused
+  reply(chat: string, replyTo: number, text: string, key: string, attachmentIds?: readonly string[], observeReceipt?: SignalObserveSendReceipt): SignalChange!SignalAccountRefused
+  forward(fromChat: string, toChat: string, message: number): SignalChange!SignalAccountRefused
   react(chat: string, message: number, emoji: string): SignalChange!SignalAccountRefused
   edit(chat: string, message: number, text: string): SignalChange!SignalAccountRefused
   remove(chat: string, message: number, forEveryone: boolean): SignalChange!SignalAccountRefused
   markRead(chat: string, upTo: number): SignalRead!SignalAccountRefused
   sendTyping(chat: string, typing: boolean): void!SignalAccountRefused
-  uploadAttachment(mime: SignalAttachmentMime, base64: string, fileName?: string): SignalAttachmentData!SignalAccountRefused
+  uploadAttachment(mime: SignalAttachmentMime, base64: string, fileName?: string, options?: { readonly voiceNote?: boolean; readonly caption?: string }): SignalAttachmentData!SignalAccountRefused
   getAttachment(id: string): SignalAttachmentData!SignalAccountRefused
   createGroup(title: string, members: readonly string[], disappearingSeconds: SignalDisappearingTimer, adminOnly: boolean): SignalChat!SignalAccountRefused
-  updateGroup(id: string, update: { readonly title?: string; readonly adminOnly?: boolean; readonly promoteAdmin?: string; readonly demoteAdmin?: string }): SignalChat!SignalAccountRefused
+  updateGroup(id: string, update: { readonly title?: string; readonly description?: string; readonly adminOnly?: boolean; readonly promoteAdmin?: string; readonly demoteAdmin?: string }): SignalChat!SignalAccountRefused
   addGroupMembers(id: string, members: readonly string[]): SignalChat!SignalAccountRefused
   removeGroupMember(id: string, aci: string): SignalChat!SignalAccountRefused
   leaveGroup(id: string): SignalChange!SignalAccountRefused
+  setGroupInviteLink(id: string, input: SignalGroupInviteLinkInput): SignalGroupInviteLink!SignalAccountRefused
+  joinGroupByLink(inviteLink: string): SignalChat!SignalAccountRefused
   safetyNumber(chat: string): SignalSafetyNumber!SignalAccountRefused
   verifySafetyNumber(chat: string): SignalSafetyNumber!SignalAccountRefused
   front(chat: string): void!!
@@ -270,8 +361,10 @@ interface AccountCore {
   readonly host: SignalAccountHost
   readonly machine: AccountMachineService.Shape
   readonly notices: SignalNotices
+  readonly profileRef: Ref.Ref<SignalAccountProfile | undefined>
   readonly qrUriRef: Ref.Ref<string | undefined>
   readonly sasCodeRef: Ref.Ref<string | undefined>
+  readonly recoveryPhoneRef: Ref.Ref<string | undefined>
   readonly devicesRef: Ref.Ref<readonly SignalDevice[]>
   callApi<A>(run: (api: SignalUserApi, signal: AbortSignal) => Promise<A>): A!SignalCallFailed
   installAuth(result: SignalAuthResult): AuthOutcome!!
@@ -287,44 +380,48 @@ function onboardingStageMethods(core: AccountCore): Pick<
   | "submitPhone" | "resendCode" | "registerStart" | "registerCaptcha" | "registerVerify" | "registerProfilePin"
 > {
   const { host, machine, callApi, installAuth, settleEffects, publishStatus, ensureStage } = core
+  effect function finishCodeDelivery(ticket: number, run: (api: SignalUserApi, signal: AbortSignal) => Promise<SignalCodeDelivery>): SignalStatus!! {
+    const delivered = callApi(run) catch (failure) => ({ failed: failure })
+    const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: delivered.resendAfterSeconds * 1000 }
+    machine.send({ type: "phoneSubmitted", ticket, codeOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+    return try publishStatus()
+  }
   effect function runSubmitPhone(phone: string, transport: Transport): SignalStatus!SignalAccountRefused {
     if (host.api === undefined) throw notConfigured
-    const moved = machine.send({ type: "submitPhone", phone, transport, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("submitPhone") }
-    const delivered = callApi((api, signal) => api.registerStart(phone, transport, signal)) catch (failure) => ({ failed: failure })
-    const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: delivered.resendAfterSeconds * 1000 }
-    machine.send({ type: "phoneSubmitted", ticket: moved.state.ticket, codeOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
-    return try publishStatus()
+    const moved = machine.send({ type: "submitPhone", phone, transport, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
+    return try finishCodeDelivery(moved.state.ticket, (api, signal) => api.registerStart(phone, transport, signal))
   }
   return {
     effect openOnboarding() {
-      machine.send({ type: "openOnboarding" }, From.owner) catch effect () => { throw stepRefused("openOnboarding") }
+      machine.send({ type: "openOnboarding" }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     effect choosePrimary() {
-      machine.send({ type: "choosePrimary" }, From.owner) catch effect () => { throw stepRefused("choosePrimary") }
+      machine.send({ type: "choosePrimary" }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     effect chooseLinked() {
-      machine.send({ type: "chooseLinked" }, From.owner) catch effect () => { throw stepRefused("chooseLinked") }
+      machine.send({ type: "chooseLinked" }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     effect chooseMigrate(method) {
-      machine.send({ type: "chooseMigrate", method }, From.owner) catch effect () => { throw stepRefused("chooseMigrate") }
+      machine.send({ type: "chooseMigrate", method }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     effect cancelOnboarding() {
-      const moved = machine.send({ type: "cancelOnboarding" }, From.owner) catch effect () => { throw stepRefused("cancelOnboarding") }
+      const current = try machine.get()
+      if (current.stage === "LinkSecondaryQr" && current.work === "PollingProvisioning") {
+        machine.send({ type: "provisioningReceived", ticket: current.ticket, ok: false, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+      }
+      const moved = machine.send({ type: "cancelOnboarding" }, From.owner) catch effect () => { throw stepRefused() }
       try settleEffects(moved)
       return try publishStatus()
     },
     submitPhone: runSubmitPhone,
     effect resendCode(transport) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "resendCode", transport, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("resendCode") }
-      const delivered = callApi((api, signal) => api.registerResend(transport, signal)) catch (failure) => ({ failed: failure })
-      const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: delivered.resendAfterSeconds * 1000 }
-      machine.send({ type: "phoneSubmitted", ticket: moved.state.ticket, codeOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
-      return try publishStatus()
+      const moved = machine.send({ type: "resendCode", transport, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
+      return try finishCodeDelivery(moved.state.ticket, (api, signal) => api.registerResend(transport, signal))
     },
     effect registerStart(phone, transport) {
       if (host.api === undefined) throw notConfigured
@@ -334,7 +431,7 @@ function onboardingStageMethods(core: AccountCore): Pick<
     },
     effect registerCaptcha(token) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "submitCaptcha", token, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("registerCaptcha") }
+      const moved = machine.send({ type: "submitCaptcha", token, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
       const delivered = callApi((api, signal) => submitCaptchaToServer(api, token, signal)) catch (failure) => ({ failed: failure })
       const outcome: CodeOutcome = "failed" in delivered ? codeFailure(delivered.failed) : delivered.needsCaptcha ? { tag: "CodeNeedsCaptcha" } : { tag: "CodeSent", resendAfter: delivered.resendAfterSeconds * 1000 }
       machine.send({ type: "captchaSubmitted", ticket: moved.state.ticket, codeOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
@@ -342,7 +439,7 @@ function onboardingStageMethods(core: AccountCore): Pick<
     },
     effect registerVerify(code) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "verifyCode", code, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("registerVerify") }
+      const moved = machine.send({ type: "verifyCode", code, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
       const verified = callApi((api, signal) => submitVerifyCodeToServer(api, code, signal)) catch (failure) => ({ failed: failure })
       const outcome: VerifyOutcome = typeof verified === "object" && verified !== null && "failed" in verified ? verifyFailure(verified.failed) : { tag: "CodeAccepted" }
       const afterVerify = machine.send({ type: "codeVerified", ticket: moved.state.ticket, verifyOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
@@ -354,7 +451,7 @@ function onboardingStageMethods(core: AccountCore): Pick<
     },
     effect registerProfilePin(displayName, pin, regLock) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "setupProfilePin", displayName, pin, regLock, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("registerProfilePin") }
+      const moved = machine.send({ type: "setupProfilePin", displayName, pin, regLock, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
       const saved = callApi((api, signal) => saveProfilePinToServer(api, displayName, pin, regLock, signal)) catch (failure) => ({ failed: failure })
       const outcome: AuthOutcome = "failed" in saved ? authFailure(saved.failed) : try installAuth(saved)
       const done = machine.send({ type: "profilePinSaved", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
@@ -370,23 +467,29 @@ function onboardingMethods(core: AccountCore): Pick<
   | "migrateConfirmSas" | "migrateImportBackup" | "signOut" | "stageCompanionLink" | "confirmCompanionLink"
   | "dismissCompanionLink" | "linkCompanion" | "stageUnlinkDevice" | "confirmUnlinkDevice" | "dismissUnlinkDevice" | "unlinkDevice"
 > {
-  const { host, machine, qrUriRef, sasCodeRef, devicesRef, callApi, installAuth, settleEffects, publishStatus, ensureStage } = core
+  const { host, machine, qrUriRef, sasCodeRef, recoveryPhoneRef, devicesRef, callApi, installAuth, settleEffects, publishStatus, ensureStage } = core
   effect function runBeginLinkQr(deviceName: string): SignalStatus!SignalAccountRefused {
     if (host.api === undefined) throw notConfigured
-    const moved = machine.send({ type: "startLinkQr", deviceName, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("startLinkQr") }
+    const before = try machine.get()
+    if (before.stage === "LinkSecondaryQr" && before.work === "PollingProvisioning") {
+      machine.send({ type: "provisioningReceived", ticket: before.ticket, ok: false, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+    }
+    const moved = machine.send({ type: "startLinkQr", deviceName, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
     const qr = callApi((api, signal) => api.startLinkQr(deviceName, signal)) catch (failure) => ({ failed: failure })
     if ("failed" in qr) {
       machine.send({ type: "provisioningReceived", ticket: moved.state.ticket, ok: false, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
     } else {
       try Ref.set(qrUriRef, qr.provisioningUri)
       const ready = callApi((api, signal) => api.pollProvisioning(signal)) catch () => false
-      machine.send({ type: "provisioningReceived", ticket: moved.state.ticket, ok: ready, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+      if (ready) {
+        machine.send({ type: "provisioningReceived", ticket: moved.state.ticket, ok: true, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+      }
     }
     return try publishStatus()
   }
   effect function runStartTransfer(): SignalStatus!SignalAccountRefused {
     if (host.api === undefined) throw notConfigured
-    const moved = machine.send({ type: "startDeviceTransfer", now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("startDeviceTransfer") }
+    const moved = machine.send({ type: "startDeviceTransfer", now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
     const started = callApi((api, signal) => api.startTransferSession(signal)) catch (failure) => ({ failed: failure })
     if (!("failed" in started)) {
       try Ref.set(sasCodeRef, started.sasCode)
@@ -397,9 +500,16 @@ function onboardingMethods(core: AccountCore): Pick<
     }
     return try publishStatus()
   }
+  effect function finishMigration(ticket: number, run: (api: SignalUserApi, signal: AbortSignal) => Promise<SignalAuthResult>): SignalStatus!! {
+    const settled = callApi(run) catch (failure) => ({ failed: failure })
+    const outcome: AuthOutcome = "failed" in settled ? authFailure(settled.failed) : try installAuth(settled)
+    const done = machine.send({ type: "migrationFinished", ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+    if (done !== undefined) try settleEffects(done)
+    return try publishStatus()
+  }
   effect function runConfirmCompanionLink(): SignalStatus!SignalAccountRefused {
     if (host.api === undefined) throw notConfigured
-    const confirmed = machine.send({ type: "confirmCompanionLink" }, From.owner) catch effect () => { throw stepRefused("confirmCompanionLink") }
+    const confirmed = machine.send({ type: "confirmCompanionLink" }, From.owner) catch effect () => { throw stepRefused() }
     const eff = confirmed.out.find((item) => item.tag === "SendProvisionEnvelope")
     const uri = eff !== undefined && eff.tag === "SendProvisionEnvelope" ? eff.uri : ""
     const linked = callApi((api, signal) => api.sendProvisionEnvelope(uri, signal)) catch (failure) => ({ failed: failure })
@@ -410,7 +520,7 @@ function onboardingMethods(core: AccountCore): Pick<
   }
   effect function runConfirmUnlinkDevice(): SignalStatus!SignalAccountRefused {
     if (host.api === undefined) throw notConfigured
-    const confirmed = machine.send({ type: "confirmUnlinkDevice" }, From.owner) catch effect () => { throw stepRefused("confirmUnlinkDevice") }
+    const confirmed = machine.send({ type: "confirmUnlinkDevice" }, From.owner) catch effect () => { throw stepRefused() }
     const eff = confirmed.out.find((item) => item.tag === "UnlinkCompanionDevice")
     const deviceId = eff !== undefined && eff.tag === "UnlinkCompanionDevice" ? eff.deviceId : 0
     const unlinked = callApi((api, signal) => api.unlinkDevice(deviceId, signal)) catch (failure) => ({ failed: failure })
@@ -429,7 +539,7 @@ function onboardingMethods(core: AccountCore): Pick<
     },
     effect confirmLink(deviceName) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "confirmLinkDeviceName", deviceName, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("confirmLink") }
+      const moved = machine.send({ type: "confirmLinkDeviceName", deviceName, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
       const linked = callApi((api, signal) => api.finishLink(deviceName, signal)) catch (failure) => ({ failed: failure })
       const outcome: AuthOutcome = "failed" in linked ? authFailure(linked.failed) : try installAuth(linked)
       const done = machine.send({ type: "linkFinished", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
@@ -437,47 +547,37 @@ function onboardingMethods(core: AccountCore): Pick<
       return try publishStatus()
     },
     startDeviceTransfer: runStartTransfer,
-    effect migrateStart(method) {
+    effect migrateStart(method, phone) {
       if (host.api === undefined) throw notConfigured
       try ensureStage("MigrateChoose")
-      machine.send({ type: "chooseMigrate", method }, From.owner) catch effect () => { throw stepRefused("migrateStart") }
+      if (phone !== undefined && phone.trim() !== "") try Ref.set(recoveryPhoneRef, phone.trim())
+      machine.send({ type: "chooseMigrate", method }, From.owner) catch effect () => { throw stepRefused() }
       if (method === "DirectDeviceTransfer") return try runStartTransfer()
       return try publishStatus()
     },
     effect migrateSvrPin(pin) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "submitMigratePin", pin, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("migrateSvrPin") }
-      const recovered = callApi((api, signal) => submitSvr2PinToServer(api, pin, signal)) catch (failure) => ({ failed: failure })
-      const outcome: AuthOutcome = "failed" in recovered ? authFailure(recovered.failed) : try installAuth(recovered)
-      const done = machine.send({ type: "migrationFinished", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
-      if (done !== undefined) try settleEffects(done)
-      return try publishStatus()
+      const moved = machine.send({ type: "submitMigratePin", pin, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
+      const recoveryPhone = try Ref.get(recoveryPhoneRef)
+      return try finishMigration(moved.state.ticket, (api, signal) => submitSvr2PinToServer(api, pin, recoveryPhone, signal))
     },
     effect migrateConfirmSas(matched) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "confirmTransferSas", matched, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("migrateConfirmSas") }
+      const moved = machine.send({ type: "confirmTransferSas", matched, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
       if (!matched) {
         tryPromise(() => host.api!.abortTransfer()) catch () => undefined
         try Ref.set(sasCodeRef, undefined)
         return try publishStatus()
       }
-      const transferred = callApi((api, signal) => api.applyTransfer(signal)) catch (failure) => ({ failed: failure })
-      const outcome: AuthOutcome = "failed" in transferred ? authFailure(transferred.failed) : try installAuth(transferred)
-      const done = machine.send({ type: "migrationFinished", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
-      if (done !== undefined) try settleEffects(done)
-      return try publishStatus()
+      return try finishMigration(moved.state.ticket, (api, signal) => api.applyTransfer(signal))
     },
     effect migrateImportBackup(passphrase, payload, mac) {
       if (host.api === undefined) throw notConfigured
-      const moved = machine.send({ type: "importBackup", passphrase, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused("migrateImportBackup") }
-      const imported = callApi((api, signal) => importBackupWithPassphrase(api, passphrase, payload, mac, signal)) catch (failure) => ({ failed: failure })
-      const outcome: AuthOutcome = "failed" in imported ? authFailure(imported.failed) : try installAuth(imported)
-      const done = machine.send({ type: "migrationFinished", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
-      if (done !== undefined) try settleEffects(done)
-      return try publishStatus()
+      const moved = machine.send({ type: "importBackup", passphrase, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
+      return try finishMigration(moved.state.ticket, (api, signal) => importBackupWithPassphrase(api, passphrase, payload, mac, signal))
     },
     effect signOut() {
-      const moved = machine.send({ type: "signOut" }, From.owner) catch effect () => { throw stepRefused("signOut") }
+      const moved = machine.send({ type: "signOut" }, From.owner) catch effect () => { throw stepRefused() }
       try settleEffects(moved)
       if (host.api !== undefined) tryPromise(() => host.api!.signOut()) catch () => undefined
       machine.send({ type: "loggedOut", ticket: moved.state.ticket }, From.service) catch () => undefined
@@ -485,33 +585,33 @@ function onboardingMethods(core: AccountCore): Pick<
     },
     effect stageCompanionLink(uri) {
       if (host.api === undefined) throw notConfigured
-      machine.send({ type: "stageCompanionLink", uri }, From.owner) catch effect () => { throw stepRefused("stageCompanionLink") }
+      machine.send({ type: "stageCompanionLink", uri }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     confirmCompanionLink: runConfirmCompanionLink,
     effect dismissCompanionLink() {
-      machine.send({ type: "dismissCompanionLink" }, From.owner) catch effect () => { throw stepRefused("dismissCompanionLink") }
+      machine.send({ type: "dismissCompanionLink" }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     effect linkCompanion(uri, confirm) {
       if (host.api === undefined) throw notConfigured
-      machine.send({ type: "stageCompanionLink", uri }, From.owner) catch effect () => { throw stepRefused("stageCompanionLink") }
+      machine.send({ type: "stageCompanionLink", uri }, From.owner) catch effect () => { throw stepRefused() }
       if (!confirm) return try publishStatus()
       return try runConfirmCompanionLink()
     },
     effect stageUnlinkDevice(deviceId) {
       if (host.api === undefined) throw notConfigured
-      machine.send({ type: "stageUnlinkDevice", targetDeviceId: deviceId }, From.owner) catch effect () => { throw stepRefused("stageUnlinkDevice") }
+      machine.send({ type: "stageUnlinkDevice", targetDeviceId: deviceId }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     confirmUnlinkDevice: runConfirmUnlinkDevice,
     effect dismissUnlinkDevice() {
-      machine.send({ type: "dismissUnlinkDevice" }, From.owner) catch effect () => { throw stepRefused("dismissUnlinkDevice") }
+      machine.send({ type: "dismissUnlinkDevice" }, From.owner) catch effect () => { throw stepRefused() }
       return try publishStatus()
     },
     effect unlinkDevice(deviceId, confirm) {
       if (host.api === undefined) throw notConfigured
-      machine.send({ type: "stageUnlinkDevice", targetDeviceId: deviceId }, From.owner) catch effect () => { throw stepRefused("stageUnlinkDevice") }
+      machine.send({ type: "stageUnlinkDevice", targetDeviceId: deviceId }, From.owner) catch effect () => { throw stepRefused() }
       if (!confirm) return try publishStatus()
       return try runConfirmUnlinkDevice()
     },
@@ -520,42 +620,108 @@ function onboardingMethods(core: AccountCore): Pick<
 
 function messagingMethods(core: AccountCore): Omit<
   SignalAccount,
-  | "configured" | "status" | "authState" | "signedIn" | "frontChat" | "restore" | "close" | "front" | "onSession" | "onInbound"
+  | "configured" | "status" | "authState" | "noticesState" | "signedIn" | "frontChat" | "restore" | "close" | "front" | "onSession" | "onInbound"
   | "openOnboarding" | "choosePrimary" | "chooseLinked" | "chooseMigrate" | "cancelOnboarding"
   | "submitPhone" | "resendCode" | "registerStart" | "registerCaptcha" | "registerVerify" | "registerProfilePin"
   | "beginLinkQr" | "startLinkQr" | "confirmLink" | "startDeviceTransfer" | "migrateStart" | "migrateSvrPin"
   | "migrateConfirmSas" | "migrateImportBackup" | "signOut" | "stageCompanionLink" | "confirmCompanionLink"
   | "dismissCompanionLink" | "linkCompanion" | "stageUnlinkDevice" | "confirmUnlinkDevice" | "dismissUnlinkDevice" | "unlinkDevice"
 > {
-  const { notices, requireSignedIn } = core
+  const { notices, profileRef, publishStatus, requireSignedIn } = core
   return {
+    effect updateProfile(update) {
+      const updated = try requireSignedIn((api, signal) => {
+        if (api.updateProfile === undefined) return Promise.reject(unsupportedFeature("Profile editing"))
+        return api.updateProfile(update, signal)
+      })
+      try Ref.set(profileRef, updated)
+      try publishStatus()
+      return updated
+    },
+    privacy: () => requireSignedIn((api, signal) => {
+      if (api.privacy === undefined) return Promise.reject(unsupportedFeature("Privacy settings"))
+      return api.privacy(signal)
+    }),
+    updatePrivacy: (update) => requireSignedIn((api, signal) => {
+      if (api.updatePrivacy === undefined) return Promise.reject(unsupportedFeature("Privacy settings"))
+      return api.updatePrivacy(update, signal)
+    }),
+    effect updatePin(input) {
+      const status = try requireSignedIn((api, signal) => updatePinOnServer(api, input, signal))
+      const currentProfile = try Ref.get(profileRef)
+      if (currentProfile !== undefined) {
+        try Ref.set(profileRef, { ...currentProfile, regLock: status.regLock })
+        try publishStatus()
+      }
+      return status
+    },
     devices: () => requireSignedIn((api, signal) => api.listDevices(signal)),
     chats: (query) => requireSignedIn((api, signal) => api.chats(query, signal)),
     chat: (chat) => requireSignedIn((api, signal) => api.chat(chat, signal)),
     createChat: (recipient, title) => requireSignedIn((api, signal) => api.createChat(recipient, title, signal)),
     effect pinChat(chat, pinned) { try requireSignedIn((api, signal) => api.pinChat(chat, pinned, signal)); return { outcome: "delivered" } },
-    effect muteChat(chat, muted) {
-      try requireSignedIn((api, signal) => api.muteChat(chat, muted, signal))
-      const found = try requireSignedIn((api, signal) => api.chat(chat, signal))
+    effect muteChat(chat, muted, mutedUntil) {
+      try requireSignedIn((api, signal) => api.muteChat(chat, muted, mutedUntil, signal))
+      const found = requireSignedIn((api, signal) => api.chat(chat, signal)) catch () => undefined
       if (found !== undefined) try notices.chatSettingsChanged(chat, muted, found.archived, found.blocked)
       return { outcome: "delivered" }
     },
     effect archiveChat(chat, archived) {
       try requireSignedIn((api, signal) => api.archiveChat(chat, archived, signal))
-      const found = try requireSignedIn((api, signal) => api.chat(chat, signal))
+      const found = requireSignedIn((api, signal) => api.chat(chat, signal)) catch () => undefined
       if (found !== undefined) try notices.chatSettingsChanged(chat, found.muted, archived, found.blocked)
       return { outcome: "delivered" }
     },
+    effect blockChat(chat, blocked) {
+      const before = requireSignedIn((api, signal) => api.chat(chat, signal)) catch () => undefined
+      try requireSignedIn((api, signal) => {
+        if (api.blockChat !== undefined) return api.blockChat(chat, blocked, signal)
+        return blocked ? api.respondRequest(chat, "block", signal) : api.respondRequest(chat, "accept", signal)
+      })
+      try notices.chatSettingsChanged(chat, before?.muted === true, before?.archived === true, blocked)
+      return { outcome: "delivered" }
+    },
+    effect clearChat(chat) {
+      try requireSignedIn((api, signal) => {
+        if (api.clearChat === undefined) return Promise.reject(unsupportedFeature("Clearing chat history"))
+        return api.clearChat(chat, signal)
+      })
+      try notices.chatRead(chat)
+      return { outcome: "delivered" }
+    },
+    effect deleteChat(chat) {
+      try requireSignedIn((api, signal) => {
+        if (api.deleteChat === undefined) return Promise.reject(unsupportedFeature("Deleting chats"))
+        return api.deleteChat(chat, signal)
+      })
+      try notices.chatRead(chat)
+      return { outcome: "delivered" }
+    },
+    effect pinMessage(chat, message, pinnedUntil) {
+      try requireSignedIn((api, signal) => {
+        if (api.pinMessage === undefined) return Promise.reject(unsupportedFeature("Pinning messages"))
+        return api.pinMessage(chat, message, pinnedUntil, signal)
+      })
+      return { outcome: "delivered" }
+    },
     effect respondRequest(chat, decision) {
+      const before = requireSignedIn((api, signal) => api.chat(chat, signal)) catch () => undefined
       try requireSignedIn((api, signal) => api.respondRequest(chat, decision, signal))
-      if (decision === "block") try notices.chatSettingsChanged(chat, false, false, true)
+      if (decision === "block") try notices.chatSettingsChanged(chat, before?.muted === true, before?.archived === true, true)
       return { outcome: "delivered" }
     },
     effect setDisappearing(chat, seconds) { try requireSignedIn((api, signal) => api.setDisappearing(chat, seconds, signal)); return { outcome: "delivered" } },
     history: (chat, cursor, limit) => requireSignedIn((api, signal) => api.history(chat, cursor, limit, signal)),
     search: (text, chat, cursor, limit) => requireSignedIn((api, signal) => api.search(text, chat, cursor, limit, signal)),
     effect send(chat, text, key, attachmentIds, observeReceipt) { return { outcome: "delivered", message: try requireSignedIn((api, signal) => api.send(chat, text, key, attachmentIds, signal, observeReceipt)) } },
-    effect reply(chat, replyTo, text, key, observeReceipt) { return { outcome: "delivered", message: try requireSignedIn((api, signal) => api.reply(chat, replyTo, text, key, signal, observeReceipt)) } },
+    effect reply(chat, replyTo, text, key, attachmentIds = [], observeReceipt) { return { outcome: "delivered", message: try requireSignedIn((api, signal) => api.reply(chat, replyTo, text, key, attachmentIds, signal, observeReceipt)) } },
+    effect forward(fromChat, toChat, message) {
+      const forwarded = try requireSignedIn((api, signal) => {
+        if (api.forward === undefined) return Promise.reject(unsupportedFeature("Forwarding messages"))
+        return api.forward(fromChat, toChat, message, signal)
+      })
+      return { outcome: "delivered", message: forwarded }
+    },
     effect react(chat, message, emoji) { return { outcome: "delivered", message: try requireSignedIn((api, signal) => api.react(chat, message, emoji, signal)) } },
     effect edit(chat, message, text) { return { outcome: "delivered", message: try requireSignedIn((api, signal) => api.edit(chat, message, text, signal)) } },
     effect remove(chat, message, forEveryone) { try requireSignedIn((api, signal) => api.remove(chat, message, forEveryone, signal)); return { outcome: "delivered" } },
@@ -565,13 +731,21 @@ function messagingMethods(core: AccountCore): Omit<
       return { chat, unread: res.unread, readUpTo: res.readUpTo }
     },
     sendTyping: (chat, typing) => requireSignedIn((api, signal) => api.sendTyping(chat, typing, signal)),
-    uploadAttachment: (mime, base64, fileName) => requireSignedIn((api, signal) => api.uploadAttachment(mime, base64, fileName, signal)),
+    uploadAttachment: (mime, base64, fileName, options) => requireSignedIn((api, signal) => api.uploadAttachment(mime, base64, fileName, options, signal)),
     getAttachment: (id) => requireSignedIn((api, signal) => api.getAttachment(id, signal)),
     createGroup: (title, members, disappearingSeconds, adminOnly) => requireSignedIn((api, signal) => api.createGroup(title, members, disappearingSeconds, adminOnly, signal)),
     updateGroup: (id, update) => requireSignedIn((api, signal) => api.updateGroup(id, update, signal)),
     addGroupMembers: (id, members) => requireSignedIn((api, signal) => api.addGroupMembers(id, members, signal)),
     removeGroupMember: (id, aci) => requireSignedIn((api, signal) => api.removeGroupMember(id, aci, signal)),
     effect leaveGroup(id) { try requireSignedIn((api, signal) => api.leaveGroup(id, signal)); return { outcome: "delivered" } },
+    setGroupInviteLink: (id, input) => requireSignedIn((api, signal) => {
+      if (api.setGroupInviteLink === undefined) return Promise.reject(unsupportedFeature("Group invite links"))
+      return api.setGroupInviteLink(id, input, signal)
+    }),
+    joinGroupByLink: (inviteLink) => requireSignedIn((api, signal) => {
+      if (api.joinGroupByLink === undefined) return Promise.reject(unsupportedFeature("Joining groups by link"))
+      return api.joinGroupByLink(inviteLink, signal)
+    }),
     safetyNumber: (chat) => requireSignedIn((api, signal) => api.safetyNumber(chat, signal)),
     verifySafetyNumber: (chat) => requireSignedIn((api, signal) => api.verifySafetyNumber(chat, signal)),
   }
@@ -584,6 +758,7 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
   const profileRef = try Ref.make<SignalAccountProfile | undefined>(undefined)
   const qrUriRef = try Ref.make<string | undefined>(undefined)
   const sasCodeRef = try Ref.make<string | undefined>(undefined)
+  const recoveryPhoneRef = try Ref.make<string | undefined>(undefined)
   const devicesRef = try Ref.make<readonly SignalDevice[]>([])
   const frontRef = try Ref.make("")
   const unlistenRef = try Ref.make<(() => void) | undefined>(undefined)
@@ -591,7 +766,7 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
   const inboundListeners: Array<(update: SignalAccountUpdate) => void!!> = []
 
   const callApi = <A>(run: (api: SignalUserApi, signal: AbortSignal) => Promise<A>): A!SignalCallFailed => effect {
-    if (host.api === undefined) throw new SignalCallFailed({ code: "SIGNAL_NOT_CONFIGURED", seconds: 0 })
+    if (host.api === undefined) throw new SignalCallFailed({ code: "SIGNAL_NOT_CONFIGURED", seconds: 0, status: 503 })
     const api = host.api
     return try tryPromise({ try: (signal) => run(api, signal), catch: (cause) => new SignalCallFailed(api.trouble(cause)) })
   }
@@ -607,9 +782,34 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
     if (stop !== undefined) Effect.try(() => stop()) catch () => undefined
   }
 
+  effect function handleRevocation(credentialRev: number): void!! {
+    const moved = machine.send({ type: "revoked", credentialRev }, From.service) catch () => undefined
+    if (moved !== undefined) {
+      try settleEffects(moved)
+      machine.send({ type: "loggedOut", ticket: moved.state.ticket }, From.service) catch () => undefined
+      try publishStatus()
+    }
+  }
+
+  effect function hydrateNoticeChatSettings(): void!! {
+    const activePage = callApi((api, signal) => api.chats({ filter: "all", query: "", cursor: "", limit: 50 }, signal)) catch () => undefined
+    if (activePage !== undefined) {
+      for (const c of activePage.chats) {
+        if (c.muted || c.archived || c.blocked) try notices.chatSettingsChanged(c.chat, c.muted, c.archived, c.blocked)
+      }
+    }
+    const archivedPage = callApi((api, signal) => api.chats({ filter: "archived", query: "", cursor: "", limit: 50 }, signal)) catch () => undefined
+    if (archivedPage !== undefined) {
+      for (const c of archivedPage.chats) {
+        try notices.chatSettingsChanged(c.chat, c.muted, true, c.blocked)
+      }
+    }
+  }
+
   effect function startListening(): void!! {
     try stopListening()
     if (host.api === undefined) return
+    try hydrateNoticeChatSettings()
     const caught = callApi((api, signal) => api.catchUp(signal)) catch () => ({ point: 1 })
     try notices.caughtUp(Math.max(1, caught.point))
     const stop = callApi((api) => api.listen((update) => {
@@ -617,15 +817,22 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
         const now = try Clock.currentTimeMillis
         if (update.kind === "message") {
           const msg = update.update.message
-          try notices.arrived(Math.max(1, update.update.point), { chat: msg.chat, message: msg.id, kind: update.update.kind, isOwn: msg.out, isPendingRequest: update.update.isPendingRequest }, now, msg.senderName ?? msg.chat, msg.text)
+          const body = msg.text !== "" ? msg.text : (msg.attachments !== undefined && msg.attachments.length > 0 ? "Attachment" : "")
+          try notices.arrived(Math.max(1, update.update.point), { chat: msg.chat, message: msg.id, kind: update.update.kind, isOwn: msg.out, isPendingRequest: update.update.isPendingRequest }, now, msg.senderName ?? msg.chat, body)
           Effect.try(() => host.publish({ kind: "messages", chat: msg.chat })) catch () => undefined
+          Effect.try(() => host.publish({ kind: "chats" })) catch () => undefined
         } else if (update.kind === "read") {
           try notices.chatRead(update.chat)
           Effect.try(() => host.publish({ kind: "chats" })) catch () => undefined
+        } else if (update.kind === "typing") {
+          Effect.try(() => host.publish({ kind: "typing", chat: update.chat, typing: update.typing })) catch () => undefined
         } else if (update.kind === "safety") {
           Effect.try(() => host.publish({ kind: "safety", chat: update.chat, state: update.state })) catch () => undefined
         } else if (update.kind === "devices") {
           Effect.try(() => host.publish({ kind: "devices" })) catch () => undefined
+        } else if (update.kind === "revoked") {
+          const current = try machine.get()
+          if (current.stage === "Authenticated") try handleRevocation(current.credentialRev)
         } else if (update.kind === "changed") {
           Effect.try(() => host.publish({ kind: "chats" })) catch () => undefined
         }
@@ -636,7 +843,7 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
   }
 
   effect function installAuth(result: SignalAuthResult): AuthOutcome!! {
-    const stored = map(tryPromise(() => saveSessionFile(host.sessionFile, result.session)), () => true) catch () => false
+    const stored = map(tryPromise(() => saveSessionFile(host.sessionFile, result.session, host.cipher)), () => true) catch () => false
     if (!stored) return { tag: "AuthStoreFailed" }
     try Ref.set(profileRef, result.profile)
     try Ref.set(devicesRef, result.linkedDevices)
@@ -648,11 +855,11 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
 
   effect function settleEffects(moved: Proven<AccountMoved, "signal__account", AccountEvent>): void!! {
     for (const eff of moved.out) {
-      if (eff.tag === "StartSync") { fileReceipt("signal__account", eff.tag, moved); try startListening(); try notifySession(true) }
+      if (eff.tag === "StartSync") { fileReceipt("signal__account", eff.tag, moved); try notifySession(true); try startListening() }
       else if (eff.tag === "StopSync") { fileReceipt("signal__account", eff.tag, moved); try stopListening(); try notifySession(false) }
       else if (eff.tag === "WipeLocal") {
         tryPromise(() => wipeSessionFile(host.sessionFile)) catch () => undefined
-        try Ref.set(profileRef, undefined); try Ref.set(devicesRef, []); try Ref.set(qrUriRef, undefined); try Ref.set(sasCodeRef, undefined)
+        try Ref.set(profileRef, undefined); try Ref.set(devicesRef, []); try Ref.set(qrUriRef, undefined); try Ref.set(sasCodeRef, undefined); try Ref.set(recoveryPhoneRef, undefined)
         if (host.api !== undefined) tryPromise(() => host.api!.forget()) catch () => undefined
         fileReceipt("signal__account", eff.tag, moved)
       } else if (eff.tag === "StopOnboarding" && host.api !== undefined) {
@@ -690,48 +897,112 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
     if (state.stage !== "Authenticated") throw notSignedIn
     return callApi(run) catch effect (failure) => {
       if (revokedCodes.has(failure.code)) {
-        const moved = machine.send({ type: "revoked", credentialRev: state.credentialRev }, From.service) catch () => undefined
-        if (moved !== undefined) {
-          try settleEffects(moved)
-          machine.send({ type: "loggedOut", ticket: moved.state.ticket }, From.service) catch () => undefined
-          try publishStatus()
-        }
+        try handleRevocation(state.credentialRev)
         throw notSignedIn
       }
-      throw new SignalAccountRefused({ status: failure.code === "SAFETY_NUMBER_CHANGED" || failure.code === "REQUEST_NOT_ACCEPTED" || failure.code === "EDIT_LIMIT_REACHED" ? 409 : failure.code === "ADMIN_REQUIRED" || failure.code === "EDIT_FORBIDDEN" ? 403 : 502, code: failure.code, message: `Signal operation failed (${failure.code}).` })
+      throw new SignalAccountRefused({
+        status: statusForCode(failure.code, failure.status),
+        code: failure.code,
+        message: humanFailureMessage(failure.code, failure.message),
+      })
     }
   }
 
   effect function ensureStage(target: "RegisterPhone" | "LinkSecondaryQr" | "MigrateChoose"): void!! {
     const s = try machine.get()
-    if (s.stage === "SignedOut" || s.stage === "SessionExpired") machine.send({ type: "openOnboarding" }, From.owner) catch () => undefined
-    else if (s.stage !== "ModeChoice" && s.stage !== target && s.stage !== "Authenticated") {
+    if (s.stage === "LinkSecondaryQr" && s.work === "PollingProvisioning") {
+      machine.send({ type: "provisioningReceived", ticket: s.ticket, ok: false, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+    }
+    const after = try machine.get()
+    if (after.stage === "SignedOut" || after.stage === "SessionExpired") machine.send({ type: "openOnboarding" }, From.owner) catch () => undefined
+    else if (after.stage !== "ModeChoice" && after.stage !== target && after.stage !== "Authenticated") {
       const cancelled = machine.send({ type: "cancelOnboarding" }, From.owner) catch () => undefined
       if (cancelled !== undefined) try settleEffects(cancelled)
     }
   }
 
-  const core: AccountCore = { host, machine, notices, qrUriRef, sasCodeRef, devicesRef, callApi, installAuth, settleEffects, publishStatus, ensureStage, requireSignedIn }
+  const core: AccountCore = { host, machine, notices, profileRef, qrUriRef, sasCodeRef, recoveryPhoneRef, devicesRef, callApi, installAuth, settleEffects, publishStatus, ensureStage, requireSignedIn }
 
   return {
     configured: host.api !== undefined,
     status: snapshot,
     authState: () => machine.get(),
+    noticesState: () => notices.state(),
     effect signedIn() { return (try machine.get()).stage === "Authenticated" },
     frontChat: () => Ref.get(frontRef),
     effect restore() {
       if (host.api === undefined) return
-      const stored = tryPromise(() => loadSessionFile(host.sessionFile)) catch () => undefined
-      if (stored === undefined) return
-      const moved = machine.send({ type: "beginRestore" }, From.service) catch () => undefined
-      if (moved === undefined) return
-      const restored = callApi((api, signal) => api.restore(stored, signal)) catch (failure) => ({ failed: failure })
-      const outcome: AuthOutcome = "failed" in restored ? authFailure(restored.failed) : try installAuth(restored)
-      const done = machine.send({ type: "restored", ticket: moved.state.ticket, authOutcome: outcome }, From.service) catch () => undefined
-      if (done !== undefined) {
-        try settleEffects(done)
-        if (done.state.work === "LoggingOut") machine.send({ type: "loggedOut", ticket: done.state.ticket }, From.service) catch () => undefined
+      const current = try machine.get()
+      effect function settleRestored(loadOutcome: () => AuthOutcome!!): void!! {
+        const moved = machine.send({ type: "beginRestore" }, From.service) catch () => undefined
+        if (moved === undefined) return
+        const outcome = try loadOutcome()
+        const done = machine.send({ type: "restored", ticket: moved.state.ticket, authOutcome: outcome }, From.service) catch () => undefined
+        if (done !== undefined) {
+          try settleEffects(done)
+          if (done.state.work === "LoggingOut") machine.send({ type: "loggedOut", ticket: done.state.ticket }, From.service) catch () => undefined
+        }
+        try publishStatus()
       }
+      if (current.stage === "SignedOut") {
+        const loaded = tryPromise(() => loadSessionFile(host.sessionFile, host.cipher)) catch () => ({ ok: false as const })
+        if (!loaded.ok) {
+          try settleRestored(effect () => ({ tag: "AuthStoreFailed" as const }))
+          return
+        }
+        if (loaded.session !== undefined) {
+          const stored = loaded.session
+          try settleRestored(effect () => {
+            const restored = callApi((api, signal) => api.restore(stored, signal)) catch (failure) => ({ failed: failure })
+            return "failed" in restored ? authFailure(restored.failed) : try installAuth(restored)
+          })
+          return
+        }
+      }
+      if (current.stage === "LinkSecondaryQr" && current.work === "PollingProvisioning") {
+        const now = try Clock.currentTimeMillis
+        if (current.qrExpiresAt > 0 && now >= current.qrExpiresAt) {
+          machine.send({ type: "provisioningReceived", ticket: current.ticket, ok: false, now }, From.service) catch () => undefined
+          tryPromise(() => host.api!.cancelOnboarding()) catch () => undefined
+          try publishStatus()
+          return
+        }
+        const ready = callApi((api, signal) => api.pollProvisioning(signal)) catch () => false
+        if (ready) {
+          machine.send({ type: "provisioningReceived", ticket: current.ticket, ok: true, now }, From.service) catch () => undefined
+        }
+      }
+      const latest = try machine.get()
+      if (host.api.probeLinkedSession === undefined) {
+        if (latest.stage !== current.stage) try publishStatus()
+        return
+      }
+      if (latest.stage !== "SignedOut" && latest.stage !== "LinkSecondaryQr" && latest.stage !== "LinkSecondaryNaming") return
+      const probed = callApi((api, signal) => api.probeLinkedSession!(signal)) catch () => undefined
+      if (probed === undefined) {
+        if (latest.stage !== current.stage) try publishStatus()
+        return
+      }
+      if (latest.stage === "SignedOut") {
+        try settleRestored(() => installAuth(probed))
+        return
+      }
+      if (latest.stage === "LinkSecondaryQr" && latest.work === "PollingProvisioning") {
+        machine.send({ type: "provisioningReceived", ticket: latest.ticket, ok: true, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+      }
+      const linkedResult: SignalAuthResult = probed.profile.mode === "LinkedDevice" && probed.profile.deviceId > 1
+        ? probed
+        : {
+          ...probed,
+          profile: { ...probed.profile, mode: "LinkedDevice", deviceId: Math.max(2, probed.profile.deviceId) },
+        }
+      const now = try Clock.currentTimeMillis
+      const deviceName = linkedResult.profile.deviceName !== "" ? linkedResult.profile.deviceName : "Alpha Phone"
+      const moved = machine.send({ type: "confirmLinkDeviceName", deviceName, now }, From.owner) catch () => undefined
+      if (moved === undefined) return
+      const outcome = try installAuth(linkedResult)
+      const done = machine.send({ type: "linkFinished", ticket: moved.state.ticket, authOutcome: outcome, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
+      if (done !== undefined) try settleEffects(done)
       try publishStatus()
     },
     effect close() { try stopListening(); if (host.api !== undefined) tryPromise(() => host.api!.close()) catch () => undefined },

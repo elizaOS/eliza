@@ -37,6 +37,7 @@ export const SignalAttachmentMimeWire = Schema.Literals([
   "video/mp4",
   "application/pdf",
   "text/plain",
+  "application/octet-stream",
 ])
 
 export const SignalAttachmentWire = Schema.Struct({
@@ -47,6 +48,8 @@ export const SignalAttachmentWire = Schema.Struct({
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
   duration: Schema.optionalKey(Count),
+  voiceNote: Schema.optionalKey(Schema.Boolean),
+  caption: Schema.optionalKey(Text),
 })
 
 export const SignalAttachmentDataWire = Schema.Struct({
@@ -54,6 +57,8 @@ export const SignalAttachmentDataWire = Schema.Struct({
   mime: SignalAttachmentMimeWire,
   base64: Text,
   fileName: Schema.optionalKey(Text),
+  voiceNote: Schema.optionalKey(Schema.Boolean),
+  caption: Schema.optionalKey(Text),
 })
 
 export const SignalReactionWire = Schema.Struct({
@@ -88,6 +93,7 @@ export const SignalMessageWire = Schema.Struct({
   receiptStatus: Schema.optionalKey(SignalReceiptStatusWire),
   deletedForMe: Schema.optionalKey(Schema.Boolean),
   deletedForEveryone: Schema.optionalKey(Schema.Boolean),
+  forwarded: Schema.optionalKey(Schema.Boolean),
 })
 
 export const SignalGroupMemberWire = Schema.Struct({
@@ -106,6 +112,7 @@ export const SignalChatWire = Schema.Struct({
   unread: Count,
   pinned: Schema.Boolean,
   muted: Schema.Boolean,
+  mutedUntil: Schema.optionalKey(Count),
   archived: Schema.Boolean,
   blocked: Schema.Boolean,
   requestState: ConversationSchemas.RequestState,
@@ -114,6 +121,12 @@ export const SignalChatWire = Schema.Struct({
   isMember: Schema.Boolean,
   isAdmin: Schema.Boolean,
   adminOnly: Schema.Boolean,
+  description: Schema.optionalKey(Text),
+  inviteLink: Schema.optionalKey(Text),
+  inviteLinkEnabled: Schema.optionalKey(Schema.Boolean),
+  inviteLinkRequiresApproval: Schema.optionalKey(Schema.Boolean),
+  pinnedMessageId: Schema.optionalKey(Positive),
+  pinnedUntil: Schema.optionalKey(Count),
   memberCount: Schema.optionalKey(Count),
   members: Schema.optionalKey(Schema.Array(SignalGroupMemberWire)),
   typing: Schema.optionalKey(Schema.Boolean),
@@ -141,10 +154,37 @@ export const SignalAccountProfileWire = Schema.Struct({
   pni: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   displayName: Text,
+  about: Schema.optionalKey(Text),
+  aboutEmoji: Schema.optionalKey(Text),
+  avatar: Schema.optionalKey(Text),
+  username: Schema.optionalKey(Text),
   deviceId: Positive,
   deviceName: Text,
   mode: AccountSchemas.AccountMode,
   regLock: Schema.Boolean,
+})
+
+export const SignalPhoneNumberSharingWire = Schema.Literals(["everybody", "contacts", "nobody"])
+
+export const SignalPrivacySettingsWire = Schema.Struct({
+  readReceipts: Schema.Boolean,
+  typingIndicators: Schema.Boolean,
+  linkPreviews: Schema.Boolean,
+  sealedSender: Schema.Boolean,
+  defaultDisappearingSeconds: SignalDisappearingTimerWire,
+  phoneNumberSharing: SignalPhoneNumberSharingWire,
+})
+
+export const SignalPinStatusWire = Schema.Struct({
+  pinSet: Schema.Boolean,
+  regLock: Schema.Boolean,
+})
+
+export const SignalGroupInviteLinkWire = Schema.Struct({
+  chat: SignalChatIdWire,
+  inviteLink: Text,
+  enabled: Schema.Boolean,
+  requiresApproval: Schema.Boolean,
 })
 
 export const SignalStatusWire = Schema.Struct({
@@ -250,6 +290,10 @@ export type SignalChat = typeof SignalChatWire.Type
 export type SignalDevice = typeof SignalDeviceWire.Type
 export type SignalSafetyNumber = typeof SignalSafetyNumberWire.Type
 export type SignalAccountProfile = typeof SignalAccountProfileWire.Type
+export type SignalPhoneNumberSharing = typeof SignalPhoneNumberSharingWire.Type
+export type SignalPrivacySettings = typeof SignalPrivacySettingsWire.Type
+export type SignalPinStatus = typeof SignalPinStatusWire.Type
+export type SignalGroupInviteLink = typeof SignalGroupInviteLinkWire.Type
 export type SignalStatus = typeof SignalStatusWire.Type
 export type SignalChatPage = typeof SignalChatPageWire.Type
 export type SignalMessagePage = typeof SignalMessagePageWire.Type

@@ -298,7 +298,7 @@ final class ReminderStore {
    try {
     JSONObject value=read(context,key);
     if(deletionSuspended(value)){cancelAlarm(context,key,value.optString("occurrenceId",null));cancelAlarm(context,key,null);cancelNotification(context,key);continue;}
-    if(value!=null && !noAlert(value) && "scheduled".equals(value.optString("status"))) arm(context,value.getString("id"),value.getLong("at"));
+    if(value!=null && !noAlert(value) && ("scheduled".equals(value.optString("status"))||"scheduling-failed".equals(value.optString("status")))) arm(context,value.getString("id"),value.getLong("at"));
     else if(repost && value!=null && !noAlert(value) && "posted".equals(value.optString("status"))) {
      anyPosted = true;
      if (permitted) postNotification(context, value.getString("id"), value, value.optString("occurrenceId", null)); else failed = true;
@@ -313,7 +313,7 @@ final class ReminderStore {
   if (!validId(id)) return;
   try {
    JSONObject value = read(context, id);
-   if (value == null || deletionSuspended(value) || noAlert(value) || !"scheduled".equals(value.optString("status"))) return;
+   if (value == null || deletionSuspended(value) || noAlert(value) || (!"scheduled".equals(value.optString("status")) && !"scheduling-failed".equals(value.optString("status")))) return;
    if(value.has("occurrenceId")&&!value.getString("occurrenceId").equals(occurrence)){
     if(occurrence!=null||!value.optBoolean("legacyAlarm"))return;
    }

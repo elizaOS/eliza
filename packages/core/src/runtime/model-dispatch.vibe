@@ -2085,6 +2085,20 @@ effect function recordStreamOnce(record: StreamRecord) {
   })
 }
 
+effect function recordStreamFailure(record: StreamRecord, error: unknown) {
+  if (record.done) return
+  record.done = true
+  try recordFailedModelTrajectory(record.core, {
+    modelType: record.args.modelType,
+    resolvedModelKey: record.args.resolvedModelKey,
+    provider: record.args.provider,
+    modelParams: record.args.modelParams,
+    promptContent: record.args.promptContent,
+    error,
+    elapsedTime: record.args.elapsedTime,
+  })
+}
+
 interface StreamIteration {
   phase: "fresh" | "open" | "closed"
   inner: AsyncIterator<string> | undefined
@@ -2096,6 +2110,13 @@ effect function closeStreamIteration(record: StreamRecord, iteration: StreamIter
   iteration.phase = "closed"
   try foreign(() => runInModelCallRecordingScope(record.recording, () => inner?.return?.()))
   try recordStreamOnce(record)
+}
+
+effect function closeFailedStreamIteration(record: StreamRecord, iteration: StreamIteration, error: unknown) {
+  const inner = iteration.inner
+  iteration.phase = "closed"
+  try foreign(() => runInModelCallRecordingScope(record.recording, () => inner?.return?.()))
+  try recordStreamFailure(record, error)
 }
 
 effect function nextStreamChunk(
@@ -2140,7 +2161,11 @@ effect function nextStreamChunk(
     if (pulled.value.doneAfter) try closeStreamIteration(record, iteration)
     return { done: false, value: pulled.value.chunk }
   }
-  try closeStreamIteration(record, iteration)
+  if (Exit.isSuccess(pulled)) {
+    try closeStreamIteration(record, iteration)
+  } else {
+    try closeFailedStreamIteration(record, iteration, thrownValue(Cause.squash(pulled.cause)))
+  }
   try pulled
   return { done: true, value: undefined }
 }
@@ -2150,7 +2175,10 @@ effect function endStreamIteration(
   iteration: StreamIteration,
   ending: { returned: unknown } | { thrown: unknown },
 ): IteratorResult<string>!(Foreign | Error) {
-  if (iteration.phase === "open") try closeStreamIteration(record, iteration)
+  if (iteration.phase === "open") {
+    if ("thrown" in ending) try closeFailedStreamIteration(record, iteration, ending.thrown)
+    else try closeStreamIteration(record, iteration)
+  }
   iteration.phase = "closed"
   if ("thrown" in ending) throw new Foreign({ cause: ending.thrown })
   return { done: true, value: ending.returned }
@@ -2195,14 +2223,17 @@ function wrapUndeliveredStream(
     const settled = map(
       all([foreign(() => source.text), foreign(() => checkedFinishReason)], { concurrency: "unbounded" }),
       ([text]) => ({ text }),
-    ) catch () => undefined
+    ) catch effect (failure) => {
+      try recordStreamFailure(record, thrownValue(failure))
+      return undefined
+    }
     if (settled && record.chunks.length === 0 && settled.text) {
       const safe = stream.secret || stream.pii
         ? (try transformGuardedText(stream.secret, stream.pii, settled.text)).safe
         : settled.text
       record.chunks.push(safe)
     }
-    try recordStreamOnce(record)
+    if (settled) try recordStreamOnce(record)
   })
   const scanner = stream.secret || stream.pii
     ? new GuardedStreamScanner({ secretSession: stream.secret, piiSession: stream.pii })
