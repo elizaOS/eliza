@@ -20,6 +20,7 @@ import {
   openLocalStore,
   openSignalAccount,
   openSignalAgent,
+  padSignalPlaintext,
   parseSignalLinkUri,
   sealLocalStore,
   signalAccountRoutes,
@@ -738,6 +739,7 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(decodedProv.aci, "aci:owner-1")
     assert.strictEqual(decodedEnv.publicKey.length, 2)
     assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
+    assert.deepStrictEqual(decodeSignalContent(padSignalPlaintext(Uint8Array.from([0x2a, 9, 0x08, 1, 0x12, 5, 172, 2, 192, 184, 2]))).receiptMessage, { type: 1, timestamps: [300, 40000] })
     assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")
     assert.strictEqual(fp1, fp2)
     assert.strictEqual(s1.digits60, s2.digits60)
