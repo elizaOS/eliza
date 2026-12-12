@@ -1437,8 +1437,10 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
     try writeRecord("followups", { nextId: 3, followups: [heldRecord(1, "a1"), heldRecord(1, "a2")] })
     const duplicated = try refusedTick()
     try writeRecord("followups", { nextId: 2, followups: [heldRecord(2, "a1")] })
-    const colliding = try refusedTick()
-    try equal([duplicated, colliding], ["RecordUnreadable", "RecordUnreadable"])
+    const outOfRange = try refusedTick()
+    try writeRecord("followups", { nextId: 3, followups: [heldRecord(1, "a1"), heldRecord(2, "a1")] })
+    const duplicatedApproval = try refusedTick()
+    try equal([duplicated, outOfRange, duplicatedApproval], ["RecordUnreadable", "RecordUnreadable", "RecordUnreadable"])
   }
 })
 
