@@ -541,7 +541,7 @@ export function acceptContracts(root: string, src = readSrc(root)) {
 export const moved = (todo: Pending[]): string[] => todo.flatMap(({ where, rule, story, lines, status, note }) =>
   rule && (status === "new" || status.includes("changed")) ? [`    "${rule.key}" (${status}${note ?? ""})\n      its prose:\n${indent(rule.prose.trim() || "(only the heading)", 8)}\n      its Quint:\n${indent(rule.code.trim(), 8)}`]
   : story && status !== "story has no rules" ? [`    "${story.title}" (${status})\n      its text:\n${indent(story.prose.trim() || "(only the heading)", 8)}\n      its rules:\n${indent((lines ?? []).join("\n"), 8)}`]
-  : !story && lines ? [`    ${where} (${status})\n      ${status === "document changed" ? "its document" : "its //@ lines"}:\n${indent(lines.join("\n"), 8)}`]
+  : !story && lines ? [`    ${where} (${status})\n      ${status === "document changed" ? "its document" : where.endsWith(".py") ? "its #@ lines" : "its //@ lines"}:\n${indent(lines.join("\n"), 8)}`]
   : []);
 
 export function writeLedger(root: string, ledger: Record<string, Accepted>, lock = readReviewLock(root)) {

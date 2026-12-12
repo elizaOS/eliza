@@ -10,7 +10,7 @@ import { InstallationChanged } from "../installed.ts";
 import { isKind, isStd, type Spec } from "../parse.ts";
 import { escapeRegex, exec, parseCommandString, relativeTo } from "../run.ts";
 import { parseCargoRunCommand } from "../targets/shared.ts";
-import { cachedFileCitations, citations, companions, discoverCargoWorkspaceMembers, fileCitationSpans, fileDigest, fileDigestIfExists, fileStampText, findCodeBraceBlockEnd, hasCompleteTestReceipt, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readCargoPackageName, readFileWithDigest, scanPythonTestDefs, scanRustTestFns, testInputs, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
+import { cachedFileCitations, citations, companions, discoverCargoWorkspaceMembers, fileCitationSpans, fileDigest, fileDigestIfExists, fileStampText, findCodeBraceBlockEnd, jvmSource, hasCompleteTestReceipt, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readCargoPackageName, readFileWithDigest, scanPythonTestDefs, scanRustTestFns, testInputs, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
 import { pythonImports, pythonTestReach, scanPythonLines } from "./python-evidence.ts";
 import type { TestProfile } from "./profile.ts";
 import { rustOracleIssues, rustTestReach } from "./rust-evidence.ts";
@@ -682,6 +682,7 @@ const SWIFT_STD_AND_TEST_MODS = new Set(["XCTest", "Testing", "Foundation", "Com
 const readCargoPkgNameFromDir = (dir: string): string | undefined => readCargoPackageName(path.join(dir, "Cargo.toml"));
 
 function stripLineCommentsByExt(lines: readonly string[], ext: string): string[] {
+  if (ext === ".java" || ext === ".kt") return jvmSource(lines.join("\n")).code.split("\n");
   if (ext === ".rs") return rustCodeLines(lines.join("\n"));
   if (ext === ".py") return scanPythonLines(lines).code;
   const out: string[] = [];
@@ -723,13 +724,38 @@ function parsePolyglotTestFunctions(lines: readonly string[], ext: string, code:
     }
     return fns;
   }
-  if (ext === ".swift" || ext === ".kt") {
-    const annotatedRe = ext === ".swift"
-      ? /^(?:(?:public|internal|private|override|async)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/
-      : /^(?:(?:public|internal|override|suspend)\s+)*fun\s+([A-Za-z_][A-Za-z0-9_]*|`[^`]+`)\s*\(/;
-    const unannotatedRe = ext === ".swift"
-      ? /^(?:(?:public|internal|private|override|async)\s+)*func\s+(test[A-Za-z0-9_]*)\s*\(/
-      : undefined;
+  if (ext === ".kt" || ext === ".java") {
+    const pkg = code.map((line) => /^\s*package\s+([\w.]+)/.exec(line)?.[1]).find(Boolean);
+    let disabled = false;
+    let test = false;
+    let owner: { name: string; end: number; disabled: boolean } | undefined;
+    for (const [i, raw] of code.entries()) {
+      const line = raw.trim();
+      if (!line) continue;
+      const declaration = line.replace(/^(?:@[\w.]+(?:\([^)]*\))?\s*)+/, (annotations) => {
+        test ||= /@(?:[\w.]+\.)?Test\b/.test(annotations);
+        disabled ||= /@(?:[\w.]+\.)?(?:Disabled|Ignore)\b/.test(annotations);
+        return "";
+      });
+      if (!declaration) continue;
+      const cls = /^(?:(?:public|internal|open|final|abstract)\s+)*class\s+(\w+)/.exec(declaration);
+      if (cls && (!owner || i >= owner.end)) {
+        owner = { name: pkg ? pkg + "." + cls[1] : cls[1]!, end: findCodeBraceBlockEnd(code, i, ext), disabled };
+      } else if (owner && i < owner.end && test) {
+        const fn = /^(?:(?:public|internal|override|suspend|final)\s+)*(?:fun|void)\s+([A-Za-z_]\w*|`[^`]+`)\s*\(/.exec(declaration);
+        if (fn) {
+          const name = fn[1]!.replaceAll("`", "");
+          const endLine = /\)\s*=/.test(declaration) ? i + 1 : findCodeBraceBlockEnd(code, i, ext);
+          fns.push({ name: owner.name + "." + name, line: i + 1, endLine, inactive: disabled || owner.disabled });
+        }
+      }
+      test = disabled = false;
+    }
+    return fns;
+  }
+  if (ext === ".swift") {
+    const annotatedRe = /^(?:(?:public|internal|private|override|async)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/;
+    const unannotatedRe = /^(?:(?:public|internal|private|override|async)\s+)*func\s+(test[A-Za-z0-9_]*)\s*\(/;
     let sawTestAttr = false;
     for (let i = 0; i < lines.length; i += 1) {
       const trimmed = lines[i]!.trim();
@@ -835,6 +861,7 @@ function classifyPolyglotImports(
 
 function isSkippableLeadingLine(trimmed: string, ext: string): boolean {
   if (!trimmed) return true;
+  if ((ext === ".kt" || ext === ".java") && trimmed.startsWith("@")) return /^(?:@[\w.]+(?:\([^)]*\))?\s*)+$/.test(trimmed);
   if (ext === ".py") return trimmed.startsWith("#") || trimmed.startsWith("@");
   if (ext === ".rs") return trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || /^#\s*\[[^\]]*\]\s*$/.test(trimmed);
   return trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("@");

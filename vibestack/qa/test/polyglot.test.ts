@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { onPath } from "../../run.ts";
 import {
   computeStoryFingerprint,
   discoverCodeDirs,
   discoverStories,
   extractDirectImports,
+  gradleTarget,
   isRunnableTestPath,
   planQa,
   QA_INDEX_FILE,
@@ -25,9 +26,8 @@ import {
   cargoRunner,
   detectMissingPrebuildRemediation,
   foundryRunner,
-  gradleProjectPrefix,
   gradleRunner,
-  gradleTestTasks,
+  gradleTestTask,
   parseCargoArtifactExecutables,
   parseCargoNextestJson,
   parseCargoTestOutput,
@@ -44,6 +44,13 @@ import {
 } from "../runners.ts";
 
 const cite = (specPath: string, title: string): string => `${specPath}, "${title}"`;
+const catalog = (version: string) => `[versions]
+build = "${version}"
+[plugins]
+mobile-app = { id = "com.android.application", version.ref = "build" }
+mobile_lib = "com.android.library:${version}"
+android = { id = "org.jetbrains.kotlin.jvm", version = "2.1.0" }
+`;
 const dirsToClean: string[] = [];
 
 function makeProject(files: Record<string, string>): string {
@@ -263,30 +270,71 @@ describe("qa/runners parsers and selection", () => {
   it("uses the nested Gradle wrapper and scopes Android tasks, filters and reports to their modules", async () => {
     const owner = "apps/phone/android/";
     const source = owner + "modules/inbox/src/test/kotlin/InboxTest.kt";
+    const library = owner + "data/src/test/kotlin/DataTest.kt";
     const plain = owner + "core/src/test/kotlin/CoreTest.kt";
     const device = owner + "modules/inbox/src/androidTest/kotlin/DeviceTest.kt";
+    const journey = (pkg: string, name: string) => [
+      "package " + pkg,
+      "import org.junit.Test",
+      "class " + name + " {",
+      "  // " + cite("spec/index.md", "Story: Open inbox"),
+      "  @Test fun open() {}",
+      "  @Test fun unrelated() {}",
+      "}",
+    ].join("\n");
     const root = makeProject({
-      [owner + "settings.gradle.kts"]: 'include(":modules:inbox", ":core")',
+      "spec/index.md": "# Mail\n\n## Story: Open inbox\n\nOpen mail.\n",
+      "vibestack.json": JSON.stringify({ spec: { owners: { phone: { dir: owner, lang: "kotlin" } } } }),
+      [owner + "settings.gradle.kts"]: 'include(":modules:inbox", ":data", ":core")',
+      [owner + "gradle/libs.versions.toml"]: catalog("8.7.1"),
       [owner + "modules/inbox/build.gradle.kts"]: 'plugins { id("com.android.application") }',
-      [source]: "package mobile\nclass InboxTest",
-      [plain]: "package local\nclass CoreTest",
-      [device]: "class DeviceTest",
+      [owner + "data/build.gradle"]: "apply plugin: 'com.android.library'",
+      [owner + "core/build.gradle.kts"]: 'plugins { kotlin("jvm") }\n// id("com.android.application")',
+      [source]: journey("mobile", "InboxTest"),
+      [library]: journey("local", "DataTest"),
+      [plain]: journey("local", "CoreTest"),
+      [device]: journey("mobile", "DeviceTest"),
     });
-    expect(gradleProjectPrefix(root, source, "apps/phone/")).toBe(owner);
-    const ownerDir = path.join(root, owner);
-    const req = { root, ownerDir, ownerRelPrefix: owner, testFiles: [source, plain], storiesByFile: new Map(), specDir: "spec" };
-    const { args, reports } = gradleTestTasks(req);
-    expect(args).toEqual([
-      ":modules:inbox:testDebugUnitTest", "--rerun", "--tests", "mobile.InboxTest",
-      ":core:test", "--rerun", "--tests", "local.CoreTest",
-    ]);
-    expect([...reports]).toEqual([
-      path.join(ownerDir, "modules/inbox/build/test-results/testDebugUnitTest"),
-      path.join(ownerDir, "core/build/test-results/test"),
-    ]);
-    const result = await gradleRunner.runBatch({ ...req, testFiles: [device] });
+    const stories = discoverStories(root);
+    expect(stories[0]!.testFiles).toEqual([plain, library, source]);
+    const ownerDir = path.resolve(root, owner);
+    const request = (file: string) => ({
+      root, ownerDir, ownerRelPrefix: owner, testFiles: [file], storiesByFile: new Map([[file, stories]]), specDir: "spec",
+    });
+    for (const [file, module, task, method, plugins] of [
+      [source, "modules/inbox", "testDebugUnitTest", "mobile.InboxTest.open", "alias(libs.plugins.mobile.app)"],
+      [library, "data", "testDebugUnitTest", "local.DataTest.open", "alias libs.plugins.mobile.lib"],
+      [plain, "core", "test", "local.CoreTest.open", "alias(libs.plugins.android); alias(libs.plugins.mobile.app) apply false /* alias(libs.plugins.mobile.lib) */"],
+    ] as const) {
+      const command = ":" + module.replaceAll("/", ":") + ":" + task;
+      expect(gradleTarget(root, file)).toMatchObject({ dir: ownerDir, task: command });
+      const expected = {
+        args: [command, "--rerun", "--tests", method],
+        reportDir: path.join(ownerDir, module, "build", "test-results", task),
+      };
+      expect(gradleTestTask(request(file))).toMatchObject(expected);
+      fs.writeFileSync(path.join(ownerDir, module, file === library ? "build.gradle" : "build.gradle.kts"), "plugins { " + plugins + " }");
+      expect(gradleTestTask(request(file))).toMatchObject(expected);
+    }
+    const result = await gradleRunner.runBatch(request(device));
     expect(result.exitCode).not.toBe(0);
     expect(result.remediation).toContain("connectedAndroidTest");
+    if (process.platform === "win32") return;
+    fs.writeFileSync(path.join(ownerDir, "gradlew"), [
+      "#!/bin/sh",
+      '(trap "" TERM; echo ready; sleep 3; echo late > leaked) &',
+      "wait",
+    ].join("\n"), { mode: 0o755 });
+    vi.stubEnv("VIBESTACK_QA_TIMEOUT_MS", "1000");
+    try {
+      const expired = await gradleRunner.runBatch(request(plain));
+      expect(expired.stdout).toContain("ready");
+      expect(expired).toMatchObject({ timedOut: true, exitCode: 124 });
+      expect(expired.fileResults.get(plain)?.passed).toBe(false);
+      expect(fs.existsSync(path.join(ownerDir, "leaked"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("resolves Cargo workspace package names, targets, compiled artifacts, and pytest PYTHONPYCACHEPREFIX env", () => {
@@ -341,6 +389,49 @@ describe("qa/runners parsers and selection", () => {
 });
 
 describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
+  it("links only Gradle unit journeys and selects the cited method in its own package", async () => {
+    const base = "android/lib/src/test/java/";
+    const source = (pkg: string, story: string) => [
+      "package " + pkg + ";",
+      "import org.junit.Test;",
+      "public final class CommandTest {",
+      "  // " + cite("spec/index.md", "Story: " + story),
+      "  @Test public void command() { " + (story === "Stop" ? "throw new AssertionError();" : "") + " }",
+      "  @Test public void unrelated() { throw new AssertionError(); }",
+      "  // " + cite("spec/index.md", "Story: " + story),
+      "  @org.junit.Ignore",
+      "  @Test",
+      "  public void ignored() {}",
+      "}",
+    ].join("\n");
+    const root = makeProject({
+      "spec/index.md": "# Commands\n\n## Story: Start\n\nStart it.\n\n## Story: Stop\n\nStop it.\n",
+      "android/settings.gradle": "// include ':detached'\ninclude ':lib'\n",
+      "android/lib/build.gradle": "plugins { id 'java' }\ndependencies { testImplementation fileTree(dir: new File(gradle.gradleHomeDir, 'lib'), include: ['junit-4*.jar', 'hamcrest-core-*.jar']) }\n",
+      [base + "first/CommandTest.java"]: source("first", "Start"),
+      [base + "second/CommandTest.java"]: source("second", "Stop"),
+      "android/lib/src/androidTest/java/DeviceTest.java": source("device", "Start"),
+      "android/detached/build.gradle": "",
+      "android/detached/src/test/java/CommandTest.java": source("detached", "Start"),
+    });
+    const stories = discoverStories(root);
+    expect(stories[0]!.srcFiles).toEqual([]);
+    for (const [index, pkg] of ["first", "second"].entries()) {
+      const file = base + pkg + "/CommandTest.java";
+      expect(stories[index]!.testFiles).toEqual([file]);
+      expect(stories[index]!.journeyFiles).toEqual([file]);
+      const methods = resolvePolyglotStoryTests(path.join(root, file), "gradle", stories);
+      expect([...methods!.entries()]).toEqual([[stories[index]!.id, [pkg + ".CommandTest.command"]]]);
+    }
+    const gradle = onPath("gradle");
+    if (gradle) {
+      const lib = path.resolve(path.dirname(fs.realpathSync(gradle)), "../lib");
+      if (fs.existsSync(lib) && fs.readdirSync(lib).some((file) => /^junit-4.*\.jar$/.test(file))) {
+        await checkDistinctActions(root, stories);
+      }
+    }
+  }, 120_000);
+
   it("discovers polyglot codeDirs, strips owner prefixes by longest match, and classifies runnable tests", () => {
     const root = makeProject({
       "vibestack.json": JSON.stringify({
@@ -407,10 +498,69 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(initial.closureFiles).not.toContain("src/unused.py");
     expect(initial.closureFiles).not.toContain("src/fixture.py");
     checkTestEnvironment(root, "PYTEST_ADDOPTS", "--collect-only", "NEXTEST_PROFILE");
+    const unresolved = () => computeStoryFingerprint(root, story).unresolvedInput;
+    try {
+      for (const option of ["--lf", "--stepwise", "@args.txt", "--config-file=custom.ini", "-p local_fixtures", "-o pythonpath=custom"]) {
+        vi.stubEnv("PYTEST_ADDOPTS", option);
+        expect(unresolved(), option).toContain("PYTEST_ADDOPTS");
+      }
+      vi.stubEnv("PYTEST_ADDOPTS", "--tb=short -p no:cacheprovider");
+      expect(unresolved()).toBeUndefined();
+      vi.stubEnv("PYTEST_PLUGINS", "local_fixtures");
+      expect(unresolved()).toContain("PYTEST_PLUGINS");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const project = path.join(root, "pyproject.toml");
+    fs.appendFileSync(project, '[tool.pytest.ini_options]\naddopts = "--last-failed"\n');
+    expect(unresolved()).toContain("pyproject.toml");
+    fs.writeFileSync(project, '[tool.pytest]\naddopts = ["--stepwise"]\n');
+    expect(unresolved()).toContain("pyproject.toml");
+    fs.writeFileSync(project, '[tool.pytest]\naddopts = ["--tb=short"]\n');
+    expect(unresolved()).toBeUndefined();
+    fs.writeFileSync(path.join(root, "pytest.ini"), "[pytest]\naddopts =\n  @args.txt\n");
+    expect(unresolved()).toContain("pytest.ini");
     let prev = planQa(root).stories[0]!.fingerprint;
     for (const [file, change] of [["src/calc/counts.py", "def total(): return 3\n"], ["fixture.py", "SCALE = 2\n"], ["pytest.ini", "[pytest]\naddopts = -x\n"]]) {
       fs.writeFileSync(path.join(root, file), change);
       prev = changedFingerprint(root, file, prev);
+    }
+  });
+
+  it("rejects settled Python QA receipts for an external import through a symlink or pytest pythonpath", () => {
+    const root = makeProject({
+      "spec/index.md": "# Demo\n\n## Story: Add\n\nAdd.\n",
+      "src/calc.py": "from shared import PLUS\ndef add(n): return n + PLUS\n",
+      "tests/test_calc.py": 'from src.calc import add\n# spec/index.md, "Story: Add"\ndef test_add(): assert add(1) == 2\n',
+    });
+    const external = makeProject({ "shared.py": "PLUS = 1\n" });
+    const link = path.join(root, "src", "shared.py");
+    const current = () => planQa(root).stories[0]!;
+    const save = () => {
+      const entry = current();
+      recordQaReceipt(root, { storyId: entry.story.id, fingerprint: entry.fingerprint, status: "pass" });
+      settleIndex(root);
+    };
+    save();
+    fs.symlinkSync(path.join(external, "shared.py"), link);
+    expect(current()).toMatchObject({ status: "stale", reason: expect.stringContaining("external Python imports") });
+    fs.unlinkSync(link);
+    fs.writeFileSync(path.join(root, "pytest.ini"), "[pytest]\npythonpath = " + JSON.stringify(external) + "\n");
+    save();
+    fs.writeFileSync(path.join(external, "shared.py"), "PLUS = 2\n");
+    expect(current()).toMatchObject({ status: "stale", reason: expect.stringContaining("external Python imports") });
+    fs.unlinkSync(path.join(root, "pytest.ini"));
+    fs.mkdirSync(path.join(root, "lib"));
+    fs.writeFileSync(path.join(root, "lib", "shared.py"), "PLUS = 1\n");
+    try {
+      vi.stubEnv("PYTHONPATH", "lib");
+      save();
+      expect(current()).toMatchObject({ status: "cached", closureFiles: expect.arrayContaining(["lib/shared.py"]) });
+      vi.stubEnv("PYTHONPATH", external);
+      save();
+      expect(current()).toMatchObject({ status: "stale", reason: expect.stringContaining("external Python imports") });
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
@@ -613,8 +763,103 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(ktTest.files).toEqual([javaFile, kotlinFile]);
     expect(extractDirectImports(realRoot, path.join(realRoot, javaFile), "").files).toEqual([kotlinFile]);
 
+    const helper = "android/lib/src/test/java/cache/Fixture.java";
+    const debug = "android/lib/src/debug/java/Variant.java";
+    const debugTest = "android/lib/src/testDebug/kotlin/Local.kt";
+    const native = fs.realpathSync(makeProject({
+      [helper]: "package cache; public class Fixture { public static int count() { return 1; } }",
+      [debug]: "class Variant {}",
+      [debugTest]: "class Local",
+      "build.gradle": "sourceSets { main { java.srcDir 'extras' } }",
+      "vibestack.json": JSON.stringify({ spec: { owners: { lib: { dir: "android/lib", lang: "kotlin" } } } }),
+      "spec/index.md": "# Native\n\n## Story: Count\n\nCount.\n",
+      "android/settings.gradle.kts": 'include(":lib")\n',
+      "android/build.gradle.kts": "",
+      "android/gradle/libs.versions.toml": catalog("8.7.1"),
+      "android/gradle.properties": "android.useAndroidX=true\n",
+      "android/lib/gradle.properties": "mode=sample\n",
+      "android/lib/build.gradle": 'plugins { id "org.jetbrains.kotlin.jvm" }\n',
+      "android/lib/src/main/kotlin/Counter.kt": "class Counter { fun count() = Increment.next(0) }\n",
+      "android/lib/src/test/kotlin/CounterTest.kt": 'import kotlin.test.Test\nclass CounterTest {\n// spec/index.md, "Story: Count"\n@Test\nfun count() { check(Counter().count() == 1); check(Counter().count() == cache.Fixture.count()) }\n}\n',
+      "android/lib/src/main/java/Increment.java": "class Increment { static int next(int x) { return x + 1; } }\n",
+      "android/src/main/java/Unrelated.java": "class Unrelated {}\n",
+      "ios/Package.swift": "// swift-tools-version: 5.9\n",
+      "ios/Sources/Core/Counter.swift": '// spec/index.md, "Story: Count"\nstruct Counter {}\n',
+    }));
+    const entry = () => planQa(native).stories[0]!;
+    const initial = entry();
+    recordQaReceipt(native, { storyId: initial.story.id, fingerprint: initial.fingerprint, status: "pass" });
+    settleIndex(native);
+    fs.appendFileSync(path.join(native, "android/src/main/java/Unrelated.java"), "\n");
+    expect(entry().status).toBe("cached");
+    for (const [file, body] of [
+      ["android/lib/src/main/java/Added.java", "class Added {}\n"],
+      ["android/lib/src/main/kotlin/Added.kt", "class Added\n"],
+      ["ios/Sources/Core/Added.swift", "struct Added {}\n"],
+    ] as const) {
+      settleIndex(native);
+      fs.writeFileSync(path.join(native, file), body);
+      changedFingerprint(native, file, initial.fingerprint);
+      expect(entry().status).toBe("stale");
+      fs.unlinkSync(path.join(native, file));
+      expect(entry().status).toBe("cached");
+    }
+    let previous = initial.fingerprint;
+    for (const file of ["android/lib/src/main/java/Increment.java", "android/lib/src/main/kotlin/Counter.kt", "android/lib/build.gradle", "android/settings.gradle.kts"]) {
+      settleIndex(native);
+      fs.appendFileSync(path.join(native, file), "\n");
+      previous = changedFingerprint(native, file, previous);
+    }
+    expect(extractDirectImports(native, path.join(native, "android/lib/src/test/java/CounterTest.java"), "").files)
+      .toEqual(["android/lib/src/main/java/Increment.java", "android/lib/src/main/kotlin/Counter.kt"]);
+
     expect(QA_SCHEMA_VERSION).toBe(1);
-    expect(QA_INDEX_VERSION).toBe(6);
+    expect(QA_INDEX_VERSION).toBe(7);
+
+    const moduleBuild = path.join(native, "android/lib/build.gradle");
+    const remember = () => {
+      const { story, fingerprint } = entry();
+      recordQaReceipt(native, { storyId: story.id, fingerprint, status: "pass" });
+      settleIndex(native);
+    };
+    fs.appendFileSync(moduleBuild, 'println "sourceSets"\n// sourceSets { main {} }\n');
+    remember();
+    expect(entry().status).toBe("cached");
+    fs.appendFileSync(path.join(native, debug), "\n");
+    expect(entry().status).toBe("cached");
+    fs.writeFileSync(path.join(native, helper), "package cache; public class Fixture { public static int count() { return 2; } }");
+    expect(entry()).toMatchObject({ status: "stale", selected: true });
+    fs.writeFileSync(path.join(native, helper), "package cache; public class Fixture { public static int count() { return 1; } }");
+    expect(entry().status).toBe("cached");
+    fs.writeFileSync(moduleBuild, "apply plugin: 'com.android.library'\n");
+    for (const file of [debug, debugTest]) {
+      remember();
+      expect(entry().status).toBe("cached");
+      fs.appendFileSync(path.join(native, file), "\n");
+      expect(entry()).toMatchObject({ status: "stale", selected: true });
+    }
+    fs.writeFileSync(moduleBuild, "plugins { alias(libs.plugins.mobile.lib) }\n");
+    for (const [file, value] of [
+      ["android/gradle/libs.versions.toml", catalog("8.7.2")],
+      ["android/gradle.properties", "android.useAndroidX=false\n"],
+      ["android/lib/gradle.properties", "mode=other\n"],
+      [debug, "class Variant { int x; }"],
+      [debugTest, "class Local(val x: Int)"],
+    ] as const) {
+      remember();
+      expect(entry().status).toBe("cached");
+      fs.writeFileSync(path.join(native, file), value);
+      expect(entry()).toMatchObject({ status: "stale", selected: true });
+      expect(entry().trackedFiles).toContain(file);
+    }
+    fs.writeFileSync(moduleBuild, "plugins { alias(custom.plugins.mobile.lib) }\n");
+    remember();
+    expect(entry()).toMatchObject({ status: "stale", selected: true, reason: expect.stringContaining("plugin alias") });
+    fs.writeFileSync(moduleBuild, "apply plugin: 'com.android.library'\nandroid { sourceSets { main { java.srcDir '../extra' } } }\n");
+    remember();
+    fs.mkdirSync(path.join(native, "android/extra"));
+    fs.writeFileSync(path.join(native, "android/extra/Added.java"), "class Added {}");
+    expect(entry()).toMatchObject({ status: "stale", selected: true, reason: expect.stringContaining("android/lib/build.gradle") });
 
     fs.writeFileSync(
       path.join(root, "tests/calc.rs"),
@@ -625,14 +870,14 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(stories).toHaveLength(1);
     expect(stories[0]!.testFiles).toEqual(["tests/calc.rs"]);
 
-    const native = { ...stories[0]!, srcFiles: [javaFile], testFiles: ["android/src/test/kotlin/CounterTest.kt"] };
-    const mobile = computeStoryFingerprint(root, native);
+    const androidStory = { ...stories[0]!, srcFiles: [javaFile], testFiles: ["android/src/test/kotlin/CounterTest.kt"] };
+    const mobile = computeStoryFingerprint(root, androidStory);
     expect(mobile.closureFiles).toEqual(expect.arrayContaining([javaFile, kotlinFile]));
     fs.writeFileSync(path.join(root, javaFile), "class Step { int n; }");
-    const updated = computeStoryFingerprint(root, native);
+    const updated = computeStoryFingerprint(root, androidStory);
     expect(updated.fingerprint).not.toBe(mobile.fingerprint);
     fs.writeFileSync(path.join(root, "android/src/main/java/New.java"), "class New {}");
-    expect(computeStoryFingerprint(root, native).fingerprint).not.toBe(updated.fingerprint);
+    expect(computeStoryFingerprint(root, androidStory).fingerprint).not.toBe(updated.fingerprint);
 
     const fp1 = computeStoryFingerprint(root, stories[0]!);
     expect(fp1.closureFiles).toContain("src/math.rs");
@@ -778,6 +1023,19 @@ describe("qa/runners live execution (pytest, cargo, forge) & injection safety", 
     );
     expect(code2).toBe(0);
     expect((JSON.parse(stdout2) as { skipped: boolean }).skipped).toBe(true);
+
+    try {
+      vi.stubEnv("PYTHONOPTIMIZE", "1");
+      vi.stubEnv("PYTEST_ADDOPTS", "--assert=plain");
+      let failed = "";
+      const code = await runQaCommand(["run", "--story", "Failing subtract", "--json"], root, {
+        stdout: (s) => { failed += s; }, stderr: () => {},
+      });
+      expect(code, failed).toBe(1);
+      expect(JSON.parse(failed).recorded).toMatchObject([{ status: "fail", note: expect.stringContaining("AssertionError") }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 60_000);
 
   it.skipIf(!hasCargo)("executes live cargo tests via runQaCommand and records v1 receipts", async () => {
@@ -1238,6 +1496,32 @@ describe("qa/runners live execution (pytest, cargo, forge) & injection safety", 
     expect(mapping?.get(stories[0]!.id)).toEqual(["TestStart::test_action"]);
     expect(mapping?.get(stories[1]!.id)).toEqual(["TestStop::test_action"]);
     await checkDistinctActions(root, stories);
+  }, 60_000);
+
+  it.skipIf(!hasPytest)("reruns pytest after a custom profile changes to setup-only", async () => {
+    const root = makeProject({
+      "spec/index.md": "# Demo\n\n## Story: Add\n\nAdd.\n",
+      "src/calc.py": "def add(n): return n + 1\n",
+      "tests/test_calc.py": 'from src.calc import add\n# spec/index.md, "Story: Add"\ndef test_add(): assert add(1) == 2\n',
+    });
+    const run = async (option: string) => {
+      fs.writeFileSync(path.join(root, "custom profile.ini"), "[pytest]\naddopts = " + option + "\n");
+      let report = "";
+      const code = await runQaCommand(["run", "--changed", "--json"], root, {
+        stdout: (s) => { report += s; }, stderr: () => {},
+      });
+      return { code, ...JSON.parse(report) };
+    };
+    try {
+      vi.stubEnv("PYTEST_ADDOPTS", '-c "custom profile.ini"');
+      expect(await run("-q")).toMatchObject({ code: 0, skipped: false, recorded: [{ status: "pass" }] });
+      settleIndex(root);
+      expect(await run("--setup-only")).toMatchObject({
+        code: 1, skipped: false, recorded: [{ status: "fail", note: expect.stringContaining("passing call for test_add") }],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 60_000);
 
   it.skipIf(!hasPytest)("reruns a chained pytest plugin assignment after its fixture changes", async () => {

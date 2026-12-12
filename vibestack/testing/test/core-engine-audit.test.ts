@@ -247,19 +247,19 @@ describe("memory & process safety", () => {
   });
 
   it("names a task by where it runs, and keeps a task's processes from loading the preload again", () => {
-    expect(taskKey({ repo: "/w/eliza", within: "packages/a" }, ["node", "pnpm", "run", "test", "--", "-x"])).toBe("/w/eliza:packages/a#test");
+    expect(taskKey({ repo: "/w/workspace", within: "packages/a" }, ["node", "pnpm", "run", "test", "--", "-x"])).toBe("/w/workspace:packages/a#test");
     const files: Record<string, string> = {
-      "/w/eliza/.git": "",
-      "/w/eliza/.worktrees/x/.git": "gitdir: /w/eliza/.git/worktrees/x\n",
-      "/w/eliza/.git/worktrees/x/commondir": "../..\n",
-      "/b/eliza-copy/.worktrees/y/.git": "gitdir: /w/eliza/.git/worktrees/y\n",
-      "/w/eliza/.git/worktrees/y/commondir": "../..\n",
+      "/w/workspace/.git": "",
+      "/w/workspace/.worktrees/x/.git": "gitdir: /w/workspace/.git/worktrees/x\n",
+      "/w/workspace/.git/worktrees/x/commondir": "../..\n",
+      "/b/workspace-copy/.worktrees/y/.git": "gitdir: /w/workspace/.git/worktrees/y\n",
+      "/w/workspace/.git/worktrees/y/commondir": "../..\n",
       "/w/other/.git": "",
     };
     const place = (dir: string) => placeOf(dir, (file) => files[file] || undefined, (file) => file in files);
-    expect([place("/w/eliza/packages/a"), place("/w/eliza/.worktrees/x/packages/a"), place("/b/eliza-copy/.worktrees/y/packages/a"), place("/w/other/packages/a"), place("/tmp/loose")])
+    expect([place("/w/workspace/packages/a"), place("/w/workspace/.worktrees/x/packages/a"), place("/b/workspace-copy/.worktrees/y/packages/a"), place("/w/other/packages/a"), place("/tmp/loose")])
       .toEqual([
-        { repo: "/w/eliza", within: "packages/a" }, { repo: "/w/eliza", within: "packages/a" }, { repo: "/w/eliza", within: "packages/a" },
+        { repo: "/w/workspace", within: "packages/a" }, { repo: "/w/workspace", within: "packages/a" }, { repo: "/w/workspace", within: "packages/a" },
         { repo: "/w/other", within: "packages/a" }, { repo: "~", within: "." },
       ]);
     expect(taskKey({ repo: "~", within: "." }, ["node", "pnpm", "run", "console.log(\"x\")"])).toBe("~:.#");

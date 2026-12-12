@@ -11,8 +11,12 @@ export interface PythonContract {
   clauses: [number, number, boolean][];
 }
 
+export function hasPythonDirective(bytes: Buffer): boolean {
+  return bytes.includes("#@") || bytes.includes("# @");
+}
+
 const lower = String.raw`
-import ast, io, json, sys, tokenize
+import ast, io, json, re, sys, tokenize
 
 def reject(msg, node=None):
     line = getattr(node, "lineno", 1)
@@ -94,8 +98,12 @@ try:
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type == tokenize.NEWLINE:
             previous = token.end[0]
-        if token.type == tokenize.COMMENT and token.string.startswith("#@"):
-            notes[token.start[0]] = (token.string, previous)
+        if token.type == tokenize.COMMENT:
+            note = token.string
+            if re.match(r"# @[ \t]*(?:requires|ensures)\b", note):
+                note = "#@" + note[3:]
+            if note.startswith("#@"):
+                notes[token.start[0]] = (note, previous)
     if not notes:
         print("null")
         sys.exit(0)

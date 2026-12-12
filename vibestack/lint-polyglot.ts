@@ -521,7 +521,7 @@ def check_comments_and_directives(source, rel, issues):
                         "message": f"'# {kind}' directive requires an explicit '-- <reason>'",
                     })
                 continue
-            if SAFE_TOOL_DIRECTIVE_RE.match(text):
+            if SAFE_TOOL_DIRECTIVE_RE.match(text) or re.match(r"^# ?@[ \t]*(?:requires|ensures)\b", text):
                 continue
             issues.append({
                 "rule": "python/comments",

@@ -246,7 +246,7 @@ describe("packs", () => {
   it("keeps the two entry formats apart: a box publishes each under its own slot, drops what no cache.ts would keep, and pulls only the formats its directories write", async () => {
     const a = box(idFor(3));
     const keyed = computed(a.pool, ".spec-cache", 2);
-    const plain = computed(a.pool, "vendor~eliza~.spec-cache", 2, plainEntry);
+    const plain = computed(a.pool, "vendor~library~.spec-cache", 2, plainEntry);
     const cut = computed(a.pool, ".spec-cache", 1, () => ({ ...entry(), bytes: Buffer.from("cut short") }));
     expect(await a.exchange([...keyed, ...plain, ...cut])).toMatchObject({ pushed: 2, rejected: 1, ledger: { fresh: [] } });
     const of = (format: EntryFormat) => a.ledger.published.filter((ref) => ref.format === format);
@@ -265,7 +265,7 @@ describe("packs", () => {
     expect(held(older.pool, [...keyed, ...plain])).toEqual(plain);
 
     const mixed = box(idFor(11), a.repo);
-    mixed.ledger = { ...emptyLedger, reads: { ".spec-cache": "plain", "vendor~eliza~.spec-cache": "keyed" } };
+    mixed.ledger = { ...emptyLedger, reads: { ".spec-cache": "plain", "vendor~library~.spec-cache": "keyed" } };
     expect(await mixed.exchange()).toMatchObject({ pulled: 2, landed: 0, rejected: 0 });
     expect(held(mixed.pool, [...keyed, ...plain])).toEqual([]);
 

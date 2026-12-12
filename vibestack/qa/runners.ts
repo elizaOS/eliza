@@ -1,15 +1,14 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cacheDirectory, type TargetLang } from "../config.ts";
-import { findBin, localBin, onPath } from "../run.ts";
+import { findBin, localBin, onPath, startAttached, stopAttached } from "../run.ts";
 import { withCargoLock } from "../targets/shared.ts";
 import { polyglotTestNames } from "../testing/check.ts";
 import { rustTestModule } from "../testing/rust-lex.ts";
 import { parseJunitXml, type ParsedJunitTestCase } from "../testing/junit.ts";
 import { fileCitations, findCodeBraceBlockEnd, readRawCargoPackageName, scanRustTestFns } from "../util.ts";
-import type { QaStory } from "./stories.ts";
+import { gradleTarget, type QaStory } from "./stories.ts";
 
 export type QaRunnerId = "vitest" | "cargo" | "pytest" | "foundry" | "swift" | "gradle";
 
@@ -44,17 +43,16 @@ export interface QaBatchRequest {
   readonly testNamePattern?: string;
 }
 
-export interface QaBatchOutcome {
+export type QaBatchOutcome = {
   readonly runnerId: QaRunnerId;
   readonly exitCode: number;
   readonly reportSuccess?: boolean;
-  readonly timedOut?: boolean;
   readonly stdout: string;
   readonly stderr: string;
   readonly durationMs: number;
   readonly fileResults: ReadonlyMap<string, QaFileOutcome>;
   readonly remediation?: string;
-}
+} & ({ readonly timedOut?: never } | { readonly timedOut: boolean; readonly timeoutMs: number });
 
 export interface QaRunner {
   readonly id: QaRunnerId;
@@ -67,7 +65,7 @@ export { parseJunitXml };
 const SAFE_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SAFE_TARGET_NAME_RE = /^[A-Za-z0-9_-]+$/;
 const SAFE_SWIFT_FILTER_RE = /^[A-Za-z_][A-Za-z0-9_.]*$/;
-const SAFE_GRADLE_FILTER_RE = /^[A-Za-z_][A-Za-z0-9_.*$]*$/;
+const SAFE_GRADLE_FILTER_RE = /^[A-Za-z_][A-Za-z0-9_.$ ]*$/;
 const MISSING_PREBUILD_ERROR_RE = /(?:Cannot find module|Failed to resolve import|ERR_MODULE_NOT_FOUND|ENOENT|Could not resolve)[^\n]*(?:(?:^|[/'"`\s])(?:gen|generated|dist\/test-web|dist)\/|theme\.css)|ModuleNotFoundError:\s*No module named ['"]gen(?:\.|['"])|can't find crate for `[A-Za-z0-9_]*gen`|unresolved import `[A-Za-z0-9_]*gen/i;
 
 function toPosix(rel: string): string {
@@ -158,12 +156,12 @@ export function detectMissingPrebuildRemediation(messages: readonly string[]): s
 }
 
 const MAX_VITEST_OUTPUT_CHARS = 64 * 1024;
-const DEFAULT_VITEST_TIMEOUT_MS = 300_000;
-const SIGKILL_GRACE_MS = 5_000;
+export const DEFAULT_QA_TIMEOUT_MS = 300_000;
 
 function qaSpawnLimits(): { readonly timeoutMs: number; readonly maxOutputChars: number } {
   const configuredTimeout = Number(process.env.VIBESTACK_QA_TIMEOUT_MS);
-  const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : DEFAULT_VITEST_TIMEOUT_MS;
+  const timeoutMs = Number.isInteger(configuredTimeout) && configuredTimeout > 0 && configuredTimeout <= 2_147_483_647
+    ? configuredTimeout : DEFAULT_QA_TIMEOUT_MS;
   return { timeoutMs, maxOutputChars: MAX_VITEST_OUTPUT_CHARS };
 }
 
@@ -182,28 +180,17 @@ async function spawnSafe(
   limits?: { readonly timeoutMs: number; readonly maxOutputChars: number },
 ): Promise<SpawnResult> {
   return await new Promise<SpawnResult>((resolve, reject) => {
-    const child = spawn(bin, [...args], {
-      cwd,
-      shell: false,
-      env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...(extraEnv ?? {}) },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const env = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...extraEnv };
+    const child = startAttached(bin, [...args], cwd, ["ignore", "pipe", "pipe"], env, "SIGKILL");
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
     const timeoutTimer = limits && setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), SIGKILL_GRACE_MS);
-      killTimer.unref();
+      stopAttached(child);
     }, limits.timeoutMs);
     timeoutTimer?.unref();
 
-    const clearTimers = () => {
-      clearTimeout(timeoutTimer);
-      clearTimeout(killTimer);
-    };
     const append = (current: string, chunk: Buffer) => {
       const combined = current + chunk.toString("utf8");
       return limits ? combined.slice(-limits.maxOutputChars) : combined;
@@ -212,11 +199,11 @@ async function spawnSafe(
     child.stdout?.on("data", (chunk: Buffer) => { stdout = append(stdout, chunk); });
     child.stderr?.on("data", (chunk: Buffer) => { stderr = append(stderr, chunk); });
     child.once("error", (error) => {
-      clearTimers();
+      clearTimeout(timeoutTimer);
       reject(error);
     });
     child.once("close", (code) => {
-      clearTimers();
+      clearTimeout(timeoutTimer);
       resolve({ exitCode: timedOut ? code || 124 : code ?? 1, timedOut, stdout, stderr });
     });
   });
@@ -260,6 +247,7 @@ export function buildSwiftTestFilter(filters: readonly string[]): string | undef
 }
 
 export function matchAssertionToTestName(assertion: QaAssertionResult, testName: string, file?: string): boolean {
+  if (file && /\.(?:kt|java)$/.test(file)) return assertion.fullName.split(/[([]/, 1)[0] === testName;
   if (assertion.pytestName !== undefined) return assertion.pytestName === testName;
   if (file?.endsWith(".rs")) {
     return assertion.fullName === testName || (assertion.fullName.startsWith(testName + "::")
@@ -279,24 +267,6 @@ interface PolyglotTestSpan {
   readonly name: string;
   readonly startLine: number;
   readonly endLine: number;
-}
-
-function scanKotlinTestFns(lines: readonly string[]): { name: string; lineIdx: number }[] {
-  const found: { name: string; lineIdx: number }[] = [];
-  let sawTestAnno = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i]!.trim();
-    if (/^@Test\b/.test(trimmed)) { sawTestAnno = true; continue; }
-    if (!sawTestAnno) continue;
-    const fnMatch = /^(?:(?:public|internal|override|suspend)\s+)*fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(trimmed);
-    if (fnMatch) {
-      found.push({ name: fnMatch[1]!, lineIdx: i });
-      sawTestAnno = false;
-    } else if (trimmed && !trimmed.startsWith("@") && !trimmed.startsWith("//")) {
-      sawTestAnno = false;
-    }
-  }
-  return found;
 }
 
 function readExistingLines(absFile: string): { text: string; lines: string[] } | undefined {
@@ -334,12 +304,6 @@ function parsePolyglotTestSpans(lines: readonly string[], runnerId: QaRunnerId):
     }
     return { spans, isSkippable: isCStyleAnnotationSkippable };
   }
-  if (runnerId === "gradle") {
-    for (const fn of scanKotlinTestFns(lines)) {
-      spans.push({ name: fn.name, startLine: fn.lineIdx + 1, endLine: findCodeBraceBlockEnd(lines, fn.lineIdx, ".kt") });
-    }
-    return { spans, isSkippable: isCStyleAnnotationSkippable };
-  }
   return { spans, isSkippable: () => false };
 }
 
@@ -360,7 +324,7 @@ export function resolvePolyglotStoryTests(
   const linesByStory = storyCitationLines(absFile, text, selectedStories, specDir);
   if (!linesByStory) return undefined;
   const result = new Map<string, string[]>();
-  if (runnerId === "cargo" || runnerId === "pytest") {
+  if (runnerId === "cargo" || runnerId === "pytest" || runnerId === "gradle") {
     const tests = polyglotTestNames(absFile, specDir);
     const prefix = runnerId === "cargo" ? rustTestModule(absFile)?.prefix ?? "" : "";
     for (const [storyId, citeLines] of linesByStory) {
@@ -546,6 +510,7 @@ function recordSpawn(acc: SpawnAccumulator, res: SpawnResult): void {
 function finalizeAccBatchOutcome(
   runnerId: QaRunnerId,
   acc: SpawnAccumulator,
+  timeoutMs: number,
   started: number,
   fileResults: Map<string, QaFileOutcome>,
 ): QaBatchOutcome {
@@ -556,6 +521,7 @@ function finalizeAccBatchOutcome(
     runnerId,
     exitCode: acc.overallExit,
     timedOut: acc.anyTimedOut,
+    timeoutMs,
     stdout,
     stderr,
     durationMs: Math.round(performance.now() - started),
@@ -591,15 +557,17 @@ async function runClassJunitRunner(
   req: QaBatchRequest,
   started: number,
   readXmlReports: () => readonly string[],
+  exactClasses?: ReadonlyMap<string, string>,
 ): Promise<QaBatchOutcome> {
-  const res = await spawnSafe(bin, args, req.ownerDir, undefined, qaSpawnLimits());
+  const limits = qaSpawnLimits();
+  const res = await spawnSafe(bin, args, req.ownerDir, undefined, limits);
   const durationMs = Math.round(performance.now() - started);
   const assertionsByFile = new Map<string, QaAssertionResult[]>(req.testFiles.map((f) => [f, []]));
-  const classToFile = buildClassToFileMap(req.root, req.testFiles);
+  const classToFile = exactClasses ?? buildClassToFileMap(req.root, req.testFiles);
   for (const xml of readXmlReports()) {
-    appendJunitClassAssertions(xml, req.testFiles, assertionsByFile, classToFile);
+    appendJunitClassAssertions(xml, req.testFiles, assertionsByFile, classToFile, !!exactClasses);
   }
-  return finalizeClassJunitBatch(runnerId, req.testFiles, assertionsByFile, res, durationMs);
+  return finalizeClassJunitBatch(runnerId, req.testFiles, assertionsByFile, res, durationMs, limits.timeoutMs);
 }
 
 function finalizeClassJunitBatch(
@@ -608,15 +576,18 @@ function finalizeClassJunitBatch(
   assertionsByFile: ReadonlyMap<string, QaAssertionResult[]>,
   res: SpawnResult,
   durationMs: number,
+  timeoutMs: number,
 ): QaBatchOutcome {
   const fileResults = new Map<string, QaFileOutcome>();
   const fallbackMsg = res.timedOut
     ? `${runnerId} batch timed out`
     : `${res.stderr}\n${res.stdout}`.trim().slice(-2000);
+  const failedCase = runnerId === "gradle" && res.exitCode === 1
+    && [...assertionsByFile.values()].some((tests) => tests.some((entry) => entry.status === "failed"));
   for (const f of testFiles) {
     const list = assertionsByFile.get(f) ?? [];
     if (list.length > 0 || res.exitCode !== 0 || res.timedOut) {
-      fileResults.set(f, summarizeAssertions(list, res.exitCode === 0 && !res.timedOut, durationMs, fallbackMsg));
+      fileResults.set(f, summarizeAssertions(list, !res.timedOut && (res.exitCode === 0 || (failedCase && list.length > 0)), durationMs, fallbackMsg));
     }
   }
   const remediation = detectMissingPrebuildRemediation([res.stderr, res.stdout]);
@@ -624,6 +595,7 @@ function finalizeClassJunitBatch(
     runnerId,
     exitCode: res.exitCode,
     timedOut: res.timedOut,
+    timeoutMs,
     stdout: res.stdout,
     stderr: res.stderr,
     durationMs,
@@ -649,10 +621,11 @@ function appendJunitClassAssertions(
   xml: string,
   testFiles: readonly string[],
   assertionsByFile: Map<string, QaAssertionResult[]>,
-  classToFile?: ReadonlyMap<string, string>,
+  classToFile: ReadonlyMap<string, string>,
+  exact: boolean,
 ): void {
   for (const tc of parseJunitXml(xml)) {
-    const mapped = mapClassTestToRelFile(tc.classname, testFiles, classToFile);
+    const mapped = exact ? classToFile.get(tc.classname) : mapClassTestToRelFile(tc.classname, testFiles, classToFile);
     if (!mapped) continue;
     assertionsByFile.get(mapped)!.push({
       fullName: tc.classname ? `${tc.classname}.${tc.name}` : tc.name,
@@ -814,6 +787,7 @@ export const vitestRunner: QaRunner = {
         runnerId: "vitest",
         exitCode: result.exitCode,
         timedOut: result.timedOut,
+        timeoutMs,
         ...(reportSuccess !== undefined ? { reportSuccess } : {}),
         stdout: result.stdout,
         stderr: result.stderr,
@@ -1284,7 +1258,7 @@ export const cargoRunner: QaRunner = {
       }
     }
 
-    return finalizeAccBatchOutcome("cargo", acc, started, fileResults);
+    return finalizeAccBatchOutcome("cargo", acc, limits.timeoutMs, started, fileResults);
   },
 };
 
@@ -1359,6 +1333,7 @@ export function buildQaPytestEnv(ownerDir: string, reportDir = cacheDirectory(ow
   return {
     PYTHONPATH: buildPytestPythonPath(ownerDir),
     PYTHONPYCACHEPREFIX: pycacheDir,
+    PYTHONOPTIMIZE: "0",
   };
 }
 
@@ -1535,7 +1510,7 @@ export const pytestRunner: QaRunner = {
       fs.rmSync(reportDir, { recursive: true, force: true });
     }
 
-    return finalizeAccBatchOutcome("pytest", acc, started, fileResults);
+    return finalizeAccBatchOutcome("pytest", acc, limits.timeoutMs, started, fileResults);
   },
 };
 
@@ -1721,7 +1696,7 @@ export const foundryRunner: QaRunner = {
       recordFoundryFileResult(parsed, relFile, localRel, res, fileDur, limits.timeoutMs, fileResults);
     }
 
-    return finalizeAccBatchOutcome("foundry", acc, started, fileResults);
+    return finalizeAccBatchOutcome("foundry", acc, limits.timeoutMs, started, fileResults);
   },
 };
 
@@ -1820,75 +1795,38 @@ export const swiftRunner: QaRunner = {
 // 6. Gradle Runner (`./gradlew test --tests <fqcn>`)
 // ---------------------------------------------------------------------------
 
-function resolveGradleTestFilters(absFile: string, stories: readonly QaStory[], specDir: string): string[] {
-  let text: string;
-  try { text = fs.readFileSync(absFile, "utf8"); } catch { return []; }
-  const pkgMatch = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)/m.exec(text);
-  const pkgPrefix = pkgMatch ? `${pkgMatch[1]!}.` : "";
-  const clsMatch = /^\s*(?:public\s+|internal\s+|open\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\b/m.exec(text);
-  const fqcn = clsMatch ? `${pkgPrefix}${clsMatch[1]!}` : "";
-
-  const surgical = extractCitedTestNames(absFile, stories, specDir, {
-    allTests: (lines) => {
-      const map = new Map<number, string>();
-      for (const fn of scanKotlinTestFns(lines)) {
-        map.set(fn.lineIdx + 1, fqcn ? `${fqcn}.${fn.name}` : fn.name);
-      }
-      return map;
-    },
-    isSkippableBetween: isCStyleAnnotationSkippable,
-    validateName: (n) => SAFE_GRADLE_FILTER_RE.test(n),
-  });
-
-  if (surgical?.length) return surgical;
-  return fqcn && SAFE_GRADLE_FILTER_RE.test(fqcn) ? [fqcn] : [];
+function gradleReports(root: string, dir: string) {
+  if (!fs.existsSync(dir)) return [];
+  assertPathWithinRoot(root, path.relative(root, dir));
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^TEST-.*\.xml$/.test(entry.name))
+    .map((entry) => path.join(dir, entry.name)).sort();
 }
 
-export function gradleProjectPrefix(root: string, file: string, fallback: string): string {
-  assertPathWithinRoot(root, file);
-  for (let dir = path.posix.dirname(file); dir !== "."; dir = path.posix.dirname(dir)) {
-    if (["settings.gradle", "settings.gradle.kts"].some((name) => fs.existsSync(path.join(root, dir, name)))) return dir + "/";
-  }
-  return fallback;
-}
-
-export function gradleTestTasks(req: QaBatchRequest): { args: string[]; reports: Set<string> } {
-  const tasks = new Map<string, Set<string>>();
-  const reports = new Set<string>();
+export function gradleTestTask(req: QaBatchRequest) {
+  const first = req.testFiles[0];
+  const target = first && gradleTarget(req.root, first);
+  if (!target || target.dir !== req.ownerDir) throw new Error("No matching Gradle project for this test batch");
+  const classes = new Map<string, string>();
+  const filters = new Set<string>();
   for (const file of req.testFiles) {
-    const abs = assertPathWithinRoot(req.root, file);
-    const local = path.relative(fs.realpathSync(req.ownerDir), abs).replaceAll("\\", "/");
-    if (local.startsWith("..") || path.isAbsolute(local)) throw new Error("Test outside Gradle project: " + file);
-    const module = /^(?:(.+)\/)?src\/test\//.exec(local)?.[1] ?? "";
-    const dir = path.join(req.ownerDir, module);
-    const android = ["build.gradle.kts", "build.gradle"].some((name) => {
-      const build = path.join(dir, name);
-      return fs.existsSync(build) && /["']com\.android\.(?:application|library)["']/.test(fs.readFileSync(build, "utf8"));
-    });
-    const name = android ? "testDebugUnitTest" : "test";
-    const task = module ? ":" + module.replaceAll("/", ":") + ":" + name : name;
-    const filters = tasks.get(task) ?? new Set<string>();
-    for (const filter of resolveGradleTestFilters(abs, req.storiesByFile.get(file) ?? [], req.specDir)) filters.add(filter);
-    tasks.set(task, filters);
-    reports.add(path.join(dir, "build", "test-results", name));
-  }
-  const args = [...tasks].flatMap(([task, filters]) => [task, "--rerun", ...[...filters].flatMap((name) => ["--tests", name])]);
-  return { args, reports };
-}
-
-function findGradleJunitXmlFiles(dirsToCheck: Set<string>): string[] {
-  const xmlFiles: string[] = [];
-  for (const dir of dirsToCheck) {
-    if (!fs.existsSync(dir)) continue;
-    try {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isFile() && /^TEST-.*\.xml$/.test(entry.name)) {
-          xmlFiles.push(path.join(dir, entry.name));
+    if (file !== first && gradleTarget(req.root, file)?.moduleDir !== target.moduleDir) throw new Error("Mixed Gradle test modules");
+    const stories = req.storiesByFile.get(file) ?? [];
+    const methods = resolvePolyglotStoryTests(path.join(req.root, file), "gradle", stories, req.specDir);
+    if (!methods?.size) return { missing: file };
+    for (const names of methods.values()) {
+      for (const name of names) {
+        const cls = name.slice(0, name.lastIndexOf("."));
+        if (!SAFE_GRADLE_FILTER_RE.test(cls) || (classes.has(cls) && classes.get(cls) !== file)) {
+          throw new Error("Ambiguous or invalid Gradle test class: " + cls);
         }
+        classes.set(cls, file);
+        filters.add(SAFE_GRADLE_FILTER_RE.test(name) ? name : cls);
       }
-    } catch { /* ignore */ }
+    }
   }
-  return xmlFiles.sort();
+  const args = [target.task, "--rerun", ...[...filters].flatMap((filter) => ["--tests", filter])];
+  return { args, classes, reportDir: target.reportDir };
 }
 
 export const gradleRunner: QaRunner = {
@@ -1899,7 +1837,7 @@ export const gradleRunner: QaRunner = {
   },
   async runBatch(req: QaBatchRequest): Promise<QaBatchOutcome> {
     for (const relFile of req.testFiles) assertPathWithinRoot(req.root, relFile);
-    if (req.testFiles.some((file) => file.includes("/src/androidTest/"))) {
+    if (req.testFiles.some((file) => /(?:^|\/)src\/androidTest\//.test(file))) {
       return missingToolOutcome(
         "gradle",
         "Android instrumentation needs a connected device and a consuming Android host.",
@@ -1916,18 +1854,14 @@ export const gradleRunner: QaRunner = {
       );
     }
 
-    const { args, reports } = gradleTestTasks(req);
-    const before = new Map(findGradleJunitXmlFiles(reports).map((file) => [file, fs.statSync(file, { bigint: true }).ctimeNs]));
-    const started = performance.now();
-    args.push("--continue");
-    return await runClassJunitRunner("gradle", gradleBin, args, req, started, () => {
-      const xmls: string[] = [];
-      for (const xmlPath of findGradleJunitXmlFiles(reports)) {
-        if (before.has(xmlPath) && before.get(xmlPath) === fs.statSync(xmlPath, { bigint: true }).ctimeNs) continue;
-        try { xmls.push(fs.readFileSync(xmlPath, "utf8")); } catch { continue; }
-      }
-      return xmls;
-    });
+    const task = gradleTestTask(req);
+    if ("missing" in task) return missingToolOutcome("gradle", "No active Gradle test in " + task.missing, "Cite an active @Test method.");
+    const { args, classes, reportDir } = task;
+    const xmlFiles = () => gradleReports(req.root, reportDir);
+    const before = new Map(xmlFiles().map((file) => [file, fs.statSync(file, { bigint: true }).ctimeNs]));
+    return await runClassJunitRunner("gradle", gradleBin, [...args, "--continue"], req, performance.now(), () => xmlFiles()
+      .filter((file) => before.get(file) !== fs.statSync(file, { bigint: true }).ctimeNs)
+      .map((file) => fs.readFileSync(file, "utf8")), classes);
   },
 };
 

@@ -300,10 +300,27 @@ function endsWithTheCheck(child: ChildProcess, name: NodeJS.Signals) {
   for (const over of ["close", "error"] as const) child.once(over, () => ending.delete(child));
 }
 
-export function startAttached(exe: string, args: string[], cwd: string, stdio: StdioOptions = "inherit", env?: NodeJS.ProcessEnv) {
+export function startAttached(exe: string, args: string[], cwd: string, stdio: StdioOptions = "inherit", env?: NodeJS.ProcessEnv, endSignal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
   const child = spawn(exe, args, { cwd, env, stdio, detached: !WINDOWS });
-  endsWithTheCheck(child, "SIGTERM");
+  endsWithTheCheck(child, endSignal);
   return child;
+}
+
+export function stopAttached(child: ChildProcess): void {
+  if (!ending.has(child) || !child.pid) return;
+  const table = processes();
+  if (child.exitCode !== null || child.signalCode !== null) {
+    signal(child, "SIGKILL", table);
+    return;
+  }
+  const finish = () => {
+    clearTimeout(timer);
+    child.off("exit", finish);
+    signal(child, "SIGKILL", table);
+  };
+  const timer = setTimeout(finish, 5_000);
+  child.once("exit", finish);
+  signal(child, "SIGTERM", table);
 }
 
 /** How many programs run at once; the others wait for one to end, higher priority first. */
@@ -1100,6 +1117,21 @@ export function startGroup(command: string, cwd: string, env?: NodeJS.ProcessEnv
   endsWithTheCheck(child, "SIGKILL");
   const stop = async () => { signal(child, "SIGTERM", processes()); const timer = setTimeout(() => signal(child, "SIGKILL", processes()), 5000); await closed; clearTimeout(timer); };
   return { child, closed, stop };
+}
+
+export async function runDriver(
+  root: string, name: string, command: string, cwd: string,
+  check: (child: ReturnType<typeof startGroup>["child"]) => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const outcome = await withProgramCapacity(programKey("driver", name, root), undefined, 1, { global: false }, "external-driver", async (held) => {
+    const { child, stop } = startGroup(command, cwd);
+    try {
+      held.track(child.pid);
+      const problem = await check(child);
+      return { status: problem === undefined ? 0 : 1, stdout: "", stderr: problem ?? "" };
+    } finally { await stop(); }
+  });
+  return outcome.status === 0 ? undefined : outcome.stderr;
 }
 
 /** What the proof stage needs installed. */

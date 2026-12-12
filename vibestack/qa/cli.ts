@@ -26,8 +26,8 @@ import {
 import { writeEvidenceBundle } from "./evidence.ts";
 import {
   assertionFailure,
+  DEFAULT_QA_TIMEOUT_MS,
   detectMissingPrebuildRemediation,
-  gradleProjectPrefix,
   matchAssertionToTestName,
   resolvePolyglotStoryTests,
   selectQaRunner,
@@ -36,7 +36,7 @@ import {
   type QaFileOutcome,
   type QaRunner,
 } from "./runners.ts";
-import { storyLinkProblems, discoverCodeDirs, discoverStories, findStories, longestCodeDirPrefix, type QaStory } from "./stories.ts";
+import { storyLinkProblems, discoverCodeDirs, gradleTarget, discoverStories, findStories, longestCodeDirPrefix, type QaStory } from "./stories.ts";
 
 export interface QaCliIo {
   stdout?: (text: string) => void;
@@ -60,6 +60,8 @@ Story-driven cached QA engine keyed to spec/**/*.md stories.
       Execute polyglot QA runners (Vitest, Cargo/nextest, pytest, Foundry, Swift, Gradle)
       only on test files linked to selected non-cached stories, recording pass/fail receipts
       in .cache/qa/receipts.json and writing structured failure evidence bundles under .cache/qa/evidence/.
+      For long runs, set VIBESTACK_QA_TIMEOUT_MS to the limit per runner process in milliseconds
+      (default ${DEFAULT_QA_TIMEOUT_MS}). Individual test deadlines still apply.
 
   record --story <id-or-query> --status <pass|fail> [--evidence <path>] [--note <text>] [--branch <name>] [--json]
       Record an exploratory or visual QA receipt keyed to the story's current fingerprint.
@@ -226,7 +228,9 @@ function parseTestBlocks(filePath: string, text: string, { tokens, blocks: regis
     const parent = suites.at(-1);
     const arg = tokens[open + 1];
     scanner.setText(arg?.text ?? "");
-    const title = scanner.scan() === ts.SyntaxKind.StringLiteral && [",", ")"].includes(tokens[open + 2]?.text)
+    const kind = scanner.scan();
+    const literal = kind === ts.SyntaxKind.StringLiteral || kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral;
+    const title = literal && !scanner.isUnterminated() && [",", ")"].includes(tokens[open + 2]?.text)
       ? scanner.getTokenValue() : undefined;
     const names = [...parent?.names ?? [], title ?? "test at line " + (first.line + 1)];
     const dynamic = Boolean(parent?.dynamic) || title === undefined
@@ -248,9 +252,7 @@ export interface SurgicalTestFilter {
 }
 
 function formatSurgicalAnchor(block: ParsedTestBlock): string {
-  return block.kind === "describe"
-    ? `^${escapeRegex(block.runnerName)}(?:\\s|$)`
-    : `^${escapeRegex(block.runnerName)}$`;
+  return "^" + escapeRegex(block.runnerName) + (block.kind === "describe" ? " > " : "$");
 }
 
 function matchesSurgicalBlock(assertion: QaAssertionResult, block: SurgicalBlockMatcher): boolean {
@@ -552,12 +554,13 @@ function planQaBatches(
     const ownerLang = ownerConfigFor(root, rawPrefix).lang;
     const runner = selectQaRunner(file, ownerLang);
 
-    let prefix = runner.id === "gradle" ? gradleProjectPrefix(root, file, rawPrefix) : rawPrefix;
+    const gradle = runner.id === "gradle" ? gradleTarget(root, file) : undefined;
+    let prefix = gradle ? path.relative(root, gradle.moduleDir).split(path.sep).join("/") : rawPrefix;
     if (runner.id === "vitest" && prefix) {
       const candidateDir = path.join(root, prefix);
       if (!hasVitestConfig(candidateDir) && rootHasVitestConfig) prefix = "";
     }
-    const ownerDir = prefix ? path.join(root, prefix) : root;
+    const ownerDir = gradle?.dir ?? (prefix ? path.join(root, prefix) : root);
     const configPath = runner.id === "vitest"
       ? findSubdirVitestConfig(path.join(root, file), ownerDir)
       : undefined;
@@ -589,8 +592,8 @@ function planQaBatches(
       }
     }
 
-    const device = runner.id === "gradle" && file.includes("/src/androidTest/");
-    const groupKey = `${runner.id}\0${ownerDir}\0${configPath ?? ""}\0${device ? "device" : subProject ?? "default"}`;
+    const device = runner.id === "gradle" && /(?:^|\/)src\/androidTest\//.test(file);
+    const groupKey = `${runner.id}\0${ownerDir}\0${gradle?.task ?? ""}\0${configPath ?? ""}\0${device ? "device" : subProject ?? "default"}`;
     const existing = groupedBatches.get(groupKey);
     if (existing) existing.files.push(file);
     else {
@@ -651,20 +654,19 @@ async function executeQaRun(
   const untested = plan.stories.filter((entry) => !entry.story.testFiles.length
     && (entry.story.srcFiles.length || entry.story.bindings.length)
     && ownerConfigFor(plan.root, entry.story.owner ? entry.story.owner + "/" : "").lang !== "specs-only");
-  const runnableStories = plan.selectedStories.filter((entry) => entry.story.testFiles.length > 0);
   const missing = untested.length || (flags.story && (!plan.stories.length || plan.stories.some((e) => !e.story.testFiles.length)))
     || (flags.all && !plan.stories.some((entry) => entry.story.testFiles.length))
     ? {
       error: "No runnable test for " + (untested.map((entry) => entry.story.id).join(", ") || flags.story || "this project") + ".",
       next: "Run `" + cmd.trace + "`, use an exact story and add a cited shell test for implemented behavior. Then rerun `" + cmd.run + "`.",
-    }
-    : undefined;
-  if (missing && (flags.story || flags.all || !runnableStories.length)) {
+    } : undefined;
+  const testFiles = plan.selectedTestFiles;
+  if (missing && !testFiles.length) {
     if (flags.json) out(JSON.stringify({ ok: false, ...missing, recorded: [], ranTestFiles: [] }) + "\n");
     else err(missing.error + "\nnext: " + missing.next + "\n");
     return 1;
   }
-  const testFiles = [...new Set(runnableStories.flatMap((entry) => entry.story.testFiles))].sort();
+  const runnableStories = plan.selectedStories.filter((entry) => entry.story.testFiles.length > 0);
 
   const verify = "Run " + cmd.trace + " and " + cmd.check + " to verify the model and its shell.";
   if (testFiles.length === 0) {
@@ -757,15 +759,17 @@ async function executeQaRun(
       const batch = batchByFile.get(testFile);
       if (batch?.remediation) runnerRemediations.add(batch.remediation);
       const fileRes = allFileResults.get(testFile);
-      if (!fileRes) {
+      if (!fileRes || batch?.timedOut) {
         storyPassed = false;
         const runnerLabel = !batch || batch.runnerId === "vitest" ? "Vitest" : batch.runnerId;
         const fallbackMsg = `${batch?.stderr ?? ""}\n${batch?.stdout ?? ""}`.trim().slice(-2000);
         const prefix = batch?.timedOut
-          ? `${runnerLabel} batch timed out (${testFile})`
+          ? `${runnerLabel} batch timed out after ${batch.timeoutMs}ms. For longer runs, increase VIBESTACK_QA_TIMEOUT_MS per process (${testFile})`
           : `test file was not executed by ${runnerLabel} (${testFile})`;
-        storyMessages.push(fallbackMsg ? `${prefix}: ${fallbackMsg}` : prefix);
-        continue;
+        const message = fallbackMsg ? `${prefix}: ${fallbackMsg}` : prefix;
+        if (batch?.timedOut) storyMessages.unshift(message);
+        else storyMessages.push(message);
+        if (!fileRes) continue;
       }
 
       const attributed = attributeStoryFileOutcome(
@@ -784,8 +788,8 @@ async function executeQaRun(
         storyPassed = false;
         storyMessages.push(...attributed.messages);
       }
-      if (batch && (batch.timedOut || batch.exitCode !== 0 || batch.reportSuccess === false)
-        && (batch.timedOut || ![...batch.fileResults.values()].some((result) => !result.passed))) {
+      if (batch && !batch.timedOut && (batch.exitCode !== 0 || batch.reportSuccess === false)
+        && ![...batch.fileResults.values()].some((result) => !result.passed)) {
         storyPassed = false;
         const tail = `${batch.stderr}\n${batch.stdout}`.trim().slice(-2000);
         const prefix = `${batch.runnerId} batch exited with code ${batch.exitCode} (${testFile})`;
@@ -865,11 +869,11 @@ async function executeQaRun(
   const recorded = recordQaReceipts(plan.root, receiptInputs);
   const durationMs = Math.round(performance.now() - started);
   const ok = failedCount === 0 && !missing;
-  const repair = failedCount ? "Inspect the failed stories and repair their links or behavior. " : "";
-  const next = ok ? verify : repair + (missing?.next ?? "Then rerun " + cmd.run + ".");
+  const next = missing?.next ?? (ok ? verify
+    : "Inspect the failed stories, repair their links or behavior, then rerun " + cmd.run + ".");
   const payload = {
     ok, next,
-    ...(missing ? { error: missing.error } : {}),
+    error: missing?.error,
     skipped: false,
     durationMs,
     ranTestFiles: testFiles,
@@ -882,8 +886,8 @@ async function executeQaRun(
     out(`${JSON.stringify(payload, null, 2)}\n`);
   } else {
     const passedCount = recorded.length - failedCount;
-    out(`qa run: ${passedCount}/${recorded.length + untested.length} stories passed (${testFiles.length} test files, ${plan.summary.cached} cached skipped) in ${durationMs}ms\n`);
     if (missing) err(missing.error + "\n");
+    out(`qa run: ${passedCount}/${recorded.length} stories passed (${testFiles.length} test files, ${plan.summary.cached} cached skipped) in ${durationMs}ms\n`);
     for (const warning of plan.warnings) err(`warning: ${warning}\n`);
     for (const receipt of recorded) {
       if (receipt.status === "fail" && receipt.note) err("  ✗ " + receipt.storyId + " " + receipt.note + "\n");

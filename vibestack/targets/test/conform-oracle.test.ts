@@ -337,6 +337,7 @@ for await (const line of rl) {
     const elapsed = Date.now() - started;
     expect(hangRes[0][0]).toBe(false);
     expect(hangRes[0][3]).toContain("did not answer within 0.25 seconds");
+    expect(hangRes[0][3]).toContain("request 1");
     expect(elapsed).toBeLessThan(5000);
   });
 
@@ -530,12 +531,15 @@ for await (const line of rl) {
     const toolClock = { maxCtimeMs: 0 };
     const tools = collectTargetFastStamps("solidity", onlyGenDir, onlyGenDir, toolClock);
     expect(tools.every(([name]) => name.startsWith("bin:"))).toBe(true);
+    if (tools.length === 0) expect(toolClock.maxCtimeMs).toBe(0);
+    else expect(toolClock.maxCtimeMs).toBeGreaterThan(0);
     writeTree(onlyGenDir, {
       "src/gen/Vault.sol": "contract Gen {}\n",
     });
     const genOnlyClock = { maxCtimeMs: 0 };
     const generated = collectTargetFastStamps("solidity", onlyGenDir, onlyGenDir, genOnlyClock);
-    expect(generated.map(([name]) => name)).toEqual(["src/gen/Vault.sol", ...tools.map(([name]) => name)]);
+    expect(generated[0]?.[0]).toBe("src/gen/Vault.sol");
+    expect(generated.slice(1)).toEqual(tools);
     expect(genOnlyClock.maxCtimeMs).toBe(toolClock.maxCtimeMs);
   });
 });

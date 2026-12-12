@@ -21,11 +21,11 @@ import {
   canonicalWireJson,
   compileSpecsWithQuint,
   createTempTracker,
-  emitAndPrepareRustRoot,
   loadGeneratedTsModule,
   makeTestOwnerConfig,
   writeEmittedFiles,
 } from "./_helpers.ts";
+import { emitAndPrepareRustRoot } from "./_wire.ts";
 
 const temps = createTempTracker();
 const makeTempDir = temps.makeTempDir;

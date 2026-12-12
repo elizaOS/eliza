@@ -1,3 +1,4 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -10,7 +11,7 @@ import { isProbeRawExplicitlyDisabled, type ResolvedDriverConfig, type ResolvedO
 import { canonical, compareObservation, departure, planModel, receiptProblem, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
 import type { Model } from "./gen.ts";
 import { heading, type Spec } from "./parse.ts";
-import { exec, startGroup } from "./run.ts";
+import { exec, runDriver } from "./run.ts";
 import type { Step } from "./simulate.ts";
 import { resolveDirectCargoCommand } from "./targets/shared.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
@@ -261,19 +262,19 @@ function resolveDriverCwd(root: string, cfg: ResolvedDriverConfig): string {
 }
 
 /** A real program, one JSON answer for each reset/event/raw request (JSONL v1/v2). */
-function driver(root: string, cfg: ResolvedDriverConfig, commandOverride?: string) {
-  const driverCwd = resolveDriverCwd(root, cfg);
+function driver(child: ChildProcessWithoutNullStreams, cfg: ResolvedDriverConfig) {
   const timeoutMs = Math.min(MAX_ANSWER_TIMEOUT_MS, Math.max(100, cfg.timeoutMs || DEFAULT_ANSWER_TIMEOUT_MS));
-  const { child, stop } = startGroup(commandOverride ?? cfg.command, driverCwd);
   let stderr = "";
   let launchError: Error | undefined;
   child.on("error", (error) => { launchError = error; });
   child.stderr.on("data", (data) => { stderr = (stderr + data).slice(-MAX_DRIVER_STDERR_BYTES); });
   child.stdin.on("error", () => {});
   const reader = createBoundedLineReader(child.stdout, MAX_DRIVER_LINE_BYTES);
+  let requestNumber = 0;
   const ask = async (request: DriverRequest): Promise<DriverResponse> => {
     if (launchError) throw launchError;
     const reqText = stringifyWire(request);
+    requestNumber++;
     child.stdin.write(`${reqText}\n`);
     let timer: NodeJS.Timeout | undefined;
     let answer: IteratorResult<string, undefined> | undefined;
@@ -290,7 +291,7 @@ function driver(root: string, cfg: ResolvedDriverConfig, commandOverride?: strin
     clearTimeout(timer);
     const fail = (message: string): never => { throw new Error(`${message} to ${reqText}${stderr ? `; stderr: ${stderr}` : ""}`); };
     if (!answer || answer.done) {
-      return fail((launchError as Error | undefined)?.message ?? (answer ? "the driver ended without an answer" : `the driver did not answer within ${timeoutMs / 1000} seconds`));
+      return fail((launchError as Error | undefined)?.message ?? (answer ? "the driver ended without an answer" : `the driver did not answer within ${timeoutMs / 1000} seconds on request ${requestNumber}`));
     }
     let value: any;
     try { value = JSON.parse(answer.value); } catch { return fail("the driver did not answer with JSON"); }
@@ -303,7 +304,7 @@ function driver(root: string, cfg: ResolvedDriverConfig, commandOverride?: strin
     }
     return value as DriverResponse;
   };
-  return { ask, end: async () => { reader.close(); await stop(); } };
+  return { ask, end: () => reader.close() };
 }
 
 type ExternalTraceStep = [key: string, payload: Record<string, unknown>];
@@ -489,6 +490,21 @@ async function drive(
   wrote: Map<string, string>,
   mode: TestProfile,
 ): Promise<string | undefined> {
+  const cwd = resolveDriverCwd(root, cfg);
+  const cargo = await resolveDirectCargoCommand(cfg.command, cwd);
+  const command = resolveDirectPythonCommand(cargo ?? cfg.command, cwd);
+  return runDriver(root, machine.model.name, command, cwd, (child) =>
+    compareDriver(root, machine, cfg, wrote, mode, driver(child, cfg)));
+}
+
+async function compareDriver(
+  root: string,
+  machine: Machine,
+  cfg: ResolvedDriverConfig,
+  wrote: Map<string, string>,
+  mode: TestProfile,
+  program: ReturnType<typeof driver>,
+): Promise<string | undefined> {
   const { domain, model, found } = machine;
   const keys = cfg.keys && cfg.keys.length > 0 ? cfg.keys : ["a"];
   const multiEntity = Boolean(cfg.keys && cfg.keys.length > 0);
@@ -505,10 +521,6 @@ async function drive(
     orderedTraces.set(canonical(trace, "scalar"), trace);
   }
   const requests = found.events.map(({ by, ...event }: any): Line => model.sender ? { event, by } : { event });
-  const driverCwd = resolveDriverCwd(root, cfg);
-  const directCargoCmd = await resolveDirectCargoCommand(cfg.command, driverCwd);
-  const directCmd = resolveDirectPythonCommand(directCargoCmd ?? cfg.command, driverCwd);
-  const program = driver(root, cfg, directCmd);
   const MAX_INLINE_REFUSALS = 64;
   const emittedRefusedTypes = new Set<string>();
   const emittedModeRefusals = new Set<string>();
@@ -692,7 +704,7 @@ async function drive(
         if (problem) return await persistShrunk(executed, problem, "raw");
       }
     }
-  } finally { await program.end(); }
+  } finally { program.end(); }
 }
 
 function stripScriptComments(source: string): string {
@@ -942,6 +954,7 @@ async function driven(root: string, name: string, foundData: Uint8Array, mode: T
 }
 
 export interface ConformanceOptions {
+  moduleName?: string;
   owner?: ResolvedOwnerConfig;
   inputFingerprint?: (kind: "driver", mode: TestProfile) => string | undefined;
 }
@@ -965,8 +978,10 @@ export async function conformance(
     `${where}: ${problem ? /^(?:conformance to|trace|line) /.test(problem) ? "the program departs from the spec" : "the run did not get as far as comparing" : `${subject} agree with ${machine!.model.source}${machine!.found.outputShape ? "; effects checked where out is reported" : ""}`}`,
     problem ? indent(problem) : "", where]);
   const ownerLang = options?.owner?.lang;
+  const selected = (name: string) => options?.moduleName === undefined || options.moduleName === name;
   const isPolyglotOwner = Boolean(ownerLang && ownerLang !== "vibelang" && ownerLang !== "ts");
   for (const name of shelled(root)) {
+    if (!selected(name)) continue;
     const machine = machines.get(name);
     const model = machine?.model;
     if (!model) continue;
@@ -991,7 +1006,7 @@ export async function conformance(
       wrote.set(file, text);
     }
   }
-  const drivers = filesUnder(root, DRIVERS).filter((f) => /^test\/drivers\/\w+\.ts$/.test(f));
+  const drivers = filesUnder(root, DRIVERS).filter((f) => /^test\/drivers\/\w+\.ts$/.test(f) && selected(path.basename(f, ".ts")));
   const inputs = drivers.length ? testInputs(root, mode, "driver") : undefined;
   const runsTools = drivers.length ? packageRunsFormalTools(root, "traces") : false;
   let vibeRegisterResolved = false;
@@ -1056,13 +1071,15 @@ export async function conformance(
   for (const { file, machine, problem, summary } of driverOutcomes) add(file, machine, problem, summary);
   const dir = path.join(root, TRACES);
   for (const file of fs.existsSync(dir) ? fs.readdirSync(dir).filter((file) => file.endsWith(".jsonl")).sort() : []) {
-    const machine = machines.get(file.split(".")[0]);
+    const name = file.split(".")[0];
+    if (!selected(name)) continue;
+    const machine = machines.get(name);
     const rawText = fs.readFileSync(path.join(dir, file), "utf8").trimEnd();
     const lines = rawText ? rawText.split("\n").map((line) => { try { return JSON.parse(line); } catch { return line; } }) : [];
     const off = machine && departure(machine.domain, machine.found, lines);
     add(`${TRACES}/${file}`, machine, machine ? off && `line ${off.line}: ${off.why}` : "no state-machine spec has this name", `${lines.length} recorded lines`);
   }
-  const externalDrivers = resolveExternalDrivers(options?.owner?.drivers, scripts);
+  const externalDrivers = resolveExternalDrivers(options?.owner?.drivers, scripts).filter(({ specName }) => selected(specName));
   const extRunsTools = externalDrivers.length ? packageRunsFormalTools(root, "traces") : false;
   let activeExtWave: DriverWave | undefined;
   const driverInputs = (fresh: boolean) => options?.inputFingerprint

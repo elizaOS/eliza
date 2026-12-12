@@ -7,7 +7,7 @@ product must do; agents build it, from verified rules to a tested, running
 React application, and every layer they touch is checked before you sign
 off.
 
-This checkout imports tooling from [VibeStack 0.4.4](https://github.com/SlopDotCash/vibestack/releases/tag/v0.4.4), folded onto Eliza's flat `vibestack/` layout. Eliza retains its spec companions, Android toolchain test keys, guard coverage, proof compiler compatibility and application task graph.
+This checkout imports tooling from [VibeStack 0.4.6](https://github.com/SlopDotCash/vibestack/releases/tag/v0.4.6), folded onto Eliza's flat `vibestack/` layout. Eliza retains its spec companions, Android toolchain test keys, guard coverage, proof compiler compatibility and application task graph.
 
 [![Use this template](https://img.shields.io/badge/Use_this_template-2ea44f?style=for-the-badge&logo=github)](https://github.com/lalalune/vibestack/generate)
 

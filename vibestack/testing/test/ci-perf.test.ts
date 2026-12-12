@@ -6,7 +6,7 @@ import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { hostedCiWorkspace, hostedVerify } from "../../chromium.ts";
 import { assignProofShard, syncSpecCacheRemote } from "../../commands.ts";
-import { isFreshDist, resolveViteServeCommand } from "../../explore.ts";
+import { isFreshDist, pageInputs, resolveViteServeCommand } from "../../explore.ts";
 import { stampsMatchRestored } from "../../installed.ts";
 import type { Spec } from "../../parse.ts";
 import { resolvePrefix } from "../../remote-cache.ts";
@@ -49,6 +49,44 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
     write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
     write("apps/web/test/demo.test.ts", 'import { step } from "../../api/gen/counter.ts";\n');
     const fingerprint = () => testInputs(path.join(root, "apps/web"));
+    const saved = { NODE_PATH: process.env.NODE_PATH, CI: process.env.CI };
+    try {
+      const modules = path.join(root, "node_modules");
+      const prefix = [path.join(modules, "vitest/node_modules"), modules, path.resolve(root, "../node_modules")].join(path.delimiter);
+      const win = process.platform === "win32";
+      const shim = "node_modules/.bin/" + (win ? "vitest.cmd" : "vitest");
+      const launch = win ? `@SET "NODE_PATH=${prefix};%NODE_PATH%"` : `export NODE_PATH="${prefix}:$NODE_PATH"`;
+      write("node_modules/vitest/package.json", JSON.stringify({ name: "vitest" }));
+      write(shim, launch);
+      const key = (...entries: string[]) => {
+        process.env.NODE_PATH = entries.join(path.delimiter);
+        return fingerprint();
+      };
+      delete process.env.CI;
+      const clean = key();
+      expect(clean).toBeTruthy();
+      expect(key(prefix)).toBe(clean);
+      const custom = key("first", "second");
+      expect(custom).not.toBe(clean);
+      expect(key(prefix, prefix, "first", "second")).toBe(custom);
+      expect(key(prefix, "second", "first")).not.toBe(custom);
+      expect(key("first", prefix, "second")).not.toBe(custom);
+      expect(key(modules)).not.toBe(clean);
+      process.env.CI = "true";
+      expect(key(prefix)).not.toBe(clean);
+      delete process.env.CI;
+      write(shim, "echo " + launch);
+      expect(key(prefix)).not.toBe(key());
+      write(shim, launch);
+      write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run && node report.js" } }));
+      expect(key(prefix)).not.toBe(key());
+      write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
     const first = fingerprint();
     expect(first).toBeTruthy();
     write("test/fixtures/input.json", "123");
@@ -65,6 +103,36 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
     expect(generated).not.toBe(configured);
     write("apps/api/gen/counter.ts", "export const step = 2;");
     expect(fingerprint()).not.toBe(generated);
+    const owner = path.join(root, "apps/web");
+    const declare = (input: string) => write("apps/web/turbo.json", JSON.stringify({
+      extends: ["//"], tasks: { test: { inputs: ["$TURBO_DEFAULT$", input] } },
+    }));
+    declare("$TURBO_ROOT$/modules/*/data/**/*.json");
+    const other = () => (["types", "driver"] as const).map((kind) => testInputs(owner, "normal", kind));
+    const otherBefore = other();
+    const empty = fingerprint();
+    const peer = "modules/peer/data/products/price.json";
+    write(peer, JSON.stringify({ price: 1 }));
+    const included = fingerprint();
+    expect(included).toBeTruthy();
+    expect(included).not.toBe(empty);
+    write("modules/peer/test/check.json", "{}");
+    write("modules/peer/data/notes.txt", "unrelated");
+    expect(fingerprint()).toBe(included);
+    write(peer, JSON.stringify({ price: 2 }));
+    expect(testInputs(owner, "normal", "tests", { fresh: true })).not.toBe(included);
+    expect(other()).toEqual(otherBefore);
+    fs.unlinkSync(path.join(root, peer));
+    expect(fingerprint()).toBe(empty);
+    fs.symlinkSync(path.join(root, "apps/api/gen"), path.join(root, "modules/peer/data/linked"), "junction");
+    expect(fingerprint()).toBeUndefined();
+    fs.unlinkSync(path.join(root, "modules/peer/data/linked"));
+    declare("$TURBO_ROOT$/../outside.vibe");
+    expect(fingerprint()).toBeUndefined();
+    declare("!$TURBO_ROOT$/modules/*/data/**/*.json");
+    expect(fingerprint()).toBeUndefined();
+    write("apps/web/turbo.json", '{"tasks":{"test":{"inputs":[');
+    expect(fingerprint()).toBeUndefined();
   });
 
   it("accepts complete 1..N sharded test receipts and rejects incomplete or mismatched shards", () => {
@@ -350,17 +418,17 @@ describe("U7: configurable remote-cache prefix and vite preview explore command"
   it("resolves CACHE_PREFIX with default fallback and slash normalization", () => {
     expect(resolvePrefix(undefined)).toBe("lalalune/vibestack/");
     expect(resolvePrefix("   ")).toBe("lalalune/vibestack/");
-    expect(resolvePrefix("elizaOS/eliza")).toBe("elizaOS/eliza/");
+    expect(resolvePrefix("ExampleOrg/sample-app")).toBe("ExampleOrg/sample-app/");
     expect(resolvePrefix("/org/repo/")).toBe("org/repo/");
   });
 
-  it("uses vite preview when dist/index.html is fresh and falls back to vite when stale or absent", () => {
+  it("uses vite preview when dist/index.html is fresh and falls back to vite when stale or absent", async () => {
     const dir = makeTempDir();
     fs.mkdirSync(path.join(dir, "node_modules", ".bin"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", ".bin", "vite"), "#!/bin/sh\n", { mode: 0o755 });
     fs.mkdirSync(path.join(dir, "src"), { recursive: true });
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "web-app", scripts: { dev: "vite" } }));
-    fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html>");
+    fs.writeFileSync(path.join(dir, "index.html"), '<!doctype html><script type="module" src="/src/main.ts"></script>');
     fs.writeFileSync(path.join(dir, "src", "main.ts"), "console.log(1);\n");
 
     expect(isFreshDist(dir)).toBe(false);
@@ -373,13 +441,48 @@ describe("U7: configurable remote-cache prefix and vite preview explore command"
     fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
     fs.writeFileSync(path.join(dir, "dist", "index.html"), "<!doctype html><script></script>");
 
+    expect(isFreshDist(dir)).toBe(false);
+    const { build } = await import("vite");
+    const { vibestackVite } = await import("../../vite.ts");
+    await build({ root: dir, logLevel: "silent", plugins: vibestackVite({ tokens: false, mobile: false, vibelangHmr: false }) });
     expect(isFreshDist(dir)).toBe(true);
     expect(resolveViteServeCommand(dir, "dev")).toContain(" preview --host 127.0.0.1 --port 0 --strictPort=false");
 
+    const prior = process.env.VITE_TEST_ORIGIN;
+    try {
+      process.env.VITE_TEST_ORIGIN = `${prior ?? ""}/changed`;
+      expect(isFreshDist(dir)).toBe(false);
+    } finally {
+      if (prior === undefined) delete process.env.VITE_TEST_ORIGIN;
+      else process.env.VITE_TEST_ORIGIN = prior;
+    }
+    const source = path.join(dir, "src", "main.ts");
+    fs.writeFileSync(source, "console.log(2);\n");
+    fs.utimesSync(source, past, past);
+    expect(isFreshDist(dir)).toBe(false);
+    fs.writeFileSync(source, "console.log(1);\n");
+    fs.utimesSync(source, past, past);
+    expect(isFreshDist(dir)).toBe(true);
     const future = new Date(Date.now() + 10_000);
-    fs.utimesSync(path.join(dir, "src", "main.ts"), future, future);
+    fs.utimesSync(source, future, future);
     expect(isFreshDist(dir)).toBe(false);
     expect(resolveViteServeCommand(dir, "dev")).not.toContain(" preview ");
+    fs.utimesSync(source, past, past);
+    if (process.platform !== "win32") {
+      const linked = path.join(dir, "public", "linked.txt");
+      fs.mkdirSync(path.dirname(linked));
+      fs.symlinkSync(source, linked);
+      expect(pageInputs(dir)).toBeUndefined();
+      expect(isFreshDist(dir)).toBe(false);
+      fs.rmSync(path.dirname(linked), { recursive: true });
+    }
+    fs.rmSync(path.join(dir, "dist", "assets"), { recursive: true });
+    expect(isFreshDist(dir)).toBe(false);
+    fs.rmSync(path.join(dir, ".cache", "vite-preview.json"));
+    fs.mkdirSync(path.join(dir, ".cache", "vite-preview.json"));
+    await build({ root: dir, logLevel: "silent", plugins: vibestackVite({ tokens: false, mobile: false, vibelangHmr: false }) });
+    expect(fs.existsSync(path.join(dir, "dist", "index.html"))).toBe(true);
+    expect(isFreshDist(dir)).toBe(false);
   });
 });
 

@@ -12,13 +12,14 @@ import {
   loadConfig,
   OWNER_MANIFEST_FILES,
   ownerConfigFor,
+  workspaceMemberDirs,
   type ResolvedOwnerConfig,
   type ResolvedVibestackConfig,
   type TargetLang,
 } from "./config.ts";
 import { findBin, findDafny, formatStamp, onPath, tryLock, writeWhole } from "./run.ts";
 import { IN_REPO_WORKTREES, TOOL_IGNORE_DIRS } from "./skill-links.ts";
-import { collectTargetFastStamps, POLYGLOT_TARGET_MANIFESTS, sameEntries, targetEnvironment } from "./targets/stamps.ts";
+import { collectTargetFastStamps, pageEnvironment, POLYGLOT_TARGET_MANIFESTS, sameEntries, targetEnvironment } from "./targets/stamps.ts";
 
 export { sameEntries };
 
@@ -778,6 +779,7 @@ function collectToolchainStamps(
 
   const entries: [string, string][] = [
     ["quint", sha(...quint)],
+    ["workspace:members", sha(...workspaceMemberDirs(root))],
     ...evaluatorFastStamps(clock),
   ];
 
@@ -791,7 +793,7 @@ function collectToolchainStamps(
   if (hasVibelang) entries.push(binFastStamp("vibelang", root, clock));
   if (hasTsLike) entries.push(binFastStamp("tsc", root, clock));
   if (includeExplore && hasExplore) {
-    entries.push(binFastStamp("bombadil", root, clock), ...chromiumFastStamps(root, clock));
+    entries.push(["page:environment", pageEnvironment()], binFastStamp("bombadil", root, clock), ...chromiumFastStamps(root, clock));
   }
 
   for (const { lang, relDir, absDir } of owners.sort((a, b) => a.lang.localeCompare(b.lang) || a.relDir.localeCompare(b.relDir))) {
@@ -843,6 +845,7 @@ function collectWatchedTargets(
   for (const dir of dirs) {
     const base = path.join(root, dir);
     addTree(base, false);
+    addExtra(path.join(base, "test", "__traces__", "bombadil"));
     if (dir) addTree(path.join(base, "gen"), true);
     if (fs.existsSync(base)) {
       const cargoMembers = hasCargoLang ? cargoWorkspaceMemberDirs(base) : new Set<string>();
@@ -881,12 +884,10 @@ function collectWatchedTargets(
   const rootFiles = rootFilesForLangs(activeLangs);
   for (let up = path.resolve(root); ; up = path.dirname(up)) {
     for (const name of rootFiles) {
-      const candidate = path.join(up, name);
-      if (fs.existsSync(candidate)) addExtra(candidate);
+      addExtra(path.join(up, name));
     }
     if (hasTsLike) {
-      const modYaml = path.join(up, "node_modules", ".modules.yaml");
-      if (fs.existsSync(modYaml)) addExtra(modYaml);
+      addExtra(path.join(up, "node_modules", ".modules.yaml"));
     }
     if (fs.existsSync(path.join(up, ".git")) || up === path.dirname(up)) break;
   }
