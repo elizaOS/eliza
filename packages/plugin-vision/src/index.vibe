@@ -266,7 +266,8 @@ function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
   return table.split(/\r?\n/).slice(1).flatMap((entry) => {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
-    if (level !== "5" || text === "" || ![left, top, width, height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return []
+    const confidence = (fields[10] ?? "").trim() === "" ? Number.NaN : Number(fields[10])
+    if (level !== "5" || text === "" || !Number.isFinite(confidence) || confidence < 0 || confidence > 100 || ![left, top, width, height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return []
     if (typeof left !== "number" || typeof top !== "number" || typeof width !== "number" || typeof height !== "number") return []
     const scaledLeft = Math.round(left * scaleX)
     const scaledTop = Math.round(top * scaleY)
