@@ -88,5 +88,13 @@ export const ChatRequest = Schema.Struct({
   frequency_penalty: Schema.optionalKey(penalty),
   presence_penalty: Schema.optionalKey(penalty),
   prompt_cache_key: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
-});
+}).check(Schema.makeFilter((request: {
+  readonly tools?: ReadonlyArray<{ readonly function: { readonly name: string } }>
+  readonly tool_choice?: string | { readonly function: { readonly name: string } }
+}) => {
+  const names = (request.tools ?? []).map((tool) => tool.function.name)
+  if (new Set(names).size !== names.length) return false
+  if (request.tool_choice === "required") return names.length > 0
+  return typeof request.tool_choice !== "object" || names.includes(request.tool_choice.function.name)
+}));
 export type ChatRequest = typeof ChatRequest.Type;
