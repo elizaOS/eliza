@@ -1,4 +1,6 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const Decimals = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 36 }))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -10,7 +12,7 @@ export schema WalletAccount {
   readonly chainId: string
   readonly network: string
   readonly nativeSymbol: string
-  readonly nativeDecimals: number
+  readonly nativeDecimals: Decimals
   readonly canSend: boolean
 }
 
@@ -84,7 +86,7 @@ export schema WalletHolding {
   readonly chainId: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
+  readonly decimals: Decimals
   readonly atomicUnits: string
 }
 
@@ -126,11 +128,11 @@ export schema WalletQuote {
   readonly recipient: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
+  readonly decimals: Decimals
   readonly atomicUnits: string
   readonly maximumFee: string
   readonly feeSymbol: string
-  readonly feeDecimals: number
+  readonly feeDecimals: Decimals
 }
 
 export schema WalletReview {
@@ -141,11 +143,11 @@ export schema WalletReview {
   readonly recipient: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
+  readonly decimals: Decimals
   readonly atomicUnits: string
   readonly maximumFee: string
   readonly feeSymbol: string
-  readonly feeDecimals: number
+  readonly feeDecimals: Decimals
   readonly requestId: number
   readonly intentId: string
   readonly commitment: string
@@ -171,7 +173,7 @@ export schema WalletOperation {
   readonly chainId: string
   readonly asset: string
   readonly symbol: string
-  readonly decimals: number
+  readonly decimals: Decimals
   readonly atomicUnits: string
   readonly recipient: string
   readonly maximumFee: string
