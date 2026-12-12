@@ -9,7 +9,7 @@ it.effect('An APK manifest whose publishedAt is not a real instant is refused (s
     apkUrl: "https://updates.example.test/grace-11.apk", sha256: "c".repeat(64), sizeBytes: 42,
     signerSha256: "a".repeat(64),
   }
-  const outcomes = ["2026-12-12T00:00:00Z", " 2026-12-12 ", "not-a-date", "2026-02-30T00:00:00Z", "2026-12-12T25:00:00Z", "   "]
+  const outcomes = ["2026-12-12T00:00:00Z", " 2026-12-12 ", "2026-12-12T00:00:00+14:00", "2026-12-12T00:00:00+0530", "not-a-date", "2026-02-30T00:00:00Z", "2026-12-12T25:00:00Z", "2026-12-12T00:00:00+99:99", "2026-12-12T00:00:00+24:60", "2026-12-12T00:00:00+14:01", "2026-12-12T00:00:00+13:60", "   "]
     .map((publishedAt) => validateApkReleaseManifest({ ...manifest, publishedAt }, policy).ok)
-  try Effect.try(() => assert.deepStrictEqual(outcomes, [true, true, false, false, false, false]))
+  try Effect.try(() => assert.deepStrictEqual(outcomes, [true, true, true, true, false, false, false, false, false, false, false, false]))
 })

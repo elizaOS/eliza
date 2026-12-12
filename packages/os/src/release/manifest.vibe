@@ -109,9 +109,10 @@ function normalizeSha256(value: string): string {
 }
 
 function isRealInstant(value: string): boolean {
-  const match = /^([1-9]\d{3})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(value)
+  const match = /^([1-9]\d{3})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):?(\d{2}))?)?$/.exec(value)
   if (match === null) return false
-  const [year, month, day, hour, minute, second] = match.slice(1).map((part) => part === undefined ? 0 : Number(part))
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = match.slice(1).map((part) => part === undefined ? 0 : Number(part))
+  if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute > 0)) return false
   const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
     date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second
