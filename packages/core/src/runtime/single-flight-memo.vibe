@@ -13,10 +13,13 @@ export class SingleFlightMemo<V, Meta = undefined> {
     { at: number; meta: Meta; promise: Promise<V> }
   >()
 
-  constructor(
-    private readonly ttlMs: number,
-    private readonly maxEntries: number,
-  ) {}
+  private readonly ttlMs: number
+  private readonly maxEntries: number
+
+  constructor(ttlMs: number, maxEntries: number) {
+    this.ttlMs = Number.isNaN(ttlMs) ? 0 : ttlMs
+    this.maxEntries = Number.isNaN(maxEntries) ? 0 : Math.max(0, Math.floor(maxEntries))
+  }
 
   peek(key: string): { meta: Meta; promise: Promise<V> } | null {
     const entry = this.entries.get(key)
@@ -30,6 +33,7 @@ export class SingleFlightMemo<V, Meta = undefined> {
         this.entries.delete(key)
       }
     })
+    if (this.maxEntries === 0) return promise
     if (!this.entries.has(key) && this.entries.size >= this.maxEntries) {
       const oldest = this.entries.keys().next().value
       if (oldest !== undefined) this.entries.delete(oldest)
