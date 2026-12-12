@@ -1,0 +1,29 @@
+// spec/cloud/billing/allowance.md, "Every micro-dollar of a period is available, held, spent, expired or clawed back, and together they are its grant plus its adjustment"
+import { assert, it } from "@effect/vitest"
+import { CloudError, snapshotFromResponse } from "../src/index.vibe"
+
+const snapshot = (allowance: Record<string, unknown>) => ({
+  data: {
+    schemaVersion: 3, observedAt: 1_800_000_000_000, account: { status: "active" },
+    balance: { usdMicros: 5_000_000, revision: 4 },
+    plan: { key: "plus_monthly", source: "subscription", effectiveUntil: null },
+    subscription: null, grant: null,
+    allowance: {
+      state: "open", granted: 100, adjustment: 20, available: 70, reserved: 10,
+      settled: 40, expired: 0, clawedBack: 0,
+      periodStart: 1_799_913_600_000, resetsAt: 1_800_086_400_000, ...allowance,
+    },
+    funding: { inference: "allowanceThenCredits", speech: "allowanceThenCredits", maps: "creditsOnly" },
+  },
+})
+
+it.effect("A billing snapshot whose allowance buckets do not add up is refused (spec/cloud/billing/allowance.md, \"Every micro-dollar of a period is available, held, spent, expired or clawed back, and together they are its grant plus its adjustment\")", effect () => {
+  const accepted = try snapshotFromResponse(snapshot({}))
+  try Effect.try(() => assert.strictEqual(accepted.allowance?.available, 70))
+  const refused = []
+  for (const allowance of [{ settled: 41 }, { state: "expired", available: 10, settled: 100 }]) {
+    const { cause } = try flip(snapshotFromResponse(snapshot(allowance)))
+    refused.push(cause instanceof CloudError ? "refused" : cause)
+  }
+  try Effect.try(() => assert.deepStrictEqual(refused, ["refused", "refused"]))
+})
