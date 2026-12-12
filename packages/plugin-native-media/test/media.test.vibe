@@ -207,6 +207,13 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     ownerReviewed: false,
   }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
 
+  const imagesDenied = createFakePhotosBridge({ scope: "full", images: "denied", videos: "full" })
+  const deniedPhotoEdit = saveReviewedEdit({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edit,
+    replaceOriginal: false,
+  }, imagesDenied.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
   const denied = createFakePhotosBridge({ scope: "denied", images: "denied", videos: "denied" })
   const deniedTrash = trashReviewedMedia({
     reviewed: reviewedFence,
@@ -220,15 +227,19 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     unreviewedReplace,
     unreviewedDelete,
     deniedTrash,
+    deniedPhotoEdit,
     calls,
     deniedCalls: denied.calls,
+    imagesDeniedCalls: imagesDenied.calls,
   }, {
     staleRead: "ReadMediaBytes",
     wrongUserPlay: "PlayMedia",
     unreviewedReplace: "ReplaceOriginal",
     unreviewedDelete: "PermanentlyDeleteMedia",
     deniedTrash: "TrashMedia",
+    deniedPhotoEdit: "SaveEditCopy",
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+    imagesDeniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
 })
