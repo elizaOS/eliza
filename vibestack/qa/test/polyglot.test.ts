@@ -44,6 +44,13 @@ import {
 } from "../runners.ts";
 
 const cite = (specPath: string, title: string): string => `${specPath}, "${title}"`;
+const catalog = (version: string) => `[versions]
+build = "${version}"
+[plugins]
+mobile-app = { id = "com.android.application", version.ref = "build" }
+mobile_lib = "com.android.library:${version}"
+android = { id = "org.jetbrains.kotlin.jvm", version = "2.1.0" }
+`;
 const dirsToClean: string[] = [];
 
 function makeProject(files: Record<string, string>): string {
@@ -279,6 +286,7 @@ describe("qa/runners parsers and selection", () => {
       "spec/index.md": "# Mail\n\n## Story: Open inbox\n\nOpen mail.\n",
       "vibestack.json": JSON.stringify({ spec: { owners: { phone: { dir: owner, lang: "kotlin" } } } }),
       [owner + "settings.gradle.kts"]: 'include(":modules:inbox", ":data", ":core")',
+      [owner + "gradle/libs.versions.toml"]: catalog("8.7.1"),
       [owner + "modules/inbox/build.gradle.kts"]: 'plugins { id("com.android.application") }',
       [owner + "data/build.gradle"]: "apply plugin: 'com.android.library'",
       [owner + "core/build.gradle.kts"]: 'plugins { kotlin("jvm") }\n// id("com.android.application")',
@@ -293,17 +301,20 @@ describe("qa/runners parsers and selection", () => {
     const request = (file: string) => ({
       root, ownerDir, ownerRelPrefix: owner, testFiles: [file], storiesByFile: new Map([[file, stories]]), specDir: "spec",
     });
-    for (const [file, module, task, method] of [
-      [source, "modules/inbox", "testDebugUnitTest", "mobile.InboxTest.open"],
-      [library, "data", "testDebugUnitTest", "local.DataTest.open"],
-      [plain, "core", "test", "local.CoreTest.open"],
+    for (const [file, module, task, method, plugins] of [
+      [source, "modules/inbox", "testDebugUnitTest", "mobile.InboxTest.open", "alias(libs.plugins.mobile.app)"],
+      [library, "data", "testDebugUnitTest", "local.DataTest.open", "alias libs.plugins.mobile.lib"],
+      [plain, "core", "test", "local.CoreTest.open", "alias(libs.plugins.android); alias(libs.plugins.mobile.app) apply false /* alias(libs.plugins.mobile.lib) */"],
     ] as const) {
       const command = ":" + module.replaceAll("/", ":") + ":" + task;
       expect(gradleTarget(root, file)).toMatchObject({ dir: ownerDir, task: command });
-      expect(gradleTestTask(request(file))).toMatchObject({
+      const expected = {
         args: [command, "--rerun", "--tests", method],
         reportDir: path.join(ownerDir, module, "build", "test-results", task),
-      });
+      };
+      expect(gradleTestTask(request(file))).toMatchObject(expected);
+      fs.writeFileSync(path.join(ownerDir, module, file === library ? "build.gradle" : "build.gradle.kts"), "plugins { " + plugins + " }");
+      expect(gradleTestTask(request(file))).toMatchObject(expected);
     }
     const result = await gradleRunner.runBatch(request(device));
     expect(result.exitCode).not.toBe(0);
@@ -689,6 +700,9 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
       "spec/index.md": "# Native\n\n## Story: Count\n\nCount.\n",
       "android/settings.gradle.kts": 'include(":lib")\n',
       "android/build.gradle.kts": "",
+      "android/gradle/libs.versions.toml": catalog("8.7.1"),
+      "android/gradle.properties": "android.useAndroidX=true\n",
+      "android/lib/gradle.properties": "mode=sample\n",
       "android/lib/build.gradle": 'plugins { id "org.jetbrains.kotlin.jvm" }\n',
       "android/lib/src/main/kotlin/Counter.kt": "class Counter { fun count() = Increment.next(0) }\n",
       "android/lib/src/test/kotlin/CounterTest.kt": 'import kotlin.test.Test\nclass CounterTest {\n// spec/index.md, "Story: Count"\n@Test\nfun count() { check(Counter().count() == 1); check(Counter().count() == cache.Fixture.count()) }\n}\n',
@@ -749,7 +763,24 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
       fs.appendFileSync(path.join(native, file), "\n");
       expect(entry()).toMatchObject({ status: "stale", selected: true });
     }
-    fs.appendFileSync(moduleBuild, "android { sourceSets { main { java.srcDir '../extra' } } }\n");
+    fs.writeFileSync(moduleBuild, "plugins { alias(libs.plugins.mobile.lib) }\n");
+    for (const [file, value] of [
+      ["android/gradle/libs.versions.toml", catalog("8.7.2")],
+      ["android/gradle.properties", "android.useAndroidX=false\n"],
+      ["android/lib/gradle.properties", "mode=other\n"],
+      [debug, "class Variant { int x; }"],
+      [debugTest, "class Local(val x: Int)"],
+    ] as const) {
+      remember();
+      expect(entry().status).toBe("cached");
+      fs.writeFileSync(path.join(native, file), value);
+      expect(entry()).toMatchObject({ status: "stale", selected: true });
+      expect(entry().trackedFiles).toContain(file);
+    }
+    fs.writeFileSync(moduleBuild, "plugins { alias(custom.plugins.mobile.lib) }\n");
+    remember();
+    expect(entry()).toMatchObject({ status: "stale", selected: true, reason: expect.stringContaining("plugin alias") });
+    fs.writeFileSync(moduleBuild, "apply plugin: 'com.android.library'\nandroid { sourceSets { main { java.srcDir '../extra' } } }\n");
     remember();
     fs.mkdirSync(path.join(native, "android/extra"));
     fs.writeFileSync(path.join(native, "android/extra/Added.java"), "class Added {}");
