@@ -89,6 +89,31 @@ it.effect('A website block lowercases its domains and never reads the installed 
   }
 })
 
+it.effect('Targets that canonicalize to nothing are refused before the device is asked and consume no generation (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const asked: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { asked.push(`apply:${block.targets.join(",")}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const blankWebsites = (effect {
+      try enableFocus({ ownerId: owner("owner-blank"), blockKind: "WebsiteBlock", targets: [" ", "https://", "/path"], deadline: 30_000 })
+      return "accepted"
+    }) catch () => "refused"
+    const blankApps = (effect {
+      try enableFocus({ ownerId: owner("owner-blank"), blockKind: "ApplicationBlock", targets: ["  "], deadline: 30_000 })
+      return "accepted"
+    }) catch () => "refused"
+    const block = try enableFocus({ ownerId: owner("owner-blank"), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 30_000 })
+    try equal(
+      { blankWebsites, blankApps, phase: block.phase, generation: block.generation, asked },
+      { blankWebsites: "refused", blankApps: "refused", phase: "Blocking", generation: 1, asked: ["apply:social.example"] },
+    )
+  }
+})
+
 it.effect('A short or one-minute focus block still applies when time advances before native apply (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
   const durations: number[] = []
   const seen = device([app("com.Slack")])
