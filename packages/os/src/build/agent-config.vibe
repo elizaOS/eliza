@@ -67,7 +67,7 @@ const HostFileCodec = Schema.Struct({
   timeZone: Schema.optionalKey(Schema.String.check(Schema.makeFilter(namedZone))),
   hostContextRevision: Schema.optionalKey(PositiveInteger),
   privacy: Schema.optionalKey(Switches("secretSwap", "piiSwap")),
-  google: Schema.optionalKey(Switches("gmailChanges", "calendarEdits")),
+  google: Schema.optionalKey(Schema.Struct({ gmailChanges: Schema.Boolean, calendarEdits: Schema.Boolean, driveChanges: Schema.optionalKey(Schema.Boolean) })),
   retention: Schema.optionalKey(Schema.Struct({ days: Schema.Number, maxRowsPerRoom: Schema.Int, intervalMinutes: Schema.Int })),
   environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).check(Schema.makeFilter((host) => (host.model === undefined) !== (host.cloud === undefined)))
@@ -149,7 +149,11 @@ function hostLaunch(host: HostFile): HostLaunch {
     embeddings: embeddings === "local" ? { tag: "LocalEmbeddings", dimensions: host.embeddingDimensions ?? 0 } : { tag: "NoEmbeddings" },
     persistMemory: host.persistMemory ?? false,
     callerRole: (host.callerRole ?? "owner") === "owner" ? "ChatAsOwner" : "ChatAsUser",
-    google: host.google ?? { gmailChanges: false, calendarEdits: false },
+    google: {
+      gmailChanges: host.google?.gmailChanges ?? false,
+      calendarEdits: host.google?.calendarEdits ?? false,
+      driveChanges: host.google?.driveChanges ?? false,
+    },
     retention: host.retention === undefined ? { tag: "KeepLogs" }
       : { tag: "PruneLogs", dayThousandths: Math.ceil(host.retention.days * 1000), maxRowsPerRoom: host.retention.maxRowsPerRoom, intervalMinutes: host.retention.intervalMinutes },
     environment: environment(host.environment ?? {}),

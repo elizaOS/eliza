@@ -1,0 +1,262 @@
+# Drive
+
+The drive package (`@elizaos/plugin-drive` and its browser-safe companion
+`@elizaos/plugin-drive-client`) browses, reads, creates, edits, organizes and
+shares the owner's Google Drive, Docs, Sheets and Slides through the Cloud's
+[managed Google Drive](../cloud/services/google/drive.md) routes and the
+agent's [cloud link](../agent/models/binding.md). Neither package ever holds
+raw Google OAuth tokens. Cached file lists and metadata belong strictly to the
+active Cloud session and Google connection; every agent mutation requires
+owner disclosure, `launch.google.driveChanges` consent and explicit owner
+approval, and high-risk sharing or permanent-wipe actions never auto-run.
+
+## Story: Connect and read Google Drive incrementally without leaking across accounts
+
+> As an owner, I want Drive to ask for read access first, upgrade to write
+> access only when I start a change, keep my existing Google grants intact,
+> and drop cached Drive data whenever my session or selected account changes.
+
+### Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection
+
+Every Drive consent asks for `google.drive.read` and preserves every Google
+capability the selected connection already holds (including Gmail and Calendar
+via `include_granted_scopes=true`). An account is readable when connected with
+a connection id and `google.drive.read`; it is writable only when it also holds
+`google.drive.write`. Cached Drive metadata, thumbnails and unsent edit
+proposals belong strictly to one `(session, connection, readable)` identity and
+are dropped whenever the session changes, the connection changes or read access
+ends.
+
+```quint
+import drive as D from "../cloud/services/google/drive"
+type DriveGrantAsk = AskDriveRead | AskDriveWrite
+type DriveGrantTier = DriveNoTier | DriveReadOnlyTier | DriveWriteTier
+type DriveGrant = { connected: bool, hasConnection: bool, held: Set[D::DriveCapability] }
+type DriveCacheIdentity = { session: str, connection: str, readable: bool }
+pure def driveAskedCapabilities(ask: DriveGrantAsk): Set[D::DriveCapability] =
+  if (ask == AskDriveRead) Set(D::CapDriveRead) else Set(D::CapDriveRead, D::CapDriveWrite)
+pure def driveConsentCapabilities(ask: DriveGrantAsk, held: Set[D::DriveCapability]): Set[D::DriveCapability] =
+  driveAskedCapabilities(ask).union(held)
+pure def driveAccountReadable(grant: DriveGrant): bool =
+  grant.connected and grant.hasConnection and grant.held.contains(D::CapDriveRead)
+pure def driveGrantTier(grant: DriveGrant): DriveGrantTier =
+  if (not(driveAccountReadable(grant))) DriveNoTier
+  else if (grant.held.contains(D::CapDriveWrite)) DriveWriteTier
+  else DriveReadOnlyTier
+pure def driveCacheKeyed(identity: DriveCacheIdentity): bool =
+  identity.session != "" and identity.connection != "" and identity.readable
+pure def driveCacheDropped(before: DriveCacheIdentity, after: DriveCacheIdentity): bool =
+  not(driveCacheKeyed(before)) or not(driveCacheKeyed(after)) or before.session != after.session or before.connection != after.connection
+pure val heldValues = Set(Set(), Set(D::CapDriveRead), Set(D::CapDriveRead, D::CapDriveWrite))
+pure val grantValues = Set(
+  { connected: true, hasConnection: true, held: Set(D::CapDriveRead) },
+  { connected: true, hasConnection: true, held: Set(D::CapDriveRead, D::CapDriveWrite) },
+  { connected: true, hasConnection: false, held: Set(D::CapDriveRead) },
+  { connected: false, hasConnection: true, held: Set(D::CapDriveRead, D::CapDriveWrite) })
+pure val beforeValues = Set(
+  { session: "s1", connection: "c1", readable: true },
+  { session: "s1", connection: "c2", readable: true },
+  { session: "s2", connection: "c1", readable: true },
+  { session: "s1", connection: "c1", readable: false },
+  { session: "", connection: "c1", readable: true })
+pure val afterValues = beforeValues
+pure def lawEveryDriveConsentIncludesReadAndKeepsHeld(ask: DriveGrantAsk, held: Set[D::DriveCapability]): bool =
+  driveConsentCapabilities(ask, held).contains(D::CapDriveRead) and held.subseteq(driveConsentCapabilities(ask, held))
+pure def lawUnreadableDriveAccountHasNoTier(grant: DriveGrant): bool =
+  not(driveAccountReadable(grant)) implies driveGrantTier(grant) == DriveNoTier
+pure def lawAccountOrSessionChangeDropsDriveCache(before: DriveCacheIdentity, after: DriveCacheIdentity): bool =
+  (before.session != after.session or before.connection != after.connection or not(after.readable)) implies driveCacheDropped(before, after)
+```
+
+### Every managed Drive transport failure classifies into one actionable client failure kind
+
+`@elizaos/plugin-drive-client` maps every CloudLink or Cloud HTTP refusal into
+one typed `DriveFailureKind` so screens and agent actions tell the owner
+exactly what happened without guessing: network loss (`DriveOffline`),
+revoked/expired Google grant (`DriveReauthRequired`), mismatched Google account
+(`DriveAccountChanged`), missing Drive read/write scope
+(`DriveCapabilityMissing`), Docs/Slides/Drive revision mismatch
+(`DriveRevisionConflict`), 10 MiB export cap (`DriveExportTooLarge`), Google
+malware flag (`DriveAbuseWarning`), rate limit (`DriveRateLimited`), disabled
+`google.driveChanges` switch (`DriveChangesOff`), or another non-retryable
+refusal (`DriveRejected`).
+
+```quint
+type DriveFailureSource =
+  | SrcConnectionLost
+  | SrcChangesOff
+  | SrcCloudStatus({ httpStatus: int, codeName: str, reasonName: str })
+type DriveFailureKind =
+  | DriveOffline | DriveReauthRequired | DriveAccountChanged | DriveCapabilityMissing | DriveRevisionConflict
+  | DriveExportTooLarge | DriveAbuseWarning | DriveRateLimited | DriveChangesOff | DriveRejected
+pure def classifyDriveFailure(src: DriveFailureSource): DriveFailureKind = match src {
+  | SrcConnectionLost => DriveOffline
+  | SrcChangesOff => DriveChangesOff
+  | SrcCloudStatus(s) =>
+      if (s.httpStatus == 409 and s.codeName == "google_reauth_required") DriveReauthRequired
+      else if (s.httpStatus == 403 and s.reasonName == "google_account_changed") DriveAccountChanged
+      else if (s.httpStatus == 403 and s.reasonName == "capability_missing") DriveCapabilityMissing
+      else if (s.httpStatus == 412 or (s.httpStatus == 409 and s.codeName == "stale_revision")) DriveRevisionConflict
+      else if (s.httpStatus == 413) DriveExportTooLarge
+      else if (s.httpStatus == 403 and s.reasonName == "abuse_confirmation_required") DriveAbuseWarning
+      else if (s.httpStatus == 429) DriveRateLimited
+      else if (s.httpStatus >= 500) DriveOffline
+      else DriveRejected
+}
+pure val srcValues = Set(
+  SrcConnectionLost,
+  SrcChangesOff,
+  SrcCloudStatus({ httpStatus: 409, codeName: "google_reauth_required", reasonName: "" }),
+  SrcCloudStatus({ httpStatus: 403, codeName: "access_denied", reasonName: "google_account_changed" }),
+  SrcCloudStatus({ httpStatus: 403, codeName: "access_denied", reasonName: "capability_missing" }),
+  SrcCloudStatus({ httpStatus: 403, codeName: "access_denied", reasonName: "abuse_confirmation_required" }),
+  SrcCloudStatus({ httpStatus: 412, codeName: "precondition_failed", reasonName: "" }),
+  SrcCloudStatus({ httpStatus: 413, codeName: "content_too_large", reasonName: "" }),
+  SrcCloudStatus({ httpStatus: 429, codeName: "rate_limited", reasonName: "provider_rate_limited" }),
+  SrcCloudStatus({ httpStatus: 503, codeName: "provider_unavailable", reasonName: "" }),
+  SrcCloudStatus({ httpStatus: 400, codeName: "invalid_request", reasonName: "" }))
+pure def lawChangesOffNeverMisclassifiedAsReauth(src: DriveFailureSource): bool =
+  src == SrcChangesOff implies classifyDriveFailure(src) == DriveChangesOff
+pure def lawPreconditionFailedIsAlwaysRevisionConflict(codeName: str, reasonName: str): bool =
+  classifyDriveFailure(SrcCloudStatus({ httpStatus: 412, codeName: codeName, reasonName: reasonName })) == DriveRevisionConflict
+pure val codeNameValues = Set("", "precondition_failed", "stale_revision", "google_reauth_required")
+pure val reasonNameValues = Set("", "google_account_changed", "capability_missing", "abuse_confirmation_required")
+```
+
+## Story: Let the assistant browse, edit and organize Drive only under owner consent and approval
+
+> As an owner, I want my assistant to search, summarize, edit, organize and
+> share Drive files on my behalf while keeping untrusted document text safely
+> bounded, gating writes on my Drive consent switch, and requiring my explicit
+> confirmation before any sharing or permanent deletion.
+
+### Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action
+
+Every Drive action and provider runs only when the caller is the owner in an
+owner-only audience (`isOwner and ownerAlone`). Allow-listed Drive navigation
+(`OpShow`: opening a Drive tab, folder or file on screen without reading its
+body into LLM context) may run under `PrefDirect` or `explicitOwnerConfirmed`
+and does not require `launch.google.driveChanges` or `CapDriveWrite`. Bounded
+read operations (`OpLook`) require a live Cloud link and `CapDriveRead` (and
+never set `acknowledgeAbuse=true`). Every write and high-risk operation
+(`OpMake` create, `OpChange` edit/organize, and `OpHighRisk` sharing,
+permissions, permanent delete, and empty trash) requires a live Cloud link,
+`launch.google.driveChanges`, `CapDriveWrite`, and explicit owner confirmation
+(`explicitOwnerConfirmed`) supplied exclusively by the host/phone's verified
+owner-approval boundary (never by LLM action arguments) — none of them ever
+auto-runs under `PrefDirect`. High-risk approval cards always name the exact
+file, target recipient or public badge, and role verified by the host. Providers
+(`DRIVE_ACCESS`, `DRIVE_RECENT_CONTEXT`) emit at most 10 metadata-only recent
+items and never auto-load file bodies into system prompts; agent file reads wrap
+untrusted content in untrusted-data framing and cap extracted text at 64 KiB and
+list reads at 50 items.
+
+```quint
+type DriveOpClass = OpShow | OpLook | OpMake | OpChange | OpHighRisk
+type DriveApprovalPref = PrefReviewEach | PrefDirect
+type DriveAgentPolicy = {
+  isOwner: bool,
+  ownerAlone: bool,
+  cloudLinked: bool,
+  driveChangesEnabled: bool,
+  hasReadCap: bool,
+  hasWriteCap: bool,
+  approvalPref: DriveApprovalPref,
+  explicitOwnerConfirmed: bool
+}
+type DriveAgentVerdict = AgentRunNow | AgentAwaitOwnerApproval | AgentRefused
+pure val driveRecentContextMaxItems: int = 10
+pure def driveProviderPayloadValid(itemCount: int, includesFileBodies: bool): bool =
+  itemCount >= 0 and itemCount <= driveRecentContextMaxItems and not(includesFileBodies)
+pure def driveAgentDecision(opClass: DriveOpClass, policy: DriveAgentPolicy): DriveAgentVerdict =
+  if (not(policy.isOwner) or not(policy.ownerAlone)) AgentRefused
+  else if (opClass == OpShow) (if (policy.explicitOwnerConfirmed or policy.approvalPref == PrefDirect) AgentRunNow else AgentAwaitOwnerApproval)
+  else if (not(policy.cloudLinked)) AgentRefused
+  else if (opClass == OpLook) (if (policy.hasReadCap) AgentRunNow else AgentRefused)
+  else if (not(policy.driveChangesEnabled) or not(policy.hasWriteCap)) AgentRefused
+  else if (policy.explicitOwnerConfirmed) AgentRunNow
+  else AgentAwaitOwnerApproval
+pure val policyValues: Set[DriveAgentPolicy] = {
+  val base: DriveAgentPolicy = {
+    isOwner: true, ownerAlone: true, cloudLinked: true, driveChangesEnabled: true,
+    hasReadCap: true, hasWriteCap: true, approvalPref: PrefReviewEach, explicitOwnerConfirmed: false
+  }
+  Set(base,
+    { ...base, explicitOwnerConfirmed: true },
+    { ...base, approvalPref: PrefDirect },
+    { ...base, approvalPref: PrefDirect, driveChangesEnabled: false, hasWriteCap: false },
+    { ...base, approvalPref: PrefDirect, explicitOwnerConfirmed: true },
+    { ...base, driveChangesEnabled: false, explicitOwnerConfirmed: true },
+    { ...base, hasWriteCap: false, explicitOwnerConfirmed: true },
+    { ...base, ownerAlone: false, explicitOwnerConfirmed: true },
+    { ...base, isOwner: false, explicitOwnerConfirmed: true },
+    { ...base, cloudLinked: false, explicitOwnerConfirmed: true })
+}
+pure val itemCountValues = Set(-1, 0, 5, 10, 11)
+pure def lawSharedAudienceNeverRunsDriveAgent(opClass: DriveOpClass, policy: DriveAgentPolicy): bool =
+  (not(policy.isOwner) or not(policy.ownerAlone)) implies driveAgentDecision(opClass, policy) == AgentRefused
+pure def lawDriveWriteRequiresDriveChangesConsent(opClass: DriveOpClass, policy: DriveAgentPolicy): bool =
+  (opClass != OpShow and opClass != OpLook and not(policy.driveChangesEnabled)) implies driveAgentDecision(opClass, policy) == AgentRefused
+pure def lawEveryWriteOrHighRiskDriveActionRequiresOwnerConfirmation(opClass: DriveOpClass, policy: DriveAgentPolicy): bool =
+  (opClass != OpShow and opClass != OpLook and not(policy.explicitOwnerConfirmed)) implies driveAgentDecision(opClass, policy) != AgentRunNow
+pure def lawAllowListedShowRunsUnderDirectWithoutWriteConsent(policy: DriveAgentPolicy): bool =
+  (policy.isOwner and policy.ownerAlone and policy.approvalPref == PrefDirect) implies driveAgentDecision(OpShow, policy) == AgentRunNow
+pure def lawDriveProvidersNeverInjectFileBodies(itemCount: int, includesFileBodies: bool): bool =
+  includesFileBodies implies not(driveProviderPayloadValid(itemCount, includesFileBodies))
+```
+
+### DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts
+
+`@elizaos/plugin-drive` registers the `drive` context (`sensitivity:
+"personal"`, `cacheScope: "agent"`) and exposes four owner-only actions
+(`DRIVE_READ`, `DRIVE_EDIT`, `DRIVE_ORGANIZE`, `DRIVE_SHARE`, each calling
+`showsApp(action, "drive")`) plus two owner-only providers (`DRIVE_ACCESS` and
+`DRIVE_RECENT_CONTEXT`). Every action input uses `Maybe*` optional fields so
+omitted fields stay absent and never invent defaults. No LLM action input ever
+accepts a `confirmed` boolean: owner confirmation is supplied exclusively by the
+host/phone's verified approval boundary.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type DriveReadInput =
+  | ShowDrive({ fileId: AI::MaybeText, folderId: AI::MaybeText, tab: AI::MaybeText, accountId: AI::MaybeText })
+  | ListFiles({ folderId: AI::MaybeText, corpora: AI::MaybeText, driveId: AI::MaybeText, trashed: AI::MaybeFlag, starred: AI::MaybeFlag, sharedWithMe: AI::MaybeFlag, limit: AI::MaybeInt, pageToken: AI::MaybeText, accountId: AI::MaybeText })
+  | SearchFiles({ query: str, mimeType: AI::MaybeText, limit: AI::MaybeInt, pageToken: AI::MaybeText, accountId: AI::MaybeText })
+  | GetFileMetadata({ fileId: str, accountId: AI::MaybeText })
+  | ReadFile({ fileId: str, range: AI::MaybeText, maxBytes: AI::MaybeInt, accountId: AI::MaybeText })
+  | ListComments({ fileId: str, limit: AI::MaybeInt, accountId: AI::MaybeText })
+  | ListPermissions({ fileId: str, accountId: AI::MaybeText })
+  | ListAccessProposals({ fileId: str, accountId: AI::MaybeText })
+  | StorageQuota({ accountId: AI::MaybeText })
+type DriveEditInput =
+  | CreateDoc({ title: str, folderId: AI::MaybeText, initialText: AI::MaybeText, accountId: AI::MaybeText })
+  | CreateSheet({ title: str, folderId: AI::MaybeText, sheetTitles: AI::MaybeTexts, accountId: AI::MaybeText })
+  | CreateSlide({ title: str, folderId: AI::MaybeText, accountId: AI::MaybeText })
+  | EditDoc({ fileId: str, requiredRevisionId: str, operationsJson: str, accountId: AI::MaybeText })
+  | EditSheet({ fileId: str, range: str, valuesJson: str, valueInputOption: AI::MaybeText, accountId: AI::MaybeText })
+  | EditSlide({ fileId: str, requiredRevisionId: AI::MaybeText, operationsJson: str, accountId: AI::MaybeText })
+  | AddComment({ fileId: str, content: str, quotedText: AI::MaybeText, accountId: AI::MaybeText })
+type DriveOrganizeInput =
+  | CreateFolder({ name: str, parentId: AI::MaybeText, accountId: AI::MaybeText })
+  | UploadFile({ name: str, mimeType: str, parentId: AI::MaybeText, contentBase64: str, accountId: AI::MaybeText })
+  | CopyFile({ fileId: str, name: AI::MaybeText, parentId: AI::MaybeText, targetMimeType: AI::MaybeText, accountId: AI::MaybeText })
+  | RenameFile({ fileId: str, name: str, accountId: AI::MaybeText })
+  | MoveFile({ fileId: str, addParentId: str, removeParentId: str, accountId: AI::MaybeText })
+  | StarFile({ fileId: str, starred: bool, accountId: AI::MaybeText })
+  | TrashFile({ fileId: str, accountId: AI::MaybeText })
+  | RestoreFile({ fileId: str, accountId: AI::MaybeText })
+  | DeletePermanently({ fileId: str, accountId: AI::MaybeText })
+  | EmptyTrash({ driveId: AI::MaybeText, accountId: AI::MaybeText })
+type DriveShareInput =
+  | ShareFile({ fileId: str, permType: str, role: str, emailAddress: AI::MaybeText, domain: AI::MaybeText, sendNotificationEmail: AI::MaybeFlag, accountId: AI::MaybeText })
+  | UpdatePermission({ fileId: str, permissionId: str, role: str, accountId: AI::MaybeText })
+  | RevokePermission({ fileId: str, permissionId: str, accountId: AI::MaybeText })
+  | ResolveAccessProposal({ fileId: str, proposalId: str, accept: bool, role: AI::MaybeText, sendNotification: AI::MaybeFlag, accountId: AI::MaybeText })
+pure val driveRead: Action = { name: "DRIVE_READ", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val driveEdit: Action = { name: "DRIVE_EDIT", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val driveOrganize: Action = { name: "DRIVE_ORGANIZE", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val driveShare: Action = { name: "DRIVE_SHARE", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val driveAccessProvider: Provider = { name: "DRIVE_ACCESS", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, ownerOnly: true }
+pure val driveRecentContextProvider: Provider = { name: "DRIVE_RECENT_CONTEXT", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, ownerOnly: true }
+```

@@ -1,0 +1,665 @@
+// spec/cloud/services/google/drive.md, "Story: Authorize Drive access through the owner's Google connection"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"; spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"; spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"
+import {
+  abuseDownloadOutcome,
+  docEditOutcome,
+  driveListAdmission,
+  driveListPageValid,
+  exportOutcome,
+  externalImageMaxBytes,
+  externalImageMaxMegapixels,
+  externalImageUrlAllowed,
+  outboundGoogleAllowed,
+  permissionOutcome,
+  previewCapBytes,
+  previewFits,
+  rangeValid,
+  resumableChunkQuantum,
+  sheetReadAllowed,
+  sheetWritePayloadFits,
+  trashRequestOutcome,
+  uploadModeFor,
+  validDriveId,
+  validResumableChunk,
+  type DownloadActor,
+  type ExportMime,
+  type OutboundOrigin,
+  type PermissionRole,
+  type PermissionType,
+  type PreviewKind,
+  type SharedDriveRole,
+  type TrashOp,
+  type WorkspaceMime
+} from "../../../gen/cloud__services__google__drive.effect.vibe"
+import { Refused, refused } from "../../http/refusal.vibe"
+
+export type GoogleApiService = "drive" | "docs" | "sheets" | "slides"
+
+const driveIdPattern = /^[A-Za-z0-9_-]{1,256}$/
+const isoTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
+const colorHexPattern = /^#[0-9a-fA-F]{6}$/
+const rangeHeaderPattern = /^bytes=(\d+)-(\d+)$/
+const a1CellPattern = /^\$?([A-Za-z]{1,4})\$?(\d{1,7})$/
+const quotedSheetPattern = /^'(?:[^']|'')+'$/
+const unquotedSheetPattern = /^[^'!]+$/
+const mimeTypePattern = /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const domainPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+const consumerMailDomains = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "me.com", "proton.me", "protonmail.com"])
+
+const allowedOrderBy = new Set([
+  "name", "name desc", "name_natural", "name_natural desc",
+  "modifiedTime", "modifiedTime desc",
+  "modifiedByMeTime", "modifiedByMeTime desc",
+  "viewedByMeTime", "viewedByMeTime desc",
+  "quotaBytesUsed", "quotaBytesUsed desc",
+  "sharedWithMeTime", "sharedWithMeTime desc",
+  "recency", "recency desc",
+  "createdTime", "createdTime desc",
+  "folder,name", "folder,name desc",
+  "folder,name_natural", "folder,name_natural desc",
+  "folder,modifiedTime desc", "folder,viewedByMeTime desc",
+  "folder,modifiedByMeTime desc", "folder,quotaBytesUsed desc",
+  "folder,sharedWithMeTime desc"
+])
+
+const allowedCorpora = new Set(["user", "drive", "allDrives", "domain"])
+
+export const workspaceMimeStrings = {
+  document: "application/vnd.google-apps.document",
+  spreadsheet: "application/vnd.google-apps.spreadsheet",
+  presentation: "application/vnd.google-apps.presentation",
+  drawing: "application/vnd.google-apps.drawing",
+  folder: "application/vnd.google-apps.folder",
+  shortcut: "application/vnd.google-apps.shortcut"
+} as const
+
+const workspaceMimeMap: Readonly<Record<string, WorkspaceMime>> = {
+  [workspaceMimeStrings.document]: "MimeGoogleDoc",
+  [workspaceMimeStrings.spreadsheet]: "MimeGoogleSheet",
+  [workspaceMimeStrings.presentation]: "MimeGoogleSlide",
+  [workspaceMimeStrings.drawing]: "MimeGoogleDrawing"
+}
+
+const exportMimeMap: Readonly<Record<string, ExportMime>> = {
+  "application/pdf": "ExportPdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "ExportDocx",
+  "text/plain": "ExportPlainText",
+  "text/markdown": "ExportMarkdown",
+  "text/html": "ExportHtml",
+  "application/vnd.oasis.opendocument.text": "ExportOdt",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "ExportXlsx",
+  "text/csv": "ExportCsv",
+  "text/tab-separated-values": "ExportTsv",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "ExportPptx",
+  "image/png": "ExportPng",
+  "image/jpeg": "ExportJpeg",
+  "image/svg+xml": "ExportSvg"
+}
+
+const previewKindMap: Readonly<Record<string, PreviewKind>> = {
+  pdf: "PreviewPdf",
+  html: "PreviewHtml",
+  text: "PreviewText",
+  agent_text: "PreviewAgentText",
+  image: "PreviewImage",
+  media_blob: "PreviewMediaBlob"
+}
+
+const permTypeMap: Readonly<Record<string, PermissionType>> = {
+  user: "PermUser",
+  group: "PermGroup",
+  domain: "PermDomain",
+  anyone: "PermAnyone"
+}
+
+const permRoleMap: Readonly<Record<string, PermissionRole>> = {
+  reader: "PermReader",
+  commenter: "PermCommenter",
+  writer: "PermWriter",
+  fileOrganizer: "PermFileOrganizer",
+  organizer: "PermOrganizer",
+  owner: "PermOwner"
+}
+
+export effect function assertDriveId(raw: string | undefined): string!Refused {
+  const value = raw ?? ""
+  const ok = validDriveId({ idUnits: value.length, idValidAlphabet: driveIdPattern.test(value) })
+  if (!ok) throw refused("InvalidRequest")
+  return value
+}
+
+export effect function assertParentId(raw: string): string!Refused {
+  if (raw === "root") return "root"
+  return try assertDriveId(raw)
+}
+
+export effect function assertFolderColor(raw: string): string!Refused {
+  if (!colorHexPattern.test(raw)) throw refused("InvalidRequest")
+  return raw
+}
+
+export effect function assertValidMimeType(raw: string): string!Refused {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed.length > 256 || !mimeTypePattern.test(trimmed)) {
+    throw refused("InvalidRequest")
+  }
+  return trimmed
+}
+
+export function escapeDriveQueryValue(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
+}
+
+export interface StructuredListFilters {
+  readonly parentId?: string
+  readonly nameContains?: string
+  readonly fullTextContains?: string
+  readonly mimeType?: string
+  readonly excludeFolders?: boolean
+  readonly trashed?: boolean
+  readonly starred?: boolean
+  readonly sharedWithMe?: boolean
+  readonly modifiedAfter?: string
+  readonly modifiedBefore?: string
+  readonly ownerEmail?: string
+  readonly writerEmail?: string
+  readonly readerEmail?: string
+}
+
+export effect function buildDriveQuery(filters: StructuredListFilters): string!Refused {
+  const clauses: string[] = []
+  const trashed = filters.trashed ?? false
+  clauses.push(`trashed = ${trashed ? "true" : "false"}`)
+  if (filters.parentId !== undefined) {
+    const parent = try assertParentId(filters.parentId)
+    clauses.push(`'${escapeDriveQueryValue(parent)}' in parents`)
+  }
+  if (filters.nameContains !== undefined) {
+    const trimmed = filters.nameContains.trim()
+    if (trimmed.length === 0 || trimmed.length > 512) throw refused("InvalidRequest")
+    clauses.push(`name contains '${escapeDriveQueryValue(trimmed)}'`)
+  }
+  if (filters.fullTextContains !== undefined) {
+    const trimmed = filters.fullTextContains.trim()
+    if (trimmed.length === 0 || trimmed.length > 512) throw refused("InvalidRequest")
+    clauses.push(`fullText contains '${escapeDriveQueryValue(trimmed)}'`)
+  }
+  if (filters.mimeType !== undefined) {
+    const trimmed = filters.mimeType.trim()
+    if (trimmed.length === 0 || trimmed.length > 256 || !/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(trimmed)) {
+      throw refused("InvalidRequest")
+    }
+    clauses.push(`mimeType = '${escapeDriveQueryValue(trimmed)}'`)
+  }
+  if (filters.excludeFolders === true) {
+    clauses.push(`mimeType != '${workspaceMimeStrings.folder}'`)
+  }
+  if (filters.starred !== undefined) {
+    clauses.push(`starred = ${filters.starred ? "true" : "false"}`)
+  }
+  if (filters.sharedWithMe === true) {
+    clauses.push("sharedWithMe = true")
+  }
+  if (filters.modifiedAfter !== undefined) {
+    if (!isoTimestampPattern.test(filters.modifiedAfter)) throw refused("InvalidRequest")
+    clauses.push(`modifiedTime > '${escapeDriveQueryValue(filters.modifiedAfter)}'`)
+  }
+  if (filters.modifiedBefore !== undefined) {
+    if (!isoTimestampPattern.test(filters.modifiedBefore)) throw refused("InvalidRequest")
+    clauses.push(`modifiedTime < '${escapeDriveQueryValue(filters.modifiedBefore)}'`)
+  }
+  if (filters.ownerEmail !== undefined) {
+    if (!emailPattern.test(filters.ownerEmail) || filters.ownerEmail.length > 254) throw refused("InvalidRequest")
+    clauses.push(`'${escapeDriveQueryValue(filters.ownerEmail)}' in owners`)
+  }
+  if (filters.writerEmail !== undefined) {
+    if (!emailPattern.test(filters.writerEmail) || filters.writerEmail.length > 254) throw refused("InvalidRequest")
+    clauses.push(`'${escapeDriveQueryValue(filters.writerEmail)}' in writers`)
+  }
+  if (filters.readerEmail !== undefined) {
+    if (!emailPattern.test(filters.readerEmail) || filters.readerEmail.length > 254) throw refused("InvalidRequest")
+    clauses.push(`'${escapeDriveQueryValue(filters.readerEmail)}' in readers`)
+  }
+  return clauses.join(" and ")
+}
+
+export effect function admitListPage(rawPageSize: string | null, rawPageToken: string | null): { readonly pageSize: number; readonly pageToken: string | undefined }!Refused {
+  const pageSizeGiven = rawPageSize !== null
+  const parsedSize = pageSizeGiven ? Number(rawPageSize) : 0
+  if (pageSizeGiven && (!Number.isSafeInteger(parsedSize) || rawPageSize.trim() === "")) throw refused("InvalidRequest")
+  const hasPageToken = rawPageToken !== null
+  const token = rawPageToken ?? ""
+  const outcome = driveListAdmission({
+    pageSizeGiven,
+    pageSize: parsedSize,
+    hasPageToken,
+    pageTokenUnits: token.length,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+    usesEscaper: true
+  })
+  if (outcome.tag === "ListRefused") throw new Refused({ refusal: outcome.refusal })
+  return { pageSize: outcome.acceptedPageSize, pageToken: hasPageToken ? token : undefined }
+}
+
+export effect function assertListPageReply(askedToken: string | undefined, nextToken: string | undefined, returnedCount: number, acceptedPageSize: number): (string | null)!Refused {
+  const next = nextToken ?? ""
+  if (next.length > 4096) throw refused("ProviderInvalidResponse")
+  if (!driveListPageValid(askedToken ?? "", next, returnedCount, acceptedPageSize)) throw refused("ProviderInvalidResponse")
+  return next === "" ? null : next
+}
+
+export effect function assertOrderBy(raw: string | null): (string | undefined)!Refused {
+  if (raw === null) return undefined
+  if (!allowedOrderBy.has(raw)) throw refused("InvalidRequest")
+  return raw
+}
+
+export effect function assertCorpora(raw: string | null, driveId: string | undefined): (string | undefined)!Refused {
+  if (raw === null) return driveId === undefined ? undefined : "drive"
+  if (!allowedCorpora.has(raw)) throw refused("InvalidRequest")
+  if (raw === "drive" && driveId === undefined) throw refused("InvalidRequest")
+  return raw
+}
+
+export function workspaceMimeOf(mime: string): WorkspaceMime {
+  return workspaceMimeMap[mime] ?? "MimeBinaryFile"
+}
+
+export effect function assertExportPair(sourceMime: string, targetMime: string, outputBytes = 0): void!Refused {
+  const target = exportMimeMap[targetMime]
+  if (target === undefined) throw refused("InvalidRequest")
+  const outcome = exportOutcome(workspaceMimeOf(sourceMime), target, outputBytes)
+  if (outcome.tag === "ExportRefused") throw new Refused({ refusal: outcome.refusal })
+}
+
+export effect function parseByteRange(rangeHeader: string | undefined, startParam: string | null, endParam: string | null): ({ readonly start: number; readonly end: number } | undefined)!Refused {
+  if (rangeHeader !== undefined && rangeHeader.trim() !== "") {
+    const matched = rangeHeaderPattern.exec(rangeHeader.trim())
+    if (matched === null) throw refused("InvalidRequest")
+    const start = Number(matched[1])
+    const end = Number(matched[2])
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) throw refused("InvalidRequest")
+    if (!rangeValid({ rangeStart: start, rangeEnd: end, totalBytes: end + 1 })) throw refused("InvalidRequest")
+    return { start, end }
+  }
+  if (startParam === null && endParam === null) return undefined
+  if (startParam === null || endParam === null) throw refused("InvalidRequest")
+  const start = Number(startParam)
+  const end = Number(endParam)
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) throw refused("InvalidRequest")
+  if (!rangeValid({ rangeStart: start, rangeEnd: end, totalBytes: end + 1 })) throw refused("InvalidRequest")
+  return { start, end }
+}
+
+export effect function previewLimitFor(rawKind: string | null): (number | undefined)!Refused {
+  if (rawKind === null) return undefined
+  const kind = previewKindMap[rawKind]
+  if (kind === undefined) throw refused("InvalidRequest")
+  return previewCapBytes(kind)
+}
+
+export effect function assertPreviewBytes(rawKind: string | null, byteLength: number): void!Refused {
+  if (rawKind === null) return
+  const kind = previewKindMap[rawKind]
+  if (kind === undefined) throw refused("InvalidRequest")
+  if (!previewFits(kind, byteLength)) throw refused("ContentTooLarge")
+}
+
+export effect function assertAbusePolicy(abuseFlagged: boolean, acknowledgeAbuse: boolean, actor: DownloadActor): void!Refused {
+  const outcome = abuseDownloadOutcome({ abuseFlagged, acknowledgeAbuse, actor })
+  if (outcome === "DownloadProceeds") return
+  throw refused("AccessDenied", "AbuseConfirmationRequired")
+}
+
+export effect function assertMultipartUploadSize(totalBytes: number): void!Refused {
+  if (uploadModeFor(totalBytes) !== "ModeMultipart") throw refused(totalBytes > 5 * 1048576 ? "ContentTooLarge" : "InvalidRequest")
+}
+
+export effect function assertResumableUploadSize(totalBytes: number): void!Refused {
+  if (uploadModeFor(totalBytes) === "ModeUploadRefused") throw refused(totalBytes > 512 * 1048576 ? "ContentTooLarge" : "InvalidRequest")
+}
+
+export effect function assertResumableChunk(uploadedBytes: number, chunkBytes: number, totalBytes: number): void!Refused {
+  if (uploadedBytes % resumableChunkQuantum !== 0) throw refused("InvalidRequest")
+  if (!validResumableChunk(uploadedBytes, chunkBytes, totalBytes)) throw refused("InvalidRequest")
+}
+
+export effect function assertRevisionCheckedEdit(mime: string, requiredRevisionId: string): void!Refused {
+  const outcome = docEditOutcome({ docMime: workspaceMimeOf(mime), requiredRevisionId, currentRevisionId: requiredRevisionId })
+  if (outcome.tag === "DocEditRefused") throw new Refused({ refusal: outcome.refusal })
+}
+
+function columnLettersToIndex(letters: string): number {
+  let index = 0
+  const upper = letters.toUpperCase()
+  for (let i = 0; i < upper.length; i++) {
+    index = index * 26 + (upper.charCodeAt(i) - 64)
+  }
+  return index
+}
+
+export effect function assertBoundedA1Range(range: string, payloadBytes = 0): void!Refused {
+  const trimmed = range.trim()
+  if (trimmed === "" || trimmed.length > 256) throw refused("InvalidRequest")
+  const bang = trimmed.lastIndexOf("!")
+  if (bang >= 0) {
+    const sheetPart = trimmed.slice(0, bang)
+    if (!quotedSheetPattern.test(sheetPart) && !unquotedSheetPattern.test(sheetPart)) {
+      throw refused("InvalidRequest")
+    }
+  }
+  const gridPart = bang >= 0 ? trimmed.slice(bang + 1) : trimmed
+  const parts = gridPart.split(":")
+  if (parts.length !== 1 && parts.length !== 2) throw refused("InvalidRequest")
+  const start = a1CellPattern.exec(parts[0] ?? "")
+  const end = a1CellPattern.exec(parts[parts.length - 1] ?? "")
+  if (start === null || end === null) throw refused("InvalidRequest")
+  const startCol = columnLettersToIndex(start[1] ?? "")
+  const endCol = columnLettersToIndex(end[1] ?? "")
+  const startRow = Number(start[2])
+  const endRow = Number(end[2])
+  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol) {
+    throw refused("InvalidRequest")
+  }
+  const rows = endRow - startRow + 1
+  const cols = endCol - startCol + 1
+  if (!sheetReadAllowed({ explicitRange: true, rows, cols, payloadBytes })) {
+    throw refused(payloadBytes > 2 * 1048576 ? "ContentTooLarge" : "InvalidRequest")
+  }
+}
+
+export effect function assertSheetWriteBytes(payloadBytes: number): void!Refused {
+  if (!sheetWritePayloadFits(payloadBytes)) throw refused("ContentTooLarge")
+}
+
+function isPrivateIpv4(octets: ReadonlyArray<number>): boolean {
+  if (octets.length !== 4) return true
+  const [a = 0, b = 0] = octets
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  if (a === 192 && b === 0) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a >= 224) return true
+  return false
+}
+
+function parseIpv4Host(host: string): ReadonlyArray<number> | undefined {
+  if (/^\d+$/.test(host)) {
+    const n = Number(host)
+    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) return [0, 0, 0, 0]
+    return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]
+  }
+  const parts = host.split(".")
+  if (parts.length === 4 && parts.every((part) => /^(?:0|[1-9]\d{0,2}|0x[0-9a-f]+|0[0-7]+)$/i.test(part))) {
+    const parsed = parts.map((part) => part.startsWith("0x") || part.startsWith("0X") ? Number.parseInt(part, 16) : part.startsWith("0") && part.length > 1 ? Number.parseInt(part, 8) : Number(part))
+    if (parsed.every((value) => Number.isSafeInteger(value) && value >= 0 && value <= 255)) return parsed
+    return [0, 0, 0, 0]
+  }
+  return undefined
+}
+
+function parseIpv6Hextets(raw: string): ReadonlyArray<number> | undefined {
+  const normalized = (raw.split("%")[0] ?? raw).toLowerCase()
+  const halves = normalized.split("::")
+  if (halves.length > 2) return undefined
+  const parseSide = (side: string): number[] | undefined => {
+    if (side === "") return []
+    const tokens = side.split(":")
+    const out: number[] = []
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i] ?? ""
+      if (token.includes(".")) {
+        if (i !== tokens.length - 1) return undefined
+        const v4 = parseIpv4Host(token)
+        if (v4 === undefined) return undefined
+        out.push(((v4[0] ?? 0) << 8) | (v4[1] ?? 0), ((v4[2] ?? 0) << 8) | (v4[3] ?? 0))
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(token)) return undefined
+        out.push(Number.parseInt(token, 16))
+      }
+    }
+    return out
+  }
+  const left = parseSide(halves[0] ?? "")
+  if (left === undefined) return undefined
+  if (halves.length === 1) return left.length === 8 ? left : undefined
+  const right = parseSide(halves[1] ?? "")
+  if (right === undefined) return undefined
+  const missing = 8 - left.length - right.length
+  if (missing < 1) return undefined
+  return [...left, ...new Array<number>(missing).fill(0), ...right]
+}
+
+function isPrivateOrReservedIpv6(h: ReadonlyArray<number>): boolean {
+  const [h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0, h5 = 0, h6 = 0, h7 = 0] = h
+  const allZeroPrefix = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0
+  if (allZeroPrefix && h5 === 0) return true
+  if (allZeroPrefix && h5 === 0xffff) {
+    return isPrivateIpv4([(h6 >>> 8) & 255, h6 & 255, (h7 >>> 8) & 255, h7 & 255])
+  }
+  if (h0 === 0x0064 && h1 === 0xff9b && (h2 === 0 || h2 === 1)) {
+    return isPrivateIpv4([(h6 >>> 8) & 255, h6 & 255, (h7 >>> 8) & 255, h7 & 255])
+  }
+  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true
+  if (h0 === 0x2001 && (h1 === 0x0db8 || h1 === 0x0000 || h1 === 0x0010 || h1 === 0x0020)) return true
+  if (h0 === 0x2002) return true
+  if ((h0 & 0xfe00) === 0xfc00) return true
+  if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true
+  if ((h0 & 0xff00) === 0xff00) return true
+  return false
+}
+
+function isPrivateOrBlockedHost(rawHost: string): { readonly blockedHost: boolean; readonly privateIp: boolean } {
+  const host = rawHost.toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.+$/, "")
+  if (
+    host === "" || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
+    || host.endsWith(".internal") || host === "metadata" || host === "metadata.google.internal"
+    || host === "metadata.goog" || host.endsWith(".metadata.goog")
+  ) {
+    return { blockedHost: true, privateIp: false }
+  }
+  const v4 = parseIpv4Host(host)
+  if (v4 !== undefined) return { blockedHost: false, privateIp: isPrivateIpv4(v4) }
+  if (host.includes(":")) {
+    const hextets = parseIpv6Hextets(host)
+    if (hextets === undefined) return { blockedHost: false, privateIp: true }
+    return { blockedHost: false, privateIp: isPrivateOrReservedIpv6(hextets) }
+  }
+  if (!host.includes(".")) return { blockedHost: true, privateIp: false }
+  return { blockedHost: false, privateIp: false }
+}
+
+export effect function assertExternalImageUrl(rawUrl: string): void!Refused {
+  if (!URL.canParse(rawUrl)) throw refused("InvalidRequest")
+  const parsed = new URL(rawUrl)
+  const hostCheck = isPrivateOrBlockedHost(parsed.hostname)
+  const ok = externalImageUrlAllowed({
+    isHttps: parsed.protocol === "https:",
+    hasHost: parsed.hostname !== "",
+    hasCredentials: parsed.username !== "" || parsed.password !== "",
+    blockedHost: hostCheck.blockedHost,
+    privateIp: hostCheck.privateIp,
+    urlUnits: rawUrl.length,
+    imageBytes: Math.min(1, externalImageMaxBytes),
+    imageMegapixels: Math.min(1, externalImageMaxMegapixels),
+    supportedFormat: true
+  })
+  if (!ok) throw refused("InvalidRequest")
+}
+
+effect function assertStretchedPictureFillsSafe(node: unknown, depth: number): void!Refused {
+  if (depth > 10 || typeof node !== "object" || node === null) return
+  if (Array.isArray(node)) {
+    for (const item of node) try assertStretchedPictureFillsSafe(item, depth + 1)
+    return
+  }
+  const record = node as Readonly<Record<string, unknown>>
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "stretchedPictureFill" && typeof value === "object" && value !== null) {
+      const fill = value as Readonly<Record<string, unknown>>
+      if ("contentUrl" in fill) {
+        if (typeof fill.contentUrl !== "string") throw refused("InvalidRequest")
+        try assertExternalImageUrl(fill.contentUrl)
+      }
+    } else if (typeof value === "object" && value !== null) {
+      try assertStretchedPictureFillsSafe(value, depth + 1)
+    }
+  }
+}
+
+export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>): void!Refused {
+  for (const entry of requests) {
+    if (typeof entry !== "object" || entry === null) throw refused("InvalidRequest")
+    const record = entry as Readonly<Record<string, unknown>>
+    const inlineImg = record.insertInlineImage
+    if (typeof inlineImg === "object" && inlineImg !== null && "uri" in inlineImg) {
+      const uri = (inlineImg as Readonly<Record<string, unknown>>).uri
+      if (typeof uri !== "string") throw refused("InvalidRequest")
+      try assertExternalImageUrl(uri)
+    }
+    const replaceImg = record.replaceImage
+    if (typeof replaceImg === "object" && replaceImg !== null) {
+      const rep = replaceImg as Readonly<Record<string, unknown>>
+      if ("uri" in rep) {
+        if (typeof rep.uri !== "string") throw refused("InvalidRequest")
+        try assertExternalImageUrl(rep.uri)
+      }
+      if ("url" in rep) {
+        if (typeof rep.url !== "string") throw refused("InvalidRequest")
+        try assertExternalImageUrl(rep.url)
+      }
+    }
+    const slideImg = record.createImage
+    if (typeof slideImg === "object" && slideImg !== null && "url" in slideImg) {
+      const url = (slideImg as Readonly<Record<string, unknown>>).url
+      if (typeof url !== "string") throw refused("InvalidRequest")
+      try assertExternalImageUrl(url)
+    }
+    const replaceShapes = record.replaceAllShapesWithImage
+    if (typeof replaceShapes === "object" && replaceShapes !== null && "imageUrl" in replaceShapes) {
+      const imageUrl = (replaceShapes as Readonly<Record<string, unknown>>).imageUrl
+      if (typeof imageUrl !== "string") throw refused("InvalidRequest")
+      try assertExternalImageUrl(imageUrl)
+    }
+    try assertStretchedPictureFillsSafe(record, 0)
+  }
+}
+
+export function isExternalPermissionTarget(ownerEmail: string, type: string, emailAddress?: string, domain?: string): boolean {
+  if (type === "anyone") return true
+  const normalizedOwner = ownerEmail.trim().toLowerCase()
+  const at = normalizedOwner.lastIndexOf("@")
+  const ownerDomain = at >= 0 ? normalizedOwner.slice(at + 1) : ""
+  if (type === "domain") {
+    const targetDomain = (domain ?? "").trim().toLowerCase()
+    return ownerDomain === "" || consumerMailDomains.has(ownerDomain) || targetDomain !== ownerDomain
+  }
+  const targetEmail = (emailAddress ?? "").trim().toLowerCase()
+  if (targetEmail !== "" && targetEmail === normalizedOwner) return false
+  if (ownerDomain === "" || consumerMailDomains.has(ownerDomain)) return true
+  const targetAt = targetEmail.lastIndexOf("@")
+  const targetDomain = targetAt >= 0 ? targetEmail.slice(targetAt + 1) : ""
+  return targetDomain !== ownerDomain
+}
+
+export effect function assertPermissionAsk(input: {
+  readonly type: string
+  readonly role: string
+  readonly emailAddress?: string
+  readonly domain?: string
+  readonly externalRecipient?: boolean
+  readonly ownerConfirmed?: boolean
+}): void!Refused {
+  const permType = permTypeMap[input.type]
+  const permRole = permRoleMap[input.role]
+  if (permType === undefined || permRole === undefined) throw refused("InvalidRequest")
+  const email = input.emailAddress?.trim()
+  const domain = input.domain?.trim()
+  if (email !== undefined && (!emailPattern.test(email) || email.length > 254)) throw refused("InvalidRequest")
+  if (domain !== undefined && !domainPattern.test(domain)) throw refused("InvalidRequest")
+  const outcome = permissionOutcome({
+    permType,
+    permRole,
+    hasEmail: email !== undefined && email !== "",
+    hasDomain: domain !== undefined && domain !== "",
+    externalRecipient: input.externalRecipient ?? (permType === "PermAnyone"),
+    ownerConfirmed: input.ownerConfirmed === true
+  })
+  if (outcome.tag === "PermissionRefused") throw new Refused({ refusal: outcome.refusal })
+}
+
+export effect function assertTrashRequest(input: {
+  readonly isSharedDrive: boolean
+  readonly op: TrashOp
+  readonly canDeleteChildren: boolean
+  readonly ownerConfirmed: boolean
+}): void!Refused {
+  const role: SharedDriveRole = input.canDeleteChildren ? "RoleSharedOrganizer" : "RoleSharedContentManager"
+  const outcome = trashRequestOutcome({
+    space: input.isSharedDrive ? "SpaceSharedDrive" : "SpaceMyDrive",
+    trashOp: input.op,
+    role,
+    ownerConfirmed: input.ownerConfirmed
+  })
+  if (outcome.tag === "TrashRefused") throw new Refused({ refusal: outcome.refusal })
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const clean = hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "")
+  return clean === "localhost" || clean === "::1" || /^127(?:\.\d{1,3}){3}$/.test(clean)
+}
+
+export effect function resolveGoogleServiceBase(apiUrl: string, service: GoogleApiService): string!Refused {
+  if (!URL.canParse(apiUrl)) throw refused("ProviderUnavailable")
+  const configured = new URL(apiUrl)
+  const loopback = isLoopbackHost(configured.hostname) && (configured.protocol === "http:" || configured.protocol === "https:")
+  const base = loopback
+    ? apiUrl.replace(/\/+$/, "")
+    : configured.protocol === "https:" && configured.hostname.toLowerCase() === "www.googleapis.com"
+      ? service === "drive" ? "https://www.googleapis.com"
+        : service === "docs" ? "https://docs.googleapis.com"
+          : service === "sheets" ? "https://sheets.googleapis.com"
+            : "https://slides.googleapis.com"
+      : undefined
+  const origin: OutboundOrigin = base === undefined
+    ? "UntrustedOrigin"
+    : loopback
+      ? "LoopbackEmulatorOrigin"
+      : service === "drive" ? "GoogleDriveOrigin"
+        : service === "docs" ? "GoogleDocsOrigin"
+          : service === "sheets" ? "GoogleSheetsOrigin"
+            : "GoogleSlidesOrigin"
+  if (!outboundGoogleAllowed(origin, true, false, true) || base === undefined) throw refused("ProviderUnavailable")
+  return base
+}
+
+export effect function assertAllowedGoogleFetchUrl(apiUrl: string, targetUrl: string, mode: "bearer" | "signed" = "signed"): URL!Refused {
+  if (!URL.canParse(apiUrl) || !URL.canParse(targetUrl)) throw refused("ProviderInvalidResponse")
+  const configured = new URL(apiUrl)
+  const target = new URL(targetUrl)
+  if (target.username !== "" || target.password !== "") throw refused("ProviderInvalidResponse")
+  if (isLoopbackHost(configured.hostname) && target.origin === configured.origin) return target
+  if (target.protocol !== "https:") throw refused("ProviderInvalidResponse")
+  const host = target.hostname.toLowerCase().replace(/\.+$/, "")
+  const apiHost = host === "www.googleapis.com" || host === "storage.googleapis.com"
+  if (mode === "bearer") {
+    if (!apiHost) throw refused("ProviderInvalidResponse")
+    return target
+  }
+  const signedHost = apiHost || host === "drive.usercontent.google.com" || host.endsWith(".googleusercontent.com")
+  if (!signedHost) throw refused("ProviderInvalidResponse")
+  return target
+}
+
+export function shouldAttachGoogleBearer(apiUrl: string, target: URL): boolean {
+  if (!URL.canParse(apiUrl)) return false
+  const configured = new URL(apiUrl)
+  if (isLoopbackHost(configured.hostname) && target.origin === configured.origin) return true
+  if (target.protocol !== "https:") return false
+  const host = target.hostname.toLowerCase().replace(/\.+$/, "")
+  return host === "www.googleapis.com" || host === "storage.googleapis.com"
+}

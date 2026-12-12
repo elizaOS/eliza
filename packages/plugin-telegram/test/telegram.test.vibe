@@ -510,11 +510,12 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
       [true, false, recapRows(beforeLong.data?.messages).length + 1, 640])
     assert.notInclude(shortenedBody ?? "", "end of the long body")
 
-    fake.deliver("channel:4002", `${"b".repeat(639)}\u{1F600}tail that must not appear`)
+    const recapPrefix = "Recap boundary "
+    fake.deliver("channel:4002", `${recapPrefix.padEnd(639, "b")}\u{1F600}tail that must not appear`)
     await runPromise(sleep("10 millis"))
     const astral = await recentRecap()
     const astralRows = recapRows(astral.data?.messages)
-    const astralBody = astralRows.find(({ text }) => text.startsWith("b".repeat(10)))?.text
+    const astralBody = astralRows.find(({ text }) => text.startsWith(recapPrefix))?.text
     assert.deepStrictEqual([astral.success, astralBody?.length, astralBody === astralBody?.toWellFormed()], [true, 639, true])
     assert.notInclude(astralBody ?? "", "tail that must not appear")
 
