@@ -80,7 +80,15 @@ function actionName(serverId: string, toolName: string, taken: Set<string>): str
 
 function toolText(result: SchemaNode): string {
   const text = (Array.isArray(result.content) ? result.content : [])
-    .flatMap((part) => isSchemaNode(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : [])
+    .flatMap((part) => {
+      if (!isSchemaNode(part)) return []
+      if (part.type === "text" && typeof part.text === "string") return [part.text]
+      if (part.type === "resource" && isSchemaNode(part.resource) && typeof part.resource.text === "string") return [part.resource.text]
+      if (part.type === "resource_link" && typeof part.uri === "string") {
+        return [typeof part.name === "string" && part.name !== "" ? `${part.name}: ${part.uri}` : part.uri]
+      }
+      return []
+    })
     .join("\n")
   if (text !== "" || result.structuredContent === undefined) return text
   return JSON.stringify(result.structuredContent) ?? ""
