@@ -105,6 +105,7 @@ function isNegativeWord(word: string): boolean {
 }
 
 const NEGATIVE_SYMBOLS = /[\u{1F44E}\u274C\u274E\u{1F6AB}\u2716]/u
+const NEGATIVE_PHRASES: ReadonlyArray<readonly [string, string]> = [["hold", "on"]]
 
 type ConfirmationReply = "affirmative" | "negative" | "unclear"
 
@@ -116,7 +117,11 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
   const words = (text.match(/[\p{L}\p{N}']+/gu) ?? [])
     .map((word) => word.replace(/^'+|'+$/g, ""))
     .filter(Boolean)
-  if (NEGATIVE_SYMBOLS.test(text) || words.some(isNegativeWord)) {
+  if (
+    NEGATIVE_SYMBOLS.test(text)
+    || words.some(isNegativeWord)
+    || words.some((word, index) => NEGATIVE_PHRASES.some(([first, second]) => word === first && words[index + 1] === second))
+  ) {
     return "negative"
   }
   if (/[?？¿]/u.test(text)) return "unclear"
