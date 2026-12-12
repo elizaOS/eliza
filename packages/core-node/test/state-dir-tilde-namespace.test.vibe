@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getElizaNamespace, resolveUserPath } from "../src/utils/state-dir.vibe"
+
+it.effect("another user tilde path is not resolved under the working directory (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(resolveUserPath("~other/data", () => "/home/me"), "~other/data")
+    assert.strictEqual(resolveUserPath("~/data", () => "/home/me"), "/home/me/data")
+    assert.strictEqual(resolveUserPath("~", () => "/home/me"), "/home/me")
+    assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "a b" }), "eliza")
+    assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "a".repeat(65) }), "eliza")
+    assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "my-agent_2" }), "my-agent_2")
+  })

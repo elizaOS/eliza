@@ -33,6 +33,8 @@ function isSafeNamespace(value: string): boolean {
   const stem = (value.split(".")[0] ?? "").replace(/ +$/, "")
   return (
     value.length > 0
+    && value.length <= 64
+    && !/\s/.test(value)
     && !/[. ]$/.test(value)
     && !/[<>:"/\\|?*\p{Cc}]/u.test(value)
     && !WINDOWS_RESERVED_NAMESPACE.test(stem)
@@ -43,6 +45,9 @@ export function resolveUserPath(input: string, getHome: () => string = homedir):
   const trimmed = input.trim()
   if (!trimmed) return trimmed
   if (trimmed.startsWith("~")) {
+    // Only the bare tilde names this user home; ~other is another user home we
+    // cannot know, so leave it untouched rather than resolving it under the cwd.
+    if (!/^~(?=$|[\\/])/.test(trimmed)) return trimmed
     return resolve(trimmed.replace(/^~(?=$|[\\/])/, () => getHome()))
   }
   return resolve(trimmed)
