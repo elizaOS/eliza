@@ -5,10 +5,12 @@ import { ANDROID_ARM64_CPU_ARCH, ANDROID_ARM64_CPU_ARCH_I8MM, ANDROID_ARM64_KLEI
 import { consumerBuildNames, consumerImageNames, consumerPathNames, consumerPaths, withdrawnFromConsumers } from "../gen/os.effect.vibe"
 import * as buildEntry from "../src/build/index.vibe"
 import * as imageEntry from "../src/image/index.vibe"
+import { androidTools } from "./support/android-tools.ts"
 import { scratch, writeTree } from "./support/scratch.vibe"
 
 module node {
   import { execFileSync } from "node:child_process"
+  import { createRequire } from "node:module"
   import path from "node:path"
   import { orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
 
@@ -16,12 +18,28 @@ module node {
   const ACCOUNT_SOURCES = ["android/secure-store/src/main/java", "test/fixtures/cloud-account", "test/drivers/java/media-checks/android-stubs"]
   const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java"
 
+  export function capacitorDependencies(source: string): string {
+    const resolve = createRequire(source).resolve
+    const android = resolve("@capacitor/android/package.json")
+    if (createRequire(android).resolve("@capacitor/core/package.json") !== resolve("@capacitor/core/package.json"))
+      throw new Error("The consumer must use the same Capacitor core as its Android module")
+    return path.resolve(android, "../../..")
+  }
+
+  export function runNativeSuites(project: string, sdk: string, suites: readonly { name: string; suite: string }[]): void {
+    const wrapper = process.platform === "win32" ? "gradlew.bat" : "gradlew"
+    const tasks = suites.flatMap(({ name, suite }) => [`:${name}:testDebugUnitTest`, "--tests", `ai.eliza.plugins.${name}.${suite}`])
+    execFileSync(path.join(project, wrapper), ["--no-daemon", "--max-workers=2", ...tasks], {
+      cwd: project, env: { ...process.env, ANDROID_HOME: sdk }, timeout: 540_000 * suites.length, stdio: "inherit",
+    })
+  }
+
   export async function walkDeviceAccount(): Promise<unknown> {
     const classpath = await orgJsonAdapterClasspath(ACCOUNT_JOURNEY, ACCOUNT_SOURCES)
     return JSON.parse(execFileSync(java, ["-cp", classpath, ACCOUNT_JOURNEY], { encoding: "utf8", timeout: 120_000 }))
   }
 }
-import { walkDeviceAccount } from node
+import { capacitorDependencies, runNativeSuites, walkDeviceAccount } from node
 
 interface ConsumerHost {
   readonly generateAndroidConsumerHost: (options: Readonly<Record<string, unknown>>) => void
@@ -145,6 +163,53 @@ it.effect('Build and register only the plugins my host selected: a parent pnpm w
     assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
   }
 })
+
+const nativeTools = androidTools()
+const nativeSuites = [
+  {
+    name: "phone", suite: "TelecomCallPresentationTest", methods: [
+      "removedCallCannotRepublishAnAlreadyQueuedStateCallback", "destroyedOwnerCannotRepublishAnAlreadyQueuedCall", "currentCallStillPublishesItsNativeStateChange",
+      "aRingingCallOffersOnlyAnswerAndDecline", "aLiveCallOffersEachControlOnlyWhenItCanWork", "anEndedCallOffersNothing",
+      "revokedContactsPermissionFencesAnAlreadyRunningNameLookup", "screenRejectsContactReadAfterPermissionWithdrawal", "currentScreenReceivesContactNameWithoutAnExternalPhotoRequest",
+    ],
+  },
+  {
+    name: "reminders", suite: "ReminderQuestionTest", methods: [
+      "dailyReminderKeepsPostingAfterManyCompletedOccurrences", "retainedForegroundAlarmPostsOnceOnBackgroundAndCancellationRemovesIt",
+      "olderPendingTapIsNotReclaimed", "heldExactAlarmCapabilityArmsOnTimeAndOtherHostsStayInexact",
+    ],
+  },
+  {
+    name: "messages", suite: "MmsNotificationTest", methods: [
+      "conversationRetainsItsMessagesAndReplyOnlyOpensCompose", "oldQueuedReadCannotConsumeANewerConversationNotice",
+      "delayedPublicationRetainsHistoryAndFencesTheOldReadBeforeAcknowledgement",
+    ],
+  },
+  {
+    name: "media", suite: "PhotoRecoveryTest", methods: [
+      "changedPermissionAndBackgroundRetireOutstandingReads", "terminalCopiesSurviveReopenWithoutAnotherProviderLookup",
+      "restoreOnlyAnInterruptedEditAndKeepUnrelatedBytes", "hiddenAlbumRowsReappearOnlyWithTheirOriginalIdentity",
+    ],
+  },
+]
+
+it.effect.skipIf(nativeTools.kind === "missing")('Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host (spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write")', effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const consumer = try scratch("native")
+    const modules = nativeSuites.map(({ name }) => ({ name, source: { root: "upstream", path: `packages/os/android/${name}` } }))
+    const dependencies = try Effect.try(() => capacitorDependencies(import.meta.url))
+    assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules: [CAPACITOR, ...modules] }), "generated")
+    const project = path.join(consumer, "android")
+    if (nativeTools.kind === "present") try Effect.try(() => runNativeSuites(project, nativeTools.sdk, nativeSuites))
+    for (const { name, suite, methods } of nativeSuites) {
+      const xml = try files.readFileString(path.join(project, `build/modules/${name}/test-results/testDebugUnitTest/TEST-ai.eliza.plugins.${name}.${suite}.xml`))
+      assert.match(xml, /<testsuite [^>]*skipped="0" failures="0" errors="0"/)
+      for (const method of methods) assert.include(xml, '<testcase name="' + method + '"')
+    }
+  }
+}, 600_000 * nativeSuites.length)
 
 it.effect('Keep building my product against the paths and names I import (spec/os/index.md, "Story: Keep building my product against the paths and names I import"; spec/os/index.md, "Every promised path and name is still published")', effect () => {
   provide NodeServices.layer {

@@ -1,4 +1,4 @@
-// spec/os/voice/listener.md, "Story: Listen only while the indicator shows it"; spec/os/voice/cloudSpeech.md, "Story: Transcribe a recording or hear a reply with one cloud request"
+// spec/os/voice/listener.md, "Story: Listen only while the indicator shows it"; spec/os/voice/cloudSpeech.md, "Story: Transcribe a recording or hear a reply with one cloud request"; spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"
 package ai.eliza.voice;
 
 import ai.eliza.sense.IndicatorLease;

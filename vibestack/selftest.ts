@@ -1016,7 +1016,7 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
     const root = withoutSignOff(copyOfProject("spec/index.md", (s) => s.replace("Every unit costs the same", "Each unit has one price")));
     const before = ledger(root);
     const frozen = await run(root, "frozen");
-    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
+    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm exec vibestack check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
       [["review"], before, false, true], frozen.text + frozen.next);
     const recorded = await run(root);
     assert.deepEqual(recorded.failed, [], recorded.text);
@@ -1451,10 +1451,13 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const index = () => readSpecs(root).find((spec) => spec.file === "spec/index.md")!;
     const shown = pending(root, index()).filter((p) => p.cited).map(showPending);
     const line = read("spec/index.md", root).split("\n").indexOf("### No more can be removed than the order holds") + 1;
-    const citedLine = read("test/app.test.vibe", root).split("\n").findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
-    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}: read them again against it`]);
+    const journey = read("test/app.test.vibe", root).split("\n");
+    const citedLine = journey.findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
+    const storyLine = journey.findIndex((entry) => entry.includes("Story: Change my mind")) + 1;
+    assert.ok(citedLine > 0 && storyLine > 0 && storyLine !== citedLine);
+    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}, test/app.test.vibe:${storyLine}: read them again against it`]);
     fs.writeFileSync(path.join(root, "test/app.test.vibe"), "\n" + read("test/app.test.vibe", root));
-    assert.deepEqual(pending(root, index()).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`]);
+    assert.deepEqual(pending(root, index()).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`, `test/app.test.vibe:${storyLine + 1}`]);
   });
 
   test("a shell written for a transition the spec has since renamed no longer fits the generated contract", async () => {
@@ -3396,7 +3399,7 @@ pure val amountValues = Set(0, 1)`;
     const before = await run(root);
     assert.deepEqual(before.failed, ["review"], before.text);
     assert.ok(before.said("review", /story changed/) && before.said("review", /src\/ledger\.ts\n\s+contract changed/), before.text);
-    assert.match(before.next, /pnpm accept/);
+    assert.match(before.next, /Run `pnpm exec vibestack accept` only if every change clearly matches an explicit user request/);
     await run(root, "reviews");
     const after = await run(root);
     assert.deepEqual(after.failed, [], after.text);
@@ -7399,7 +7402,9 @@ function eachCheck() {
       const checked = answer((await cli(parent, "check", "a project", "--json")).stdout);
       assert.deepEqual([...new Set(checked.results.filter((r: Result) => !r.ok).map((r: Result) => r.stage))], ["review"], JSON.stringify(checked, null, 2));
       for (const stage of ["model", "always", "sometimes", "replay", "proof"]) assert.ok(checked.results.some((r: Result) => r.stage === stage && r.ok), stage);
-      assert.match(checked.next, /pnpm accept/);
+      assert.match(checked.next, /Run `vibestack accept` only if every change clearly matches an explicit user request/);
+      assert.match(checked.next, /Run commands from "a project"/);
+      assert.doesNotMatch(checked.next, /pnpm accept/, "the bare project has no package scripts");
       assert.ok(fs.existsSync(path.join(root, "gen/tally.ts")));
       assert.ok(!fs.existsSync(path.join(parent, "gen")));
       const accepted = await cli(parent, "accept", root);
@@ -8544,7 +8549,7 @@ await win.close();
     assert.equal(exploreRes.status, 0, exploreRes.stdout + exploreRes.stderr);
   });
 
-  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, and invalidate cache", verifyEmulateAndQaCli);
+  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, run, and invalidate cache", () => verifyEmulateAndQaCli(scratchModules));
 }
 
 const LANES = process.env.CI ? Math.min(4, os.availableParallelism()) : Math.max(4, Math.min(8, os.availableParallelism()));

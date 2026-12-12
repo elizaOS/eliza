@@ -1,3 +1,4 @@
+// spec/os/android/media/catalog.md, "A scope change or lifecycle retirement advances the permission epoch and clears the cursor table"
 package ai.eliza.plugins.media;
 
 import android.Manifest;

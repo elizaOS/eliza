@@ -1,3 +1,4 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"; spec/os/android/notificationMirror.md, "Story: Show only current notices from apps I picked"; spec/os/android/notificationMirror.md, "Story: Keep a short private history only while I allow it"; spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
 // spec/os/android/notificationMirror.md, "A notice is admitted only from another app of my user, posted under its own UID, selected and with its current signer"
 package ai.eliza.plugins.notifications;
 
@@ -504,7 +505,7 @@ public final class NotificationMirror {
         JSONObject app = admitted.getValue();
         live.add(n.getKey());
         Entry e = entries.get(n.getKey());
-        if (e == null || e.at != n.getPostTime()) {
+        if (e == null || !NotificationMirrorPolicy.samePosting(e.key, e.at, n.getKey(), n.getPostTime())) {
           e = new Entry(n);
           entries.put(n.getKey(), e);
         }
@@ -560,7 +561,8 @@ public final class NotificationMirror {
       StatusBarNotification[] rows = listener.getActiveNotifications(new String[] {e.key});
       if (rows != null)
         for (StatusBarNotification n : rows)
-          if (n.getPostTime() == e.at && allowed(c, p, n) != null)
+          if (NotificationMirrorPolicy.samePosting(e.key, e.at, n.getKey(), n.getPostTime())
+              && allowed(c, p, n) != null)
             found = n;
       if (found == null)
         throw new IllegalStateException();
