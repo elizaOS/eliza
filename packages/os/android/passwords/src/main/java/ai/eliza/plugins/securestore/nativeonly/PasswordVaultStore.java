@@ -169,8 +169,8 @@ public class PasswordVaultStore {
     if (!unrecoverable()) throw new IOException("Saved passwords are not damaged");
     KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
     if (keys.containsAlias(alias)) keys.deleteEntry(alias);
-    file.delete();
-    if (devicePolicyFile != null) devicePolicyFile.delete();
+    if (devicePolicyFile != null) deleteAtomic(devicePolicyFile);
+    deleteAtomic(file);
   }
 
   /**
