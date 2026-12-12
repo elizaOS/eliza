@@ -108,7 +108,9 @@ const readKeys = Schema.decodeUnknownOption(Schema.Struct({ keys: Schema.Array(e
 
 export function parseEntitlementKeys(body: unknown): ReadonlyArray<EntitlementKey> | undefined {
   const read = readKeys(body)
-  return read._tag === "Some" ? read.value.keys : undefined
+  if (read._tag !== "Some") return undefined
+  const kids = read.value.keys.map((key) => key.kid)
+  return new Set(kids).size === kids.length ? read.value.keys : undefined
 }
 
 function invalid(check: EntitlementCheck): EntitlementInvalid {
