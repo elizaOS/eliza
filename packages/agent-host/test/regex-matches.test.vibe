@@ -12,11 +12,12 @@ it.effect("regexMatches terminates on non-global patterns", () =>
         [
           indexes("ababa", /a/),
           indexes("ab", /(?:)/),
+          indexes("\u{1F600}a", /(?:)/u),
           indexes("ababa", /a/g),
           indexes("aab", /a/y),
           indexes("ababa", /z/),
         ],
-        [[0, 2, 4], [0, 1, 2], [0, 2, 4], [0, 1], []],
+        [[0, 2, 4], [0, 1, 2], [0, 2, 3], [0, 2, 4], [0, 1], []],
       ),
     )
   }),
