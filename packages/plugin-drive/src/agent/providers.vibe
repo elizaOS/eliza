@@ -1,0 +1,125 @@
+// spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { defineProvider, hasRoleAccess, type IAgentRuntime, type Memory, type ProviderResult } from "@elizaos/core"
+import type { DriveAccountTier } from "@elizaos/plugin-drive-client"
+import {
+  driveAccessProvider as driveAccessSpec,
+  driveProviderPayloadValid,
+  driveRecentContextProvider as driveRecentContextSpec,
+} from "../../gen/drive.effect.vibe"
+import { agentDriveClient, driveChangesAdmitted, observeDriveGrants } from "./cloud.vibe"
+import { DRIVE_RECENT_MAX_ITEMS, formatStorageBytes, isOwnerAloneTurn, sanitizeDriveLabel, wrapUntrustedDriveData } from "./safety.vibe"
+
+const EMPTY_ACCESS: ProviderResult = { text: "", values: { driveTier: "none" }, data: {} }
+const EMPTY_RECENT: ProviderResult = { text: "", values: { driveRecentCount: 0 }, data: {} }
+
+const tierSummary = {
+  none: "Google Drive is not connected with read access; connect Google Drive in Settings first.",
+  readonly: "Google Drive is connected with read-only access (google.drive.read). Browsing and reading files are available; edits, uploads, organization, and sharing require upgrading to Drive write access.",
+  write: "Google Drive is connected with read and write access (google.drive.read, google.drive.write).",
+} as const satisfies Record<DriveAccountTier, string>
+
+export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderResult!! {
+  const client = agentDriveClient(runtime)
+  if (client === undefined) {
+    return { text: "Google Drive is available only when this agent is linked to Eliza Cloud.", values: { driveTier: "none" } }
+  }
+  const observation = observeDriveGrants(client) catch () => null
+  if (observation === null) {
+    return { text: "Google Drive access could not be checked right now.", values: { driveTier: "unknown" } }
+  }
+  const changesEnabled = driveChangesAdmitted(runtime)
+  const accounts = observation.grants.map((grant) => ({
+    connectionId: grant.connectionId,
+    label: sanitizeDriveLabel(grant.label, 80),
+    capabilities: grant.grantedCapabilities.filter((cap) => cap === "google.drive.read" || cap === "google.drive.write"),
+  }))
+  const firstGrant = observation.grants[0]
+  const about = firstGrant === undefined
+    ? null
+    : (client.getAbout({ grantId: firstGrant.connectionId, side: "owner" }) catch () => null)
+  const quotaText = about === null
+    ? ""
+    : ` Storage: ${formatStorageBytes(about.storageQuota.usage)} used${about.storageQuota.limit === null ? "" : ` of ${formatStorageBytes(about.storageQuota.limit)}`} (${formatStorageBytes(about.storageQuota.usageInDriveTrash)} in trash).`
+  const changesText = observation.tier === "write"
+    ? changesEnabled
+      ? " Owner driveChanges consent is ON; every write, share, and permanent delete still requires explicit owner approval."
+      : " Owner driveChanges consent is OFF; only reads and opening the Drive app are permitted."
+    : ""
+  const accountLabels = accounts.map((a) => a.label).filter((l) => l !== "")
+  const accountText = accountLabels.length > 0 ? ` Connected accounts: ${accountLabels.join(", ")}.` : ""
+  return {
+    text: `${tierSummary[observation.tier]}${changesText}${accountText}${quotaText}`,
+    values: {
+      driveTier: observation.tier,
+      driveChangesEnabled: changesEnabled,
+      driveAccountCount: accounts.length,
+      ...(about === null ? {} : { driveQuotaUsage: about.storageQuota.usage, driveQuotaLimit: about.storageQuota.limit }),
+    },
+    data: {
+      accounts,
+      ...(about === null ? {} : { storageQuota: about.storageQuota }),
+    },
+  }
+}
+
+export effect function readDriveRecentContext(runtime: IAgentRuntime): ProviderResult!! {
+  const client = agentDriveClient(runtime)
+  if (client === undefined) return EMPTY_RECENT
+  const observation = observeDriveGrants(client) catch () => null
+  if (observation === null || observation.grants.length === 0) return EMPTY_RECENT
+  const primary = observation.grants[0]
+  const page = client.listFiles(
+    { trashed: false, excludeFolders: true, orderBy: "viewedByMeTime desc", pageSize: DRIVE_RECENT_MAX_ITEMS },
+    { grantId: primary.connectionId, side: "owner" },
+  ) catch () => null
+  if (page === null) return EMPTY_RECENT
+  const bounded = page.files.slice(0, DRIVE_RECENT_MAX_ITEMS)
+  if (!driveProviderPayloadValid(bounded.length, false)) return EMPTY_RECENT
+  if (bounded.length === 0) {
+    return {
+      text: "Recent Google Drive files (metadata only): none.",
+      values: { driveRecentCount: 0 },
+      data: { files: [] },
+    }
+  }
+  const items = bounded.map((file) => ({
+    id: file.id,
+    name: sanitizeDriveLabel(file.name, 120),
+    mimeType: file.mimeType,
+    modifiedTime: file.modifiedTime,
+  }))
+  const lines = items.map((item) => `- "${item.name}" (${item.mimeType}, modified ${item.modifiedTime ?? "unknown"}) [id ${item.id}]`)
+  const framed = wrapUntrustedDriveData("drive:recent_context", lines.join("\n"))
+  return {
+    text: [
+      "Recent Google Drive files (metadata only; file bodies are never preloaded):",
+      framed.text,
+    ].join("\n"),
+    values: { driveRecentCount: items.length },
+    data: { files: items },
+  }
+}
+
+export const driveAccessProvider = defineProvider(driveAccessSpec, {
+  description: "Connected Google Drive accounts, granted Drive capabilities (read/write), driveChanges consent, and storage quota for the owner.",
+  descriptionCompressed: "Owner's Google Drive connection status, capabilities, and storage quota.",
+  dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
+  get: async (runtime: IAgentRuntime, message: Memory, state) => {
+    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return EMPTY_ACCESS
+    return runPromise(readDriveAccessContext(runtime))
+  },
+})
+
+export const driveRecentContextProvider = defineProvider(driveRecentContextSpec, {
+  description: "Bounded metadata-only summary of up to 10 recently viewed Google Drive files (title, mimeType, modifiedTime, id). Never loads file bodies.",
+  descriptionCompressed: "Up to 10 recent Drive file metadata entries (no bodies).",
+  dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
+  get: async (runtime: IAgentRuntime, message: Memory, state) => {
+    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return EMPTY_RECENT
+    return runPromise(readDriveRecentContext(runtime))
+  },
+})
