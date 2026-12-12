@@ -241,7 +241,11 @@ const Removed = Schema.Union([
 ])
 function canonicalPhoto(value: string): boolean {
   const data = value.slice("data:image/jpeg;base64,".length)
-  return data.length % 4 === 0
+  if (data.length % 4 !== 0) return false
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  if (data.endsWith("==")) return alphabet.indexOf(data[data.length - 3] as string) % 16 === 0
+  if (data.endsWith("=")) return alphabet.indexOf(data[data.length - 2] as string) % 4 === 0
+  return true
 }
 
 const Named = Schema.Struct({
