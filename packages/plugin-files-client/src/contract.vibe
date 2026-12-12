@@ -17,10 +17,12 @@ const Paths = Schema.Array(AgentPath).check(Schema.isMinLength(1), Schema.isMaxL
   Schema.makeFilter((paths) => new Set(paths.map((path) => validPath(path))).size === paths.length))
 const Shown = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))).check(Schema.isMinLength(1), Schema.isMaxLength(FILES_PATHS_MAX),
   Schema.makeFilter((shown) => new Set(shown).size === shown.length))
-const Reviewed = Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)))
+const Reviewed = Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/))).check(Schema.isUnique())
 const FolderName = Schema.String.check(Schema.makeFilter((value: string) => { const name = validName(value); return name !== undefined && !name.startsWith(".") }))
 const reviewCount = Schema.makeFilter(({ paths, reviewed }: { readonly paths: readonly string[]; readonly reviewed?: readonly string[] }) =>
   reviewed === undefined || reviewed.length === paths.length)
+const destOutsideMoved = Schema.makeFilter(({ paths, dest }: { readonly paths: readonly string[]; readonly dest: string }) =>
+  paths.every((path) => { const moved = validPath(path) ?? path; const target = validPath(dest, true) ?? dest; return target !== moved && !target.startsWith(`${moved}/`) }))
 
 const Operation = Schema.Union([
   FilesFilterOperation,
@@ -28,7 +30,7 @@ const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal("files_open"), shown: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })) }),
   Schema.Struct({ type: Schema.Literal("files_share"), paths: Paths }),
   Schema.Struct({ type: Schema.Literal("files_share"), shown: Shown }),
-  Schema.Struct({ type: Schema.Literal("files_move"), paths: Paths, dest: AgentFolder, reviewed: Schema.optionalKey(Reviewed) }).check(reviewCount),
+  Schema.Struct({ type: Schema.Literal("files_move"), paths: Paths, dest: AgentFolder, reviewed: Schema.optionalKey(Reviewed) }).check(reviewCount, destOutsideMoved),
   Schema.Struct({ type: Schema.Literal("files_move"), shown: Shown, dest: AgentFolder }),
   Schema.Struct({ type: Schema.Literal("files_trash"), paths: Paths, reviewed: Schema.optionalKey(Reviewed) }).check(reviewCount),
   Schema.Struct({ type: Schema.Literal("files_trash"), shown: Shown }),

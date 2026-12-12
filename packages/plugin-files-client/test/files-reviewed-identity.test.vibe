@@ -1,0 +1,16 @@
+// spec/files/shownTargets.md, "A move or trash binds the identity of each reviewed file, and a share binds none"
+import { assert, it } from "@effect/vitest"
+import { decodeFilesOperation } from "../src/contract.vibe"
+
+it.effect('Refuse a move or trash binding one reviewed identity to two files, or moving a folder into itself (spec/files/shownTargets.md, "A move or trash binds the identity of each reviewed file, and a share binds none")', effect () => {
+  const identity = "A".repeat(43)
+  const other = "B".repeat(43)
+  const moved = try decodeFilesOperation({ type: "files_move", paths: ["Download/a.txt", "Download/b.txt"], dest: "Pictures", reviewed: [identity, other] })
+  const repeated = try Effect.flip(decodeFilesOperation({ type: "files_trash", paths: ["Download/a.txt", "Download/b.txt"], reviewed: [identity, identity] }))
+  const inside = try Effect.flip(decodeFilesOperation({ type: "files_move", paths: ["Download"], dest: "Download/Sub" }))
+  try Effect.try(() => {
+    assert.equal(moved.type, "files_move")
+    assert.isTrue(repeated.reason.length > 0)
+    assert.isTrue(inside.reason.length > 0)
+  })
+})
