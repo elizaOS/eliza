@@ -1,0 +1,19 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { GoogleSettings } from "../src/profile/profile.schema.ts"
+it.effect("A Google issuer that is not an HTTPS origin is refused (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", effect () => {
+  const read = Schema.decodeUnknownOption(GoogleSettings, { onExcessProperty: "error" })
+  const settings = (issuers: string[]) => ({
+    clientId: "client-1", serverClientId: "server-1", clientSecretEnv: "GOOGLE_SECRET", nativeSignIn: true,
+    accountsUrl: "https://accounts.google.com", tokenUrl: "https://oauth2.googleapis.com/token",
+    revokeUrl: "https://oauth2.googleapis.com/revoke", jwksUrl: "https://www.googleapis.com/oauth2/v3/certs",
+    apiUrl: "https://www.googleapis.com", issuers,
+  })
+  try Effect.try(() => assert.deepStrictEqual([
+    read(settings(["accounts.google.com", "https://accounts.google.com"]))._tag,
+    read(settings(["http://evil.example.com"]))._tag,
+    read(settings(["https://user@evil.example.com"]))._tag,
+    read(settings(["https://evil.example.com:99999"]))._tag,
+    read(settings(["accounts.google.com", "accounts.google.com"]))._tag,
+  ], ["Some", "None", "None", "None", "None"]))
+})

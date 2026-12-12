@@ -62,7 +62,7 @@ export const GoogleSettings = Schema.Struct({
   revokeUrl: ProviderUrl,
   jwksUrl: ProviderUrl,
   apiUrl: ProviderUrl,
-  issuers: Schema.NonEmptyArray(pattern(/^(?:https:\/\/)?accounts\.google\.com$|^https?:\/\/[^\s/?#]+$/)),
+  issuers: Schema.NonEmptyArray(pattern(/^(?:accounts\.google\.com|https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::(?:[1-9]\d{0,3}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5]))?)$/)).check(Schema.isUnique()),
 });
 
 export const PlanBinding = Schema.Struct({ priceId: pattern(/^price_[A-Za-z0-9]{1,250}$/), productId: pattern(/^prod_[A-Za-z0-9]{1,250}$/) });
