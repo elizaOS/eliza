@@ -36,8 +36,11 @@ export function resolveSurfaceManifest(
 ): ResolvedSurfaceManifest {
   const surface = decl?.surface
 
+  const known = <T extends string>(value: T | undefined, allowed: readonly T[], fallback: T): T =>
+    value !== undefined && allowed.includes(value) ? value : fallback
+
   const capabilities: ReadonlySet<SurfaceCapability> = new Set(
-    surface?.capabilities,
+    (surface?.capabilities ?? []).filter((capability) => SURFACE_CAPABILITIES.includes(capability)),
   )
 
   const declaredBackground = surface?.background ?? "opaque"
@@ -46,13 +49,21 @@ export function resolveSurfaceManifest(
     ? "shared"
     : "opaque"
 
+  const layout = surface?.layout
+  const layoutKnown = layout !== undefined &&
+    ["content", "workspace", "immersive"].includes(layout.kind) &&
+    ["reading", "standard", "wide", "full"].includes(layout.width) &&
+    ["shell", "view"].includes(layout.scroll) &&
+    (layout.topology === undefined || ["framed", "ambient"].includes(layout.topology)) &&
+    (layout.gutter === undefined || ["standard", "none"].includes(layout.gutter))
+
   return {
     background,
-    header: surface?.header ?? "normal",
-    isolation: surface?.isolation ?? "in-process",
-    lifecycle: surface?.lifecycle ?? "ephemeral",
-    layout: surface?.layout
-      ? { topology: "framed", ...surface.layout }
+    header: known(surface?.header, ["normal", "fullscreen", "modal", "immersive"], "normal"),
+    isolation: known(surface?.isolation, SURFACE_ISOLATION_LEVELS, "in-process"),
+    lifecycle: known(surface?.lifecycle, ["ephemeral", "retained"], "ephemeral"),
+    layout: layoutKnown && layout
+      ? { topology: "framed", ...layout }
       : DEFAULT_PAGE_LAYOUT_MANIFEST,
     capabilities,
   }

@@ -1,0 +1,13 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { resolveSurfaceManifest } from "../src/views/surface-manifest.vibe"
+
+it.effect("an unknown surface policy or capability falls back instead of passing through (spec/core/views.md, 'Story: Deliver a completed action to the intended view')", () =>
+  effect {
+    const resolved = resolveSurfaceManifest({ surface: { header: "banana", isolation: "banana", lifecycle: "banana", capabilities: ["wallpaper", "teleport"], layout: { kind: "banana", width: "wide", scroll: "view" } } } as never)
+    assert.strictEqual(resolved.header, "normal")
+    assert.strictEqual(resolved.isolation, "in-process")
+    assert.strictEqual(resolved.lifecycle, "ephemeral")
+    assert.deepStrictEqual([...resolved.capabilities], ["wallpaper"])
+    assert.strictEqual(resolved.layout.kind, "content")
+  })
