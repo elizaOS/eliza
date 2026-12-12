@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+it.effect("a transcript span holds its text and its words (spec/core/protocols.md, 'A store holds only values of the version it declares')", () =>
+  effect {
+    const artifact = (span: unknown) => ({ schemaVersion: "eliza.meeting_artifact.v1", artifactId: "a1", meeting: { id: "m1", platform: "local", captureMode: "local_capture", consent: { state: "granted" }, retentionPolicy: { retainAudio: false, retainTranscript: true, scope: "owner-private" } }, media: [{ id: "media1", url: "/api/media/abcdef0123456789.mp3", mimeType: "audio/mpeg" }], sourceStreams: [{ id: "s1", kind: "local_mic", mediaRefId: "media1" }], platformParticipants: [], diarizedSpeakers: [], entityBindings: [], transcriptSpans: [span], notes: [], actionItems: [], decisions: [], evidenceArtifacts: [] })
+    const span = { id: "span1", startMs: 0, endMs: 1000, text: "hello", words: [{ text: "hello", startMs: 0, endMs: 500 }], sourceStreamId: "s1" }
+    assert.strictEqual(validateMeetingArtifact(artifact(span)).valid, true)
+    assert.strictEqual(validateMeetingArtifact(artifact({ ...span, text: "  " })).valid, false)
+    assert.strictEqual(validateMeetingArtifact(artifact({ ...span, words: [{ text: "late", startMs: 900, endMs: 5000 }] })).valid, false)
+  })

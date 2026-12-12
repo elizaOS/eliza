@@ -358,6 +358,12 @@ function validateTranscriptSpans({
   rows.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     requireTimeRange(row, `transcriptSpans[${index}]`, errors)
+    if (!isNonEmptyString(row.text)) {
+      errors.push(`transcriptSpans[${index}].text is required`)
+    }
+    if (row.confidence !== undefined && (!isNumber(row.confidence) || row.confidence < 0 || row.confidence > 1)) {
+      errors.push(`transcriptSpans[${index}].confidence must be in [0,1]`)
+    }
     if (
       !isNonEmptyString(row.sourceStreamId)
       || !streamIds.has(row.sourceStreamId)
@@ -404,6 +410,15 @@ function validateTranscriptSpans({
         `transcriptSpans[${index}].words[${wordIndex}]`,
         errors,
       )
+      if (
+        isNumber(row.startMs) && isNumber(row.endMs) && isNumber(word.startMs) && isNumber(word.endMs)
+        && (word.startMs < row.startMs || word.endMs > row.endMs)
+      ) {
+        errors.push(`transcriptSpans[${index}].words[${wordIndex}] lies outside its span`)
+      }
+      if (word.confidence !== undefined && (!isNumber(word.confidence) || word.confidence < 0 || word.confidence > 1)) {
+        errors.push(`transcriptSpans[${index}].words[${wordIndex}].confidence must be in [0,1]`)
+      }
     })
   })
 }
