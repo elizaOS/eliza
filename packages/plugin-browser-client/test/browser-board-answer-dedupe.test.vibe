@@ -1,0 +1,15 @@
+// spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words"
+import { assert, it } from "@effect/vitest"
+import { validateBoardAnswerList } from "../src/website-goal.vibe"
+
+it('Keep one board answer per task at its cleaned address (spec/browser/websiteGoal.md, "Story: Show a website answer for the entire request with the supporting words")', () => {
+  const items = validateBoardAnswerList([
+    { taskId: " t1 ", cleanUrl: "https://example.com/page?utm=x#frag", observedAt: 1000, message: "The website says: one" },
+    { taskId: "t1", cleanUrl: "https://example.com/other", observedAt: 2000, message: "The website says: two" },
+    { taskId: "t2", cleanUrl: "https://example.com/page", observedAt: 3000, message: "The website says: three" },
+  ], 1, 1, [])
+  assert.deepStrictEqual(items, [
+    { taskId: "t1", cleanUrl: "https://example.com/page", observedAt: 1000, message: "The website says: one" },
+    { taskId: "t2", cleanUrl: "https://example.com/page", observedAt: 3000, message: "The website says: three" },
+  ])
+})
