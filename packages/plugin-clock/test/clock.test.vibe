@@ -191,6 +191,9 @@ journey(`Set an alarm by asking the agent, hear it ring on time, snooze it, dism
 
   const again = await startAgent(dir, undefined, due + 2 * minute * 10)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((entry) => [entry.id, entry.label, entry.enabled]), [[1, "Wake", false]])
+  const pluralDays = await again.act(clockAlarmActionName, { action: "create", hour: 9, minute: 0, days: ["mondays", "Wed."], label: "Gym" })
+  assert.isTrue(pluralDays.success, pluralDays.text)
+  assert.deepInclude((await run(again.phone.snapshot())).alarms.items.find((entry) => entry.label === "Gym"), { label: "Gym", daysMask: 0b0001010 })
   await again.stop()
 })
 
