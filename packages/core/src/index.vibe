@@ -149,6 +149,7 @@ export {
   hashStringOrThrow as hashString,
   stableJsonStringifyOrThrow as stableJsonStringify,
 } from "./runtime/context-hash.vibe"
+// spec/core/consumerContracts.md, "A recorded owner heading resolves to the one current spec that holds it or to a named successor"
 export { createPreparedModelRequestGuardOrThrow as createPreparedModelRequestGuard } from "./runtime/prepared-model-request.vibe"
 export {
   projectDeferredProvidersOrThrow as projectDeferredProviders,
