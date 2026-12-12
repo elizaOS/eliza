@@ -1,0 +1,15 @@
+// spec/os/android/system.md, "Story: See which roles this app holds"
+import { assert, it } from "@effect/vitest"
+import { parseRoleStatuses } from "../src/bridges/system.vibe"
+
+it.effect("one status row per role, with each holder named once (spec/os/android/system.md, 'Story: See which roles this app holds')", () =>
+  effect {
+    const roles = parseRoleStatuses({ roles: [
+      { role: "home", held: true, available: true, holders: ["a.example", "a.example", " ", "b.example"] },
+      { role: "home", held: false, available: true, holders: [] },
+      { role: "dialer", held: false, available: true, holders: [] },
+    ] })
+    assert.strictEqual(roles.length, 2)
+    assert.deepStrictEqual(roles[0]?.holders, ["a.example", "b.example"])
+    assert.strictEqual(roles[0]?.held, true)
+  })

@@ -207,9 +207,13 @@ export function switchStatesOf(facts: SystemFacts): SystemSwitchStates {
 
 export function parseRoleStatuses(status: unknown): AndroidRoleStatus[] {
   const rows = typeof status === "object" && status !== null && "roles" in status && Array.isArray(status.roles) ? status.roles : []
+  const seen = new Set<string>()
   return rows.flatMap((row: unknown): AndroidRoleStatus[] => {
-    if (!Schema.is(RoleRow)(row)) return []
-    const holders = Array.isArray(row.holders) ? row.holders.filter((holder): holder is string => typeof holder === "string") : []
+    if (!Schema.is(RoleRow)(row) || seen.has(row.role)) return []
+    seen.add(row.role)
+    const holders = Array.isArray(row.holders)
+      ? [...new Set(row.holders.filter((holder): holder is string => typeof holder === "string" && holder.trim() !== ""))]
+      : []
     return [{ role: row.role, androidRole: typeof row.androidRole === "string" ? row.androidRole : "", held: row.held, available: row.available, holders }]
   })
 }
