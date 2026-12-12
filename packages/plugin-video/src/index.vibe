@@ -466,6 +466,9 @@ export class VideoService extends Service {
   readonly #committedBytes = new Map<string, Uint8Array>()
   readonly #inFlight = new Map<string, Promise<Uint8Array>>()
   readonly #sessions = new Map<string, VideoRunSession>()
+  // Last content-hashed sourceRef seen per local path, so getRunState can
+  // still find a session after the source file is moved or deleted.
+  readonly #localSourceRefs = new Map<string, string>()
 
   constructor(runtime?: IAgentRuntime, options: VideoServiceOptions = {}) {
     super(runtime)
@@ -552,9 +555,14 @@ export class VideoService extends Service {
     }
   }
 
+  // Content keying means a cache hit still reads (and hashes) the local
+  // file first; the bytes handed to the producer are exactly the hashed ones.
   async #loadLocal(source: string): Promise<{ readonly sourceRef: string; readonly bytes: Uint8Array }> {
     const loaded = await runPromise(readLocalVideo(source, this.#allowedLocalRoot))
-    return { sourceRef: `${loaded.sourceRef}#sha256=${bytesHash(loaded.bytes)}`, bytes: loaded.bytes }
+    const sourceRef = `${loaded.sourceRef}#sha256=${bytesHash(loaded.bytes)}`
+    this.#localSourceRefs.set(canonicalSourceKey(source), sourceRef)
+    this.#localSourceRefs.set(loaded.sourceRef, sourceRef)
+    return { sourceRef, bytes: loaded.bytes }
   }
 
   async getVideoInfo(source: string, signal?: AbortSignal): Promise<VideoInfo> {
@@ -655,7 +663,9 @@ export class VideoService extends Service {
       try {
         sourceRef = (await this.#loadLocal(source)).sourceRef
       } catch {
-        sourceRef = canonicalSourceKey(source)
+        // File moved/deleted/unreadable: fall back to the last content-hashed
+        // ref recorded for this path so a finished session stays findable.
+        sourceRef = this.#localSourceRefs.get(canonicalSourceKey(source)) ?? canonicalSourceKey(source)
       }
     }
     const key = artifactCacheKey(sourceRef, job, formatName)
@@ -668,6 +678,7 @@ export class VideoService extends Service {
       await session.dispose()
     }
     this.#sessions.clear()
+    this.#localSourceRefs.clear()
     this.#committedBytes.clear()
     this.#inFlight.clear()
     if (this.#ephemeralCacheDir !== undefined) {
