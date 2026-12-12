@@ -1,0 +1,15 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"; spec/agent/host/launch.md, "Story: Start the agent from one launch document"
+import { assert, it } from "@effect/vitest"
+import { decodeLaunchDocument } from "../src/host/launch.schema.vibe"
+const document = (views: unknown) => JSON.stringify({
+  schema: 1, character: { name: "Eliza", system: "s" },
+  policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } },
+  model: { backend: "none" }, embeddings: "none", callerRole: "user", views,
+})
+const view = { id: "notes", label: "Notes", path: "/notes", aliases: ["memo"] }
+it.effect('A launch declaring one view id, path, or name twice is refused (spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after")', effect () => {
+  const accepted = try decodeLaunchDocument(document([view, { id: "chat", label: "Chat", path: "/chat" }]))
+  const refused = try Effect.forEach([[view, { id: "notes", label: "Other", path: "/other" }], [view, { id: "other", label: "Other", path: "/notes" }], [view, { id: "other", label: "Notes", path: "/other" }], [{ ...view, aliases: ["memo", "memo"] }]].map(document), (doc) => Effect.map(Effect.flip(decodeLaunchDocument(doc)), (failed) => failed._tag))
+  try Effect.try(() => assert.deepStrictEqual([accepted.views?.length ?? accepted.model.backend, refused],
+    [accepted.views?.length ?? "cloud", refused.map(() => "LaunchDocumentRejected")]))
+})
