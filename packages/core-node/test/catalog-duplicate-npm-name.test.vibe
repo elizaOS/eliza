@@ -1,0 +1,13 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { collectChannelPluginMapOrThrow } from "../src/catalog/generate.vibe"
+
+const entry = (id: string) => ({ id, npmName: "@elizaos/plugin-same", channels: ["same"] }) as never
+
+it("refuses to generate a registry whose entries share an npmName (spec/core/catalog.md, \"Story: Discover and register first-party capabilities\")", () => {
+  assert.deepStrictEqual(collectChannelPluginMapOrThrow([entry("plugin-a")]), { same: "@elizaos/plugin-same" })
+  assert.throws(
+    () => collectChannelPluginMapOrThrow([entry("plugin-a"), entry("plugin-b")]),
+    /duplicate npmName/,
+  )
+})
