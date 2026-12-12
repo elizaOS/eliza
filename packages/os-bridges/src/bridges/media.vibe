@@ -175,7 +175,11 @@ export function photosClient(plugin: PhotosPlugin = photosPlugin(), name = "Eliz
     cancelVideoEdit: (sessionId) => settled(done(name, "cancelVideoEdit", () => plugin.cancelVideoEdit(sessionId === undefined ? {} : { sessionId }))),
     reviewRemovedVideoCopy: (operationId) => settled(receipt(name, "reviewRemovedVideoCopy", operationId, () => plugin.reviewRemovedVideoCopy({ operationId }))),
     list: async (options = {}) => paged(await settled(reply(name, "list", MediaPage, () => plugin.list(options)))),
-    thumbnails: async (ids) => (await settled(reply(name, "thumbnails", Thumbnails, () => plugin.thumbnails({ ids })))).items,
+    thumbnails: async (ids) => {
+      const answered = await settled(reply(name, "thumbnails", Thumbnails, () => plugin.thumbnails({ ids })))
+      await settled(sameRows(name, "thumbnails", ids, answered.items.map((row) => row.id)))
+      return answered.items
+    },
     read: (options) => settled(oneItem(name, "read", options.id, () => plugin.read(options))),
     keepCapture: (options) => settled(reply(name, "keepCapture", KeepOutcome, () => plugin.keepCapture(options))),
     shareMany: (items) => settled(reply(name, "shareMany", SharedMany, () => plugin.shareMany({ items }))),

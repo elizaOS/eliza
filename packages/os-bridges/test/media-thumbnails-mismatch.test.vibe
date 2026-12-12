@@ -1,0 +1,15 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { photosClient } from "../src/bridges/media.vibe"
+
+it.effect("thumbnails answer each requested item in order (spec/os/android/media/catalog.md, 'Story: Page my photos without repeats')", () =>
+  effect {
+    const clientOf = (items: unknown) => photosClient({ thumbnails: async () => ({ items }) } as never)
+    const ok = try promise(() => clientOf([{ id: "m1", image: "data:," }]).thumbnails(["m1" as never]))
+    assert.strictEqual(ok.length, 1)
+    const wrong = try flip(tryPromise(() => clientOf([{ id: "m2", image: "data:," }]).thumbnails(["m1" as never])))
+    assert.strictEqual(wrong.cause instanceof MalformedReply, true)
+    const short = try flip(tryPromise(() => clientOf([]).thumbnails(["m1" as never])))
+    assert.strictEqual(short.cause instanceof MalformedReply, true)
+  })
