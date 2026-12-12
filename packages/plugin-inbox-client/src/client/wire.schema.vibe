@@ -1,5 +1,7 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
 const Text = Schema.String
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Texts = Schema.Array(Schema.String)
 const Kind = Schema.Literals(["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar"])
 
@@ -15,7 +17,7 @@ export const ConnectionWire = Schema.Struct({
 export const AccountsWire = Schema.Array(ConnectionWire)
 
 export const MailCardWire = Schema.Struct({
-  id: Text, threadId: Text, subject: Text, from: Text, to: Texts, cc: Texts, snippet: Text, receivedAt: Text,
+  id: NonBlank, threadId: NonBlank, subject: Text, from: Text, to: Texts, cc: Texts, snippet: Text, receivedAt: NonBlank,
   replyTo: Schema.optionalKey(Schema.NullOr(Text)),
   hasAttachments: Schema.optionalKey(Schema.Boolean),
   labels: Texts, isUnread: Schema.Boolean, metadata: Schema.Struct({ historyId: Schema.NullOr(Text) }),
@@ -65,7 +67,7 @@ export const DraftWire = Schema.Struct({
 })
 
 export const ReceiptWire = Schema.Struct({
-  requestId: Text, kind: Kind, reviewDigest: Text,
+  requestId: NonBlank, kind: Kind, reviewDigest: Digest,
   state: Schema.Literals(["prepared", "dispatched", "succeeded", "rejected", "outcome-unknown"]),
   providerResult: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   rejectionCode: Schema.NullOr(Text),
