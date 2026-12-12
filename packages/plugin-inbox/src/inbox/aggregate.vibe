@@ -224,7 +224,11 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
     const opener = lower.indexOf("<think>", cursor)
     if (opener < 0) break
     const closer = lower.indexOf("</think>", opener + 7)
-    if (closer < 0) break
+    if (closer < 0) {
+      fragments.push(value.slice(cursor, opener))
+      cursor = value.length
+      break
+    }
     fragments.push(value.slice(cursor, opener), " ")
     cursor = closer + 8
   }
