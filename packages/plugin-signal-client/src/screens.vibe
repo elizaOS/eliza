@@ -98,7 +98,10 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
         case "MuteChat": return try client.muteChat(eff.chat, eff.flag)
         case "ArchiveChat": return try client.archiveChat(eff.chat, eff.flag)
         case "MarkChatRead": {
-          try client.markRead(eff.chat, 1)
+          const shown = try Ref.get(rows)
+          const existing = shown.find((row) => row.chat === eff.chat)
+          const upTo = existing?.lastMessage?.id ?? 1
+          try client.markRead(eff.chat, upTo)
           return { outcome: "delivered" as const }
         }
         case "AcceptRequest": return try client.respondRequest(eff.chat, "accept")
@@ -108,7 +111,23 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
     }
     const answer: SignalChange = run() catch (failure) => failedChange(failure)
     if (answer.outcome === "delivered") fileReceipt("signal__chats", eff.tag, moved)
-    machine.send({ type: "mutationAnswered", id: eff.id, chat: eff.chat, flag: eff.flag, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }, From.service) catch () => undefined
+    const taken = machine.send({ type: "mutationAnswered", id: eff.id, chat: eff.chat, flag: eff.flag, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }, From.service) catch () => undefined
+    if (taken === undefined || answer.outcome !== "delivered") return
+    try Ref.update(rows, (shown) => {
+      if (eff.kind === "DeleteRequest") return shown.filter((row) => row.chat !== eff.chat)
+      return shown.map((row) => {
+        if (row.chat !== eff.chat) return row
+        switch (eff.kind) {
+          case "PinChat": return { ...row, pinned: eff.flag }
+          case "MuteChat": return { ...row, muted: eff.flag }
+          case "ArchiveChat": return { ...row, archived: eff.flag }
+          case "MarkChatRead": return { ...row, unread: 0 }
+          case "AcceptRequest": return { ...row, requestState: "Accepted" as const, blocked: false }
+          case "BlockSender": return { ...row, requestState: "Blocked" as const, blocked: true }
+          default: return row
+        }
+      })
+    })
   }
 
   function senderForList(event: ListEvent) {
@@ -179,10 +198,12 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
 
   effect function runChange(eff: Changing): SignalChange!SignalAccountFailure {
     switch (eff.tag) {
-      case "SendMessage":
+      case "SendMessage": {
+        const attachmentIds = eff.attachmentIds.length > 0 ? eff.attachmentIds : undefined
         return eff.replyTo > 0
-          ? try client.reply(eff.chat, eff.replyTo, eff.text, `${session}:${eff.chat}:${eff.id}`)
-          : try client.send(eff.chat, eff.text, `${session}:${eff.chat}:${eff.id}`)
+          ? try client.reply(eff.chat, eff.replyTo, eff.text, `${session}:${eff.chat}:${eff.id}`, attachmentIds)
+          : try client.send(eff.chat, eff.text, `${session}:${eff.chat}:${eff.id}`, attachmentIds)
+      }
       case "ReactMessage": return try client.react(eff.chat, eff.msg, eff.emoji)
       case "EditMessage": return try client.edit(eff.chat, eff.msg, eff.text)
       case "DeleteLocal": return try client.remove(eff.chat, eff.msg, false)
@@ -205,6 +226,12 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
             return { outcome: "delivered" }
           case "SetAdmin":
             try client.updateGroup(eff.chat, { promoteAdmin: eff.target })
+            return { outcome: "delivered" }
+          case "DemoteAdmin":
+            try client.updateGroup(eff.chat, { demoteAdmin: eff.target })
+            return { outcome: "delivered" }
+          case "SetAdminOnly":
+            try client.updateGroup(eff.chat, { adminOnly: eff.target === "true" || eff.target === "1" })
             return { outcome: "delivered" }
           case "LeaveGroup":
             return try client.leaveGroup(eff.chat)
@@ -238,9 +265,15 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
           const taken = machine.send({ type: "changeAnswered", id: eff.id, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }, From.service) catch () => undefined
           if (taken === undefined) break
           try Ref.set(told, answer)
-          if (answer.outcome === "delivered" && answer.message !== undefined) {
-            const msg = answer.message
-            try Ref.update(rows, (shown) => eff.tag === "SendMessage" ? [msg, ...shown] : shown.map((row) => row.id === msg.id ? msg : row))
+          if (answer.outcome === "delivered") {
+            if (answer.message !== undefined) {
+              const msg = answer.message
+              try Ref.update(rows, (shown) => eff.tag === "SendMessage" ? [msg, ...shown] : shown.map((row) => row.id === msg.id ? msg : row))
+            } else if (eff.tag === "DeleteLocal") {
+              try Ref.update(rows, (shown) => shown.filter((row) => row.id !== eff.msg))
+            } else if (eff.tag === "DeleteEveryone") {
+              try Ref.update(rows, (shown) => shown.map((row) => row.id === eff.msg ? { ...row, text: "", deletedForEveryone: true } : row))
+            }
           }
         }
       }

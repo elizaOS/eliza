@@ -386,6 +386,17 @@ const step2 = (s: StemWord): void => {
           l -= 3
         }
         break
+      case 116:
+        if (
+          l >= r1 + 5
+          && w[l - 2] === 115
+          && w[l - 3] === 105
+          && w[l - 4] === 103
+          && w[l - 5] === 111
+        ) {
+          l -= 3
+        }
+        break
       case 105:
         if (w[l - 2] === 99) {
           if (
@@ -1368,10 +1379,7 @@ export function rerankMemories<
 >(query: string | undefined, memories: T[]): T[] {
   if (!query) return memories
   const ranked = new BM25(
-    memories.map((memory) => ({
-      title: memory.id,
-      content: memory.content.text,
-    })),
+    memories.map((memory) => ({ content: memory.content.text })),
   ).search(query, memories.length)
   const indexes = new Set(ranked.map((result) => result.index))
   return [
