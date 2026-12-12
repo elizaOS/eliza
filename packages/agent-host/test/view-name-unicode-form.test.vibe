@@ -1,0 +1,9 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import { foldName } from "../src/views/declarations.vibe"
+
+it.effect("view names fold across unicode forms (spec/agent/views.md, 'Views are declared once at boot with distinct ids, paths and names, and never change after')", () =>
+  effect {
+    assert.strictEqual(foldName("Cafe\u0301"), foldName("Café"))
+    assert.strictEqual(foldName("  Inbox "), "inbox")
+  })
