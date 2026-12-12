@@ -1,0 +1,31 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters, projectMcpSchema } from "../src/schema.vibe"
+
+it('Project each required name and union branch once (spec/mcp/index.md, "A tool\'s parameters keep the nested shape of its input schema down to a fixed depth")', () => {
+  const parameters = mcpToolParameters({
+    type: "object",
+    properties: {
+      config: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name", "name"],
+        additionalProperties: false,
+      },
+      choice: { anyOf: [{ type: "string" }, { type: "string" }, { type: "null" }, { type: "null" }] },
+    },
+    required: ["config"],
+  })
+  const config = parameters[0]?.schema as { required?: readonly string[] }
+  assert.deepStrictEqual(config.required, ["name"])
+  const choice = parameters[1]?.schema as { anyOf?: readonly unknown[] }
+  assert.strictEqual(choice.anyOf?.length, 2)
+  const tuple = projectMcpSchema({ type: "array", prefixItems: [{ type: "string", pattern: "^a" }] })
+  assert.isTrue(tuple.instructionConstraints.length > 0)
+  const dependent = projectMcpSchema({
+    type: "object",
+    properties: { a: { type: "string" } },
+    dependentSchemas: { a: { properties: { b: { type: "string", format: "email" } } } },
+  })
+  assert.isTrue(dependent.instructionConstraints.length > 0)
+})

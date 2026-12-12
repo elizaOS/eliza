@@ -67,7 +67,8 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
   if (union !== undefined) {
     const branches: ActionParameterSchema[] = []
     const pushBranch = (entry: ActionParameterSchema) => {
-      if (entry.type === "null" && entry.description === undefined && branches.some((existing) => existing.type === "null" && existing.description === undefined)) return
+      const key = JSON.stringify(entry)
+      if (branches.some((existing) => JSON.stringify(existing) === key)) return
       branches.push(entry)
     }
     for (const branch of union) {
@@ -86,7 +87,7 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       return {
         type,
         properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth)])),
-        required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
+        required: [...new Set(required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)))],
         additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
           ? true
           : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth) : false,
@@ -143,8 +144,11 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
       const kind = classifyKeyword(keyword)
       all.add(kind)
       omitted.add(kind)
-      if ((keyword === "oneOf" || keyword === "anyOf") && Array.isArray(value)) {
+      if ((keyword === "oneOf" || keyword === "anyOf" || keyword === "prefixItems") && Array.isArray(value)) {
         for (const branch of value) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
+      }
+      if (keyword === "dependentSchemas" && isSchemaNode(value)) {
+        for (const branch of Object.values(value)) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
       }
       continue
     }
