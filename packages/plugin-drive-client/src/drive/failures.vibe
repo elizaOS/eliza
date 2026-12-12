@@ -1,0 +1,125 @@
+// spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"; spec/cloud/services/google/drive.md, "HTTP 429 and transient 503 responses back off exponentially up to a bounded retry limit"
+import { classifyDriveFailure, type DriveFailureKind, type DriveFailureSource } from "../../gen/drive.effect.vibe"
+import { driveRetryDelay, driveStatusRetryable } from "../../gen/cloud__services__google__drive.effect.vibe"
+
+export error DriveProtocolFailed {
+  readonly code: "invalid-response" | "http"
+  readonly status: number
+  readonly errorCode: string
+  readonly reason: string
+  readonly retryAfterSeconds?: number
+}
+
+export error DriveUnreachable { readonly cause: unknown }
+
+export error DriveChangesDisabled { readonly detail: string }
+
+export error DriveValidationFailed { readonly field: string; readonly detail: string }
+
+export type DriveFailure = DriveProtocolFailed | DriveUnreachable | DriveChangesDisabled | DriveValidationFailed
+
+export type DriveClientFailureKind =
+  | "offline"
+  | "reauth-required"
+  | "account-changed"
+  | "capability-missing"
+  | "revision-conflict"
+  | "export-too-large"
+  | "abuse-warning"
+  | "rate-limited"
+  | "changes-off"
+  | "rejected"
+
+const failureKindNames = {
+  DriveOffline: "offline",
+  DriveReauthRequired: "reauth-required",
+  DriveAccountChanged: "account-changed",
+  DriveCapabilityMissing: "capability-missing",
+  DriveRevisionConflict: "revision-conflict",
+  DriveExportTooLarge: "export-too-large",
+  DriveAbuseWarning: "abuse-warning",
+  DriveRateLimited: "rate-limited",
+  DriveChangesOff: "changes-off",
+  DriveRejected: "rejected",
+} as const satisfies Record<DriveFailureKind, DriveClientFailureKind>
+
+function normalizeCloudStatus(error: DriveProtocolFailed): DriveFailureSource {
+  if (error.code === "invalid-response") {
+    return { tag: "SrcCloudStatus", httpStatus: 502, codeName: "invalid_response", reasonName: error.reason }
+  }
+  const normalizedCode = error.errorCode === "FAILED_PRECONDITION" ? "stale_revision" : error.errorCode
+  const normalizedStatus = error.status === 400 && error.errorCode === "FAILED_PRECONDITION" ? 412 : error.status
+  return {
+    tag: "SrcCloudStatus",
+    httpStatus: normalizedStatus,
+    codeName: normalizedCode,
+    reasonName: error.reason,
+  }
+}
+
+function sourceOfError(error: unknown): DriveFailureSource {
+  if (error instanceof DriveChangesDisabled) return { tag: "SrcChangesOff" }
+  if (error instanceof DriveUnreachable) return { tag: "SrcConnectionLost" }
+  if (error instanceof DriveProtocolFailed) {
+    if (error.reason === "changes_off") return { tag: "SrcChangesOff" }
+    return normalizeCloudStatus(error)
+  }
+  if (error instanceof DriveValidationFailed) {
+    return { tag: "SrcCloudStatus", httpStatus: 400, codeName: "invalid_request", reasonName: error.field }
+  }
+  return { tag: "SrcConnectionLost" }
+}
+
+export function classifyDriveError(error: unknown): DriveClientFailureKind {
+  return failureKindNames[classifyDriveFailure(sourceOfError(error))]
+}
+
+export function isDriveReauthRequired(error: unknown): boolean {
+  return classifyDriveError(error) === "reauth-required"
+}
+
+export function isDriveRevisionConflict(error: unknown): boolean {
+  return classifyDriveError(error) === "revision-conflict"
+}
+
+export function isDriveExportTooLarge(error: unknown): boolean {
+  return classifyDriveError(error) === "export-too-large"
+}
+
+export function isDriveRateLimited(error: unknown): boolean {
+  return classifyDriveError(error) === "rate-limited"
+}
+
+export function isDriveAbuseWarning(error: unknown): boolean {
+  return classifyDriveError(error) === "abuse-warning"
+}
+
+export function isDriveOffline(error: unknown): boolean {
+  return classifyDriveError(error) === "offline"
+}
+
+export function isDriveRetryableStatus(httpStatus: number): boolean {
+  return driveStatusRetryable(httpStatus)
+}
+
+export function driveBackoffDelayMs(httpStatus: number, attempt: number, idempotentOrRead: boolean): number {
+  return driveRetryDelay(httpStatus, attempt, idempotentOrRead)
+}
+
+export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): { readonly errorCode: string; readonly reason: string; readonly retryAfterSeconds?: number } {
+  if (typeof body !== "object" || body === null) return { errorCode: "", reason: "" }
+  const record = body as Readonly<Record<string, unknown>>
+  const rawError = typeof record.error === "string" ? record.error : typeof record.code === "string" ? record.code : ""
+  const rawReason = typeof record.reason === "string" ? record.reason : ""
+  let retryAfter: number | undefined
+  if (typeof record.retryAfterSeconds === "number" && Number.isFinite(record.retryAfterSeconds) && record.retryAfterSeconds >= 0) {
+    retryAfter = record.retryAfterSeconds
+  } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt)) {
+    retryAfter = Math.max(0, Math.ceil((record.retryAt - nowMs) / 1000))
+  }
+  return {
+    errorCode: rawError,
+    reason: rawReason,
+    ...(retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter }),
+  }
+}
