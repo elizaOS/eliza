@@ -78,6 +78,7 @@ module nodeHelpers {
   export async function startMockSignalServer(): Promise<{
     readonly baseUrl: string
     readonly pushWsJson: (payload: Record<string, unknown>) => void
+    readonly pushWsBinary: (payload: Uint8Array) => void
     readonly closeWsWithCode: (code: number) => void
     readonly setPeerKey: (chat: string, key: string) => void
     readonly close: () => Promise<void>
@@ -206,6 +207,10 @@ module nodeHelpers {
       baseUrl: `http://127.0.0.1:${port}`,
       pushWsJson(payload) {
         const frame = makeWsFrame(Buffer.from(JSON.stringify(payload), "utf8"))
+        for (const s of sockets) s.write(frame)
+      },
+      pushWsBinary(payload) {
+        const frame = makeWsFrame(Buffer.from(payload), 0x2)
         for (const s of sockets) s.write(frame)
       },
       closeWsWithCode(code) {
@@ -439,6 +444,7 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const pReply = (try agent.pending()).pending
   const dReply = pReply !== undefined ? try agent.approve(pReply.id, pReply.revision) : undefined
 
+  const wFwdEmpty = try tryPromise(() => invokeAction(actions, "SIGNAL_FORWARD_MESSAGE", { fromChat: "", toChat: "aci:bob", message: msgId }))
   const wFwd = try tryPromise(() => invokeAction(actions, "SIGNAL_FORWARD_MESSAGE", { fromChat: "aci:alice", toChat: "aci:bob", message: msgId }))
   const pFwd = (try agent.pending()).pending
   const dFwd = pFwd !== undefined ? try agent.approve(pFwd.id, pFwd.revision) : undefined
@@ -480,11 +486,27 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const pLinkDev = (try agent.pending()).pending
   const dLinkDev = pLinkDev !== undefined ? try agent.approve(pLinkDev.id, pLinkDev.revision) : undefined
 
+  fake.rotateSafetyNumber("aci:alice")
+  const blockedSendAfterRotate = try Effect.result(account.send("aci:alice", "Blocked after rotate", "k-rot-1", []))
+  const blockedProposeAfterRotate = try Effect.result(agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Blocked propose" }))
+  const verifiedAfterRotate = try account.verifySafetyNumber("aci:alice")
+  const allowedSendAfterVerify = try account.send("aci:alice", "Allowed after verify", "k-rot-2", [])
+
+  const staleStage = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Stale revision check" })
+  const staleApprove = try agent.approve(staleStage.proposal.id, staleStage.proposal.revision + 1)
+  const replayStage = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Replay check" })
+  const firstApprove = try agent.approve(replayStage.proposal.id, replayStage.proposal.revision)
+  const replayApprove = try Effect.result(agent.approve(replayStage.proposal.id, replayStage.proposal.revision))
+
   try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 5000 })
   const crossChat = try Effect.result(agent.autoSend({ opKind: "SendText", sourceChat: "aci:alice", targetChat: "aci:bob", targetMsg: 0, text: "Exfiltrate" }))
   const criticalAuto = try Effect.result(agent.autoSend({ opKind: "LinkCompanion", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 0, text: "sgnl://linkdevice?uuid=x&pub_key=y" }))
   const held = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Cancel me" })
   const undone = try agent.undoAutoSend(held.id)
+  try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 40 })
+  const timedHold = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Timed release reply" })
+  try sleep("120 millis")
+  const stateAfterTimedRelease = try agent.state()
   try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 0 })
   const immediate = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Immediate reply" })
 
@@ -517,10 +539,21 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(groupsPage.chats[0]?.members?.length, 2)
     assert.strictEqual(dVerify?.told, "Delivered")
     assert.strictEqual(dLinkDev?.told, "Delivered")
+    assert.strictEqual((wFwdEmpty as ActionResult | undefined)?.success, false)
+    assert.strictEqual(blockedSendAfterRotate._tag, "Failure")
+    assert.strictEqual(blockedProposeAfterRotate._tag, "Failure")
+    assert.strictEqual(verifiedAfterRotate.state, "Verified")
+    assert.strictEqual(allowedSendAfterVerify.outcome, "delivered")
+    assert.strictEqual(staleApprove.told, "Stale")
+    assert.strictEqual(firstApprove.told, "Delivered")
+    assert.strictEqual(replayApprove._tag, "Failure")
     assert.strictEqual(crossChat._tag, "Failure")
     assert.strictEqual(criticalAuto._tag, "Failure")
     assert.strictEqual(held.told, "Untold")
     assert.strictEqual(undone.told, "NotDelivered")
+    assert.strictEqual(timedHold.told, "Untold")
+    assert.strictEqual(stateAfterTimedRelease.told, "Delivered")
+    assert.strictEqual(stateAfterTimedRelease.undoSlot.status, "Released")
     assert.strictEqual(immediate.told, "Delivered")
   })
   try Effect.try(() => tmp.cleanup())
@@ -542,6 +575,8 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
   try account.registerProfilePin("Alice", pin, false)
 
   const badParam = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/pin", { parameters: [["id", "bad id!"]], body: { pinned: true } }))
+  const badAttParam = try tryPromise(() => call("GET", "/api/signal/account/attachments/{id}", { parameters: [["id", "../etc/passwd"]] }))
+  const badJoinLink = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://evil.example/#abc12345" } }))
   const profRes = try tryPromise(() => call("PATCH", "/api/signal/account/profile", { body: { displayName: "Alice S", about: "Building", aboutEmoji: "✨", username: "alice.01" } }))
   const privRes = try tryPromise(() => call("PATCH", "/api/signal/account/privacy", { body: { readReceipts: false, typingIndicators: false, phoneNumberSharing: "nobody" } }))
   const pinRes = try tryPromise(() => call("POST", "/api/signal/account/pin", { body: { currentPin: "2468", pin: "7777", regLock: true } }))
@@ -573,6 +608,8 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
     assert.strictEqual(resendRes.status, 200)
     assert.strictEqual(cancelRes.status, 200)
     assert.strictEqual(badParam.status, 400)
+    assert.strictEqual(badAttParam.status, 400)
+    assert.strictEqual(badJoinLink.status, 400)
     assert.strictEqual(profRes.status, 200)
     assert.strictEqual((profRes.body as { username?: string }).username, "alice.01")
     assert.strictEqual(privRes.status, 200)
@@ -620,16 +657,31 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   try sleep("100 millis")
 
   try Effect.try(() => server.pushWsJson({ type: "message", sourceAci: "aci:alice", senderName: "Alice", body: "Live WS push", timestamp: Date.now() }))
+  try Effect.try(() => {
+    const binContent = encodeSignalTextContent("Binary protobuf push", Date.now())
+    const binEnv = encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: Date.now(), content: binContent })
+    server.pushWsBinary(binEnv)
+  })
   try Effect.try(() => server.pushWsJson({ type: "typing", sourceAci: "aci:alice", action: "started" }))
   try sleep("100 millis")
 
   const uploaded = try account.uploadAttachment("image/png", toBase64("png-data"), "photo.png")
   const captionless = try account.send("aci:alice", "", "k-att", [uploaded.id])
+  const sentMsgId = captionless.message?.id ?? 1
   const binaryFetched = try account.getAttachment("att-inbound-raw")
 
   const safetyBefore = try account.safetyNumber("aci:alice")
   try Effect.try(() => server.setPeerKey("aci:alice", "peer-key-v2-rotated"))
   const safetyAfter = try account.safetyNumber("aci:alice")
+
+  try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Changed", identityKey: "peer-key-v3" }))
+  try sleep("50 millis")
+  try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Verified" }))
+  try sleep("50 millis")
+  const reactBlockedOnChanged = try Effect.result(account.react("aci:alice", sentMsgId, "👍"))
+  const editBlockedOnChanged = try Effect.result(account.edit("aci:alice", sentMsgId, "Blocked edit"))
+  const delEveryoneBlockedOnChanged = try Effect.result(account.remove("aci:alice", sentMsgId, true))
+  const historyWithBin = try account.history("aci:alice", "", 20)
 
   try Effect.try(() => server.closeWsWithCode(4001))
   try sleep("100 millis")
@@ -641,6 +693,10 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
     assert.ok(notices.includes("aci:alice"))
     assert.ok(events.some((e) => e.kind === "messages" && e.chat === "aci:alice"))
     assert.ok(events.some((e) => e.kind === "typing" && e.chat === "aci:alice" && e.typing))
+    assert.ok(historyWithBin.messages.some((m) => m.text === "Binary protobuf push"))
+    assert.strictEqual(reactBlockedOnChanged._tag, "Failure")
+    assert.strictEqual(editBlockedOnChanged._tag, "Failure")
+    assert.strictEqual(delEveryoneBlockedOnChanged._tag, "Failure")
     assert.strictEqual(captionless.outcome, "delivered")
     assert.strictEqual(captionless.message?.attachments?.[0]?.id, uploaded.id)
     assert.strictEqual(captionless.message?.attachments?.[0]?.size, 8)
