@@ -1,0 +1,9 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { blockFallbackText } from "../src/user/rich.vibe"
+
+it('Keep rich-text fallback readable when its elements name themselves (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', () => {
+  const block: Record<string, unknown> = { type: "rich_text", elements: [{ type: "text", text: "hello " }] }
+  ;(block["elements"] as unknown[]).push(block, { type: "text", text: "world" })
+  assert.strictEqual(blockFallbackText([block]), "hello world")
+})
