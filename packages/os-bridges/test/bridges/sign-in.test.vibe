@@ -199,8 +199,8 @@ it.live('Report Google consent separately from a successful sign-in (spec/os/sig
   try promise(() => reported.promise)
   try promise(() => handle.remove())
   assert.deepStrictEqual(outcomes, [
-    { kind: "SignedInAs", credentialId: "key-1", google: "GoogleRefused" },
-    { kind: "SignedInAs", credentialId: "key-2", google: "GoogleConnected" },
+    { kind: "SignedInAs", credentialId: "key-1" as CredentialId, google: "GoogleRefused" },
+    { kind: "SignedInAs", credentialId: "key-2" as CredentialId, google: "GoogleConnected" },
   ])
 })
 
