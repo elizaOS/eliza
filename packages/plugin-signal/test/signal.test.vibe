@@ -528,7 +528,7 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
       ["rStatus", rStatus], ["rChats", rChats], ["rRead", rRead], ["rSearch", rSearch],
       ["rSum", rSum], ["rDev", rDev], ["rSafety", rSafety], ["wSend", wSend],
       ["wReply", wReply], ["wFwd", wFwd], ["wReact", wReact], ["wEdit", wEdit],
-      ["wChat", wChat], ["wGroup", wGroup], ["wAdmin", wAdmin], ["wVerify", wVerify], ["wLinkDev", wLinkDev],
+      ["wDel", wDel], ["wChat", wChat], ["wGroup", wGroup], ["wAdmin", wAdmin], ["wVerify", wVerify], ["wLinkDev", wLinkDev],
     ]
     for (const [label, r] of namedResults) {
       assert.strictEqual((r as ActionResult | undefined)?.success, true, `${label}: ${String((r as ActionResult | undefined)?.text)}`)
