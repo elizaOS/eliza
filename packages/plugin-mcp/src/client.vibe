@@ -32,7 +32,13 @@ export effect function createMcpInvocationSession<A, E, R>(
         catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
       })
       const next = try invocation.send({ type: "observeArguments", valid })
-      if (valid) try Ref.set(acceptedArgs, { ...candidate })
+      if (valid) {
+        const copied = try Effect.try({
+          try: () => structuredClone(candidate),
+          catch: () => new McpRefused({ serverId, reason: "validated arguments cannot be copied" }),
+        })
+        try Ref.set(acceptedArgs, copied)
+      }
       return next
     },
     effect authorizeAndInvoke() {
