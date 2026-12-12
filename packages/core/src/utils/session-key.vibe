@@ -111,7 +111,7 @@ function normalizeToken(value: string | undefined | null): string {
 }
 
 export function normalizeMainKey(value: string | undefined | null): string {
-  return normalizeToken(value) || DEFAULT_MAIN_KEY
+  return normalizeIdToken(value, DEFAULT_MAIN_KEY)
 }
 
 function normalizeIdToken(
