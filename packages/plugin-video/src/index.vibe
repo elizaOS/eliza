@@ -297,7 +297,7 @@ export function normalizeCaptionText(text: string): string {
     for (const line of payload) {
       const clean = line
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
-        .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
+        .replace(/<(?:\d+:)?\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
         .replace(/&nbsp;/g, " ")
         .replace(/&lt;/g, "<")
