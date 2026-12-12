@@ -121,6 +121,8 @@ it.effect("refusalReason and reminder requests build keyed route calls and map c
     invalid: refusalReason(400, "invalid_reminder_due_date"),
     unavailable: refusalReason(503, "reminders_unavailable"),
     other: refusalReason(500, "unexpected"),
+    prototypeNamed: refusalReason(409, "toString"),
+    constructorNamed: refusalReason(409, "constructor"),
   }
   const readReq = readRemindersRequest()
   const writes: readonly ReminderWrite[] = [
@@ -160,6 +162,8 @@ it.effect("refusalReason and reminder requests build keyed route calls and map c
       invalid: "invalid",
       unavailable: "unavailable",
       other: "refused",
+      prototypeNamed: "stale",
+      constructorNamed: "stale",
     })
     assert.deepStrictEqual({ method: readReq.method, url: readReq.url }, { method: "GET", url: "/api/reminders" })
     assert.deepStrictEqual(
