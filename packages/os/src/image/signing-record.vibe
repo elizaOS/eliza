@@ -272,6 +272,7 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "
     }
   }
   if (new Set(boot.rollbackIndexes.map((point) => point.location)).size !== boot.rollbackIndexes.length ||
+      new Set(boot.rollbackIndexes.map((point) => point.partition)).size !== boot.rollbackIndexes.length ||
       boot.rollbackIndexes.some((point) => point.index.length === 20 && point.index > "18446744073709551615")) problems.push("The release has invalid verified-boot rollback indexes")
   const { ota } = observed.artifacts
   if ((ota.type === "incremental") !== (ota.incrementalFrom !== null)) problems.push("The OTA type and source target files disagree")
