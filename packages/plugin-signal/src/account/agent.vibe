@@ -108,7 +108,7 @@ module policyFiles {
         throw err
       }
     })
-    const tracked = run.finally(() => {
+    const tracked = run.catch(() => undefined).finally(() => {
       if (policyWriteQueues.get(file) === tracked) policyWriteQueues.delete(file)
     })
     policyWriteQueues.set(file, tracked)

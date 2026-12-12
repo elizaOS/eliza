@@ -236,7 +236,7 @@ export function savePersistedState(storage: SignalBackendStorage | undefined, pa
       throw err
     }
   })
-  const tracked = run.finally(() => {
+  const tracked = run.catch(() => undefined).finally(() => {
     if (fileWriteQueues.get(targetFile) === tracked) fileWriteQueues.delete(targetFile)
   })
   fileWriteQueues.set(targetFile, tracked)
@@ -264,7 +264,7 @@ export function wipePersistedState(storage: SignalBackendStorage | undefined): P
     await rm(targetFile, { force: true }).catch(() => undefined)
     await rm(`${targetFile}.tmp`, { force: true }).catch(() => undefined)
   })
-  const tracked = run.finally(() => {
+  const tracked = run.catch(() => undefined).finally(() => {
     if (fileWriteQueues.get(targetFile) === tracked) fileWriteQueues.delete(targetFile)
   })
   fileWriteQueues.set(targetFile, tracked)

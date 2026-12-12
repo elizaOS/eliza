@@ -113,7 +113,7 @@ module files {
         throw err
       }
     })
-    const tracked = run.finally(() => {
+    const tracked = run.catch(() => undefined).finally(() => {
       if (sessionWriteQueues.get(file) === tracked) sessionWriteQueues.delete(file)
     })
     sessionWriteQueues.set(file, tracked)
