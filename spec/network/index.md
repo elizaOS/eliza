@@ -57,7 +57,8 @@ occurrence counting today, so "until the 14th" said on the 14th ends today
 and "from the 14th until the 20th" said on the 14th starts today; a day the
 month lacks moves to the next month that has it. A day of the month followed
 by a month, as in "the 20th of November", "the 20th November" or "the 14th
-of next month", names that day in that month: a named month its next
+of next month", or a month followed by a day of the month, as in
+"November 20", "Nov. 20th" or "next month 14", names that day in that month: a named month its next
 occurrence counting today, and "next month" the calendar month after
 today's; a day that month lacks states no date. In a range, a starting
 weekday is in next week when the message says "next week" anywhere, and an
