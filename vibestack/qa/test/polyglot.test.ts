@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { onPath } from "../../run.ts";
 import {
   computeStoryFingerprint,
@@ -319,6 +319,22 @@ describe("qa/runners parsers and selection", () => {
     const result = await gradleRunner.runBatch(request(device));
     expect(result.exitCode).not.toBe(0);
     expect(result.remediation).toContain("connectedAndroidTest");
+    if (process.platform === "win32") return;
+    fs.writeFileSync(path.join(ownerDir, "gradlew"), [
+      "#!/bin/sh",
+      '(trap "" TERM; echo ready; sleep 3; echo late > leaked) &',
+      "wait",
+    ].join("\n"), { mode: 0o755 });
+    vi.stubEnv("VIBESTACK_QA_TIMEOUT_MS", "1000");
+    try {
+      const expired = await gradleRunner.runBatch(request(plain));
+      expect(expired.stdout).toContain("ready");
+      expect(expired).toMatchObject({ timedOut: true, exitCode: 124 });
+      expect(expired.fileResults.get(plain)?.passed).toBe(false);
+      expect(fs.existsSync(path.join(ownerDir, "leaked"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("resolves Cargo workspace package names, targets, compiled artifacts, and pytest PYTHONPYCACHEPREFIX env", () => {

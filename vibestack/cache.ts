@@ -1377,7 +1377,7 @@ const TOOL_DIRS = ["", "gen", "testing", "stories", "design"];
 const SCHEDULING = new Set(["TOOL_TIMEOUT", "WATCH", "ACCOUNTING_TIMEOUT", "onPath", "cachedDafnyDir", "findDafny", "writeWhole", "tryLock", "findBin", "localBin", "bin",
   "seconds", "psArgs", "processTable", "processes", "readCounters", "startedBy", "darwinCpu", "linuxTicksPerSecond", "cpuCounters", "CpuReading",
   "toolCpuSeconds", "CpuRetry", "CpuWatcher", "watched", "watchTimer", "polling", "watchCpu", "signal", "ending", "endAll", "endsWithTheCheck",
-  "startAttached", "Priority", "SLOTS", "withProgramCapacity", "memoryKey", "busy", "waiting", "abortedTables", "waitForSlot", "releaseSlot", "inSlot", "startGroup", "NEEDS_DAFNY", "run",
+  "startAttached", "stopAttached", "Priority", "SLOTS", "withProgramCapacity", "memoryKey", "busy", "waiting", "abortedTables", "waitForSlot", "releaseSlot", "inSlot", "startGroup", "NEEDS_DAFNY", "run",
   "KEPT_IDLE", "IDLE_GRACE", "trimming", "trimIdle", "heavyJobs", "maxHeavy",
   "SlotOptions", "SlotWaiter", "LEAF_TOOLS", "globalSlots", "registerActivePeer", "activePeerCount", "hasGlobalWaiter", "totalWaiting", "pumpWaiters", "envKeyFor", "isPidAlive"]);
 const DECLARES = new Set(["export", "declare", "async", "function", "const", "let", "var", "class", "interface", "type", "enum", "import"]);

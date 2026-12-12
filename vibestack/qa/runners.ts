@@ -1,9 +1,8 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cacheDirectory, type TargetLang } from "../config.ts";
-import { findBin, localBin, onPath } from "../run.ts";
+import { findBin, localBin, onPath, startAttached, stopAttached } from "../run.ts";
 import { withCargoLock } from "../targets/shared.ts";
 import { polyglotTestNames } from "../testing/check.ts";
 import { rustTestModule } from "../testing/rust-lex.ts";
@@ -159,7 +158,6 @@ export function detectMissingPrebuildRemediation(messages: readonly string[]): s
 
 const MAX_VITEST_OUTPUT_CHARS = 64 * 1024;
 const DEFAULT_VITEST_TIMEOUT_MS = 300_000;
-const SIGKILL_GRACE_MS = 5_000;
 
 function qaSpawnLimits(): { readonly timeoutMs: number; readonly maxOutputChars: number } {
   const configuredTimeout = Number(process.env.VIBESTACK_QA_TIMEOUT_MS);
@@ -182,28 +180,17 @@ async function spawnSafe(
   limits?: { readonly timeoutMs: number; readonly maxOutputChars: number },
 ): Promise<SpawnResult> {
   return await new Promise<SpawnResult>((resolve, reject) => {
-    const child = spawn(bin, [...args], {
-      cwd,
-      shell: false,
-      env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...(extraEnv ?? {}) },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const env = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...extraEnv };
+    const child = startAttached(bin, [...args], cwd, ["ignore", "pipe", "pipe"], env, "SIGKILL");
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
     const timeoutTimer = limits && setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), SIGKILL_GRACE_MS);
-      killTimer.unref();
+      stopAttached(child);
     }, limits.timeoutMs);
     timeoutTimer?.unref();
 
-    const clearTimers = () => {
-      clearTimeout(timeoutTimer);
-      clearTimeout(killTimer);
-    };
     const append = (current: string, chunk: Buffer) => {
       const combined = current + chunk.toString("utf8");
       return limits ? combined.slice(-limits.maxOutputChars) : combined;
@@ -212,11 +199,11 @@ async function spawnSafe(
     child.stdout?.on("data", (chunk: Buffer) => { stdout = append(stdout, chunk); });
     child.stderr?.on("data", (chunk: Buffer) => { stderr = append(stderr, chunk); });
     child.once("error", (error) => {
-      clearTimers();
+      clearTimeout(timeoutTimer);
       reject(error);
     });
     child.once("close", (code) => {
-      clearTimers();
+      clearTimeout(timeoutTimer);
       resolve({ exitCode: timedOut ? code || 124 : code ?? 1, timedOut, stdout, stderr });
     });
   });
