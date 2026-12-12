@@ -87,9 +87,6 @@ export function networkAvailabilityCue(text: string): AvailabilityCue {
   }
   let latest: { readonly at: number; readonly cue: AvailabilityCue } | undefined
   for (const hit of hits.sort((a, b) => a.at - b.at)) {
-    // An open word in an "until ... back/available/open" tail (or a dated
-    // return, "back on Monday") names when the stated window ends, not a
-    // new state, so it does not supersede the earlier non-open cue.
     const windowEnd = hit.cue === "OpenCue" && hit.read === "OpenCue" && latest !== undefined && latest.cue !== "OpenCue"
       && (windowEndTail.test(words.slice(latest.at, hit.at)) || datedReturn.test(words.slice(hit.at + hit.word.length)))
     if (!windowEnd) latest = { at: hit.at, cue: hit.read }
