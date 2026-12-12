@@ -31,8 +31,13 @@ export function sameTitle(title: string, value: string): boolean {
   return normalizedLookup(title) === normalizedLookup(value)
 }
 
+function foldedLookup(value: string): string {
+  return normalizedLookup(value).normalize("NFKD").replace(/\p{M}/gu, "")
+    .replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/œ/gu, "oe").replace(/ø/gu, "o").replace(/đ/gu, "d").replace(/ł/gu, "l").replace(/þ/gu, "th")
+}
+
 export function titleAppearsAsNamedPhrase(text: string, title: string): boolean {
-  return namedPhrase(normalizedLookup(text), normalizedLookup(title))
+  return namedPhrase(foldedLookup(text), foldedLookup(title))
 }
 
 function searchable(note: StickyNote): string {
@@ -40,26 +45,26 @@ function searchable(note: StickyNote): string {
 }
 
 function queryMatches(notes: readonly StickyNote[], value: string): Indexed[] {
-  const target = normalizedLookup(value)
+  const target = foldedLookup(value)
   if (target === "") return []
   const indexed = notes.map((note, index) => ({ index, note }))
   const tiers = [
-    indexed.filter(({ note }) => normalizedLookup(note.title) === target),
+    indexed.filter(({ note }) => foldedLookup(note.title) === target),
     indexed.filter(({ note }) => titleAppearsAsNamedPhrase(searchable(note), value)),
-    indexed.filter(({ note }) => normalizedLookup(searchable(note)).includes(target)),
+    indexed.filter(({ note }) => foldedLookup(searchable(note)).includes(target)),
     indexed.filter(({ note }) => titleAppearsAsNamedPhrase(value, note.title)),
   ]
   return tiers.find((tier) => tier.length > 0) ?? []
 }
 
 export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelector | "read-text", value: string): Indexed[] {
-  const target = normalizedLookup(value)
+  const target = foldedLookup(value)
   if (target === "") return []
   if (selector === "read-text") {
-    return notes.flatMap((note, index) => normalizedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
+    return notes.flatMap((note, index) => foldedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
   }
   return selector === "title"
-    ? notes.flatMap((note, index) => normalizedLookup(note.title) === target ? [{ index, note }] : [])
+    ? notes.flatMap((note, index) => foldedLookup(note.title) === target ? [{ index, note }] : [])
     : queryMatches(notes, value)
 }
 
