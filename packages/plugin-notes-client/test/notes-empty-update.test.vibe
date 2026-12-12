@@ -1,0 +1,15 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { TrashRow, UpdateRequest } from "../src/records.schema.vibe"
+
+it.effect('Refuse a note update naming no edit, or trash deleted before the note was updated (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note")', effect () => {
+  const note = { id: "note-1", title: "Shopping", body: "Milk", color: "yellow", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(UpdateRequest)({ title: "Groceries" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(UpdateRequest)({})._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(UpdateRequest)({ authoredEdit: { field: "checklist", index: 0, expectedText: "Milk", done: true } })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(UpdateRequest)({ authoredEdit: { field: "checklist", index: 0, expectedText: "Milk" } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(TrashRow)({ note, deletedAt: "2026-12-03T00:00:00Z" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(TrashRow)({ note, deletedAt: "2026-12-01T12:00:00Z" })._tag, "None")
+  })
+})

@@ -70,7 +70,8 @@ export const NoteRow = sampled(NoteWire, NoteSeed, ({ contentIn, words, ...note 
   return { ...note, title: "", body: "", format: { kind: "list", data: { items: [{ t: words, done: false }] } } }
 })
 
-export const TrashRow = Schema.Struct({ note: NoteRow, deletedAt: Instant })
+export const TrashRow = Schema.Struct({ note: NoteRow, deletedAt: Instant }).check(Schema.makeFilter((row: { readonly note: { readonly updatedAt: string }; readonly deletedAt: string }) =>
+  Date.parse(row.deletedAt) >= Date.parse(row.note.updatedAt)))
 
 export const CleanupReceipt = Schema.Struct({
   operationId: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)),
@@ -160,7 +161,7 @@ const AuthoredReplace = Schema.Struct({
   expectedText: Schema.String,
   text: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((edit: { readonly text?: string; readonly done?: boolean }) => edit.text !== undefined || edit.done !== undefined))
 const AuthoredAppend = Schema.Struct({
   action: Schema.Literal("append"),
   field: Schema.Literal("checklist"),
@@ -177,7 +178,7 @@ export const UpdateRequest = Schema.Struct({
   textEdit: Schema.optionalKey(Schema.Union([TextReplace, TextAppend])),
   authoredEdit: Schema.optionalKey(Schema.Union([AuthoredReplace, AuthoredAppend, AuthoredRemove])),
   ...NoteDraftFields,
-})
+}).check(Schema.makeFilter((update: Record<string, unknown>) => Object.values(update).some((value) => value !== undefined)))
 
 export type ImportReceipt = typeof ImportReceipt.Type
 export type StoredDocument = typeof StoredDocument.Type
