@@ -9,7 +9,7 @@
 // spec/agent/conversation/planning.md, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"
 import {
   type Action, type ActionParameterSchema, type ActionResult, type AgentRuntime, type EffectReceipt, type IAgentRuntime, type GenerateTextParams, type GenerateTextResult,
-  type AgentContext, type HistorySource, type Memory, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
+  type AgentContext, type HistorySource, type Memory, type Provider, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
   buildPlannerToolsFromActions, DISCOVER_ACTIONS_NAME, executePlannedToolCall, isDiscoveryActionName, isModelOutputLimitFinishReason, ModelType, modelAttemptCapture, modelOutputIncompleteEvidence, parseInteractionBlocks, resolveActionContexts, sha256Hex, sleepWithAbort, stableStringify, tagsMayProduceEffects, wrapExternalContent, promotedSubactionDescription, readActionAllowlist, truncateWellFormed,
 } from "@elizaos/core"
 import {
@@ -287,7 +287,7 @@ export interface PlanInput {
   readonly hostNotes: readonly string[]
   readonly deferredHistory: { readonly rows: readonly HistorySource[]; readonly earlier: number }
   readonly cacheRoomId?: string
-  readonly codeProviders?: ReadonlySet<string>
+  readonly codeProviders?: ReadonlyMap<string, Provider>
   readonly group?: boolean
   readonly signal: AbortSignal
   readonly onStreamChunk?: StreamChunkCallback
@@ -705,7 +705,7 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
   }
 }
 
-export function plannerTools(runtime: AgentRuntime, message: Memory, actions: readonly Action[], codeProviders?: ReadonlySet<string>): ToolDefinition[] {
+export function plannerTools(runtime: AgentRuntime, message: Memory, actions: readonly Action[], codeProviders?: ReadonlyMap<string, Provider>): ToolDefinition[] {
   const profile = plannerProfileOf(runtime)
   const coreSet = profile.coreTools !== undefined && profile.coreTools.length > 0 ? new Set(profile.coreTools) : undefined
   const directActions = coreSet === undefined ? actions : actions.filter((action) => coreSet.has(action.name))

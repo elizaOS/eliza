@@ -1,3 +1,4 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"; spec/agent/conversation/planning.md, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
 import { assert, it } from "@effect/vitest"
 import { ChannelType, compactHistory, compactionCheckpointCacheKey, OWNER_EXCLUSIVE_DISCLOSURE_GATE, processEnv, promoteSubactionsToActions, stringToUuid, type Action, type Memory, type Provider, type UUID } from "@elizaos/core"
@@ -58,8 +59,14 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
     }, {
       name: "BUILD_NOTES", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
       get: async () => ({ text: "Check run 448" }),
+    }, {
+      name: "screen", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
+      get: async () => ({ text: "Build display 12" }),
     }],
-    init: async (_config, runtime) => configurePlannerProfile(runtime, { coreTools: [tool.name, "PROJECT_SCAN"] }),
+    init: async (_config, runtime) => configurePlannerProfile(runtime, {
+      coreTools: [tool.name, "PROJECT_SCAN"],
+      liveContextScopes: [{ name: "build_notes", ownerExclusive: false, read: () => "Unrelated custom scope" }],
+    }),
   }
   const launch = {
     backend: { kind: "cloud" as const, origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
@@ -71,7 +78,7 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   try Effect.sync(() => cloud.script(
     toolCalls("", { name: tool.name, arguments: { revision: "b1234" } },
       { name: tool.name, arguments: [] },
-      { name: "get_live_context", arguments: { scopes: ["BUILD_NOTES"] } },
+      { name: "get_live_context", arguments: { scopes: ["BUILD_NOTES", "screen", "build_notes"] } },
       { name: "run_action", arguments: { action: tool.name.toLowerCase(), args: { revision: "b1234" } } }),
     text("[answer] The revision passed."),
     toolCalls("", { name: tool.name, arguments: { revision: "検".repeat(6400) } }),
@@ -126,15 +133,18 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   const member = try startInProcess({ ...setup, launch: { ...launch, callerRole: "user" } })
   const other = try openConversation(member)
   try Effect.sync(() => cloud.replaceScript(
-    toolCalls("", { name: "get_live_context", arguments: { scopes: ["CURRENT_REVISION"] } }),
+    toolCalls("", { name: "get_live_context", arguments: { scopes: ["CURRENT_REVISION", "BUILD_NOTES", "build_notes", "screen"] } }),
     text("[answer] No revision available."),
   ))
   try sendMessage(member, other.id, "Check the current revision.", { activeContexts: ["code"], role: "OWNER" })
   const unprivileged = completionsOf(cloud).at(-1)
+  const memberContext = JSON.stringify(unprivileged?.messages.filter(({ role }) => role === "tool") ?? [])
   try Effect.try(() => assert.deepStrictEqual({
     denied, unresolved, promoted: sent[0]?.tools?.some((entry) => entry.function.name === "PROJECT_SCAN"),
     revisions: revisions.map((value) => value.slice(0, 5)),
     context: JSON.stringify(sent[0]?.messages).includes("Current revision is b1234") && visible.includes("Check run 448"),
+    registered: visible.includes("Build display 12") && !visible.includes("Unrelated custom scope"),
+    noShadow: memberContext.includes("denied_for_role_or_audience") && !/Unrelated custom scope|Build display 12|Check run 448/.test(memberContext),
     privateParent: JSON.stringify(sent[0]?.tools).includes("INTERNAL_PROJECT"),
     compact: visible.includes("artifact-4") && visible.includes("passed") && !visible.includes("PRIVATE_WORKSPACE_PATH"),
     bounded: !replay.includes("検".repeat(6000)) && !replay.includes(token),
@@ -142,7 +152,7 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
     offeredToMember: unprivileged?.tools?.some((item) => item.function.name === tool.name),
   }, {
     denied: { warm: [], turn: [], catalog: false }, unresolved: [], promoted: true,
-    revisions: ["b1234", "検検検検検"], context: true, privateParent: false, compact: true, bounded: true, ownerOnly: true, transient: true, private: true, offeredToMember: false,
+    revisions: ["b1234", "検検検検検"], context: true, registered: true, noShadow: true, privateParent: false, compact: true, bounded: true, ownerOnly: true, transient: true, private: true, offeredToMember: false,
   }))
 }, 120_000)
 

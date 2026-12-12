@@ -46,10 +46,12 @@ requested contexts confer no authority. Only those admitted tools execute
 in code context. Their plugins' public static code providers supply quoted
 reference material for this turn alone. On-demand code providers need the
 same admission and their own role and disclosure checks. A direct coding
-profile offers `get_live_context` only for those on-demand names. A deferred
-profile also honors its explicit provider list. A tool call whose arguments
-cannot be decoded as an object never runs, including a call to a promoted
-operation. Notes and tool forms are resolved only for permitted actions.
+profile offers `get_live_context` only for those on-demand names. Both direct
+and deferred profiles bind the exact name to the provider registered by
+the admitted plugin. A custom reader, device scope or differently cased name
+cannot substitute for that provider. If the registration changes, the grant
+no longer applies. A tool call whose arguments cannot be decoded as an
+object never runs, including a call to a promoted operation. Notes and tool forms are resolved only for permitted actions.
 A command that needs approval remains refused. The host adds the bound
 confirmation prompt directly to the private owner's settled reply. Its
 one-use token never goes to a model, including on a later turn when the
@@ -66,6 +68,16 @@ pure def lawCodingNeedsPrivateOwner(owner: bool, deviceTurn: bool, group: bool):
   (not(owner) or not(deviceTurn) or group) implies not(admitsCodingTurn(owner, deviceTurn, group))
 pure def lawPrivateOwnerCanUseGrantedTools(group: bool): bool =
   admitsCodingTurn(true, true, group) == not(group)
+
+pure def admitsLiveScope(deferred: bool, codingName: bool, granted: bool, stillRegistered: bool): bool =
+  if (granted) codingName and stillRegistered
+  else deferred and not(codingName)
+
+pure def lawCodingScopesNeedCurrentGrant(deferred: bool, granted: bool, stillRegistered: bool): bool =
+  admitsLiveScope(deferred, true, granted, stillRegistered) == (granted and stillRegistered)
+
+pure def lawOtherScopesRequireDeferredProfile(deferred: bool, granted: bool, stillRegistered: bool): bool =
+  admitsLiveScope(deferred, false, granted, stillRegistered) == (deferred and not(granted))
 ```
 
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps

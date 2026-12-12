@@ -1,8 +1,10 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
 import {
   authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesRoleGate, validateSchema, wrapExternalContent,
-  type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
+  type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type Provider, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
 } from "@elizaos/core"
+import { admitsLiveScope } from "../../gen/agent__conversation__planning.ts"
 import { readTurnContext } from "@elizaos/agent"
 import { negotiatedPart, offeredForms, registeredFamilies } from "../device-actions/proposal/registry.vibe"
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
@@ -136,13 +138,13 @@ export const runActionTool: ToolDefinition = {
   },
 }
 
-export function codingContextTool(providers: ReadonlySet<string>): ToolDefinition {
+export function codingContextTool(providers: ReadonlyMap<string, Provider>): ToolDefinition {
   return {
     name: GET_LIVE_CONTEXT_NAME,
     description: "Read live coding context for this workspace.",
     parameters: {
       type: "object", additionalProperties: false, required: ["scopes"],
-      properties: { scopes: { type: "array", minItems: 1, items: { type: "string", enum: [...providers].sort() } } },
+      properties: { scopes: { type: "array", minItems: 1, items: { type: "string", enum: [...providers.keys()].sort() } } },
     },
   }
 }
@@ -368,7 +370,7 @@ export async function executeGetLiveContext(
   params: Readonly<Record<string, unknown>>,
   callerRoles: readonly RoleGateRole[] = ["GUEST"],
   group = false,
-  codeProviders?: ReadonlySet<string>,
+  codeProviders?: ReadonlyMap<string, Provider>,
 ): Promise<ActionResult> {
   const scopes = Array.isArray(params.scopes)
     ? [...new Set(params.scopes.flatMap((scope) => typeof scope === "string" && scope.trim() ? [scope.trim()] : []))]
@@ -377,7 +379,7 @@ export async function executeGetLiveContext(
     return { success: false, text: "get_live_context requires at least one scope.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
   }
   const profile = plannerProfileOf(runtime)
-  const codingOnly = !hasDeferredToolProfile(runtime)
+  const deferred = hasDeferredToolProfile(runtime)
   const custom = new Map((profile.liveContextScopes ?? []).map((scope) => [scope.name.trim().toLowerCase(), scope]))
   const turnContext = readTurnContext(message)
   const collected: Record<string, unknown> = Object.create(null)
@@ -393,73 +395,75 @@ export async function executeGetLiveContext(
     return ownerDisclosureAllowed
   }
 
+  const reserved = new Set(Array.from(codeProviders?.keys() ?? [], (name) => name.trim().toLowerCase()))
   for (const rawScope of scopes) {
-    const key = rawScope.trim().toLowerCase()
-    if (codingOnly && !codeProviders?.has(rawScope)) {
+    const key = rawScope.toLowerCase()
+    const granted = codeProviders?.get(rawScope)
+    const matches = runtime.providers.filter((item) => item.name.trim().toLowerCase() === key)
+    const codingName = reserved.has(key) || matches.some((item) => resolveProviderContexts(item).includes("code"))
+    const current = granted !== undefined && granted.name === rawScope && matches.includes(granted)
+    if (!admitsLiveScope(deferred, codingName, granted !== undefined, current)) {
       collected[rawScope] = deniedResult
       continue
     }
-    const registered = custom.get(key)
-    if (registered !== undefined) {
-      const ownerOnly = registered.ownerExclusive ?? (registered.minRole === undefined)
-      if (ownerOnly && !(await checkOwnerExclusive(false))) {
-        collected[rawScope] = deniedResult
+    if (granted === undefined) {
+      const registered = custom.get(key)
+      if (registered !== undefined) {
+        const ownerOnly = registered.ownerExclusive ?? (registered.minRole === undefined)
+        if (ownerOnly && !(await checkOwnerExclusive(false))) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+        if (registered.minRole !== undefined && !satisfiesRoleGate(callerRoles, { minRole: registered.minRole })) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+        collected[rawScope] = await registered.read(runtime, message)
         continue
       }
-      if (registered.minRole !== undefined && !satisfiesRoleGate(callerRoles, { minRole: registered.minRole })) {
-        collected[rawScope] = deniedResult
+      if (key === "screen" || key === "device_status") {
+        if (!(await checkOwnerExclusive(false))) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+        collected[rawScope] = {
+          observation: turnContext.observation ?? null,
+          voiceUi: turnContext.voiceUi ?? null,
+          ...(turnContext.observation?.sensitive === true ? { privateView: true } : turnContext.screen === undefined ? {} : { screen: wrapExternalContent(JSON.stringify(turnContext.screen), { source: "device_screen" }) }),
+        }
         continue
       }
-      collected[rawScope] = await registered.read(runtime, message)
-      continue
+      if (key === "browser_page") {
+        if (!(await checkOwnerExclusive(false))) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+        collected[rawScope] = turnContext.browserPage === undefined
+          ? { available: false }
+          : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.browserPage), { source: "browser_page" }) }
+        continue
+      }
+      if (key === "reviewed_email") {
+        if (!(await checkOwnerExclusive(false))) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+        collected[rawScope] = turnContext.reviewedEmail === undefined
+          ? { available: false }
+          : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.reviewedEmail), { source: "email" }) }
+        continue
+      }
+      if (key === "voice_note") {
+        if (!(await checkOwnerExclusive(false))) {
+          collected[rawScope] = deniedResult
+          continue
+        }
+        collected[rawScope] = { useSelectedVoiceNoteTranscript: turnContext.useSelectedVoiceNoteTranscript === true }
+        continue
+      }
     }
-    if (key === "screen" || key === "device_status") {
-      if (!(await checkOwnerExclusive(false))) {
-        collected[rawScope] = deniedResult
-        continue
-      }
-      collected[rawScope] = {
-        observation: turnContext.observation ?? null,
-        voiceUi: turnContext.voiceUi ?? null,
-        ...(turnContext.observation?.sensitive === true ? { privateView: true } : turnContext.screen === undefined ? {} : { screen: wrapExternalContent(JSON.stringify(turnContext.screen), { source: "device_screen" }) }),
-      }
-      continue
-    }
-    if (key === "browser_page") {
-      if (!(await checkOwnerExclusive(false))) {
-        collected[rawScope] = deniedResult
-        continue
-      }
-      collected[rawScope] = turnContext.browserPage === undefined
-        ? { available: false }
-        : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.browserPage), { source: "browser_page" }) }
-      continue
-    }
-    if (key === "reviewed_email") {
-      if (!(await checkOwnerExclusive(false))) {
-        collected[rawScope] = deniedResult
-        continue
-      }
-      collected[rawScope] = turnContext.reviewedEmail === undefined
-        ? { available: false }
-        : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.reviewedEmail), { source: "email" }) }
-      continue
-    }
-    if (key === "voice_note") {
-      if (!(await checkOwnerExclusive(false))) {
-        collected[rawScope] = deniedResult
-        continue
-      }
-      collected[rawScope] = { useSelectedVoiceNoteTranscript: turnContext.useSelectedVoiceNoteTranscript === true }
-      continue
-    }
-    const provider = runtime.providers.find((item) => item.name.toLowerCase() === key)
+    const provider = granted ?? matches[0]
     if (provider !== undefined) {
-      if ((resolveProviderContexts(provider).includes("code") && !codeProviders?.has(provider.name))
-          || (profile.deferredProviders !== undefined && !profile.deferredProviders.includes(provider.name))) {
-        collected[rawScope] = deniedResult
-        continue
-      }
       const strictOwnerExclusive = provider.disclosureGate?.require === "owner_exclusive"
       const privateProvider = provider.private === true
       const gate = provider.contextGate?.roleGate
@@ -471,6 +475,10 @@ export async function executeGetLiveContext(
       }
       if ((gate !== undefined && !satisfiesRoleGate(callerRoles, gate))
           || (provider.roleGate !== undefined && !satisfiesRoleGate(callerRoles, provider.roleGate))) {
+        collected[rawScope] = deniedResult
+        continue
+      }
+      if (!runtime.providers.includes(provider) || (granted !== undefined) !== resolveProviderContexts(provider).includes("code")) {
         collected[rawScope] = deniedResult
         continue
       }
