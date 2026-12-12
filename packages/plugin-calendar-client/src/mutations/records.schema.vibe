@@ -3,6 +3,8 @@ import type { CalendarEvent, CalendarEventFields, CalendarSourceKey } from "../m
 import { RecurrenceRecord, WriteScopeRecord } from "../series/rows.schema.vibe"
 
 const Text = Schema.String.check(Schema.isMaxLength(16_000))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const Instant = NonBlank.check(Schema.makeFilter((value) => Number.isFinite(Date.parse(value))))
 
 export const SourceKeyRecord = Schema.Struct({
   provider: Schema.Literals(["eliza", "google", "microsoft", "apple_calendar", "ics", "device"]),
@@ -23,17 +25,17 @@ const Attendee = Schema.Struct({
 
 export const EventRecord = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1)),
-  externalId: Schema.String,
-  agentId: Schema.String,
+  externalId: NonBlank,
+  agentId: NonBlank,
   provider: SourceKeyRecord.fields.provider,
   side: SourceKeyRecord.fields.side,
   calendarId: Schema.String,
   title: Schema.String.check(Schema.isMaxLength(500)),
   description: Text,
   location: Schema.String.check(Schema.isMaxLength(2_000)),
-  status: Schema.String,
-  startAt: Schema.String,
-  endAt: Schema.String,
+  status: NonBlank,
+  startAt: Instant,
+  endAt: Instant,
   isAllDay: Schema.Boolean,
   timezone: Schema.NullOr(Schema.String),
   htmlLink: Schema.NullOr(Schema.String),
@@ -56,8 +58,8 @@ export const FieldsRecord = Schema.Struct({
   title: Schema.String.check(Schema.isMaxLength(500), Schema.isPattern(/^\s*[^\s\u0000][^\u0000]*$/)),
   description: Text,
   location: Schema.String.check(Schema.isMaxLength(2_000)),
-  startAt: Schema.String,
-  endAt: Schema.String,
+  startAt: Instant,
+  endAt: Instant,
   isAllDay: Schema.Boolean,
   timeZone: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   attendees: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(320), Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)))),
