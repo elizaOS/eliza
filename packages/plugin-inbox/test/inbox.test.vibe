@@ -1038,7 +1038,7 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const agentId = "inbox-triage-journey-agent"
   const runtime = try ownerRuntime(agentId, (prompt) => {
     if (prompt.includes("Score each inbox message")) {
-      return JSON.stringify({ scores: [{ id: "m1", score: 92, category: "important", flags: ["urgent", "ask"] }] })
+      return JSON.stringify({ scores: [{ id: "m1", score: 92, category: "important", flags: ["urgent", "ask"] }, { id: "m2", score: "", category: "casual", flags: [] }, { id: "m3", score: "0", category: "casual", flags: [] }] })
     }
     if (prompt.includes("clearly confirmed sending")) {
       return prompt.includes("yes send it")
@@ -1205,6 +1205,9 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
 
   const scores = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "Urgent invoice" }])
   assert.equal(scores.get("m1")?.score, 92)
+  const blankScores = try scoreInboxMessages(runtime, [{ id: "m2", senderName: "Bob", channel: "gmail", snippet: "Blank score" }, { id: "m3", senderName: "Cid", channel: "gmail", snippet: "Zero score" }])
+  assert.isNull(blankScores.get("m2"))
+  assert.equal(blankScores.get("m3")?.score, 0)
   const cyclic: unknown[] = []
   cyclic.push(cyclic)
   const cycleErr = Effect.as(parseFlagsEffect(cyclic), "ok") catch (err) => err.reason
