@@ -118,6 +118,20 @@ it.live('Keep Cloud Maps on the account that requested it: coverage installs the
   }))
 })
 
+it.live('Search with a non-finite limit sends no limit at all (spec/maps/phonePosition.md, "Story: Search near me with where my phone is now")', effect () => {
+  const { link, bodies } = linkFake()
+  const service = mapsService(link)
+  const nanLimit = try service.search("Ferry Building", undefined, Number.NaN)
+  const finiteLimit = try service.search("Ferry Building", undefined, 5)
+  try Effect.try(() => assert.deepStrictEqual({
+    found: [nanLimit.places.length, finiteLimit.places.length],
+    searches: bodies.filter(({ path }) => path.endsWith("/places/search")).map(({ body }) => JSON.parse(JSON.stringify(body))),
+  }, {
+    found: [1, 1],
+    searches: [{ query: "Ferry Building" }, { query: "Ferry Building", limit: 5 }],
+  }))
+})
+
 it.live('Show the right copyright for the map I am looking at: a view inside the attributed area keeps its copyright and a reply for a view I left is never shown (spec/maps/attribution.md, "Story: Show the right copyright for the map I am looking at")', effect () => {
   const replies = try Queue.unbounded<Deferred.Deferred<string>>()
   const asked: number[] = []
