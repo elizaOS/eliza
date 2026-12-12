@@ -490,6 +490,13 @@ interface NativeTaskReview {
   readonly sessionIds: readonly string[]
 }
 
+function completedReport(session: SessionInfo): CompletionEnvelope | undefined {
+  const report = session.metadata.lastCompletion
+  if (!Schema.is(CompletionEnvelope)(report) || report.status !== "completed"
+    || !report.changedFiles.length || !report.tests.length || !report.tests.every((test) => test.passed)) return undefined
+  return report
+}
+
 function patches(changes: WorkspaceChangeSet): Map<string, string> {
   const byHeader = new Map<string, string>()
   if (changes.truncated) return byHeader
@@ -967,6 +974,17 @@ export class AcpService extends Service {
       || members.some((member, index) => this.store.get(review.sessionIds[index]) !== member)) return
     if (this.store.list().some((session) => session.taskId === task.id && session.metadata.taskGeneration === task.lifecycle.generation
       && !isSessionTerminal(session.status) && !review.sessionIds.includes(session.id))) return
+    const retired = members.find((member) => member?.status === "completed" && !completedReport(member))
+    if (retired) {
+      const summary = `Session ${retired.id} closed without a passing completion report. Inspect the changes, archive and reopen the task, then start a new coordinator.`
+      const saved = tasks.transitionTask(task.id, { type: "blockTask" }, summary) catch (failure) => {
+        this.runtime?.reportError("AcpService.verify", failure, { sessionId: retired.id, taskId: task.id })
+        return undefined
+      }
+      if (!saved) return
+      try this.finishReviewSessions(review.sessionIds)
+      return summary
+    }
     return try this.verifyTaskChanges(review.sessionIds, changes)
   }
 
@@ -983,10 +1001,9 @@ export class AcpService extends Service {
     const current = sessionIds.length > 1 ? patches(changes) : undefined
     for (const id of sessionIds) {
       const session = this.store.get(id)
-      const report = session?.metadata.lastCompletion
-      if (!session || (session.status !== "completed" && session.status !== "ready") || session.taskId !== task.id || session.metadata.taskGeneration !== task.lifecycle.generation
-        || !Schema.is(CompletionEnvelope)(report) || report.status !== "completed"
-        || !report.changedFiles.length || !report.tests.length || !report.tests.every((test) => test.passed)) return
+      if (!session || (session.status !== "completed" && session.status !== "ready") || session.taskId !== task.id || session.metadata.taskGeneration !== task.lifecycle.generation) return
+      const report = completedReport(session)
+      if (!report) return
       const original = current && readChangeSet(session)
       const reported = original && patches(original)
       for (const file of report.changedFiles) {
@@ -1022,9 +1039,7 @@ export class AcpService extends Service {
       }
       if (tasks.getLifecycleState(task.id) !== validating.task.lifecycle) return
       const summary = "Independent verification was unavailable. No verdict was recorded."
-      const saved = tasks.transitionTask(task.id, { type: "failValidation" }, summary, "orchestrator", (doc) => ({
-        ...doc, task: { ...doc.task, summary },
-      })) catch (failure) => {
+      const saved = tasks.transitionTask(task.id, { type: "failValidation" }, summary) catch (failure) => {
         this.runtime?.reportError("AcpService.verify", failure, context)
         return undefined
       }
@@ -1032,10 +1047,12 @@ export class AcpService extends Service {
       status = saved.task.status
       note = summary
     }
-    if (TERMINAL_TASK_STATUSES.has(status)) {
-      for (const id of sessionIds) try Effect.ignore(tryPromise(() => this.finishSession(id, "completed")))
-    }
+    if (TERMINAL_TASK_STATUSES.has(status)) try this.finishReviewSessions(sessionIds)
     return note
+  }
+
+  private effect finishReviewSessions(sessionIds: readonly string[]): void!! {
+    for (const id of sessionIds) try Effect.ignore(tryPromise(() => this.finishSession(id, "completed")))
   }
 
   async sendPrompt(sessionId: string, input: string, opts?: SendOptions): Promise<PromptResult> {

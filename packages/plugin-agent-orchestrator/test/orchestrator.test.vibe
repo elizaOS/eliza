@@ -925,6 +925,24 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.deepStrictEqual([delivered.success, delivered.promptData?.taskStatus, finished.task.status, finished.sessions.length, resumed.getCapacity().activeWorkers],
       [true, "done", "done", 2, 0])
     assert.deepStrictEqual((resumed.getSession(coordinator!.sessionId)?.metadata.lastChangeSet as { changedFiles: string[] })?.changedFiles, ["one.ts", "two.ts"])
+    const retiredDir = initTempGitRepo(makeTempDir("retired-", realPath(dir)))
+    const blocked = try tryPromise(() => createTaskAction.handler(launched, makeMessage("draft first"), undefined, {
+      parameters: { agents: "lane-one draft | lane-two", workdir: retiredDir, maxParallel: 1 },
+    }))
+    const retiredId = String(blocked.promptData?.taskId)
+    const retired = durable.getTask(retiredId)!
+    assert.deepStrictEqual([blocked.promptData?.taskStatus, retired.task.status, retired.task.lifecycle.autoVerifyAttempts,
+      retired.task.metadata.acceptanceEvidence, retired.decisions.length, resumed.getCapacity().activeWorkers],
+      ["blocked", "blocked", 0, undefined, 0, 0])
+    assert.ok(blocked.promptData?.verificationNote && blocked.promptData.verificationNote === retired.task.summary)
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId: retiredId } }))
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId: retiredId } }))
+    const replaced = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify"), undefined, {
+      parameters: { action: "spawn_agent", taskId: retiredId, task: "lane-reopen" },
+    }))
+    const replacement = durable.getTask(retiredId)!.task
+    assert.deepStrictEqual([replaced.promptData?.taskStatus, replacement.lifecycle.generation, replacement.completionCoordinatorSessionId],
+      ["done", retired.task.lifecycle.generation + 1, replaced.promptData?.sessionId])
     const nextDir = initTempGitRepo(makeTempDir("resume-", realPath(dir)))
     const started = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
       parameters: { action: "spawn_agent", task: "lane-one draft", workdir: nextDir },
