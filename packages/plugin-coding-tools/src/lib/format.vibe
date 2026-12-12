@@ -52,7 +52,7 @@ function truncateWindow(
   const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
   const lines = input.length === 0 ? [] : input.split("\n")
   const totalBytes = utf8ByteLength(input)
-  const terminalNewline = direction === "tail" && input.endsWith("\n") ? 1 : 0
+  const terminalNewline = input.endsWith("\n") ? 1 : 0
   const lineCount = lines.length - terminalNewline
   const projection = projectOutput(lineCount, totalBytes, effectiveMaxLines, effectiveMaxBytes)
   if (!projection.truncated) {
@@ -70,7 +70,7 @@ function truncateWindow(
   const kept: string[] = []
   let bytesUsed = 0
   if (direction === "head") {
-    for (let i = 0; i < Math.min(lines.length, effectiveMaxLines); i += 1) {
+    for (let i = 0; i < Math.min(lineCount, effectiveMaxLines); i += 1) {
       const piece = (i === 0 ? "" : "\n") + lines[i]
       const pieceBytes = utf8ByteLength(piece)
       if (bytesUsed + pieceBytes > effectiveMaxBytes) {
