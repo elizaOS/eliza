@@ -103,9 +103,12 @@ export class BrowserTabSession {
   constructor(options: BrowserTabSessionOptions = {}) {
     this.session = options.session ?? newSessionId()
     this.maxTabs = options.maxTabs ?? DEFAULT_MAX_TABS
-    // The native host caps tabs at 16, and the session is embedded in selection ids
-    // as session:tab, so a blank, control-bearing, or colon-bearing session and a
-    // limit past the native cap are refused up front instead of failing later.
+    // The native host caps tabs at 16 (BrowserTabHostConfig.MAX_TABS_LIMIT in
+    // packages/os/android/browser-surface, which rejects maxTabs outside 1..16;
+    // DEFAULT_MAX_TABS/spec maxTabs = 8 is only the default), and the session is
+    // embedded in selection ids as session:tab, so a blank, control-bearing, or
+    // colon-bearing session and a limit past the native cap are refused up front
+    // instead of failing later in the native host.
     this.invalid = this.session.trim() === "" || this.session.length > 100 || /[\u0000-\u0020\u007f:]/.test(this.session) ? "invalid-session" : !Number.isInteger(this.maxTabs) || this.maxTabs < 1 || this.maxTabs > 16 ? "invalid-tab-limit" : undefined
   }
 
