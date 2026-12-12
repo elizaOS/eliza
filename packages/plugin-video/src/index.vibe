@@ -55,6 +55,9 @@ module node {
         return undefined
       }
     }
+    // A Windows drive path (C:\clips\a.mp4 or C:/clips/a.mp4) is a local
+    // path, not a URL scheme; the scheme check below would refuse it.
+    if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return resolve(trimmed)
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return undefined
     return resolve(trimmed)
   }
@@ -174,6 +177,8 @@ import {
   removePath,
   writeAndPromoteArtifact,
 } from node
+
+export { parseLocalVideoPath }
 
 export error VideoFailure { reason: string; cause?: unknown }
 
