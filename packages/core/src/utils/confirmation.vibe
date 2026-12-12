@@ -227,6 +227,7 @@ effect function requireConfirmation(
       try foreign(() => args.runtime.deleteCache(cacheKey))
       return { status, metadata: live.metadata }
     }
+    return { status: "pending" }
   }
 
   const record: PendingConfirmation = {
@@ -235,7 +236,7 @@ effect function requireConfirmation(
     prompt: args.prompt,
     createdAt: Date.now(),
     ttlMs,
-    metadata: args.metadata ?? live?.metadata,
+    metadata: args.metadata,
     ...(args.message.id ? { requestMessageId: String(args.message.id) } : {}),
   }
   try foreign(() => args.runtime.setCache(cacheKey, record))
