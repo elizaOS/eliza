@@ -84,6 +84,7 @@ export interface SurfaceListeners {
 const PLUGIN = "ElizaSurfaceManager"
 
 schema Sharing = "isolated" | "shared"
+const Progress = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }))
 schema State {
   exists: boolean
   foregrounded: boolean
@@ -97,7 +98,7 @@ schema State {
   title?: string | null
   canGoBack?: boolean
   canGoForward?: boolean
-  progress?: number
+  progress?: Progress
   pageError?: string | null
   securityBlocked?: boolean
   textZoom?: number | null
@@ -120,7 +121,7 @@ schema Navigation {
   title?: string | null
   canGoBack?: boolean
   canGoForward?: boolean
-  progress?: number
+  progress?: Progress
   pageError?: string | null
   securityBlocked?: boolean
   textZoom?: number | null
