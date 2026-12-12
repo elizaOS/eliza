@@ -123,7 +123,13 @@ module node {
     '      if (text === "fix the bug") { writeFileSync("README.md", "fixed"); execFileSync("git", ["add", "README.md"]); writeFileSync("fresh.ts", "export const added = true") }',
     '      if (text === "invalid-object") { send({ jsonrpc: "2.0", id: msg.id }); return }',
     '      if (text === "crash") process.exit(3)',
-    '      if (text === "stderr_exit") { process.stderr.write("fatal adapter failure\\n"); process.exit(42) }',
+    '      if (text === "stderr_exit") {',
+    '        writeFileSync(2, "fatal adapter failure\\n")',
+    '        if (process.platform === "win32") process.exit(42)',
+    '        const child = spawn("/bin/sh", ["-c", "echo ready; exec sleep 5"], { stdio: ["ignore", "pipe", "inherit"] })',
+    '        child.stdout.once("data", () => process.exit(42))',
+    '        return',
+    '      }',
     '      if (text === "garbage") { process.stdout.write("not-json-at-all\\n"); return }',
     '      if (text === "hang") return',
     '      if (text === "resist") {',
@@ -398,6 +404,7 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
   const tasks = new OrchestratorTaskService(undefined, try Effect.try(() => new FileTaskStore(`${storeDir}/tasks.json`)))
   const criteria = ["auth service migrated", "unit tests pass", "no secrets in diff"]
   const created = tasks.createTask({ title: "Migrate auth", goal: "Migrate auth service and pass unit tests", acceptanceCriteria: criteria })
+  assert.ok(created)
   const taskId = created.task.id
   tasks.attachSession(taskId, { id: "coord-1", agentType: "pi-agent", label: "Ada", status: "ready", workdir: "/tmp/w" })
   tasks.attachSession(taskId, { id: "contrib-1", agentType: "claude", label: "Bob", status: "ready", workdir: "/tmp/w" })
@@ -430,16 +437,36 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
     env: {},
   }))
   const judge = new OrchestratorTaskService(makeJudgeRuntime(JSON.stringify({ passed: true, summary: "tests pass", satisfied: criteria, missing: [] })), tasks.store)
-  const auto = try judge.autoValidateTaskEffect(taskId, {
+  const review = {
     changedFiles: ["src/auth.ts"],
     diffExcerpt: "+export const ok = true",
     testSummary: "12 passed",
     env: {},
-  })
+  }
+  const reviewing = tasks.getTask(taskId)
+  assert.ok(reviewing)
+  removeTempDir(storeDir)
+  writeTempFile(storeDir, "", "storage unavailable")
+  const refused = try Effect.flip(judge.autoValidateTaskEffect(taskId, review))
+  const afterFailure = tasks.getTask(taskId)
+  const unsaved = tasks.createTask({ title: "Create while disk is unavailable" })
+  const forked = tasks.forkTask(taskId)
+  removeTempDir(storeDir)
+  const auto = try judge.autoValidateTaskEffect(taskId, review)
   const reloaded = (try Effect.try(() => new FileTaskStore(`${storeDir}/tasks.json`))).getDocument(taskId)
+  assert.ok(reloaded)
+  const evidence = reloaded.task.metadata.acceptanceEvidence
+  writeTempFile(storeDir, "interrupted.json", JSON.stringify([{ ...reviewing, task: { ...reviewing.task, metadata: { ...reviewing.task.metadata, acceptanceEvidence: evidence } } }]))
+  const interrupted = new OrchestratorTaskService(undefined, try Effect.try(() => new FileTaskStore(`${storeDir}/interrupted.json`)))
+  const orphan = interrupted.acceptanceEvidence(taskId, reviewing.task.lifecycle.generation)
+  const bypass = interrupted.validateTaskEffect(taskId, { passed: true }) catch () => undefined
   writeTempFile(storeDir, "corrupt.json", JSON.stringify([{ ...reloaded, task: { ...reloaded?.task, status: "active" } }]))
   const corrupt = try Effect.flip(Effect.try(() => new FileTaskStore(`${storeDir}/corrupt.json`)))
   assert.ok(corrupt)
+  try interrupted.archiveTaskEffect(taskId)
+  try tasks.archiveTaskEffect(taskId)
+  assert.deepStrictEqual(tasks.acceptanceEvidence(taskId, 1), evidence)
+  assert.strictEqual(interrupted.acceptanceEvidence(taskId, 1), undefined)
   const reopened = try tasks.reopenTaskEffect(taskId)
   const staleEvidence = tasks.acceptanceEvidence(taskId, reopened.task.lifecycle.generation)
   const newSession = tasks.attachSession(taskId, { id: "coord-2", agentType: "pi-agent", label: "Cora", status: "ready", workdir: "/tmp/w" })
@@ -471,6 +498,12 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
     assert.strictEqual(vague.verdict.passed, false)
     assert.deepStrictEqual([...vague.task.task.metadata.attemptReflections as { missing: string[] }[]].at(-1)?.missing, ["auth service migrated", "no secrets in diff"])
     assert.strictEqual(stringlyVerdict.code, "EVALUATION_FAILED")
+    assert.deepStrictEqual([refused.code, unsaved?.task.title, forked?.task.title, orphan?.executionSucceeded, bypass?.task.status], [
+      "TASK_STORE_FAILED", undefined, undefined, undefined, undefined,
+    ])
+    assert.deepStrictEqual(afterFailure, reviewing)
+    assert.deepStrictEqual(evidence, { taskId, evaluatedGeneration: 1, provedCriteria: criteria, executionSucceeded: true })
+    assert.strictEqual(reloaded.decisions.length, reviewing.decisions.length + 1)
     assert.strictEqual(auto.task.task.status, "done")
     assert.strictEqual(reloaded?.task.status, "done")
     assert.strictEqual(staleEvidence, undefined)
@@ -648,7 +681,9 @@ it.effect('A queued coding task attaches to its task document when a freed slot 
   services[ACP_SUBPROCESS_SERVICE_TYPE] = acp
   services[ORCHESTRATOR_TASK_SERVICE_TYPE] = tasks
   const doc = tasks.createTask({ title: "Queued docs", goal: "Write the queued docs", acceptanceCriteria: ["docs written"] })
-  const removed = tasks.createTask({ title: "Lint" }).task
+  assert.ok(doc)
+  const removed = tasks.createTask({ title: "Lint" })?.task
+  assert.ok(removed)
   const managed = { taskId: removed.id, metadata: { managedTask: true, taskGeneration: removed.lifecycle.generation } }
   const s1 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q1", label: "Ada", task: "lint", ...managed })
   assert.strictEqual(tasks.deleteTask(removed.id), true)
@@ -851,7 +886,8 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   }, Effect.promise(() => pool.stop()))
   const storage = makeTempDir("store-", outside)
   const disk = new OrchestratorTaskService(launched, try Effect.try(() => new FileTaskStore(`${storage}/tasks.json`)))
-  const rejectedTask = disk.createTask({ title: "Save a coding worker" }).task
+  const rejectedTask = disk.createTask({ title: "Save a coding worker" })?.task
+  assert.ok(rejectedTask)
   services[ORCHESTRATOR_TASK_SERVICE_TYPE] = disk
   const rejectedPool = new AcpService(launched)
   removeTempDir(storage)
@@ -866,11 +902,16 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   }, Effect.promise(() => rejectedPool.stop()))
   assert.strictEqual(rejectedPool.getCapacity().activeWorkers, 0)
   removeTempDir(outside)
-  const missing = transport.spawn({ ...session, id: "sess-missing" }, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
+  const absent = { ...session, id: "sess-missing" }
+  acp.store.create(absent)
+  try acp.admissionStep({ type: "spawnWorker" })
+  const missing = transport.spawn(absent, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
   const missingFailure = try Effect.flip(tryPromise({
-    try: () => transport.prompt({ ...session, id: "sess-missing" }, "hello"),
+    try: () => transport.prompt(absent, "hello"),
     catch: (cause) => new ChildSessionFailure({ childId: "sess-missing", reason: cause instanceof Error ? cause.message : String(cause) }),
   }))
+  try tryPromise(() => transport.close(absent))
+  assert.strictEqual(acp.getSession(absent.id)?.status, "errored")
   removeTempDir(dir)
   try Effect.try(() => {
     assert.strictEqual(done.output, "did: fix the bug")
@@ -1430,7 +1471,7 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       try spawnReal("sess-exit42")
       const exitErr = try Effect.flip(acp.sendPromptEffect("sess-exit42", "stderr_exit"))
       const afterExit = acp.getSession("sess-exit42")
-      const capAfterExit = acp.getCapacity().activeWorkers
+      assert.strictEqual(acp.getCapacity().activeWorkers, 0)
 
       try spawnReal("sess-garbage")
       const garbageErr = try Effect.flip(acp.sendPromptEffect("sess-garbage", "garbage"))
@@ -1473,7 +1514,6 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
         assert.ok(exitErr.reason.includes("code 42"))
         assert.ok(exitErr.reason.includes("fatal adapter failure"))
         assert.strictEqual(afterExit?.status, "errored")
-        assert.strictEqual(capAfterExit, 0)
         assert.ok(garbageErr.reason.includes("not JSON-RPC"))
         assert.strictEqual(afterGarbage?.status, "errored")
         assert.strictEqual(capAfterGarbage, 0)
@@ -1660,6 +1700,7 @@ it.effect('A spawned coding session that ends its turn reports its completion in
   const workdir = try ensureTaskWorkdir("orch-test-completion")
   const turnAcp = new AcpService(undefined, { transport: new FakeAcpTransport(() => "max_tokens") })
   const cutOffTask = tasks.createTask({ title: "Fix cut off task" })
+  assert.ok(cutOffTask)
   const shortTurn = try tasks.runDurableTurn(turnAcp, cutOffTask.task.id, "cut off", workdir)
   assert.deepStrictEqual([shortTurn.status, tasks.getTask(cutOffTask.task.id)?.task.status], ["failed", "active"])
   const spawnRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
@@ -1685,6 +1726,7 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
   })
   const created = tasks.createTask({ title: "Migrate auth", goal: "Migrate auth service and pass unit tests", acceptanceCriteria: ["auth service migrated", "unit tests pass"] })
+  assert.ok(created)
   const taskId = created.task.id
   tasks.attachSession(taskId, { id: "coord-1", agentType: "pi-agent", label: "Ada", status: "ready", workdir: "/tmp/w" })
   const archived = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))

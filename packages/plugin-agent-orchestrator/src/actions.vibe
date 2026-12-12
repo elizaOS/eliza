@@ -426,7 +426,7 @@ async function handleCreate(
     roomId: message.roomId,
     ownerUserId: message.entityId,
   })
-  if (doc && !tasks?.getTask(doc.task.id)) return failResult("create", "TASK_STORE_FAILED", "Could not save the task. No session started.")
+  if (tasks && !doc) return failResult("create", "TASK_STORE_FAILED", "Could not save the task. No session started.")
   const plannedCost = plan.lanes.reduce((sum, lane) => sum + lane.estimatedCostCents, 0)
   const waveId = waves.openWave(doc?.task.id ?? "create", {
     maxParallel: plan.maxParallel,
@@ -637,7 +637,7 @@ async function handleSpawnAgent(
   if (!workdir) return failResult("spawn_agent", "WORKDIR_FORBIDDEN", "Requested workdir is outside allowed workspace roots.")
   const label = strParam(bag, "label") ?? pickSubAgentName(acp.listSessions().map((s) => s.label))
   const doc = existing ?? tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
-  if (doc && !tasks?.getTask(doc.task.id)) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")
+  if (tasks && !doc) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")
   const spawned = await runPromise(spawnForTask(acp, tasks, buildSpawnOptionsFromBag(bag, message, {
     agentType,
     workdir,
