@@ -1,25 +1,22 @@
-diff --git a/src/relative-output.js b/src/relative-output.js
---- a/src/relative-output.js
-+++ b/src/relative-output.js
-@@ -1,9 +1,26 @@
--import { existsSync } from "node:fs"
--import { dirname, resolve } from "node:path"
-+import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
+diff --git a/src/compiler-input.js b/src/compiler-input.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf63b6eb80fba1f456b73d8d4949611313806038
+--- /dev/null
++++ b/src/compiler-input.js
+@@ -0,0 +1,20 @@
++import { spawnSync } from "node:child_process"
++import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
 +import { tmpdir } from "node:os"
-+import { dirname, join, resolve } from "node:path"
- import { spawnSync } from "node:child_process"
- import { SourceMap } from "node:module"
- import MagicString from "magic-string"
- import remapping from "@jridgewell/remapping"
++import { join } from "node:path"
 +
-+export function parseWithCompiler(binary, args, text) {
-+  const directory = mkdtempSync(join(tmpdir(), "vibelang-estree-"))
++export function runCompiler(executable, args, text) {
++  const directory = mkdtempSync(join(tmpdir(), "vibelang-vite-"))
 +  try {
 +    const source = join(directory, "source")
-+    writeFileSync(source, text, { encoding: "utf8", mode: 0o600, flag: "wx" })
++    writeFileSync(source, text, { flag: "wx", mode: 0o600 })
 +    const input = openSync(source, "r")
 +    try {
-+      return spawnSync(binary, args, { stdio: [input, "pipe", "pipe"], encoding: "utf8", maxBuffer: 1 << 30 })
++      return spawnSync(executable, args, { stdio: [input, "pipe", "pipe"], encoding: "utf8", maxBuffer: 1 << 30 })
 +    } finally {
 +      closeSync(input)
 +    }
@@ -27,32 +24,41 @@ diff --git a/src/relative-output.js b/src/relative-output.js
 +    rmSync(directory, { recursive: true, force: true })
 +  }
 +}
--
-+
- const sourceSuffix = /\.(?:vibex?|[cm]?tsx?)$/
- const outputSuffix = /\.(?:[cm]?js|jsx)$/
-@@ -87,7 +104,7 @@
+diff --git a/src/relative-output.js b/src/relative-output.js
+index 1e46dcad4c9dabbb727e2661f1df647a7c265fb7..f218143ed2ccc5fc656d00365d79c262885b8582 100644
+--- a/src/relative-output.js
++++ b/src/relative-output.js
+@@ -1,6 +1,6 @@
+ import { existsSync } from "node:fs"
+ import { dirname, resolve } from "node:path"
+-import { spawnSync } from "node:child_process"
++import { runCompiler } from "./compiler-input.js"
+ import { SourceMap } from "node:module"
+ import MagicString from "magic-string"
+ import remapping from "@jridgewell/remapping"
+@@ -87,7 +87,7 @@ export function relativeOutput(result, file, backend, compiler, debug) {
      const [executable, args] = backend.compilerCommand(compiler(), ["--estree", filename])
      const started = Date.now()
      debug(`imports parse start: ${filename}`)
 -    const run = spawnSync(executable, args, { input: text, encoding: "utf8", maxBuffer: 1 << 30 })
-+    const run = parseWithCompiler(executable, args, text)
++    const run = runCompiler(executable, args, text)
      debug(`imports parse finish: ${filename}; status=${run.status}, ms=${Date.now() - started}`)
      if (run.error || run.status !== 0) throw new Error(`VibeLang could not read module imports in ${filename} (status ${run.status ?? run.error?.code})`)
      let parsed
 diff --git a/src/url-output.js b/src/url-output.js
+index 8eaf9d8f1138720f808dcb721bfe3d6119d0c7b1..558184a71e8eefaa3c933803e7e984fb635580ad 100644
 --- a/src/url-output.js
 +++ b/src/url-output.js
 @@ -1,2 +1,2 @@
 -import { spawnSync } from "node:child_process"
-+import { parseWithCompiler } from "./relative-output.js"
++import { runCompiler } from "./compiler-input.js"
  import MagicString from "magic-string"
-@@ -63,7 +63,7 @@
+@@ -63,7 +63,7 @@ export function moduleUrls(code, id, { base, graph, backend, compiler, debug, ve
    const [binary, args] = backend.compilerCommand(compiler(), ["--estree", pathname(id) + ".vibex"])
    const started = Date.now()
    debug(`served URL parse start: ${id}`)
 -  const run = spawnSync(binary, args, { input: code, encoding: "utf8", maxBuffer: 1 << 30 })
-+  const run = parseWithCompiler(binary, args, code)
++  const run = runCompiler(binary, args, code)
    debug(`served URL parse finish: ${id}; status=${run.status}, ms=${Date.now() - started}`)
    if (run.error || run.status !== 0) throw new Error(`VibeLang could not read served module URLs in ${id} (status ${run.status ?? run.error?.code})`)
    let parsed
