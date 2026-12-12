@@ -243,11 +243,14 @@ function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: u
 
 it('Return only complete reported Anthropic workflow usage from the same response (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
   let complete = true
+  let malformed = false
   const server = await startAnthropicServer((_captured, _req, res) => {
     res.writeHead(200, { "content-type": "application/json" })
     res.end(JSON.stringify({
       content: [{ type: "text", text: "Done." }], stop_reason: "end_turn",
-      usage: complete ? { input_tokens: 7, output_tokens: 11, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 } : undefined,
+      usage: malformed
+        ? { input_tokens: -7, output_tokens: -11, cache_read_input_tokens: -5, cache_creation_input_tokens: -3 }
+        : complete ? { input_tokens: 7, output_tokens: 11, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 } : undefined,
     }))
   })
   try {
@@ -256,9 +259,11 @@ it('Return only complete reported Anthropic workflow usage from the same respons
     const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
     complete = false
     const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
-    assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, server.requests.length], [
+    malformed = true
+    const refusedCounts = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true })
+    assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, refusedCounts.usage, server.requests.length], [
       "Done.", "Done.", { promptTokens: 15, completionTokens: 11, totalTokens: 26, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 },
-      "Done.", undefined, 3,
+      "Done.", undefined, { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, 4,
     ])
   } finally {
     await server.close()
