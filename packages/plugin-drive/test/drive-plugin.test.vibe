@@ -301,6 +301,10 @@ it.effect(`Drive plugin registers drive context, excludes confirmed from every L
   const guestAccess = try promise(() => driveAccessProvider.get(runtime, guest, {} as State))
   assert.equal(guestAccess.text, "")
 
+  const allDrives = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_files", corpora: " AllDrives ", limit: 5 } })))
+  assert.isTrue(allDrives?.success)
+  assert.isTrue(server.state.calls.some((c) => c.path.includes("corpora=allDrives")))
+
   const recent = try promise(() => driveRecentContextProvider.get(runtime, msg, {} as State))
   assert.equal(recent.values?.driveRecentCount, 10)
   assert.include(recent.text ?? "", "<<<UNTRUSTED_DRIVE_DATA")

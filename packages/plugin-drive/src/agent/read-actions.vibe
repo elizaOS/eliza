@@ -83,7 +83,12 @@ async function ensureOwnerReadAccess(
 }
 
 function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
-  return value === "user" || value === "drive" || value === "allDrives" ? value : undefined
+  switch (value?.toLowerCase()) {
+    case "user": return "user"
+    case "drive": return "drive"
+    case "alldrives": return "allDrives"
+    default: return undefined
+  }
 }
 
 function isReadableTextMime(mimeType: string): boolean {
