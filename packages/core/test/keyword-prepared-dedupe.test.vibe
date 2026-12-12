@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { collectKeywordTermMatches, prepareKeywordTerms } from "../src/i18n/keyword-matching.vibe"
+
+it("prepared keyword terms dedupe by normalized form like splitKeywordDoc (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(prepareKeywordTerms(["Hello", "hello", " HELLO ", "world"]).map(({ term }) => term), ["Hello", "world"])
+  assert.deepStrictEqual([...collectKeywordTermMatches(["say hello"], ["Hello", "hello"])], ["Hello"])
+})

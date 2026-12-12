@@ -60,8 +60,9 @@ export function prepareKeywordTerms(
   const seen = new Set<string>()
   const prepared: PreparedKeywordTerm[] = []
   for (const term of terms) {
-    if (seen.has(term)) continue
-    seen.add(term)
+    const key = normalizeKeywordMatchText(term)
+    if (seen.has(key)) continue
+    seen.add(key)
     prepared.push({ term, matches: compileKeywordTerm(term) })
   }
   return prepared
