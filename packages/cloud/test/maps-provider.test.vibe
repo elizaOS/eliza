@@ -1,0 +1,25 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { MapsPlaceResponse, MapsPlacesResponse, MapsRoutesResponse } from "../src/index.vibe"
+
+it.effect('A maps response naming another provider, or the same place or route twice, is refused (spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', effect () => {
+  const place = { providerId: "google", id: "p1", name: "Cafe", coordinate: { latitude: 1, longitude: 2 }, attribution: "Google", fetchedAt: 1 }
+  const route = {
+    providerId: "google", id: "r1", from: { latitude: 1, longitude: 2 }, to: { latitude: 3, longitude: 4 }, mode: "drive",
+    geometry: [{ latitude: 1, longitude: 2 }, { latitude: 3, longitude: 4 }], distanceMeters: 10, durationSeconds: 5,
+    steps: [], attribution: "Google", fetchedAt: 1, traffic: "none",
+  }
+  const places = Schema.decodeUnknownOption(MapsPlacesResponse, { onExcessProperty: "error" })
+  const details = Schema.decodeUnknownOption(MapsPlaceResponse, { onExcessProperty: "error" })
+  const routes = Schema.decodeUnknownOption(MapsRoutesResponse, { onExcessProperty: "error" })
+  try Effect.try(() => assert.deepStrictEqual([
+    places({ providerId: "google", attribution: "Google", places: [place] })._tag,
+    places({ providerId: "osm", attribution: "Google", places: [place] })._tag,
+    places({ providerId: "google", attribution: "Google", places: [place, place] })._tag,
+    details({ providerId: "osm", attribution: "Google", place })._tag,
+    details({ providerId: "osm", attribution: "OSM", place: null })._tag,
+    routes({ providerId: "google", attribution: "Google", routes: [route] })._tag,
+    routes({ providerId: "osm", attribution: "Google", routes: [route] })._tag,
+    routes({ providerId: "google", attribution: "Google", routes: [route, route] })._tag,
+  ], ["Some", "None", "None", "None", "Some", "Some", "None", "None"]))
+})
