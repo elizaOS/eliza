@@ -1,0 +1,42 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { CloudError, commandsFromResponse, snapshotFromResponse } from "../src/index.vibe"
+
+const snapshot = (dunningEndsAt: number | null) => ({
+  data: {
+    schemaVersion: 3, observedAt: 1_800_000_000_000,
+    account: { status: "active" },
+    balance: { usdMicros: 5_000_000, revision: 4 },
+    plan: { key: "plus_monthly", source: "subscription", effectiveUntil: null },
+    subscription: {
+      id: "sub-1", planKey: "plus_monthly", status: "dunning",
+      periodStart: 1_799_913_600_000, periodEnd: 1_800_086_400_000,
+      cancelAtPeriodEnd: false, pendingPlanKey: null, dunningEndsAt, revision: 1,
+      control: { action: "none", eligible: false, expectedSubscriptionRevision: 1 },
+    },
+    grant: null, allowance: null,
+    funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" },
+  },
+})
+const page = (createdAt: number) => ({
+  observedAt: 1_800_000_000_000,
+  items: [{ commandId: "cmd-1", kind: "cancel", subscriptionId: "sub-1", status: "dispatched", expectedRevision: 1, resultRevision: null, createdAt }],
+  nextCursor: null,
+})
+
+it.effect("A dunning window ending before its period, or a command created after its page was observed, is refused (spec/cloud/client.md, \"Story: Tell an account that needs attention from a failing service\")", effect () => {
+  const accepted = try snapshotFromResponse(snapshot(1_800_000_000_000))
+  const acceptedPage = try commandsFromResponse(page(1_800_000_000_000))
+  const refused = []
+  for (const body of [snapshot(1_799_913_599_999)]) {
+    const { cause } = try flip(snapshotFromResponse(body))
+    refused.push(cause instanceof CloudError ? "refused" : cause)
+  }
+  const { cause } = try flip(commandsFromResponse(page(1_800_000_000_001)))
+  refused.push(cause instanceof CloudError ? "refused" : cause)
+  try Effect.try(() => {
+    assert.strictEqual(accepted.subscription?.dunningEndsAt, 1_800_000_000_000)
+    assert.strictEqual(acceptedPage.items[0]?.commandId, "cmd-1")
+    assert.deepStrictEqual(refused, ["refused", "refused"])
+  })
+})
