@@ -5,7 +5,7 @@ import { leasedCaller, signedCaller } from "./support/caller.vibe"
 import { check, testCloud } from "./support/cloud.vibe"
 import { createDriveFakeState, mountGoogleDrive } from "./support/fakes/google-drive.ts"
 import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
-import { linkedGrant } from "./support/google-mail.vibe"
+import { errorOf, linkedGrant } from "./support/google-mail.vibe"
 import { signedIn } from "./support/identity-fixture.ts"
 
 const encoder = new TextEncoder()
@@ -67,17 +67,25 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
     const keyCaller = try signedCaller(cloud, "drive-key-only")
     const keyRefused = try cloud.call(`${driveBase}/about`, { headers: keyCaller.headers })
     const leased = try leasedCaller(cloud, "drive-lease-only")
-    const leaseWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: leased.headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" } })
-    const readOnlyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" } })
+    const folder = { name: "Blocked", mimeType: "application/vnd.google-apps.folder" }
+    const keyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: keyCaller.headers, json: folder })
+    const leaseWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers: leased.headers, json: folder })
+    const readOnlyWriteRefused = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: folder })
     const accountMismatch = try cloud.call(`${driveBase}/about?expectedAccountId=wrong-subject`, { headers })
+    const wrongAccountWrite = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { ...folder, expectedAccountId: "wrong-subject" } })
     try check(() => {
       assert.strictEqual(keyRefused.status, 403)
       assert.strictEqual((keyRefused.body as { readonly reason?: string }).reason, "device_key_not_allowed")
-      assert.strictEqual(leaseWriteRefused.status, 403)
+      assert.deepStrictEqual(errorOf(keyWriteRefused), [401, "authentication_required"])
+      assert.strictEqual((keyWriteRefused.body as { readonly reason?: string }).reason, "credential_unknown")
+      assert.deepStrictEqual(errorOf(leaseWriteRefused), [403, "access_denied"])
+      assert.isUndefined((leaseWriteRefused.body as { readonly reason?: string }).reason)
       assert.strictEqual(readOnlyWriteRefused.status, 403)
       assert.strictEqual((readOnlyWriteRefused.body as { readonly reason?: string }).reason, "capability_missing")
       assert.strictEqual(accountMismatch.status, 403)
       assert.strictEqual((accountMismatch.body as { readonly reason?: string }).reason, "google_account_changed")
+      assert.deepStrictEqual(errorOf(wrongAccountWrite), [403, "access_denied"])
+      assert.strictEqual((wrongAccountWrite.body as { readonly reason?: string }).reason, "google_account_changed")
     })
 
     const aboutOk = try cloud.call(`${driveBase}/about`, { headers })
@@ -150,8 +158,20 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
   }))
 
   it.live("Uploads (multipart + 256 KiB resumable), file mutations, permissions, access proposals, comments, revisions and Trash/Shared Drive Organizer rules", () => scoped(effect {
-    const { cloud, headers } = try driveSetup("drive-writes@example.com")
-    const created = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: { name: "Projects", mimeType: "application/vnd.google-apps.folder", folderColorRgb: "#4285f4" } })
+    const { cloud, drive, headers } = try driveSetup("drive-writes@example.com")
+    const folder = { name: "Projects", mimeType: "application/vnd.google-apps.folder", folderColorRgb: "#4285f4" }
+    drive.rateLimitOnce = true
+    const requestTime = try Clock.currentTimeMillis
+    const limited = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: folder })
+    try check(() => {
+      const response = limited.body as { readonly reason?: string; readonly retryable?: boolean; readonly retryAt?: number }
+      assert.deepStrictEqual(errorOf(limited), [429, "rate_limited"])
+      assert.strictEqual(response.reason, "provider_rate_limited")
+      assert.isTrue(response.retryable)
+      assert.isAbove(response.retryAt ?? 0, requestTime)
+      assert.isAbove(Number(limited.headers["retry-after"]), 0)
+    })
+    const created = try cloud.call(`${driveBase}/files`, { method: "POST", headers, json: folder })
     const uploaded = try cloud.call(`${driveBase}/files/upload`, {
       method: "POST",
       headers: { ...headers, "idempotency-key": "up-1" },
@@ -283,7 +303,10 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       json: { requiredRevisionId: "rev_1", requests: [{ insertText: { text: "hi", location: { index: 1 } } }] }
     })
 
+    const sheetMetadata = try cloud.call(`${driveBase}/sheets/sheet_1`, { headers })
+    const metadataRequest = drive.requests.find((r) => r.path === "/v4/spreadsheets/sheet_1")
     const sheetUnbounded = try cloud.call(`${driveBase}/sheets/sheet_1?includeGridData=true`, { headers })
+    const valuesUnbounded = try cloud.call(`${driveBase}/sheets/sheet_1/values`, { headers })
     const sheetTooTall = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!A1:B250`, { headers })
     const sheetGet = try cloud.call(`${driveBase}/sheets/sheet_1?ranges=Sheet1!A1:D20&includeGridData=true`, { headers })
     const sheetValues = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!A1:B5`, { headers })
@@ -334,7 +357,10 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(docSsrf.status, 400)
       assert.strictEqual(docConflict.status, 412)
       assert.strictEqual(docOk.status, 200)
+      assert.strictEqual(sheetMetadata.status, 200)
+      assert.strictEqual(new URLSearchParams(metadataRequest?.query).get("includeGridData"), "false")
       assert.strictEqual(sheetUnbounded.status, 400)
+      assert.strictEqual(valuesUnbounded.status, 400)
       assert.strictEqual(sheetTooTall.status, 400)
       assert.strictEqual(sheetGet.status, 200)
       assert.strictEqual(sheetValues.status, 200)
@@ -355,7 +381,23 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
   }))
 
   it.live("Hardens SSRF bypasses, server-derived external sharing, permission escalation, MIME CRLF, resumable offset alignment, export source spoof and Sheets A1 quoting", () => scoped(effect {
-    const { cloud, headers } = try driveSetup("drive-hardening@example.com")
+    const { cloud, headers, drive } = try driveSetup("drive-hardening@example.com")
+    const unverified = "https://images.example.com/chart.png"
+    const beforeMedia = drive.requests.length
+    const mediaStatuses: number[] = []
+    for (const [path, revision, request] of [
+      ["docs/doc_1", "rev_1", { insertInlineImage: { uri: unverified, verifiedContent: true } }],
+      ["docs/doc_1", "rev_1", { replaceImage: { uri: unverified } }],
+      ["slides/slide_1", "prev_1", { createImage: { url: unverified } }],
+      ["slides/slide_1", "prev_1", { replaceAllShapesWithImage: { imageUrl: unverified } }],
+      ["slides/slide_1", "prev_1", { updatePageProperties: { pageProperties: { pageBackgroundFill: { stretchedPictureFill: { contentUrl: unverified } } } } }]
+    ] as const) {
+      const response = try cloud.call(`${driveBase}/${path}/batch-update`, {
+        method: "POST", headers, json: { requiredRevisionId: revision, requests: [request] }
+      })
+      mediaStatuses.push(response.status)
+    }
+    const sentMedia = drive.requests.length - beforeMedia
     const ssrfTrailingDot = try cloud.call(`${driveBase}/docs/doc_1/batch-update`, {
       method: "POST",
       headers,
@@ -386,6 +428,9 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       method: "POST",
       headers,
       json: { type: "user", role: "owner", emailAddress: "colleague@example.com", ownerConfirmed: true }
+    })
+    const ownerUpdateRefused = try cloud.call(`${driveBase}/files/doc_1/permissions/perm_public`, {
+      method: "PATCH", headers, json: { role: "owner", ownerConfirmed: true }
     })
     const publicEscalateBlocked = try cloud.call(`${driveBase}/files/doc_1/permissions/perm_public`, {
       method: "PATCH",
@@ -420,12 +465,14 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
     const sheetQuotedA1 = try cloud.call(`${driveBase}/sheets/sheet_1?includeGridData=true&ranges=${encodeURIComponent("'Bob''s, Sheet'!$A$1:$D$20")}`, { headers })
 
     try check(() => {
+      assert.deepStrictEqual([mediaStatuses, sentMedia], [[400, 400, 400, 400, 400], 0])
       assert.strictEqual(ssrfTrailingDot.status, 400)
       assert.strictEqual(ssrfMetadataGoog.status, 400)
       assert.strictEqual(ssrfIpv6Compat.status, 400)
       assert.strictEqual(ssrfNat64.status, 400)
       assert.strictEqual(externalBypass.status, 403)
       assert.strictEqual(ownerTransferRefused.status, 400)
+      assert.strictEqual(ownerUpdateRefused.status, 400)
       assert.strictEqual(publicEscalateBlocked.status, 403)
       assert.strictEqual(publicEscalateConfirmed.status, 200)
       assert.strictEqual(crlfMime.status, 400)

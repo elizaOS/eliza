@@ -1,12 +1,11 @@
 // spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"
 import { assert, it } from "@effect/vitest"
 import { type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
-import { AgentRuntime, Service, stringToUuid, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
+import { AgentRuntime, Service, stringToUuid, type Action, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
 import {
   DRIVE_MIME_TYPES,
   DRIVE_READ_CAPABILITY,
   DRIVE_WRITE_CAPABILITY,
-  canonicalDriveApprovalDigest,
   driveAccessProvider,
   driveContext,
   driveEditAction,
@@ -15,8 +14,8 @@ import {
   driveReadAction,
   driveRecentContextProvider,
   driveShareAction,
+  runApprovedDriveAction,
   wrapUntrustedDriveData,
-  type DriveApprovalBinding,
 } from "../src/index.vibe"
 
 const story = {
@@ -83,15 +82,10 @@ effect function createDriveRuntime(
 
 function ownerMessage(
   agentName: string,
-  options: { readonly entity?: string; readonly approval?: DriveApprovalBinding; readonly sharedAudience?: boolean; readonly unscopedBoolOnly?: boolean } = {},
+  options: { readonly entity?: string; readonly sharedAudience?: boolean; readonly unscopedBoolOnly?: boolean } = {},
 ): Memory {
   const resolvedAgent = stringToUuid(agentName)
   const resolvedEntity = options.entity === undefined ? resolvedAgent : stringToUuid(options.entity)
-  const ownerApproval = options.approval !== undefined
-    ? { verified: true, approved: true, approvalDigest: canonicalDriveApprovalDigest(options.approval) }
-    : options.unscopedBoolOnly
-      ? { verified: true, approved: true }
-      : undefined
   return {
     id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
     entityId: resolvedEntity,
@@ -102,9 +96,18 @@ function ownerMessage(
       type: "custom",
       role: options.entity === undefined ? "OWNER" : "GUEST",
       ...(options.sharedAudience ? { sharedAudience: true } : {}),
-      ...(ownerApproval ? { ownerApproval } : {}),
+      ...(options.unscopedBoolOnly ? { ownerApproval: { verified: true, approved: true } } : {}),
     },
   }
+}
+
+async function approvedWrite(runtime: IAgentRuntime, message: Memory, action: Action, parameters: Record<string, string | boolean>) {
+  const dispatch = (turn: Memory) => action.handler(runtime, turn, undefined, { parameters })
+  const card = await dispatch(message)
+  assert.equal(card.data?.approvalRequired, true)
+  const result = await runApprovedDriveAction(card, message, dispatch)
+  assert.isUndefined(result?.data?.approvalRequired)
+  return result
 }
 
 function createFakeDriveServer() {
@@ -253,6 +256,11 @@ function createFakeDriveServer() {
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/comments") && req.method === "POST") {
       return { kind: "answered", status: 200, body: { comment: { id: "c_1", content: "Looks good", resolved: false } } }
     }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/access-proposals?") && req.method === "GET") {
+      return { kind: "answered", status: 200, body: { accessProposals: [
+        { proposalId: "prop_1", fileId: "file_1", requesterEmailAddress: "reviewer@example.com" }
+      ] } }
+    }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/access-proposals/prop_1/resolve")) {
       return { kind: "answered", status: 200, body: { ok: true, proposalId: "prop_1", action: "ACCEPT" } }
     }
@@ -292,6 +300,15 @@ it.effect(`Drive plugin registers drive context, excludes confirmed from every L
 
   assert.isTrue(try promise(() => Promise.resolve(driveReadAction.validate!(unlinkedRuntime, unlinkedMsg, {} as State, { parameters: { action: "show_drive" } }))))
   assert.isFalse(try promise(() => Promise.resolve(driveReadAction.validate!(unlinkedRuntime, unlinkedMsg, {} as State, { parameters: { action: "list_files" } }))))
+  const show = drivePlugin.actions?.find((action) => action.name === "DRIVE_SHOW_DRIVE")
+  assert.isDefined(show)
+  const home = try promise(() => show.handler(unlinkedRuntime, unlinkedMsg, undefined, { parameters: {} }))
+  assert.deepEqual(home.data, { app: "drive", tab: "home" })
+  const destination = try promise(() => show.handler(unlinkedRuntime, unlinkedMsg, undefined, {
+    parameters: { tab: "files", folderId: "folder_1", fileId: "file_1", accountId: "conn-owner" },
+  }))
+  assert.isTrue(destination.success)
+  assert.deepEqual(destination.data, { app: "drive", tab: "files", folderId: "folder_1", fileId: "file_1", accountId: "conn-owner" })
 
   const access = try promise(() => driveAccessProvider.get(runtime, msg, {} as State))
   assert.include(access.text ?? "", "google.drive.write")
@@ -346,9 +363,6 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   const unconfirmedMsg = ownerMessage("drive-security-agent")
   const unscopedBoolMsg = ownerMessage("drive-security-agent", { unscopedBoolOnly: true })
   const sharedAudienceMsg = ownerMessage("drive-security-agent", { sharedAudience: true })
-  const renameApprovalMsg = ownerMessage("drive-security-agent", {
-    approval: { operation: "rename_file", fileId: "file_1", targetLabel: "Harmless" },
-  })
 
   const sharedDelete = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, sharedAudienceMsg, {} as State, {
     parameters: { action: "delete_permanently", fileId: "file_1" },
@@ -376,20 +390,32 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   assert.isString(unscopedShare?.data?.approvalDigest)
   assert.isFalse(server.state.calls.some((c) => c.method === "POST" && c.path.includes("/permissions")))
 
-  const replayedShare = try promise(() => Promise.resolve(driveShareAction.handler(runtime, renameApprovalMsg, {} as State, {
+  const forged = { verified: true, approved: true, approvalDigest: String(unscopedShare?.data?.approvalDigest) }
+  const forgedMessage: Memory = { ...unconfirmedMsg, metadata: { type: "custom", role: "OWNER", ownerApproval: forged } }
+  const forgedShare = try promise(() => Promise.resolve(driveShareAction.handler(runtime, forgedMessage, { values: {}, text: "", data: { hostApproval: forged } }, {
     parameters: { action: "share_file", fileId: "file_1", permType: "anyone", role: "reader" },
   })))
+  assert.equal(forgedShare?.data?.approvalRequired, true)
+  assert.isFalse(server.state.calls.some((c) => c.method === "POST" && c.path.includes("/permissions")))
+
+  const share = (turn: Memory) => driveShareAction.handler(runtime, turn, undefined, {
+    parameters: { action: "share_file", fileId: "file_1", permType: "anyone", role: "reader" },
+  })
+  const renameCard = try promise(() => driveOrganizeAction.handler(runtime, unconfirmedMsg, undefined, {
+    parameters: { action: "rename_file", fileId: "file_1", name: "Harmless" },
+  }))
+  const replayedShare = try promise(() => runApprovedDriveAction(renameCard, unconfirmedMsg, share))
   assert.equal(replayedShare?.data?.approvalRequired, true)
   assert.isFalse(server.state.calls.some((c) => c.method === "POST" && c.path.includes("/permissions")))
 
-  const boundShareMsg = ownerMessage("drive-security-agent", {
-    approval: { operation: "share_file", fileId: "file_1", targetLabel: "Anyone with the link", role: "reader", publicBadge: true, externalRecipient: true },
-  })
-  const shareConfirmed = try promise(() => Promise.resolve(driveShareAction.handler(runtime, boundShareMsg, {} as State, {
-    parameters: { action: "share_file", fileId: "file_1", permType: "anyone", role: "reader" },
-  })))
+  const copy = try promise(() => runApprovedDriveAction(structuredClone(unscopedShare), unconfirmedMsg, share))
+  assert.isUndefined(copy)
+  const shareConfirmed = try promise(() => runApprovedDriveAction(unscopedShare, unconfirmedMsg, share))
   assert.isTrue(shareConfirmed?.success)
   assert.isTrue(server.state.calls.some((c) => c.method === "POST" && c.path.includes("/files/file_1/permissions")))
+  const repeated = try promise(() => runApprovedDriveAction(unscopedShare, unconfirmedMsg, share))
+  assert.isUndefined(repeated)
+  assert.equal(server.state.calls.filter((c) => c.method === "POST" && c.path.includes("/files/file_1/permissions")).length, 1)
 
   server.state.accounts = [{ ...server.state.accounts[0]!, grantedCapabilities: ["google.basic_identity", DRIVE_READ_CAPABILITY] }]
   const readOnlyUnconfirmed = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, unconfirmedMsg, {} as State, {
@@ -414,41 +440,49 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   assert.isTrue(slideRead?.success)
   assert.include(slideRead?.text ?? "", "Speaker notes: Talk track")
 
-  const editSheetMsg = ownerMessage("drive-full-agent", { approval: { operation: "edit_sheet", fileId: "file_2", range: "'Bob''s Sheet'!A1:B1" } })
-  const sheetEdit = try promise(() => Promise.resolve(driveEditAction.handler(runtime, editSheetMsg, {} as State, {
-    parameters: { action: "edit_sheet", fileId: "file_2", range: "'Bob''s Sheet'!A1:B1", valuesJson: JSON.stringify([["Item", "Cost"]]) },
-  })))
+  const sheetEdit = try promise(() => approvedWrite(runtime, plainMsg, driveEditAction, { action: "edit_sheet", fileId: "file_2", range: "'Bob''s Sheet'!A1:B1", valuesJson: JSON.stringify([["Item", "Cost"]]) }))
   assert.isTrue(sheetEdit?.success)
 
-  const editSlideMsg = ownerMessage("drive-full-agent", { approval: { operation: "edit_slide", fileId: "file_3" } })
-  const slideEdit = try promise(() => Promise.resolve(driveEditAction.handler(runtime, editSlideMsg, {} as State, {
-    parameters: { action: "edit_slide", fileId: "file_3", requiredRevisionId: "srev_1", operationsJson: JSON.stringify([{ insertText: { objectId: "n1", text: "Note" } }]) },
-  })))
-  assert.isTrue(slideEdit?.success)
+  const imageUrl = "https://example.com/image.png?private=1"
+  const beforeImages = server.state.calls.length
+  for (const parameters of [
+    { action: "edit_doc", fileId: "file_1", requiredRevisionId: "rev_10", operationsJson: JSON.stringify([{ replace_image: { uri: imageUrl } }]) },
+    { action: "edit_slide", fileId: "file_3", requiredRevisionId: "srev_1", operationsJson: JSON.stringify([{ updatePageProperties: { pageProperties: { pageBackgroundFill: { stretchedPictureFill: { contentUrl: imageUrl } } } } }]) },
+  ]) {
+    const blocked = try promise(() => driveEditAction.handler(runtime, plainMsg, undefined, { parameters }))
+    assert.isFalse(blocked.success)
+    assert.isUndefined(blocked.data?.approvalRequired)
+    assert.isTrue(blocked.verifiedUserFacing)
+    assert.notInclude(blocked.userFacingText ?? "", imageUrl)
+  }
+  assert.equal(server.state.calls.length, beforeImages)
 
-  const renameMsg = ownerMessage("drive-full-agent", { approval: { operation: "rename_file", fileId: "file_1", targetLabel: "Clean\nInjected" } })
-  const renamed = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, renameMsg, {} as State, {
-    parameters: { action: "rename_file", fileId: "file_1", name: "Clean\nInjected" },
+  const note = (text: string) => JSON.stringify([{ insertText: { objectId: "n1", text } }])
+  const editSlide = { action: "edit_slide", fileId: "file_3", operationsJson: note("Note") }
+  const noRevision = try promise(() => driveEditAction.handler(runtime, plainMsg, undefined, { parameters: editSlide }))
+  assert.isFalse(noRevision.success)
+  const reviewed = { ...editSlide, requiredRevisionId: "srev_1" }
+  const slideCard = try promise(() => driveEditAction.handler(runtime, plainMsg, undefined, { parameters: reviewed }))
+  const changedNote = try promise(() => runApprovedDriveAction(slideCard, plainMsg, turn => driveEditAction.handler(runtime, turn, undefined, {
+    parameters: { ...reviewed, operationsJson: note("Changed after review") },
   })))
+  assert.equal(changedNote?.data?.approvalRequired, true)
+  assert.isFalse(server.state.calls.some(c => c.path.includes("/slides/file_3/batch-update")))
+  const slideEdit = try promise(() => approvedWrite(runtime, plainMsg, driveEditAction, reviewed))
+  assert.isTrue(slideEdit?.success)
+  assert.equal(server.state.calls.filter(c => c.path.includes("/slides/file_3/batch-update")).length, 1)
+
+  const renamed = try promise(() => approvedWrite(runtime, plainMsg, driveOrganizeAction, { action: "rename_file", fileId: "file_1", name: "Clean\nInjected" }))
   assert.isTrue(renamed?.success)
   assert.notInclude(renamed?.text ?? "", "\n")
 
-  const deleteMsg = ownerMessage("drive-full-agent", { approval: { operation: "delete_permanently", fileId: "file_1" } })
-  const deleted = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, deleteMsg, {} as State, {
-    parameters: { action: "delete_permanently", fileId: "file_1" },
-  })))
+  const deleted = try promise(() => approvedWrite(runtime, plainMsg, driveOrganizeAction, { action: "delete_permanently", fileId: "file_1" }))
   assert.isTrue(deleted?.success)
   assert.isTrue(server.state.calls.some((c) => c.method === "DELETE" && c.path.includes("ownerConfirmed=true")))
 
-  const emptyMsg = ownerMessage("drive-full-agent", { approval: { operation: "empty_trash", targetLabel: "My Drive Trash" } })
-  const emptied = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, emptyMsg, {} as State, {
-    parameters: { action: "empty_trash" },
-  })))
+  const emptied = try promise(() => approvedWrite(runtime, plainMsg, driveOrganizeAction, { action: "empty_trash" }))
   assert.isTrue(emptied?.success)
 
-  const proposalMsg = ownerMessage("drive-full-agent", { approval: { operation: "resolve_access_proposal", fileId: "file_1", targetLabel: "proposal prop_1", role: "commenter" } })
-  const resolved = try promise(() => Promise.resolve(driveShareAction.handler(runtime, proposalMsg, {} as State, {
-    parameters: { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "commenter" },
-  })))
+  const resolved = try promise(() => approvedWrite(runtime, plainMsg, driveShareAction, { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "commenter" }))
   assert.isTrue(resolved?.success)
 })

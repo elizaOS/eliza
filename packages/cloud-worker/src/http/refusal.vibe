@@ -20,7 +20,7 @@ export function wireName(name: string): string {
 
 export function refused(code: RefusalCode, reason: RefusalReason = "NoReason", retryAt = 0): Refused {
   const refusal = code === "AllowanceExhausted" ? refuseAllowance(retryAt)
-    : retryAt > 0 ? refuseUntil(code, retryAt)
+    : retryAt > 0 ? { ...refuseUntil(code, retryAt), reason }
     : reason === "NoReason" ? refuse(code) : refuseFor(code, reason)
   return new Refused({ refusal })
 }
