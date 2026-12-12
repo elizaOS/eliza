@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it.effect("frontmatter closes at the YAML document end marker (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const parsed = parseFrontmatterDocument("---\ntitle: Hello\n...\nBody text")
+    assert.strictEqual(parsed.kind, "parsed")
+    assert.strictEqual(parsed.kind === "parsed" ? parsed.frontmatter.title : undefined, "Hello")
+    assert.strictEqual(parsed.body, "Body text")
+  })
