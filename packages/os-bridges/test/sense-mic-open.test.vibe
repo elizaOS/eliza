@@ -1,0 +1,13 @@
+// spec/os/voice/listener.md, "A stop is confirmed only by a timely OFF reply with the microphone closed"
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../src/bridges/sense.vibe"
+
+it.effect("the microphone is never reported open under a state that is not listening (spec/os/voice/listener.md, 'A stop is confirmed only by a timely OFF reply with the microphone closed')", () =>
+  effect {
+    const off = parseListenerStatus({ available: true, state: "OFF", label: "Listening off", consented: true, listening: false, microphoneOpen: true })
+    assert.strictEqual(off.available, false)
+    const paused = parseListenerStatus({ available: true, state: "PAUSED_USER", label: "Paused", consented: true, listening: false, microphoneOpen: true })
+    assert.strictEqual(paused.available, false)
+    const live = parseListenerStatus({ available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true })
+    assert.strictEqual(live.available, true)
+  })
