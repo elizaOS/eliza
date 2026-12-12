@@ -39,6 +39,10 @@ import {
   managedDriveClient,
   parseBoundedSheetRange,
   supportedExportMimesFor,
+  DriveCommentWire,
+  DriveDownloadPayloadWire,
+  DrivePermissionWire,
+  DriveRevisionWire,
   type DriveAccount,
   type ManagedDriveTransport,
 } from "../src/index.vibe"
@@ -288,4 +292,17 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(badPage?._tag, "DriveValidationFailed")
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+})
+
+it.effect('Refuse a Drive permission, comment, or revision naming nothing, or a payload whose digest is not a sha256 (spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds")', effect () => {
+  const permission = { id: "perm_1", type: "user", role: "reader" }
+  assert.equal(Schema.decodeUnknownOption(DrivePermissionWire)(permission)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DrivePermissionWire)({ ...permission, id: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DriveCommentWire)({ id: "c1", content: "Hi" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DriveCommentWire)({ id: "", content: "Hi" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(DriveRevisionWire)({ id: "rev_1" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DriveRevisionWire)({ id: " " })._tag, "None")
+  const payload = { fileId: "file_1", mimeType: "text/plain", size: 4, dataBase64: "aGk=", sha256: "a".repeat(64) }
+  assert.equal(Schema.decodeUnknownOption(DriveDownloadPayloadWire)(payload)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(DriveDownloadPayloadWire)({ ...payload, sha256: "xyz" })._tag, "None")
 })
