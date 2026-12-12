@@ -13,7 +13,7 @@ holds the full field list: `character` (`name`, `system`; optional `bio`,
 `ownKeySmall`, `ownKeyLarge`, `ownKeySampling`), `account`, `embeddings` and
 `embeddingDimensions`, `persistMemory` (default false: the store is in
 memory), `callerRole`, `views`, `timeZone`, `privacy {secretSwap, piiSwap}`,
-`google {gmailChanges, calendarEdits}` (default false),
+`google {gmailChanges, calendarEdits, driveChanges}` (default false),
 `workflowWorker {runtimeDir, executable, sha256}`, `retention`,
 `hostContextRevision` and `environment`. It carries no `agentId`: the store
 creates and keeps that identity in the `--state` directory. Facts that need
@@ -58,7 +58,7 @@ type CallerRole = ChatAsOwner | ChatAsUser
 type EnvKeyKind = PluginSetting | ReservedKey | MalformedKey
 type EnvEntry = { key: str, keyKind: EnvKeyKind, singleLine: bool }
 type Retention = PruneLogs({ dayThousandths: int, maxRowsPerRoom: int, intervalMinutes: int }) | KeepLogs
-type GoogleConsent = { gmailChanges: bool, calendarEdits: bool }
+type GoogleConsent = { gmailChanges: bool, calendarEdits: bool, driveChanges: bool }
 type LaunchDocument = { schema: int, character: Character, policy: LaunchPolicy, backend: Backend, account: OwnerAccount, embeddings: Embeddings, persistMemory: bool, callerRole: CallerRole, google: GoogleConsent, retention: Retention, environment: List[EnvEntry] }
 pure def chatRole(r: CallerRole): Z::Role = if (r == ChatAsOwner) Z::Owner else Z::User
 pure def characterAdmitted(c: Character): bool = c.nameUnits >= 1 and c.nameUnits <= 50 and not(c.systemBlank)
@@ -193,7 +193,7 @@ pure val docValues = {
     policy: { actionsAllowed: Set("REPLY"), pluginsLoad: List(), productPlugin: NoProductPlugin },
     backend: CloudBackend({ baseUrl: "https://cloud.example", baseUrlShape: HttpsOrigin, smallModel: "", largeModel: "", imageModel: "" }),
     account: SignedIn({ userId: "user1", organizationId: "org1" }), embeddings: NoEmbeddings, persistMemory: false,
-    callerRole: ChatAsUser, google: { gmailChanges: false, calendarEdits: false }, retention: KeepLogs, environment: List() }
+    callerRole: ChatAsUser, google: { gmailChanges: false, calendarEdits: false, driveChanges: false }, retention: KeepLogs, environment: List() }
   Set(good,
     { ...good, backend: NoBackend, account: NoAccount, callerRole: ChatAsOwner, embeddings: LocalEmbeddings({ dimensions: 384 }), retention: PruneLogs({ dayThousandths: 250, maxRowsPerRoom: 200, intervalMinutes: 30 }) },
     { ...good, account: NoAccount, backend: OwnKeyBackend({ baseUrl: "https://own.example/v1", baseUrlShape: HttpsWithPath, smallModel: "small", largeModel: "large" }) },
