@@ -1,0 +1,65 @@
+// spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import { requireConfirmationPromise } from "../src/utils/confirmation.vibe"
+
+const ROOM_ID = "00000000-0000-0000-0000-000000000701" as Memory["roomId"]
+const ENTITY_ID = "00000000-0000-0000-0000-000000000702" as Memory["entityId"]
+
+describe("requireConfirmation unclear reply", () => {
+  it("leaves the pending request untouched on an unclear reply", async () => {
+    const store = new Map<string, unknown>()
+    const runtime = {
+      getCache: async (key: string) => store.get(key),
+      setCache: async (key: string, value: unknown) => {
+        store.set(key, value)
+        return true
+      },
+      deleteCache: async (key: string) => store.delete(key),
+    } as unknown as IAgentRuntime
+    const key = `confirmation:${ROOM_ID}:${ENTITY_ID}:DELETE_NOTES:all`
+    const seeded = {
+      actionName: "DELETE_NOTES",
+      pendingKey: "all",
+      prompt: "Delete every note? Reply yes to confirm.",
+      createdAt: Date.now() - 290_000,
+      ttlMs: 300_000,
+      metadata: { scope: "all" },
+      requestMessageId: "00000000-0000-0000-0000-000000000703",
+    }
+    store.set(key, seeded)
+    let callbacks = 0
+    const say = (id: string, text: string): Memory => ({
+      id: id as Memory["id"],
+      entityId: ENTITY_ID,
+      roomId: ROOM_ID,
+      content: { text },
+    })
+    const unclear = await requireConfirmationPromise({
+      runtime,
+      message: say("00000000-0000-0000-0000-000000000704", "hmm, maybe?"),
+      actionName: "DELETE_NOTES",
+      pendingKey: "all",
+      prompt: "Delete only archived notes? Reply yes to confirm.",
+      metadata: { scope: "archived" },
+      callback: async () => {
+        callbacks += 1
+        return []
+      },
+    })
+    assert.deepStrictEqual(unclear, { status: "pending" })
+    assert.deepStrictEqual(store.get(key), seeded)
+    assert.strictEqual(callbacks, 0)
+    const confirmed = await requireConfirmationPromise({
+      runtime,
+      message: say("00000000-0000-0000-0000-000000000705", "yes"),
+      actionName: "DELETE_NOTES",
+      pendingKey: "all",
+      prompt: "Delete only archived notes? Reply yes to confirm.",
+      metadata: { scope: "archived" },
+    })
+    assert.deepStrictEqual(confirmed, { status: "confirmed", metadata: { scope: "all" } })
+    assert.strictEqual(store.has(key), false)
+  })
+})
