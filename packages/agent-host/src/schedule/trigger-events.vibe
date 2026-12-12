@@ -14,7 +14,7 @@ module node {
     stop(): Promise<void>
   }
 
-  const Id = Schema.String.check(Schema.isMinLength(1))
+  const Id = Schema.String.check(Schema.isPattern(/\S/))
   const messageEvent = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.Struct({ id: Id, metadata: Schema.optional(Schema.Unknown) }) }))
   const raisedByTrigger = Schema.decodeUnknownOption(Schema.Struct({ triggerId: Id }))
 
@@ -40,7 +40,8 @@ module node {
         const event = stopped ? undefined : emitted(payload)
         if (event === undefined) return
         try {
-          for (const triggerId of await target.eventTriggers(name))
+          // One event runs a trigger once, even if the lookup names it twice.
+          for (const triggerId of new Set(await target.eventTriggers(name)))
             enqueue(triggerId, () => target.receiveEvent(triggerId, event.eventId, name, event.byTrigger))
         } catch (cause) {
           runtime.reportError("triggers.events", cause, { name })
