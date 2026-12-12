@@ -102,6 +102,7 @@ function replaceDashboardBlocks(
 
 function stripMarkersFromProse(text: string): string {
   return degradeWidgetBlocks(text)
+    .replace(/(^|\n)\[(?:CONFIG:[@\w][\w@./:-]*|CONNECTOR:[@\w][\w@./:-]*|BACKGROUND)\][ \t]+/g, "$1")
     .replace(DASHBOARD_CONFIG_MARKER_RE, "")
     .replace(DASHBOARD_CONNECTOR_MARKER_RE, "")
     .replace(DASHBOARD_BACKGROUND_MARKER_RE, "")
@@ -131,7 +132,7 @@ function splitCodeFences(text: string): TextSegment[] {
   }
   for (const line of lines) {
     if (fenceMarker === null) {
-      const opening = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line.trimEnd())
+      const opening = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line.trimEnd())
       const marker = opening?.[1]
       const info = opening?.[2] ?? ""
       if (marker && !(marker.startsWith("`") && info.includes("`"))) {
@@ -144,7 +145,7 @@ function splitCodeFences(text: string): TextSegment[] {
       continue
     }
     fence += line
-    const closing = new RegExp(`^[ \\t]{0,3}(${fenceMarker.char === "`" ? "`" : "~"}{${fenceMarker.length},})[ \\t]*$`)
+    const closing = new RegExp(`^ {0,3}(${fenceMarker.char === "`" ? "`" : "~"}{${fenceMarker.length},})[ \\t]*$`)
     if (closing.test(line.trimEnd())) {
       fenceMarker = null
       flushFence()
@@ -172,13 +173,5 @@ export function stripDashboardOnlyMarkers(text: string): string {
   const rendered = segments.map((segment) =>
     segment.fenced ? segment.text : stripMarkersFromProse(segment.text),
   )
-  const first = segments.findIndex((segment) => !segment.fenced)
-  if (first >= 0) rendered[first] = rendered[first].replace(/^\s+/, "")
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    if (!segments[index].fenced) {
-      rendered[index] = rendered[index].replace(/\s+$/, "")
-      break
-    }
-  }
-  return rendered.join("")
+  return rendered.join("").trim()
 }

@@ -21,4 +21,16 @@ it.effect("dashboard markers inside code fences are preserved while prose marker
     stripDashboardOnlyMarkers("```unclosed\n[CONFIG:a]"),
     "```unclosed\n[CONFIG:a]",
   )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("Hi [CONFIG:a]\n```\nx\n```\n"),
+    "Hi\n```\nx\n```",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("```\n[CONFIG:a]\n```\n\nBye"),
+    "```\n[CONFIG:a]\n```\n\nBye",
+  )
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("Example:\n\n\t```text\n\tSome sample\n\nDelivery complete. [BACKGROUND]"),
+    "Example:\n\n\t```text\n\tSome sample\n\nDelivery complete.",
+  )
 })
