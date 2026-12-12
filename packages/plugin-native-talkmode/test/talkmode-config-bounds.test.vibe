@@ -1,0 +1,23 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+import { assert, it } from "@effect/vitest"
+import { TalkSessionRefused, speakTalkMode, startTalkMode, type TalkSession } from "../src/index.vibe"
+
+it.effect('Refuse unreadable talk config and speech directive bounds (spec/nativeTalkmode/index.md, Converse by voice)', effect () => {
+  const session: TalkSession = {
+    conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false,
+  }
+  let calls = 0
+  const port = {
+    start: async () => { calls += 1; return { started: true } },
+    speak: async () => { calls += 1; return { completed: true, interrupted: false, usedSystemTts: false } },
+  } as never
+  const badStart = startTalkMode(session, { config: { silenceWindowMs: Number.NaN, stt: { sampleRate: -1 } } }, port) catch (error) =>
+    error instanceof TalkSessionRefused ? "refused" : "unexpected"
+  const badSpeak = speakTalkMode(session, { text: "hi", directive: { stability: 2 } }, port) catch (error) =>
+    error instanceof TalkSessionRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(badStart, "refused")
+    assert.strictEqual(badSpeak, "refused")
+    assert.strictEqual(calls, 0)
+  })
+})

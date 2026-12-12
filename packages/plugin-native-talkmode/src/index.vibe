@@ -140,6 +140,15 @@ export function forwardBrowserTalkSpeech(
 }
 
 export effect function startTalkMode(session: TalkSession, options?: { config?: TalkModeConfig }, port: TalkModePlugin = TalkMode) {
+  const config = options?.config
+  const silence = config?.silenceWindowMs
+  const sampleRate = config?.stt?.sampleRate
+  if ((silence !== undefined && (!Number.isSafeInteger(silence) || silence < 0 || silence > 60_000)) ||
+      (sampleRate !== undefined && (!Number.isSafeInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000)) ||
+      (config?.sessionKey !== undefined && config.sessionKey.trim() === "") ||
+      (config?.stt?.language !== undefined && config.stt.language.trim() === "")) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
+  }
   if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
   }
@@ -155,7 +164,16 @@ export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin =
 }
 
 export effect function speakTalkMode(session: TalkSession, options: SpeakOptions, port: TalkModePlugin = TalkMode) {
-  if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
+  const directive = options.directive
+  const unit = (value: number | undefined) => value === undefined || (Number.isFinite(value) && value >= 0 && value <= 1)
+  const unreadableDirective = directive !== undefined && (
+    (directive.speed !== undefined && (!Number.isFinite(directive.speed) || directive.speed <= 0)) ||
+    (directive.rateWpm !== undefined && (!Number.isFinite(directive.rateWpm) || directive.rateWpm <= 0)) ||
+    !unit(directive.stability) || !unit(directive.similarity) || !unit(directive.style) ||
+    (directive.seed !== undefined && !Number.isSafeInteger(directive.seed)) ||
+    (directive.latencyTier !== undefined && (!Number.isSafeInteger(directive.latencyTier) || directive.latencyTier < 0))
+  )
+  if (options.text.trim() === "" || unreadableDirective || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
   return try callTalkMode("speak", SpeakReply, () => port.speak(options))
