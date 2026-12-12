@@ -8,6 +8,7 @@ import {
   signalChatListScreen,
   signalConversationScreen,
   signalProposalDeepLink,
+    SignalSafetyNumberWire,
   type SignalAccountReply,
   type SignalAccountTransport,
 } from "../src/index.vibe"
@@ -236,4 +237,21 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
     assert.strictEqual(marked, true)
     assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
 })
+})
+
+
+it.effect("Signal safety number wire requires exactly 60 digits (spec/signal/conversation.md, \"A conversation holds its kind, membership, request and safety states, read state, disappearing timer, reply target, delete review and change attempt\")", effect () => {
+    const decode = Schema.decodeUnknownOption(SignalSafetyNumberWire)
+    const valid = decode({ chat: "aci:alice", digits60: "0".repeat(60), fingerprint: "fp", state: "Verified" })
+    const blank = decode({ chat: "aci:alice", digits60: "", fingerprint: "fp", state: "Verified" })
+    const short = decode({ chat: "aci:alice", digits60: "123", fingerprint: "fp", state: "Verified" })
+    const letters = decode({ chat: "aci:alice", digits60: "a".repeat(60), fingerprint: "fp", state: "Verified" })
+    const long = decode({ chat: "aci:alice", digits60: "0".repeat(61), fingerprint: "fp", state: "Verified" })
+    try Effect.try(() => {
+      assert.isTrue(Option.isSome(valid))
+      assert.isTrue(Option.isNone(blank))
+      assert.isTrue(Option.isNone(short))
+      assert.isTrue(Option.isNone(letters))
+      assert.isTrue(Option.isNone(long))
+  })
 })
