@@ -1,0 +1,81 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { chunkMarkdownTextOrThrow } from "../src/markdown/chunk.vibe"
+
+function unwrapFenceChunks(chunks: readonly string[], openLine: string, closeLine = "```"): string {
+  return chunks
+    .map((chunk) => {
+      assert.isTrue(chunk.startsWith(`${openLine}\n`), `expected chunk to open with ${openLine}: ${JSON.stringify(chunk)}`)
+      assert.isTrue(chunk.endsWith(`\n${closeLine}`), `expected chunk to close with ${closeLine}: ${JSON.stringify(chunk)}`)
+      return chunk.slice(openLine.length + 1, chunk.length - closeLine.length - 1)
+    })
+    .join("\n")
+}
+
+it("chunkMarkdownText preserves leading indentation when splitting a fenced Python block across chunks (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const code = [
+    "def format_total(items):",
+    "    subtotal = sum(items)",
+    "    tax = subtotal * 0.08",
+    "    return f\"{subtotal + tax:.2f}\"",
+  ].join("\n")
+  const markdown = `\`\`\`python\n${code}\n\`\`\``
+
+  const chunks = chunkMarkdownTextOrThrow(markdown, 50)
+  assert.isAbove(chunks.length, 1)
+  for (const chunk of chunks) {
+    assert.isAtMost(chunk.length, 50)
+  }
+  assert.strictEqual(
+    chunks[1],
+    [
+      "```python",
+      "    subtotal = sum(items)",
+      "```",
+    ].join("\n"),
+  )
+  assert.strictEqual(unwrapFenceChunks(chunks, "```python"), code)
+})
+
+it("chunkMarkdownText preserves leading tabs at a split fence boundary (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const tabbed = [
+    "func add(a, b int) int {",
+    "\treturn a + b",
+    "}",
+  ].join("\n")
+  const tabbedChunks = chunkMarkdownTextOrThrow(`\`\`\`go\n${tabbed}\n\`\`\``, 36)
+  assert.isAbove(tabbedChunks.length, 1)
+  for (const chunk of tabbedChunks) {
+    assert.isAtMost(chunk.length, 36)
+  }
+  assert.strictEqual(unwrapFenceChunks(tabbedChunks, "```go"), tabbed)
+})
+
+it("chunkMarkdownText preserves a blank line at a split fence boundary (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const withBlankLine = [
+    "alpha = 1",
+    "",
+    "beta = 2",
+  ].join("\n")
+  const blankChunks = chunkMarkdownTextOrThrow(`\`\`\`py\n${withBlankLine}\n\`\`\``, 19)
+  assert.isAbove(blankChunks.length, 1)
+  for (const chunk of blankChunks) {
+    assert.isAtMost(chunk.length, 19)
+  }
+  assert.strictEqual(unwrapFenceChunks(blankChunks, "```py"), withBlankLine)
+})
+
+it("chunkMarkdownText preserves a space at a mid-line fence split and still trims prose separators outside fences (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const longLine = "const msg = \"hello world\""
+  const fenceChunks = chunkMarkdownTextOrThrow(`\`\`\`txt\n${longLine}\n\`\`\``, 22)
+  assert.isAbove(fenceChunks.length, 1)
+  for (const chunk of fenceChunks) {
+    assert.isAtMost(chunk.length, 22)
+  }
+  const reconstructedLine = fenceChunks
+    .map((chunk) => chunk.slice("```txt\n".length, chunk.length - "\n```".length))
+    .join("")
+  assert.strictEqual(reconstructedLine, longLine)
+
+  assert.deepStrictEqual(chunkMarkdownTextOrThrow("alpha beta gamma", 10), ["alpha", "beta gamma"])
+})
