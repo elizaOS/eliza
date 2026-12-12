@@ -70,7 +70,10 @@ const snapshotAllowanceSchema = Schema.Struct({
   clawedBack: micros,
   periodStart: millis,
   resetsAt: millis
-})
+}).check(Schema.makeFilter((allowance) =>
+  allowance.available + allowance.reserved + allowance.settled + allowance.expired + allowance.clawedBack
+    === allowance.granted + allowance.adjustment
+  && (allowance.state === "open" || allowance.available === 0)))
 
 const billingSnapshotSchema = Schema.Struct({
   schemaVersion: Schema.Literal(3),
