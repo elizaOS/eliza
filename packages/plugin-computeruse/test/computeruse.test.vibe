@@ -588,6 +588,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(decoded?.width, 32)
         assert.strictEqual(hamming(hashA, hashA), 0)
         assert.ok(hamming(hashA, hashB) > 0)
+        assert.strictEqual(hamming(-1n, 0n), 1)
+        assert.strictEqual(hamming(-8n, 0n), 1)
         assert.ok(dirty.length > 0 && coalesced !== null)
         assert.strictEqual(first.changed, true)
         assert.strictEqual(dup.changed, false)
