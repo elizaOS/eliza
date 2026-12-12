@@ -21,6 +21,7 @@ export function checkedWorkflowRequest(request: WorkflowRequest, current: boolea
 }
 
 const Identifier = Schema.NonEmptyString
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 const Once = { triggerType: Schema.Literal("once"), scheduledAtIso: Schema.NonEmptyString }
 const Recurring = { triggerType: Schema.Literal("cron"), cronExpression: Schema.NonEmptyString }
@@ -44,10 +45,10 @@ export type PromptTiming = TimingOf<Prompt>
 
 export schema ScheduledTask {
   readonly taskId: Identifier
-  readonly kind: string
+  readonly kind: NonBlank
   readonly ownerVisible: boolean
   readonly promptInstructions: string
-  readonly state: { readonly status: string; readonly firedAt?: string; readonly lastDecisionLog?: string }
+  readonly state: { readonly status: NonBlank; readonly firedAt?: string; readonly lastDecisionLog?: string }
   readonly trigger: { readonly kind: "once" | "cron" | "manual"; readonly atIso?: string; readonly expression?: string; readonly tz?: string }
 }
 
