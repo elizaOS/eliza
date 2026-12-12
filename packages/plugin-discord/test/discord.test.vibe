@@ -429,6 +429,11 @@ describe("Route Discord messages and commands through the account that received 
       { dmPolicy: "pairing", dmAllowFrom: ["123456789012345678"], shouldIgnoreDirectMessages: false },
       { id: "999999999999999991", username: "admin-in-pairing" },
     ))
+    const dmBlankOnlyBlocked = try promise(() => checkDiscordDmAccess(
+      runtime,
+      { dmPolicy: "allowlist", dmAllowFrom: [" "], shouldIgnoreDirectMessages: false },
+      { id: "777777777777777777", username: "unknown-blank-allowlist" },
+    ))
     const addressed = isDiscordUserAddressed(
       { content: "hey <@111111111111111111> check this", mentions: { users: new Map() } as never, reference: null },
       "111111111111111111",
@@ -454,8 +459,8 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
       assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
       assert.isTrue(prefixedNameAllowed)
-      assert.isNull(blankOnlyList)
-      assert.isTrue(blankOnlyAllowed)
+      assert.isNotNull(blankOnlyList)
+      assert.isFalse(blankOnlyAllowed)
       assert.isFalse(ineffectiveAllowed)
       assert.isFalse(emptyCandidateAllowed)
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
@@ -470,6 +475,7 @@ describe("Route Discord messages and commands through the account that received 
       assert.isFalse(dmBlocked.allowed)
       assert.isFalse(adminBlockedInAllowlist.allowed)
       assert.isTrue(adminAllowedInPairing.allowed)
+      assert.isFalse(dmBlankOnlyBlocked.allowed)
       assert.isTrue(addressed)
       assert.strictEqual(storedEntry?.userId, "123456789012345678")
       assert.isFalse(ssrfLoopback)
