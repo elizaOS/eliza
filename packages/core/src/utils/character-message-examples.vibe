@@ -53,6 +53,13 @@ function extractLikelyJson(input: string): string {
   return withoutFences
 }
 
+function firstNonBlankString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value
+  }
+  return undefined
+}
+
 function normalizeSpeakerName(
   rawName: unknown,
   fallbackAgentName: string,
@@ -115,8 +122,8 @@ function normalizeConversation(
     const contentRecord = record.content && typeof record.content === "object"
       ? (record.content as Content)
       : null
-    const textSource = contentRecord?.text ?? record.text ?? record.message ?? record.content
-    const text = typeof textSource === "string" ? textSource.trim() : ""
+    const textSource = firstNonBlankString(contentRecord?.text, record.text, record.message, record.content)
+    const text = textSource?.trim() ?? ""
     if (!text) continue
 
     const actions = Array.isArray(contentRecord?.actions)
@@ -126,7 +133,7 @@ function normalizeConversation(
       : undefined
 
     const name = normalizeSpeakerName(
-      record.name ?? record.user ?? record.speaker ?? record.role,
+      firstNonBlankString(record.name, record.user, record.speaker, record.role),
       fallbackAgentName,
       options,
     )

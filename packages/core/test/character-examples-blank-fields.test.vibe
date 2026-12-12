@@ -1,0 +1,20 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterMessageExamples } from "../src/utils/character-message-examples.vibe"
+
+it('normalizeCharacterMessageExamples falls through blank text and speaker fields to the next populated field (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const groups = normalizeCharacterMessageExamples([
+    [
+      { content: { text: "" }, text: "hello from the text field", name: "", user: "user" },
+      { content: { text: "   " }, message: "hello from the message field", name: "  ", speaker: "assistant" },
+      { content: { text: "direct text" }, name: "Agent" },
+    ],
+  ], "Agent")
+  assert.deepStrictEqual(groups, [{
+    examples: [
+      { name: "{{user1}}", content: { text: "hello from the text field" } },
+      { name: "Agent", content: { text: "hello from the message field" } },
+      { name: "Agent", content: { text: "direct text" } },
+    ],
+  }])
+})
