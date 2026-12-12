@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { resolveLogPrefix } from "../src/utils/log-prefix.vibe"
+
+it.effect("a configured name cannot forge extra log-prefix brackets or lines (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")", () =>
+  effect {
+    const before = process.env.APP_CLI_NAME
+    process.env.APP_CLI_NAME = "x]\n[forged"
+    assert.strictEqual(resolveLogPrefix(), "[xforged]")
+    process.env.APP_CLI_NAME = "]\n["
+    const fallen = resolveLogPrefix()
+    assert.strictEqual(fallen.includes("\n"), false)
+    if (before === undefined) delete process.env.APP_CLI_NAME
+    else process.env.APP_CLI_NAME = before
+  })
