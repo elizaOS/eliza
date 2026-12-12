@@ -326,3 +326,13 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [], sequence: 0 })._tag === "Some")
   })
 })
+
+it.effect('refuses a Slack wire naming no account, draft, or uploaded file (spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces")', effect () => {
+  const account = { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "U1", userName: "ana" }
+  const draft = { id: "d-1", accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general", text: "ship it", revision: 1, phase: "open" }
+  const uploaded = { ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1" }
+  assert.isTrue(Schema.decodeUnknownOption(SlackAccountWire)(account)._tag === "Some")
+  assert.isTrue(Schema.decodeUnknownOption(SlackAccountWire)({ ...account, accountId: "   " })._tag === "None")
+  assert.isTrue(Schema.decodeUnknownOption(SlackDraftWire)({ ...draft, id: " " })._tag === "None")
+  assert.isTrue(Schema.decodeUnknownOption(SlackUploadedFileWire)({ ...uploaded, fileId: " " })._tag === "None")
+})
