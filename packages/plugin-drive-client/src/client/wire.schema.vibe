@@ -1,6 +1,8 @@
 // spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
 
 const Text = Schema.String
+const NamedText = Schema.String.check(Schema.isPattern(/\S/))
+const uniqueById = Schema.makeFilter((entries: ReadonlyArray<{ readonly id: string }>) => new Set(entries.map((entry) => entry.id)).size === entries.length)
 const Texts = Schema.Array(Schema.String)
 const OptNullText = Schema.optionalKey(Schema.NullOr(Text))
 const OptBool = Schema.optionalKey(Schema.Boolean)
@@ -13,14 +15,14 @@ export const DriveConnectionWire = Schema.Struct({
   configured: Schema.Boolean,
   connected: Schema.Boolean,
   reason: Text,
-  identity: Schema.NullOr(Schema.Struct({ email: Text, name: Schema.optionalKey(Schema.NullOr(Text)) })),
+  identity: Schema.NullOr(Schema.Struct({ email: NamedText, name: Schema.optionalKey(Schema.NullOr(Text)) })),
   grantedCapabilities: Texts,
   connectionId: Schema.NullOr(Text),
 })
 
 export const DriveAccountsWire = Schema.Array(DriveConnectionWire)
 
-export const DriveConnectWire = Schema.Struct({ authUrl: Text })
+export const DriveConnectWire = Schema.Struct({ authUrl: NamedText })
 
 export const DriveDisconnectWire = Schema.Struct({ ok: Schema.Literal(true) })
 
@@ -85,7 +87,7 @@ export const DriveFileWire = Schema.Struct({
 export const DriveFileEnvelopeWire = Schema.Struct({ file: DriveFileWire })
 
 export const DriveFileListWire = Schema.Struct({
-  files: Schema.Array(DriveFileWire),
+  files: Schema.Array(DriveFileWire).check(uniqueById),
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
   incompleteSearch: OptBool,
 })
@@ -114,7 +116,7 @@ export const DriveSharedDriveWire = Schema.Struct({
 })
 
 export const DriveSharedDriveListWire = Schema.Struct({
-  drives: Schema.Array(DriveSharedDriveWire),
+  drives: Schema.Array(DriveSharedDriveWire).check(uniqueById),
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
@@ -154,14 +156,14 @@ export const DrivePermissionWire = Schema.Struct({
 export const DrivePermissionEnvelopeWire = Schema.Struct({ permission: DrivePermissionWire })
 
 export const DrivePermissionsListWire = Schema.Struct({
-  permissions: Schema.Array(DrivePermissionWire),
+  permissions: Schema.Array(DrivePermissionWire).check(uniqueById),
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
 export const DriveAccessProposalWire = Schema.Struct({
-  proposalId: Text,
-  fileId: Text,
-  requesterEmailAddress: Text,
+  proposalId: NamedText,
+  fileId: NamedText,
+  requesterEmailAddress: NamedText,
   recipientEmailAddress: OptNullText,
   requestMessage: OptNullText,
   createTime: OptNullText,
@@ -172,7 +174,7 @@ export const DriveAccessProposalWire = Schema.Struct({
 })
 
 export const DriveAccessProposalsListWire = Schema.Struct({
-  accessProposals: Schema.Array(DriveAccessProposalWire),
+  accessProposals: Schema.Array(DriveAccessProposalWire).check(Schema.makeFilter((entries: ReadonlyArray<{ readonly proposalId: string }>) => new Set(entries.map((entry) => entry.proposalId)).size === entries.length)),
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
@@ -209,7 +211,7 @@ export const DriveCommentWire = Schema.Struct({
 export const DriveCommentEnvelopeWire = Schema.Struct({ comment: DriveCommentWire })
 
 export const DriveCommentsListWire = Schema.Struct({
-  comments: Schema.Array(DriveCommentWire),
+  comments: Schema.Array(DriveCommentWire).check(uniqueById),
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
@@ -226,7 +228,7 @@ export const DriveRevisionWire = Schema.Struct({
 export const DriveRevisionEnvelopeWire = Schema.Struct({ revision: DriveRevisionWire })
 
 export const DriveRevisionsListWire = Schema.Struct({
-  revisions: Schema.Array(DriveRevisionWire),
+  revisions: Schema.Array(DriveRevisionWire).check(uniqueById),
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
@@ -260,7 +262,7 @@ export const DriveDownloadPayloadWire = Schema.Struct({
 })
 
 export const DriveResumableSessionWire = Schema.Struct({
-  sessionToken: Text,
+  sessionToken: NamedText,
   totalBytes: Schema.Number,
   chunkQuantum: Schema.Number,
   maxChunkBytes: Schema.Number,
@@ -281,7 +283,7 @@ export const DriveDocEnvelopeWire = Schema.Struct({
 })
 
 export const DriveDocBatchUpdateWire = Schema.Struct({
-  documentId: Text,
+  documentId: NamedText,
   writeControl: Schema.optionalKey(Schema.NullOr(Schema.Struct({
     requiredRevisionId: OptNullText,
     targetRevisionId: OptNullText,
@@ -296,20 +298,20 @@ export const DriveSheetEnvelopeWire = Schema.Struct({
 const SheetCellWire = Schema.NullOr(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
 
 export const DriveSheetValueRangeWire = Schema.Struct({
-  range: Text,
+  range: NamedText,
   majorDimension: Schema.optionalKey(Schema.Literals(["ROWS", "COLUMNS"])),
   values: Schema.optionalKey(Schema.Array(Schema.Array(SheetCellWire))),
 })
 
 export const DriveSheetValuesGetWire = Schema.Struct({
-  spreadsheetId: Schema.optionalKey(Text),
+  spreadsheetId: Schema.optionalKey(NamedText),
   valueRanges: Schema.optionalKey(Schema.Array(DriveSheetValueRangeWire)),
-  range: Schema.optionalKey(Text),
+  range: Schema.optionalKey(NamedText),
   values: Schema.optionalKey(Schema.Array(Schema.Array(SheetCellWire))),
 })
 
 export const DriveSheetValuesUpdateWire = Schema.Struct({
-  spreadsheetId: Text,
+  spreadsheetId: NamedText,
   updatedRange: OptNullText,
   updatedRows: OptNum,
   updatedColumns: OptNum,
@@ -317,18 +319,18 @@ export const DriveSheetValuesUpdateWire = Schema.Struct({
 })
 
 export const DriveSheetValuesAppendWire = Schema.Struct({
-  spreadsheetId: Text,
+  spreadsheetId: NamedText,
   tableRange: OptNullText,
   updates: Schema.optionalKey(Schema.NullOr(DriveSheetValuesUpdateWire)),
 })
 
 export const DriveSheetValuesClearWire = Schema.Struct({
-  spreadsheetId: Text,
+  spreadsheetId: NamedText,
   clearedRange: OptNullText,
 })
 
 export const DriveSheetBatchUpdateWire = Schema.Struct({
-  spreadsheetId: Text,
+  spreadsheetId: NamedText,
   replies: Schema.optionalKey(Schema.Array(AnyRecord)),
 })
 
@@ -350,7 +352,7 @@ export const DriveSlideThumbnailWire = Schema.Struct({
 })
 
 export const DriveSlideBatchUpdateWire = Schema.Struct({
-  presentationId: Text,
+  presentationId: NamedText,
   writeControl: Schema.optionalKey(Schema.NullOr(Schema.Struct({
     requiredRevisionId: OptNullText,
     targetRevisionId: OptNullText,

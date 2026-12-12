@@ -1,0 +1,18 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"
+import { assert, it } from "@effect/vitest"
+import { DriveConnectWire, DriveConnectionWire, DriveFileListWire, DriveSheetValuesUpdateWire } from "../src/client/wire.schema.vibe"
+
+it.effect('Refuse a Drive connection, sheet, or list naming nothing or one entry twice (spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts")', effect () => {
+  const connection = { configured: true, connected: true, reason: "ok", identity: { email: "owner@example.com" }, grantedCapabilities: ["google.drive.read"], connectionId: "conn-1" }
+  const file = { id: "file-1", name: "Notes", mimeType: "text/plain" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(DriveConnectionWire)(connection)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveConnectionWire)({ ...connection, identity: { email: " " } })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveConnectWire)({ authUrl: "https://example.com/auth" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveConnectWire)({ authUrl: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveSheetValuesUpdateWire)({ spreadsheetId: "sheet-1" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveSheetValuesUpdateWire)({ spreadsheetId: "" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DriveFileListWire)({ files: [file] })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DriveFileListWire)({ files: [file, file] })._tag, "None")
+  })
+})
