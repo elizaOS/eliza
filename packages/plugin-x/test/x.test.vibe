@@ -664,6 +664,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               { id: "9", text: "plain" },
               { media: [{ media_key: "orphan", type: "photo", url: "https://pbs.twimg.com/m.jpg" }] },
             )
+            const parsedBadDate = parseTweetV2ToV1({ id: "10", text: "plain", created_at: "not-a-date" })
 
             try Effect.try(() => {
               assert.strictEqual((cycleErr as { code?: string }).code, "X_TIMELINE_PAGINATION_CURSOR_REPEATED")
@@ -677,6 +678,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(searchRes.tweets[0]?.photos[0]?.id, "m1")
               assert.strictEqual(searchRes.tweets[0]?.poll?.id, "p1")
               assert.strictEqual(parsedNoMedia.photos.length, 0)
+              assert.strictEqual(parsedBadDate.timestamp, undefined)
               assert.strictEqual(mentions.length, 1)
               assert.strictEqual(getEpochMs(-5), undefined)
               assert.strictEqual(getEpochMs(Number.NaN), undefined)
