@@ -107,10 +107,13 @@ function getActionResultReference(
 
 function formatCompleteActionResultText(
   text: string,
-  reference?: string,
+reference: string | undefined,
+  label: "Full output" | "Full error",
 ): string {
   const trimmed = text.trim()
-  return reference ? `${trimmed}\n\nFull output: ${reference}` : trimmed
+  if (!reference) return trimmed
+  const suffix = `\n\n${label}: ${reference}`
+  return trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`
 }
 
 export function collectActionResultSizeWarnings(
@@ -157,12 +160,12 @@ export function trimActionResultForPromptState<T extends ActionResult>(
   }
 
   const text = typeof result.text === "string"
-    ? formatCompleteActionResultText(result.text, textReference)
+    ? formatCompleteActionResultText(result.text, textReference, "Full output")
     : result.text
   const errorText = stringifyActionResultError(result.error)
   const error = errorText === undefined
     ? result.error
-    : formatCompleteActionResultText(errorText, errorReference)
+    : formatCompleteActionResultText(errorText, errorReference, "Full error")
 
   return {
     ...result,
