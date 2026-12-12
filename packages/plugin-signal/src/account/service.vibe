@@ -1,4 +1,4 @@
-// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
 import type {
   Account,
   SignalAccountEvent,
@@ -782,6 +782,8 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
     if (stop !== undefined) Effect.try(() => stop()) catch () => undefined
   }
 
+  effect function stopSync(): void!! { try stopListening(); try notifySession(false) }
+
   effect function handleRevocation(credentialRev: number): void!! {
     const moved = machine.send({ type: "revoked", credentialRev }, From.service) catch () => undefined
     if (moved !== undefined) {
@@ -856,7 +858,7 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
   effect function settleEffects(moved: Proven<AccountMoved, "signal__account", AccountEvent>): void!! {
     for (const eff of moved.out) {
       if (eff.tag === "StartSync") { fileReceipt("signal__account", eff.tag, moved); try notifySession(true); try startListening() }
-      else if (eff.tag === "StopSync") { fileReceipt("signal__account", eff.tag, moved); try stopListening(); try notifySession(false) }
+      else if (eff.tag === "StopSync") { fileReceipt("signal__account", eff.tag, moved); try stopSync() }
       else if (eff.tag === "WipeLocal") {
         tryPromise(() => wipeSessionFile(host.sessionFile)) catch () => undefined
         try Ref.set(profileRef, undefined); try Ref.set(devicesRef, []); try Ref.set(qrUriRef, undefined); try Ref.set(sasCodeRef, undefined); try Ref.set(recoveryPhoneRef, undefined)
@@ -1005,7 +1007,7 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
       if (done !== undefined) try settleEffects(done)
       try publishStatus()
     },
-    effect close() { try stopListening(); if (host.api !== undefined) tryPromise(() => host.api!.close()) catch () => undefined },
+    effect close() { try stopSync(); if (host.api !== undefined) tryPromise(() => host.api!.close()) catch () => undefined },
     effect front(chat) { try Ref.set(frontRef, chat); try notices.frontChatChanged(chat, try Clock.currentTimeMillis) },
     effect onSession(listener) { sessionListeners.push(listener) },
     effect onInbound(listener) { inboundListeners.push(listener) },

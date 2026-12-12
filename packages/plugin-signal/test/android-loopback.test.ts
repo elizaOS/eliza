@@ -29,6 +29,10 @@ interface MockBridgeServer {
     failDisconnect: boolean
     failNextSendMediaIncomplete: boolean
     chatUnread: number
+    failChatList?: boolean
+    incompleteVerification?: boolean
+    safetyState?: "Changed" | "Verified"
+    requestState?: "PendingRequest" | "Blocked" | "Accepted"
   }
   readonly close: () => Promise<void>
 }
@@ -153,7 +157,29 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
         })
         return
       }
+      if (req.method === "GET" && path === "/events" && state.safetyState !== undefined) {
+        const after = new URLSearchParams(query).get("after")
+        sendJson(200, { events: after === "0" ? [{ seq: 1, type: "safety", chatId: PEER_UUID, state: state.safetyState }] : [] })
+        return
+      }
+      if (req.method === "GET" && path === `/safety-number/${PEER_UUID}` && state.safetyState !== undefined) {
+        sendJson(200, { digits60: "1".repeat(60), state: state.safetyState })
+        return
+      }
+      if (req.method === "POST" && path === `/safety-number/${PEER_UUID}/verify` && state.safetyState !== undefined) {
+        if (state.incompleteVerification) {
+          sendJson(200, { ok: true })
+          return
+        }
+        state.safetyState = "Verified"
+        sendJson(200, { digits60: "1".repeat(60), state: state.safetyState })
+        return
+      }
       if (req.method === "GET" && path === "/chats") {
+        if (state.failChatList) {
+          sendJson(503, { ok: false, code: "LIST_UNAVAILABLE" })
+          return
+        }
         sendJson(200, {
           ok: true,
           chats: [...bridgeFillerChats(chatCount - 1), {
@@ -165,6 +191,8 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
             lastMessage: "See attached",
             lastMessageAt: 1700000005000,
             unreadCount: state.chatUnread,
+            safetyState: state.safetyState,
+            requestState: state.requestState,
           }],
         })
         return
@@ -398,6 +426,94 @@ it('keeps a locally created loopback chat visible when the bridge list is full (
 })
 
 describe("Android loopback Signal bridge adapter", () => {
+  it('honors safety events before chat loading and fresh restrictions after approval (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+    const bridge = await startMockAlphaSignalBridge("")
+    const dir = mkdtempSync(join(tmpdir(), "eliza-signal-rotation-"))
+    const open = () => createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000, { stateFile: join(dir, "state.json") })
+    let api = open()
+    const signal = new AbortController().signal
+    const chat = `aci:${PEER_UUID}`
+    const refresh = () => api.chats({ filter: "all", query: "", cursor: "", limit: 10 }, signal)
+    const outcome = (attempt: Promise<unknown>) => attempt.then(
+      () => "allowed",
+      (error: unknown) => {
+        if (error instanceof SignalWireError) return error.code
+        throw error
+      },
+    )
+    const send = (text: string) => outcome(api.send(chat, text, text, [], signal))
+    try {
+      bridge.state.connected = true
+      bridge.state.aci = OWNER_UUID
+      bridge.state.deviceId = 2
+      bridge.state.safetyState = "Changed"
+      await api.restore("", signal)
+      const changed = Promise.withResolvers<void>()
+      const stop = await api.listen((event) => {
+        if (event.kind === "safety" && event.chat === chat && event.state === "Changed") changed.resolve()
+      })
+      await changed.promise
+      stop()
+      const cold = await send("cold")
+      await api.close()
+      api = open()
+      await api.restore("", signal)
+      const restored = await send("restored")
+      await api.verifySafetyNumber(chat, signal)
+      bridge.state.safetyState = "Changed"
+      const rotated = await refresh()
+      const staleVerification = await send("stale verification")
+      await api.verifySafetyNumber(chat, signal)
+      bridge.state.safetyState = "Changed"
+      await api.safetyNumber(chat, signal)
+      const changedNumber = await send("changed number")
+      bridge.state.incompleteVerification = true
+      const incomplete = await outcome(api.verifySafetyNumber(chat, signal))
+      const unconfirmed = await send("unconfirmed")
+      bridge.state.incompleteVerification = false
+      await api.verifySafetyNumber(chat, signal)
+      await api.close()
+      api = open()
+      await api.restore("", signal)
+      bridge.state.requestState = "PendingRequest"
+      bridge.state.failChatList = true
+      const unavailable = await outcome(api.chat(chat, signal))
+      const unavailableCreation = await outcome(api.createChat(chat, "Alice", signal))
+      const unavailableSend = await send("unavailable")
+      bridge.state.failChatList = false
+      const incoming = await api.createChat(chat, "Alice", signal)
+      const pending = await refresh()
+      const request = await send("pending")
+      const unread = await api.markRead(chat, 1, signal)
+      bridge.state.requestState = "Accepted"
+      await refresh()
+      const awaitingOwner = await send("awaiting owner")
+      await api.respondRequest(chat, "accept", signal)
+      const accepted = await send("approved")
+      bridge.state.requestState = "Blocked"
+      await refresh()
+      const blocked = await send("blocked")
+      assert.deepStrictEqual({
+        cold, restored, safety: rotated.chats[0]?.safetyState, staleVerification, changedNumber, requests: pending.requests,
+        incomplete, unconfirmed, unavailable, unavailableCreation, unavailableSend, incoming: incoming.requestState,
+        request, awaitingOwner, accepted, blocked, readUpTo: unread.readUpTo,
+        receipts: bridge.requests.filter((r) => r.path === "/read").length,
+        sent: bridge.requests.filter((r) => r.path === "/send").map((r) => r.body?.text),
+      }, {
+        cold: "SAFETY_NUMBER_CHANGED", restored: "SAFETY_NUMBER_CHANGED", safety: "Changed", staleVerification: "SAFETY_NUMBER_CHANGED", changedNumber: "SAFETY_NUMBER_CHANGED", requests: 1,
+        incomplete: "SAFETY_VERIFY_FAILED", unconfirmed: "SAFETY_NUMBER_CHANGED",
+        unavailable: "LIST_UNAVAILABLE", unavailableCreation: "LIST_UNAVAILABLE", unavailableSend: "LIST_UNAVAILABLE",
+        incoming: "PendingRequest", request: "REQUEST_NOT_ACCEPTED", awaitingOwner: "REQUEST_NOT_ACCEPTED",
+        accepted: "allowed", blocked: "REQUEST_NOT_ACCEPTED", readUpTo: 0, receipts: 0,
+        sent: ["approved"],
+      })
+    } finally {
+      await api.close()
+      await bridge.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('a refused reaction, edit or delete-for-everyone must not apply locally (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
     const originalFetch = globalThis.fetch
     let status = 200
