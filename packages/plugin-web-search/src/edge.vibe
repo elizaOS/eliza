@@ -97,7 +97,8 @@ module node {
   function decodedStrings(text: string): string[] {
     const strings: string[] = []
     try {
-      JSON.parse(text, (_key, value) => {
+      JSON.parse(text, (key, value) => {
+        if (key !== "") strings.push(key)
         if (typeof value === "string") strings.push(value)
         return value
       })
@@ -136,6 +137,7 @@ module node {
         const scalarRecord: Record<string, unknown> = {}
         let recordContainsUnsafeUrl = false
         for (const [key, item] of Object.entries(record)) {
+          if (containsUnsafeHttpUrl(key)) recordContainsUnsafeUrl = true
           if (SOURCE_URL_KEYS.has(key)) {
             const parsed = publicHttpUrl(item)
             if (parsed) {
