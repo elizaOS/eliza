@@ -426,7 +426,10 @@ export function sanitizeTopic(topic: string): string {
     .replace(/[\r\n\t]+/gu, " ")
     .replace(/["`\\]/gu, "")
     .trim()
-  return cleaned.slice(0, 64)
+  const bounded = cleaned.slice(0, 64)
+  return bounded.length === 64 && bounded.charCodeAt(63) >= 0xd800 && bounded.charCodeAt(63) <= 0xdbff
+    ? bounded.slice(0, 63)
+    : bounded
 }
 
 module node {
