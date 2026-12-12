@@ -12,6 +12,7 @@ import {
   notesAudioCustodySession,
   notesListFilterSession,
   notesViewController,
+  noteOriginTitle,
   openPreviousNotes,
   planAudioRetention,
   resetFixtureDraft,
@@ -238,6 +239,7 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.strictEqual(unconfirmed, "RetentionUnknown")
     assert.strictEqual(retiredRefused, "RetainRefused")
     assert.strictEqual(clipped.length, 149_999)
+    assert.strictEqual(noteOriginTitle({ title: `${"a".repeat(119)}\uD83D\uDE00` }), "a".repeat(119))
     assert.strictEqual(trashed?.activeOp, 1)
     assert.isFalse(purged?.hasAudio)
     assert.isFalse(purged?.transcript)
