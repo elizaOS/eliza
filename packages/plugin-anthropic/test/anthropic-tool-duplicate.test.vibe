@@ -1,0 +1,23 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readToolChoice, readToolSet } from "../src/tools.vibe"
+
+it('Refuse a tool set naming one tool twice or naming it blank (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  const tool = (name: string) => ({ name, inputSchema: { type: "object" } })
+  assert.strictEqual(readToolSet([tool("search"), tool("fetch")] as never)?.length, 2)
+  let duplicateRefused = false
+  try {
+    readToolSet([tool("search"), tool("search")] as never)
+  } catch {
+    duplicateRefused = true
+  }
+  assert.strictEqual(duplicateRefused, true)
+  let blankRefused = false
+  try {
+    readToolSet([tool("   ")] as never)
+  } catch {
+    blankRefused = true
+  }
+  assert.strictEqual(blankRefused, true)
+  assert.strictEqual(readToolChoice({ type: "tool", name: "  " } as never), undefined)
+})

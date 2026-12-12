@@ -328,6 +328,12 @@ export effect function readToolSetEffect(
     }
     const nameField = try readOwnDataDescriptor(rawTool, "name", "ANTHROPIC_UNSAFE_TOOL_FIELD", "name")
     const name = nameField.present && typeof nameField.value === "string" ? nameField.value : ""
+    if (name.trim() === "" && name !== "") {
+      throw new ElizaError("[Anthropic] Native tool name is blank.", {
+        code: "ANTHROPIC_INVALID_TOOL_ENTRY",
+        severity: "ephemeral",
+      })
+    }
     if (name) {
       sawNamedTool = true
       const parametersField = try readOwnDataDescriptor(rawTool, "parameters", "ANTHROPIC_UNSAFE_TOOL_FIELD", "parameters")
@@ -347,6 +353,12 @@ export effect function readToolSetEffect(
       const sanitizedName = toWellFormedUnicode(name)
       const sanitizedSchema = try sanitizeDeepEffect(rawSchema)
       const claimed = try claimKey(sanitizedName, name)
+      if (byKey.has(claimed)) {
+        throw new ElizaError("[Anthropic] Native tool set names one tool twice.", {
+          code: "ANTHROPIC_TOOL_NAME_COLLISION",
+          severity: "ephemeral",
+        })
+      }
       const explicitCache = isRecord(providerOptionsField.value)
         ? readExplicitCacheControl({ providerOptions: providerOptionsField.value })
         : undefined
@@ -423,14 +435,14 @@ export function readToolChoice(value: GenerateTextParams["toolChoice"]): Anthrop
   }
   if (!isRecord(value)) return undefined
   const rec = value as Record<string, unknown>
-  if (rec.type === "tool" && typeof rec.name === "string") {
-    return { type: "tool", name: toWellFormedUnicode(rec.name) }
+  if (rec.type === "tool" && typeof rec.name === "string" && rec.name.trim() !== "") {
+    return { type: "tool", name: toWellFormedUnicode(rec.name.trim()) }
   }
-  if (rec.type === "function" && isRecord(rec.function) && typeof rec.function.name === "string") {
-    return { type: "tool", name: toWellFormedUnicode(rec.function.name) }
+  if (rec.type === "function" && isRecord(rec.function) && typeof rec.function.name === "string" && rec.function.name.trim() !== "") {
+    return { type: "tool", name: toWellFormedUnicode(rec.function.name.trim()) }
   }
-  return typeof rec.name === "string"
-    ? { type: "tool", name: toWellFormedUnicode(rec.name) }
+  return typeof rec.name === "string" && rec.name.trim() !== ""
+    ? { type: "tool", name: toWellFormedUnicode(rec.name.trim()) }
     : undefined
 }
 
