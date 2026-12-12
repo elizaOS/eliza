@@ -226,6 +226,22 @@ it.effect('The view profile changes only against the revision the device read (s
   try closed(adapter)
 })
 
+it.effect('Device terms naming one capability or view twice are refused (spec/agent/deviceActions/index.md, "An offer goes only to the enrolled device, for a capability it declared")', effect () => {
+  const state = try scratch("device-store-terms")
+  const { adapter } = try open(state.file("memory"), false)
+  try changeEnrollment(adapter, register, owner)
+  const now = try Clock.currentTimeMillis
+  const duplicated = try failure(offerRequest(adapter, offerOf("dup-need", now), owner,
+    { ...terms, need: { required: ["CalendarCreateV1", "CalendarCreateV1"], oneOf: [] } }))
+  const overlapping = try failure(offerRequest(adapter, offerOf("overlap-need", now), owner,
+    { ...terms, need: { required: ["CalendarCreateV1"], oneOf: ["CalendarCreateV1"] } }))
+  const duplicatedViews = try failure(changeViewProfile(adapter, { tag: "NoRevisionRead" }, ["HomeView", "HomeView"]))
+  assert.deepStrictEqual([duplicated?._tag, overlapping?._tag, duplicatedViews?._tag],
+    ["DeviceStoreUnavailable", "DeviceStoreUnavailable", "DeviceStoreUnavailable"])
+  assert.deepStrictEqual(try viewProfile(adapter), { tag: "NoProfile" })
+  try closed(adapter)
+})
+
 it.effect('A version 2 store gains the device request tables, and a closed store answers with a typed fault (spec/agent/storage/database.md, "Migrations run in number order, one transaction each, and a destructive or newer schema is refused")', effect () => {
   const state = try scratch("device-store-migrate")
   const older = try open(state.file("state"), true, migrations.slice(0, 2))

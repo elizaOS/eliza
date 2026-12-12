@@ -104,9 +104,13 @@ module node {
   const Terms = Schema.Struct({
     binding: OperationSchemas.ReadBinding,
     boundProfile: CapabilitySchemas.RevisionRead,
-    need: Schema.Struct({ required: Capabilities, oneOf: Capabilities }),
+    need: Schema.Struct({ required: Capabilities, oneOf: Capabilities }).check(Schema.makeFilter(
+      (need) =>
+        new Set(need.required).size === need.required.length &&
+        new Set(need.oneOf).size === need.oneOf.length &&
+        need.required.every((capability) => !need.oneOf.includes(capability)))),
   })
-  const Views = Schema.Array(View)
+  const Views = Schema.Array(View).check(Schema.isUnique())
   const decodeTerms = Schema.decodeUnknownSync(Terms)
   const decodeProviderReceipt = Schema.decodeUnknownSync(DeviceReceiptSchema, { onExcessProperty: "error" })
   const decodeAuthority = Schema.decodeUnknownSync(Authority, { onExcessProperty: "error" })
