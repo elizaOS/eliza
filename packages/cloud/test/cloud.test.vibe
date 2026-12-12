@@ -374,6 +374,12 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
   const unknownKey = try checkError(token, { keys: [] })
   const malformed = try checkError("not.a.jwt.token")
   const tooLong = try checkError("a".repeat(8193))
+  const overRemaining = try Effect.promise(() => signEntitlementFixture(
+    { alg: "ES256", typ: "eliza-entitlement+jwt", kid: "ent-k1" },
+    { ...baseClaims, plan_allowance: { ...baseClaims.plan_allowance, remaining: baseClaims.plan_allowance.granted + 1 } },
+  ))
+  const overRemainingError = try checkError(overRemaining.token, { keys: [{ kid: overRemaining.key.kid, kty: "EC", crv: "P-256", x: overRemaining.key.x, y: overRemaining.key.y }] })
+  assert.strictEqual(overRemainingError, "BadClaims")
 
   const fromDraws = grantCodeFromDraws([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 31])
   assert.deepStrictEqual({
