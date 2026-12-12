@@ -46,7 +46,7 @@ function formRuntime(nowMs: () => number) {
   const runtime = makeFormStubRuntime(entries, (name) => (name === FormService.serviceType ? activeService : null))
   const formService = new FormService(runtime, { getCache: (k) => runtime.getCache(k), setCache: (k, v) => runtime.setCache(k, v), now: sync(nowMs) })
   activeService = formService
-  return { runtime, formService }
+  return { runtime, formService, entries }
 }
 
 const emptyState: State = { text: "", values: {}, data: {} }
@@ -305,7 +305,7 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
 
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
-    const { runtime, formService } = formRuntime(() => clock)
+    const { runtime, formService, entries } = formRuntime(() => clock)
     const ownerId = "00000000-0000-4000-8000-0000000000ab"
     const msg = participantMessage(ownerId, "cancel")
 
@@ -347,6 +347,26 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       const earlyExpire = try exit(expireFormSession(ref))
       try Effect.try(() => assert.strictEqual(Exit.isFailure(earlyExpire), true))
     }
+
+    const savedIndex = entries.get("form:sessions:index")
+    entries.set("form:sessions:index", { entries: "bogus" })
+    const corruptIndexStart = try exit(formService.startSessionEffect(
+      { ownerId, sessionId: "s-corrupt-index" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 3_000 },
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(corruptIndexStart), true)
+      assert.deepStrictEqual(entries.get("form:sessions:index"), { entries: "bogus" })
+    })
+    entries.set("form:sessions:index", savedIndex)
+    const writeCache = runtime.setCache
+    runtime.setCache = async <T,>(k: string, v: T) => k === "form:sessions:index" ? false : writeCache(k, v)
+    const refusedIndexStart = try exit(formService.startSessionEffect(
+      { ownerId, sessionId: "s-refused-index" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 3_000 },
+    ))
+    runtime.setCache = writeCache
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(refusedIndexStart), true))
 
     try Effect.try(() => {
       assert.strictEqual(formPlugin.name, "@elizaos/plugin-form")
