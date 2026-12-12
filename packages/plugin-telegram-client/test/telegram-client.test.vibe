@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import {
   chatListScreen, conversationScreen, failureOf, isHttpsUrl, parseTelegramUrl, readAccountEvent,
-  telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot,
+  BotCommandsWire, CodeWire, telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot,
   TelegramAccountInvalid, TelegramAccountRefused, TelegramAccountUnreachable,
   telegramChatDeepLink, telegramProposalDeepLink,
   type ChatPage, type MessagePage, type Status, type TelegramAccountReply, type TelegramChat, type TelegramMessage,
@@ -350,4 +350,11 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
   try Effect.try(() => {
     assert.strictEqual(fronts.at(-1), "")
   })
+})
+
+it.effect('refuses a bot command naming no command or a sign-in code of no length (spec/telegram/account.md, "Story: Sign in to my Telegram user account")', effect () => {
+  assert.isTrue(Schema.decodeUnknownOption(BotCommandsWire)({ commands: [{ command: "start", description: "Start" }] })._tag === "Some")
+  assert.isTrue(Schema.decodeUnknownOption(BotCommandsWire)({ commands: [{ command: "  ", description: "Start" }] })._tag === "None")
+  assert.isTrue(Schema.decodeUnknownOption(CodeWire)({ delivery: "app", length: 5, phone: "+10000000000" })._tag === "Some")
+  assert.isTrue(Schema.decodeUnknownOption(CodeWire)({ delivery: "app", length: 0, phone: "+10000000000" })._tag === "None")
 })
