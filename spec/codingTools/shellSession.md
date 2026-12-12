@@ -8,7 +8,7 @@ Models destructive shell command one-time confirmation challenges, background sh
 
 ### Destructive commands require a bound, unexpired, single-use confirmation challenge
 
-Only the owner can request a challenge. Issuing one binds the operation, command digest, canonical working directory, requester identity, room, the message that asked for the command, and expiration time. For background input the operation includes the session handle. The challenge token goes to the owner through a user-facing channel and never into model-visible results. A later owner message in the same room containing only `confirm` followed by the token allows the same operation with `confirm=true` within five minutes. The tool takes the token from the owner's reply. Supplying tool arguments alone cannot authorize the operation. Execution consumes the challenge immediately so it cannot be replayed.
+The shell verifies that the requester is the owner before issuing a challenge. It binds the operation, command digest, canonical working directory, requester identity, room, the message that asked for the command, and expiration time. For background input the operation includes the session handle. The challenge token goes to the owner through a user-facing channel and never into model-visible results. A later owner message in the same room containing only `confirm` followed by the token allows the same operation with `confirm=true` within five minutes. The tool takes the token from the owner's reply. Supplying tool arguments alone cannot authorize the operation. Execution consumes the challenge immediately so it cannot be replayed.
 
 ```quint
 type BgStatus = BgNone | BgRunning | BgExited | BgKilled

@@ -44,8 +44,10 @@ pure def priorityBandValue(p: PriorityLevel): int = match p {
 pure def effectivePriorityBand(p: PriorityLevel, waitedSteps: int, agingInterval: int): int =
   if (agingInterval <= 0 or waitedSteps <= 0) priorityBandValue(p)
   else priorityBandValue(p) + (waitedSteps / agingInterval)
-pure def canSpawnWorker(pool: AdmissionPool): bool =
+pure def workerSlotAvailable(pool: AdmissionPool): bool =
   not(pool.diskBlocked) and pool.activeWorkers < pool.maxWorkers
+pure def canSpawnWorker(pool: AdmissionPool): bool =
+  workerSlotAvailable(pool) and pool.queuedCount == 0
 pure def spawnWorker(pool: AdmissionPool): AdmissionPool =
   { ...pool, activeWorkers: pool.activeWorkers + 1, admittedTotal: pool.admittedTotal + 1 }
 pure def canEnqueueWorker(pool: AdmissionPool): bool =
@@ -60,7 +62,7 @@ pure def releaseWorker(pool: AdmissionPool): AdmissionPool =
   else
     { ...pool, activeWorkers: pool.activeWorkers - 1, releasedTotal: pool.releasedTotal + 1 }
 pure def canPromoteQueued(pool: AdmissionPool): bool =
-  pool.queuedCount > 0 and canSpawnWorker(pool)
+  pool.queuedCount > 0 and workerSlotAvailable(pool)
 pure def promoteQueued(pool: AdmissionPool): AdmissionPool =
   { ...pool, queuedCount: pool.queuedCount - 1, activeWorkers: pool.activeWorkers + 1, admittedTotal: pool.admittedTotal + 1 }
 pure val eval_witness_canPromoteQueued = ("spawnWorker", "spawnWorker", "enqueueWorker", ("setDiskBackpressure", true), "releaseWorker", ("setDiskBackpressure", false), "promoteQueued")
