@@ -205,3 +205,14 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
     })
   }
 })
+
+it.effect('refuses a clock snapshot from before the epoch or naming no zone (spec/clock/index.md, "Story: Move between Clock tabs and sheets")', () => effect {
+  const snap = try decodeSnapshot(sampleSnapshot())
+  const beforeEpoch = try Effect.flip(decodeSnapshot({ ...sampleSnapshot(), now: -1 }))
+  const blankZone = try Effect.flip(decodeSnapshot({ ...sampleSnapshot(), zone: "   " }))
+  try Effect.try(() => {
+    assert.strictEqual(snap.zone, "UTC")
+    assert.strictEqual(beforeEpoch.reason, "frame")
+    assert.strictEqual(blankZone.reason, "frame")
+  })
+})
