@@ -121,7 +121,7 @@ export const Route = Schema.Struct({
   geometry: Schema.Array(Coordinate).check(Schema.isMinLength(2)),
   distanceMeters: Meters,
   durationSeconds: Meters,
-  steps: Schema.Array(RouteStep),
+  steps: Schema.Array(RouteStep).check(Schema.isMinLength(1)),
   attribution: Text(2000),
   fetchedAt: Schema.Finite.check(Schema.isGreaterThan(0)),
   traffic: Schema.Literals(["none", "approximated", "live"]),

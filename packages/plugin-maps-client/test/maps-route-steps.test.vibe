@@ -1,0 +1,13 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { Route } from "../src/client/contracts.vibe"
+
+it.effect('Refuse a Maps route carrying no step to follow (spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself")', effect () => {
+  const from = { latitude: -6.2, longitude: 106.8 }
+  const to = { latitude: -6.21, longitude: 106.81 }
+  const route = { providerId: "provider-1", id: "route-1", from, to, mode: "walk", geometry: [from, to], distanceMeters: 1500, durationSeconds: 900, steps: [{ instruction: "Head north", coordinate: from, distanceMeters: 1500, maneuver: "depart" }], attribution: "Provider", fetchedAt: 1700000000000, traffic: "none" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(Route)(route)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(Route)({ ...route, steps: [] })._tag, "None")
+  })
+})
