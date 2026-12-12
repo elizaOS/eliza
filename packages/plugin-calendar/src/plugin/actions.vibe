@@ -910,7 +910,7 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
 export effect function runCalendarAction(host: CalendarHost, ask: CalendarAsk, input: unknown, _message?: Memory): ActionResult!! {
   const rawRepeat = typeof input === "object" && input !== null ? (input as { readonly repeat?: unknown }).repeat : undefined
   const normalized = typeof rawRepeat === "string"
-    ? { ...(input as Record<string, unknown>), repeat: rawRepeat.trim().toLowerCase() || undefined }
+    ? { ...(input as Record<string, unknown>), repeat: rawRepeat.trim().toLowerCase() }
     : input
   const decoded = decodeParameters(normalized)
   if (decoded._tag === "Failure") return { success: false, text: parametersRefused(decoded.failure.issue) }

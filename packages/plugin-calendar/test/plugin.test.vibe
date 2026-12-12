@@ -666,6 +666,8 @@ it.effect(`Create a repeating event through the reviewed create (spec/calendar/a
     repeat: " Weekly ", repeatUntil: "2030-03-25T17:00:00Z", skipStarts: ["2030-03-11T17:00:00Z"], reviewBeforeCreate: false, statedClock: "none" }
   const made = try runCalendarAction(host, ask, weekly)
   assert.deepStrictEqual([made.success, at(made.data, "event", "recurrence")], [true, ["RRULE:FREQ=WEEKLY;UNTIL=20300325T170000Z", "EXDATE:20300311T170000Z"]])
+  const blankRepeat = try runCalendarAction(host, { ...ask, id: "message-blank-repeat" }, { ...weekly, title: "Blank repeat", repeat: "   " })
+  assert.strictEqual(blankRepeat.success, false)
   const month = try runCalendarAction(host, ask, { subaction: "search_events", query: "piano", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })
   assert.deepStrictEqual((at(month.data, "events") as CalendarEvent[]).map((event) => event.startAt), ["2030-03-04T17:00:00.000Z", "2030-03-18T17:00:00.000Z", "2030-03-25T17:00:00.000Z"])
   const lesson = String(at(month.data, "events", "1", "id"))
