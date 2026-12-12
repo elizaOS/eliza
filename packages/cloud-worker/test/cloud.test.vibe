@@ -471,13 +471,13 @@ describe("WP2 Native clients and pages: return pages (spec/cloud/returnPages.md)
     const billingReturn = "https://www.staging.example.com/apps/fixture/billing"
     const state = "s".repeat(43)
     const connectReturn = "https://www.staging.example.com/apps/fixture/connect"
-    const handoffs = [
+    const handoffs = try sync(() => [
       forwardedHref(forwardScript, html, `https://www.staging.example.com/apps/fixture/sign-in?code=private-code&state=${state}`),
       forwardedHref(forwardScript, String(connect.body), `${connectReturn}#state=${state}&result=connected&connectionId=test_id`),
       forwardedHref(forwardScript, String(connect.body), `${connectReturn}#state=${state}&result=connected`),
-    ]
-    const forwarded = [`${billingReturn}?session_id=cs_test_a1&result=success`, `${billingReturn}?result=cancel`, `${billingReturn}?result=elsewhere&cancelled=1`]
-      .map((address) => forwardedHref(forwardScript, billingPage, address))
+    ])
+    const forwarded = try sync(() => [`${billingReturn}?session_id=cs_test_a1&result=success`, `${billingReturn}?result=cancel`, `${billingReturn}?result=elsewhere&cancelled=1`]
+      .map((address) => forwardedHref(forwardScript, billingPage, address)))
     const elsewhere = try cloud.call("/apps/fixture/elsewhere", { headers: web })
     const onApi = try cloud.call("/apps/fixture/sign-in")
     const paid = try cloud.call("/api/v1/subscriptions/checkout/payer?outcome=paid")

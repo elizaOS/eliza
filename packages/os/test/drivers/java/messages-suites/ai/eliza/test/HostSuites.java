@@ -1,3 +1,4 @@
+// spec/os/android/messages.md, "A repeated operation ID answers its journal record and never sends again"; spec/os/android/messages.md, "A message's status is supported by the evidence of every part, and an interrupted send reads unknown"; spec/os/android/messages.md, "A page of conversations or messages is read only on an unlocked phone with the SMS grant, with a limit of 1 to 50 rows"; spec/os/android/phone.md, "Story: Read my recent calls"; spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"
 package ai.eliza.test;
 
 import java.lang.reflect.InvocationTargetException;
