@@ -1,0 +1,8 @@
+plain {"before":{"text":"Public article","truncated":false},"after":{"text":"Public article","truncated":false}}
+nestedPassword {"before":{"text":"Public article","truncated":false},"after":{"blocked":true}}
+nestedOtp {"before":{"text":"Public article","truncated":false},"after":{"blocked":true}}
+lightPassword {"before":{"blocked":true},"after":{"blocked":true}}
+hiddenLightAndShadow {"before":{"blocked":true},"after":{"blocked":true}}
+wideShadow {"before":{"text":"Public article","truncated":false},"after":{"blocked":true}}
+combinedBudget {"before":{"text":"Public article","truncated":false},"after":{"blocked":true}}
+deepShadow {"before":{"text":"Public article","truncated":false},"after":{"blocked":true}}
