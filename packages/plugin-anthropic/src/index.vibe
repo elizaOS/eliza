@@ -285,8 +285,11 @@ effect function requestAnthropicHttp(options: {
   if (options.auth === "AnthropicOAuth" && oauthToken) {
     try logOAuthQuota(response)
     if (response.status === 429 && oauthToken.accountId) {
-      const resetTs = response.headers.get("anthropic-ratelimit-unified-5h-reset")
-      const resetMs = resetTs ? Number.parseInt(resetTs, 10) * 1000 : Date.now() + 60_000
+      const resetTs = response.headers.get("anthropic-ratelimit-unified-5h-reset")?.trim()
+      const resetSeconds = resetTs !== undefined && /^\d+$/u.test(resetTs) ? Number(resetTs) : Number.NaN
+      const resetMs = Number.isSafeInteger(resetSeconds) && resetSeconds * 1000 > Date.now()
+        ? resetSeconds * 1000
+        : Date.now() + 60_000
       reportClaudeOAuthRateLimited(oauthToken.accountId, resetMs, "429 unified")
       if (options.noteUsageDispatch === undefined) try retryWithFallbackToken(try exit(getClaudeOAuthTokenAsyncEffect({ exclude: [oauthToken.accountId] })))
     } else if (response.status === 401) {
