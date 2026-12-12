@@ -1,0 +1,17 @@
+// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { MediaFetchError, resolveOutboundAttachmentBytes } from "../src/index.vibe"
+
+describe('Outbound attachment bounds (spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes")', () => {
+  it("refuses a byte budget that cannot bound a data URL instead of decoding without limit", async () => {
+    const bounded = await resolveOutboundAttachmentBytes("data:text/plain;base64,SGVsbG8=", { maxBytes: 16 })
+    assert.strictEqual(bounded.buffer.toString(), "Hello")
+    for (const maxBytes of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      const refused = await resolveOutboundAttachmentBytes("data:text/plain;base64,SGVsbG8=", { maxBytes })
+        .then(() => "accepted", (error: unknown) => error)
+      assert.strictEqual(refused instanceof MediaFetchError, true)
+    }
+    const fractionalTimeout = await resolveOutboundAttachmentBytes("data:text/plain;base64,SGVsbG8=", { timeoutMs: 1.5 })
+    assert.strictEqual(fractionalTimeout.buffer.toString(), "Hello")
+  })
+})
