@@ -1,0 +1,29 @@
+// spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
+import { assert, it } from "@effect/vitest"
+import { NativeContactsUnavailable, readNativeContacts, type AddressBookClient } from "../src/index.vibe"
+
+it.effect('Refuse an unreadable page limit before asking the device, and a page naming one contact twice (spec/nativeContacts/index.md, A contacts read needs a read grant)', effect () => {
+  let listCalls = 0
+  let duplicatePage = false
+  const device = {
+    status: async () => ({ available: true, readable: true, writable: true }),
+    list: async () => {
+      listCalls += 1
+      const contact = { id: "101", lookup: "lookup-101", name: "Ada", revision: "rev-1", starred: false, phones: [], emails: [] }
+      return { contacts: duplicatePage ? [contact, contact] : [contact], next: null }
+    },
+  } as unknown as AddressBookClient
+  const nanLimit = readNativeContacts(device, { query: "", limit: Number.NaN }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const negativeLimit = readNativeContacts(device, { query: "", limit: -1 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  duplicatePage = true
+  const duplicated = readNativeContacts(device, { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(nanLimit, "unavailable")
+    assert.strictEqual(negativeLimit, "unavailable")
+    assert.strictEqual(duplicated, "unavailable")
+    assert.strictEqual(listCalls, 1)
+  })
+})
