@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getMacPermissionDeepLink } from "../src/utils/permission-deep-links.vibe"
+import type { PermissionId } from "../src/types/permissions.vibe"
+
+it('getMacPermissionDeepLink falls back to the privacy root for prototype-named ids instead of returning inherited members (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const root = "x-apple.systempreferences:com.apple.preference.security?Privacy"
+  assert.strictEqual(getMacPermissionDeepLink("camera"), `${root}_Camera`)
+  for (const id of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    assert.strictEqual(getMacPermissionDeepLink(id as PermissionId), root)
+  }
+})
