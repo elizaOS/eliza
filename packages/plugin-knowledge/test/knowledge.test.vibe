@@ -463,3 +463,15 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     })
   })
 })
+
+it.effect("Non-finite chunking options fall back to the defaults instead of dropping text (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+  const text = "Distributed consensus protocols coordinate state transitions. ".repeat(40)
+  try Effect.try(() => {
+    for (const options of [{ maxChars: Number.NaN }, { maxChars: Number.POSITIVE_INFINITY }, { maxChars: 240, overlapChars: Number.NaN }]) {
+      const chunks = chunkText("doc-nonfinite", text, options)
+      assert.strictEqual(chunks.length >= 3, true)
+      assert.strictEqual(chunks.every((chunk) => chunk.text.length <= 600), true)
+      assert.strictEqual(chunks.at(-1)?.text.includes("transitions."), true)
+    }
+  })
+})
