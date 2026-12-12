@@ -307,6 +307,7 @@ export function isValidSnowflake(value: unknown): value is string {
 
 export function normalizeSnowflake(value: unknown): string | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return undefined
   const trimmed = String(value).trim()
   return SNOWFLAKE_RE.test(trimmed) ? trimmed : undefined
 }

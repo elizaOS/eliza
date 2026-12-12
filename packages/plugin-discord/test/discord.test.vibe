@@ -59,6 +59,7 @@ import {
   mapDiscordMemoryToRef,
   normalizeDiscordAllowList,
   normalizeDiscordMessageText,
+  normalizeSnowflake,
   normalizePermissionList,
   operationToManagementKind,
   persistDiscordAccountDisabled,
@@ -1071,6 +1072,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(suppressed)
       assert.isFalse(afterHuman)
       assert.strictEqual(compareDiscordSnowflake("100", "200"), -1)
+      assert.strictEqual(normalizeSnowflake("1234567890123456789"), "1234567890123456789")
+      assert.strictEqual(normalizeSnowflake(1234567890123456789), undefined)
       assert.strictEqual(deterministicDiscordNonce("seed").length, 24)
       assert.isTrue(disabledOld)
       assert.isFalse(disabledNew)
