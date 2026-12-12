@@ -140,6 +140,10 @@ function createSession(): Session {
       },
     }),
     authState: () => Effect.runSync(account.status()).auth as never,
+    noticesState: () => Effect.succeed({
+      syncing: false, notifyAllowed: false, since: 0, frontChat: "", frontUntil: 0,
+      muted: [], archived: [], blocked: [], upChats: [], posts: 0,
+    }),
     signedIn: () => Effect.sync(() => Effect.runSync(session.agent.state()).signedIn),
     frontChat: () => Effect.succeed(""),
     restore: () => Effect.void,
@@ -164,6 +168,10 @@ function createSession(): Session {
     migrateConfirmSas: () => unsupported,
     migrateImportBackup: () => unsupported,
     signOut: () => unsupported,
+    updateProfile: () => unsupported,
+    privacy: () => unsupported,
+    updatePrivacy: () => unsupported,
+    updatePin: () => unsupported,
     devices: () => unsupported,
     stageCompanionLink: () => unsupported,
     confirmCompanionLink: () => unsupported,
@@ -179,12 +187,17 @@ function createSession(): Session {
     pinChat: () => pauseOp<SignalChange>("change"),
     muteChat: () => pauseOp<SignalChange>("change"),
     archiveChat: () => pauseOp<SignalChange>("change"),
+    blockChat: () => pauseOp<SignalChange>("change"),
+    clearChat: () => pauseOp<SignalChange>("change"),
+    deleteChat: () => pauseOp<SignalChange>("change"),
+    pinMessage: () => pauseOp<SignalChange>("change"),
     respondRequest: () => pauseOp<SignalChange>("change"),
     setDisappearing: () => pauseOp<SignalChange>("change"),
     history: () => unsupported,
     search: () => unsupported,
     send: () => pauseOp<SignalChange>("change"),
     reply: () => pauseOp<SignalChange>("change"),
+    forward: () => pauseOp<SignalChange>("change"),
     react: () => pauseOp<SignalChange>("change"),
     edit: () => pauseOp<SignalChange>("change"),
     remove: () => pauseOp<SignalChange>("change"),
@@ -197,6 +210,8 @@ function createSession(): Session {
     addGroupMembers: () => pauseOp<SignalChat>("void"),
     removeGroupMember: () => pauseOp<SignalChat>("void"),
     leaveGroup: () => pauseOp<SignalChange>("change"),
+    setGroupInviteLink: () => unsupported,
+    joinGroupByLink: () => unsupported,
     safetyNumber: () => unsupported,
     verifySafetyNumber: () => pauseOp<SignalSafetyNumber>("void"),
     front: () => Effect.void,
@@ -206,7 +221,7 @@ function createSession(): Session {
 
   const agent = Effect.runSync(
     Effect.provideService(
-      openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() }),
+      openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() }, undefined, { autoRelease: false }),
       Clock.Clock,
       clock,
     ),
@@ -367,6 +382,20 @@ export const driver: Driver<AgentSignal> = {
             requestAccepted: event.auto.requestAccepted,
           })
         }
+        if (current.policy.undoWindowMs > 0) {
+          const outcome = await runWith(session, Effect.result(session.agent.autoSend({
+            opKind: event.auto.opKind,
+            sourceChat: event.auto.sourceChat,
+            targetChat: event.auto.targetChat,
+            targetMsg: event.auto.targetMsg,
+            text: event.auto.text,
+          })))
+          if (outcome._tag === "Failure") return "refused"
+          const realId = outcome.success.id
+          session.idMap.set(event.id, realId)
+          session.reverseIdMap.set(realId, event.id)
+          return "accepted"
+        }
         session.pendingAutoSpecId = event.id
         const res = await runUntilPaused(
           (cb) => { session.onSendPaused = cb },
@@ -382,6 +411,25 @@ export const driver: Driver<AgentSignal> = {
         session.pendingAutoSpecId = undefined
         return res
       }
+      case "undoAutoSend": {
+        if (actor !== "Owner") return "refused"
+        const realId = session.idMap.get(event.id)
+        if (realId === undefined) return "refused"
+        session.now = event.now
+        const outcome = await runWith(session, Effect.result(session.agent.undoAutoSend(realId)))
+        return outcome._tag === "Success" ? "accepted" : "refused"
+      }
+      case "releaseAutoSend": {
+        if (actor !== "Agent") return "refused"
+        const realId = session.idMap.get(event.id)
+        if (realId === undefined) return "refused"
+        session.now = event.now
+        return runUntilPaused(
+          (cb) => { session.onSendPaused = cb },
+          () => runWith(session, Effect.result(session.agent.releaseAutoSend(realId))),
+          (done) => { if (session.pendingSend !== undefined) session.pendingSend.done = done },
+        )
+      }
       case "answered": {
         if (actor !== "Network") return "refused"
         const current = projectState(session)
@@ -395,7 +443,7 @@ export const driver: Driver<AgentSignal> = {
         } else if (event.ok && event.known) {
           pending.resolve({ ok: true })
         } else {
-          pending.reject(new SignalAccountRefused({ status: 503, code: event.known ? "REFUSED" : "UNREACHABLE", message: "refused" }))
+          pending.reject(new SignalAccountRefused({ status: event.known ? 409 : 503, code: event.known ? "REFUSED" : "UNREACHABLE", message: "refused" }))
         }
         await pending.done
         return "accepted"
