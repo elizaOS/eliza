@@ -269,7 +269,7 @@ it.live("Ask about a page even when it cannot be read privately: an empty review
     ["https://example.test/article", "https://accounts.google.com/x", "https://vault.bitwarden.com/", "https://example.test/login?next=1", "https://example.test/%E0%A4%A", "file:///notes", "https://example.test/designing-blogs"].map(sensitiveReadingUrl),
     [false, true, true, true, true, true, false],
   )
-  assert.deepStrictEqual(["Designing a blog in a dialog-inner layout", "Enter your signInCode", "Use 123456 to continue", "Order 12345 shipped"].map(sensitiveReadingText), [false, true, true, false])
+  assert.deepStrictEqual(["Designing a blog in a dialog-inner layout", "Enter your signInCode", "Use 123456 to continue", "Order 12345 shipped", "Your pass word is on the next line", "Write down your pass-phrase", "pass\u2060word", "pass\u00adword"].map(sensitiveReadingText), [false, true, true, false, true, true, true, true])
 })
 
 it.live("Ask about a page even when it cannot be read privately: the public page source is read without credentials and never offered for a sign-in page (spec/os/browser/tabHost/reading.md, \"Story: Ask about a page even when it cannot be read privately\"; spec/os/browser/tabHost/reading.md, \"A sensitive page refuses Ask and an unavailable isolated world opens an empty review\")", () => effect {
