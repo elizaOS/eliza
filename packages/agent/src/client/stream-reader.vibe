@@ -141,8 +141,15 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
         if (refused !== undefined || ending?.kind === "Failed") break
         continue
       }
-      const { name, value } = field(line)
+      const { name, value } = field(line.replace(/^\uFEFF/, ""))
       if (name === "data") data = [...(data ?? []), value]
+    }
+    // A final frame closed by the end of the stream, with no blank line after
+    // it, is still the stream's last frame.
+    if (data !== undefined && refused === undefined) {
+      const payload = data
+      data = undefined
+      try sync(() => deliver(payload.join("\n")))
     }
   }
   const broken = consume catch (error) => error.cause

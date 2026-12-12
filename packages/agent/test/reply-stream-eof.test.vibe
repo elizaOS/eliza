@@ -1,0 +1,12 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+it.effect("a done frame at end of stream is delivered (spec/agent/conversation/replyStream.md, 'Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written')", () =>
+  effect {
+    const frame = JSON.stringify({ type: "done", fullText: "hi", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [] })
+    const bytes = async function* () { yield new TextEncoder().encode(`\uFEFFdata: ${frame}\n`) }
+    const outcome = try promise(() => readReplyStream(bytes()))
+    assert.strictEqual(outcome.kind, "Done")
+    assert.strictEqual(outcome.kind === "Done" ? outcome.text : "", "hi")
+  })
