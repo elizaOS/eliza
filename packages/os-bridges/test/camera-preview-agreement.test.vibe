@@ -1,0 +1,19 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { cameraClient } from "../src/bridges/camera.vibe"
+
+it.effect("a preview zoom sits inside its range and flash on needs a flash (spec/os/android/camera.md, 'Story: See the live view I opened')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const preview = (changes: Record<string, unknown>) => ({ width: 1280, height: 720, deviceId: "back", minZoom: 1, maxZoom: 4, zoom: 2, hasFlash: true, flash: "off", ...changes })
+    const client = (reply: unknown) => cameraClient({ startPreview: async () => reply, getDevices: async () => reply } as never)
+    const ok = try promise(() => client(preview({})).startPreview({} as never))
+    assert.strictEqual(ok.zoom, 2)
+    const over = try promise(() => failureOf(client(preview({ zoom: 99 })).startPreview({} as never)))
+    assert.strictEqual(over, "MalformedReply")
+    const flash = try promise(() => failureOf(client(preview({ hasFlash: false, flash: "on" })).startPreview({} as never)))
+    assert.strictEqual(flash, "MalformedReply")
+    const device = { deviceId: "back", label: "Back", direction: "back", hasFlash: true, hasZoom: false, maxZoom: 8, supportedResolutions: [], supportedFrameRates: [30] }
+    const dup = try promise(() => failureOf(client({ devices: [device, device] }).getDevices()))
+    assert.strictEqual(dup, "MalformedReply")
+  })

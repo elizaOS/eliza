@@ -82,30 +82,37 @@ const RECORDING_CONTROL_KIND: Readonly<Record<CameraRecordingControl, RecordingC
 
 schema Resolution { width: number; height: number }
 schema CaptureAspect = "4:3" | "16:9"
-schema Device {
-  deviceId: string
-  label: string
-  direction: "front" | "back" | "external"
-  hasFlash: boolean
-  hasZoom: boolean
-  maxZoom: number
-  supportedResolutions: Resolution[]
-  supportedFrameRates: number[]
-  supportedCaptureAspectRatios?: CaptureAspect[]
-}
-schema Devices { devices: Device[] }
-schema Preview {
-  width: number
-  height: number
-  deviceId: string
-  previewSize?: Resolution
-  captureSize?: Resolution
-  minZoom: number
-  maxZoom: number
-  zoom: number
-  hasFlash: boolean
-  flash: "on" | "off"
-}
+const Device = Schema.Struct({
+  deviceId: Schema.String,
+  label: Schema.String,
+  direction: Schema.Literals(["front", "back", "external"]),
+  hasFlash: Schema.Boolean,
+  hasZoom: Schema.Boolean,
+  maxZoom: Schema.Number,
+  supportedResolutions: Schema.Array(Resolution),
+  supportedFrameRates: Schema.Array(Schema.Number),
+  supportedCaptureAspectRatios: Schema.optionalKey(Schema.Array(Schema.Literals(["4:3", "16:9"]))),
+}).check(Schema.makeFilter((device) =>
+  Number.isFinite(device.maxZoom) && (device.hasZoom ? device.maxZoom > 1 : device.maxZoom === 1) &&
+  new Set(device.supportedFrameRates).size === device.supportedFrameRates.length &&
+  new Set(device.supportedCaptureAspectRatios ?? []).size === (device.supportedCaptureAspectRatios ?? []).length))
+const Devices = Schema.Struct({ devices: Schema.Array(Device) }).check(Schema.makeFilter((reply) =>
+  new Set(reply.devices.map((device) => device.deviceId)).size === reply.devices.length))
+const Preview = Schema.Struct({
+  width: Schema.Number,
+  height: Schema.Number,
+  deviceId: Schema.String,
+  previewSize: Schema.optionalKey(Resolution),
+  captureSize: Schema.optionalKey(Resolution),
+  minZoom: Schema.Number,
+  maxZoom: Schema.Number,
+  zoom: Schema.Number,
+  hasFlash: Schema.Boolean,
+  flash: Schema.Literals(["on", "off"]),
+}).check(Schema.makeFilter((preview) =>
+  [preview.minZoom, preview.maxZoom, preview.zoom].every(Number.isFinite) &&
+  preview.minZoom > 0 && preview.minZoom <= preview.zoom && preview.zoom <= preview.maxZoom &&
+  (preview.flash !== "on" || preview.hasFlash)))
 schema Photo {
   base64?: string
   thumbnail?: string
