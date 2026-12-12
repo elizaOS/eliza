@@ -43,11 +43,14 @@ export const workflowRunRefs = Layer.sync(WorkflowRunRefs, () => {
   }
 })
 
-schema RetainedRun {
-  readonly id: Schema.Int
-  readonly submission: Schema.NonEmptyString
-  readonly workflow: Schema.NonEmptyString
-  readonly version: Schema.NonEmptyString
+const RetainedAttempt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+
+export schema RetainedRun {
+  readonly id: RetainedAttempt
+  readonly submission: NonBlank
+  readonly workflow: NonBlank
+  readonly version: NonBlank
 }
 const Retained = Schema.fromJsonString(RetainedRun)
 
