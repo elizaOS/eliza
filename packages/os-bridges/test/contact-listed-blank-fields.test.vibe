@@ -1,0 +1,17 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"
+import { assert, it } from "@effect/vitest"
+import { parseAddressBookPage } from "../src/bridges/contacts.vibe"
+
+it.effect("a listed contact cannot carry blank lookup or field entries (spec/os/android/contacts.md, 'Story: Read my contacts only while I am looking at them')", () =>
+  effect {
+    const read = { query: "", limit: 50, start: { tag: "FromFirst" } } as never
+    const row = { id: "1", lookup: "lookup-1", name: "Ada", starred: false, phones: ["123"], emails: ["ada@example.org"] }
+    const ok = try parseAddressBookPage({ contacts: [row], more: false }, read)
+    assert.strictEqual(ok.contacts.length, 1)
+    const blankPhone = parseAddressBookPage({ contacts: [{ ...row, phones: ["  "] }], more: false }, read) catch (failure) => failure._tag
+    assert.strictEqual(blankPhone, "MalformedContactReply")
+    const blankLookup = parseAddressBookPage({ contacts: [{ ...row, lookup: "" }], more: false }, read) catch (failure) => failure._tag
+    assert.strictEqual(blankLookup, "MalformedContactReply")
+    const controlName = parseAddressBookPage({ contacts: [{ ...row, name: "Ada\nForged" }], more: false }, read) catch (failure) => failure._tag
+    assert.strictEqual(controlName, "MalformedContactReply")
+  })

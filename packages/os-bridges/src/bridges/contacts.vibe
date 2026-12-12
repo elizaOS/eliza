@@ -195,15 +195,15 @@ function cleanText(max: number) {
 
 const Id = Schema.String.pipe(Schema.refine(isContactId))
 const Version = Schema.String.pipe(Schema.refine(isContactVersion))
-const Listing = Schema.mutable(Schema.Array(text(1024))).check(Schema.isMaxLength(CONTACT_MAX_FIELDS))
+const Listing = Schema.mutable(Schema.Array(cleanText(1024))).check(Schema.isMaxLength(CONTACT_MAX_FIELDS))
 const Status = Schema.Struct({ available: Schema.Boolean, readable: Schema.Boolean, writable: Schema.Boolean }).check(
   Schema.makeFilter((seen: AddressBookStatus) => (seen.available || !seen.readable) && (seen.readable || !seen.writable)),
 )
 const Listed = Schema.Struct({
   id: Id,
-  lookup: text(1024),
-  name: text(1024),
-  revision: Schema.optionalKey(text(32)),
+  lookup: cleanText(1024),
+  name: Schema.String.check(Schema.isMaxLength(1024)).check(Schema.makeFilter((value: string) => !CONTROL.test(value))),
+  revision: Schema.optionalKey(cleanText(32)),
   starred: Schema.Boolean,
   phones: Listing,
   emails: Listing,
