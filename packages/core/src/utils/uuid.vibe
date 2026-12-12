@@ -31,15 +31,29 @@ function bytesToUuid(bytes: Uint8Array): UUID {
   return uuid as UUID
 }
 
-export effect function uuidFromString(target: string | number, sha1: (input: string) => Uint8Array) {
+function deriveUuid(target: string | number, sha1: (input: string) => Uint8Array, version: number): UUID {
   const text = typeof target === "number" ? target.toString() : target
   if (typeof text !== "string") throw new InvalidUuidSource({ message: "Value must be string" })
   const existing = validateUuid(text)
   if (existing) return existing
   const bytes = sha1(encodeURIComponent(text.toWellFormed())).slice(0, 16)
   bytes[8] = (bytes[8] & 0x3f) | 0x80
-  bytes[6] = (bytes[6] & 0x0f) | 0x50
+  bytes[6] = (bytes[6] & 0x0f) | (version << 4)
   return bytesToUuid(bytes)
+}
+
+export effect function uuidFromString(target: string | number, sha1: (input: string) => Uint8Array) {
+  return deriveUuid(target, sha1, 5)
+}
+
+export effect function legacyUuidFromString(target: string | number, sha1: (input: string) => Uint8Array) {
+  return deriveUuid(target, sha1, 0)
+}
+
+export effect function uuidCandidatesFromString(target: string | number, sha1: (input: string) => Uint8Array) {
+  const primary = deriveUuid(target, sha1, 5)
+  const legacy = deriveUuid(target, sha1, 0)
+  return primary === legacy ? [primary] : [primary, legacy]
 }
 
 export const uuidFromStringOrThrow = thrown(failingAs(TypeError, uuidFromString))
