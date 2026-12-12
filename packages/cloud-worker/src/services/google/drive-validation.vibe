@@ -375,7 +375,7 @@ export effect function assertSheetWriteBytes(payloadBytes: number): void!Refused
 
 function isPrivateIpv4(octets: ReadonlyArray<number>): boolean {
   if (octets.length !== 4) return true
-  const [a = 0, b = 0] = octets
+  const [a = 0, b = 0, c = 0] = octets
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 169 && b === 254) return true
   if (a === 172 && b >= 16 && b <= 31) return true
@@ -383,6 +383,9 @@ function isPrivateIpv4(octets: ReadonlyArray<number>): boolean {
   if (a === 100 && b >= 64 && b <= 127) return true
   if (a === 192 && b === 0) return true
   if (a === 198 && (b === 18 || b === 19)) return true
+  if (a === 198 && b === 51 && c === 100) return true
+  if (a === 203 && b === 0 && c === 113) return true
+  if (a === 192 && ((b === 31 && c === 196) || (b === 52 && c === 193) || (b === 88 && c === 99) || (b === 175 && c === 48))) return true
   if (a >= 224) return true
   return false
 }
