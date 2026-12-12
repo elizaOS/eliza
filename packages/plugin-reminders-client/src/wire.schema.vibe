@@ -1,4 +1,9 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const AlertMinutes = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1440 }))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+
 export schema ReminderListColor = "accent" | "blue" | "green" | "amber" | "rose" | "violet"
 
 export schema ReminderListIcon = "list" | "home" | "work" | "shopping" | "heart" | "star" | "bookmark" | "bolt"
@@ -12,55 +17,55 @@ export schema ReminderSmartView = "all" | "today" | "scheduled" | "flagged" | "o
 export schema ReminderListRemoval = "reassign" | "cascade"
 
 export schema ReminderList {
-  readonly id: string
+  readonly id: NonBlank
   readonly name: string
   readonly color: ReminderListColor
   readonly icon: ReminderListIcon
   readonly isDefault: boolean
-  readonly order: number
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
+  readonly order: Count
+  readonly createdAtMs: Instant
+  readonly updatedAtMs: Instant
 }
 
 export schema ReminderSubtask {
-  readonly id: string
+  readonly id: NonBlank
   readonly title: string
   readonly done: boolean
 }
 
 export schema ReminderCompletion {
   readonly revision: number
-  readonly dueAtMs: number
-  readonly completedAtMs: number
-  readonly skippedDates?: number
+  readonly dueAtMs: Instant
+  readonly completedAtMs: Instant
+  readonly skippedDates?: Count
 }
 
 export schema ReminderItem {
-  readonly id: string
-  readonly listId: string
+  readonly id: NonBlank
+  readonly listId: NonBlank
   readonly title: string
   readonly notes: string
   readonly dueDate: string | null
   readonly dueMinute: number | null
-  readonly alertMinutes: number | null
+  readonly alertMinutes: Schema.NullOr(AlertMinutes)
   readonly recurrence: ReminderRecurrence
   readonly priority: ReminderPriority
   readonly flagged: boolean
   readonly subtasks: readonly ReminderSubtask[]
   readonly completed: boolean
-  readonly completedAtMs: number | null
+  readonly completedAtMs: Schema.NullOr(Instant)
   readonly history?: readonly ReminderCompletion[]
-  readonly snoozedUntilMs: number | null
-  readonly notifiedAtMs: number | null
+  readonly snoozedUntilMs: Schema.NullOr(Instant)
+  readonly notifiedAtMs: Schema.NullOr(Instant)
   readonly agentTaskId: string | null
   readonly revision: number
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
+  readonly createdAtMs: Instant
+  readonly updatedAtMs: Instant
 }
 
 export schema RemindersSnapshot {
-  readonly version: number
-  readonly updatedAtMs: number
+  readonly version: Count
+  readonly updatedAtMs: Instant
   readonly lists: readonly ReminderList[]
   readonly items: readonly ReminderItem[]
   readonly deletedAgentTaskIds?: readonly string[]
