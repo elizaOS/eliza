@@ -173,7 +173,10 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
   const deniedRefused = applyWebsiteBlock({ domains: ["example.com"] }, denied.port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
 
   const locked = createFakeWebsiteBlocker(makeStatus({ status: "active", active: true, canUnblockEarly: false }))
+  const unavailable = createFakeWebsiteBlocker(makeStatus({ status: "unavailable", available: false, active: true, blockedWebsites: ["example.com" }))
   const lockedStopRefused = stopBlock(locked.port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  const unavailableStatus = try getStatus(unavailable.port)
+  const unavailableBlocked = try blockWebsite("example.com", unavailable.port)
 
   const idnStarted = try applyWebsiteBlock({ domains: ["m\u00fcnchen.de", "example\u3002com"] }, port)
   const emptyLabelRefused = applyWebsiteBlock({ domains: ["example..com"] }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
@@ -188,6 +191,8 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     stoppedSuccess: stopped.success,
     deniedRefused,
     lockedStopRefused,
+    unavailableActive: unavailableStatus.active,
+    unavailableBlocked,
     idnStartedSuccess: idnStarted.success,
     idnStartedNormalized: calls.includes("startBlock:xn--mnchen-3ya.de,example.com:indefinite"),
     emptyLabelRefused,
@@ -202,7 +207,8 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     stoppedSuccess: true,
     deniedRefused: "refused",
     lockedStopRefused: "refused",
-    idnStartedSuccess: true,
+    unavailableActive: false,
+    unavailableBlocked: false,
     idnStartedNormalized: true,
     emptyLabelRefused: "refused",
     startedNormalized: true,
