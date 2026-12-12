@@ -1,0 +1,30 @@
+// spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"
+import { assert, describe, it } from "@effect/vitest"
+import { createCloudClient } from "../src/index.vibe"
+
+const clientFor = (body: object) => createCloudClient({
+  baseUrl: "https://api.example.com",
+  credential: () => "eliza_mobile_test",
+  fetch: async () => Response.json(body),
+})
+
+describe('speech session answers (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave")', () => {
+  it("refuses a speech session naming no real session, token, expiry, or socket", async () => {
+    const good = {
+      version: 1, sessionId: "sess_1", token: "a".repeat(43),
+      expiresAt: "2026-06-01T12:01:00.000Z", wsUrl: "wss://api.example.com/api/v1/voice/speech/ws?sessionId=sess_1",
+    }
+    const accepted = await clientFor(good).speechSession()
+    assert.strictEqual(accepted.sessionId, "sess_1")
+    for (const body of [
+      { ...good, sessionId: " " },
+      { ...good, token: "" },
+      { ...good, expiresAt: "whenever" },
+      { ...good, wsUrl: "not a url" },
+      { ...good, wsUrl: "https://api.example.com/ws" },
+    ]) {
+      const refused = await clientFor(body).speechSession().then(() => "accepted", () => "refused")
+      assert.strictEqual(refused, "refused", JSON.stringify(body))
+    }
+  })
+})
