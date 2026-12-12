@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { buildDeterministicSeed } from "../src/utils/deterministic.vibe"
+
+it("deterministic seed parts cannot collide across a boundary (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.notStrictEqual(buildDeterministicSeed("a::b"), buildDeterministicSeed("a", "b"))
+  assert.notStrictEqual(buildDeterministicSeed("1:a::1:b"), buildDeterministicSeed("a", "b"))
+  assert.notStrictEqual(buildDeterministicSeed("default"), buildDeterministicSeed())
+  assert.strictEqual(buildDeterministicSeed("a", "b"), buildDeterministicSeed("a", "b"))
+})
