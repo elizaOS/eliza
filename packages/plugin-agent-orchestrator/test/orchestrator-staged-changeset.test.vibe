@@ -1,0 +1,42 @@
+// spec/agentOrchestrator/verification.md, "Diff secrets, critical findings and oversized diffs block a commit"
+module node {
+  import { execFileSync } from "node:child_process"
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeStagedRepo(): string {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "orch-staged-"))
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" })
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    writeFileSync(path.join(dir, "a.ts"), "export const a = 1\n")
+    git("add", "a.ts")
+    git("commit", "-qm", "init")
+    writeFileSync(path.join(dir, "a.ts"), "export const a = 2\n")
+    writeFileSync(path.join(dir, "b.ts"), "export const b = 3\n")
+    git("add", "a.ts", "b.ts")
+    return dir
+  }
+
+  /** @throws {never} */
+  export function removeRepo(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeStagedRepo, removeRepo } from node
+import { assert, it } from "@effect/vitest"
+import { captureWorkspaceChangeSet } from "../src/workspace.vibe"
+
+it.effect('Include staged changes in the captured workspace change set (spec/agentOrchestrator/verification.md, Oversized diffs block a commit)', effect () => {
+  const dir = makeStagedRepo()
+  const changeSet = try captureWorkspaceChangeSet(dir)
+  removeRepo(dir)
+  try Effect.try(() => {
+    assert.deepStrictEqual(changeSet.changedFiles, ["a.ts", "b.ts"])
+    assert.include(changeSet.diff, "export const a = 2")
+    assert.include(changeSet.diff, "export const b = 3")
+  })
+})

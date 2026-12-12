@@ -171,7 +171,9 @@ export effect function captureGitBaseline(workdir: string): GitBaselineSnapshot!
     catch: () => null,
   }) catch () => null
   const dirty = tryPromise({
-    try: () => execGit(["diff", "--name-only"], workdir).then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
+    try: () => execGit(["diff", "HEAD", "--name-only"], workdir)
+      .catch(() => execGit(["diff", "--cached", "--name-only"], workdir))
+      .then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
     catch: () => [] as string[],
   }) catch () => [] as string[]
   const untracked = tryPromise({
@@ -198,7 +200,9 @@ export effect function captureWorkspaceChangeSet(
     catch: () => "HEAD",
   }) catch () => "HEAD"
   const tracked = try tryPromise({
-    try: () => execGit(["diff", "--name-only"], workdir).then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
+    try: () => execGit(["diff", "HEAD", "--name-only"], workdir)
+      .catch(() => execGit(["diff", "--cached", "--name-only"], workdir))
+      .then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff failed" }),
   })
   const untracked = try tryPromise({
@@ -208,11 +212,15 @@ export effect function captureWorkspaceChangeSet(
   const allChanged = [...new Set([...tracked, ...untracked])].sort()
   const changedFiles = baseline ? subtractChangeSetBaseline(allChanged, baseline) : allChanged
   const diffStat = try tryPromise({
-    try: () => execGit(["diff", "--stat"], workdir).then((r) => r.stdout.trim()),
+    try: () => execGit(["diff", "HEAD", "--stat"], workdir)
+      .catch(() => execGit(["diff", "--cached", "--stat"], workdir))
+      .then((r) => r.stdout.trim()),
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff --stat failed" }),
   })
   const rawDiff = try tryPromise({
-    try: () => execGit(["diff"], workdir).then((r) => r.stdout),
+    try: () => execGit(["diff", "HEAD"], workdir)
+      .catch(() => execGit(["diff", "--cached"], workdir))
+      .then((r) => r.stdout),
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff failed" }),
   })
   return {
