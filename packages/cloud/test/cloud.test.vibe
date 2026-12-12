@@ -44,6 +44,7 @@ import {
   redeemResultFromResponse,
   renewedCredential,
   reviewFromResponse,
+  RoutesRequest,
   routesByName,
   segmenter,
   subscriptionView,
@@ -573,6 +574,8 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
       cacheDirectivesOf("public, max-age=3600, stale-while-revalidate=60, must-revalidate"),
       cacheDirectivesOf("no-store, max-age=3600"),
     ],
+    departDates: ["2028-02-29T10:00Z", "2026-02-29T10:00Z", "2026-04-31T10:00Z", "2026-01-01T24:00Z", "2026-01-01T10:00+23:59"].map((departAt) =>
+      Schema.decodeUnknownOption(RoutesRequest, { onExcessProperty: "error" })({ from: { latitude: 0, longitude: 0 }, to: { latitude: 1, longitude: 1 }, mode: "transit", departAt })._tag),
     refusals: [
       mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "NoRoute", reason: "NoReason" }, cause: "" })),
       mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "UnsupportedMode", reason: "NoReason" }, cause: "" })),
@@ -591,6 +594,7 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
       { maxAge: 3600, staleWhileRevalidate: 60, mustRevalidate: true },
       { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false },
     ],
+    departDates: ["Some", "None", "None", "None", "None"],
     refusals: ["NoRoute", "UnsupportedMode", "UnsupportedRegion", "ProviderInvalidResponse", undefined],
   })
 })
