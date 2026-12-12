@@ -249,6 +249,9 @@ export function parseImageDescriptionResponse(content: string): ImageDescription
   const remainder = trimmed.slice(titleLine[0].length).trim()
   if (remainder.length > 0) {
     const description = remainder.replace(LEADING_DESCRIPTION_LABEL, "").trim()
+    if (description.length === 0) {
+      return { title: DEFAULT_IMAGE_TITLE, description: titleText }
+    }
     return {
       title: titleText.length > 0 ? titleText : DEFAULT_IMAGE_TITLE,
       description,
@@ -326,7 +329,7 @@ export function handleImageDescription(
       })
     }
     const content = choice.message.content
-    if (!content) {
+    if (!content || content.trim().length === 0) {
       throw new OpenAiFailure({ reason: "OpenAI API returned empty image description.", retryable: false })
     }
     return parseImageDescriptionResponse(content)
