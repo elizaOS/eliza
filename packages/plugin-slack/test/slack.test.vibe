@@ -840,6 +840,10 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       ]) {
         slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap bounds ${label}` })
       }
+      const spacedScoped = await act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query: "recap bounds", limit: 50, startAt: ` ${window.startAt} `, endAt: ` ${window.endAt} ` })
+      assert.deepEqual(coverage(spacedScoped), [true, 3, "complete", 0, 0, 3])
+      const blankWindow = await act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query: "handover", limit: 50, startAt: "  ", endAt: "" })
+      assert.deepEqual(coverage(blankWindow), [true, 1, "complete", 0, 0, 1])
       const scoped = await timedSearch("recap bounds")
       assert.equal(slack.searchQueries.at(-1), "recap bounds after:2026-10-30 before:2026-11-04")
       assert.deepEqual(coverage(scoped), [true, 3, "complete", 0, 0, 3])

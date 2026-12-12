@@ -103,13 +103,14 @@ type Match = SlackSearchPage["matches"][number]
 
 function utcMillis(value: Optional): number | undefined {
   if (value.tag === "NoText") return undefined
-  const parsed = parseIsoInstant(value.given)
-  if (typeof parsed === "string" || (value.given !== parsed.instant && value.given !== parsed.instant.replace(".000Z", "Z"))) return undefined
+  const given = value.given.trim()
+  const parsed = parseIsoInstant(given)
+  if (typeof parsed === "string" || (given !== parsed.instant && given !== parsed.instant.replace(".000Z", "Z"))) return undefined
   return Date.parse(parsed.instant)
 }
 
 effect function requestedWindow(startAt: Optional, endAt: Optional): (SearchWindow | undefined)!SlackAsked {
-  if (startAt.tag === "NoText" && endAt.tag === "NoText") return undefined
+  if (textOf(startAt) === "" && textOf(endAt) === "") return undefined
   const first = utcMillis(startAt)
   const until = utcMillis(endAt)
   if (first === undefined || until === undefined || !slackSearchWindow(first, until, try Clock.currentTimeMillis)) {
