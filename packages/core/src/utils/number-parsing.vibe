@@ -35,6 +35,16 @@ function normalizeFallback(fallback: number | undefined): number | undefined {
   return Number.isFinite(fallback) ? fallback : undefined
 }
 
+function integerFallback(fallback: number | undefined, minimum: number): number | undefined {
+  return fallback !== undefined && Number.isSafeInteger(fallback) && fallback >= minimum ? fallback : undefined
+}
+
+function clampedBounds(min: number | undefined, max: number | undefined): { min: number; max: number } | undefined {
+  const low = min ?? Number.NEGATIVE_INFINITY
+  const high = max ?? Number.POSITIVE_INFINITY
+  return Number.isNaN(low) || Number.isNaN(high) || low > high ? undefined : { min: low, max: high }
+}
+
 export function parsePositiveInteger(
   value: string | null | undefined,
   fallback: number,
@@ -48,16 +58,16 @@ export function parsePositiveInteger(
   fallback?: number,
 ): number | undefined {
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(fallback)
+  if (!raw) return integerFallback(fallback, 1)
 
   if (!/^\d+$/.test(raw)) {
-    return normalizeFallback(fallback)
+    return integerFallback(fallback, 1)
   }
 
   const parsed = Number.parseInt(raw, 10)
   return Number.isSafeInteger(parsed) && parsed > 0
     ? parsed
-    : normalizeFallback(fallback)
+    : integerFallback(fallback, 1)
 }
 
 export function parseNonNegativeInteger(
@@ -73,12 +83,12 @@ export function parseNonNegativeInteger(
   fallback?: number,
 ): number | undefined {
   const raw = sanitizeNumericText(value)
-  if (!raw || !/^\d+$/.test(raw)) return normalizeFallback(fallback)
+  if (!raw || !/^\d+$/.test(raw)) return integerFallback(fallback, 0)
 
   const parsed = Number(raw)
   return Number.isSafeInteger(parsed) && parsed >= 0
     ? parsed
-    : normalizeFallback(fallback)
+    : integerFallback(fallback, 0)
 }
 
 export error InvalidIntegerBounds { message: string }
@@ -136,15 +146,18 @@ export function parseClampedFloat(
   value: string | null | undefined,
   options: ParseClampedNumberOptions = {},
 ): number | undefined {
+  const bounds = clampedBounds(options.min, options.max)
+  const fallback = normalizeFallback(options.fallback)
+  const clampedFallback = bounds === undefined || fallback === undefined
+    ? undefined
+    : Math.max(bounds.min, Math.min(bounds.max, fallback))
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(options.fallback)
+  if (!raw || bounds === undefined) return clampedFallback
 
   const parsed = Number(raw)
-  if (!Number.isFinite(parsed)) return normalizeFallback(options.fallback)
+  if (!Number.isFinite(parsed)) return clampedFallback
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
-  return Math.max(min, Math.min(max, parsed))
+  return Math.max(bounds.min, Math.min(bounds.max, parsed))
 }
 
 export function parseClampedInteger(
@@ -159,17 +172,20 @@ export function parseClampedInteger(
   value: string | null | undefined,
   options: ParseClampedIntegerOptions = {},
 ): number | undefined {
+  const bounds = clampedBounds(options.min, options.max)
+  const fallback = integerFallback(options.fallback, Number.NEGATIVE_INFINITY)
+  const clampedFallback = bounds === undefined || fallback === undefined
+    ? undefined
+    : Math.max(bounds.min, Math.min(bounds.max, fallback))
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(options.fallback)
+  if (!raw || bounds === undefined) return clampedFallback
 
   if (!/^[+-]?\d+$/.test(raw)) {
-    return normalizeFallback(options.fallback)
+    return clampedFallback
   }
 
   const parsed = Number(raw)
-  if (!Number.isSafeInteger(parsed)) return normalizeFallback(options.fallback)
+  if (!Number.isSafeInteger(parsed)) return clampedFallback
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
-  return Math.max(min, Math.min(max, parsed))
+  return Math.max(bounds.min, Math.min(bounds.max, parsed))
 }
