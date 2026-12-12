@@ -1,0 +1,17 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { handleTokenizerDecode } from "../src/tokenizer.vibe"
+
+it('Refuse a fractional or negative token id before detokenizing (spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
+  const runtime = {} as never
+  assert.strictEqual(await handleTokenizerDecode(runtime, { tokens: [], modelType: "TEXT_SMALL" } as never), "")
+  for (const tokens of [[1.5], [-1], [1e20]]) {
+    let refused = false
+    try {
+      await handleTokenizerDecode(runtime, { tokens, modelType: "TEXT_SMALL" } as never)
+    } catch {
+      refused = true
+    }
+    assert.strictEqual(refused, true)
+  }
+})
