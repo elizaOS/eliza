@@ -160,6 +160,12 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       recordedAt: 5000,
       reviewText: "Practiced etude",
     })
+    const fractionalRecorded = try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: 5000.5,
+      reviewText: "Fractional instant",
+    })
 
     const ownerMsg = messageFrom(ownerId, "import and list my goals")
     const otherMsg = messageFrom(otherId, "list owner goals")
@@ -233,8 +239,10 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(duplicateResult.success, false)
       assert.strictEqual(listedResult.success, true)
       assert.ok(listedResult.text?.includes("Practice piano"))
+      assert.strictEqual(fractionalRecorded, false)
       assert.strictEqual(historyResult.success, true)
       assert.ok(historyResult.text?.includes("Practiced etude"))
+      assert.ok(!historyResult.text?.includes("Fractional instant"))
       assert.strictEqual(goalsOverviewProvider.disclosureGate?.require, "owner_exclusive")
       assert.ok(overview.text?.includes("Practice piano"))
       assert.strictEqual(routeImport.status, 201)
