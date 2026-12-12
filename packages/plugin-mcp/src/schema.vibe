@@ -151,7 +151,13 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (keyword === "properties" && isSchemaNode(value)) {
       for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted, unionDepth)
     } else if (keyword === "items") {
-      collectConstraints(value, depth + 1, all, omitted, unionDepth)
+      if (Array.isArray(value)) {
+        all.add("BoundsConstraint")
+        omitted.add("BoundsConstraint")
+        for (const branch of value) collectConstraints(branch, depth + 1, all, omitted, unionDepth)
+      } else {
+        collectConstraints(value, depth + 1, all, omitted, unionDepth)
+      }
     } else if (keyword === "additionalProperties" && isSchemaNode(value)) {
       collectConstraints(value, depth + 1, all, omitted, unionDepth)
     }
