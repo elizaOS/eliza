@@ -1,0 +1,20 @@
+// spec/agent/voice/session.md, "The turn signal lets the agent speak only for an accepted, addressed turn that is not its own voice, and keeps the floor with the person while the utterance is likely unfinished"
+import { assert, it } from "@effect/vitest"
+import { buildVoiceTurnSignal } from "../src/voice/heuristics.vibe"
+
+it.effect("Voice probabilities outside their range decide nothing (spec/agent/voice/session.md, \"The turn signal lets the agent speak only for an accepted, addressed turn that is not its own voice, and keeps the floor with the person while the utterance is likely unfinished\")", effect () => {
+  const signals = [
+    buildVoiceTurnSignal("Turn the lights on.", { selfVoiceSimilarity: 2, agentSpeaking: true }),
+    buildVoiceTurnSignal("Turn the lights on.", { selfVoiceSimilarity: 0.9, selfVoiceThreshold: 2, agentSpeaking: true }),
+    buildVoiceTurnSignal("Turn the lights on.", { selfVoiceSimilarity: 0.9, selfVoiceThreshold: Number.NaN, agentSpeaking: true }),
+    buildVoiceTurnSignal("Turn the lights on.", { speaker: { entityId: "stranger", confidence: 2 } }),
+    buildVoiceTurnSignal("Turn the lights on.", { speaker: { entityId: "stranger", confidence: 0.9 } }),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(signals.map((s) => [s.agentShouldSpeak, s.source]), [
+    [true, "client-ambient"],
+    [false, "client-ambient+self-voice"],
+    [false, "client-ambient+self-voice"],
+    [true, "client-ambient+diarization"],
+    [false, "client-ambient+diarization"],
+  ]))
+})
