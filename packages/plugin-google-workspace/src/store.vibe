@@ -92,7 +92,7 @@ export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   for (const part of scopeText.split(/\s+/u)) {
     const trimmed = part.trim()
     if (trimmed === "") continue
-    const mapped = URI_TO_SCOPES[trimmed]
+    const mapped = Object.hasOwn(URI_TO_SCOPES, trimmed) ? URI_TO_SCOPES[trimmed] : undefined
     if (mapped !== undefined) {
       for (const scope of mapped) result.add(scope)
     }

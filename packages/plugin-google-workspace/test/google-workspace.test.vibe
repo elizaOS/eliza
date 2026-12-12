@@ -11,6 +11,7 @@ import {
   googleWorkspacePlugin,
   googleWorkspaceProvider,
   googleWorkspaceRoutes,
+  parseGoogleScopes,
   GoogleWorkspaceService,
   googleWorkspaceServiceKey,
   signGoogleChatPayload,
@@ -231,6 +232,13 @@ effect function withLoopbackWorkspace<A, E>(
 }
 
 describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', () => {
+  it.effect('ignores prototype keys and unknown scopes in token scope text (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => effect {
+    try Effect.try(() => {
+      assert.deepStrictEqual(parseGoogleScopes("constructor __proto__ toString unknown-scope"), [])
+      assert.deepStrictEqual(parseGoogleScopes("constructor https://www.googleapis.com/auth/gmail.readonly"), ["GmailRead"])
+    })
+  })
+
   it.live(`completes OAuth2 connect, callback, refresh, all Workspace APIs, and revocation over loopback HTTP (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts")`, () => withLoopbackWorkspace(({ server, runtime, svc }) => effect {
       const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", {
         redirectUri: "http://127.0.0.1/callback",
