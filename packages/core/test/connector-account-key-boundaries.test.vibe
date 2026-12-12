@@ -1,0 +1,52 @@
+import { assert, describe, it } from "@effect/vitest"
+import { InMemoryConnectorAccountStorage } from "../src/connectors/account-manager.vibe"
+
+function account(provider: string, id: string) {
+  return {
+    id,
+    provider,
+    role: "OWNER",
+    purpose: ["messaging"],
+    accessGate: "open",
+    status: "connected",
+    createdAt: 1,
+    updatedAt: 1,
+  } as never
+}
+
+describe("connector account storage key boundaries", () => {
+  it("keeps accounts distinct when a colon moves across the provider/id boundary", async () => {
+    const storage = new InMemoryConnectorAccountStorage()
+    await storage.upsertAccount(account("a:b", "c"))
+    await storage.upsertAccount(account("a", "b:c"))
+    const first = await storage.getAccount("a:b", "c")
+    const second = await storage.getAccount("a", "b:c")
+    assert.strictEqual(first?.provider, "a:b")
+    assert.strictEqual(first?.id, "c")
+    assert.strictEqual(second?.provider, "a")
+    assert.strictEqual(second?.id, "b:c")
+    assert.strictEqual((await storage.listAccounts()).length, 2)
+  })
+
+  it("keeps owner bindings distinct when a colon moves across the external/instance boundary", async () => {
+    const storage = new InMemoryConnectorAccountStorage()
+    storage.upsertOwnerBindingForTest({
+      id: "binding-1",
+      connector: "telegram",
+      externalId: "user:1",
+      instanceId: "2",
+      identityId: "identity-1",
+    } as never)
+    storage.upsertOwnerBindingForTest({
+      id: "binding-2",
+      connector: "telegram",
+      externalId: "user",
+      instanceId: "1:2",
+      identityId: "identity-2",
+    } as never)
+    const first = await storage.findOwnerBinding({ connector: "telegram", externalId: "user:1", instanceId: "2" })
+    const second = await storage.findOwnerBinding({ connector: "telegram", externalId: "user", instanceId: "1:2" })
+    assert.strictEqual(first?.id, "binding-1")
+    assert.strictEqual(second?.id, "binding-2")
+  })
+})

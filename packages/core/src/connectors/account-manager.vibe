@@ -1055,7 +1055,7 @@ function stringMetadataValue(
 }
 
 function oauthCodeVerifierRef(provider: string, flowId: string): string {
-  return `connector-oauth-pkce:${normalizeProvider(provider)}:${flowId}`
+  return `connector-oauth-pkce:${JSON.stringify([normalizeProvider(provider), flowId])}`
 }
 
 function storeOAuthCodeVerifier(
@@ -1226,11 +1226,11 @@ function databaseRecordToOAuthFlow(
 }
 
 function accountKey(provider: string, accountId: string): string {
-  return `${normalizeProvider(provider)}:${accountId}`
+  return JSON.stringify([normalizeProvider(provider), accountId])
 }
 
 function flowKey(provider: string, flowIdOrState: string): string {
-  return `${normalizeProvider(provider)}:${flowIdOrState}`
+  return JSON.stringify([normalizeProvider(provider), flowIdOrState])
 }
 
 function ownerBindingKey(
@@ -1238,7 +1238,7 @@ function ownerBindingKey(
   externalId: string,
   instanceId?: string,
 ): string {
-  return `${normalizeProvider(connector)}:${externalId}:${instanceId ?? ""}`
+  return JSON.stringify([normalizeProvider(connector), externalId, instanceId ?? ""])
 }
 
 effect function resolveBackend(state: ConnectorAccountManagerState) {
