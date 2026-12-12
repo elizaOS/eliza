@@ -197,19 +197,31 @@ function hasContactFields(body: NewContactInput): boolean {
   return Boolean(body.firstName || body.lastName || body.phones?.length || body.emails?.length)
 }
 
-function parseSendBody(raw: unknown): { readonly ok: true; readonly data: ParsedSendBody } | { readonly ok: false; readonly error: string } {
-  const body = (raw && typeof raw === "object" ? raw : {}) as {
-    readonly to?: string
-    readonly chatId?: string
-    readonly text?: string
-    readonly mediaUrl?: string
-    readonly maxBytes?: number
+export function parseSendBody(raw: unknown): { readonly ok: true; readonly data: ParsedSendBody } | { readonly ok: false; readonly error: string } {
+  const body = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as {
+    readonly to?: unknown
+    readonly chatId?: unknown
+    readonly text?: unknown
+    readonly mediaUrl?: unknown
+    readonly maxBytes?: unknown
   }
-  const to = body.to?.trim() ?? ""
-  const chatId = body.chatId?.trim() ?? ""
-  const text = body.text?.trim() ?? ""
-  const mediaUrl = body.mediaUrl?.trim() || undefined
+  for (const field of ["to", "chatId", "text", "mediaUrl"] as const) {
+    if (body[field] !== undefined && typeof body[field] !== "string") {
+      return { ok: false, error: `${field} must be a string` }
+    }
+  }
+  if (body.maxBytes !== undefined
+    && (typeof body.maxBytes !== "number" || !Number.isSafeInteger(body.maxBytes) || body.maxBytes <= 0)) {
+    return { ok: false, error: "maxBytes must be a positive whole number of bytes" }
+  }
+  const to = typeof body.to === "string" ? body.to.trim() : ""
+  const chatId = typeof body.chatId === "string" ? body.chatId.trim() : ""
+  const text = typeof body.text === "string" ? body.text.trim() : ""
+  const mediaUrl = typeof body.mediaUrl === "string" ? body.mediaUrl.trim() || undefined : undefined
   if (!to && !chatId) return { ok: false, error: "either to or chatId is required" }
+  if (chatId.startsWith("chat_id:") && chatId.slice("chat_id:".length).trim() === "") {
+    return { ok: false, error: "chatId must name a chat" }
+  }
   if (!text && !mediaUrl) return { ok: false, error: "either text or mediaUrl is required" }
   const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
   return {

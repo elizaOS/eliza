@@ -1,0 +1,17 @@
+// spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"
+import { assert, it } from "@effect/vitest"
+import { parseSendBody } from "../src/routes.vibe"
+
+it('Refuse a send body whose fields are not the strings and byte cap it claims (spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies")', () => {
+  assert.strictEqual(parseSendBody({ to: 123, text: "hi" }).ok, false)
+  assert.strictEqual(parseSendBody({ to: "+15551234567", text: 42 }).ok, false)
+  assert.strictEqual(parseSendBody({ chatId: "chat_id:", text: "hi" }).ok, false)
+  assert.strictEqual(parseSendBody({ chatId: "chat_id:  ", text: "hi" }).ok, false)
+  assert.strictEqual(parseSendBody({ to: "+15551234567", text: "hi", maxBytes: Number.NaN }).ok, false)
+  assert.strictEqual(parseSendBody({ to: "+15551234567", text: "hi", maxBytes: -1 }).ok, false)
+  assert.strictEqual(parseSendBody({ to: "+15551234567", text: "hi", maxBytes: 1.5 }).ok, false)
+  assert.deepStrictEqual(parseSendBody({ chatId: " 9 ", text: " hi ", maxBytes: 1024 }), {
+    ok: true,
+    data: { destination: "chat_id:9", text: "hi", maxBytes: 1024 },
+  })
+})
