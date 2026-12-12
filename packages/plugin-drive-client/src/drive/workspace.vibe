@@ -346,17 +346,29 @@ function extractDocBodyElements(elements: unknown, chunks: string[]): void {
   }
 }
 
+function extractDocTabs(tabs: readonly Readonly<Record<string, unknown>>[], chunks: string[], showTitles: boolean): void {
+  for (const tab of tabs) {
+    const props = asRecord(tab.tabProperties)
+    const title = typeof props?.title === "string" ? props.title : ""
+    const docTab = asRecord(tab.documentTab)
+    const body = asRecord(docTab?.body)
+    if (title !== "" && showTitles) chunks.push(`# ${title}\n`)
+    extractDocBodyElements(body?.content, chunks)
+    if (Array.isArray(tab.childTabs)) {
+      const childTabs = tab.childTabs.flatMap((child) => {
+        const record = asRecord(child)
+        return record === null ? [] : [record]
+      })
+      extractDocTabs(childTabs, chunks, true)
+    }
+  }
+}
+
 export function extractDocPlainText(doc: DriveDocDocument): string {
   const chunks: string[] = []
   if (doc.tabs.length > 0) {
-    for (const tab of doc.tabs) {
-      const props = asRecord(tab.tabProperties)
-      const title = typeof props?.title === "string" ? props.title : ""
-      const docTab = asRecord(tab.documentTab)
-      const body = asRecord(docTab?.body)
-      if (title !== "" && doc.tabs.length > 1) chunks.push(`# ${title}\n`)
-      extractDocBodyElements(body?.content, chunks)
-    }
+    const showTitles = doc.tabs.length > 1 || doc.tabs.some((tab) => Array.isArray(tab.childTabs) && tab.childTabs.length > 0)
+    extractDocTabs(doc.tabs, chunks, showTitles)
   } else {
     extractDocBodyElements(doc.body?.content, chunks)
   }
