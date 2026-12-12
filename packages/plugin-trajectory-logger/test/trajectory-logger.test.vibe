@@ -168,3 +168,18 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Find a trajectory by the padded id it was started with (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 4 })
+  const trajectoryId = service.startTrajectory("agent-1", { trajectoryId: " turn-padded ", source: "chat" })
+  const stepId = service.startStep(" turn-padded ")
+  service.applyReward("\tturn-padded\n", 3)
+  try tryPromise(() => service.endTrajectory(" turn-padded ", "completed"))
+  try Effect.try(() => {
+    assert.strictEqual(trajectoryId, "turn-padded")
+    assert.notStrictEqual(stepId, "")
+    assert.strictEqual(service.getTrajectory(" turn-padded ")?.status, "completed")
+    assert.strictEqual(service.getTrajectory("turn-padded")?.reward, 3)
+    assert.strictEqual(service.getTrajectory(" turn-other "), undefined)
+  })
+})
