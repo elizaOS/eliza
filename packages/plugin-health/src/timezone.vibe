@@ -71,32 +71,39 @@ function formatCivilDay(year: number, month: number, day: number): string {
   return `${pad4(year)}-${pad2(month)}-${pad2(day)}`
 }
 
+function utcMs(year: number, monthIndex: number, day: number, hour = 0, minute = 0, second = 0): number {
+  const date = new Date(0)
+  date.setUTCHours(hour, minute, second, 0)
+  date.setUTCFullYear(year, monthIndex, day)
+  return date.getTime()
+}
+
 function parseCivilDay(day: string): { readonly year: number; readonly month: number; readonly day: number } | undefined {
   const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.trim())
   if (matched === null) return undefined
   const year = Number.parseInt(matched[1], 10)
   const month = Number.parseInt(matched[2], 10)
   const date = Number.parseInt(matched[3], 10)
-  const check = new Date(Date.UTC(year, month - 1, date))
+  const check = new Date(utcMs(year, month - 1, date))
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== date) return undefined
   return { year, month, day: date }
 }
 
 function nextCivilDay(year: number, month: number, day: number): { readonly year: number; readonly month: number; readonly day: number } {
-  const next = new Date(Date.UTC(year, month - 1, day + 1))
+  const next = new Date(utcMs(year, month - 1, day + 1))
   return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() }
 }
 
 function zoneOffsetMs(instantMs: number, timeZone: string): number | undefined {
   const parts = civilPartsAt(instantMs, timeZone)
   if (parts === undefined) return undefined
-  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+  const asUtc = utcMs(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
   const truncated = Math.floor(instantMs / 1000) * 1000
   return asUtc - truncated
 }
 
 function localMidnightUtcMs(year: number, month: number, day: number, timeZone: string): number | undefined {
-  const wallUtc = Date.UTC(year, month - 1, day, 0, 0, 0, 0)
+  const wallUtc = utcMs(year, month - 1, day)
   const firstOffset = zoneOffsetMs(wallUtc, timeZone)
   if (firstOffset === undefined) return undefined
   let candidate = wallUtc - firstOffset
