@@ -1,0 +1,26 @@
+// spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"
+import { assert, describe, it } from "@effect/vitest"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { seal, unseal } from "../src/shared/sealing.vibe"
+import { secrets, testProfile } from "./support/profile.ts"
+
+describe("cloud sealing", () => {
+  it.effect("a sealed value round-trips when the sealing key id contains a dot", () => effect {
+    const base = try sync(() => testProfile("https://fake.example.com"))
+    const dotted = { currentKeyId: "seal.2026.1", keys: [{ keyId: "seal.2026.1", env: "CLOUD_SEALING_KEY" }] }
+    const raw = {
+      ...base,
+      environments: {
+        ...base.environments,
+        staging: { ...base.environments.staging, sealing: dotted },
+      },
+    }
+    const profile = try parseProfile(raw)
+    const layer = deploymentLayer(profile, "staging").pipe(
+      Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets })))
+    )
+    const sealed = try seal("totp-secret", "round-trip me").pipe(Effect.provide(layer))
+    const opened = try unseal("totp-secret", sealed).pipe(Effect.provide(layer))
+    assert.strictEqual(opened, "round-trip me")
+  })
+})

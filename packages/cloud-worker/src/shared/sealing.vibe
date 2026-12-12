@@ -53,9 +53,12 @@ export effect function seal(purpose: SealPurpose, plaintext: string): string!(Se
 
 export effect function unseal(purpose: SealPurpose, sealed: string): string!(SecretMissing | SealingFailed)!Deployment {
   const deployment = try Deployment
-  const [version, keyId, iv, tag, data] = sealed.split(".")
+  const parts = sealed.split(".")
+  const [version] = parts
+  const keyId = parts.slice(1, -3).join(".")
+  const [iv, tag, data] = parts.slice(-3)
   const entry = deployment.settings.sealing.keys.find((key) => key.keyId === keyId)
-  if (version !== "v1" || entry === undefined || iv === undefined || tag === undefined || data === undefined) {
+  if (version !== "v1" || parts.length < 5 || entry === undefined || !iv || !tag || !data) {
     throw new SealingFailed({ purpose, cause: "not a sealed value of this deployment" })
   }
   const key = try deployment.secret(entry.env)
