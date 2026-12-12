@@ -245,3 +245,17 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect("Page entity reads from the start for negative or fractional bounds (spec/sql/index.md, \"An attached SQL adapter serves scoped reads and mutations only while ready and open\")", effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-paging", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createEntities([
+      { id: ENTITY_1, agentId: AGENT_A, names: ["Alice"] },
+      { id: ENTITY_2, agentId: AGENT_A, names: ["Bob"] },
+    ])
+    assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "a", agentId: AGENT_A, limit: -1 }), [])
+    const firstPage = await adapter.queryEntities({ agentId: AGENT_A, offset: -1, limit: 1 })
+    assert.deepStrictEqual(firstPage.map((entity) => entity.id), [ENTITY_1])
+    assert.deepStrictEqual(await adapter.queryEntities({ agentId: AGENT_A, offset: Number.NaN, limit: 0.5 }), [])
+  }), orDie(tryPromise(() => adapter.close())))
+})
