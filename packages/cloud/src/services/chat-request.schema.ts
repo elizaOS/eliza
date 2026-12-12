@@ -18,7 +18,8 @@ export type ContentPart = typeof ContentPart.Type;
 
 const content = Schema.Union([Schema.String, Schema.NonEmptyArray(ContentPart)]);
 const name = Schema.optionalKey(Schema.String);
-const functionName = Schema.String.check(Schema.isMinLength(1));
+const functionName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
+const named = Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/\S/));
 
 export const ToolCall = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1)),
@@ -35,7 +36,7 @@ export const ChatMessage = Schema.Union([
     tool_calls: Schema.optionalKey(Schema.NonEmptyArray(ToolCall)),
     reasoning: Schema.optionalKey(Schema.String),
   }),
-  Schema.Struct({ role: Schema.Literal("tool"), tool_call_id: Schema.String.check(Schema.isMinLength(1)), content: Schema.Union([Schema.String, Schema.NonEmptyArray(TextPart)]) }),
+  Schema.Struct({ role: Schema.Literal("tool"), tool_call_id: named, content: Schema.Union([Schema.String, Schema.NonEmptyArray(TextPart)]) }),
 ]);
 export type ChatMessage = typeof ChatMessage.Type;
 
@@ -71,7 +72,7 @@ export const ResponseFormat = Schema.Union([
 export type ResponseFormat = typeof ResponseFormat.Type;
 
 export const ChatRequest = Schema.Struct({
-  model: Schema.String.check(Schema.isMinLength(1)),
+  model: named,
   messages: Schema.NonEmptyArray(ChatMessage),
   stream: Schema.optionalKey(Schema.Boolean),
   stream_options: Schema.optionalKey(Schema.Struct({ include_usage: Schema.optionalKey(Schema.Boolean) })),
@@ -83,7 +84,7 @@ export const ChatRequest = Schema.Struct({
   tools: Schema.optionalKey(Schema.NonEmptyArray(Tool)),
   tool_choice: Schema.optionalKey(ToolChoice),
   top_p: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
-  stop: Schema.optionalKey(Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String).check(Schema.isMaxLength(4))])),
+  stop: Schema.optionalKey(Schema.Union([named, Schema.NonEmptyArray(named).check(Schema.isMaxLength(4))])),
   seed: Schema.optionalKey(Schema.Int),
   frequency_penalty: Schema.optionalKey(penalty),
   presence_penalty: Schema.optionalKey(penalty),
