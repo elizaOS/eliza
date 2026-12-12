@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachQaProbes,
   clearQaCache,
@@ -1952,6 +1952,22 @@ describe("qa audit hardening regressions", () => {
     const surgicalJson = JSON.parse(surgicalSkipped.stdout);
     expect(surgicalJson.ok).toBe(false);
     expect(surgicalJson.recorded[0].status).toBe("fail");
+
+    const selection = ["run", "--story", "Surgical active", "--json"];
+    try {
+      vi.stubEnv("VIBESTACK_QA_TIMEOUT_MS", "25");
+      const expired = await invoke(selection, skippedRoot);
+      expect(expired.code).toBe(1);
+      const failure = JSON.parse(expired.stdout);
+      expect(failure.recorded).toMatchObject([{ status: "fail", note: expect.stringMatching(/timed out after 25ms.*VIBESTACK_QA_TIMEOUT_MS/) }]);
+      expect(JSON.parse(fs.readFileSync(failure.evidence[0].summaryPath, "utf8")).notes[0]).toContain("test/shared.test.ts");
+      vi.stubEnv("VIBESTACK_QA_TIMEOUT_MS", "2147483648");
+      const retried = await invoke(selection, skippedRoot);
+      expect(retried.code, retried.stdout).toBe(0);
+      expect(JSON.parse(retried.stdout).recorded).toMatchObject([{ status: "pass" }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
 
     const rejectionRoot = makeProject({
       "package.json": JSON.stringify({ name: "rejection-fixture", type: "module" }, null, 2),

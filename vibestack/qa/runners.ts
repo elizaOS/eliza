@@ -43,17 +43,16 @@ export interface QaBatchRequest {
   readonly testNamePattern?: string;
 }
 
-export interface QaBatchOutcome {
+export type QaBatchOutcome = {
   readonly runnerId: QaRunnerId;
   readonly exitCode: number;
   readonly reportSuccess?: boolean;
-  readonly timedOut?: boolean;
   readonly stdout: string;
   readonly stderr: string;
   readonly durationMs: number;
   readonly fileResults: ReadonlyMap<string, QaFileOutcome>;
   readonly remediation?: string;
-}
+} & ({ readonly timedOut?: never } | { readonly timedOut: boolean; readonly timeoutMs: number });
 
 export interface QaRunner {
   readonly id: QaRunnerId;
@@ -157,11 +156,12 @@ export function detectMissingPrebuildRemediation(messages: readonly string[]): s
 }
 
 const MAX_VITEST_OUTPUT_CHARS = 64 * 1024;
-const DEFAULT_VITEST_TIMEOUT_MS = 300_000;
+export const DEFAULT_QA_TIMEOUT_MS = 300_000;
 
 function qaSpawnLimits(): { readonly timeoutMs: number; readonly maxOutputChars: number } {
   const configuredTimeout = Number(process.env.VIBESTACK_QA_TIMEOUT_MS);
-  const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : DEFAULT_VITEST_TIMEOUT_MS;
+  const timeoutMs = Number.isInteger(configuredTimeout) && configuredTimeout > 0 && configuredTimeout <= 2_147_483_647
+    ? configuredTimeout : DEFAULT_QA_TIMEOUT_MS;
   return { timeoutMs, maxOutputChars: MAX_VITEST_OUTPUT_CHARS };
 }
 
@@ -510,6 +510,7 @@ function recordSpawn(acc: SpawnAccumulator, res: SpawnResult): void {
 function finalizeAccBatchOutcome(
   runnerId: QaRunnerId,
   acc: SpawnAccumulator,
+  timeoutMs: number,
   started: number,
   fileResults: Map<string, QaFileOutcome>,
 ): QaBatchOutcome {
@@ -520,6 +521,7 @@ function finalizeAccBatchOutcome(
     runnerId,
     exitCode: acc.overallExit,
     timedOut: acc.anyTimedOut,
+    timeoutMs,
     stdout,
     stderr,
     durationMs: Math.round(performance.now() - started),
@@ -557,14 +559,15 @@ async function runClassJunitRunner(
   readXmlReports: () => readonly string[],
   exactClasses?: ReadonlyMap<string, string>,
 ): Promise<QaBatchOutcome> {
-  const res = await spawnSafe(bin, args, req.ownerDir, undefined, qaSpawnLimits());
+  const limits = qaSpawnLimits();
+  const res = await spawnSafe(bin, args, req.ownerDir, undefined, limits);
   const durationMs = Math.round(performance.now() - started);
   const assertionsByFile = new Map<string, QaAssertionResult[]>(req.testFiles.map((f) => [f, []]));
   const classToFile = exactClasses ?? buildClassToFileMap(req.root, req.testFiles);
   for (const xml of readXmlReports()) {
     appendJunitClassAssertions(xml, req.testFiles, assertionsByFile, classToFile, !!exactClasses);
   }
-  return finalizeClassJunitBatch(runnerId, req.testFiles, assertionsByFile, res, durationMs);
+  return finalizeClassJunitBatch(runnerId, req.testFiles, assertionsByFile, res, durationMs, limits.timeoutMs);
 }
 
 function finalizeClassJunitBatch(
@@ -573,6 +576,7 @@ function finalizeClassJunitBatch(
   assertionsByFile: ReadonlyMap<string, QaAssertionResult[]>,
   res: SpawnResult,
   durationMs: number,
+  timeoutMs: number,
 ): QaBatchOutcome {
   const fileResults = new Map<string, QaFileOutcome>();
   const fallbackMsg = res.timedOut
@@ -591,6 +595,7 @@ function finalizeClassJunitBatch(
     runnerId,
     exitCode: res.exitCode,
     timedOut: res.timedOut,
+    timeoutMs,
     stdout: res.stdout,
     stderr: res.stderr,
     durationMs,
@@ -782,6 +787,7 @@ export const vitestRunner: QaRunner = {
         runnerId: "vitest",
         exitCode: result.exitCode,
         timedOut: result.timedOut,
+        timeoutMs,
         ...(reportSuccess !== undefined ? { reportSuccess } : {}),
         stdout: result.stdout,
         stderr: result.stderr,
@@ -1252,7 +1258,7 @@ export const cargoRunner: QaRunner = {
       }
     }
 
-    return finalizeAccBatchOutcome("cargo", acc, started, fileResults);
+    return finalizeAccBatchOutcome("cargo", acc, limits.timeoutMs, started, fileResults);
   },
 };
 
@@ -1503,7 +1509,7 @@ export const pytestRunner: QaRunner = {
       fs.rmSync(reportDir, { recursive: true, force: true });
     }
 
-    return finalizeAccBatchOutcome("pytest", acc, started, fileResults);
+    return finalizeAccBatchOutcome("pytest", acc, limits.timeoutMs, started, fileResults);
   },
 };
 
@@ -1689,7 +1695,7 @@ export const foundryRunner: QaRunner = {
       recordFoundryFileResult(parsed, relFile, localRel, res, fileDur, limits.timeoutMs, fileResults);
     }
 
-    return finalizeAccBatchOutcome("foundry", acc, started, fileResults);
+    return finalizeAccBatchOutcome("foundry", acc, limits.timeoutMs, started, fileResults);
   },
 };
 
