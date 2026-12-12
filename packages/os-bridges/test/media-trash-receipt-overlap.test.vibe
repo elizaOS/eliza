@@ -1,0 +1,15 @@
+// spec/os/android/media/trash.md, "A batch names 1 to 20 distinct items and reports each one in its order"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { photosClient } from "../src/bridges/media.vibe"
+
+it.effect("a trash receipt names each item in exactly one outcome (spec/os/android/media/trash.md, 'A batch names 1 to 20 distinct items and reports each one in its order')", () =>
+  effect {
+    const clientOf = (receipt: unknown) => photosClient({ deletePreparedTrash: async () => receipt } as never)
+    const ok = try promise(() => clientOf({ status: "deleted", deletedIds: ["m1"], skippedIds: [], failedIds: [] }).deletePreparedTrash("confirm-1" as never))
+    assert.strictEqual(ok.status, "deleted")
+    const overlap = try flip(tryPromise(() => clientOf({ status: "partial", deletedIds: ["m1"], skippedIds: [], failedIds: ["m1"] }).deletePreparedTrash("confirm-1" as never)))
+    assert.strictEqual(overlap.cause instanceof MalformedReply, true)
+    const repeated = try flip(tryPromise(() => clientOf({ status: "deleted", deletedIds: ["m1", "m1"], skippedIds: [], failedIds: [] }).deletePreparedTrash("confirm-1" as never)))
+    assert.strictEqual(repeated.cause instanceof MalformedReply, true)
+  })

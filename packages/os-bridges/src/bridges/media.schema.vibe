@@ -128,7 +128,12 @@ export const LibrarySummary = Schema.Struct({
 
 export const PreparedTrash = Schema.Struct({ confirmation: TrashConfirmation, count: Count.check(Schema.isLessThanOrEqualTo(trashLimit)) })
 const Ids = Schema.Array(MediaId).check(Schema.isMaxLength(trashLimit))
-export const TrashReceipt = Schema.Struct({ status: Schema.Literals(["deleted", "partial"]), deletedIds: Ids, skippedIds: Ids, failedIds: Ids })
+export const TrashReceipt = Schema.Struct({ status: Schema.Literals(["deleted", "partial"]), deletedIds: Ids, skippedIds: Ids, failedIds: Ids }).check(
+  Schema.makeFilter((receipt) => {
+    const all = [...receipt.deletedIds, ...receipt.skippedIds, ...receipt.failedIds]
+    return all.length <= trashLimit && new Set(all).size === all.length
+  }),
+)
 
 const OwnedAlbum = Schema.Struct({
   id: AlbumId,
