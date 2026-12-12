@@ -6562,6 +6562,20 @@ it('Keep a TOON __proto__ key as own data instead of mutating the result prototy
   })
 })
 
+it('Refuse a TOON array index large enough to force a giant sparse array, while keeping in-range indexes (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const huge = parseToonKeyValue("items[999999999]: x\nname: y")
+  assert.isNotNull(huge)
+  assert.deepStrictEqual([(huge as Record<string, unknown>).items, (huge as Record<string, unknown>).name], [undefined, "y"])
+  assert.isNull(parseToonKeyValue("items[99999999999999999999]: x"))
+  const inRange = parseToonKeyValue("items[2]: c\nitems[0]: a")
+  assert.isNotNull(inRange)
+  assert.deepStrictEqual((inRange as Record<string, unknown>).items, ["a", undefined, "c"])
+  const atCap = parseToonKeyValue("items[10000]: edge")
+  assert.isNotNull(atCap)
+  assert.strictEqual(((atCap as Record<string, unknown>).items as unknown[]).length, 10001)
+  assert.isNull(parseToonKeyValue("items[10001]: over"))
+})
+
 it.live('A header value carrying any control character except tab fails as a typed capability decode error (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () => effect {
   const failures: unknown[] = []
   for (const value of [
