@@ -205,7 +205,16 @@ export function stripHtmlRawTextElements(value: string, options: { readonly read
     }
     if (end === null) break
     cursor = end
-    if (!tag.closing && (tag.name === "title" || tag.name === "textarea")) {
+    if (!tag.closing && tag.name === "plaintext") {
+      // Everything after <plaintext> is literal text; there is no closing tag.
+      if (options.readableText) {
+        const text = value.slice(end).replace(/</g, "&lt;")
+        replace(start, value.length, `<plaintext>${text}`)
+      }
+      cursor = value.length
+      continue
+    }
+    if (!tag.closing && (tag.name === "title" || tag.name === "textarea" || tag.name === "xmp" || tag.name === "iframe" || tag.name === "noembed" || tag.name === "noframes")) {
       const close = findRawTextClosingTag(value, end, tag.name)
       cursor = close?.end ?? value.length
       if (options.readableText) {

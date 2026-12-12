@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+it.effect("markup inside xmp stays literal readable text and plaintext swallows the rest as text (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(stripHtmlRawTextElements("<xmp>a<b>c</b></xmp>", { readableText: true }), "<xmp>a&lt;b>c&lt;/b></xmp>")
+    assert.strictEqual(stripHtmlRawTextElements("<iframe><p>fallback</p></iframe>", { readableText: true }), "<iframe>&lt;p>fallback&lt;/p></iframe>")
+    assert.strictEqual(stripHtmlRawTextElements("before <plaintext>a<b>c", { readableText: true }), "before <plaintext>a&lt;b>c")
+    assert.strictEqual(stripHtmlRawTextElements("<title>a<b>c</title>", { readableText: true }), "<title>a&lt;b>c</title>")
+  })
