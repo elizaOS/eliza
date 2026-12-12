@@ -28,6 +28,12 @@ function isPathWithinRoot(rootPath: string, targetPath: string): boolean {
   return root.every((segment, index) => target[index] === segment)
 }
 
+function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean {
+  const root = cleanSegments(rootPath)
+  const target = cleanSegments(targetPath)
+  return root !== undefined && target !== undefined && target.length > root.length && isPathWithinRoot(rootPath, targetPath)
+}
+
 function isSafeChildName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
@@ -172,7 +178,7 @@ export effect function moveDeviceFiles(
   device: ElizaFilesPlugin = filesClient(),
 ) {
   const op: FilesystemOperation = input.copy === true ? "DeviceWrite" : "DeviceMove"
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest)
+  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest)
   return try runDeviceRowOperation(op, input, withinRoot, device, () =>
     device.storageTransfer({ ...batchRequest(input), dest: input.dest, copy: input.copy === true }),
   )
@@ -182,7 +188,7 @@ export effect function deleteDeviceFiles(
   input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] },
   device: ElizaFilesPlugin = filesClient(),
 ) {
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathWithinRoot(input.rootPath, path))
+  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path))
   return try runDeviceRowOperation("DeviceDelete", input, withinRoot, device, () =>
     device.storageTrash(batchRequest(input)),
   )
