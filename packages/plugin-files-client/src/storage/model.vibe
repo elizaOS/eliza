@@ -131,7 +131,15 @@ export function freeName(name: string, taken: Iterable<string>, directory = fals
   const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/ \(\d+\)$/, "")
   const extension = dot > 0 ? name.slice(dot) : ""
   for (let n = 1; n < 10_000; n++) {
-    const candidate = `${stem} (${n})${extension}`
+    const suffix = ` (${n})${extension}`
+    const room = 255 - suffix.length
+    if (room < 1) return undefined
+    let kept = ""
+    for (const character of stem) {
+      if (kept.length + character.length > room) break
+      kept += character
+    }
+    const candidate = `${kept}${suffix}`
     if (!used.has(candidate.toLowerCase())) return candidate
   }
   return undefined
