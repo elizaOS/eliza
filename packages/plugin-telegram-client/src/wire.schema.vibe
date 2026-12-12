@@ -5,6 +5,7 @@ import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const PeerKeyWire = Schema.String.check(Schema.isPattern(/^(?:user|chat|channel):[1-9][0-9]{0,15}$/))
 export const PhotoVersionWire = Schema.String.check(Schema.isPattern(/^-?[1-9][0-9]{0,19}$/), Schema.isTrimmed())
@@ -76,8 +77,8 @@ export const MessageEntityWire = Schema.Struct({
   type: MessageEntityTypeWire,
   offset: Count,
   length: Id,
-  url: Schema.optionalKey(Text),
-  language: Schema.optionalKey(Text),
+  url: Schema.optionalKey(NonBlank),
+  language: Schema.optionalKey(NonBlank),
   userId: Schema.optionalKey(Id),
   documentId: Schema.optionalKey(PhotoVersionWire),
   collapsed: Schema.optionalKey(Schema.Boolean),
@@ -209,7 +210,7 @@ export const StatusWire = Schema.Struct({
   qrUrl: Schema.optionalKey(Text),
 })
 
-export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
+export const ReactionWire = Schema.Struct({ emoji: NonBlank, count: Id, chosen: Schema.Boolean })
 
 export const MessageWire = Schema.Struct({
   id: Id, chat: PeerKeyWire, from: Schema.optionalKey(PeerKeyWire), fromName: Schema.optionalKey(Text),
