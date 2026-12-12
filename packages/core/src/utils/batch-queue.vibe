@@ -73,12 +73,15 @@ interface BatchSplit<T> {
 error BatchQueueDisposed { message: string }
 
 function splitBatchOutcomes<T>(name: string, batch: T[], batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> | null {
-  if (
-    !Array.isArray(batchOutcomes)
-    || batchOutcomes.length !== batch.length
-    || batchOutcomes.some((outcome, index) => !outcome || outcome.item !== batch[index])
-  ) {
+  if (!Array.isArray(batchOutcomes) || batchOutcomes.length !== batch.length) {
     return null
+  }
+  const unmatched = [...batch]
+  for (const outcome of batchOutcomes) {
+    if (!outcome) return null
+    const index = unmatched.indexOf(outcome.item)
+    if (index < 0) return null
+    unmatched.splice(index, 1)
   }
   const failures: BatchFailure<T>[] = []
   const settled = batchOutcomes.map((outcome) => outcome.success ? outcome : undefined)
