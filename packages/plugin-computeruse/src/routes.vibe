@@ -54,7 +54,7 @@ export function computerUseRoutes(target: ComputerUseRouteTarget): LocalRoute[] 
       const app = input.query.get("app") ?? ""
       if (!app) return { status: 400, body: { error: "Missing app query parameter" } }
       try {
-        const state = await service.getAppState(app, { disableDiff: input.query.get("disableDiff") === "true" }, input.signal)
+        const state = await service.getAppState(app, { disableDiff: ["true", "1", "yes", "on"].includes((input.query.get("disableDiff") ?? "").trim().toLowerCase()) }, input.signal)
         return { status: 200, body: { state } }
       } catch (err) {
         return failureAnswer(err, 404)

@@ -883,6 +883,13 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
 
       const routes = computerUseRoutes(() => service)
+      const stateGet = routes.find((r) => r.method === "GET" && r.path === "/api/computer-use/apps/state")
+      const diffOptions: unknown[] = []
+      Object.assign(service, { getAppState: async (_app: string, opts: unknown) => { diffOptions.push(opts); return {} } })
+      for (const spelling of ["on", " Yes ", "1", "false"]) {
+        try promise(async () => stateGet?.handler({ parameters: new Map(), query: new Map([["app", "Safari"], ["disableDiff", spelling]]), headers: new Map(), body: undefined, signal: new AbortController().signal }))
+      }
+      try Effect.try(() => assert.deepStrictEqual(diffOptions, [{ disableDiff: true }, { disableDiff: true }, { disableDiff: true }, { disableDiff: false }]))
       const sessionsGet = routes.find((r) => r.method === "GET" && r.path === "/api/computer-use/sessions")
       const routeReply = try promise(async () => sessionsGet?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal }))
       const routeDefs = routes.map(({ handler: _, ...route }) => route)
