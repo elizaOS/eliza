@@ -348,6 +348,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 family,
                 family,
               ])
+              const heavy = "e" + "\u0301".repeat(30)
+              const heavyChunks = splitTweetContent(heavy, 20)
+              assert.ok(heavyChunks.every((c) => countTwitterWeightedLength(c) <= 20))
+              assert.strictEqual(heavyChunks.join(""), heavy)
               assert.strictEqual(countTwitterWeightedLength("see https://example.com."), 28)
               assert.strictEqual(countTwitterWeightedLength("(https://example.com)"), 25)
               assert.strictEqual(countTwitterWeightedLength("https://example.com/path_(foo) end"), 27)
