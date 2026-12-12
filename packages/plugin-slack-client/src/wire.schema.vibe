@@ -1,6 +1,7 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const slackUploadMaxBytes = 4 * 1024 * 1024
 export const slackUploadMaxBodyBytes = 6_291_456
@@ -8,7 +9,7 @@ export const slackUploadMaxBodyBytes = 6_291_456
 export const SlackSectionName = Schema.Literals(["all", "unread", "mentions", "channels", "direct"])
 export const SlackConversationKind = Schema.Literals(["channel", "private", "direct", "group"])
 
-export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
+export const SlackAccountWire = Schema.Struct({ accountId: NonBlank, teamId: NonBlank, teamName: Text, userId: NonBlank, userName: Text })
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
 export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
@@ -16,7 +17,7 @@ export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
 export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
 
 export const SlackConversationWire = Schema.Struct({
-  id: Text, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
+  id: NonBlank, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
   counted: Schema.Boolean, unread: Count, unreadAtLeast: Schema.Boolean, mentions: Count, threadReplies: Count, muted: Schema.Boolean,
   peer: Schema.optionalKey(Text),
   peerImage: Schema.optionalKey(Text),
@@ -147,11 +148,11 @@ export const SlackUploadFileWire = Schema.Struct({
 })
 export const SlackUploadedFileWire = Schema.Struct({
   ok: Schema.Literal(true),
-  fileId: Text,
+  fileId: NonBlank,
   fileName: Text,
   mimeType: Text,
   size: Count,
-  channelId: Text,
+  channelId: NonBlank,
   threadTs: Schema.optionalKey(Text),
   permalink: Schema.optionalKey(Text),
   ts: Schema.optionalKey(Text),
@@ -173,7 +174,7 @@ export const SlackSendOutcomeWire = Schema.Union([
 
 export const SlackDraftPhase = Schema.Literals(["open", "posting", "sent", "not_sent", "unconfirmed", "declined"])
 export const SlackDraftWire = Schema.Struct({
-  id: Text, accountId: Text, teamName: Text, channel: Text, destination: Text, threadTs: Schema.optionalKey(Text),
+  id: NonBlank, accountId: NonBlank, teamName: Text, channel: NonBlank, destination: Text, threadTs: Schema.optionalKey(Text),
   text: Text, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), phase: SlackDraftPhase, ts: Schema.optionalKey(Text),
 })
 export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWire) })
