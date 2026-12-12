@@ -1,0 +1,14 @@
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"
+import { assert, it } from "@effect/vitest"
+import { SynthesisBody } from "../src/index.vibe"
+
+it.effect('Batch speech refuses a voice or model naming nothing (spec/cloud/services/speech.md, "Story: Speak a reply as audio")', effect () => {
+  const decode = Schema.decodeUnknownOption(SynthesisBody, { onExcessProperty: "error" })
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      { text: "Hello." }, { text: "Hello.", voiceId: "v1", modelId: "m1" },
+      { text: "Hello.", voiceId: "  " }, { text: "Hello.", modelId: "" },
+    ].map((body) => decode(body)._tag),
+    ["Some", "Some", "None", "None"],
+  ))
+})
