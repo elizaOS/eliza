@@ -34,10 +34,11 @@ module node {
   }
 
   const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  const Instant = Count.check(Schema.isLessThanOrEqualTo(8_640_000_000_000_000))
   const Stored = Schema.Struct({
     id: Schema.String,
-    createdAt: Count,
-    updatedAt: Count,
+    createdAt: Instant,
+    updatedAt: Instant,
     seq: Schema.optionalKey(Count),
     publication: Schema.optionalKey(Schemas.Publication),
   })
