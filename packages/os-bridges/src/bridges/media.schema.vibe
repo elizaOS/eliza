@@ -179,7 +179,10 @@ export const PdfPage = Schema.Struct({
   page: Schema.optionalKey(Count),
   pageCount: Schema.optionalKey(Count),
   imageUri: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((pdf: { page?: number; pageCount?: number }) =>
+  (pdf.page === undefined || pdf.page >= 1)
+  && (pdf.pageCount === undefined || pdf.pageCount >= 1)
+  && (pdf.page === undefined || pdf.pageCount === undefined || pdf.page <= pdf.pageCount)))
 export const DocumentText = Schema.Struct({
   status: Schema.Literals(["read", "unavailable", "unsupported", "too-large", "failed"]),
   message: Schema.String,

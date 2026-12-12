@@ -1,0 +1,15 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { selectedDocumentsClient } from "../src/bridges/media.vibe"
+
+it.effect("a PDF page reply must name a page inside its page count (spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected")", () =>
+  effect {
+    const clientOf = (reply: unknown) => selectedDocumentsClient({ pdfSelected: async () => reply } as never)
+    const ok = try tryPromise(() => clientOf({ status: "rendered", message: "ok", page: 2, pageCount: 3 }).pdf("sel" as never, 2))
+    assert.strictEqual(ok.page, 2)
+    const beyond = try flip(tryPromise(() => clientOf({ status: "rendered", message: "ok", page: 9, pageCount: 3 }).pdf("sel" as never, 9)))
+    assert.strictEqual(beyond.cause instanceof MalformedReply, true)
+    const zero = try flip(tryPromise(() => clientOf({ status: "rendered", message: "ok", page: 0, pageCount: 3 }).pdf("sel" as never, 0)))
+    assert.strictEqual(zero.cause instanceof MalformedReply, true)
+  })
