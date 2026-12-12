@@ -1076,23 +1076,29 @@ export function workspacePackages(root: string, observe?: (directory: string) =>
   return [...found].map(([directory, name]) => ({ directory, name }));
 }
 
-function testNodePath(root?: string): string {
-  let value = process.env.NODE_PATH ?? "";
-  if (!value || !root || !/^(?:pnpm exec )?vitest(?:\s|$)/.test(packageScripts(root).test ?? "")) return value;
+function testNodePath(root: string): string {
+  const raw = process.env.NODE_PATH ?? "";
+  if (!raw || !/^(?:pnpm exec )?vitest run(?: [\w./:=@-]+)*$/.test(packageScripts(root).test ?? "")) return raw;
   const bin = localBin("vitest", root);
   const vitest = packageLocation("vitest", root);
-  if (!bin || !vitest) return value;
+  if (!bin || !vitest) return raw;
   const prefix = [path.join(vitest, "node_modules"), path.dirname(vitest), path.resolve(vitest, "../../../node_modules")].join(path.delimiter);
-  const inherited = process.platform === "win32" ? "%NODE_PATH%" : "$NODE_PATH";
-  if (!value.startsWith(prefix) || !fs.readFileSync(bin, "utf8").includes(prefix + path.delimiter + inherited)) return value;
+  if (raw !== prefix && !raw.startsWith(prefix + path.delimiter)) return raw;
+  const assignment = process.platform === "win32" ? `@SET "NODE_PATH=${prefix};%NODE_PATH%"` : `export NODE_PATH="${prefix}:$NODE_PATH"`;
+  try {
+    if (!fs.readFileSync(bin, "utf8").split(/\r?\n/).some((line) => line.trim() === assignment)) return raw;
+  } catch {
+    return raw;
+  }
+  let value = raw;
   while (value === prefix || value.startsWith(prefix + path.delimiter)) value = value.slice(prefix.length + 1);
   return value;
 }
 
-export function nodeTestEnvironment(testRoot?: string): string {
+export function nodeTestEnvironment(nodePath = process.env.NODE_PATH ?? ""): string {
   return JSON.stringify([
     process.versions.node, process.platform, process.arch, process.env.NODE_ENV ?? "test",
-    process.env.NODE_OPTIONS ?? "", testNodePath(testRoot), process.env.NODE_PRESERVE_SYMLINKS,
+    process.env.NODE_OPTIONS ?? "", nodePath, process.env.NODE_PRESERVE_SYMLINKS,
     process.env.NODE_PRESERVE_SYMLINKS_MAIN, process.env.TZ, process.env.CI,
   ]);
 }
@@ -1105,21 +1111,26 @@ export function nodeTestEnvironment(testRoot?: string): string {
  * scripts or its manifest reach into it, nor what git ignores unless it names it (`dependencyFiles`).
  */
 export function testInputs(root: string, mode: TestProfile = "normal", read: Inputs = "tests", options?: { fresh?: boolean }): string | undefined {
+  const environment = read === "types" ? "" : nodeTestEnvironment(read === "tests" ? testNodePath(root) : undefined);
+  return packageInputs(root, mode, read, environment, options?.fresh);
+}
+
+function packageInputs(root: string, mode: TestProfile, read: Inputs, environment: string, fresh?: boolean): string | undefined {
   const memo = currentCheckMemo();
-  const memoKey = memo && !options?.fresh ? `${path.resolve(root)}\0${mode}\0${read}` : undefined;
+  const memoKey = memo && !fresh ? `${path.resolve(root)}\0${mode}\0${read}\0${environment}` : undefined;
   if (memoKey && memo!.testInputs.has(memoKey)) return memo!.testInputs.get(memoKey);
   const needsEvaluator = (read === "tests" || read === "driver")
     && packageRunsFormalTools(root, read === "driver" ? "traces" : "tests");
   const evaluator = needsEvaluator ? evaluatorIdentity(root) : undefined;
   if (needsEvaluator && !evaluator) return undefined;
   const hash = createHash("sha256").update(JSON.stringify(["tests-v8", read, process.versions.node, process.platform, process.arch, profile(mode), ...evaluator ? [evaluator] : []]));
-  if (read !== "types") hash.update(nodeTestEnvironment(read === "tests" ? root : undefined));
+  hash.update(environment);
   const { lock } = packageManager(root);
   const parent = lock && path.dirname(lock);
   if (parent && path.resolve(root) !== path.resolve(parent)) {
     hash.update(JSON.stringify(["workspace", fileDigestIfExists(path.join(parent, "vibestack.json")), fileDigestIfExists(path.join(parent, "tsconfig.json"))]));
     if (read === "tests" && packageScripts(parent).test === `pnpm --filter ${manifest(root).name} test`) {
-      const shared = testInputs(parent, mode, read, options);
+      const shared = packageInputs(parent, mode, read, environment, fresh);
       if (!shared) return undefined;
       hash.update(shared);
     }

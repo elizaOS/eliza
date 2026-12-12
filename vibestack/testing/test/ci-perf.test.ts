@@ -49,6 +49,44 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
     write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
     write("apps/web/test/demo.test.ts", 'import { step } from "../../api/gen/counter.ts";\n');
     const fingerprint = () => testInputs(path.join(root, "apps/web"));
+    const saved = { NODE_PATH: process.env.NODE_PATH, CI: process.env.CI };
+    try {
+      const modules = path.join(root, "node_modules");
+      const prefix = [path.join(modules, "vitest/node_modules"), modules, path.resolve(root, "../node_modules")].join(path.delimiter);
+      const win = process.platform === "win32";
+      const shim = "node_modules/.bin/" + (win ? "vitest.cmd" : "vitest");
+      const launch = win ? `@SET "NODE_PATH=${prefix};%NODE_PATH%"` : `export NODE_PATH="${prefix}:$NODE_PATH"`;
+      write("node_modules/vitest/package.json", JSON.stringify({ name: "vitest" }));
+      write(shim, launch);
+      const key = (...entries: string[]) => {
+        process.env.NODE_PATH = entries.join(path.delimiter);
+        return fingerprint();
+      };
+      delete process.env.CI;
+      const clean = key();
+      expect(clean).toBeTruthy();
+      expect(key(prefix)).toBe(clean);
+      const custom = key("first", "second");
+      expect(custom).not.toBe(clean);
+      expect(key(prefix, prefix, "first", "second")).toBe(custom);
+      expect(key(prefix, "second", "first")).not.toBe(custom);
+      expect(key("first", prefix, "second")).not.toBe(custom);
+      expect(key(modules)).not.toBe(clean);
+      process.env.CI = "true";
+      expect(key(prefix)).not.toBe(clean);
+      delete process.env.CI;
+      write(shim, "echo " + launch);
+      expect(key(prefix)).not.toBe(key());
+      write(shim, launch);
+      write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run && node report.js" } }));
+      expect(key(prefix)).not.toBe(key());
+      write("apps/web/package.json", JSON.stringify({ name: "@demo/web", scripts: { test: "vitest run" } }));
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
     const first = fingerprint();
     expect(first).toBeTruthy();
     write("test/fixtures/input.json", "123");
