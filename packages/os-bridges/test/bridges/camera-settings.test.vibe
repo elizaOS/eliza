@@ -1,0 +1,35 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const settings = (patch: Record<string, unknown>) => ({
+  settings: {
+    flash: "auto", zoom: 1, focusMode: "auto", exposureMode: "auto",
+    exposureCompensation: 0, whiteBalance: "auto", iso: 100, shutterSpeed: 0.008, ...patch,
+  },
+})
+
+effect function refused(reply: unknown) {
+  const client = cameraClient({ getSettings: async () => reply } as never)
+  const { cause } = try flip(tryPromise(() => client.getSettings()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.effect("Camera settings with an impossible zoom, ISO, or shutter speed are refused (spec/os/android/camera.md, \"Story: See the live view I opened\")", effect () => {
+  const client = cameraClient({ getSettings: async () => settings({}) } as never)
+  const accepted = try tryPromise(() => client.getSettings())
+  try Effect.try(() => assert.deepStrictEqual(
+    [accepted.settings.zoom, accepted.settings.iso, accepted.settings.shutterSpeed],
+    [1, 100, 0.008],
+  ))
+  const refusedCases = [
+    try refused(settings({ zoom: 0 })),
+    try refused(settings({ zoom: -2 })),
+    try refused(settings({ iso: 0 })),
+    try refused(settings({ iso: 100.5 })),
+    try refused(settings({ shutterSpeed: 0 })),
+    try refused(settings({ shutterSpeed: -0.008 })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(refusedCases, ["malformed", "malformed", "malformed", "malformed", "malformed", "malformed"]))
+})
