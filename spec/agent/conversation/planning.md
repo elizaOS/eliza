@@ -46,8 +46,9 @@ requested contexts confer no authority. Only those admitted tools execute
 in code context. Their plugins' public static code providers supply quoted
 reference material for this turn alone. On-demand code providers need the
 same admission and their own role and disclosure checks. A direct coding
-profile offers `get_live_context` only for those on-demand names. Both direct
-and deferred profiles bind the exact name to the provider registered by
+profile offers `get_live_context` only for those on-demand names. The deferred
+profile lists the permitted coding names in stable order without exposing
+their values. Both profiles bind the exact name to the provider registered by
 the admitted plugin. A custom reader, device scope or differently cased name
 cannot substitute for that provider. If the registration changes, the grant
 no longer applies. A tool call whose arguments cannot be decoded as an

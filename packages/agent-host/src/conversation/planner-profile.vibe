@@ -162,8 +162,12 @@ const getLiveContextTool: ToolDefinition = {
   },
 }
 
-export function pathEMetaTools(): readonly ToolDefinition[] {
-  return [getLiveContextTool, runActionTool, toolSearchTool]
+export function pathEMetaTools(codeProviders?: ReadonlyMap<string, Provider>): readonly ToolDefinition[] {
+  const context = codeProviders?.size ? {
+    ...getLiveContextTool,
+    description: `${getLiveContextTool.description} For coding context use an exact scope name from ${JSON.stringify([...codeProviders.keys()].sort())}.`,
+  } : getLiveContextTool
+  return [context, runActionTool, toolSearchTool]
 }
 
 const tokenize = (text: string): string[] =>
@@ -358,6 +362,10 @@ export function executeToolSearch(
   }
 }
 
+export function providerAdmitsRoles(provider: Provider, roles: readonly RoleGateRole[]): boolean {
+  return satisfiesRoleGate(roles, provider.contextGate?.roleGate) && satisfiesRoleGate(roles, provider.roleGate)
+}
+
 export async function executeGetLiveContext(
   runtime: AgentRuntime,
   message: Memory,
@@ -468,8 +476,7 @@ export async function executeGetLiveContext(
           continue
         }
       }
-      if ((gate !== undefined && !satisfiesRoleGate(callerRoles, gate))
-          || (provider.roleGate !== undefined && !satisfiesRoleGate(callerRoles, provider.roleGate))) {
+      if (!providerAdmitsRoles(provider, callerRoles)) {
         collected[rawScope] = deniedResult
         continue
       }

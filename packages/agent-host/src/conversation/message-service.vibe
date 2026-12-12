@@ -19,7 +19,7 @@ import { emptyTextTurnAccepted, readTurnContext, type BrowserPage, type Reviewed
 import { screenNoteOf } from "../../gen/agent__conversation__turnContext.ts"
 import { ignoreAction, noneAction, plannerTemperature, replyAction } from "../../gen/agent__conversation__planning.effect.vibe"
 import { actionNotes, agentCache, deliveredCueNote, failureNote, offeredActions, requiresCode, plannerTools, planTurn, replyChecks, reportNote, type FailureNotice, type PlannedTurn, type Point, type Report } from "./planning.vibe"
-import { hasDeferredToolProfile } from "./planner-profile.vibe"
+import { hasDeferredToolProfile, providerAdmitsRoles } from "./planner-profile.vibe"
 import { cueRule, hostNoteMark } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { estimateChatMessagesTokens, recordedTurn, toolRecordOf } from "./tool-record.vibe"
@@ -116,7 +116,7 @@ export function ownerMessageService(
     const coding = owner !== undefined && codingTurn(owner, message, roles, isGroupChannelType(message.content.channelType))
       && await resolveWorldById(runtime, owner.world).then(async (resolved) => resolved !== null
         && await resolveEntityRole(runtime, resolved.world, resolved.metadata, owner.user) === "OWNER").catch(() => false)
-    const { actions, codeProviders } = plannerAccess(runtime, message, actionGate, coding)
+    const { actions, codeProviders } = plannerAccess(runtime, message, actionGate, coding ? roles : undefined)
     const tools = plannerTools(runtime, message, actions, codeProviders)
     return runtime.useModel(ModelType.TEXT_LARGE, {
       system: plannerSystem(runtime.character), messages: [{ role: "user", content: "." }], reasoning: "off", temperature: plannerTemperature, maxTokens: warmUpOutputCap, signal,
@@ -603,12 +603,12 @@ async function buildHistoryMessages(
   return history
 }
 
-function plannerAccess(runtime: AgentRuntime, message: Memory, actionGate: (action: { name: string }) => string | undefined, coding: boolean) {
-  const actions = offeredActions(runtime, message, actionGate, coding)
+function plannerAccess(runtime: AgentRuntime, message: Memory, actionGate: (action: { name: string }) => string | undefined, codingRoles: readonly RoleGateRole[] | undefined) {
+  const actions = offeredActions(runtime, message, actionGate, codingRoles !== undefined)
   const granted = new Set(actions.filter(requiresCode))
-  const providers = granted.size === 0 ? [] : runtime.getAllPluginOwnership()
+  const providers = codingRoles === undefined || granted.size === 0 ? [] : runtime.getAllPluginOwnership()
     .filter((plugin) => plugin.actions.some((action) => granted.has(action)))
-    .flatMap((plugin) => plugin.providers.filter((provider) => runtime.providers.includes(provider) && resolveProviderContexts(provider).includes("code")))
+    .flatMap((plugin) => plugin.providers.filter((provider) => runtime.providers.includes(provider) && resolveProviderContexts(provider).includes("code") && providerAdmitsRoles(provider, codingRoles)))
   const staticProviders = providers.filter((provider) => !provider.private && !provider.dynamic && !provider.disclosureGate).map(({ name }) => name)
   const codeProviders = new Map(providers.filter(({ name }) => !staticProviders.includes(name)).map((provider) => [provider.name, provider]))
   return { actions, staticProviders, codeProviders }
@@ -650,7 +650,7 @@ async function respond(
         signal.throwIfAborted()
         const pathEActive = hasDeferredToolProfile(runtime)
         const coding = roles.includes("OWNER") && room?.worldId === message.worldId && codingTurn(owner, message, callerRoles, group)
-        const { actions, staticProviders, codeProviders } = plannerAccess(runtime, message, actionGate, coding)
+        const { actions, staticProviders, codeProviders } = plannerAccess(runtime, message, actionGate, coding ? callerRoles : undefined)
         const checkpointKey = compactionCheckpointCacheKey(String(message.roomId))
         const [recent, rawAttachments, quote, composedState, rawCheckpoint] = await Promise.all([
           runtime.getMemories({ tableName: "messages", roomId: message.roomId, count: historyReadCount, orderBy: "createdAt", orderDirection: "desc" }),

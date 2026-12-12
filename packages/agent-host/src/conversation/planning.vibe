@@ -712,7 +712,7 @@ export function plannerTools(runtime: AgentRuntime, message: Memory, actions: re
   const domainTools: ToolDefinition[] = directActions.length === 0 ? [] : buildPlannerToolsFromActions(directActions.toSorted(byName).map((action) => forTurn(runtime, message, action)))
     .map((tool) => messageServiceActions.has(tool.name) ? tool : withCue(tool))
   const metaTools: ToolDefinition[] = hasDeferredToolProfile(runtime)
-    ? pathEMetaTools().map((tool) => tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
+    ? pathEMetaTools(codeProviders).map((tool) => tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
     : codeProviders?.size ? [codingContextTool(codeProviders)] : []
   const tools: ToolDefinition[] = [...domainTools, ...metaTools].toSorted(byName)
   if (offersContextRestore(tools.length)) {

@@ -62,6 +62,9 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
     }, {
       name: "screen", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
       get: async () => ({ text: "Build display 12" }),
+    }, {
+      name: "RESTRICTED_NOTES", contexts: ["code"], dynamic: true, contextGate: { roleGate: { noneOf: ["OWNER"] } },
+      get: async () => ({ text: "Restricted notes" }),
     }],
     init: async (_config, runtime) => configurePlannerProfile(runtime, {
       coreTools: [tool.name, "PROJECT_SCAN"],
@@ -89,6 +92,8 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
   try sendMessage(owner, id, "Check the next revision.")
   try sendMessage(owner, id, "Summarize the checks. Reference " + token)
   const sent = completionsOf(cloud)
+  const liveTool = (request: typeof sent[number] | undefined) => JSON.stringify(request?.tools?.find((item) => item.function.name === "get_live_context") ?? {})
+  const ownerTool = liveTool(sent[0])
   const visible = JSON.stringify(sent[1]?.messages.filter(({ role }) => role === "tool"))
   const replay = JSON.stringify(sent.at(-1)?.messages)
   try Effect.sync(() => cloud.replaceScript(
@@ -143,6 +148,9 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
     denied, unresolved, promoted: sent[0]?.tools?.some((entry) => entry.function.name === "PROJECT_SCAN"),
     revisions: revisions.map((value) => value.slice(0, 5)),
     context: JSON.stringify(sent[0]?.messages).includes("Current revision is b1234") && visible.includes("Check run 448"),
+    discoverable: ownerTool.includes("BUILD_NOTES") && !/CURRENT_REVISION|RESTRICTED_NOTES|Check run 448/.test(ownerTool),
+    stable: ownerTool === liveTool(sent.at(-1)),
+    memberDiscovery: liveTool(unprivileged).includes("BUILD_NOTES"),
     registered: visible.includes("Build display 12") && !visible.includes("Unrelated custom scope"),
     noShadow: memberContext.includes("denied_for_role_or_audience") && !/Unrelated custom scope|Build display 12|Check run 448/.test(memberContext),
     privateParent: JSON.stringify(sent[0]?.tools).includes("INTERNAL_PROJECT"),
@@ -152,6 +160,7 @@ it.live(`An owner's coding turn uses the launch tools once and replays only thei
     offeredToMember: unprivileged?.tools?.some((item) => item.function.name === tool.name),
   }, {
     denied: { warm: [], turn: [], catalog: false }, unresolved: [], promoted: true,
+    discoverable: true, stable: true, memberDiscovery: false,
     revisions: ["b1234", "検検検検検"], context: true, registered: true, noShadow: true, privateParent: false, compact: true, bounded: true, ownerOnly: true, transient: true, private: true, offeredToMember: false,
   }))
 }, 120_000)
