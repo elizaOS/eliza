@@ -911,6 +911,8 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       assert.deepEqual([build.success, build.verification?.status], [true, "passed"])
       const emptySuite = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test" }))
       assert.deepEqual([emptySuite.success, emptySuite.verification?.status], [true, "no_tests"])
+      const versionOnly = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, { command: "node --test -v" }))
+      assert.deepEqual([versionOnly.success, versionOnly.verification], [true, undefined])
 
       const exactLines = try tryPromise(() => shellAction.handler(env.runtime, msg, emptyState, {
         command: "node -e \"for (let i = 1; i <= 300; i++) console.log(String.fromCharCode(114,111,119,45) + i)\"",
@@ -1068,6 +1070,14 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         ["pytest -q", "1 skipped in 0.01s", 0, "no_tests"],
         ["pytest", "=== 3 skipped, 10 deselected in 0.07s ===", 0, "no_tests"],
         ["pytest", "=== 2 passed, 1 skipped in 0.19s ===", 0, "passed"],
+        ["pytest -v", "=== 2 passed in 0.19s ===", 0, "passed"],
+        ["go test -v ./...", "ok\tproject/a\t0.002s", 0, "passed"],
+        ["cargo test -v", "test result: ok. 1 passed; 0 failed", 0, "passed"],
+        ["tsc -d", "", 0, "passed"],
+        ["tsc -b -v", "Building project", 0, "passed"],
+        ["pnpm exec vitest run -v", "Tests 2 passed (2)", 0, "passed"],
+        ["pnpm test -v", "> example@1 test /repo\n> vitest run -v\nTests 2 passed (2)", 0, "passed"],
+        ["pnpm test", "> example@1 test /repo\n> vitest -v\nvitest/5.1.0 darwin-arm64 node-v26.13.0\nTests 2 passed (2)", 0, "passed"],
         ["pnpm -w test", "Tests  4 passed (4)\nNo test files found", 0, "passed"],
         ["npm -w client test", "3 tests passed", 1, "failed"],
       ] as const
@@ -1078,9 +1088,12 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
         '"pnpm" test', "cargo test --no-run", "cargo test -- --list", "go test -c", "go test -list=.",
         "pnpm exec tsc --listFilesOnly", "pnpm exec jest --listTests=true", "go test -n ./...",
         "tsc -v", "tsc --init", "eslint --print-config main.ts", "pytest --collectonly",
+        "pnpm exec vitest -v", "pnpm exec jest -v", "pnpm exec eslint -v", "eslint --env-info",
+        "pnpm exec tsc -b --dry tsconfig.json", "tsc --build -d", "tsc -b --clean", "tsc --help",
       ]) {
-        assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: "" }), undefined)
+        assert.equal(shellVerificationReceipt({ command, exitCode: 0, output: "" }), undefined, command)
       }
+      assert.equal(shellVerificationReceipt({ command: "pnpm test -v", exitCode: 0, output: "> example@1 test /repo\n> vitest -v\n\nvitest/5.1.0 darwin-arm64 node-v26.13.0" }), undefined)
 
       try check(() => {
         assert.equal(forbidden.success, false)
