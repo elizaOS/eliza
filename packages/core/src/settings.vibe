@@ -12,6 +12,7 @@ import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { Setting, SetupConfig, WorldSettings } from "./types/settings.vibe"
 import { BufferUtils } from "./utils/buffer.vibe"
 import { installedSecretCipher } from "./utils/crypto-primitives.vibe"
+import { defineOwnValue } from "./utils/type-guards.vibe"
 import { getEnv, getEnvironment } from "./utils/environment.vibe"
 
 export function createSettingFromConfig(
@@ -258,7 +259,7 @@ effect function mapWorldSettings<E>(
   const settings: Record<string, Setting> = {}
 
   for (const [key, setting] of Object.entries(extractSettingsRecord(worldSettings))) {
-    settings[key] = try transform(setting, salt)
+    defineOwnValue(settings, key, try transform(setting, salt))
   }
 
   if (worldSettings.settings !== undefined) {
@@ -415,9 +416,9 @@ effect function mapStringValues<E>(
 
   for (const [key, value] of Object.entries(obj)) {
     if (typeof value === "string" && value) {
-      result[key] = try transform(value, salt)
+      defineOwnValue(result, key, try transform(value, salt))
     } else {
-      result[key] = value
+      defineOwnValue(result, key, value)
     }
   }
 
