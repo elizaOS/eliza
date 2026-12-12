@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
-  WalletClientMalformed, WalletClientRefused, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
+  WalletClientMalformed, WalletClientRefused, WalletDecided, WalletReview, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
 } from "../src/index.vibe"
 
 module node {
@@ -166,4 +166,25 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
       ],
     ))
   }
+})
+
+it.effect('Refuse a wallet review naming no intent or commitment, a submitted decision naming no operation, or a trade count below zero (spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment")', effect () => {
+  const review = {
+    family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH",
+    decimals: 18, atomicUnits: "1000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18,
+    requestId: 1, intentId: "intent-1", commitment: "commit-1", expiresAt: 60000,
+  }
+  assert.equal(Schema.decodeUnknownOption(WalletReview)(review)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(WalletReview)({ ...review, intentId: "  " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WalletReview)({ ...review, commitment: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WalletDecided)({ status: "submitted", operationRef: "0xabc" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(WalletDecided)({ status: "submitted", operationRef: "" })._tag, "None")
+  const room = {
+    service: "inference", family: "evm", chainId: "1", asset: "native", spentToday: "100", reservedToday: "0",
+    remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+    autonomousTradesToday: 1,
+  }
+  assert.equal(Schema.decodeUnknownOption(WalletSpendRoom)(room)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(WalletSpendRoom)({ ...room, autonomousTradesToday: -1 })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WalletSpendRoom)({ ...room, autonomousTradesToday: 1.5 })._tag, "None")
 })
