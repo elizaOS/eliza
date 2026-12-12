@@ -383,13 +383,14 @@ export function formatCoalescedDiscordMessages(
   maxBatch = 5,
 ): { readonly text: string; readonly meta: CoalescedDiscordMessageMeta; readonly attachments: readonly Media[] } | null {
   if (items.length === 0) return null
-  const bounded = items.slice(0, Math.max(1, maxBatch))
+  const batchLimit = Number.isFinite(maxBatch) ? Math.max(1, Math.floor(maxBatch)) : 5
+  const bounded = items.slice(0, batchLimit)
   const batchItems: DiscordBatchItem[] = bounded.map((entry) => ({
     originalId: entry.id,
     originalChannel: channelId,
     attachments: (entry.attachments ?? []).map((a) => a.id),
   }))
-  if (!validDiscordBatch(batchItems, channelId, maxBatch)) return null
+  if (!validDiscordBatch(batchItems, channelId, batchLimit)) return null
   const originalIds = discordBatchIds(batchItems)
   const attachmentIds = discordBatchAttachments(batchItems)
   const attachments = bounded.flatMap((entry) => entry.attachments ?? [])
@@ -508,10 +509,16 @@ export function createChannelDebouncer(
   onFlush: DebouncerFlushCallback,
   options: ChannelDebouncerOptions = {},
 ): ChannelDebouncer {
-  const debounceMs = Math.max(0, options.debounceMs ?? 3_000)
-  const maxBatch = Math.max(1, Math.min(options.maxBatch ?? 5, 50))
+  const debounceMs = options.debounceMs !== undefined && Number.isFinite(options.debounceMs)
+    ? Math.max(0, Math.floor(options.debounceMs))
+    : 3_000
+  const maxBatch = options.maxBatch !== undefined && Number.isFinite(options.maxBatch)
+    ? Math.max(1, Math.min(Math.floor(options.maxBatch), 50))
+    : 5
   const bufferUnaddressed = options.shouldRespondOnlyToMentions === true && options.coalesceEnabled !== true
-  const bufferTtlMs = Math.max(options.bufferTtlMs ?? 90_000, debounceMs)
+  const bufferTtlMs = options.bufferTtlMs !== undefined && Number.isFinite(options.bufferTtlMs)
+    ? Math.max(Math.floor(options.bufferTtlMs), debounceMs)
+    : Math.max(90_000, debounceMs)
 
   const pending = new Map<string, PendingChannelBucket>()
   const recentUnaddressed = new Map<string, Array<{ readonly message: DiscordMessage; readonly at: number }>>()
@@ -533,12 +540,13 @@ export function createChannelDebouncer(
       void runPromise(Fiber.interrupt(bucket.fiber)).catch(() => undefined)
       bucket.fiber = null
     }
-    const batch = bucket.messages.slice(0, maxBatch)
-    if (batch.length === 0) return
-    try {
-      onFlush(batch)
-    } catch {
-      return
+    while (bucket.messages.length > 0) {
+      const batch = bucket.messages.splice(0, maxBatch)
+      try {
+        onFlush(batch)
+      } catch {
+        return
+      }
     }
   }
 

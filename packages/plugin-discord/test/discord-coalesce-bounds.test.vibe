@@ -1,0 +1,24 @@
+// spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+import { assert, it } from "@effect/vitest"
+import { createChannelDebouncer, formatCoalescedDiscordMessages } from "../src/messaging.vibe"
+
+it('Bound coalesce and debouncer batch sizes to whole readable values (spec/discord/debouncer.md, Batch inbound Discord bursts)', () => {
+  const items = [
+    { id: "1001", authorName: "Alice", text: "first" },
+    { id: "1002", authorName: "Bob", text: "second" },
+  ]
+  const unreadable = formatCoalescedDiscordMessages("123456789012345678", items, Number.NaN)
+  const fractional = formatCoalescedDiscordMessages("123456789012345678", items, 1.9)
+  assert.deepStrictEqual(unreadable?.meta.originalIds, ["1001", "1002"])
+  assert.deepStrictEqual(fractional?.meta.originalIds, ["1001"])
+
+  const flushed: string[][] = []
+  const debouncer = createChannelDebouncer((msgs) => {
+    flushed.push(msgs.map((m) => m.id))
+  }, { debounceMs: Number.NaN, maxBatch: Number.NaN })
+  debouncer.enqueue({ id: "m1", channelId: "c1", content: "hi", mentions: { users: new Map() }, reference: null } as never)
+  debouncer.enqueue({ id: "m2", channelId: "c1", content: "there", mentions: { users: new Map() }, reference: null } as never)
+  debouncer.flushAll()
+  debouncer.destroy()
+  assert.deepStrictEqual(flushed, [["m1", "m2"]])
+})
