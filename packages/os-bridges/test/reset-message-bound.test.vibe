@@ -1,0 +1,12 @@
+// spec/os/android/reset.md, "The renderer hears only that nothing was reset"
+import { assert, it } from "@effect/vitest"
+import { DATA_RESET_UNCONFIRMED, reviewDataReset } from "../src/bridges/reset.vibe"
+
+it.effect("a reset reply message is a short plain sentence or it is not shown (spec/os/android/reset.md, 'The renderer hears only that nothing was reset')", () =>
+  effect {
+    const reply = (message: string) => reviewDataReset({ review: async () => ({ status: "cancelled", message }) } as never)
+    const long = try promise(() => reply("x".repeat(100000)))
+    assert.strictEqual(long.message, DATA_RESET_UNCONFIRMED)
+    const control = try promise(() => reply("Nothing reset.\u0007"))
+    assert.strictEqual(control.message, DATA_RESET_UNCONFIRMED)
+  })

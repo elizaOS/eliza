@@ -23,6 +23,10 @@ export effect function reviewReset(plugin: DataResetPlugin): DataResetReviewResu
   const answer = tryPromise(() => plugin.review()) catch () => undefined
   const status = typeof answer?.status === "string" ? answer.status : ""
   const message = typeof answer?.message === "string" ? answer.message : ""
+  // Native reset copy is a short sentence; an unbounded or control-carrying message
+  // is not that copy and must not reach the renderer as the reset outcome.
+  const usable = message.length <= 512 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(message)
+  if (!usable) return { notice: "ShellUnavailable", message: DATA_RESET_UNCONFIRMED }
   const notice = reviewNotice(status, message.length, message.trim() === "")
   return { notice, message: notice === "ShellUnavailable" ? DATA_RESET_UNCONFIRMED : message }
 }
