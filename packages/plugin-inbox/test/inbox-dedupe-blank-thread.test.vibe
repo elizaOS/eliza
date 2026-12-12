@@ -1,0 +1,15 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { buildInboxSummary, dedupeInboxItems } from "../src/inbox/aggregate.vibe"
+
+it('Dedupe by a real thread or message id and summarize each platform once (spec/inbox/triage.md, Triage cross-channel messages once)', () => {
+  const item = (id: string, threadKey?: string) => ({
+    id, platform: "gmail", channel: "inbox", senderName: "Ana", snippet: "hi",
+    receivedAt: "2026-12-11T00:00:00.000Z", ...(threadKey === undefined ? {} : { threadKey }),
+  }) as never
+  const kept = dedupeInboxItems([item("1", " "), item("2", " "), item(" 1 ")])
+  assert.deepStrictEqual(kept.map((row) => row.id), ["1", "2"])
+  assert.deepStrictEqual(buildInboxSummary(kept, ["gmail", "gmail"] as never), [
+    { platform: "gmail", count: 2, latestAt: "2026-12-11T00:00:00.000Z" },
+  ])
+})

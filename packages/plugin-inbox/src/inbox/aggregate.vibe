@@ -126,7 +126,8 @@ export function compareInboxItemsByReceivedAt(a: InboxItem, b: InboxItem): numbe
 }
 
 function dedupeKey(item: InboxItem): string {
-  return item.threadKey ? `thread:${item.platform}::${item.threadKey}` : `id:${item.platform}::${item.id}`
+  const threadKey = item.threadKey?.trim()
+  return threadKey ? `thread:${item.platform}::${threadKey}` : `id:${item.platform}::${item.id.trim()}`
 }
 
 export function dedupeInboxItems(items: readonly InboxItem[]): readonly InboxItem[] {
@@ -143,7 +144,7 @@ export function dedupeInboxItems(items: readonly InboxItem[]): readonly InboxIte
 }
 
 export function buildInboxSummary(items: readonly InboxItem[], platforms: readonly InboxPlatform[]): readonly InboxSummaryEntry[] {
-  return platforms.map((platform) => {
+  return [...new Set(platforms)].map((platform) => {
     const matched = items.filter((item) => item.platform === platform)
     let latestAt: string | null = null
     let latestMs = Number.NEGATIVE_INFINITY
