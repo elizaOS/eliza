@@ -1,0 +1,16 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"; spec/agent/host/launch.md, "Story: Start the agent from one launch document"
+import { assert, it } from "@effect/vitest"
+import { decodeLaunchDocument } from "../src/host/launch.schema.vibe"
+const document = (model: unknown) => JSON.stringify({
+  schema: 1, character: { name: "Eliza", system: "s" },
+  policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } },
+  model, account: { userId: "owner-user", organizationId: "owner-org" },
+  embeddings: "none", callerRole: "user",
+})
+const cloud = { backend: "cloud", cloudBaseUrl: "https://cloud.example", smallModel: "small", largeModel: "large", imageModel: "image" }
+it.effect('A cloud launch naming no small, large, or image model is refused (spec/agent/host/launch.md, "Story: Start the agent from one launch document")', effect () => {
+  const accepted = try decodeLaunchDocument(document(cloud))
+  const refused = try Effect.forEach([{ ...cloud, smallModel: "" }, { ...cloud, largeModel: "  " }, { ...cloud, imageModel: "" }].map(document), (doc) => Effect.map(Effect.flip(decodeLaunchDocument(doc)), (failed) => failed._tag))
+  try Effect.try(() => assert.deepStrictEqual([accepted.views?.length ?? accepted.model.backend, refused],
+    [accepted.views?.length ?? "cloud", refused.map(() => "LaunchDocumentRejected")]))
+})

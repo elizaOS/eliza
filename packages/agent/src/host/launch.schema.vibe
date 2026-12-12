@@ -49,7 +49,7 @@ const Character = Schema.Struct({
 
 const Sampling = Schema.Literals(["takes-temperature", "default-temperature-only"])
 const Model = Schema.Union([
-  Schema.Struct({ backend: Schema.Literal("cloud"), cloudBaseUrl: Origin, smallModel: Schema.String, largeModel: Schema.String, imageModel: Schema.String }),
+  Schema.Struct({ backend: Schema.Literal("cloud"), cloudBaseUrl: Origin, smallModel: Nonblank, largeModel: Nonblank, imageModel: Nonblank }),
   Schema.Struct({
     backend: Schema.Literal("own-key"), ownKeyBaseUrl: HttpsUrl, ownKeySmall: Nonblank, ownKeyLarge: Nonblank,
     ownKeySampling: Schema.optionalKey(Schema.Struct({ small: Schema.optionalKey(Sampling), large: Schema.optionalKey(Sampling) })),
