@@ -1,4 +1,9 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const RequestNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const SlippageBps = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10000 }))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -31,8 +36,8 @@ export schema WalletStatus {
 export schema WalletNativeExport {
   readonly family: WalletFamilyName
   readonly address: string
-  readonly requestId: string
-  readonly expiresAt: number
+  readonly requestId: NonBlank
+  readonly expiresAt: Instant
   readonly proof: string
 }
 
@@ -49,27 +54,27 @@ export schema WalletNativeImportPreview {
   readonly family: WalletFamilyName
   readonly privateKey: NativePrivateKey
   readonly keyDigest: string
-  readonly requestId: string
-  readonly expiresAt: number
+  readonly requestId: NonBlank
+  readonly expiresAt: Instant
   readonly proof: string
 }
 
 export schema WalletNativeImportPreviewed {
-  readonly previewId: string
+  readonly previewId: NonBlank
   readonly family: WalletFamilyName
   readonly address: string
   readonly keyDigest: string
-  readonly expiresAt: number
+  readonly expiresAt: Instant
 }
 
 export schema WalletNativeImportFinish {
   readonly action: "commit" | "cancel" | "recover"
-  readonly previewId: string
+  readonly previewId: NonBlank
   readonly family: WalletFamilyName
   readonly address: string
   readonly keyDigest: string
-  readonly requestId: string
-  readonly expiresAt: number
+  readonly requestId: NonBlank
+  readonly expiresAt: Instant
   readonly proof: string
 }
 
@@ -104,7 +109,7 @@ export schema WalletAsk {
 }
 
 export schema WalletRequestRow {
-  readonly id: number
+  readonly id: RequestNumber
   readonly family: WalletFamilyName
   readonly account?: string
   readonly asset: string
@@ -146,10 +151,10 @@ export schema WalletReview {
   readonly maximumFee: string
   readonly feeSymbol: string
   readonly feeDecimals: number
-  readonly requestId: number
+  readonly requestId: RequestNumber
   readonly intentId: string
   readonly commitment: string
-  readonly expiresAt: number
+  readonly expiresAt: Instant
 }
 
 export schema WalletDecision {
@@ -175,7 +180,7 @@ export schema WalletOperation {
   readonly atomicUnits: string
   readonly recipient: string
   readonly maximumFee: string
-  readonly reservedAt: number
+  readonly reservedAt: Instant
   readonly status: "notSent" | "pending" | "confirmed" | "failed"
   readonly operationRef: string
   readonly service?: string
@@ -237,8 +242,8 @@ export schema WalletOperationPreviewRequest {
   readonly service?: string
   readonly outputAsset?: string
   readonly minimumOutputUnits?: string
-  readonly quoteExpiresAt?: number
-  readonly slippageBps?: number
+  readonly quoteExpiresAt?: Instant
+  readonly slippageBps?: SlippageBps
   readonly destinationChainId?: string
   readonly governanceCalldata?: string
   readonly poolId?: string
@@ -261,8 +266,8 @@ export schema WalletOperationPreviewResponse {
   readonly asset: string
   readonly atomicUnits: string
   readonly venueId: string
-  readonly observedAt: number
-  readonly quoteUntil: number
+  readonly observedAt: Instant
+  readonly quoteUntil: Instant
   readonly maximumFee: string
   readonly simulationOk: boolean
   readonly requiresReview: boolean
