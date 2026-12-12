@@ -146,7 +146,7 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
   const queryTokens = tokenizeCapabilityIntent(input.intentText)
   const uniqueQueryTokens = new Set(queryTokens)
 
-  const scored = input.catalog
+  const ranked = input.catalog
     .map((entry) => ({ entry, ...scoreEntry(entry, uniqueQueryTokens) }))
     .filter((candidate) => candidate.score > 0)
     .sort((a, b) => {
@@ -154,7 +154,7 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
       if (a.entry.capabilityId === b.entry.capabilityId) return 0
       return a.entry.capabilityId < b.entry.capabilityId ? -1 : 1
     })
-    .slice(0, limit)
+  const scored = ranked.slice(0, limit)
 
   const results: CapabilityRetrievalMatch[] = scored.map(
     (candidate, index) => ({
@@ -170,8 +170,8 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
     margin: null,
     contenders: Object.freeze([]),
   }
-  if (results.length >= 2) {
-    const [first, second] = results
+  if (ranked.length >= 2) {
+    const [first, second] = ranked
     const margin = (first.score - second.score) / first.score
     if (
       first.entry.domain !== second.entry.domain
