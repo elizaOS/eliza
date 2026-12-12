@@ -19,7 +19,7 @@ const closers: readonly (readonly [string, string])[] = [[")", "("], ["]", "["],
 function trimmed(raw: string): string {
   let text = raw
   while (text.length > 0) {
-    const withoutPunctuation = text.replace(/[.,;:!?]+$/, "")
+    const withoutPunctuation = text.replace(/[.,;:!?']+$/, "")
     if (withoutPunctuation !== text) {
       text = withoutPunctuation
       continue
