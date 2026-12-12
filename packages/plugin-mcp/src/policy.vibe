@@ -104,13 +104,22 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
 }
 
 function pythonClusterHasCommandFlag(args: readonly string[]): boolean {
-  for (const arg of args) {
-    const trimmed = arg.trim()
+  for (let index = 0; index < args.length; index++) {
+    const trimmed = (args[index] ?? "").trim()
     if (trimmed === "--" || !/^-[A-Za-z]/.test(trimmed)) return false
-    for (const letter of trimmed.slice(1)) {
+    const letters = trimmed.slice(1)
+    for (let position = 0; position < letters.length; position++) {
+      const letter = letters[position]
       if (letter === "c") return true
-      if (letter === "W" || letter === "X" || letter === "m") break
-      if (!/[A-Za-z]/.test(letter)) break
+      if (letter === "m") return false
+      if (letter === "W" || letter === "X") {
+        // -W/-X take a value: attached (-Wignore) it ends the cluster, bare
+        // (-W ignore) it consumes the next argument, so a later -c cluster
+        // is still an interpreter flag, not a script argument.
+        if (position === letters.length - 1) index++
+        break
+      }
+      if (letter === undefined || !/[A-Za-z]/.test(letter)) break
     }
   }
   return false
