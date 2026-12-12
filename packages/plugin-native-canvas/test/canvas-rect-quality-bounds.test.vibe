@@ -1,0 +1,33 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, clearCanvas, snapshotCanvas, type CanvasFrame, type CanvasPlugin } from "../src/index.vibe"
+
+it.effect('Refuse a clear rect or snapshot quality outside readable bounds (spec/nativeCanvas/index.md, Render and interact with the current canvas only)', effect () => {
+  let clearCalls = 0
+  let snapshotCalls = 0
+  const port = {
+    clear: async () => { clearCalls += 1 },
+    getLayers: async () => ({ layers: [] }),
+    snapshot: async () => {
+      snapshotCalls += 1
+      return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }
+    },
+  } as unknown as CanvasPlugin
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const nanRect = clearCanvas({ frame, canvasId: "drawing", rect: { x: Number.NaN, y: 0, width: 10, height: 10 } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const negativeRect = clearCanvas({ frame, canvasId: "drawing", rect: { x: 0, y: 0, width: -10, height: 10 } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  try clearCanvas({ frame, canvasId: "drawing", rect: { x: 0, y: 0, width: 10, height: 10 } }, port)
+  const badQuality = snapshotCanvas({ frame, canvasId: "drawing", options: { quality: 2 } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const snap = try snapshotCanvas({ frame, canvasId: "drawing", options: { quality: 0.5 } }, port)
+  try Effect.try(() => {
+    assert.strictEqual(nanRect, "ClearCanvas")
+    assert.strictEqual(negativeRect, "ClearCanvas")
+    assert.strictEqual(clearCalls, 1)
+    assert.strictEqual(badQuality, "ReadCanvasPixels")
+    assert.strictEqual(snap.width, 800)
+    assert.strictEqual(snapshotCalls, 1)
+  })
+})
