@@ -120,7 +120,15 @@ const planChangeReviewSchema = Schema.Struct({
   })
 })
 
-const httpsUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::(?:[1-9]\d{0,3}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5]))?(?:[/?#][^\s\\]*)?$/))
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+function hostCanExist(hostname: string): boolean {
+  return hostname.startsWith("[") || (hostname.length <= 253 && hostname.split(".").every((label) => hostLabel.test(label)))
+}
+const httpsUrl = Schema.String.check(Schema.makeFilter((value: string) => {
+  if (/[\s\\\u0000-\u001f\u007f]/.test(value) || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.port !== "0" && hostCanExist(url.hostname)
+}))
 const paymentContinuationSchema = Schema.Struct({ url: httpsUrl })
 
 const checkoutStartSchema = Schema.Union([

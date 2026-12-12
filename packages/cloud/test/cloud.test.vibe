@@ -698,9 +698,15 @@ it.effect('A payment or checkout continuation is an HTTPS URL on a real host (sp
     "https://user:pass@checkout.stripe.com/c/pay/cs_1",
     "https://checkout..stripe.com/c/pay/cs_1",
     "https://checkout.stripe.com:99999/c/pay/cs_1",
+    "https://CHECKOUT.STRIPE.COM/c/pay/cs_1",
+    "HTTPS://checkout.stripe.com/c/pay/cs_1",
+    "https://localhost:8443/pay",
+    "https://999.999.999.999/pay",
+    "https://example.123/pay",
+    `https://${"a.".repeat(140)}example.com/pay`,
   ]
   const payments = try Effect.forEach(urls, (url) => Effect.exit(paymentFromResponse({ url })))
-  assert.deepStrictEqual(payments.map((exit) => exit._tag), ["Success", "Failure", "Failure", "Failure", "Failure", "Failure", "Failure"])
+  assert.deepStrictEqual(payments.map((exit) => exit._tag), ["Success", "Failure", "Failure", "Failure", "Failure", "Failure", "Failure", "Success", "Success", "Success", "Failure", "Failure", "Failure"])
   const checkout = try Effect.exit(checkoutFromResponse({ status: "open", commandId: "chk_1", checkoutUrl: "javascript:alert(1)", sessionId: "cs_1", expiresAt: 1 }))
   assert.strictEqual(checkout._tag, "Failure")
 })
