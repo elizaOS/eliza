@@ -1,0 +1,11 @@
+// spec/os/voice/invocation.md, "Story: Start voice from a trusted gesture, once"
+import { assert, it } from "@effect/vitest"
+import { parseAssistantInvocation } from "../src/bridges/sense.vibe"
+
+it.effect("prototype property names are not assistant invocation origins (spec/os/voice/invocation.md, "Story: Start voice from a trusted gesture, once")", () =>
+  effect {
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "listener" }), "listener")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "toString" }), "assist")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "constructor" }), "assist")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "__proto__" }), "assist")
+  })
