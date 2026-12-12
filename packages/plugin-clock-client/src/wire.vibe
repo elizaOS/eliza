@@ -33,9 +33,12 @@ export type TimerIntent = typeof TimerIntent.Type
 
 const CatalogCity = Schema.Int.check(Schema.makeFilter((id: number) => cityById(id) !== undefined))
 
-export schema WorldIntent =
-  | { readonly type: "addCity" | "removeCity"; readonly cityId: CatalogCity }
-  | { readonly type: "moveCity"; readonly cityId: CatalogCity; readonly onto: CatalogCity; readonly behind: boolean }
+export const WorldIntent = Schema.Union([
+  Schema.Struct({ type: Schema.Literals(["addCity", "removeCity"]), cityId: CatalogCity }),
+  Schema.Struct({ type: Schema.Literal("moveCity"), cityId: CatalogCity, onto: CatalogCity, behind: Schema.Boolean })
+    .check(Schema.makeFilter((move: { readonly cityId: number; readonly onto: number }) => move.cityId !== move.onto)),
+])
+export type WorldIntent = typeof WorldIntent.Type
 
 export interface ClockSnapshot {
   readonly now: number
@@ -45,9 +48,13 @@ export interface ClockSnapshot {
   readonly world: WorldClock
 }
 
+const ResolvableZone = Schema.String.check(Schema.makeFilter((zone: string) => {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); return zone.trim() !== "" } catch { return false }
+}))
+
 schema SnapshotFrame {
   readonly now: Schema.Int
-  readonly zone: string
+  readonly zone: ResolvableZone
   readonly alarms: Schema.Unknown
   readonly timers: Schema.Unknown
   readonly world: Schema.Unknown

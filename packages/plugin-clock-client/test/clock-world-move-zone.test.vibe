@@ -1,0 +1,16 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { WorldIntent, decodeSnapshot } from "../src/wire.vibe"
+import { AlarmsMachine, TimersMachine, WorldMachine } from "../src/index.vibe"
+
+it.effect('Refuse a world-clock move onto the city itself, or a snapshot naming no real time zone (spec/clock/world.md, "Story: Track times around the world")', effect () => {
+  const snapshot = { now: Date.UTC(2026, 11, 1, 7, 0), zone: "UTC", alarms: AlarmsMachine.initial, timers: TimersMachine.initial, world: WorldMachine.initial }
+  const real = try decodeSnapshot(snapshot)
+  const bogus = try Effect.flip(decodeSnapshot({ ...snapshot, zone: "Mars/Olympus" }))
+  try Effect.try(() => {
+    assert.equal(real.zone, "UTC")
+    assert.equal(bogus.reason, "frame")
+    assert.equal(Schema.decodeUnknownOption(WorldIntent)({ type: "moveCity", cityId: 1, onto: 2, behind: true })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WorldIntent)({ type: "moveCity", cityId: 1, onto: 1, behind: true })._tag, "None")
+  })
+})
