@@ -20,12 +20,17 @@ const sentClaim = new RegExp([
 const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
 
 function claimingSentences(reply: string): string[] {
-  return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
+  return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "")
+}
+
+function claiming(sentence: string, claim: RegExp): boolean {
+  const match = claim.exec(sentence)
+  return match !== null && !negation.test(sentence.slice(0, match.index))
 }
 
 export function claimsWork(reply: string): boolean {
   const guided = ownersMove.test(reply)
-  return claimingSentences(reply).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !guided))
+  return claimingSentences(reply).some((sentence) => claiming(sentence, workClaim) || (claiming(sentence, readyClaim) && !guided))
 }
 
 export function asksWhatIs(request: string): boolean {
@@ -34,6 +39,6 @@ export function asksWhatIs(request: string): boolean {
 
 export function sendClaimOf(reply: string): SendClaim {
   const sentences = claimingSentences(reply)
-  if (sentences.some((sentence) => deliveryClaim.test(sentence))) return "ClaimsDelivered"
-  return sentences.some((sentence) => sentClaim.test(sentence)) ? "ClaimsSent" : "ClaimsNoSend"
+  if (sentences.some((sentence) => claiming(sentence, deliveryClaim))) return "ClaimsDelivered"
+  return sentences.some((sentence) => claiming(sentence, sentClaim)) ? "ClaimsSent" : "ClaimsNoSend"
 }
