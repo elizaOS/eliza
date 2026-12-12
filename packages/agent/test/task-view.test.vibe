@@ -1,0 +1,9 @@
+// spec/agent/tasks/wire.md, "A view shows six public fields of the held task, or null"
+import { assert, it } from "@effect/vitest"
+import { TaskView } from "../src/client/task-lifecycle.vibe"
+
+it.effect("A task view revision and epoch count upward from zero (spec/agent/tasks/wire.md, \"A view shows six public fields of the held task, or null\")", () => effect {
+  const view = (revision: number, epoch: number) => ({ schemaVersion: 1, id: "task-1", revision, epoch, status: "active", hasUnknownOutcome: false })
+  const decode = (value: unknown) => Schema.decodeUnknownOption(TaskView)(value)._tag
+  assert.deepStrictEqual([decode(view(-1, 0)), decode(view(0, -2)), decode(view(0, 0)), decode(view(3, 2))], ["None", "None", "Some", "Some"])
+})
