@@ -52,6 +52,46 @@ public final class PasswordVaultEntriesInstrumentedTest {
     } finally { vault.destroy(); }
   }
 
+  private static String repeat(char value, int count) {
+    char[] chars = new char[count]; Arrays.fill(chars, value); return new String(chars);
+  }
+
+  @Test public void derivedLabelsFromLongHostsFitTheLabelLimit() throws Exception {
+    String pair = repeat('a', PasswordVaultStore.MAX_LABEL - 1) + "\uD83D\uDE00" + "b";
+    assertEquals(PasswordVaultStore.MAX_LABEL - 1, PasswordVaultStore.derivedLabel(pair).length());
+    String exact = repeat('a', PasswordVaultStore.MAX_LABEL - 2) + "\uD83D\uDE00" + "b";
+    assertEquals(exact.substring(0, PasswordVaultStore.MAX_LABEL), PasswordVaultStore.derivedLabel(exact));
+    File root = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getNoBackupFilesDir(), "password-long-host-" + UUID.randomUUID());
+    File restoredRoot = new File(root.getParentFile(), root.getName() + "-restored");
+    String alias = "eliza.password-long-host-test." + UUID.randomUUID();
+    String restoredAlias = alias + ".restored";
+    byte[] aad = "fixture-host/passwords/long-host".getBytes(StandardCharsets.UTF_8);
+    KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
+    try {
+      PasswordVaultStore vault = new PasswordVaultStore(root, alias, aad, (PasswordVaultStore.KeyPolicy) null);
+      String host = repeat('a', 63) + "." + repeat('b', 63) + "." + repeat('c', 63) + ".example.test";
+      String origin = "https://" + host;
+      assertTrue(origin.length() > PasswordVaultStore.MAX_LABEL);
+      vault.save(null, origin, "long-host-user", "synthetic-long-host");
+      String label = vault.entries().getJSONObject(0).getString("label");
+      assertEquals(origin.substring(0, PasswordVaultStore.MAX_LABEL), label);
+      JSONObject exported = vault.exportEntries().getJSONObject(0);
+      assertEquals(label, exported.getString("label"));
+      PasswordVaultStore restored = new PasswordVaultStore(restoredRoot, restoredAlias, aad, (PasswordVaultStore.KeyPolicy) null);
+      restored.saveEntry(null, exported.getString("label"), exported.getString("username"),
+        PasswordVaultStore.bindings(exported), exported.getString("password"));
+      assertEquals(label, restored.entries().getJSONObject(0).getString("label"));
+      try { vault.saveEntry(null, repeat('x', PasswordVaultStore.MAX_LABEL + 1), "u", Arrays.asList("https://example.test"), "x"); fail("Accepted oversized typed label"); }
+      catch (java.io.IOException expected) {}
+    } finally {
+      for (File dir : new File[] {root, restoredRoot}) {
+        File[] files = dir.listFiles(); if (files != null) for (File file : files) file.delete(); dir.delete();
+      }
+      if (keys.containsAlias(alias)) keys.deleteEntry(alias);
+      if (keys.containsAlias(restoredAlias)) keys.deleteEntry(restoredAlias);
+    }
+  }
+
   @Test public void entriesKeepBindingsAndNeverExposePasswords() throws Exception {
     File root = new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getNoBackupFilesDir(), "password-entries-" + UUID.randomUUID());
     String alias = "eliza.password-entries-test." + UUID.randomUUID();
@@ -129,11 +169,14 @@ public final class PasswordVaultEntriesInstrumentedTest {
       vault.saveEntry(null, "Lost", "fixture-user", Arrays.asList("https://example.test"), secret);
       keys.deleteEntry(alias);
       try { vault.entries(); fail("Read without a key"); } catch (PasswordVaultStore.KeyLost expected) {}
+      try { vault.keyProtection(); fail("Created a replacement key over lost-key records"); } catch (PasswordVaultStore.KeyLost expected) {}
+      assertFalse(keys.containsAlias(alias));
       assertTrue(vault.unrecoverable());
       vault.resetUnrecoverable();
       assertFalse(new File(root, "vault.enc").exists());
       assertFalse(vault.unrecoverable());
       assertEquals(0, vault.entries().length());
+      try { vault.keyProtection(); fail("Reported a key that does not exist"); } catch (PasswordVaultStore.KeyLost expected) {}
       vault.saveEntry(null, "Fresh", "fixture-user", Arrays.asList("https://example.test"), secret);
       assertEquals(1, vault.entries().length());
       // Every write moves the revision. A stale or missing record writes nothing.
@@ -180,5 +223,34 @@ public final class PasswordVaultEntriesInstrumentedTest {
       File[] files = root.listFiles(); if (files != null) for (File file : files) file.delete(); root.delete();
       if (keys.containsAlias(alias)) keys.deleteEntry(alias);
     }
+  }
+
+  @Test public void resetUnrecoverableDeviceUnlockedVaultRemovesMarkerAndAllowsFreshSave() throws Exception {
+    android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    android.app.KeyguardManager guard = context.getSystemService(android.app.KeyguardManager.class);
+    org.junit.Assume.assumeFalse("Run on an unlocked fixture with no PIN", guard.isDeviceSecure());
+    File root = new File(context.getNoBackupFilesDir(), "password-reset-marker-" + UUID.randomUUID());
+    String alias = "eliza.password-reset-marker." + UUID.randomUUID();
+    byte[] aad = "fixture-host/passwords/reset-marker".getBytes(StandardCharsets.UTF_8);
+    String secret = "synthetic-reset-marker-7Q";
+    PasswordVaultStore vault = new PasswordVaultStore(root, alias, aad, PasswordVaultStore.KeyPolicy.deviceUnlocked(context));
+    KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
+    try {
+      vault.saveEntry(null, "Fixture", "fixture-user", Arrays.asList("https://fixture.example.test"), secret);
+      File marker = new File(root, "vault.device-unlocked-v1");
+      assertTrue(new File(root, "vault.enc").exists());
+      assertTrue(marker.exists());
+      keys.deleteEntry(alias);
+      assertTrue(vault.unrecoverable());
+      vault.resetUnrecoverable();
+      assertFalse(new File(root, "vault.enc").exists());
+      assertFalse(new File(root, "vault.enc.bak").exists());
+      assertFalse(marker.exists());
+      assertFalse(new File(root, "vault.device-unlocked-v1.bak").exists());
+      assertFalse(vault.unrecoverable());
+      vault.saveEntry(null, "Fresh", "fixture-user", Arrays.asList("https://fixture.example.test"), secret);
+      assertEquals(1, vault.entries().length());
+      assertTrue(marker.exists());
+    } finally { vault.destroy(); }
   }
 }

@@ -8,7 +8,7 @@ export function shownUnits(atomicUnits: string, decimals: number): string {
 
 export function atomicOf(amount: string, decimals: number): string | undefined {
   const written = /^([0-9]+)(?:\.([0-9]+))?$/.exec(amount)
-  const fraction = written?.[2] ?? ""
+  const fraction = (written?.[2] ?? "").replace(/0+$/, "")
   if (written === null || fraction.length > decimals) return undefined
   return `${written[1] ?? ""}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=[0-9])/, "")
 }

@@ -84,8 +84,8 @@ public final class EmbeddedAgentConfig {
         throw new IOException("The embedded agent environment may not set " + key);
       environment.put(key, (String) value);
     }
-    String name = string(character, "name").trim();
-    if (name.isEmpty() || name.length() > 50 || string(character, "system").trim().isEmpty()) throw new IOException("Invalid embedded agent character");
+    String name = string(character, "name");
+    if (name.isEmpty() || name.length() > 50 || !trimLikeJs(name).equals(name) || trimLikeJs(string(character, "system")).isEmpty()) throw new IOException("Invalid embedded agent character");
     this.character = new JSONObject(character.toString());
     JSONObject actions = policy.getJSONObject("actions");
     for (Iterator<String> keys = actions.getJSONObject("allowed").keys(); keys.hasNext();) allowedActions.add(keys.next());
