@@ -5,9 +5,6 @@ import {
   driveListAdmission,
   driveListPageValid,
   exportOutcome,
-  externalImageMaxBytes,
-  externalImageMaxMegapixels,
-  externalImageUrlAllowed,
   outboundGoogleAllowed,
   permissionOutcome,
   previewCapBytes,
@@ -373,179 +370,21 @@ export effect function assertSheetWriteBytes(payloadBytes: number): void!Refused
   if (!sheetWritePayloadFits(payloadBytes)) throw refused("ContentTooLarge")
 }
 
-function isPrivateIpv4(octets: ReadonlyArray<number>): boolean {
-  if (octets.length !== 4) return true
-  const [a = 0, b = 0] = octets
-  if (a === 0 || a === 10 || a === 127) return true
-  if (a === 169 && b === 254) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  if (a === 192 && b === 0) return true
-  if (a === 198 && (b === 18 || b === 19)) return true
-  if (a >= 224) return true
-  return false
-}
-
-function parseIpv4Host(host: string): ReadonlyArray<number> | undefined {
-  if (/^\d+$/.test(host)) {
-    const n = Number(host)
-    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) return [0, 0, 0, 0]
-    return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]
-  }
-  const parts = host.split(".")
-  if (parts.length === 4 && parts.every((part) => /^(?:0|[1-9]\d{0,2}|0x[0-9a-f]+|0[0-7]+)$/i.test(part))) {
-    const parsed = parts.map((part) => part.startsWith("0x") || part.startsWith("0X") ? Number.parseInt(part, 16) : part.startsWith("0") && part.length > 1 ? Number.parseInt(part, 8) : Number(part))
-    if (parsed.every((value) => Number.isSafeInteger(value) && value >= 0 && value <= 255)) return parsed
-    return [0, 0, 0, 0]
-  }
-  return undefined
-}
-
-function parseIpv6Hextets(raw: string): ReadonlyArray<number> | undefined {
-  const normalized = (raw.split("%")[0] ?? raw).toLowerCase()
-  const halves = normalized.split("::")
-  if (halves.length > 2) return undefined
-  const parseSide = (side: string): number[] | undefined => {
-    if (side === "") return []
-    const tokens = side.split(":")
-    const out: number[] = []
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i] ?? ""
-      if (token.includes(".")) {
-        if (i !== tokens.length - 1) return undefined
-        const v4 = parseIpv4Host(token)
-        if (v4 === undefined) return undefined
-        out.push(((v4[0] ?? 0) << 8) | (v4[1] ?? 0), ((v4[2] ?? 0) << 8) | (v4[3] ?? 0))
-      } else {
-        if (!/^[0-9a-f]{1,4}$/.test(token)) return undefined
-        out.push(Number.parseInt(token, 16))
-      }
-    }
-    return out
-  }
-  const left = parseSide(halves[0] ?? "")
-  if (left === undefined) return undefined
-  if (halves.length === 1) return left.length === 8 ? left : undefined
-  const right = parseSide(halves[1] ?? "")
-  if (right === undefined) return undefined
-  const missing = 8 - left.length - right.length
-  if (missing < 1) return undefined
-  return [...left, ...new Array<number>(missing).fill(0), ...right]
-}
-
-function isPrivateOrReservedIpv6(h: ReadonlyArray<number>): boolean {
-  const [h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0, h5 = 0, h6 = 0, h7 = 0] = h
-  const allZeroPrefix = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0
-  if (allZeroPrefix && h5 === 0) return true
-  if (allZeroPrefix && h5 === 0xffff) {
-    return isPrivateIpv4([(h6 >>> 8) & 255, h6 & 255, (h7 >>> 8) & 255, h7 & 255])
-  }
-  if (h0 === 0x0064 && h1 === 0xff9b && (h2 === 0 || h2 === 1)) {
-    return isPrivateIpv4([(h6 >>> 8) & 255, h6 & 255, (h7 >>> 8) & 255, h7 & 255])
-  }
-  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true
-  if (h0 === 0x2001 && (h1 === 0x0db8 || h1 === 0x0000 || h1 === 0x0010 || h1 === 0x0020)) return true
-  if (h0 === 0x2002) return true
-  if ((h0 & 0xfe00) === 0xfc00) return true
-  if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true
-  if ((h0 & 0xff00) === 0xff00) return true
-  return false
-}
-
-function isPrivateOrBlockedHost(rawHost: string): { readonly blockedHost: boolean; readonly privateIp: boolean } {
-  const host = rawHost.toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.+$/, "")
-  if (
-    host === "" || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
-    || host.endsWith(".internal") || host === "metadata" || host === "metadata.google.internal"
-    || host === "metadata.goog" || host.endsWith(".metadata.goog")
-  ) {
-    return { blockedHost: true, privateIp: false }
-  }
-  const v4 = parseIpv4Host(host)
-  if (v4 !== undefined) return { blockedHost: false, privateIp: isPrivateIpv4(v4) }
-  if (host.includes(":")) {
-    const hextets = parseIpv6Hextets(host)
-    if (hextets === undefined) return { blockedHost: false, privateIp: true }
-    return { blockedHost: false, privateIp: isPrivateOrReservedIpv6(hextets) }
-  }
-  if (!host.includes(".")) return { blockedHost: true, privateIp: false }
-  return { blockedHost: false, privateIp: false }
-}
-
-export effect function assertExternalImageUrl(rawUrl: string): void!Refused {
-  if (!URL.canParse(rawUrl)) throw refused("InvalidRequest")
-  const parsed = new URL(rawUrl)
-  const hostCheck = isPrivateOrBlockedHost(parsed.hostname)
-  const ok = externalImageUrlAllowed({
-    isHttps: parsed.protocol === "https:",
-    hasHost: parsed.hostname !== "",
-    hasCredentials: parsed.username !== "" || parsed.password !== "",
-    blockedHost: hostCheck.blockedHost,
-    privateIp: hostCheck.privateIp,
-    urlUnits: rawUrl.length,
-    imageBytes: Math.min(1, externalImageMaxBytes),
-    imageMegapixels: Math.min(1, externalImageMaxMegapixels),
-    supportedFormat: true
-  })
-  if (!ok) throw refused("InvalidRequest")
-}
-
-effect function assertStretchedPictureFillsSafe(node: unknown, depth: number): void!Refused {
-  if (depth > 10 || typeof node !== "object" || node === null) return
-  if (Array.isArray(node)) {
-    for (const item of node) try assertStretchedPictureFillsSafe(item, depth + 1)
-    return
-  }
-  const record = node as Readonly<Record<string, unknown>>
-  for (const [key, value] of Object.entries(record)) {
-    if (key === "stretchedPictureFill" && typeof value === "object" && value !== null) {
-      const fill = value as Readonly<Record<string, unknown>>
-      if ("contentUrl" in fill) {
-        if (typeof fill.contentUrl !== "string") throw refused("InvalidRequest")
-        try assertExternalImageUrl(fill.contentUrl)
-      }
-    } else if (typeof value === "object" && value !== null) {
-      try assertStretchedPictureFillsSafe(value, depth + 1)
-    }
-  }
-}
+const unverifiedImageFields = new Set(["insertinlineimage", "createimage", "replaceimage", "replaceallshapeswithimage", "stretchedpicturefill"])
 
 export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>): void!Refused {
-  for (const entry of requests) {
-    if (typeof entry !== "object" || entry === null) throw refused("InvalidRequest")
-    const record = entry as Readonly<Record<string, unknown>>
-    const inlineImg = record.insertInlineImage
-    if (typeof inlineImg === "object" && inlineImg !== null && "uri" in inlineImg) {
-      const uri = (inlineImg as Readonly<Record<string, unknown>>).uri
-      if (typeof uri !== "string") throw refused("InvalidRequest")
-      try assertExternalImageUrl(uri)
+  const pending: object[] = []
+  for (const request of requests) {
+    if (typeof request !== "object" || request === null || Array.isArray(request)) throw refused("InvalidRequest")
+    pending.push(request)
+  }
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (current === undefined) break
+    for (const [key, value] of Object.entries(current)) {
+      if (unverifiedImageFields.has(key.replaceAll("_", "").toLowerCase())) throw refused("InvalidRequest")
+      if (typeof value === "object" && value !== null) pending.push(value)
     }
-    const replaceImg = record.replaceImage
-    if (typeof replaceImg === "object" && replaceImg !== null) {
-      const rep = replaceImg as Readonly<Record<string, unknown>>
-      if ("uri" in rep) {
-        if (typeof rep.uri !== "string") throw refused("InvalidRequest")
-        try assertExternalImageUrl(rep.uri)
-      }
-      if ("url" in rep) {
-        if (typeof rep.url !== "string") throw refused("InvalidRequest")
-        try assertExternalImageUrl(rep.url)
-      }
-    }
-    const slideImg = record.createImage
-    if (typeof slideImg === "object" && slideImg !== null && "url" in slideImg) {
-      const url = (slideImg as Readonly<Record<string, unknown>>).url
-      if (typeof url !== "string") throw refused("InvalidRequest")
-      try assertExternalImageUrl(url)
-    }
-    const replaceShapes = record.replaceAllShapesWithImage
-    if (typeof replaceShapes === "object" && replaceShapes !== null && "imageUrl" in replaceShapes) {
-      const imageUrl = (replaceShapes as Readonly<Record<string, unknown>>).imageUrl
-      if (typeof imageUrl !== "string") throw refused("InvalidRequest")
-      try assertExternalImageUrl(imageUrl)
-    }
-    try assertStretchedPictureFillsSafe(record, 0)
   }
 }
 

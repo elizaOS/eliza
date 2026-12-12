@@ -1,7 +1,7 @@
 // spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"; spec/cloud/services/google/drive.md, "Binary downloads enforce streaming Range bounds, preview size caps, and default-false owner-only abuse acknowledgement"; spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"; spec/cloud/services/google/drive.md, "Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks"; spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"; spec/cloud/services/google/drive.md, "External image URLs for Docs and Slides block SSRF and enforce Google's media limits"; spec/cloud/services/google/drive.md, "Sharing validates permission targets by type and requires explicit owner confirmation for public or external shares"
 import {
   driveListAdmission, driveListPageValid, drivePageSizeDefault, drivePageSizeMax, drivePageTokenMaxUnits,
-  exportMimeAllowed, externalImageUrlAllowed, multipartMaxBytes, permissionShapeValid, previewCapBytes,
+  exportMimeAllowed, externalImageLocationAllowed, multipartMaxBytes, permissionShapeValid, previewCapBytes,
   previewFits, rangeChunkMaxBytes, rangeValid, resumableChunkMax, resumableChunkQuantum, resumableMaxBytes,
   sheetPageMaxCols, sheetPageMaxRows, sheetPayloadMaxBytes, sheetReadAllowed, slideThumbTtlMs, uploadModeFor,
   validDriveId, validResumableChunk, workspaceExportMaxBytes,
@@ -232,7 +232,7 @@ function isPrivateOrBlockedIpv6(raw: string): boolean {
 
 function isPrivateOrLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
-  if (lower === "" || blockedImageHosts.has(lower) || lower.endsWith(".localhost") || lower.endsWith(".local") || lower.endsWith(".internal")) return true
+  if ((!lower.includes(".") && !lower.includes(":")) || blockedImageHosts.has(lower) || lower.endsWith(".localhost") || lower.endsWith(".local") || lower.endsWith(".internal") || lower.endsWith(".metadata.goog")) return true
   if (isPrivateOrBlockedIpv6(lower)) return true
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower)
   if (ipv4 === null) return false
@@ -244,16 +244,13 @@ export function isExternalImageUrlSafe(rawUrl: string): boolean {
   const parsed = URL.parse(trimmed)
   if (parsed === null) return false
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
-  return externalImageUrlAllowed({
+  return externalImageLocationAllowed({
     isHttps: parsed.protocol === "https:",
     hasHost: hostname !== "",
     hasCredentials: parsed.username !== "" || parsed.password !== "",
     blockedHost: blockedImageHosts.has(hostname),
     privateIp: isPrivateOrLoopbackHost(hostname),
-    urlUnits: trimmed.length,
-    imageBytes: 1,
-    imageMegapixels: 1,
-    supportedFormat: true,
+    urlUnits: rawUrl.length,
   })
 }
 

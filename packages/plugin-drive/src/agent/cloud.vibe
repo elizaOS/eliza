@@ -107,7 +107,7 @@ export type VerifiedDriveOutcome<A> =
 
 export effect function withVerifiedDriveGrant<A>(
   client: ManagedDriveClient,
-  requestedAccount: string | undefined,
+  requestedAccount: string | ReadableDriveAccount | undefined,
   requireWrite: boolean,
   run: (scope: DriveScopeContext, grant: ReadableDriveAccount) => A!DriveFailure,
 ): VerifiedDriveOutcome<A>!! {
@@ -115,7 +115,9 @@ export effect function withVerifiedDriveGrant<A>(
   if (Result.isFailure(before)) return { kind: "failed", error: before.failure }
   const { grants } = before.success
   if (grants.length === 0) return { kind: "refused", reason: "not-connected" }
-  const target = matchDriveAccount(grants, requestedAccount)
+  const target = typeof requestedAccount === "object"
+    ? grants.find(grant => grant.connectionId === requestedAccount.connectionId)
+    : matchDriveAccount(grants, requestedAccount)
   if (target === undefined) {
     return { kind: "refused", reason: "account-not-found", accounts: grants.map((g) => g.label).filter((l) => l !== "") }
   }
