@@ -5,6 +5,7 @@ import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const PeerKeyWire = Schema.String.check(Schema.isPattern(/^(?:user|chat|channel):[1-9][0-9]{0,15}$/))
 export const PhotoVersionWire = Schema.String.check(Schema.isPattern(/^-?[1-9][0-9]{0,19}$/), Schema.isTrimmed())
@@ -175,7 +176,7 @@ export const BotCallbackAnswerWire = Schema.Struct({
 })
 
 export const BotCommandWire = Schema.Struct({
-  command: Text,
+  command: NonBlank,
   description: Text,
 })
 
@@ -197,7 +198,7 @@ export const PersonWire = Schema.Struct({
   photoVersion: Schema.optionalKey(PhotoVersionWire),
 })
 
-export const CodeWire = Schema.Struct({ delivery: Text, length: Count, phone: Text })
+export const CodeWire = Schema.Struct({ delivery: NonBlank, length: Id, phone: Text })
 
 export const StatusWire = Schema.Struct({
   configured: Schema.Boolean,
