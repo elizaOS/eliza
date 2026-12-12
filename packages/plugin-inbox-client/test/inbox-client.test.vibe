@@ -1,6 +1,7 @@
 // spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"; spec/inbox/handoff.md, "Story: Hand one email I chose to the agent, and only as I reviewed it"; spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/screen/access.md, "Story: Tell who acts"; spec/inbox/screen/adding.md, "Story: Add files and people to my draft"; spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"; spec/inbox/screen/drafts.md, "Story: Hand a draft to an operation and hear how it ended"; spec/inbox/screen/drafts.md, "Story: Find out whether a send went"; spec/inbox/screen/drafts.md, "Story: Save my draft to Gmail and recover from a clash"; spec/inbox/screen/drafts.md, "Story: Edit a draft saved in Gmail"; spec/inbox/screen/drafts.md, "Story: Set a draft aside or discard it"; spec/inbox/screen/drafts.md, "Story: Keep the drafts the earlier version kept"; spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/index.md, "Story: See my last list when offline"; spec/inbox/screen/index.md, "Story: Read further back"; spec/inbox/screen/index.md, "Story: Choose messages"; spec/inbox/screen/index.md, "Story: Connect Gmail and keep to its grant"; spec/inbox/screen/index.md, "Story: Tell Home what needs attention"; spec/inbox/screen/letter.md, "Story: Begin a draft"; spec/inbox/screen/letter.md, "Story: Change a draft"; spec/inbox/screen/letter.md, "Story: Save a draft to Gmail"; spec/inbox/screen/letter.md, "Story: Know what was sent"; spec/inbox/screen/marking.md, "Story: Mark mail read or unread"; spec/inbox/screen/message.md, "Story: Read a message"; spec/inbox/screen/message.md, "Story: Read a saved message offline"; spec/inbox/screen/message.md, "Story: Stay safe with what a message carries"; spec/inbox/screen/message.md, "Story: Ask the agent about a message"; spec/inbox/screen/notices.md, "Story: Open my message from a notice"; spec/inbox/screen/sending.md, "Story: Send a draft I reviewed"; spec/inbox/screen/sending.md, "Story: Save my draft to Gmail, or delete it there, knowingly"; spec/inbox/screen/sending.md, "Story: Archive or trash mail, with Undo"; spec/inbox/screen/sending.md, "Story: Restore mail I archived or trashed"; spec/inbox/screen/sending.md, "Story: Change the stars or read state of selected mail"; spec/inbox/screen/sending.md, "Story: Start over"; spec/inbox/screen/shelf.md, "Story: Keep drafts set aside"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"
 import { assert, it } from "@effect/vitest"
 import { KeyValueStore } from "effect/persistence"
+import { AttachmentDescriptorWire } from "../src/client/wire.schema.vibe"
 import {
   InboxAccess,
   InboxAdding,
@@ -361,4 +362,14 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect('Refuse an inbox attachment descriptor naming no part or counting bytes below zero or in fractions (spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts")', effect () => {
+  const descriptor = { partId: "1.2", name: "photo.png", mimeType: "image/png", size: 2048, supported: true }
+  assert.equal(Schema.decodeUnknownOption(AttachmentDescriptorWire)(descriptor)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(AttachmentDescriptorWire)({ ...descriptor, partId: "0", size: 0 })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(AttachmentDescriptorWire)({ ...descriptor, partId: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(AttachmentDescriptorWire)({ ...descriptor, partId: "   " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(AttachmentDescriptorWire)({ ...descriptor, size: -1 })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(AttachmentDescriptorWire)({ ...descriptor, size: 1.5 })._tag, "None")
 })
