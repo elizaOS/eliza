@@ -2086,7 +2086,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "f2ef1f57b03f3200da114e86ea3730d43ad58af01727c7651a6927f70a5066f8" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "ad811f450a3d72ed0a89b56dfa9d7b3441e6341cf7644407cb6a69541007adbd" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -6158,7 +6158,14 @@ pure def left(a: int, b: int): int = a % b`);
     fs.writeFileSync(path.join(installed, "dist/spec.js"), "process.exit(1);\n");
     assert.deepEqual([link(), read(".git/vibestack-hook", repo)], ["", own], "an installed Vibestack from before the hook is never named");
     fs.writeFileSync(launcher, working);
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook or the tool guard: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
+    fs.writeFileSync(path.join(installed, "dist/spec.js"), 'process.exit(process.argv[4] === "post-checkout" ? 0 : 1);\n');
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook or the tool guard/, "a Vibestack with the worktree hook but not the tool guard is found out too");
+    fs.writeFileSync(launcher, working);
+    assert.equal(link(), "vibestack-hook (worktree hook launcher)", "link replaces a launcher an older link wrote for the installed Vibestack, which has the worktree hook but not the tool guard");
+    assert.ok(read(".git/vibestack-hook", repo).includes(`entry='${cli}'`), read(".git/vibestack-hook", repo));
+    assert.match(doctorSays(), registered);
+    fs.writeFileSync(path.join(installed, "dist/spec.js"), "process.exit(1);\n");
 
     assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"]), /removed: .*vibestack-hook, vibestack\.worktreeHook=false/);
     assert.deepEqual([hookFiles(), fs.existsSync(launcher)], [["post-checkout"], false]);
@@ -8389,7 +8396,7 @@ await win.close();
     // Repeat upgrade on a catalog workspace preserves "catalog:" in package.json; non-catalog --from rewrites manifests instead of writing file: into catalog.
     const catalogWs = scratch({
       "package.json": JSON.stringify({ name: "ws-app", private: true, type: "module", devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
-      "pnpm-workspace.yaml": "packages:\n  - apps/*\n\ncatalog:\n  vibestack: ^0.2.0\n",
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\n\ncatalog:\n  vibestack: ^0.2.0\n  playwright: 1.0.0\n  \"@vitest/browser-playwright\": 1.0.0\n",
       "apps/web/package.json": JSON.stringify({ name: "@ws/web", private: true, devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
     });
     fs.mkdirSync(path.join(catalogWs, "node_modules"), { recursive: true });
@@ -8402,6 +8409,7 @@ await win.close();
     assert.equal(localUpgrade.status, 0, localUpgrade.stdout + localUpgrade.stderr);
     assert.match(localUpgrade.stdout, /catalog\.vibestack removed/, localUpgrade.stdout);
     assert.doesNotMatch(localUpgrade.stderr, /signOff now defaults/, "a project without recorded reviews is not told");
+    assert.match(localUpgrade.stdout, /catalog\.@vitest\/browser-playwright -> 5\.1\.0, catalog\.playwright -> 1\.65\.0/, localUpgrade.stdout);
     fs.mkdirSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
     fs.writeFileSync(path.join(catalogWs, "apps/web/spec/lock.json"), JSON.stringify({ version: 1, specs: { "spec/index.md": { "Always nonnegative": ["prose", "quint"] } }, contracts: {}, unproved: {} }));
     const memberUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
