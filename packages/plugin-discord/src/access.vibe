@@ -111,10 +111,12 @@ export function normalizeDiscordAllowList(
   const ids = new Set<string>()
   const names = new Set<string>()
   let allowAll = false
+  let sawNonBlank = false
 
   for (const entry of raw) {
     const text = String(entry).trim()
     if (!text) continue
+    sawNonBlank = true
     if (text === "*") {
       allowAll = true
       continue
@@ -142,7 +144,7 @@ export function normalizeDiscordAllowList(
     if (slug) names.add(slug)
   }
 
-  if (!allowAll && ids.size === 0 && names.size === 0) return null
+  if (!allowAll && !sawNonBlank && ids.size === 0 && names.size === 0) return null
   return { allowAll, ids, names }
 }
 

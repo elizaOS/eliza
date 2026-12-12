@@ -383,6 +383,8 @@ describe("Route Discord messages and commands through the account that received 
     const prefixedNameAllowed = resolveDiscordUserAllowed({ allowList: ["user:Alice"], userId: "123", userName: "Alice" })
     const blankOnlyList = normalizeDiscordAllowList([" "])
     const blankOnlyAllowed = resolveDiscordUserAllowed({ allowList: [" "], userId: "123", userName: "Alice" })
+    const ineffectiveAllowed = resolveDiscordUserAllowed({ allowList: ["!!!"], userId: "123", userName: "Alice" })
+    const emptyCandidateAllowed = resolveDiscordUserAllowed({ allowList: ["user:"], userId: "123", userName: "Alice" })
     const channelCfg = resolveDiscordChannelConfig(
       { channels: { "general": { allow: true, requireMention: false } } },
       { id: "555555555555555555", name: "general" },
@@ -454,6 +456,8 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(prefixedNameAllowed)
       assert.isNull(blankOnlyList)
       assert.isTrue(blankOnlyAllowed)
+      assert.isFalse(ineffectiveAllowed)
+      assert.isFalse(emptyCandidateAllowed)
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
       for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
