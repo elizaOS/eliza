@@ -41,7 +41,7 @@ export const MapsCard = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("places"), query: Text(500), places: Schema.Array(MapsCardPlace).check(Schema.isMaxLength(mapsCardMaxPlaces),
       Schema.makeFilter((places: ReadonlyArray<{ readonly provider: string; readonly providerPlaceId: string }>) =>
-        new Set(places.map((place) => `${place.provider}:${place.providerPlaceId}`)).size === places.length)),
+        new Set(places.map((place) => JSON.stringify([place.provider, place.providerPlaceId]))).size === places.length)),
     nextCursor: Schema.NullOr(Text(2048)), attribution: Attribution, near: Schema.optionalKey(MapsCardPlace),
   }),
   Schema.Struct({

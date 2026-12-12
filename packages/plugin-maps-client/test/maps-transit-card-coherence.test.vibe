@@ -11,6 +11,7 @@ it.effect('Refuse a transit ride arriving before it departs, or a Maps card nami
     assert.equal(Schema.decodeUnknownOption(TransitDetails)({ ...ride, arrivalTime: "2026-12-01T08:00:00Z" })._tag, "None")
     assert.equal(Schema.decodeUnknownOption(MapsCard)({ kind: "places", query: "cafe", places: [place], nextCursor: null, attribution: null })._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(MapsCard)({ kind: "places", query: "cafe", places: [place, place], nextCursor: null, attribution: null })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(MapsCard)({ kind: "places", query: "cafe", places: [{ ...place, provider: "a:b", providerPlaceId: "c" }, { ...place, provider: "a", providerPlaceId: "b:c" }], nextCursor: null, attribution: null })._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(MapsCard)({ kind: "handoff", handoffKind: "share", place, geoUri: "geo:1,2", appleMapsUri: "https://maps.apple.com/?q=cafe", webUri: "https://www.openstreetmap.org/#map=1/1/2" })._tag, "Some")
     assert.equal(Schema.decodeUnknownOption(MapsCard)({ kind: "handoff", handoffKind: "share", place, geoUri: "https://maps.apple.com/?q=cafe", appleMapsUri: "geo:1,2", webUri: "https://www.openstreetmap.org/#map=1/1/2" })._tag, "None")
   })
