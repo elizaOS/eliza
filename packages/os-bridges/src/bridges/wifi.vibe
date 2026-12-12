@@ -28,24 +28,24 @@ const ANSWERED: HostFacts = { foreground: true, unlocked: true, focused: true, g
 
 const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
 
-schema Network {
-  ssid: string
-  bssid: string
-  rssi: number
-  frequency: number
-  capabilities: string
-  secured: boolean
-  security?: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
+const Security = Schema.Literals(["open", "owe", "wpa2", "wpa3", "eap", "wep"])
+function securityAgrees(network: { readonly secured: boolean; readonly security?: WiFiSecurity }): boolean {
+  // Android derives `secured` from the capability suites (WPA/WEP/PSK/EAP/SAE), so an
+  // open network is never secured and a WPA/WEP/EAP one always is; OWE advertises no
+  // such suite and may read either way.
+  if (network.security === undefined || network.security === "owe") return true
+  return network.secured === (network.security !== "open")
 }
-schema Offer {
-  ssid: string
-  bssid: string
-  rssi: number
-  frequency: number
-  capabilities: string
-  secured: boolean
-  security: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
+const NetworkFields = {
+  ssid: Schema.String,
+  bssid: Schema.String,
+  rssi: Schema.Number,
+  frequency: Schema.Number,
+  capabilities: Schema.String,
+  secured: Schema.Boolean,
 }
+const Network = Schema.Struct({ ...NetworkFields, security: Schema.optionalKey(Security) }).check(Schema.makeFilter(securityAgrees))
+const Offer = Schema.Struct({ ...NetworkFields, security: Security }).check(Schema.makeFilter(securityAgrees))
 schema Permission { location: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
 schema Capabilities { sdk: number; approvedJoin: boolean; internetPanel: boolean }
 schema Radio { enabled: boolean; connected: boolean; rssi: number | null }
