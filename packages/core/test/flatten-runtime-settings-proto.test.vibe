@@ -1,0 +1,17 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+import type { Character } from "../src/types/agent.vibe"
+
+it('flattenRuntimeSettings keeps a __proto__ setting as an own entry instead of dropping it (spec/core/runtime.md, "Story: Initialize an explicit host composition")', () => {
+  const character = {
+    name: "Agent",
+    settings: Object.fromEntries([["__proto__", "from-settings"], ["NORMAL", "x"]]),
+    secrets: Object.fromEntries([["__proto__", "from-secrets"]]),
+  } as Character
+  const flat = flattenRuntimeSettings(character, Object.fromEntries([["__proto__", "from-env"]]))
+  assert.isTrue(Object.hasOwn(flat, "__proto__"))
+  assert.strictEqual(flat["__proto__"], "from-secrets")
+  assert.strictEqual(flat.NORMAL, "x")
+  assert.strictEqual(Object.getPrototypeOf(flat), Object.prototype)
+})
