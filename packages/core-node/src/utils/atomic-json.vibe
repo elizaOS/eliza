@@ -107,6 +107,7 @@ interface NormalizedWriteOptions {
 }
 
 error InvalidFilePath { message: string }
+error InvalidWriteOptions { message: string }
 
 function normalizeOptions(opts: WriteJsonAtomicOptions | undefined): NormalizedWriteOptions {
   return {
@@ -154,6 +155,17 @@ effect function serialize(value: unknown, opts: NormalizedWriteOptions) {
   return opts.trailingNewline ? `${body}\n` : body
 }
 
+effect function assertWriteOptions(opts: WriteJsonAtomicOptions | undefined) {
+  const mode = (value: number | undefined) => value === undefined || (Number.isInteger(value) && value >= 0 && value <= 0o7777)
+  const indent = opts?.indent
+  const indentOk = indent === undefined
+    || (typeof indent === "number" && Number.isInteger(indent) && indent >= 0 && indent <= 10)
+    || (typeof indent === "string" && indent.length <= 10)
+  if (!mode(opts?.mode) || !mode(opts?.dirMode) || !indentOk) {
+    throw new InvalidWriteOptions({ message: "mode and dirMode must be whole permission values and indent a whole number of spaces up to ten or a short string" })
+  }
+}
+
 effect function assertFilePath(filePath: string) {
   if (typeof filePath !== "string" || filePath.trim().length === 0) {
     throw new InvalidFilePath({ message: "filePath must be a non-empty string" })
@@ -194,6 +206,7 @@ effect function publishAsync(filePath: string, body: string, o: NormalizedWriteO
 
 effect function writeJsonAtomic(filePath: string, value: unknown, opts?: WriteJsonAtomicOptions) {
   try assertFilePath(filePath)
+  try assertWriteOptions(opts)
   const o = normalizeOptions(opts)
   const body = try serialize(value, o)
   try serializeAsyncWrite(filePath, publishAsync(filePath, body, o))
@@ -203,6 +216,7 @@ export const writeJsonAtomicPromise = promised(failingAs(TypeError, writeJsonAto
 
 effect function writeJsonAtomicSync(filePath: string, value: unknown, opts?: WriteJsonAtomicOptions) {
   try assertFilePath(filePath)
+  try assertWriteOptions(opts)
   const o = normalizeOptions(opts)
   const body = try serialize(value, o)
   if (!o.skipMkdir) try Effect.try({ try: () => makeParentSync(filePath, o.dirMode), catch: (cause) => new Foreign({ cause }) })

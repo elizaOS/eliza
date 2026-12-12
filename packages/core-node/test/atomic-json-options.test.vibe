@@ -1,0 +1,11 @@
+// spec/core/atomicWriters.md, "The latest successful rename owns the whole final snapshot"
+import { assert, it } from "@effect/vitest"
+import { writeJsonAtomicPromise } from "../src/utils/atomic-json.vibe"
+it("atomic JSON write options that cannot mean a mode or indent are refused (spec/core/atomicWriters.md, \"The latest successful rename owns the whole final snapshot\")", async () => {
+  const file = "/tmp/eliza-atomic-json-options.json"
+  await writeJsonAtomicPromise(file, { a: 1 }, { indent: 2, mode: 0o600 })
+  for (const opts of [{ indent: Number.NaN }, { indent: -1 }, { indent: 11 }, { mode: 0o600.5 }, { dirMode: -1 }]) {
+    const refused = await writeJsonAtomicPromise(file, { a: 1 }, opts).then(() => false, () => true)
+    assert.strictEqual(refused, true)
+  }
+})
