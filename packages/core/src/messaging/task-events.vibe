@@ -405,11 +405,11 @@ export effect function stopReader(reader: ReaderRuntime) {
 }
 
 export effect function startReader(reader: ReaderRuntime, taskId: string): (number | undefined)!InvalidTaskId {
-  if (!OPAQUE_REF_PATTERN.test(taskId)) throw new InvalidTaskId({ message: "Invalid task ID" })
   if (!taskId) {
     try stopReader(reader)
     return undefined
   }
+  if (!OPAQUE_REF_PATTERN.test(taskId)) throw new InvalidTaskId({ message: "Invalid task ID" })
   try cancelTimer(reader)
   return try orDie(reader.owned.step({ type: "start", task: String(taskId) }, (_, state) => [state.ticket, { taskId, page: null, timer: undefined }]))
 }
