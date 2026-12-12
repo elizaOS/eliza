@@ -1749,7 +1749,11 @@ it.effect(`A standalone answer to a time question is judged on the phone's clock
     asked("Tuesday.", afternoon, "what day is my dentist appointment?"),
     asked("Tuesday", afternoon, "what's today's weather?"),
     asked("It's 16:09 GMT+9.", afternoon, "what time is it in Tokyo?"),
-  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false, false, true, false, true, false, true, true, true, false, false, false, false]))
+    asked("It's 27:09 PM GMT+9.", afternoon),
+    asked("It's 3:09:99 PM GMT+9.", afternoon),
+    asked("It's 15:69 GMT+9.", afternoon),
+    asked("It's 24:09 GMT+9.", afternoon),
+  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false, false, true, false, true, false, true, true, true, false, false, false, false, true, true, true, true]))
   const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
   const wrong = ungroundedTimeReply("It's 16:09 GMT+9.", "What time is it?", clock)
   try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
