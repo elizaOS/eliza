@@ -583,8 +583,11 @@ export function parseWebVtt(value: string): VttCue[] {
   }
   const decodeEntities = (value: string): string =>
     value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (entity) => entities[entity] ?? entity)
+  // WebVTT line terminators may be CRLF, LF, or a lone CR; normalize
+  // first so a CR-only file is not read as one header block with no cues.
   const blocks = value
     .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
     .split(/\r?\n\r?\n+/)
     .map((block) => block.trim())
     .filter((block) => block && !block.startsWith("WEBVTT"))
