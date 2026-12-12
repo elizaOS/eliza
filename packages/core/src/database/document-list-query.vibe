@@ -220,17 +220,17 @@ module listing {
   }
 
   function assertUniqueDocumentIds(memories: Memory[]): void {
-    const ids = new Set<UUID>()
+    const ids = new Set<string>()
     for (const memory of memories) {
       if (!isUuid(memory.id)) throw missingUuid(memory)
-      if (ids.has(memory.id)) {
+      if (ids.has(memory.id.toLowerCase())) {
         throw new ElizaError("Document list adapter returned a duplicate UUID", {
           code: "DOCUMENT_LIST_DUPLICATE_MEMORY",
           context: { agentId: memory.agentId, documentId: memory.id },
           severity: "fatal",
         })
       }
-      ids.add(memory.id)
+      ids.add(memory.id.toLowerCase())
     }
   }
 
@@ -834,8 +834,9 @@ effect function validateDocumentRevisionReplacement(
       : embeddingPosition++
     if (
       !isUuid(fragmentId)
-      || fragmentId === params.documentId
-      || (typeof fragmentId === "string" && ids.has(fragmentId))
+      || (typeof fragmentId === "string"
+        && fragmentId.toLowerCase() === params.documentId.toLowerCase())
+      || (typeof fragmentId === "string" && ids.has(fragmentId.toLowerCase()))
       || fragment.agentId !== replacement.agentId
       || fragment.roomId !== replacement.roomId
       || fragment.worldId !== replacement.worldId
@@ -860,7 +861,7 @@ effect function validateDocumentRevisionReplacement(
         fragmentId,
       })
     }
-    ids.add(fragmentId as UUID)
+    ids.add((fragmentId as UUID).toLowerCase())
   }
   if (sourcePosition !== replacementMetadata?.sourceSegmentCount) {
     throw invalid("source segment count does not match the replacement parent", {
