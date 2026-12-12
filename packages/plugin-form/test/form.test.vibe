@@ -357,3 +357,25 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Form identifier trimming (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Starts a session for a form id named with surrounding spaces (spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    const { formService } = formRuntime(() => 5_000)
+    try formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    const started = try formService.startSessionEffect(
+      { ownerId: "owner-1", sessionId: "s-spaced" },
+      { formId: " intake " },
+    )
+    try Effect.try(() => {
+      assert.strictEqual(formService.getDefinition(" intake ")?.formId, "intake")
+      assert.strictEqual(started.session.formId, "intake")
+      assert.deepStrictEqual(started.session.visibleFields, ["name"])
+      assert.deepStrictEqual(started.session.requiredFields, ["name"])
+      assert.strictEqual(started.session.expiresAt, 15_000)
+    })
+  })
+})
