@@ -107,17 +107,17 @@ export function providerRetryAfterMs(
   }
   const explicitMilliseconds = milliseconds === undefined ? Number.NaN : Number(milliseconds)
   if (Number.isFinite(explicitMilliseconds) && explicitMilliseconds >= 0) {
-    return explicitMilliseconds
+    return boundProviderRetryAfterMs(explicitMilliseconds)
   }
   if (secondsOrDate === undefined) return undefined
   const seconds = Number(secondsOrDate)
   if (Number.isFinite(seconds)) {
     return seconds >= 0 && Number.isFinite(seconds * 1000)
-      ? seconds * 1000
+      ? boundProviderRetryAfterMs(seconds * 1000)
       : undefined
   }
   const at = Date.parse(secondsOrDate)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  return Number.isFinite(at) ? boundProviderRetryAfterMs(Math.max(0, at - now)) : undefined
 }
 
 const PERMANENT_QUOTA_CODES = new Set([
@@ -161,9 +161,7 @@ export function providerRateLimitRetryAt(
   for (const node of retryEvidenceNodes(error)) {
     if (readHttpStatus(node) !== 429) continue
     const explicit = (node as { retryAfterMs?: unknown }).retryAfterMs
-    const delay = typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0
-      ? explicit
-      : providerRetryAfterMs(node, now)
+    const delay = boundProviderRetryAfterMs(explicit) ?? providerRetryAfterMs(node, now)
     const deadline = delay === undefined ? Number.NaN : now + delay
     if (Number.isFinite(deadline) && deadline > now) return deadline
   }
