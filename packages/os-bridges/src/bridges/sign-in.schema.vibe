@@ -3,7 +3,7 @@ import type { SignInCode } from "./definitions/sign-in.ts"
 
 const CODE = /^[0-9]{6}$/
 
-const Text = Schema.String.check(Schema.isMinLength(1))
+const Text = Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/\S/))
 const Count = Schema.Int.check(Schema.isGreaterThan(0))
 const Instant = Schema.Int.check(Schema.isGreaterThan(0))
 const Request = Count.pipe(Schema.brand("SignInRequest"))
