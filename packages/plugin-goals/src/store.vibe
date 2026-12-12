@@ -119,7 +119,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return row
     }),
     recordCheckin: (entry) => serialize(effect {
-      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
+      if (entry.reviewOwner === "" || entry.reviewGoal === "" || !Number.isSafeInteger(entry.recordedAt)) return false
       const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
       const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
       try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
