@@ -153,8 +153,14 @@ const isControl = (unit: number) => unit < 0x20 || unit === 0x7f
 
 schema PageOpened { status: "opened"; page: string; specific: boolean }
 schema Shade { status: "opened" | "standalone" | "permission-missing" | "unsupported" | "not-in-front" }
-schema Volume { stream: "music" | "ring" | "alarm" | "notification" | "system" | "voiceCall"; current: number; max: number }
-schema DeviceSettings { brightness: number; brightnessMode: "manual" | "automatic" | "unknown"; canWriteSettings: boolean; volumes: Volume[] }
+const VolumeLevel = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Volume = Schema.Struct({
+  stream: Schema.Literals(["music", "ring", "alarm", "notification", "system", "voiceCall"]),
+  current: VolumeLevel,
+  max: VolumeLevel,
+}).check(Schema.makeFilter((volume: { current: number; max: number }) => volume.current <= volume.max))
+const SystemBrightness = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+schema DeviceSettings { brightness: SystemBrightness; brightnessMode: "manual" | "automatic" | "unknown"; canWriteSettings: boolean; volumes: Volume[] }
 schema Flashlight { available: boolean; enabled: boolean }
 schema Status { packageName: string; roles: Schema.Unknown[] }
 const RoleRow = Schema.Struct({ role: Schema.Literals(["home", "dialer", "sms", "assistant"]), androidRole: Schema.optionalKey(Schema.Unknown), held: Schema.Boolean, available: Schema.Boolean, holders: Schema.optionalKey(Schema.Unknown) })
