@@ -703,8 +703,14 @@ it.effect('A provider URL is HTTPS to a real host, plaintext only on loopback (s
     "https://-api.example.com/v1",
     "https://api.example.com:99999/v1",
     "https://999.999.999.999/v1",
+    "https://API.EXAMPLE.COM/v1",
+    "https://203.0.113.10/v1",
+    "https://[2001:db8::1]/v1",
+    "https://litellm:4000/v1",
+    "http://203.0.113.10/v1",
+    "https://example.123/v1",
   ]
-  assert.deepStrictEqual(urls.map((url) => Option.isSome(read(url))), [true, true, true, true, false, false, false, false, false, false])
+  assert.deepStrictEqual(urls.map((url) => Option.isSome(read(url))), [true, true, true, true, false, false, false, false, false, false, true, true, true, true, false, false])
   const realtime = Schema.decodeUnknownOption(RealtimeUrl)
   assert.deepStrictEqual(
     ["wss://speech.example.com/realtime", "ws://127.0.0.1:8787/realtime", "ws://speech.example.com/realtime"].map((url) => Option.isSome(realtime(url))),
