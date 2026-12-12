@@ -178,7 +178,7 @@ function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Ty
   const spans: PiiDetectedSpan[] = []
   for (const span of wireSpans) {
     if (!Number.isSafeInteger(span.startByte) || !Number.isSafeInteger(span.endByte) || span.endByte <= span.startByte) continue
-    if (!Number.isFinite(span.score)) continue
+    if (!Number.isFinite(span.score) || span.score < 0 || span.score > 1) continue
     const start = offsets.get(span.startByte)
     const end = offsets.get(span.endByte)
     if (start === undefined || end === undefined || end <= start) continue
@@ -235,9 +235,10 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
         ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
         ...(request.mode === undefined ? {} : { mode: request.mode }),
       }, PiiReply)
+      const routeScores = reply.routeScores?.every((score) => Number.isFinite(score) && score >= 0 && score <= 1) ? reply.routeScores : undefined
       return {
         routed: reply.routed,
-        ...(reply.routeScores === undefined ? {} : { routeScores: reply.routeScores }),
+        ...(routeScores === undefined ? {} : { routeScores }),
         spans: decodePiiSpans(request.text, reply.spans),
       }
     },
