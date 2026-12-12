@@ -1,0 +1,37 @@
+// spec/agent/tasks/store.md, "Story: Keep records a build cannot read"
+import { assert, it } from "@effect/vitest"
+import { openTaskRows, type TaskDatabaseOpener } from "../src/tasks/store.vibe"
+
+const openerFor = (rows: object[]): TaskDatabaseOpener => () => ({
+  exec: () => undefined,
+  prepare: () => ({ all: () => rows, run: () => undefined }),
+  close: () => undefined,
+})
+const row = (patch: object) => ({
+  id: "task-1", unfinished: 1, hold: "readable", reason: null,
+  held_at: null, released_at: null, payload: "sealed", ...patch,
+})
+const read = (rows: object[]) => {
+  try {
+    return openTaskRows(openerFor(rows), "tasks.db").rows.map((entry) => entry.hold)
+  } catch {
+    return "corrupt"
+  }
+}
+
+it.effect("A task row whose hold and instants disagree is corrupt storage (spec/agent/tasks/store.md, \"Story: Keep records a build cannot read\")", () => effect {
+  try Effect.try(() => assert.deepStrictEqual(read([row({})]), ["readable"]))
+  try Effect.try(() => assert.deepStrictEqual(read([row({ hold: "held", reason: "unreadable", held_at: 1_000 })]), ["held"]))
+  try Effect.try(() => assert.deepStrictEqual(read([row({ hold: "released", unfinished: 0, held_at: 1_000, released_at: 2_000 })]), ["released"]))
+  for (const corrupt of [
+    row({ hold: "released", unfinished: 0 }),
+    row({ hold: "released", unfinished: 0, held_at: 2_000, released_at: 1_000 }),
+    row({ hold: "held", reason: "unreadable" }),
+    row({ hold: "held", reason: "unreadable", held_at: -1 }),
+    row({ hold: "held", reason: "unreadable", held_at: 1.5 }),
+    row({ held_at: 1_000 }),
+    row({ id: "  " }),
+  ]) {
+    try Effect.try(() => assert.strictEqual(read([corrupt]), "corrupt"))
+  }
+})
