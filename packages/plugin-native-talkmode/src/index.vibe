@@ -73,10 +73,12 @@ schema SpeakReply {
   readonly error?: string
 }
 
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
 schema AudioFrameReply {
   readonly started: boolean
-  readonly sampleRate?: Schema.Int
-  readonly frameSamples?: Schema.Int
+  readonly sampleRate?: PositiveInt
+  readonly frameSamples?: PositiveInt
   readonly suspendedStt?: boolean
   readonly error?: string
 }
