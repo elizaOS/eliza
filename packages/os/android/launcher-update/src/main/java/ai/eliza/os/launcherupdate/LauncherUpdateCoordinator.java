@@ -1179,7 +1179,7 @@ public final class LauncherUpdateCoordinator {
     for (int i = 0; i < releases.length(); i++) {
       JSONObject row = releases.getJSONObject(i);
       String flavor = row.optString("variant"), root = row.optString("signerSha256");
-      if (!config.releaseSchema().equals(row.opt("schema")) || !variant.equals(flavor)
+      if (!config.releaseSchema().equals(row.opt("schema")) || flavor.isEmpty()
         || !LauncherUpdateUtil.isSha256Hex(root) || !pairs.add(flavor + ":" + root)) {
         return null;
       }
