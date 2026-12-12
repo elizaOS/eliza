@@ -573,6 +573,7 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
       cacheDirectivesOf("public, max-age=3600, stale-while-revalidate=60, must-revalidate"),
       cacheDirectivesOf("no-store, max-age=3600"),
       cacheDirectivesOf('private="Set-Cookie, max-age=86400, must-revalidate"'),
+      cacheDirectivesOf('private="a\\\\", max-age=3600'),
     ],
     refusals: [
       mapsRefusalOf(new CloudError({ failure: { tag: "CloudRefused", code: "NoRoute", reason: "NoReason" }, cause: "" })),
