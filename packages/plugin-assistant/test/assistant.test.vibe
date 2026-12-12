@@ -19,7 +19,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, seedStarter, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { normalizeClockTimeZone } from "../src/clock.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
@@ -1074,6 +1074,7 @@ it.effect('A routine created twice with one key is created once, reached by its 
     const repeatAfterPause = try createRoutine({ idempotencyKey: "template:stretch", title: "Stretch", windows: ["afternoon"] })
     const deleted = try deleteRoutine(id)
     try equal([first.created, repeat.created, rowsOf(seen, "personal-assistant.routine").length, paused?.status, repeatAfterPause.routine?.status, deleted], [true, false, 1, "paused", "paused", true])
+    try equal([try seedStarter("toString"), try seedStarter("constructor"), (try seedStarter("drink-water"))?.created, try seedStarter("drink-water")], [undefined, undefined, true, undefined])
   }
 })
 
