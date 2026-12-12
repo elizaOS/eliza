@@ -266,7 +266,7 @@ function splitMarkdownText(text: string, limit: number): string[] {
       break
     }
 
-    const brokeOnSeparator = breakIdx < remaining.length && /\s/.test(remaining[breakIdx])
+    const brokeOnSeparator = !fenceToSplit && breakIdx < remaining.length && /\s/.test(remaining[breakIdx])
     const nextStart = Math.min(
       remaining.length,
       breakIdx + (brokeOnSeparator ? 1 : 0),
