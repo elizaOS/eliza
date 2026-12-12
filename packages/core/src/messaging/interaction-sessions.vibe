@@ -447,6 +447,32 @@ effect function responseSchemaForInteraction(
 
 export const responseSchemaForInteractionOrThrow = thrown(responseSchemaForInteraction)
 
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return day <= days[month - 1]
+}
+
+function isValidDateValue(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  return match !== null
+    && isRealCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))
+}
+
+function isValidTimeValue(value: string): boolean {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(value)
+  return match !== null
+    && Number(match[1]) <= 23
+    && Number(match[2]) <= 59
+    && (match[3] === undefined || Number(match[3]) <= 59)
+}
+
+function isValidDateTimeValue(value: string): boolean {
+  const match = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:[Zz]|[+-]\d{2}:?\d{2})?$/.exec(value)
+  return match !== null && isValidDateValue(match[1]) && isValidTimeValue(match[2])
+}
+
 effect function validateAttachment(
   value: MessageInteractionResponseValue,
   field: MessageInteractionResponseField,
@@ -539,6 +565,17 @@ effect function validateMessageInteractionResponse(
       throw sessionError(
         "INVALID_MESSAGE_INTERACTION_RESPONSE",
         `${field.name} must be text.`,
+      )
+    }
+    if (
+      typeof responseValue === "string"
+      && ((field.type === "date" && !isValidDateValue(responseValue))
+        || (field.type === "time" && !isValidTimeValue(responseValue))
+        || (field.type === "datetime" && !isValidDateTimeValue(responseValue)))
+    ) {
+      throw sessionError(
+        "INVALID_MESSAGE_INTERACTION_RESPONSE",
+        `${field.name} must be a valid ${field.type} value.`,
       )
     }
     if (
