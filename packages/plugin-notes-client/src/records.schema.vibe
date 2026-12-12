@@ -137,7 +137,7 @@ const NoteDraftFields = {
 
 export const CreateRequest = Schema.Struct({
   ...NoteDraftFields,
-  checklist: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(noteLimits.checklistItem))).check(Schema.isMaxLength(noteLimits.checklistItems))),
+  checklist: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(noteLimits.checklistItem), Schema.isPattern(/\S/))).check(Schema.isMaxLength(noteLimits.checklistItems))),
   forceNew: Schema.optionalKey(Schema.Boolean),
   creationId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.creationId))),
 })
@@ -151,7 +151,7 @@ const TextReplace = Schema.Struct({
 const TextAppend = Schema.Struct({
   action: Schema.Literal("append"),
   field: Schema.Literals(["body", "item"]),
-  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.body)),
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.body), Schema.isPattern(/\S/)),
 })
 const AuthoredReplace = Schema.Struct({
   action: Schema.optionalKey(Schema.Literal("replace")),
@@ -164,7 +164,7 @@ const AuthoredReplace = Schema.Struct({
 const AuthoredAppend = Schema.Struct({
   action: Schema.Literal("append"),
   field: Schema.Literal("checklist"),
-  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.body)),
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(noteLimits.body), Schema.isPattern(/\S/)),
 })
 const AuthoredRemove = Schema.Struct({
   action: Schema.Literal("remove"),
