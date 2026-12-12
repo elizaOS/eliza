@@ -1,0 +1,24 @@
+// spec/agent/conversation/replyStream.md, "The frames written rebuild exactly the text the client holds"
+import { assert, it } from "@effect/vitest"
+import { ReplyFrame } from "../src/client/reply-frame.schema.vibe"
+
+it.effect("A reply frame whose action, activity, tool, or step names nothing is refused (spec/agent/conversation/replyStream.md, \"The frames written rebuild exactly the text the client holds\")", () => effect {
+  const decode = (value: unknown) => Schema.decodeUnknownOption(ReplyFrame)(value)._tag
+  const done = {
+    type: "done", fullText: "Hi", messageId: "m1", userMessageId: "u1", agentName: "Eliza",
+    actionResults: [{ action: "send-message", data: {} }],
+  }
+  try Effect.try(() => assert.strictEqual(decode(done), "Some"))
+  try Effect.try(() => assert.strictEqual(decode({ type: "status", activity: "thinking" }), "Some"))
+  try Effect.try(() => assert.strictEqual(decode({ type: "tool", name: "search" }), "Some"))
+  try Effect.try(() => assert.strictEqual(decode({ type: "steps", steps: [{ name: "search", label: "Searching", status: "running" }] }), "Some"))
+  for (const blank of [
+    { ...done, actionResults: [{ action: "  ", data: {} }] },
+    { type: "status", activity: "" },
+    { type: "tool", name: " " },
+    { type: "steps", steps: [{ name: "", label: "Searching", status: "running" }] },
+    { type: "steps", steps: [{ name: "search", label: "  ", status: "running" }] },
+  ]) {
+    try Effect.try(() => assert.strictEqual(decode(blank), "None"))
+  }
+})
