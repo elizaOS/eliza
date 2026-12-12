@@ -49,7 +49,10 @@ function instantText(value: string): string | undefined {
 }
 
 export function civilDateOf(value: string, zone: string | null): string | undefined {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const written = Date.parse(`${value}T00:00:00Z`)
+    return Number.isFinite(written) && new Date(written).toISOString().slice(0, 10) === value ? value : undefined
+  }
   const stamp = Date.parse(value)
   if (!Number.isFinite(stamp)) return undefined
   if (zone === null || zone === "") return new Date(stamp).toISOString().slice(0, 10)
