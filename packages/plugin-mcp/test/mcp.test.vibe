@@ -266,6 +266,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
   const resolveTarget = try planned("resolve_target")
   const setPayload = try planned("set_payload")
   const topLevelBooleans = try Effect.try(() => mcpToolParameters({ type: "object", properties: { blocked: false, open: true } }).map((entry) => [entry.name, entry.description]))
+  const tupleItems = try Effect.try(() => mcpToolParameters({ type: "object", properties: { pair: { type: "array", items: [{ type: "string" }, { type: "integer" }] } } })[0]?.description)
   const deepUnion = try Effect.try(() => {
     let node: Record<string, unknown> = { type: "string" }
     for (let level = 0; level < 10_000; level++) node = { anyOf: [node] }
