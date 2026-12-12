@@ -11,8 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import type * as TS from "typescript";
 import { cargoWorkspaceMemberDirs, CITED_SPEC_PATH, expandWorkspacePattern, isExcludedSpecPath, loadConfig, OWNER_MANIFEST_FILES, parsePnpmWorkspacePackages, workspaceGlobs, workspaceMemberDirs, type ResolvedVibestackConfig, type WorkspaceGlobs } from "./config.ts";
-import { escapeRegex, formatStamp, writeWhole } from "./run.ts";
-import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs, lasting } from "./installed.ts";
+import { escapeRegex, formatStamp, localBin, writeWhole } from "./run.ts";
+import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs, lasting, packageLocation } from "./installed.ts";
 import { badSpecName, heading, type Spec } from "./parse.ts";
 import type { Result } from "./pipeline.ts";
 import { REGISTRY, shellQuote } from "./skill-links.ts";
@@ -1016,10 +1016,23 @@ export function workspacePackages(root: string, observe?: (directory: string) =>
   return [...found].map(([directory, name]) => ({ directory, name }));
 }
 
-export function nodeTestEnvironment(): string {
+function testNodePath(root?: string): string {
+  let value = process.env.NODE_PATH ?? "";
+  if (!value || !root || !/^(?:pnpm exec )?vitest(?:\s|$)/.test(packageScripts(root).test ?? "")) return value;
+  const bin = localBin("vitest", root);
+  const vitest = packageLocation("vitest", root);
+  if (!bin || !vitest) return value;
+  const prefix = [path.join(vitest, "node_modules"), path.dirname(vitest), path.resolve(vitest, "../../../node_modules")].join(path.delimiter);
+  const inherited = process.platform === "win32" ? "%NODE_PATH%" : "$NODE_PATH";
+  if (!value.startsWith(prefix) || !fs.readFileSync(bin, "utf8").includes(prefix + path.delimiter + inherited)) return value;
+  while (value === prefix || value.startsWith(prefix + path.delimiter)) value = value.slice(prefix.length + 1);
+  return value;
+}
+
+export function nodeTestEnvironment(testRoot?: string): string {
   return JSON.stringify([
     process.versions.node, process.platform, process.arch, process.env.NODE_ENV ?? "test",
-    process.env.NODE_OPTIONS ?? "", process.env.NODE_PATH ?? "", process.env.NODE_PRESERVE_SYMLINKS,
+    process.env.NODE_OPTIONS ?? "", testNodePath(testRoot), process.env.NODE_PRESERVE_SYMLINKS,
     process.env.NODE_PRESERVE_SYMLINKS_MAIN, process.env.TZ, process.env.CI,
   ]);
 }
@@ -1040,7 +1053,7 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
   const evaluator = needsEvaluator ? evaluatorIdentity(root) : undefined;
   if (needsEvaluator && !evaluator) return undefined;
   const hash = createHash("sha256").update(JSON.stringify(["tests-v8", read, process.versions.node, process.platform, process.arch, profile(mode), ...evaluator ? [evaluator] : []]));
-  if (read !== "types") hash.update(nodeTestEnvironment());
+  if (read !== "types") hash.update(nodeTestEnvironment(read === "tests" ? root : undefined));
   const { lock } = packageManager(root);
   const parent = lock && path.dirname(lock);
   if (parent && path.resolve(root) !== path.resolve(parent)) {
