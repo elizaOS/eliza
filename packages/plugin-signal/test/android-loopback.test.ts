@@ -391,6 +391,10 @@ it('keeps a locally created loopback chat visible when the bridge list is full (
     assert.strictEqual(fullChatsBody.chats.length, 25)
     assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
     assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+    const phoneChat = await api.createChat("+1 (555) 010-1234", "Phone Chat", new AbortController().signal)
+    assert.strictEqual(phoneChat.chat, "+15550101234")
+    const upperPrefixChat = await api.createChat("ACI:77777777-8888-4999-8111-222222222222", "Upper Prefix", new AbortController().signal)
+    assert.strictEqual(upperPrefixChat.chat, "aci:77777777-8888-4999-8111-222222222222")
   } finally {
     await bridge.close()
     rmSync(tempDir, { recursive: true, force: true })
