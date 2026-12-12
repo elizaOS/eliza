@@ -6,7 +6,7 @@ export function normalizeKeywordMatchText(value: string): string {
 }
 
 function usesAsciiWordBoundaries(term: string): boolean {
-  return /^[a-z0-9][a-z0-9' -]*$/i.test(term)
+  return /^[a-z0-9][a-z0-9' ._-]*$/i.test(term)
 }
 
 export function splitKeywordDoc(value: string | undefined): string[] {
