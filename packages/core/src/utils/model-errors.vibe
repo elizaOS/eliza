@@ -299,10 +299,11 @@ export function modelProviderErrorDetail(
     const body = (node as { responseBody?: unknown }).responseBody
     if (typeof body === "string" && body.trim().length > 0) {
       if (responseBodyExcerpt === undefined) {
-        responseBodyExcerpt = body
+        const excerpt = body
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, RESPONSE_BODY_EXCERPT_MAX_CHARS)
+        responseBodyExcerpt = /[\uD800-\uDBFF]$/.test(excerpt) ? excerpt.slice(0, -1) : excerpt
       }
       if (providerMessage === undefined) {
         providerMessage = providerMessageFromBody(body)
