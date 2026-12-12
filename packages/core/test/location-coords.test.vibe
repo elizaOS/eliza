@@ -1,0 +1,22 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatLocationText } from "../src/utils/channel-utils.vibe"
+
+it.effect('channel-utils never prints impossible coordinates as a place (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => effect {
+  try Effect.try(() => assert.strictEqual(
+    formatLocationText({ latitude: 37.7749, longitude: -122.4194, accuracy: 5 }),
+    "📍 37.774900, -122.419400 ±5m",
+  ))
+  try Effect.try(() => assert.strictEqual(
+    formatLocationText({ latitude: Number.NaN, longitude: Number.NaN, name: "Home" }),
+    "📍 Home",
+  ))
+  try Effect.try(() => assert.strictEqual(
+    formatLocationText({ latitude: 999, longitude: 0, accuracy: 5 }),
+    "📍 Location",
+  ))
+  try Effect.try(() => assert.strictEqual(
+    formatLocationText({ latitude: 0, longitude: -181, source: "live" }),
+    "🛰 Live location",
+  ))
+})
