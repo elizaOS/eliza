@@ -1,5 +1,5 @@
 import { readSpecs } from "../../parse.ts";
-import { danglingCitations } from "../../util.ts";
+import { danglingCitations, fileCitationSpans } from "../../util.ts";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -847,6 +847,20 @@ describe("qa CLI commands", () => {
     expect(JSON.parse((await invoke(["trace", "--json"], root)).stdout).problems.join(" ")).toContain("rendered interface");
     expect((await invoke(["run", "--all", "--no-cache", "--json"], root)).code).toBe(1);
     expect((await invoke(["run", "--changed", "--json"], root)).code).toBe(1);
+
+    const mixed = makeTwoStoryProject();
+    writeFile(mixed, "src/report.ts", `// ${cite("spec/index.md", "Story: Export report")}\nexport const report = 1;`);
+    initGitRepo(mixed);
+    fs.appendFileSync(path.join(mixed, "src/create.ts"), "\n");
+    const run = await invoke(["run", "--changed", "--json"], mixed);
+    expect(run.code).toBe(1);
+    const result = JSON.parse(run.stdout);
+    expect(result.error).toContain("Story: Export report");
+    expect(result.ranTestFiles).toEqual(["test/create.test.ts", "test/delete.test.ts"]);
+    expect(result.recorded).toMatchObject([
+      { storyId: cite("spec/index.md", "Story: Create item"), status: "pass" },
+      { storyId: cite("spec/index.md", "Story: Delete item"), status: "pass" },
+    ]);
   });
 
   it("requires a qualified citation for repeated rule headings and maps it to only the owning story", () => {
@@ -1174,16 +1188,19 @@ describe("qa CLI commands", () => {
       ].join("\n"),
       "test/flows.test.ts": [
         'import { describe, expect, it } from "vitest";',
+        'import fs from "node:fs";',
         "",
         `// ${cite("spec/index.md", "Story: Alpha flow")}`,
         'describe("alpha flow", () => {',
-        '  it("passes alpha", () => { expect(1 + 1).toBe(2); });',
+        '  describe("nested", () => { it("passes alpha", () => { expect(1 + 1).toBe(2); }); });',
         "});",
         "",
         `// ${cite("spec/index.md", "Story: Beta flow")}`,
-        'describe("beta flow", () => {',
+        'describe("alpha flow extra", () => {',
+        '  it("writes a marker", () => fs.writeFileSync("unrelated-ran", ""));',
         '  it("fails beta intentionally", () => { expect(1).toBe(2); });',
         "});",
+        'it("alpha flow", () => fs.writeFileSync("unrelated-ran", ""));',
         "",
       ].join("\n"),
     });
@@ -1191,10 +1208,11 @@ describe("qa CLI commands", () => {
     const stories = discoverStories(root);
     const alpha = stories.find((s) => s.title === "Story: Alpha flow")!;
     const filter = resolveSurgicalTestFilter(path.join(root, "test/flows.test.ts"), [alpha]);
-    expect(filter?.pattern).toBe("^alpha flow(?:\\s|$)");
+    expect(filter?.pattern).toBe("^alpha flow > ");
 
     // Running ONLY Alpha flow passes even though Beta flow in the same file fails!
     const alphaRun = await invoke(["run", "--story", "Alpha flow", "--json"], root);
+    expect(fs.existsSync(path.join(root, "unrelated-ran"))).toBe(false);
     expect(alphaRun.code).toBe(0);
     const alphaJson = JSON.parse(alphaRun.stdout);
     expect(alphaJson.ok).toBe(true);
@@ -1224,6 +1242,7 @@ describe("qa disk index, branch detection, workspace imports, and evidence edge 
     expect(rawIndex.version).toBe(QA_INDEX_VERSION);
     expect(Object.keys(rawIndex.files).length).toBeGreaterThan(0);
     for (const entry of Object.values(rawIndex.files)) entry.settled = true;
+    Object.assign(rawIndex.files["test/create.test.ts"], { citationsSpecDir: "links-v3:spec", citations: [] });
     if (rawIndex.specIndex) {
       for (const [k, v] of Object.entries(rawIndex.specIndex.configStamps)) {
         rawIndex.specIndex.configStamps[k] = v.replace(/^unsettled:/, "");
@@ -1257,6 +1276,34 @@ describe("qa disk index, branch detection, workspace imports, and evidence edge 
     const afterEdit = planQa(root, { changed: true });
     expect(afterEdit.stories.find((e) => e.story.title === "Story: Create item")!.status).toBe("stale");
     expect(afterEdit.stories.find((e) => e.story.title === "Story: Delete item")!.status).toBe("cached");
+  });
+
+  it("preserves a live writer's receipts and recovers after a writer exits", async () => {
+    const root = makeTwoStoryProject();
+    const record = (status: "pass" | "fail") => invoke(["record", "--story", "Create item", "--status", status, "--json"], root);
+    expect((await record("pass")).code).toBe(0);
+    const file = path.join(root, QA_RECEIPTS_FILE);
+    const before = fs.readFileSync(file, "utf8");
+    const lock = path.join(path.dirname(file), "receipts.lock");
+    fs.writeFileSync(lock, `${process.pid}\n`, { flag: "wx" });
+    fs.utimesSync(lock, 1, 1);
+    for (const result of [await record("fail"), await invoke(["clean", "--json"], root)]) {
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, error: expect.stringContaining("receipts.lock") });
+    }
+    expect(fs.readFileSync(lock, "utf8")).toBe(`${process.pid}\n`);
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    expect(exited.status).toBe(0);
+    fs.writeFileSync(lock, `${exited.pid}\n`);
+    const restored = await record("fail");
+    expect(restored.code).toBe(0);
+    const { branch, storyId } = JSON.parse(restored.stdout).receipt;
+    expect(readQaReceipts(root).branches[branch][storyId].status).toBe("fail");
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(clearQaCache(root).removed).toBe(true);
+    expect(fs.existsSync(path.dirname(file))).toBe(false);
   });
 
   it("updates every story when a shared import becomes available after the first plan", () => {
@@ -1685,12 +1732,29 @@ describe("qa audit hardening regressions", () => {
       'import { createItem } from "../src/create.ts";',
       `group("actions", () => { scenario('wrong (${remove})', () => expect(true).toBe(false)); /* ${create} */ v.it("right", () => expect(createItem(" x ")).toBe("x")); });`,
     ].join("\n"));
+    const quoted = "test/quoted.test.ts";
+    const escaped = create.replaceAll('"', '\\"');
+    const titles = [
+      'import { it, expect } from "vitest";',
+      `const unused = () => ${JSON.stringify(remove)};`,
+      String.raw`it("create \\ \u{1f4dd} (${escaped})", () => expect(true).toBe(true));`,
+      `it('owner\\'s draft (${escaped})', () => expect(true).toBe(true));`,
+      'it(`a \\`draft\\` (' + escaped + '\\',
+      ')`, () => expect(true).toBe(true));',
+    ].join("\n");
+    writeFile(root, quoted, titles);
+    expect(fileCitationSpans(quoted, titles, "spec").map(({ start, end, citation }) => [citation.at, titles.slice(start, end)]))
+      .toEqual([3, 4, 5].map((line) => [quoted + ":" + line, escaped]));
     const [first, second] = discoverStories(root);
+    expect(first.testFiles).toContain(quoted);
+    expect(second.testFiles).not.toContain(quoted);
     expect(resolveSurgicalTestFilter(path.join(root, testFile), [first])?.pattern).toBe("^actions > right$");
     expect(resolveSurgicalTestFilter(path.join(root, testFile), [second])?.storyBlocks.get(second.id)).toEqual([`actions wrong (${remove})`]);
     const run = await invoke(["run", "--story", first.title, "--json"], root);
     expect(run.code, run.stdout).toBe(0);
-    expect(JSON.parse(run.stdout).recorded[0].status).toBe("pass");
+    const receipt = JSON.parse(run.stdout).recorded[0];
+    expect(receipt.status).toBe("pass");
+    expect(receipt.testFiles).toContain(quoted);
   });
 
   it("retains exact runtime attribution when file headers, tables and hidden registrations share a suite", async () => {

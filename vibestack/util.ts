@@ -1245,7 +1245,8 @@ class ActiveCitationRegExp extends RegExp {
 export const HAS_CITATION: RegExp = new ActiveCitationRegExp();
 /** A citation of `heading` in `spec`; `at` is `file:line`, a path from the checking root. */
 export interface Citation { at: string; spec: string; heading: string }
-function scriptCitationRanges(file: string, text: string, script?: ScriptRegistration): [number, number][] {
+type CitationRange = [from: number, to: number, title?: boolean];
+function scriptCitationRanges(file: string, text: string, script?: ScriptRegistration): CitationRange[] {
   const tokens = script?.tokens ?? tokenize(text, file);
   if (!tokens) return [];
   const titles = new Set<number>();
@@ -1254,21 +1255,41 @@ function scriptCitationRanges(file: string, text: string, script?: ScriptRegistr
       if (/^['"\x60]/.test(tokens[open + 1]?.text ?? "")) titles.add(open + 1);
     }
   }
-  const ranges: [number, number][] = [];
+  const ranges: CitationRange[] = [];
   let last = 0;
   for (const [index, token] of tokens.entries()) {
     if (token.start > last) ranges.push([last, token.start]);
-    if (titles.has(index)) ranges.push([token.start, token.start + token.text.length]);
+    if (titles.has(index)) ranges.push([token.start, token.start + token.text.length, true]);
     last = token.start + token.text.length;
   }
   if (last < text.length) ranges.push([last, text.length]);
   return ranges;
 }
 
+function unescapeTitle(raw: string) {
+  const ts = tsApi();
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true);
+  const shifts: { at: number; width: number; continuation: boolean }[] = [];
+  let width = 0;
+  const text = raw.replace(/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g, (escape: string, at: number) => {
+    scanner.setText('"' + escape + '"');
+    scanner.scan();
+    const value = scanner.getTokenValue();
+    width += escape.length - value.length;
+    shifts.push({ at: at + escape.length - width, width, continuation: value === "" });
+    return value;
+  });
+  function offset(index: number, edge: "start" | "end") {
+    const shift = shifts.findLast(({ at, continuation }) => at < index || at === index && (!continuation || edge === "start"));
+    return index + (shift?.width ?? 0);
+  }
+  return { text, offset };
+}
+
 function citationMatches(file: string, text: string, specDir: string, includeDocs: boolean, script?: ScriptRegistration) {
   const found: { start: number; end: number; citation: Citation }[] = [];
   if (!text.includes(specDir + "/")) return found;
-  let ranges: [number, number][];
+  let ranges: CitationRange[];
   if (file.endsWith(".rs")) ranges = rustLex(text).comments;
   else if (file.endsWith(".py")) {
     const { comments, docstrings } = scanPythonLines(text.split("\n"));
@@ -1278,21 +1299,18 @@ function citationMatches(file: string, text: string, specDir: string, includeDoc
   const pattern = citationMatcher(specDir).global;
   let line = 1;
   let pos = 0;
-  for (const [from, to] of ranges) {
+  for (const [from, to, title] of ranges) {
     const part = text.slice(from, to);
     if (!part.includes(specDir + "/")) continue;
-    const escapes: number[] = [];
-    const title = part.startsWith('"') && (script || isTestFile(file))
-      ? part.replace(/\\(["\\])/g, (_, value: string, offset: number) => {
-        escapes.push(offset - escapes.length);
-        return value;
-      }) : part;
-    const offset = (index: number) => from + index + escapes.filter((at) => at < index).length;
-    for (const row of title.matchAll(/[^\n]+/g)) {
+    const decoded = title && part.includes("\\") ? unescapeTitle(part) : undefined;
+    for (const row of (decoded?.text ?? part).matchAll(/[^\n]+/g)) {
       for (const match of row[0].matchAll(pattern)) {
-        const start = offset(row.index + match.index);
+        const index = row.index + match.index;
+        const limit = index + match[0].length;
+        const start = from + (decoded?.offset(index, "start") ?? index);
+        const end = from + (decoded?.offset(limit, "end") ?? limit);
         while (pos < start) if (text[pos++] === "\n") line++;
-        found.push({ start, end: offset(row.index + match.index + match[0].length), citation: { at: file + ":" + line, spec: match[1], heading: match[2] } });
+        found.push({ start, end, citation: { at: file + ":" + line, spec: match[1], heading: match[2] } });
       }
     }
   }

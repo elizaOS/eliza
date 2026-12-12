@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
@@ -9,7 +9,7 @@ import { DEFAULT_MANIFEST_PATH } from "../emulate/registry.ts";
 import { stampsMatchRestored } from "../installed.ts";
 import { isStd, located, readSpecs, specFiles, type Spec } from "../parse.ts";
 import { dependencies } from "../review.ts";
-import { formatStamp, writeWhole } from "../run.ts";
+import { formatStamp, tryLock, writeWhole } from "../run.ts";
 import { cargoInputs, untrackedRustInput } from "../targets/rust-inputs.ts";
 import { rustSettingsFiles, targetEnvironment } from "../targets/stamps.ts";
 import { PYTEST_CONFIG_FILES, pytestPlugins, pythonImports, scanPythonLines } from "../testing/python-evidence.ts";
@@ -344,7 +344,7 @@ function ownGet<T>(rec: Record<string, T> | undefined, key: string): T | undefin
 
 function isFile(filePath: string): boolean {
   try {
-    return fs.statSync(filePath).isFile();
+    return fs.statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false;
   } catch {
     return false;
   }
@@ -665,7 +665,7 @@ function fileDigestMemo(root: string, absPath: string, memo: QaFingerprintMemo):
   return digest;
 }
 
-function readWorkspacePackageDirs(root: string): string[] {
+function readWorkspacePackageDirs(root: string, codeDirs: readonly string[]): string[] {
   const dirs = new Set<string>();
   const tryAdd = (dir: string) => {
     const pkgPath = path.join(dir, "package.json");
@@ -677,7 +677,7 @@ function readWorkspacePackageDirs(root: string): string[] {
     } catch { /* ignore unreadable dirs */ }
   };
 
-  for (const seed of [root, ...discoverCodeDirs(root).filter(Boolean).map((d) => path.join(root, d))]) {
+  for (const seed of [root, ...codeDirs.filter(Boolean).map((d) => path.join(root, d))]) {
     try {
       for (const pkg of workspacePackages(seed)) tryAdd(pkg.directory);
     } catch { /* ignore */ }
@@ -709,7 +709,8 @@ function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<stri
   }
   const map = new Map<string, WorkspacePkgInfo>();
   const sigParts: string[] = ["ts-paths-v1"];
-  for (const absDir of readWorkspacePackageDirs(root)) {
+  memo.codeDirs ??= discoverCodeDirs(root);
+  for (const absDir of readWorkspacePackageDirs(root, memo.codeDirs)) {
     const relDir = toPosix(path.relative(root, absDir));
     let pkg: Record<string, any>;
     try {
@@ -730,7 +731,7 @@ function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<stri
       module: typeof pkg.module === "string" ? pkg.module : undefined,
     });
   }
-  for (const dirRel of ["", ...discoverCodeDirs(root)]) {
+  for (const dirRel of ["", ...memo.codeDirs]) {
     const absDir = dirRel ? path.join(root, dirRel) : root;
     for (const manifestName of ["Cargo.toml", "foundry.toml", ...PYTEST_CONFIG_FILES]) {
       const manifestAbs = path.join(absDir, manifestName);
@@ -1108,7 +1109,8 @@ function getCargoWorkspaceCrates(root: string, memo: QaFingerprintMemo): Map<str
       }
     } catch { /* ignore */ }
   }
-  for (const dirRel of discoverCodeDirs(root)) {
+  memo.codeDirs ??= discoverCodeDirs(root);
+  for (const dirRel of memo.codeDirs) {
     if (dirRel) registerCrateDir(path.join(root, dirRel));
   }
 
@@ -2215,6 +2217,7 @@ function loadSpecStoriesCached(
 
 function scanCitationsCached(root: string, dirs: readonly string[], memo: QaFingerprintMemo): Citation[] {
   const specDir = loadConfig(root).spec.dir;
+  const citationsSpecDir = "links-v4:" + specDir;
   const disk = memo.disk;
   const rows: Citation[] = [];
 
@@ -2232,7 +2235,7 @@ function scanCitationsCached(root: string, dirs: readonly string[], memo: QaFing
         existing
         && existing.settled
         && existing.stamp === stampInfo.stamp
-        && existing.citationsSpecDir === "links-v3:" + specDir
+        && existing.citationsSpecDir === citationsSpecDir
         && existing.citations !== undefined
       ) {
         memo.fileDigests.set(abs, existing.sha256);
@@ -2257,7 +2260,7 @@ function scanCitationsCached(root: string, dirs: readonly string[], memo: QaFing
           stamp: stampInfo.stamp,
           settled: stampInfo.settled,
           sha256,
-          citationsSpecDir: "links-v3:" + specDir,
+          citationsSpecDir,
           citations: items,
         };
         disk.index.files[rel] = next;
@@ -2273,49 +2276,33 @@ function receiptsPath(root: string): string {
   return path.join(path.resolve(root), QA_RECEIPTS_FILE);
 }
 
-const RECEIPTS_LOCK_STALE_MS = 10_000;
 const RECEIPTS_LOCK_TIMEOUT_MS = 5_000;
 const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 function withReceiptsLock<T>(root: string, fn: () => T): T {
-  const file = receiptsPath(root);
-  const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = path.dirname(receiptsPath(root));
   const lockFile = path.join(dir, "receipts.lock");
-  const deadline = Date.now() + RECEIPTS_LOCK_TIMEOUT_MS;
-  let acquired = false;
-
-  while (!acquired) {
+  const deadline = performance.now() + RECEIPTS_LOCK_TIMEOUT_MS;
+  let delay = 10;
+  for (;;) {
+    fs.mkdirSync(dir, { recursive: true });
+    let held: ReturnType<typeof tryLock> | undefined;
     try {
-      const fd = fs.openSync(lockFile, "wx");
-      try {
-        fs.writeSync(fd, `${process.pid}\n`);
-      } finally {
-        fs.closeSync(fd);
-      }
-      acquired = true;
+      held = tryLock(lockFile);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EEXIST") throw error;
-      const stat = fs.statSync(lockFile, { throwIfNoEntry: false });
-      if (stat && Date.now() - stat.mtimeMs > RECEIPTS_LOCK_STALE_MS) {
-        fs.rmSync(lockFile, { force: true });
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        fs.rmSync(lockFile, { force: true });
-        break;
-      }
-      Atomics.wait(LOCK_SLEEP_BUF, 0, 0, 10);
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-  }
-
-  try {
-    return fn();
-  } finally {
-    if (acquired) {
-      fs.rmSync(lockFile, { force: true });
+    if (typeof held === "function") {
+      try {
+        return fn();
+      } finally {
+        held();
+      }
     }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error(`QA receipts are busy (${lockFile}). Retry after the other QA process finishes.`);
+    Atomics.wait(LOCK_SLEEP_BUF, 0, 0, Math.min(remaining, delay));
+    delay = Math.min(200, delay * 2);
   }
 }
 
@@ -2451,9 +2438,11 @@ export function recordQaReceipt(root: string, input: RecordQaReceiptInput): QaRe
 /** Remove `.cache/qa/` (receipts, disk index, and evidence bundles). */
 export function clearQaCache(root: string): { removed: boolean; path: string } {
   const cacheDir = path.join(path.resolve(root), QA_CACHE_DIR);
-  const existed = fs.existsSync(cacheDir);
-  fs.rmSync(cacheDir, { recursive: true, force: true });
-  return { removed: existed, path: cacheDir };
+  if (!fs.existsSync(cacheDir)) return { removed: false, path: cacheDir };
+  const retired = `${cacheDir}.${randomUUID()}`;
+  withReceiptsLock(root, () => fs.renameSync(cacheDir, retired));
+  fs.rmSync(retired, { recursive: true, force: true });
+  return { removed: true, path: cacheDir };
 }
 
 /**
