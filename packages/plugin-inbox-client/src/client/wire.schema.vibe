@@ -1,5 +1,7 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
 const Text = Schema.String
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Texts = Schema.Array(Schema.String)
 const Kind = Schema.Literals(["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar"])
 
@@ -55,12 +57,12 @@ export const AttachmentWire = Schema.Struct({
 
 export const DraftsWire = Schema.Struct({
   version: Schema.Literal(1),
-  drafts: Schema.Array(Schema.Struct({ draftId: Text, messageId: Text, subject: Text, to: Texts, snippet: Text, updatedAt: Schema.NullOr(Text) })),
+  drafts: Schema.Array(Schema.Struct({ draftId: NonBlank, messageId: NonBlank, subject: Text, to: Texts, snippet: Text, updatedAt: Schema.NullOr(Text) })),
   nextPageToken: Schema.NullOr(Text),
 })
 
 export const DraftWire = Schema.Struct({
-  version: Schema.Literal(1), id: Text, messageId: Text, providerDigest: Text,
+  version: Schema.Literal(1), id: NonBlank, messageId: NonBlank, providerDigest: Digest,
   content: Schema.Struct({ to: Texts, cc: Texts, bcc: Texts, subject: Text, bodyText: Text, plainText: Schema.Boolean, threaded: Schema.Boolean, attachmentCount: Schema.Number }),
 })
 
