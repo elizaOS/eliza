@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type * as TS from "typescript";
-import { cargoWorkspaceMemberDirs, CITED_SPEC_PATH, expandWorkspacePattern, isExcludedSpecPath, loadConfig, OWNER_MANIFEST_FILES, parsePnpmWorkspacePackages, workspaceGlobs, workspaceMemberDirs, type ResolvedVibestackConfig, type WorkspaceGlobs } from "./config.ts";
+import { cargoWorkspaceMemberDirs, CITED_SPEC_PATH, expandWorkspacePattern, isExcludedSpecPath, isRecord, loadConfig, OWNER_MANIFEST_FILES, parsePnpmWorkspacePackages, workspaceGlobs, workspaceMemberDirs, type ResolvedVibestackConfig, type WorkspaceGlobs } from "./config.ts";
 import { escapeRegex, formatStamp, writeWhole } from "./run.ts";
 import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs, lasting } from "./installed.ts";
 import { badSpecName, heading, type Spec } from "./parse.ts";
@@ -987,6 +987,66 @@ export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string
   return persistSlice(result);
 }
 
+export function workspaceTestFiles(owner: string, workspace?: string): string[] | undefined {
+  if (workspace && path.resolve(owner) === path.resolve(workspace)) return [];
+  try {
+    const configs = ["turbo.json", "turbo.jsonc"].map((name) => path.join(owner, name))
+      .filter((file) => fs.lstatSync(file, { throwIfNoEntry: false }));
+    if (!configs.length) return [];
+    const config = configs[0];
+    if (configs.length !== 1 || !fs.lstatSync(config).isFile()) return undefined;
+    const relative = workspace && path.relative(workspace, config);
+    if (relative && (relative.startsWith("..") || path.isAbsolute(relative))) return undefined;
+    if (workspace && relative && fs.realpathSync(config) !== path.join(fs.realpathSync(workspace), relative)) return undefined;
+    const parsed = tsApi().parseConfigFileTextToJson(config, fs.readFileSync(config, "utf8"));
+    const data: unknown = parsed.config;
+    if (parsed.error || !isRecord(data)) return undefined;
+    if (data.tasks === undefined) return [];
+    if (!isRecord(data.tasks)) return undefined;
+    const task = data.tasks.test;
+    if (task === undefined) return [];
+    if (!isRecord(task)) return undefined;
+    if (task.inputs === undefined) return [];
+    if (!Array.isArray(task.inputs) || !task.inputs.every((value): value is string => typeof value === "string")) return undefined;
+    const patterns = task.inputs.filter((value) => value.includes("$TURBO_ROOT$"));
+    if (!patterns.length) return [];
+    if (!workspace || !relative) return undefined;
+    const root = path.resolve(workspace);
+    const files = new Set([relative.split(path.sep).join("/")]);
+    for (const pattern of patterns) {
+      if (!pattern.startsWith("$TURBO_ROOT$/")) return undefined;
+      const segments = pattern.slice("$TURBO_ROOT$/".length).split("/");
+      if (!segments.every((part) => /^[\w@-][\w@.-]*$|^\*(?:\.[\w.-]+)?$|^\*\*$/u.test(part))) return undefined;
+      const leaf = segments.pop();
+      const recursive = segments.at(-1) === "**";
+      if (recursive) segments.pop();
+      if (!leaf || leaf === "**" || segments.some((part) => part.includes("*") && part !== "*")) return undefined;
+      if (recursive && !segments.length) return undefined;
+      const visit = (dir: string, depth: number): void => {
+        const part = segments[depth];
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (part && part !== "*" && part !== entry.name) continue;
+          const matches = !part && (leaf.startsWith("*") ? entry.name.endsWith(leaf.slice(1)) : entry.name === leaf);
+          if (!part && !recursive && !matches) continue;
+          if (entry.isSymbolicLink()) throw new Error("untracked link");
+          const file = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (matches) throw new Error("untracked directory");
+            visit(file, depth + 1);
+          } else if (matches) {
+            if (!entry.isFile()) throw new Error("untracked file");
+            files.add(path.relative(root, file).split(path.sep).join("/"));
+          }
+        }
+      };
+      visit(root, 0);
+    }
+    return [...files].sort();
+  } catch {
+    return undefined;
+  }
+}
+
 const prosePatterns = new Map<string, RegExp>();
 /** What no test reads: a spec's prose and its Quint copy, and the prose `spec init` and these tools keep for people and agents at a package's top. */
 const prosePattern = (specDir: string) => {
@@ -1069,6 +1129,11 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
     if (entry.genImport === undefined) entry.genImport = hasGenImport(fs.readFileSync(full, "utf8"));
     return entry.genImport;
   };
+  if (read === "tests") {
+    const extra = workspaceTestFiles(root, parent);
+    if (!extra) return undefined;
+    if (parent) for (const file of extra) hash.update(JSON.stringify(["workspace-test-input", file, fileDigest(path.join(parent, file))]));
+  }
   const workspaces = workspacePackages(root);
   for (const { directory: from, name } of workspaces) {
     hash.update(JSON.stringify(name));

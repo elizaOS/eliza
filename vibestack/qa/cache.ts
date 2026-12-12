@@ -29,6 +29,7 @@ import {
   tsApi,
   UNREAD,
   workspacePackages,
+  workspaceTestFiles,
   type Citation,
 } from "../util.ts";
 import {
@@ -136,6 +137,7 @@ export interface QaFingerprintMemo {
   }>;
   readonly lockSlices: Map<string, string>;
   scriptConfigurations?: Map<string, readonly string[]>;
+  workspaceTestFiles?: Map<string, readonly string[] | undefined>;
   scriptResolvers?: Map<string, ((specifier: string, file: string) => string | null) | null>;
   readonly configChunks: Map<string, { configFiles: string[]; configChunk: string; rustIssue?: string }>;
   readonly fileIds: Map<string, number>;
@@ -1897,10 +1899,23 @@ function collectStoryConfigAndLock(
   const python = story.testFiles.some((file) => file.endsWith(".py"));
   const node = story.testFiles.some((file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file));
   const jvm = story.testFiles.some((file) => /\.(?:kt|java)$/.test(file));
-  const dirsKey = JSON.stringify([rust, python, node, jvm, [...dirs].sort()]);
+  const testOwners = new Set<string>();
+  if (node) {
+    const inputs = memo.workspaceTestFiles ??= new Map();
+    for (const file of story.testFiles) {
+      const owner = findEnclosingManifestDir(root, path.join(root, file), "package.json");
+      if (!owner || owner === root) continue;
+      if (!inputs.has(owner)) inputs.set(owner, workspaceTestFiles(owner, root));
+      const files = inputs.get(owner);
+      if (!files) (memo.unresolvedInput ??= new Map()).set(file, "cannot safely track Turbo test inputs for " + file);
+      else if (files.length) testOwners.add(owner);
+    }
+  }
+  const dirsKey = JSON.stringify([rust, python, node, jvm, [...dirs].sort(), [...testOwners].sort()]);
   let configInfo = memo.configChunks.get(dirsKey);
   if (!configInfo) {
     const configSet = new Set<string>();
+    for (const owner of testOwners) for (const file of memo.workspaceTestFiles?.get(owner) ?? []) configSet.add(file);
     const parts: string[] = [];
     if (node) parts.push("\0NODE\0" + nodeTestEnvironment());
     if (jvm) parts.push("\0GRADLE-v2\0");

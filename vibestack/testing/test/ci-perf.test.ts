@@ -65,6 +65,36 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
     expect(generated).not.toBe(configured);
     write("apps/api/gen/counter.ts", "export const step = 2;");
     expect(fingerprint()).not.toBe(generated);
+    const owner = path.join(root, "apps/web");
+    const declare = (input: string) => write("apps/web/turbo.json", JSON.stringify({
+      extends: ["//"], tasks: { test: { inputs: ["$TURBO_DEFAULT$", input] } },
+    }));
+    declare("$TURBO_ROOT$/packages/*/src/**/*.vibe");
+    const other = () => (["types", "driver"] as const).map((kind) => testInputs(owner, "normal", kind));
+    const otherBefore = other();
+    const empty = fingerprint();
+    const peer = "packages/peer/src/actions/index.vibe";
+    write(peer, "export const action = 1");
+    const included = fingerprint();
+    expect(included).toBeTruthy();
+    expect(included).not.toBe(empty);
+    write("packages/peer/test/check.vibe", "export const check = 1");
+    write("packages/peer/src/notes.txt", "unrelated");
+    expect(fingerprint()).toBe(included);
+    write(peer, "export const action = 2");
+    expect(testInputs(owner, "normal", "tests", { fresh: true })).not.toBe(included);
+    expect(other()).toEqual(otherBefore);
+    fs.unlinkSync(path.join(root, peer));
+    expect(fingerprint()).toBe(empty);
+    fs.symlinkSync(path.join(root, "apps/api/gen"), path.join(root, "packages/peer/src/linked"), "junction");
+    expect(fingerprint()).toBeUndefined();
+    fs.unlinkSync(path.join(root, "packages/peer/src/linked"));
+    declare("$TURBO_ROOT$/../outside.vibe");
+    expect(fingerprint()).toBeUndefined();
+    declare("!$TURBO_ROOT$/packages/*/src/**/*.vibe");
+    expect(fingerprint()).toBeUndefined();
+    write("apps/web/turbo.json", '{"tasks":{"test":{"inputs":[');
+    expect(fingerprint()).toBeUndefined();
   });
 
   it("accepts complete 1..N sharded test receipts and rejects incomplete or mismatched shards", () => {

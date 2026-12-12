@@ -1643,6 +1643,22 @@ describe("qa disk index, branch detection, workspace imports, and evidence edge 
       JSON.stringify({ name: "@repo/app", type: "module", version: "1.0.1", dependencies: { "@repo/shared": "workspace:*" } }, null, 2),
     );
     expect(planQa(root, { changed: true }).stories[0].status).toBe("stale");
+    const peer = "packages/peer/src/action.vibe";
+    writeFile(root, "apps/app/turbo.json", JSON.stringify({
+      extends: ["//"], tasks: { test: { inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/src/**/*.vibe"] } },
+    }));
+    writeFile(root, peer, "export const action = 1");
+    const linked = planQa(root, { changed: true }).stories[0];
+    expect(linked.trackedFiles).toContain(peer);
+    recordQaReceipt(root, { storyId: linked.story.id, fingerprint: linked.fingerprint, status: "pass" });
+    writeFile(root, "packages/peer/src/notes.txt", "unrelated");
+    expect(planQa(root, { changed: true }).selectedStories).toEqual([]);
+    writeFile(root, peer, "export const action = 2");
+    expect(planQa(root, { changed: true }).stories[0].status).toBe("stale");
+    writeFile(root, "apps/app/turbo.json", '{"tasks":{"test":{"inputs":["$TURBO_ROOT$/../outside"]}}}');
+    const unsafe = planQa(root, { changed: true }).stories[0];
+    recordQaReceipt(root, { storyId: unsafe.story.id, fingerprint: unsafe.fingerprint, status: "pass" });
+    expect(planQa(root, { changed: true }).stories[0].status).toBe("stale");
   });
 
   it("caps long evidence slugs, resets /g ignore patterns, and passes emulatorNamespace", async () => {
