@@ -31,9 +31,10 @@ function failureOf(code: string): SlackFailure {
   return new SlackRefused({ code })
 }
 
-function waitOf(header: string | undefined): number {
-  const seconds = Number(header ?? "1")
-  return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds, longestWaitSeconds) : 1
+export function waitOf(header: string | undefined): number {
+  const trimmed = header?.trim()
+  if (trimmed === undefined || !/^\d+(?:\.\d+)?$/u.test(trimmed)) return 1
+  return Math.min(Number(trimmed), longestWaitSeconds)
 }
 
 effect function within<A, E>(web: SlackWeb, work: A!E!HttpClient.HttpClient): A!E {
