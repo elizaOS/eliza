@@ -1,0 +1,11 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { detectLocaleFromText } from "../src/runtime/locale-detection.vibe"
+
+it.effect("locale detection reads decomposed text like composed text (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    assert.strictEqual(detectLocaleFromText("tre\u0300s bien"), "fr")
+    assert.strictEqual(detectLocaleFromText("aujourd\u2019hui merci"), "fr")
+    assert.strictEqual(detectLocaleFromText("gracias por favor"), "es")
+    assert.strictEqual(detectLocaleFromText("hello there"), null)
+  })

@@ -70,7 +70,9 @@ const FRENCH_DIACRITICS = /[àâäæçéèêëîïôœùûüÿÀÂÄÆÇÉÈÊË
 export function detectLocaleFromText(
   text: string | null | undefined,
 ): SupportedLocale | null {
-  const trimmed = text?.trim()
+  // Hint words and diacritics are written composed, so decomposed text and a
+  // curly apostrophe are read in the same form before scoring.
+  const trimmed = text?.trim().normalize("NFC").replace(/\u2019/g, "'")
   if (!trimmed) {
     return null
   }
