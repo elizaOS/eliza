@@ -1,0 +1,12 @@
+// spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"
+import { assert, it } from "@effect/vitest"
+import { changesOf } from "../src/services/google/mail-history.vibe"
+
+it.effect("one message cannot be added twice in a history page (spec/cloud/services/google/mailRead.md, 'Story: Hear about new mail while my phone is idle')", () =>
+  effect {
+    const added = (id: string) => ({ id, messagesAdded: [{ message: { id: "m1", threadId: "t1" } }] })
+    const ok = changesOf({ historyId: "9", history: [added("7")] } as never, "5", 10, undefined)
+    assert.strictEqual(ok.read.consistent, true)
+    const dup = changesOf({ historyId: "9", history: [added("7"), added("8")] } as never, "5", 10, undefined)
+    assert.strictEqual(dup.read.consistent, false)
+  })

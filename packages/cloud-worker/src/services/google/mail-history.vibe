@@ -82,7 +82,7 @@ function labelsOf(labels: ReadonlyArray<string> | undefined): ReadonlyArray<stri
   return held.length <= labelsMax && held.every((label) => providerId.test(label)) ? [...new Set(held)] : undefined
 }
 
-function changesOf(list: HistoryList, start: string, maxResults: number, asked: string | undefined) {
+export function changesOf(list: HistoryList, start: string, maxResults: number, asked: string | undefined) {
   const current = list.historyId
   const rows = list.history ?? []
   const next = list.nextPageToken ?? null
@@ -108,7 +108,7 @@ function changesOf(list: HistoryList, start: string, maxResults: number, asked: 
   const added = new Map<string, string>()
   for (const event of events) {
     if (event.type !== "message-added") continue
-    consistent = consistent && (added.get(event.messageId) ?? event.threadId) === event.threadId
+    consistent = consistent && !added.has(event.messageId)
     added.set(event.messageId, event.threadId)
   }
   const continues = next !== null
