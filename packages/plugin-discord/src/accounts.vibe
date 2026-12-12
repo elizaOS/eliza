@@ -128,6 +128,10 @@ function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, s
   return result
 }
 
+function ownEntry<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined
+}
+
 function toSecretDiscordToken(raw: string): Redacted.Redacted<SecretDiscordToken> {
   return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretDiscordToken)(raw))
 }
@@ -138,13 +142,14 @@ export function resolveDiscordToken(
 ): DiscordTokenResolution {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const accountCfg = multi.accounts?.[normalizedId]
+  const accountCfg = ownEntry(multi.accounts, normalizedId)
   const accountToken = normalizeDiscordToken(accountCfg?.token)
   if (accountToken) return { token: accountToken, secretToken: toSecretDiscordToken(accountToken), source: "config" }
 
   const poolTokens = readTokenPoolSetting(runtime)
-  if (poolTokens[normalizedId]) {
-    const tok = poolTokens[normalizedId]
+  const poolToken = ownEntry(poolTokens, normalizedId)
+  if (poolToken) {
+    const tok = poolToken
     return { token: tok, secretToken: toSecretDiscordToken(tok), source: "env" }
   }
 
@@ -191,7 +196,7 @@ export function resolveDiscordAccount(
 ): ResolvedDiscordAccount {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const perAccount = multi.accounts?.[normalizedId]
+  const perAccount = ownEntry(multi.accounts, normalizedId)
   const mergedConfig: DiscordAccountConfig = {
     ...multi,
     ...(perAccount ?? {}),
