@@ -1,20 +1,26 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { toWellFormedUnicode, truncateWellFormed } from "./unicode.vibe"
 
+const CONTROL_OR_BIDI = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu
+
+function withoutControls(text: string): string {
+  return text.replace(CONTROL_OR_BIDI, " ")
+}
+
 export function describeUserReference(
   reference: string,
   fallback: string,
 ): string {
   const safeRef = typeof reference === "string" ? reference : ""
   const safeFallback = typeof fallback === "string" ? fallback : "target"
-  const trimmed = toWellFormedUnicode(safeRef.trim())
-  const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !/[\r\n]/.test(trimmed)
+  const trimmed = toWellFormedUnicode(withoutControls(safeRef).trim())
+  const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !trimmed.includes('"')
   return nameShaped ? `"${trimmed}"` : safeFallback
 }
 
 export function userReferenceLogView(reference: string): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  const collapsed = toWellFormedUnicode(safeRef.replace(/\s+/g, " ").trim())
+  const collapsed = toWellFormedUnicode(withoutControls(safeRef).replace(/\s+/g, " ").trim())
   if (collapsed.length <= 120) {
     return collapsed
   }
@@ -23,5 +29,5 @@ export function userReferenceLogView(reference: string): string {
 
 export function completeUserReferenceView(reference: string): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  return toWellFormedUnicode(safeRef.replace(/\s+/g, " ").trim())
+  return toWellFormedUnicode(withoutControls(safeRef).replace(/\s+/g, " ").trim())
 }
