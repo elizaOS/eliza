@@ -1,0 +1,80 @@
+Eliza worker lifecycle and corrective prompts
+
+Compared to dea5f9d869 with the same expanded journeys
+pnpm -C packages/plugin-coding-tools test test/coding-tools.test.vibe -t "SHELL destructive confirmation" --maxWorkers=1
+
+actual: [ true, true, true ],
+expected: [ false, false, false ],
+Test Files  1 failed (1)
+Tests  1 failed | 19 skipped (20)
+Test Files  6 passed (6)
+Tests  90 passed (90)
+
+POSIX child probe with a delayed disposable file write. The elapsed times are observations under load.
+Before
+background closedAfterMs 2019 childAlive false result [ null, 'SIGTERM' ] sideEffect true
+abort closedAfterMs 17 childAlive true result spawn_failed sideEffect false
+timeout closedAfterMs 402 childAlive true result timed_out sideEffect false
+lateWrites [ 'background', 'abort', 'timeout' ]
+After
+background closedAfterMs 21 childAlive false result [ null, 'SIGKILL' ] sideEffect false
+abort closedAfterMs 70 childAlive false result cancelled sideEffect false
+timeout closedAfterMs 416 childAlive false result timed_out sideEffect false
+lateWrites []
+
+pnpm -C packages/plugin-agent-orchestrator test test/orchestrator.test.vibe --maxWorkers=1 -t "A real ACP agent process|A create releases the slot|Backend routing, Pi credential isolation|Live stdio ACP subprocess timeout"
+Before
+baselineSha: null,
+FAIL A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot
+AssertionError: expected [ true, 'active', 'active', 2, …(1) ] to deeply equal [ true, 'done', 'done', 2, …(1) ]
+FAIL Backend routing, Pi credential isolation, multi-lane waves, real git worktrees, TASKS actions, providers, evaluators, routes, and optimization metrics work end to end
+baselineSha: null,
+FAIL A create releases the slot of a lane whose session failed, reports a lane held by the concurrency cap as held, and forgets its wave when it returns
+AssertionError: expected undefined to be truthy
+FAIL Live stdio ACP subprocess timeout, non-zero exit with stderr, and malformed stdout error the session and release worker capacity
+AssertionError: expected true to equal false
+Tests  4 failed | 13 skipped (17)
+
+Cancellation returned before worker exit
+AssertionError: expected false to be truthy
+Tests  1 failed | 1 passed | 15 skipped (17)
+
+The running session could be deleted during cancellation
+AssertionError: expected true to equal false
+Tests  1 failed | 16 skipped (17)
+
+The failed task write returned capacity before close
+AssertionError: expected +0 to equal 1
+Tests  1 failed | 16 skipped (17)
+
+After e66afacbb3
+pnpm -C packages/plugin-coding-tools test --maxWorkers=1
+Test Files  6 passed (6)
+Tests  90 passed (90)
+pnpm -C packages/plugin-agent-orchestrator test --maxWorkers=1
+Test Files  6 passed (6)
+Tests  81 passed (81)
+
+Run the two affected story groups without cache
+node vibestack/spec.ts qa run --changed --base dea5f9d869 --story codingtools --no-cache --json
+PASS spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"
+PASS spec/codingTools/index.md, "Story: Read and edit my authorized project files"
+PASS spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
+PASS spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"
+PASS spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+PASS spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"
+node vibestack/spec.ts qa run --changed --base dea5f9d869 --story agentorchestrator --no-cache --json
+PASS spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+PASS spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"
+PASS spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
+PASS spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
+PASS spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+
+Spec comparison from dea5f9d869 to e66afacbb3
+spec/agentOrchestrator/lanesAndRouting.md with 3 unchanged Quint blocks
+spec/agentOrchestrator/sessionAdmission.md with 3 unchanged Quint blocks
+spec/agentOrchestrator/taskLifecycle.md with 3 unchanged Quint blocks
+spec/agentOrchestrator/verification.md with 3 unchanged Quint blocks
+spec/codingTools/shellSession.md with 6 unchanged Quint blocks
+
+This record shows the package and journey comparisons. Repository verification and acceptance are separate gates.
