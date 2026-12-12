@@ -21,6 +21,7 @@ import {
   buildDeterministicNotificationSummary,
   bundleWireNames,
   classifyNotification,
+  digestLabel,
   isValidPackageName,
   routerModeOf,
   routerModeWireNames,
@@ -449,8 +450,8 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
         appendDigestRecord({
           id: recorded.id,
           packageName: recorded.packageName,
-          appName: payload.appName?.trim() || null,
-          title: payload.title?.trim() || null,
+          appName: digestLabel(payload.appName),
+          title: digestLabel(payload.title),
           summary: chosenSummary,
           bundle: bundleName,
           backend: backendName,
