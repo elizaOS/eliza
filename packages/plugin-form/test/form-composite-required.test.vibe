@@ -1,0 +1,17 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect('Carry a composite control requirement down to its leaf fields (spec/form/index.md, Composite controls)', effect () => {
+  const resolved = try resolveFormDefinition({
+    formId: "billing-form",
+    controls: [{ name: "billing", required: true, requiresConfirmation: true, children: [{ name: "city" }, { name: "zip" }] }],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolved.fields.map((field) => [field.path, field.required, field.requiresConfirmation]), [
+      ["billing.city", true, true],
+      ["billing.zip", true, true],
+    ])
+    assert.deepStrictEqual(evaluateFormVisibility(resolved, []).required, ["billing.city", "billing.zip"])
+  })
+})
