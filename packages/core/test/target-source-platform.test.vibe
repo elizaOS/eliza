@@ -1,0 +1,19 @@
+// spec/core/connectorRegistries.md, "Target sources replace in place and profile collisions preserve the incumbent"
+import { assert, it } from "@effect/vitest"
+import { TargetSourceRegistryService } from "../src/connectors/target-sources.vibe"
+
+it.effect("one platform spelled two ways is one target source (spec/core/connectorRegistries.md, 'Target sources replace in place and profile collisions preserve the incumbent')", () =>
+  effect {
+    const registry = new TargetSourceRegistryService()
+    const first = { platform: " Telegram ", enumerate: async () => [] }
+    registry.register(first)
+    assert.strictEqual(registry.get("telegram"), first)
+    const second = { platform: "TELEGRAM", enumerate: async () => [] }
+    registry.register(second)
+    assert.strictEqual(registry.list().length, 1)
+    assert.strictEqual(registry.get(" Telegram"), second)
+    registry.register({ platform: "   ", enumerate: async () => [] })
+    assert.strictEqual(registry.list().length, 1)
+    registry.unregister(" telegram ")
+    assert.strictEqual(registry.list().length, 0)
+  })
