@@ -1,0 +1,14 @@
+// spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it("a files reply counting a negative erasure is refused (spec/os/android/files/storage.md, \"Erasing forever takes the owner's confirmation and is counted only when both data and record are gone\")", async () => {
+  const plugin = { storageEmptyTrash: async () => ({ status: "ready", count: -1 }) }
+  let refused = false
+  try {
+    await filesClient(plugin as never).storageEmptyTrash({ ids: ["1"], confirmed: true } as never)
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
