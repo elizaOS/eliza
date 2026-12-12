@@ -6,6 +6,7 @@ const OptNullText = Schema.optionalKey(Schema.NullOr(Text))
 const OptBool = Schema.optionalKey(Schema.Boolean)
 const OptNum = Schema.optionalKey(Schema.NullOr(Schema.Number))
 const AnyRecord = Schema.Record(Schema.String, Schema.Unknown)
+const ByteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const OptStringMap = Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Text)))
 const OptStringListMap = Schema.optionalKey(Schema.Record(Schema.String, Texts))
 
@@ -233,20 +234,20 @@ export const DriveRevisionsListWire = Schema.Struct({
 export const DriveBinaryPayloadWire = Schema.Struct({
   fileId: Text,
   mimeType: Text,
-  size: Schema.Number,
-  totalBytes: Schema.Number,
-  rangeStart: Schema.Number,
-  rangeEnd: Schema.Number,
+  size: ByteCount,
+  totalBytes: ByteCount,
+  rangeStart: ByteCount,
+  rangeEnd: ByteCount,
   partial: Schema.Boolean,
   dataBase64: Text,
   sha256: Text,
-})
+}).check(Schema.makeFilter((payload) => payload.rangeEnd >= payload.rangeStart))
 
 export const DriveExportPayloadWire = Schema.Struct({
   fileId: Text,
   sourceMimeType: OptNullText,
   mimeType: Text,
-  size: Schema.Number,
+  size: ByteCount,
   dataBase64: Text,
   sha256: Text,
 })
@@ -254,7 +255,7 @@ export const DriveExportPayloadWire = Schema.Struct({
 export const DriveDownloadPayloadWire = Schema.Struct({
   fileId: Text,
   mimeType: Text,
-  size: Schema.Number,
+  size: ByteCount,
   dataBase64: Text,
   sha256: Text,
 })
