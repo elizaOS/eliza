@@ -398,7 +398,11 @@ export {
   normalizeUserMessageText,
   stripAugmentationForPersistence,
 } from "./utils/message-text.vibe"
-export { stringToUuidOrThrow as stringToUuid } from "./utils/string-to-uuid.vibe"
+export {
+  legacyStringToUuidOrThrow as legacyStringToUuid,
+  stringToUuidCandidatesOrThrow as stringToUuidCandidates,
+  stringToUuidOrThrow as stringToUuid,
+} from "./utils/string-to-uuid.vibe"
 export {
   isSyntheticConversationArtifactMemory,
   isSyntheticConversationArtifactText,
