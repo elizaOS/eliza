@@ -85,8 +85,11 @@ export function imageSourceForWire(
   input: string | URL | Uint8Array,
   mediaType?: string,
 ): Record<string, unknown> {
-  if (input instanceof URL) {
+  if (input instanceof URL && (input.protocol === "https:" || input.protocol === "http:")) {
     return { type: "url", url: input.toString() }
+  }
+  if (input instanceof URL) {
+    return { type: "base64", media_type: normalizeImageMediaType(mediaType), data: "" }
   }
   if (input instanceof Uint8Array) {
     return {
@@ -184,7 +187,7 @@ function normalizeBreakpointCacheControl(
     return { type: "ephemeral", ttl: "1h" }
   }
   if (breakpoint.ttl === "short" || breakpoint.ttl === "5m") {
-    return { ...fallback }
+    return { type: "ephemeral" }
   }
   return fallback
 }
@@ -210,8 +213,11 @@ function buildSegmentCacheControls(
     ? (anthropicOptions.cacheBreakpoints as unknown[]).filter(isRecord) as AnthropicCacheBreakpoint[]
     : undefined
   if (planned) {
-    for (const bp of planned.slice(-budget)) {
-      if (typeof bp.segmentIndex !== "number") continue
+    const usable = planned.filter((bp) =>
+      Number.isSafeInteger(bp.segmentIndex) && bp.segmentIndex >= 0 && bp.segmentIndex < segments.length)
+    const bySegment = new Map<number, AnthropicCacheBreakpoint>()
+    for (const bp of usable) bySegment.set(bp.segmentIndex, bp)
+    for (const bp of [...bySegment.values()].slice(-budget)) {
       controls.set(bp.segmentIndex, normalizeBreakpointCacheControl(bp, fallbackCacheControl))
     }
     return controls

@@ -1,0 +1,34 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { imageSourceForWire, resolveSystemAndMessages } from "../src/wire.vibe"
+
+it('Spend cache breakpoints only on real segments (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  const resolved = resolveSystemAndMessages({
+    runtime: {} as never,
+    params: {
+      prompt: "hi",
+      promptSegments: [
+        { content: "one", stable: true },
+        { content: "two", stable: true },
+      ],
+    } as never,
+    anthropicOptions: {
+      maxBreakpoints: 1,
+      cacheBreakpoints: [
+        { segmentIndex: 0, ttl: "short" },
+        { segmentIndex: -1 },
+        { segmentIndex: 0.5 },
+        { segmentIndex: 99 },
+      ],
+    } as never,
+    cacheControl: { type: "ephemeral", ttl: "1h" },
+    cacheSystem: false,
+    cacheTools: false,
+    cacheTrajectory: false,
+  })
+  const blocks = resolved.messages[0]?.content as readonly { cache_control?: { ttl?: string } }[]
+  assert.deepStrictEqual(blocks[0]?.cache_control, { type: "ephemeral" })
+  assert.strictEqual(blocks[1]?.cache_control, undefined)
+  assert.strictEqual(imageSourceForWire(new URL("https://example.com/a.png")).type, "url")
+  assert.notStrictEqual(imageSourceForWire(new URL("file:///tmp/a.png")).type, "url")
+})
