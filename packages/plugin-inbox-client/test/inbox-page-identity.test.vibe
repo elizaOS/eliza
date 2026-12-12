@@ -1,0 +1,21 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"
+import { assert, it } from "@effect/vitest"
+import { DraftsWire, MailCardWire, ReceiptWire, SearchWire } from "../src/client/wire.schema.vibe"
+
+it.effect('Refuse an inbox page or draft list naming one message or draft twice, or a rejection naming no code (spec/inbox/reads.md, "Pages keep their first read\'s identity and expose mailbox shifts")', effect () => {
+  const card = { id: "m1", threadId: "t1", subject: "Hi", from: "a@example.com", to: ["b@example.com"], cc: [], snippet: "Hi", receivedAt: "2026-12-13T00:00:00.000Z", labels: ["INBOX"], isUnread: true, metadata: { historyId: "h1" } }
+  const search = { messages: [card], nextPageToken: null, syncedAt: "2026-12-13T00:00:00.000Z", mailboxHistoryId: "h1", supportsSpamTrash: true }
+  const drafts = { version: 1, drafts: [{ draftId: "d1", messageId: "m1", subject: "Hi", to: [], snippet: "", updatedAt: null }], nextPageToken: null }
+  const receipt = { requestId: "r1", kind: "archive", reviewDigest: "abc123", state: "rejected", providerResult: null, rejectionCode: "not_found" }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(MailCardWire)(card)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(MailCardWire)({ ...card, labels: ["INBOX", "INBOX"] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(SearchWire)(search)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(SearchWire)({ ...search, messages: [card, card] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(DraftsWire)(drafts)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(DraftsWire)({ ...drafts, drafts: [drafts.drafts[0], drafts.drafts[0]] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReceiptWire)(receipt)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReceiptWire)({ ...receipt, rejectionCode: null })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReceiptWire)({ ...receipt, state: "succeeded", rejectionCode: null })._tag, "Some")
+  })
+})
