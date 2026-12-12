@@ -1,0 +1,24 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalQueue } from "../src/approvals/queue.vibe"
+
+it.effect("an approval request with a blank reason is refused (spec/agent/approvals.md, \"Story: Resolve what I reviewed, only on the screen\")", effect () => {
+  const kept = new Map<string, unknown>()
+  const queue = approvalQueue({
+    getCache: async (key: string) => kept.get(key),
+    setCache: async (key: string, value: unknown) => { kept.set(key, value); return true },
+    executor: () => undefined,
+    logger: { error: () => undefined },
+    now: Effect.sync(() => Date.parse("2026-12-12T00:00:00.000Z")),
+  } as never)
+  const refused = try Effect.flip(queue.request({
+    id: "req-1", subjectUserId: "owner-1", requestedBy: "calendar", action: "schedule_event",
+    payload: {}, reason: "   ", expiresAt: "2099-01-01T00:00:00.000Z",
+  }))
+  try Effect.try(() => assert.strictEqual(refused.reason, "invalid"))
+  const accepted = try queue.request({
+    id: "req-2", subjectUserId: "owner-1", requestedBy: "calendar", action: "schedule_event",
+    payload: {}, reason: "Dentist moved to Friday", expiresAt: "2099-01-01T00:00:00.000Z",
+  })
+  try Effect.try(() => assert.strictEqual(accepted.id, "req-2"))
+})
