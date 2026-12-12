@@ -83,7 +83,7 @@ async function ensureOwnerReadAccess(
 }
 
 function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
-  switch (value?.toLowerCase()) {
+  switch (value?.trim().toLowerCase()) {
     case "user": return "user"
     case "drive": return "drive"
     case "alldrives": return "allDrives"
