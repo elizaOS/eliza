@@ -1,0 +1,20 @@
+// spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { WalletOperation, WalletRequestRow, WalletSpendRoom } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a wallet request, operation, or spend room naming nothing or counting units in a non-canonical form (spec/wallet/requests.md, "A request waits with the exact terms it was asked with")', effect () => {
+  const row = { id: 1, family: "evm", asset: "native", symbol: "ETH", recipient: "0xabc", amount: "1.5", asker: "owner" }
+  const operation = { intentId: "intent-1", family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000", recipient: "0xabc", maximumFee: "10", reservedAt: 1000, status: "pending", operationRef: "op-1" }
+  const room = { service: "pay", family: "evm", chainId: "1", asset: "native", spentToday: "0", reservedToday: "1000", remaining: { globalRequest: "10", serviceRequest: "10", globalDay: "100", serviceDay: "100" }, autonomousTradesToday: 0 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(WalletRequestRow)(row)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletRequestRow)({ ...row, asset: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletRequestRow)({ ...row, recipient: "" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletOperation)(operation)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletOperation)({ ...operation, atomicUnits: "001000" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletOperation)({ ...operation, operationRef: " " })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletSpendRoom)(room)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(WalletSpendRoom)({ ...room, spentToday: "x" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(WalletSpendRoom)({ ...room, service: " " })._tag, "None")
+  })
+})

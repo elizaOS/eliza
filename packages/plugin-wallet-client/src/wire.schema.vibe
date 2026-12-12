@@ -1,4 +1,7 @@
 // spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+const PresentText = Schema.String.check(Schema.isPattern(/\S/))
+const CanonicalCount = Schema.String.check(Schema.isPattern(/^(?:0|[1-9][0-9]*)$/))
+
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -96,20 +99,20 @@ export schema WalletHoldings {
 
 export schema WalletAsk {
   readonly family: WalletFamilyName
-  readonly account?: string
+  readonly account?: PresentText
   readonly token?: string
-  readonly recipient: string
+  readonly recipient: PresentText
   readonly amount: string
-  readonly service?: string
+  readonly service?: PresentText
 }
 
 export schema WalletRequestRow {
   readonly id: number
   readonly family: WalletFamilyName
-  readonly account?: string
-  readonly asset: string
+  readonly account?: PresentText
+  readonly asset: PresentText
   readonly symbol: string
-  readonly recipient: string
+  readonly recipient: PresentText
   readonly amount: string
   readonly asker: "owner" | "agent"
 }
@@ -154,31 +157,31 @@ export schema WalletReview {
 
 export schema WalletDecision {
   readonly decision: "approve" | "decline"
-  readonly intentId?: string
-  readonly commitment?: string
+  readonly intentId?: PresentText
+  readonly commitment?: PresentText
 }
 
 export schema WalletSwitch {
   readonly on: boolean
 }
 
-export schema WalletDecided = { readonly status: "declined" } | { readonly status: "submitted" | "unresolved"; readonly operationRef: string }
+export schema WalletDecided = { readonly status: "declined" } | { readonly status: "submitted" | "unresolved"; readonly operationRef: PresentText }
 
 export schema WalletOperation {
-  readonly intentId: string
+  readonly intentId: PresentText
   readonly family: WalletFamilyName
-  readonly account?: string
-  readonly chainId: string
-  readonly asset: string
+  readonly account?: PresentText
+  readonly chainId: PresentText
+  readonly asset: PresentText
   readonly symbol: string
   readonly decimals: number
-  readonly atomicUnits: string
-  readonly recipient: string
-  readonly maximumFee: string
+  readonly atomicUnits: CanonicalCount
+  readonly recipient: PresentText
+  readonly maximumFee: CanonicalCount
   readonly reservedAt: number
   readonly status: "notSent" | "pending" | "confirmed" | "failed"
-  readonly operationRef: string
-  readonly service?: string
+  readonly operationRef: PresentText
+  readonly service?: PresentText
 }
 
 export schema WalletActivity {
@@ -186,19 +189,19 @@ export schema WalletActivity {
 }
 
 export schema WalletSpendLimits {
-  readonly globalRequest: string
-  readonly serviceRequest: string
-  readonly globalDay: string
-  readonly serviceDay: string
+  readonly globalRequest: CanonicalCount
+  readonly serviceRequest: CanonicalCount
+  readonly globalDay: CanonicalCount
+  readonly serviceDay: CanonicalCount
 }
 
 export schema WalletSpendRoom {
-  readonly service: string
+  readonly service: PresentText
   readonly family: WalletFamilyName
-  readonly chainId: string
-  readonly asset: string
-  readonly spentToday: string
-  readonly reservedToday: string
+  readonly chainId: PresentText
+  readonly asset: PresentText
+  readonly spentToday: CanonicalCount
+  readonly reservedToday: CanonicalCount
   readonly remaining: WalletSpendLimits
   readonly autonomousTradesToday: number
 }
@@ -230,40 +233,40 @@ export schema WalletOperationPreviewRequest {
   readonly backend: WalletBackendKind
   readonly operation: WalletOperationKind
   readonly intentMode: WalletPreviewMode
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
-  readonly atomicUnits: string
-  readonly service?: string
-  readonly outputAsset?: string
-  readonly minimumOutputUnits?: string
+  readonly account: PresentText
+  readonly recipient: PresentText
+  readonly asset: PresentText
+  readonly atomicUnits: CanonicalCount
+  readonly service?: PresentText
+  readonly outputAsset?: PresentText
+  readonly minimumOutputUnits?: CanonicalCount
   readonly quoteExpiresAt?: number
   readonly slippageBps?: number
-  readonly destinationChainId?: string
+  readonly destinationChainId?: PresentText
   readonly governanceCalldata?: string
-  readonly poolId?: string
+  readonly poolId?: PresentText
   readonly tickRange?: string
-  readonly positionId?: string
-  readonly venueId?: string
+  readonly positionId?: PresentText
+  readonly venueId?: PresentText
   readonly venueInstructions?: string
 }
 
 export schema WalletOperationPreviewResponse {
-  readonly intentId: string
-  readonly commitment: string
+  readonly intentId: PresentText
+  readonly commitment: PresentText
   readonly family: WalletFamilyName
-  readonly chainId: string
+  readonly chainId: PresentText
   readonly backend: WalletBackendKind
   readonly operation: WalletOperationKind
   readonly intentMode: WalletPreviewMode
-  readonly account: string
-  readonly recipient: string
-  readonly asset: string
-  readonly atomicUnits: string
-  readonly venueId: string
+  readonly account: PresentText
+  readonly recipient: PresentText
+  readonly asset: PresentText
+  readonly atomicUnits: CanonicalCount
+  readonly venueId: PresentText
   readonly observedAt: number
   readonly quoteUntil: number
-  readonly maximumFee: string
+  readonly maximumFee: CanonicalCount
   readonly simulationOk: boolean
   readonly requiresReview: boolean
 }
