@@ -445,7 +445,7 @@ export effect function decodeHealthConnectorPayload(
       const decoded = decodeRawPayload(payload)
       if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
       const subjectId = ownerId.trim()
-      const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId))
+      const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId && event.sourceId.trim() !== ""))
       const derivedScreen = screenEvents.flatMap((event) => {
         const obs = screenEventToObservation(event)
         return obs === undefined ? [] : [obs]

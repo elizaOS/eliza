@@ -9,6 +9,7 @@ import {
   decodeAppleHealthPayload,
   decodeGoogleFitPayload,
   decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
   healthPlugin,
   healthSummaryAction,
   healthSummaryProvider,
@@ -285,6 +286,23 @@ describe("Health connectors, interval summaries, and screen-time classification 
         InactivityPlaceholder: 1,
         UnconfirmedUse: 1,
       })
+    })
+  })
+
+  it.effect("Raw ingest drops a screen event with a blank source (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: " ", fromMs: 1000, untilMs: 3000, appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 3000, untilMs: 6000, appId: "com.example.notes", foreground: true },
+      ],
+    })
+    const breakdown = screenBreakdown(ownerId, { fromMs: 1000, untilMs: 10_000 }, batch.screenEvents)
+    try Effect.try(() => {
+      assert.deepStrictEqual(batch.screenEvents.map((event) => event.sourceId), ["ios"])
+      assert.strictEqual(batch.observations.length, 1)
+      assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+      assert.strictEqual(breakdown.excludedCount, 0)
+      assert.strictEqual(breakdown.activeMs, 3000)
     })
   })
 
