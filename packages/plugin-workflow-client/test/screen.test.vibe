@@ -11,7 +11,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
-  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
+  PromptRun, PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
   WorkflowsBuilder, WorkflowsGenerate, WorkflowsRequest, WorkflowsDraftDevice, DraftWords, draftWords, builderJob, generateJob, describeDraft, adoptGeneratedDraft, followAdding, backDraft, renameDraft,
 } from "../src/screen/index.vibe"
 
@@ -930,4 +930,10 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.hour, 7)
     assert.equal(finalState.minute, 30)
   }
+})
+
+it.effect('Refuse a prompt run that finishes before it starts or at a negative instant (spec/workflow/screen/runs.md, "Story: See how a workflow ran")', effect () => {
+  assert.equal(Schema.decodeUnknownOption(PromptRun)({ startedAt: 100, finishedAt: 200, status: "success" })._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(PromptRun)({ startedAt: 200, finishedAt: 100, status: "success" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(PromptRun)({ startedAt: -100, finishedAt: -50, status: "success" })._tag, "None")
 })
