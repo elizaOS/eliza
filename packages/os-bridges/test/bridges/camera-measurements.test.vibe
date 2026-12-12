@@ -1,0 +1,28 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const device = (patch: Record<string, unknown>) => ({
+  devices: [{ deviceId: "back", label: "Camera 0", direction: "back", hasFlash: true, hasZoom: true, maxZoom: 8, supportedResolutions: [{ width: 1920, height: 1080 }], supportedFrameRates: [30], ...patch }],
+})
+
+effect function refusedDevices(reply: unknown) {
+  const client = cameraClient({ getDevices: async () => reply } as never)
+  const { cause } = try flip(tryPromise(() => client.getDevices()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+effect function refusedVideo(reply: unknown) {
+  const client = cameraClient({ stopRecording: async () => reply } as never)
+  const { cause } = try flip(tryPromise(() => client.stopRecording()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.live("Camera measurements are ones a camera can report (spec/os/android/camera.md, \"Story: See the live view I opened\")", () => effect {
+  assert.strictEqual(try refusedDevices(device({ supportedResolutions: [{ width: -1920, height: 0 }] })), "malformed")
+  assert.strictEqual(try refusedDevices(device({ supportedFrameRates: [-30] })), "malformed")
+  assert.strictEqual(try refusedDevices(device({ maxZoom: 0.5 })), "malformed")
+  assert.strictEqual(try refusedVideo({ path: "/tmp/v.mp4", duration: -5, width: 1920, height: 1080, fileSize: -1, mimeType: "video/mp4" }), "malformed")
+  const client = cameraClient({ getDevices: async () => device({}) } as never)
+  assert.strictEqual((try promise(() => client.getDevices())).devices[0]?.maxZoom, 8)
+})
