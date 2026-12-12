@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -39,6 +40,15 @@ export interface BuiltApk {
 const ELF_MACHINE: Readonly<Record<NativeAbi, number>> = { "arm64-v8a": 183, x86_64: 62 };
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+export function capacitorDependencies(): string {
+  const require = createRequire(import.meta.url);
+  const android = require.resolve("@capacitor/android/package.json");
+  if (createRequire(android).resolve("@capacitor/core/package.json") !== require.resolve("@capacitor/core/package.json")) {
+    throw new Error("The consumer must use the same Capacitor core as its Android module");
+  }
+  return path.resolve(android, "../../..");
+}
 
 export function androidTools(environment: NodeJS.ProcessEnv = process.env): AndroidTools {
   const tools = installedAndroidTools(environment);
