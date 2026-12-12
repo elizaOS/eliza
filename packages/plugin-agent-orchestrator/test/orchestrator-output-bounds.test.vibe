@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { estimateTokensFromChars, readOutputArtifactSlice, storeOutputArtifact, truncateBounded } from "../src/optimization.vibe"
+
+it('Bound output truncation by whole finite counts (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', () => {
+  assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+  assert.strictEqual(estimateTokensFromChars(Number.POSITIVE_INFINITY), 0)
+  assert.isTrue(estimateTokensFromChars(35) > 0)
+  const empty = storeOutputArtifact("")
+  assert.strictEqual(empty.totalLines, 0)
+  assert.strictEqual(readOutputArtifactSlice(empty.ref).totalLines, 0)
+  const stored = storeOutputArtifact("a\nb\nc")
+  assert.strictEqual(readOutputArtifactSlice(stored.ref, Number.NaN, Number.NaN).text, "a\nb\nc")
+  assert.strictEqual(readOutputArtifactSlice(stored.ref, 0.9, 1.9).text, "a")
+  const truncated = truncateBounded("a\nb\nc", "head", Number.NaN, Number.NaN)
+  assert.strictEqual(truncated.text, "a\nb\nc")
+  assert.strictEqual(truncated.truncated, false)
+})

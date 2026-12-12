@@ -57,9 +57,11 @@ export function readOutputArtifactSlice(
 ): { readonly found: boolean; readonly text: string; readonly totalLines: number; readonly nextOffset: number } {
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
-  const lines = artifact.content.split("\n")
-  const start = Math.max(0, Math.min(offsetLine, lines.length))
-  const end = Math.min(lines.length, start + Math.max(1, limitLines))
+  const lines = artifact.content.length === 0 ? [] : artifact.content.split("\n")
+  const offset = Number.isFinite(offsetLine) ? Math.floor(offsetLine) : 0
+  const limit = Number.isFinite(limitLines) ? Math.floor(limitLines) : DEFAULT_MAX_OUTPUT_LINES
+  const start = Math.max(0, Math.min(offset, lines.length))
+  const end = Math.min(lines.length, start + Math.max(1, limit))
   return {
     found: true,
     text: lines.slice(start, end).join("\n"),
@@ -69,7 +71,7 @@ export function readOutputArtifactSlice(
 }
 
 export function estimateTokensFromChars(chars: number): number {
-  if (chars <= 0) return 0
+  if (!Number.isFinite(chars) || chars <= 0) return 0
   return Math.ceil(chars / 3.5)
 }
 
@@ -83,8 +85,8 @@ export function truncateBounded(
   maxLines = DEFAULT_MAX_OUTPUT_LINES,
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(256, Math.min(maxBytes, PI_HARD_MAX_BYTES))
+  const clampedLines = Math.max(1, Math.min(Number.isFinite(maxLines) ? Math.floor(maxLines) : DEFAULT_MAX_OUTPUT_LINES, PI_HARD_MAX_LINES))
+  const clampedBytes = Math.max(256, Math.min(Number.isFinite(maxBytes) ? Math.floor(maxBytes) : DEFAULT_MAX_OUTPUT_BYTES, PI_HARD_MAX_BYTES))
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -181,7 +183,8 @@ export function compactContextWindow(args: {
     return { compacted: false, text: joined, estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
+  const retain = args.retainTailTurns !== undefined && Number.isFinite(args.retainTailTurns) ? Math.floor(args.retainTailTurns) : 3
+  const keepCount = Math.max(1, Math.min(retain, args.turns.length))
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0
