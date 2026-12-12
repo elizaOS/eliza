@@ -79,8 +79,14 @@ const SHORTID_MAP_PATH = joinPath(HERE, "short-id-plugin-map.json")
 
 effect function collectClaimMap(entries: RegistryEntry[], label: string, claimedKeys: (entry: RegistryEntry) => Iterable<string>) {
   const map = new Map<string, string>()
+  const byNpmName = new Map<string, string>()
   for (const e of entries) {
     if (!e.npmName) continue
+    const owner = byNpmName.get(e.npmName)
+    if (owner !== undefined && owner !== e.id) {
+      throw new RegistryClaimConflict({ message: `[registry/generate] duplicate npmName "${e.npmName}" claimed by both ${owner} and ${e.id}` })
+    }
+    byNpmName.set(e.npmName, e.id)
     for (const key of claimedKeys(e)) {
       const existing = map.get(key)
       if (existing && existing !== e.npmName) {
