@@ -67,9 +67,23 @@ export effect function changeTodos(input: unknown, message: Memory) {
     const trimmedTarget = targetText?.trim()
     const digits = trimmedTarget === undefined ? undefined : /^t-(\d+)$/u.exec(trimmedTarget)?.[1]
     const parsedId = Number(digits)
-    const todoId = digits === undefined ? 0 : Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : -1
-    const reference = todoId > 0 ? `t-${todoId}` : trimmedTarget
+    let todoId = digits === undefined ? 0 : Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : -1
+    let reference = todoId > 0 ? `t-${todoId}` : trimmedTarget
+    const literal = todoId > 0 ? before.todos.filter((todo) => todo.content === trimmedTarget && todo.todoId !== todoId) : []
+    const referenced = todoId > 0 ? before.todos.filter((todo) => todo.todoId === todoId) : []
+    if (literal.length > 0 && referenced.length === 0) {
+      todoId = 0
+      reference = trimmedTarget
+    }
     const keyOf = (selector: string) => `${messageId}:${request.op}${todoId === 0 ? "" : "-ref"}:${selector}`
+    if (literal.length > 0 && referenced.length > 0 && targetText !== undefined) {
+      const candidates = [...referenced, ...literal]
+      return {
+        success: false, effectReceipts: [unchangedReceipt({ operation: `todo.${request.op}`, kind: "todo", id: targetText, key: `${messageId}:${request.op}:${targetText}`, at }, "ambiguous")],
+        text: `${candidates.length} to-dos match "${targetText}", so nothing was changed. Which one did you mean: ${candidates.map((todo) => `"${todo.content}" (t-${todo.todoId})`).join(", ")}?`,
+        data: { outcome: "ambiguous", candidates: candidates.map((todo) => todo.todoId), awaitingUserInput: true },
+      } satisfies ActionResult
+    }
     const named = trimmedTarget === undefined || todoId !== 0 ? [] : namedTexts(before, trimmedTarget, keyOf(trimmedTarget))
     if (targetText !== undefined && named.length > 1) {
       const candidates = before.todos.filter((todo) => named.includes(todo.content))
