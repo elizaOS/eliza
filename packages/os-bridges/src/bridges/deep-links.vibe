@@ -19,7 +19,10 @@ import { deepLinksPlugin } from capacitor
 export { deepLinksPlugin }
 
 const PLUGIN = "ElizaDeepLinks"
-const Receipt = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("LinkReceipt"))
+// Delivery captures one step per receipt number, so an unbounded receipt from the
+// native slot would loop capturing effectively forever; a million followed links
+// in one install is already far past any real count.
+const Receipt = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000000 })).pipe(Schema.brand("LinkReceipt"))
 const Link = Schema.Struct({ receipt: Receipt, url: Schema.String.check(Schema.isPattern(/^\S(?:[^\r\n]*\S)?$/)) })
 const Pending = Schema.Struct({ link: Schema.NullOr(Link) })
 schema Cleared { cleared: boolean }

@@ -1,0 +1,14 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+it.effect("a followed-link receipt past the bound is refused instead of captured step by step (spec/os/android/deepLinks.md, 'Story: Open the link I followed exactly once, even across a cold start')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const client = (receipt: number) => deepLinksClient(async () => "LinkApplied", { pending: async () => ({ link: { receipt, url: "https://links.example.test/open" } }), acknowledge: async () => ({ cleared: true }), addListener: async () => ({ remove: async () => undefined }) } as never)
+    assert.strictEqual(try promise(() => failureOf(client(1000001).poll())), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(client(1000000000).poll())), "MalformedReply")
+    const ok = client(1)
+    try promise(() => ok.poll())
+    assert.deepStrictEqual((try promise(() => ok.state())).waiting, [1])
+  })
