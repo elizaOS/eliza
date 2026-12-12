@@ -1,0 +1,36 @@
+Gradle plugin aliases and story receipt inputs
+VibeStack d25754f to 6e62aff
+pnpm --filter vibestack test src/qa/test/polyglot.test.ts --maxWorkers=1
+Before
+AssertionError: expected { args: [ …(4) ], …(2) } to match object { args: [ …(4) ], …(1) }
+AssertionError: expected { story: { …(21) }, …(9) } to match object { status: 'stale', selected: true }
+Tests  2 failed | 35 skipped (37)
+AssertionError: expected { args: [ ':data:test', …(3) ], …(2) } to match object { args: [ …(4) ], …(1) }
+Tests  1 failed | 1 passed | 35 skipped (37)
+After
+Test Files  1 passed (1)
+Tests  21 passed | 16 skipped (37)
+pnpm --filter vibestack test src/qa/test/qa.test.ts --maxWorkers=1
+Test Files  1 passed (1)
+Tests  43 passed (43)
+
+Nested Java project, Gradle 8.13, JDK 21, local JUnit 4.13.2
+Set test.systemProperty flag from libs.versions.sample.get(). The named unit test checks the value against 1.
+First invocation uses 1. A second QA plan reuses the passing result. Edit only the catalog to 2, replan and run, then restore 1.
+cited [ 'buildcheck/lib/src/test/java/sample/FlagTest.java' ] task [ ':lib:test', '--rerun', '--tests', 'sample.FlagTest.checkFlag' ]
+BUILD SUCCESSFUL in 51s
+warm cached
+catalog version edit stale true
+FlagTest > checkFlag FAILED
+    org.junit.ComparisonFailure at FlagTest.java:6
+BUILD FAILED in 44s
+restored cached
+
+Bundled copy in Eliza, before on 6f806f247c
+pnpm exec vitest run vibestack/qa/test --maxWorkers=1
+AssertionError: expected { args: [ …(4) ], …(2) } to match object { args: [ …(4) ], …(1) }
+AssertionError: expected { story: { …(21) }, …(9) } to match object { status: 'stale', selected: true }
+Tests  2 failed | 33 skipped (35)
+After
+Test Files  2 passed (2)
+Tests  68 passed | 15 skipped (83)

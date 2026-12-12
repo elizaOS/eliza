@@ -1,0 +1,259 @@
+Eliza coding workers and task storage, pass 13
+
+Isolated file descriptor exhaustion under Node 26.13.0
+Before e66afacbb3, after bdef82a675.
+
+Before foreground
+descriptors opened 117 EMFILE
+TypeError: Cannot read properties of undefined (reading 'end')
+After
+mode foreground v26.13.0
+descriptors opened 117 EMFILE
+command {
+  outcome: 'spawn_failed',
+  exitCode: -1,
+  stdout: '',
+  stderr: 'spawn /bin/sh EMFILE',
+  timedOut: false,
+  signal: null,
+  errorCode: 'EMFILE'
+}
+recovered recovered
+
+Before background
+descriptors opened 117 EMFILE
+TypeError: Cannot read properties of undefined (reading 'setEncoding')
+After
+mode background v26.13.0
+descriptors opened 117 EMFILE
+status exited exit 1 stderr spawn /bin/sh EMFILE write false kill false
+recovered recovered
+
+Before abort
+descriptors opened 117 EMFILE
+TypeError: Cannot read properties of undefined (reading 'end')
+After
+mode abort v26.13.0
+descriptors opened 117 EMFILE
+command {
+  outcome: 'cancelled',
+  exitCode: -1,
+  stdout: '',
+  stderr: '',
+  timedOut: false,
+  signal: null,
+  errorCode: 'ABORT_ERR'
+}
+recovered recovered
+
+Compiled native ACP transport
+Node 26 with the same hard limit, a new session and /bin/cat as the target process.
+After exhausting 117 descriptors, initialization failed with EMFILE, cleanup confirmed, remaining sessions 0
+
+Reproduction
+cd packages/plugin-coding-tools
+for mode in foreground background abort; do 
+  (ulimit -n 128 && ulimit -Hn 128 && node --import vibelang/register --input-type=module -e 'import { openSync, closeSync } from "node:fs"
+import assert from "node:assert/strict"
+import { AgentRuntime } from "@elizaos/core"
+import { runShellProcessNode, BackgroundShellService } from "./src/services/services.vibe"
+const cwd = process.cwd()
+const service = new BackgroundShellService(new AgentRuntime({character:{name:"CodingToolsTest",bio:[]},settings:{},logLevel:"fatal"}))
+const conversationId = "emfile"
+const fds = []
+let errno
+const mode = process.argv[1]
+const abort = new AbortController()
+console.log("mode",mode,process.version)
+let pending, target, write, stop
+try {
+  try {
+    while (fds.length<160) fds.push(openSync("/dev/null","r"))
+  } catch (err) { errno = err.code }
+  assert.equal(errno,"EMFILE")
+  if (mode === "background") {
+    const bg = service.startSession({conversationId,command:":",cwd})
+    target = {conversationId,handle:bg.snapshot.handle}
+    write = service.write({...target,stdin:"x"})
+    stop = service.kill(target)
+  } else {
+    pending = runShellProcessNode(":",{cwd,timeoutMs:3000,signal:abort.signal})
+    if(mode==="abort") abort.abort()
+  }
+} finally {
+  fds.forEach(closeSync)
+  console.log("descriptors opened",fds.length,errno)
+}
+if (mode==="background") {
+  await new Promise(resolve=>setImmediate(resolve))
+  const result = service.poll(target).result
+  console.log("status",result.snapshot.status,"exit",result.snapshot.exitCode,"stderr",result.stderr.text,"write",write.ok,"kill",stop.ok)
+  assert.equal(result.snapshot.status,"exited")
+  assert.equal(result.snapshot.exitCode,1)
+  assert.match(result.stderr.text,/EMFILE/)
+  assert.equal(write.ok,false)
+  assert.equal(stop.ok,false)
+} else {
+  const result = await pending
+  console.log("command",result)
+  assert.equal(result.outcome,mode==="abort"?"cancelled":"spawn_failed")
+  assert.equal(result.errorCode,mode==="abort"?"ABORT_ERR":"EMFILE")
+}
+const recovered = await runShellProcessNode("printf recovered",{cwd,timeoutMs:3000})
+assert.equal(recovered.stdout,"recovered")
+console.log("recovered",recovered.stdout)
+await service.stop()' "$mode")
+done
+
+Native ACP, inherited stderr after exit 42
+pnpm -C packages/plugin-agent-orchestrator test test/orchestrator.test.vibe --maxWorkers=1 -t "Live stdio ACP subprocess|A real ACP agent process"
+Before e66afacbb3
+AssertionError: expected 1 to equal +0
+After bdef82a675
+Test Files  1 passed (1)
+Tests  2 passed | 15 skipped (17)
+
+Task storage, before 1baffba261 with the expanded journey
+pnpm -C packages/plugin-agent-orchestrator test test/orchestrator.test.vibe --maxWorkers=1 -t "Durable 9-status"
+The comparison includes the failure code, unsaved title, forked title, interrupted review evidence and a direct pass after interruption.
+- Expected
++ Received
+
+  [
+-   "TASK_STORE_FAILED",
+-   undefined,
+-   undefined,
+-   undefined,
+-   undefined,
++   "MISSING_EVIDENCE",
++   "Create while disk is unavailable",
++   "Migrate auth (fork)",
++   true,
++   "done",
+  ]
+
+Intermediate state after archiving a review with no verdict
+AssertionError: expected { taskId: 'task-id', …(3) } to equal undefined
+The final journey checks both interrupted and successfully validated archives, and verifies recovery from an unavailable store through a file reload.
+
+At 1baffba261
+pnpm -C packages/plugin-agent-orchestrator test --maxWorkers=1
+Test Files  6 passed (6)
+Tests  81 passed (81)
+pnpm -C packages/plugin-coding-tools test --maxWorkers=1
+Test Files  6 passed (6)
+Tests  90 passed (90)
+
+node vibestack/spec.ts qa run --changed --base e66afacbb3 --story codingtools --no-cache --json
+PASS spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"
+PASS spec/codingTools/index.md, "Story: Read and edit my authorized project files"
+PASS spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
+PASS spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"
+PASS spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+PASS spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"
+
+node vibestack/spec.ts qa run --changed --base e66afacbb3 --story agentorchestrator --no-cache --json
+PASS spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+PASS spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"
+PASS spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
+PASS spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
+PASS spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+
+POSIX process groups were tested. Windows direct-child behavior and deliberately detached descendants remain outside this evidence.
+
+QA timeout cleanup on POSIX, VibeStack 5eb311b to c924030
+pnpm --filter vibestack test src/qa/test/polyglot.test.ts --maxWorkers=1 -t "uses the nested Gradle wrapper"
+Before. A worker ignoring SIGTERM wrote its marker after the batch timed out.
+AssertionError: expected true to be false // Object.is equality
+After. Exit code 124 and no late marker.
+Test Files  1 passed (1)
+Tests  1 passed | 36 skipped (37)
+detached false leader close [ 0, null ] late write false
+detached true leader close [ 0, null ] late write false
+The scheduling change preserves the recorded answer digest and ANSWERS = 2. The original digest test passed.
+The POSIX snapshot can include separate groups present at timeout. It cannot recover already reparented workers outside the group. Windows stops the direct child.
+Eliza port. pnpm exec vitest run vibestack/qa/test --maxWorkers=1
+Test Files  2 passed (2)
+Tests  68 passed | 15 skipped (83)
+The Android QA batch exceeded 300 s. The following result is a direct rerun only.
+pnpm -C packages/os test test/consumer-host.test.vibe -t "Reject retired call updates" --maxWorkers=1
+BUILD SUCCESSFUL in 4m 20s
+104 actionable tasks: 104 executed
+Test Files  1 passed (1)
+Tests  1 passed | 3 skipped (4)
+
+Clean installation on Node 26 and pnpm 10.24.0
+pnpm install --frozen-lockfile
+node vibestack/spec.ts tasks build --concurrency=2
+Before e0bf04e074. Repeated warnings per package, counted by distinct destination.
+eliza-agent 22 distinct paths missing after installation and build
+eliza-os 2 distinct paths missing after installation and build
+pnpm -C packages/plugin-coding-tools exec eliza-agent smoke --state <private-dir>
+Before. Command was unavailable. With a direct source invocation and a long state directory, the listener returned EINVAL and exit code 70.
+After 5a82791646. The prior host dist directory was absent when pnpm linked the workspace commands.
+distinct 22 missing 0 executable 22
+targeting workspace entry 22
+ Tasks:    101 successful, 101 total
+Cached:    4 cached, 101 total
+combined CLI matches source
+Source, compiled and integrated CLI emitted identical JSON. Loaded 13 plugins, registered 6 actions.
+pnpm -C packages/agent-host test test/bundle-smoke.test.vibe --maxWorkers=1
+Test Files  1 passed (1)
+Tests  3 passed (3)
+Separately, at 8dab601c0c the full QA story includes bundle.test.vibe and failed at the 300 s batch deadline. A Node process and its compiler were still alive. Both were stopped.
+
+OS launcher at b460bbf817
+Run pnpm install --frozen-lockfile before building packages/os, then pnpm -C packages/<consumer> exec eliza-os without arguments. Expect usage and exit 2. Run pnpm -C packages/os build and inspect pnpm -C packages/os pack.
+plugin-native-photo-graph exit 2
+plugin-native-safari-extension exit 2
+dist exit 2
+{ 'eliza-os': './dist/src/cli.js' }
+-rwxr-xr-x  0 0      0       23661 Oct 26  1985 package/dist/src/cli.js
+#!/usr/bin/env node
+
+Vite input in the agent source build
+At 8dab601c0c the worker waited in SyncProcessRunner while the compiler waited in read on a pipe. At 5a82791646 the unchanged QA deadline still stopped both bundle test files. The process group was empty after timeout. Neither run established a passing QA receipt.
+The source file was agent__client__runtimeClient.effect.vibe. Of 50 alternating pairs (pipe and regular input), every call returned the same output. No standalone hang was observed.
+12 file comparisons 57944 939197 128a5401798284
+UTF8 input, compiler launch error and percent escape passed
+remaining entries 0
+The plugin patch is pinned in the Eliza lockfile. All resolved package versions stayed the same. The host build, typecheck and lint passed.
+
+Privacy branch build. Before 7c931b6d86, after 0111971844
+@elizaos/plugin-elizacloud:build: src/models.vibe(94,82): error TS2304: Cannot find name 'bytesToBase64'.
+node vibestack/spec.ts tasks build --filter=@elizaos/plugin-elizacloud... --concurrency=2
+Tasks:    9 successful, 9 total
+Cached:    1 cached, 9 total
+pnpm -C packages/plugin-elizacloud test --maxWorkers=1
+Test Files  2 passed (2)
+Tests  24 passed (24)
+Both Cloud stories passed through the QA runner on the changed package.
+
+Standalone source bundle test after the compiler transport change
+pnpm -C packages/agent-host test test/bundle.test.vibe -t "A build from the source root ships" --maxWorkers=1
+Test Files  1 passed (1)
+Tests  1 passed | 6 skipped (7)
+The story boots the product plugin, checks the emitted byte inventory and registry, then changes the entry and expects manifest verification to refuse it. The deprecated inline imports warning was absent.
+
+Integrated tree at 91b8e07a0b (same files as 5eeedbfd24). Both output directories removed before install.
+pnpm install --offline --frozen-lockfile
+node vibestack/spec.ts tasks build --concurrency=2
+distinct 24 missing 0 executable 24
+targeting workspace entry 22
+OS source 2
+Tasks:    101 successful, 101 total
+Cached:    4 cached, 101 total
+An overlapping bundle QA attempt could not resolve the agent declarations while they were being rebuilt. It did not execute the test and is excluded from passing results.
+
+Speech session rate window, Eliza #42293
+The log at 6aad61c836 crossed from 06:12:59 to 06:13:00. Expected 200, 429, 429. Received 200, 200, 200. The full run was stopped after this assertion failed.
+Holding the whole clock fixed caused SessionClosed for a newer live ticket. The final change holds time only during the quota setup and requests, with the original assertion intact.
+pnpm -C packages/cloud-worker test test/cloud.test.vibe -t 'Carry consent across the cache handoff' --maxWorkers=1
+Test Files  1 passed (1)
+Tests  1 passed | 84 skipped (85)
+ESLint and package typecheck including the deployment configuration passed.
+
+Integrated bundle QA after all build tasks passed on the tree shared by 5eeedbfd24 and 91b8e07a0b
+node vibestack/spec.ts qa run --no-cache --changed --base 5a82791646c9fffbf434915565d12320f1f9b21e --story 'Ship one agent bundle whose contents and actions are known' --json
+Files: packages/agent-host/test/bundle-smoke.test.vibe, packages/agent-host/test/bundle.test.vibe
+Vitest batch timed out after 300 seconds. Total including planning and cleanup was 400967 ms. No passing receipt. No surviving process in the original test process group.
