@@ -113,10 +113,10 @@ export effect function ownerWords(message: Memory): string!! {
 }
 
 export function searchWorkflows<View extends WorkflowView>(workflows: readonly View[], query: string): View[] {
-  const terms = normalizeWorkflowName(foldLatinMarks(query))
+  const terms = [...new Set(normalizeWorkflowName(foldLatinMarks(query))
     .split(/\s+/)
     .map((term) => term.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
-    .filter((term) => term !== "")
+    .filter((term) => term !== ""))]
   return workflows
     .map((workflow) => {
       const haystack = normalizeWorkflowName(foldLatinMarks(`${workflow.name} ${workflow.description}`))

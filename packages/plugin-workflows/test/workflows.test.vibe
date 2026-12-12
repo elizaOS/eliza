@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { searchWorkflows } from "../src/request.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2225,6 +2226,8 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
   const genericList = try askContext("list my workflows")
   const deictic = try askContext("pause that automation")
   const unfiltered = try askContext("taco night")
+  const view = (id: string, name: string) => ({ id, name, description: "", active: true, versionId: "v1", createdAt: "", updatedAt: "", removed: false, origin: "test", steps: [] })
+  const ranked = searchWorkflows([view("z-summary", "Summary"), view("a-drafts", "Drafts"), view("m-both", "Summary drafts")], "summary summary drafts").map(({ id }) => id)
   try check(() => assert.deepStrictEqual({
     plain: pickNames(plain),
     punctuated: pickNames(punctuated),
@@ -2233,6 +2236,7 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     genericList: [genericList.values?.hasWorkflows, pickNames(genericList), genericList.text?.includes('action="list"'), genericList.text?.includes("keyword filter")],
     deictic: [deictic.values?.hasWorkflows, pickNames(deictic), deictic.text?.includes('action="list"')],
     unfiltered: [unfiltered.values?.hasWorkflows, pickNames(unfiltered)],
+    ranked,
   }, {
     plain: ["Taco Night Prep"],
     punctuated: ["Taco Night Prep"],
@@ -2241,5 +2245,6 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     genericList: [false, [], true, true],
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
+    ranked: ["m-both", "a-drafts", "z-summary"],
   }))
 })
