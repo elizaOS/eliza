@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/document.md, "A tab reserves an identity only in the session the host bound"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../src/bridges/tab-host.vibe"
+
+it.effect("a tab session names itself plainly and its limit stays within the native cap (spec/os/browser/tabHost/document.md, 'A tab reserves an identity only in the session the host bound')", () =>
+  effect {
+    const reasonOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "reason" in failure ? String(failure.reason) : String(failure))
+    assert.strictEqual(try promise(() => reasonOf(new BrowserTabSession({ session: "   " }).ensure("tab1", false, async () => undefined))), "invalid-session")
+    assert.strictEqual(try promise(() => reasonOf(new BrowserTabSession({ session: "a:b" }).ensure("tab1", false, async () => undefined))), "invalid-session")
+    assert.strictEqual(try promise(() => reasonOf(new BrowserTabSession({ session: "s1", maxTabs: 17 }).ensure("tab1", false, async () => undefined))), "invalid-tab-limit")
+    assert.strictEqual(try promise(() => reasonOf(new BrowserTabSession({ session: "s1", maxTabs: 1000000 }).ensure("tab1", false, async () => undefined))), "invalid-tab-limit")
+    try promise(() => new BrowserTabSession({ session: "s1", maxTabs: 16 }).ensure("tab1", false, async () => undefined))
+  })
