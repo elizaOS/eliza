@@ -23,13 +23,18 @@ export error CloudModelFailed { stage: string; status: number; detail: string }
 
 module node {
   /** @throws {never} */
+  export function bytesToBase64(bytes: Uint8Array): string {
+    return Buffer.from(bytes).toString("base64")
+  }
+
+  /** @throws {never} */
   export function audioUploadForm(bytes: Uint8Array, mimeType: string, filename: string): FormData {
     const form = new FormData()
     form.append("audio", new Blob([Uint8Array.from(bytes)], { type: mimeType }), filename)
     return form
   }
 }
-import { audioUploadForm } from node
+import { audioUploadForm, bytesToBase64 } from node
 
 schema EmbeddingDatum {
   readonly embedding: readonly number[]
