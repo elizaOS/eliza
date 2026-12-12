@@ -76,7 +76,7 @@ public final class CredentialPolicy {
     NO_REASON("NoReason"), GRANT_REQUIRED("GrantRequired"), UNSUPPORTED_FIELD("UnsupportedField"),
     CREDENTIAL_EXPIRED("CredentialExpired"), CREDENTIAL_REVOKED("CredentialRevoked"), CREDENTIAL_UNKNOWN("CredentialUnknown"),
     CHALLENGE_LOCKED("ChallengeLocked"), GOOGLE_ACCOUNT_CHANGED("GoogleAccountChanged"), ACCOUNT_INACTIVE("AccountInactive"),
-    CAPABILITY_MISSING("CapabilityMissing"), GOOGLE_NOT_CONFIGURED("GoogleNotConfigured");
+    CAPABILITY_MISSING("CapabilityMissing"), ABUSE_CONFIRMATION_REQUIRED("AbuseConfirmationRequired"), GOOGLE_NOT_CONFIGURED("GoogleNotConfigured");
     public final String tag;
     Reason(String tag) { this.tag = tag; }
     public boolean credential() { return this == CREDENTIAL_EXPIRED || this == CREDENTIAL_REVOKED || this == CREDENTIAL_UNKNOWN; }
