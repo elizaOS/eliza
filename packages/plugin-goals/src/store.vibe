@@ -36,8 +36,9 @@ export interface GoalDirectorySeed {
 
 const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
 const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReviewEntry))
-const rowsKey = (ownerId: string) => `goals:directory:${ownerId}:rows`
-const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${ownerId}:checkins:${goalId}`
+const keySegment = (value: string) => value.replaceAll("%", "%25").replaceAll(":", "%3A")
+const rowsKey = (ownerId: string) => `goals:directory:${keySegment(ownerId)}:rows`
+const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${keySegment(ownerId)}:checkins:${keySegment(goalId)}`
 
 function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
   const detail = cause instanceof Error ? cause.message : String(cause)

@@ -9,6 +9,7 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importLegacyGoal,
+  inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -137,6 +138,29 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
         assert.deepStrictEqual(emptyHistory, [])
       })
     }
+  })
+
+  it.effect("Keeps goal rows and check-ins apart when identifiers contain the cache-key separator (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const directory = try inMemoryGoalDirectory({
+      goals: [
+        { ownerId: "a:checkins", goalId: "goal-one", title: "Separator owner goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      ],
+      checkins: [
+        { reviewOwner: "a", reviewGoal: "rows", recordedAt: 1000, reviewText: "Rows-named goal entry" },
+        { reviewOwner: "a:checkins:b", reviewGoal: "c", recordedAt: 1000, reviewText: "First pair entry" },
+        { reviewOwner: "a", reviewGoal: "b:checkins:c", recordedAt: 2000, reviewText: "Second pair entry" },
+      ],
+    })
+    const rows = try directory.listForOwner("a:checkins")
+    const rowsGoalHistory = try directory.checkinsForOwner("a", "rows")
+    const firstPairHistory = try directory.checkinsForOwner("a:checkins:b", "c")
+    const secondPairHistory = try directory.checkinsForOwner("a", "b:checkins:c")
+    try Effect.try(() => {
+      assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-one"])
+      assert.deepStrictEqual(rowsGoalHistory.map((entry) => entry.reviewText), ["Rows-named goal entry"])
+      assert.deepStrictEqual(firstPairHistory.map((entry) => entry.reviewText), ["First pair entry"])
+      assert.deepStrictEqual(secondPairHistory.map((entry) => entry.reviewText), ["Second pair entry"])
+    })
   })
 
   it.effect("Runs GOAL_VIEWS action, goals-overview provider, and HTTP routes over runtime cache (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
