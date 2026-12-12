@@ -1149,10 +1149,14 @@ module mtproto {
       caches.get(client)?.stopSendReceipt?.()
       const kept = keeping.get(client)
       if (kept !== undefined) kept.on = keep
-      await client.destroy()
-      if (kept === undefined) return
-      kept.on = false
-      await kept.settled()
+      try {
+        await client.destroy()
+      } finally {
+        if (kept !== undefined) {
+          kept.on = false
+          await kept.settled()
+        }
+      }
     }
 
     async function adopt(held: Pending, user: User): Promise<SignInAnswer> {

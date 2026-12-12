@@ -713,7 +713,7 @@ it.live('A restart restores only a stored user session, catches up on what arriv
   }), sync(() => forget(dir)))
 })
 
-it.live('Stopping a restored agent while its catch-up is still answering leaves nothing more to be written to the state directory (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A restart of the agent restores only a stored session that Telegram confirms is a user account\'s; a revoked or bot session is wiped, and an unreachable Telegram keeps it for a later try")', () => effect {
+it.live(`Stopping a restored agent while its catch-up is still answering leaves nothing more to be written to the state directory (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A restart of the agent restores only a stored session that Telegram confirms is a user account's; a revoked or bot session is wiped, and an unreachable Telegram keeps it for a later try")`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -733,7 +733,6 @@ it.live('Stopping a restored agent while its catch-up is still answering leaves 
       await runPromise(sleep("10 millis"))
       assert.deepStrictEqual(stateOf(dir), stopped)
     }
-    forget(dir)
   }), sync(() => forget(dir)))
 })
 
