@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { replaceIndexedNameTokens } from "../src/name-tokens.vibe"
+
+describe("replaceIndexedNameTokens slot spelling", () => {
+  it("only resolves canonical one-based slots", () => {
+    assert.strictEqual(replaceIndexedNameTokens("{{name1}} {{name01}} {{name0}} {{user2}}", ["Ada", "Bo"]), "Ada {{name01}} {{name0}} Bo")
+  })
+})
