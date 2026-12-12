@@ -5,6 +5,7 @@ import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 
 export const PeerKeyWire = Schema.String.check(Schema.isPattern(/^(?:user|chat|channel):[1-9][0-9]{0,15}$/))
 export const PhotoVersionWire = Schema.String.check(Schema.isPattern(/^-?[1-9][0-9]{0,19}$/), Schema.isTrimmed())
@@ -249,7 +250,7 @@ export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire,
 
 export const ReadWire = Schema.Struct({ chat: PeerKeyWire, unread: Count, readUpTo: Count })
 
-export const ProposalWire = Schema.Struct({ id: Id, chat: PeerKeyWire, title: Text, text: Text, revision: Id })
+export const ProposalWire = Schema.Struct({ id: Id, chat: PeerKeyWire, title: Text, text: NonBlank, revision: Id })
 
 export const ProposalsWire = Schema.Struct({ pending: Schema.optionalKey(ProposalWire) })
 
