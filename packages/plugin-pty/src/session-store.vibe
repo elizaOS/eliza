@@ -40,8 +40,9 @@ export function formatBoundedTail(
   let sliced = allowedChars < text.length ? text.slice(text.length - allowedChars) : text
   if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
   const lines = sliced.split("\n")
-  if (maxLines > 0 && lines.length > maxLines) {
-    sliced = lines.slice(lines.length - maxLines).join("\n")
+  const lineCount = sliced.endsWith("\n") ? lines.length - 1 : lines.length
+  if (maxLines > 0 && lineCount > maxLines) {
+    sliced = lines.slice(lineCount - maxLines).join("\n")
   }
   const omittedChars = text.length - sliced.length
   if (omittedChars <= 0) {
