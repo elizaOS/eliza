@@ -135,6 +135,23 @@ it.effect('An expired request is stale and then listed as expired; another kind 
   })
 }, 120_000)
 
+it.effect('A stored request whose expiry cannot be read is refused and runs nothing (spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it")', effect () => {
+  executed.length = 0
+  const agent = try startInProcess(withExecutor)
+  const service = try queue(agent)
+  try host("executor start", () => agent.agent.runtime.getServiceLoadPromise(calendarApprovalExecutorServiceType))
+  try enqueue(service, [calendarRequest("corrupt", later)])
+  const pending = try list(agent)
+  const row = rowOf(pending.body, "corrupt")
+  const kept = try host("read stored approvals", () => agent.agent.runtime.getCache<{ queue: unknown; details: Array<Record<string, unknown>> }>("owner-approvals"))
+  try host("corrupt stored expiry", () => agent.agent.runtime.setCache("owner-approvals", { queue: kept?.queue, details: kept?.details.map((held) => ({ ...held, expiresAt: "not-a-date" })) }))
+  const refused = try resolve(agent, "corrupt", "approve", row?.revision ?? "")
+  try Effect.try(() => {
+    assert.strictEqual(refused.status, 503)
+    assert.deepStrictEqual(executed, [])
+  })
+}, 120_000)
+
 it.effect('Approving without the calendar executor answers 503 and changes nothing; declining still works (spec/agent/approvals.md, "Without the calendar executor an approval changes nothing"; spec/agent/approvals.md, "Declining never runs the change, and approving never declines")', effect () => {
   const agent = try startInProcess(withoutExecutor)
   const service = try queue(agent)
