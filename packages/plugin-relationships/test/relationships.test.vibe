@@ -61,6 +61,16 @@ it.effect(`Resolve identities, isolate tenants, and atomically merge duplicates 
       assert.deepStrictEqual(otherEdges, [{ edgeSpace: "other", fromId: "ada", toId: "ada-dup", relation: "alias" }])
       assert.strictEqual(afterResolve, "ada")
     })
+
+    const tampered = ownerEdges[0] as { relation: string; edgeSpace: string } | undefined
+    if (tampered !== undefined) {
+      tampered.relation = "tampered"
+      tampered.edgeSpace = "other"
+    }
+    const rereadEdges = try readRelationships("owner")
+    try Effect.try(() => {
+      assert.deepStrictEqual(rereadEdges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+    })
   }
 })
 
