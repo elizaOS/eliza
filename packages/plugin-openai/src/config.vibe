@@ -24,7 +24,7 @@ export const openAiSettings = instances.Setting
 export function credentialOrigin(endpoint: string): string {
   const url = URL.parse(endpoint)
   if (url === null || (url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") return ""
-  return url.origin
+  return url.hostname.endsWith(".") ? url.origin.replace(url.hostname, url.hostname.slice(0, -1)) : url.origin
 }
 
 function credential(runtime: IAgentRuntime, setting: OpenAiKeySetting, endpoint: string): OpenAiCredential | undefined {
@@ -95,7 +95,7 @@ function compatibleProvider(value: string | undefined): "openai" | "cerebras" | 
 
 function firstPartyHostOwner(baseURL: string): string {
   try {
-    const hostname = new URL(baseURL).hostname.toLowerCase()
+    const hostname = new URL(baseURL).hostname.toLowerCase().replace(/\.$/u, "")
     if (hostname === "api.openai.com") return "openai"
     if (hostname === "api.cerebras.ai") return "cerebras"
     if (hostname === "direct.evolink.ai") return "evolink"
@@ -144,7 +144,7 @@ export function isOpenCodeGoEndpoint(value: string | undefined): boolean {
     const url = new URL(value)
     return (
       url.protocol === "https:"
-      && url.hostname.toLowerCase() === "opencode.ai"
+      && url.hostname.toLowerCase().replace(/\.$/u, "") === "opencode.ai"
       && (url.pathname === "/zen/go/v1" || url.pathname.startsWith("/zen/go/v1/"))
     )
   } catch {
