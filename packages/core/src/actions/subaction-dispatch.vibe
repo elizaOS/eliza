@@ -28,8 +28,11 @@ export function normalizeSubaction(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const normalized = value
     .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
     .toLowerCase()
-    .replace(/[\s-]+/g, "_")
+    .replace(/[\s\-._]+/g, "_")
+    .replace(/^_+|_+$/g, "")
   return normalized.length > 0 ? normalized : undefined
 }
 
@@ -46,13 +49,11 @@ export function readSubaction<TSubaction extends string>(
     const normalized = normalizeSubaction(parameters?.[key])
     if (!normalized) continue
     const { aliases } = options
-    const aliased = aliases && Object.hasOwn(aliases, normalized)
-      ? aliases[normalized]
-      : undefined
+    const aliased = aliases === undefined
+      ? undefined
+      : Object.entries(aliases).find(([name]) => normalizeSubaction(name) === normalized)?.[1]
     if (aliased) return aliased
-    return (options.allowed as readonly string[]).includes(normalized)
-      ? (normalized as TSubaction)
-      : undefined
+    return options.allowed.find((allowed) => normalizeSubaction(allowed) === normalized)
   }
 
   return options.defaultValue

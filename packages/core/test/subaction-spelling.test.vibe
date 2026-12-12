@@ -1,0 +1,13 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { normalizeSubaction, readSubaction } from "../src/actions/subaction-dispatch.vibe"
+
+it.effect("subaction spellings normalize to one name (spec/core/actionPlanning.md, 'A subaction stays within its parent's authority')", () =>
+  effect {
+    assert.strictEqual(normalizeSubaction("sendMessage"), "send_message")
+    assert.strictEqual(normalizeSubaction("send__message"), "send_message")
+    assert.strictEqual(normalizeSubaction("send.message"), "send_message")
+    assert.strictEqual(readSubaction({ action: "Send Message" }, { allowed: ["send_message"] }), "send_message")
+    assert.strictEqual(readSubaction({ action: "dispatch" }, { allowed: ["send_message"], aliases: { "Dispatch Now": "send_message" } }), undefined)
+    assert.strictEqual(readSubaction({ action: "dispatch now" }, { allowed: ["send_message"], aliases: { "Dispatch Now": "send_message" } }), "send_message")
+  })
