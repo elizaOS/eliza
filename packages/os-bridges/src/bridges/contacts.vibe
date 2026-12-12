@@ -239,11 +239,16 @@ const Removed = Schema.Union([
   Schema.Struct({ status: Schema.Literal("queued"), deletion: Schema.Unknown }),
   Schema.Struct({ status: Schema.Literals(["stale", "not-found", "failed"]) }),
 ])
+function canonicalPhoto(value: string): boolean {
+  const data = value.slice("data:image/jpeg;base64,".length)
+  return data.length % 4 === 0
+}
+
 const Named = Schema.Struct({
   names: Schema.Array(Schema.Struct({
     number: Schema.String,
     name: Schema.NullOr(text(CONTACT_MAX_NAME)),
-    photo: Schema.NullOr(Schema.String.check(Schema.isMaxLength(CONTACT_PHOTO_MAX)).check(Schema.isPattern(PHOTO))),
+    photo: Schema.NullOr(Schema.String.check(Schema.isMaxLength(CONTACT_PHOTO_MAX)).check(Schema.isPattern(PHOTO)).check(Schema.makeFilter(canonicalPhoto))),
   })).check(Schema.isMaxLength(maxNamedNumbers)),
 })
 schema Returned { status: "returned" }

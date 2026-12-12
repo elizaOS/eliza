@@ -1,0 +1,11 @@
+// spec/os/android/contacts.md, "Story: Name the numbers I am already looking at"
+import { assert, it } from "@effect/vitest"
+import { parseContactNames } from "../src/bridges/contacts.vibe"
+
+it.effect("a contact photo must be canonical base64 (spec/os/android/contacts.md, "Story: Name the numbers I am already looking at")", () =>
+  effect {
+    const ok = try parseContactNames({ names: [{ number: "123", name: "Ada", photo: "data:image/jpeg;base64,QQ==" }] }, ["123"])
+    assert.strictEqual(ok.get("123")?.name, "Ada")
+    const bad = parseContactNames({ names: [{ number: "123", name: "Ada", photo: "data:image/jpeg;base64,QQQQQ" }] }, ["123"]) catch (failure) => failure._tag
+    assert.strictEqual(bad, "MalformedContactReply")
+  })
