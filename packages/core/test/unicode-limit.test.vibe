@@ -1,0 +1,34 @@
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, it } from "@effect/vitest"
+import { tailWellFormed, truncateWellFormed } from "../src/utils/unicode.vibe"
+
+it("well-formed cuts honor infinite and fractional limits (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => {
+  assert.deepStrictEqual(
+    {
+      truncateInfinite: truncateWellFormed("hello", Number.POSITIVE_INFINITY),
+      tailInfinite: tailWellFormed("hello", Number.POSITIVE_INFINITY),
+      tailFractional: tailWellFormed("abcdefghij", 2.9),
+      tailBelowOne: tailWellFormed("hello", 0.5),
+      truncateFractional: truncateWellFormed("abcdefghij", 2.9),
+      truncateNaN: truncateWellFormed("hello", Number.NaN),
+      tailNegativeInfinite: tailWellFormed("hello", Number.NEGATIVE_INFINITY),
+      truncateEmoji: truncateWellFormed("a\u{1F600}b", 2),
+      tailEmoji: tailWellFormed("a\u{1F600}b", 2),
+      truncateOrdinary: truncateWellFormed("hello", 3),
+      tailOrdinary: tailWellFormed("hello", 3),
+    },
+    {
+      truncateInfinite: "hello",
+      tailInfinite: "hello",
+      tailFractional: "ij",
+      tailBelowOne: "",
+      truncateFractional: "ab",
+      truncateNaN: "",
+      tailNegativeInfinite: "",
+      truncateEmoji: "a",
+      tailEmoji: "b",
+      truncateOrdinary: "hel",
+      tailOrdinary: "llo",
+    },
+  )
+})
