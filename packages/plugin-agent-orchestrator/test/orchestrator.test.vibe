@@ -93,7 +93,7 @@ module node {
 
   const FAKE_ACP_AGENT = [
     'import { writeFileSync } from "node:fs"',
-    'import { execFileSync } from "node:child_process"',
+    'import { execFileSync, spawn } from "node:child_process"',
     'let buffer = ""',
     'let model = "default"',
     'const configOptions = () => [{ id: "inference", type: "select", category: "model", currentValue: model, options: [{ group: "local", name: "Local", options: [{ value: "default", name: "Default" }, { value: "review", name: "Review" }] }] }]',
@@ -109,12 +109,14 @@ module node {
     '    else if (msg.method === "session/set_config_option" && msg.params.sessionId === "agent-session-1" && msg.params.configId === "inference") { model = msg.params.value; send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: configOptions() } }) }',
     '    else if (msg.method === "session/prompt") {',
     '      let text = msg.params.prompt[0].text',
+    '      if (text.includes("Goal: write-then-crash")) { writeFileSync("interrupted.ts", "export const started = true"); process.exit(42) }',
     '      if (text.includes("Goal: lane-")) {',
-    '        const file = text.includes("Goal: lane-one") ? "one.ts" : "two.ts"',
-    '        writeFileSync(file, "export const implemented = true")',
+    '        const file = text.includes("Goal: lane-reopen") ? "reopened.ts" : text.includes("Goal: lane-one") ? "one.ts" : "two.ts"',
+    '        const draft = text.includes("Goal: lane-one draft")',
+    '        writeFileSync(file, "export const implemented = " + !draft)',
     '        execFileSync("git", ["diff", "--check"])',
     '        const criteria = text.split("\\n").filter((line) => /^\\d+\\. /.test(line)).map((line) => ({ criterion: line.replace(/^\\d+\\. /, ""), satisfied: true, evidence: file }))',
-    '        text = "```completion-envelope\\n" + JSON.stringify({ status: "completed", summary: "Changed " + file, changedFiles: [file], tests: [{command:"git diff --check", passed:true, exitCode:0}], criteria }) + "\\n```"',
+    '        text = "```completion-envelope\\n" + JSON.stringify({ status: draft ? "failed" : "completed", summary: "Changed " + file, changedFiles: [file], tests: [{command:"git diff --check", passed:true, exitCode:0}], criteria }) + "\\n```"',
     '      }',
     '      if (text === "fix the bug" && model !== "review") process.exit(4)',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "another-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wrong session" } } } })',
@@ -124,6 +126,10 @@ module node {
     '      if (text === "stderr_exit") { process.stderr.write("fatal adapter failure\\n"); process.exit(42) }',
     '      if (text === "garbage") { process.stdout.write("not-json-at-all\\n"); return }',
     '      if (text === "hang") return',
+    '      if (text === "resist") {',
+    '        process.on("SIGTERM", () => {})',
+    '        if (process.platform !== "win32") spawn("/bin/sh", ["-c", "trap \\"\\" TERM; exec sleep 5"], { stdio: "inherit" })',
+    '      }',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "did: " } } } })',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } })',
     '      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: text === "long" ? "max_tokens" : "end_turn" } })',
@@ -793,9 +799,44 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   assert.strictEqual(verified.promptData?.taskStatus, "done")
   const completed = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
   assert.deepStrictEqual((completed.data?.recentCodingChanges as { changedFiles: readonly string[] })?.changedFiles, ["one.ts", "two.ts"])
+  const resumed = new AcpService(launched)
+  services[ACP_SUBPROCESS_SERVICE_TYPE] = resumed
+  try Effect.ensuring(effect {
+    const original = durable.listTasks()[0]!.task
+    const taskId = original.id
+    const reopened = try tryPromise(() => tasksAction.handler(launched, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
+    assert.strictEqual(reopened.success, true)
+    const next = try tryPromise(() => tasksAction.handler(launched, makeMessage("finish"), undefined, { parameters: { action: "spawn_agent", taskId, task: "lane-reopen" } }))
+    const checked = durable.getTask(taskId)!.task
+    assert.deepStrictEqual([next.success, next.promptData?.taskStatus, checked.status, checked.lifecycle.generation, checked.completionCoordinatorSessionId],
+      [true, "done", "done", original.lifecycle.generation + 1, next.promptData?.sessionId])
+    const failed = try tryPromise(() => tasksAction.handler(launched, makeMessage("work"), undefined, { parameters: { action: "spawn_agent", task: "write-then-crash", workdir: dir } }))
+    assert.strictEqual(workspaceGit(dir, "ls-files", "--others", "--", "interrupted.ts"), "interrupted.ts")
+    const attached = durable.listTasks().find((doc) => doc.task.id === failed.promptData?.taskId)?.sessions[0]
+    assert.ok(attached && attached.sessionId === failed.promptData?.sessionId && attached.status === "errored")
+    assert.deepStrictEqual([failed.success, failed.promptData?.acceptance, failed.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" && r.failure.acceptance])],
+      [false, "unknown", [[attached.sessionId, "unknown"]]])
+    const retryDir = initTempGitRepo(makeTempDir("retry-", realPath(dir)))
+    writeTempFile(retryDir, "README.md", "owner edit")
+    writeTempFile(retryDir, "notes.ts", "owner notes")
+    const draft = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
+      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: retryDir },
+    }))
+    assert.deepStrictEqual([draft.success, draft.promptData?.taskStatus], [true, "active"])
+    const beforeRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
+    assert.ok(beforeRetry.text?.includes("+export const implemented = false"))
+    const corrected = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct"), undefined, {
+      parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one" },
+    }))
+    assert.deepStrictEqual([corrected.success, durable.getTask(String(draft.promptData?.taskId))?.task.status], [true, "done"])
+    const afterRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
+    assert.deepStrictEqual((afterRetry.data?.recentCodingChanges as { changedFiles: readonly string[] })?.changedFiles, ["one.ts"])
+    assert.ok(afterRetry.text?.includes("+export const implemented = true"))
+  }, Effect.promise(() => resumed.stop()))
   const pool = new AcpService(launched)
   try Effect.ensuring(effect {
     const root = realPath(dir)
+    services[ACP_SUBPROCESS_SERVICE_TYPE] = pool
     const stale = makeTempDir("pending-", root)
     const worker = try pool.spawnSessionEffect({ workdir: root, task: "first" })
     const another = try pool.spawnSessionEffect({ workdir: root, task: "second" })
@@ -808,6 +849,22 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const promoted = pool.listSessions().filter(({ id }) => id !== worker.sessionId && id !== another.sessionId)
     assert.deepStrictEqual(promoted.map(({ label, workdir }) => [label, workdir]), [["following", root]])
   }, Effect.promise(() => pool.stop()))
+  const storage = makeTempDir("store-", outside)
+  const disk = new OrchestratorTaskService(launched, try Effect.try(() => new FileTaskStore(`${storage}/tasks.json`)))
+  const rejectedTask = disk.createTask({ title: "Save a coding worker" }).task
+  services[ORCHESTRATOR_TASK_SERVICE_TYPE] = disk
+  const rejectedPool = new AcpService(launched)
+  removeTempDir(storage)
+  writeTempFile(storage, "", "cannot store a task here")
+  try Effect.ensuring(effect {
+    try Effect.flip(rejectedPool.spawnSessionEffect({
+      workdir: realPath(dir), taskId: rejectedTask.id, task: "write-then-crash",
+      metadata: { managedTask: true, taskGeneration: rejectedTask.lifecycle.generation },
+    }))
+    assert.strictEqual(rejectedPool.getCapacity().activeWorkers, 1)
+    assert.deepStrictEqual(disk.getTask(rejectedTask.id)?.sessions, [])
+  }, Effect.promise(() => rejectedPool.stop()))
+  assert.strictEqual(rejectedPool.getCapacity().activeWorkers, 0)
   removeTempDir(outside)
   const missing = transport.spawn({ ...session, id: "sess-missing" }, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
   const missingFailure = try Effect.flip(tryPromise({
@@ -927,7 +984,10 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const repoDir = makeTempDir("orch-repo-")
   const nested = makeTempDir("package-", repoDir)
   writeTempFile(nested, "module.ts", "export const value = 1")
+  const unavailable = try captureGitBaseline(nested)
   initTempGitRepo(repoDir)
+  const refusedCapture = try Effect.flip(captureWorkspaceChangeSet(nested, unavailable))
+  assert.strictEqual(refusedCapture.code, "GIT_BASELINE_UNAVAILABLE")
   const nestedBaseline = try captureGitBaseline(nested)
   writeTempFile(nested, "module.ts", "export const value = 2")
   writeTempFile(repoDir, "README.md", "outside workspace")
@@ -1249,9 +1309,10 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
   }
   const acp = new AcpService(undefined, { transport: flakyTransport })
   const waves = new WaveSupervisor()
+  const tasks = new OrchestratorTaskService()
   const runtime = makeMockRuntime({
     [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
-    [ORCHESTRATOR_TASK_SERVICE_TYPE]: new OrchestratorTaskService(),
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
     [WAVE_SUPERVISOR_SERVICE_TYPE]: waves,
   })
   const workdir = try ensureTaskWorkdir("orch-test-waves")
@@ -1264,6 +1325,11 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
   try tryPromise(() => wide.acp.stop())
   const badPlan = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, { parameters: { action: "create", agents: "one | two", dependencies: { "lane-1": 3 }, workdir } }))
   assert.strictEqual(badPlan.error, "LANE_DEPENDENCY_INVALID")
+  const lost = try tryPromise(() => tasksAction.handler(runtime, makeMessage("work"), undefined, { parameters: { action: "create", task: "explode", workdir } }))
+  const attached = tasks.listTasks().find((doc) => doc.task.id === lost.promptData?.taskId)?.sessions[0]
+  assert.ok(attached && acp.getSession(attached.sessionId)?.status === "errored")
+  assert.deepStrictEqual([lost.success, lost.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" && r.failure.acceptance])],
+    [false, [[attached.sessionId, "unknown"]]])
   const released = try tryPromise(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
     parameters: { action: "create", agents: "Build packages/g/src/x.ts and explode | Build packages/h/src/y.ts", maxParallel: 1, workdir },
   }))
@@ -1271,8 +1337,12 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     parameters: { action: "create", agents: "Build packages/i/src/z.ts and get cut off | Build packages/j/src/w.ts", maxParallel: 1, workdir },
   }))
   try Effect.try(() => {
-    const releasedSessions = (released.data as { sessions: { laneId: string; ok: boolean; status: string }[] }).sessions
+    const releasedSessions = (released.data as { sessions: { laneId: string; sessionId: string; ok: boolean; status: string }[] }).sessions
     assert.strictEqual(released.success, true)
+    assert.strictEqual(released.promptData?.partial, true)
+    assert.deepStrictEqual(released.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" ? r.failure.acceptance : r.outcome]),
+      releasedSessions.map((s) => [s.sessionId, s.ok ? "applied" : "unknown"]))
+    assert.ok(releasedSessions.every((s) => acp.getSession(s.sessionId)))
     assert.deepStrictEqual(releasedSessions.map((s) => [s.laneId, s.ok]), [["lane-1", false], ["lane-2", true]])
     assert.deepStrictEqual((released.data as { notLaunchedLaneIds: string[] }).notLaunchedLaneIds, [])
     assert.strictEqual(held.success, true)
@@ -1370,6 +1440,31 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       const invalidErr = try Effect.flip(acp.sendPromptEffect("sess-invalid", "invalid-object", { timeoutMs: 2_000 }))
       assert.ok(invalidErr.reason.includes("not JSON-RPC"))
       assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+
+      try spawnReal("sess-resist")
+      const child = transport.sessions.get("sess-resist")?.client.child
+      assert.ok(child)
+      try Effect.ensuring(
+        effect {
+          try acp.sendPromptEffect("sess-resist", "resist")
+          const pending = try Effect.try(() => transport.prompt(makeReadySessionInfo("sess-resist", "sess-resist", dir), "hang").then(() => false, () => true))
+          let closed = false
+          try Effect.try(() => child.once("close", () => { closed = true }))
+          const stopping = try Effect.try(() => acp.cancelSession("sess-resist"))
+          assert.strictEqual(acp.deleteSession("sess-resist"), false)
+          try tryPromise(() => acp.stop())
+          assert.ok(child.exitCode !== null || child.signalCode !== null)
+          assert.ok(closed)
+          const cancelled = try tryPromise(() => stopping)
+          assert.ok(cancelled)
+          const rejected = try tryPromise(() => pending)
+          assert.ok(rejected)
+          assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+        },
+        Effect.ignore(Effect.try(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+        })),
+      )
 
       try Effect.try(() => {
         assert.ok(timeoutErr.reason.includes("timed out"))

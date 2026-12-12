@@ -2,6 +2,7 @@
 module node {
   import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
   import { randomUUID } from "node:crypto"
+  import { once } from "node:events"
   import { realpathSync, statSync } from "node:fs"
 
   /** @throws {never} */
@@ -28,6 +29,8 @@ module node {
   }
 
   const STDERR_TAIL_CHARS = 4_096
+  const EXIT_WAIT_MS = 2_000
+  const ownProcessGroup = process.platform !== "win32"
 
   export class AcpStdioClient {
     readonly child: ChildProcessWithoutNullStreams
@@ -36,11 +39,12 @@ module node {
     buffer = ""
     stderrTail = ""
     exitReason: string | undefined
+    shutdown: Promise<boolean> | undefined
 
     constructor(command: string, cwd: string, env: Record<string, string>, readonly handlers: AcpClientHandlers) {
       const parts = command.trim().split(/\s+/u).filter(Boolean)
       const bin = parts[0] ?? command
-      this.child = spawn(bin, parts.slice(1), { cwd, env, stdio: "pipe" })
+      this.child = spawn(bin, parts.slice(1), { cwd, env, stdio: "pipe", detached: ownProcessGroup, windowsHide: true })
       this.child.stdout.setEncoding("utf8")
       this.child.stderr.setEncoding("utf8")
       this.child.stdout.on("data", (chunk: string) => this.consume(chunk))
@@ -49,9 +53,10 @@ module node {
       })
       this.child.stdin.on("error", (error: Error) => this.fail(`stdin failed: ${error.message}`))
       this.child.on("error", (error: Error) => this.fail(`could not run ${bin}: ${error.message}`))
-      this.child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+      this.child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
         this.fail(`agent process exited (code ${code ?? "none"}, signal ${signal ?? "none"})`)
       })
+      this.child.once("close", () => this.handlers.onExit(this.exitReason ?? "ACP process closed"))
     }
 
     get pid(): number | undefined {
@@ -72,8 +77,26 @@ module node {
       if (this.exitReason === undefined) this.write({ jsonrpc: "2.0", method, params })
     }
 
-    close(): void {
-      if (!this.child.killed && this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGTERM")
+    private async terminate(): Promise<boolean> {
+      const { pid, exitCode, signalCode } = this.child
+      if (pid !== undefined && exitCode === null && signalCode === null) {
+        if (pid <= 1) return false
+        if (!ownProcessGroup) this.child.kill("SIGKILL")
+        else {
+          try {
+            process.kill(-pid, "SIGKILL")
+          } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) return false
+          }
+        }
+      }
+      await once(this.child, "close", { signal: AbortSignal.timeout(EXIT_WAIT_MS) })
+      return true
+    }
+
+    async close(): Promise<void> {
+      this.fail("ACP session closed")
+      if (!await this.shutdown) throw new Error("ACP process exit could not be confirmed")
     }
 
     write(message: Readonly<Record<string, unknown>>): void {
@@ -128,12 +151,11 @@ module node {
 
     fail(reason: string): void {
       if (this.exitReason !== undefined) return
-      this.close()
       const stderr = this.stderrTail.trim().replace(/(?:csk-|sk-|ghp_|github_pat_|Bearer\s+)[A-Za-z0-9._-]{16,}/gu, "[REDACTED]")
       this.exitReason = stderr === "" ? reason : `${reason}; stderr (last ${STDERR_TAIL_CHARS} chars at most): ${stderr}`
       for (const waiter of this.pending.values()) waiter.reject(new Error(this.exitReason))
       this.pending.clear()
-      this.handlers.onExit(this.exitReason)
+      this.shutdown = this.terminate().catch(() => false)
     }
   }
 
@@ -257,7 +279,7 @@ import {
   resolveModelGatewayConfig,
 } from "./security.vibe"
 import { cleanForChat, truncateTail } from "./optimization.vibe"
-import { captureGitBaseline, captureWorkspaceChangeSet } from "./workspace.vibe"
+import { captureGitBaseline, captureWorkspaceChangeSet, type GitBaselineSnapshot } from "./workspace.vibe"
 import { buildGoalPrompt, CompletionEnvelope, parseCompletionEnvelope, redactCodingMemoryText, reviewDiff } from "./verification.vibe"
 import { taskServiceForRuntime, type OrchestratorTaskService } from "./tasks-service.vibe"
 
@@ -451,6 +473,8 @@ export function answerAcpPermission(preset: string, params: Readonly<Record<stri
 interface NativeAcpSession {
   readonly client: AcpStdioClient
   readonly ready: Promise<string>
+  releaseUnattachedWorker?: () => void
+  taskBaseline?: GitBaselineSnapshot
   sessionId?: string
   chunks: string[]
 }
@@ -480,7 +504,11 @@ export class NativeStdioAcpTransport implements AcpTransportAdapter {
       },
       onPermission: (params) => entry.sessionId && entry.sessionId === params.sessionId ? answerAcpPermission(session.approvalPreset, params) : { outcome: { outcome: "cancelled" } },
       onExit: (reason) => {
-        if (this.sessions.delete(session.id)) this.exitListener?.(session.id, reason)
+        const closed = this.sessions.get(session.id)
+        if (!closed || closed.client !== client) return
+        this.sessions.delete(session.id)
+        if (closed.releaseUnattachedWorker) closed.releaseUnattachedWorker()
+        else this.exitListener?.(session.id, reason)
       },
     })
     const ready = openAcpSession(client, session.workdir, session.model)
@@ -504,10 +532,7 @@ export class NativeStdioAcpTransport implements AcpTransportAdapter {
   }
 
   async close(session: SessionInfo) {
-    const entry = this.sessions.get(session.id)
-    if (!entry) return
-    this.sessions.delete(session.id)
-    entry.client.close()
+    await this.sessions.get(session.id)?.client.close()
   }
 }
 
@@ -537,12 +562,19 @@ export class AcpService extends Service {
 
   async handleAgentExit(sessionId: string, reason: string): Promise<void> {
     const existing = this.store.get(sessionId)
-    if (!existing || isSessionTerminal(existing.status)) return
-    this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })
-    this.runtime?.reportError("AcpService.agentExit", new Error(reason), { sessionId })
-    this.emitSessionEvent(sessionId, "error", { reason })
-    taskServiceForRuntime(this.runtime)?.syncSessionStatus(sessionId, "errored")
+    if (!existing) return
+    if (!isSessionTerminal(existing.status)) {
+      this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })
+      this.runtime?.reportError("AcpService.agentExit", new Error(reason), { sessionId })
+      this.emitSessionEvent(sessionId, "error", { reason })
+      taskServiceForRuntime(this.runtime)?.syncSessionStatus(sessionId, "errored")
+    } else if (!(this.transport instanceof NativeStdioAcpTransport)) return
     if (existing.slotClass === "worker") this.releaseWorkerAndPromote()
+  }
+
+  private async closeTransport(session: SessionInfo): Promise<void> {
+    await this.transport.close(session)
+    if (session.slotClass === "worker" && !(this.transport instanceof NativeStdioAcpTransport)) this.releaseWorkerAndPromote()
   }
 
   effect admissionStep(event: AdmissionEvent): AdmissionPool!(SessionCapError | AdmissionQueueFullError) {
@@ -649,7 +681,7 @@ export class AcpService extends Service {
     return { tasks, task }
   }
 
-  materializeSession(opts: SpawnOptions, agentType: KnownAdapterId, attach?: OrchestratorTaskService): SessionInfo | undefined {
+  private materializeSession(opts: SpawnOptions, agentType: KnownAdapterId, attach?: OrchestratorTaskService): SessionInfo | "closing" | undefined {
     const sessionId = makeId("sess")
     const bridge = createCredentialBridgeToken()
     let env = forwardableSubAgentEnv(undefined, {
@@ -702,8 +734,11 @@ export class AcpService extends Service {
       return undefined
     }
     if (opts.taskId && attach && !attach.attachSession(opts.taskId, session)) {
+      const worker = session.slotClass === "worker" && this.transport instanceof NativeStdioAcpTransport
+        ? this.transport.sessions.get(sessionId) : undefined
+      if (worker) worker.releaseUnattachedWorker = () => this.releaseWorkerAndPromote()
       void this.transport.close(session).catch((cause) => this.runtime?.reportError("AcpService.attachment", cause, { sessionId }))
-      return undefined
+      return worker ? "closing" : undefined
     }
     this.store.create(session)
     this.outputBuffers.set(sessionId, [])
@@ -745,8 +780,8 @@ export class AcpService extends Service {
       try this.admissionStep({ type: "spawnWorker" })
     }
     const session = this.materializeSession(opts, agentType, opts.metadata?.managedTask === true ? target.tasks : undefined)
-    if (!session) {
-      if (slotClass === "worker") this.releaseWorkerAndPromote()
+    if (!session || session === "closing") {
+      if (!session && slotClass === "worker") this.releaseWorkerAndPromote()
       throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding transport could not start a session." })
     }
     const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs }) : undefined
@@ -789,7 +824,7 @@ export class AcpService extends Service {
     const task = existing.metadata.managedTask === true ? target.task : undefined
     const startedAt = Date.now()
     this.store.update(sessionId, { status: "busy", lastActivityAt: startedAt })
-    const native = this.transport instanceof NativeStdioAcpTransport
+    const native = this.transport instanceof NativeStdioAcpTransport ? this.transport : undefined
     const prompt = native && task
       ? buildGoalPrompt({ workdir: existing.workdir, goal: input, acceptanceCriteria: task.acceptanceCriteria })
       : input
@@ -798,11 +833,15 @@ export class AcpService extends Service {
       catch: (cause) => new SessionCapError({
         activeWorkers: this.poolState.activeWorkers,
         maxWorkers: this.poolState.maxWorkers,
+        sessionId,
+        acceptance: "unknown",
         reason: `Prompt failed for session ${sessionId}: ${cause instanceof Error ? cause.message : String(cause)}`,
       }),
     })
     const rawPrompt = effect {
-      const baseline = native ? try captureGitBaseline(existing.workdir) : undefined
+      const session = task && existing.metadata.singleLane === true ? native?.sessions.get(sessionId) : undefined
+      const baseline = native ? session?.taskBaseline ?? (try captureGitBaseline(existing.workdir)) : undefined
+      if (session && baseline) session.taskBaseline = baseline
       const reply = try request
       const changes = baseline?.sha && reply.stopReason === "end_turn"
         ? captureWorkspaceChangeSet(existing.workdir, baseline) catch () => undefined
@@ -817,6 +856,8 @@ export class AcpService extends Service {
         throw new SessionCapError({
           activeWorkers: this.poolState.activeWorkers,
           maxWorkers: this.poolState.maxWorkers,
+          sessionId,
+          acceptance: "unknown",
           reason: `Prompt timed out after ${timeoutMs}ms for session ${sessionId}`,
         })
       }
@@ -828,8 +869,7 @@ export class AcpService extends Service {
         this.runtime?.reportError("AcpService.sendPrompt", failure, { sessionId })
         this.emitSessionEvent(sessionId, "error", { reason: failure.reason })
         taskServiceForRuntime(this.runtime)?.syncSessionStatus(sessionId, "errored")
-        try Effect.ignore(tryPromise(() => this.transport.close(existing)))
-        if (existing.slotClass === "worker") this.releaseWorkerAndPromote()
+        try Effect.ignore(tryPromise(() => this.closeTransport(existing)))
       }
       throw failure
     }
@@ -946,9 +986,9 @@ export class AcpService extends Service {
       return false
     }
     const session = this.materializeSession(opts, admitted, target.task ? target.tasks : undefined)
-    if (!session) {
+    if (!session || session === "closing") {
       this.emitSessionEvent(entry.id, "error", { reason: "Coding transport could not start a session." })
-      return false
+      return session === "closing"
     }
     this.emitSessionEvent(entry.id, "promoted", { sessionId: session.id, taskId: entry.taskId })
     if (opts.task) void runPromise(Effect.ignore(this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs })))
@@ -963,12 +1003,8 @@ export class AcpService extends Service {
     try {
       if (status === "cancelled") await this.transport.cancel(existing)
     } finally {
-      try {
-        await this.transport.close(existing)
-      } finally {
-        if (existing.slotClass === "worker") this.releaseWorkerAndPromote()
-        if (status !== "completed") this.emitSessionEvent(sessionId, "stopped", { reason: status })
-      }
+      await this.closeTransport(existing)
+      if (status !== "completed") this.emitSessionEvent(sessionId, "stopped", { reason: status })
     }
     return true
   }
@@ -988,6 +1024,7 @@ export class AcpService extends Service {
   deleteSession(sessionId: string): boolean {
     const session = this.store.get(sessionId)
     if (!session || !isSessionTerminal(session.status)) return false
+    if (this.transport instanceof NativeStdioAcpTransport && this.transport.sessions.has(sessionId)) return false
     this.outputBuffers.delete(sessionId)
     return this.store.delete(sessionId)
   }
@@ -1032,5 +1069,8 @@ export class AcpService extends Service {
     await Promise.allSettled(active.map((s) => this.stopSession(s.id)))
     this.sessionListeners.clear()
     this.acpListeners.clear()
+    if (this.transport instanceof NativeStdioAcpTransport) {
+      await Promise.all(Array.from(this.transport.sessions.values(), ({ client }) => client.close()))
+    }
   }
 }

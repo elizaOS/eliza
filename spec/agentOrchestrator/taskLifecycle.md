@@ -8,7 +8,7 @@ This specification defines the durable 9-status task state machine, coordinator 
 
 ### A task transitions only along valid lifecycle edges and respects coordinator authority
 
-Tasks begin in `TaskOpen` with zero retries and zero verification attempts. Only the elected coordinator session may submit a task into `TaskValidating`; contributor receipts never advance the task into validation. Terminal states (`TaskDone`, `TaskFailed`, `TaskArchived`) never resume work directly without an explicit reopen or restart transition.
+Tasks begin in `TaskOpen` with zero retries and zero verification attempts. Reopening clears the prior coordinator. The first worker to occupy that role in the new generation can submit the corrected work for verification. Only the elected coordinator session may submit a task into `TaskValidating`; contributor receipts never advance the task into validation. Terminal states (`TaskDone`, `TaskFailed`, `TaskArchived`) never resume work directly without an explicit reopen or restart transition.
 
 ```quint
 type TaskStatus = TaskOpen | TaskActive | TaskWaitingOnUser | TaskBlocked | TaskValidating | TaskDone | TaskFailed | TaskArchived | TaskInterrupted
