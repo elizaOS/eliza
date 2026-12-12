@@ -276,6 +276,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
+    trajectoryId = trajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (!target) return ""
     this.seq += 1
@@ -296,6 +297,7 @@ export class TrajectoryLoggerService extends Service {
     kind: TraceKind,
     patch: (record: TrajectoryRecord) => TrajectoryRecord,
   ): MutableTrajectory | undefined {
+    trajectoryId = trajectoryId?.trim()
     if (!trajectoryId) return undefined
     const target = this.activeMap.get(trajectoryId)
     if (!target || !this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return undefined
@@ -305,7 +307,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
-    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const trajectoryId = (this.stepToTrajectory.get(params.stepId) ?? params.runId)?.trim()
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ModelCall", label: normalizedLlmLabel(params) },
@@ -344,7 +346,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logProviderAccess(params: TrajectoryProviderAccessParams): void {
-    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const trajectoryId = (this.stepToTrajectory.get(params.stepId) ?? params.runId)?.trim()
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ProviderRead" },
@@ -374,7 +376,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
-    const trajectoryId = params.trajectoryId ?? this.stepToTrajectory.get(params.stepId)
+    const trajectoryId = (params.trajectoryId ?? this.stepToTrajectory.get(params.stepId))?.trim()
     const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
     this.recordActiveTrace(trajectoryId, kind, (last) => ({
       ...last,
@@ -416,6 +418,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   applyReward(trajectoryId: string, reward: number): void {
+    trajectoryId = trajectoryId.trim()
     if (!Number.isFinite(reward)) return
     const active = this.activeMap.get(trajectoryId)
     if (active) {
@@ -427,6 +430,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   private finishInternal(trajectoryId: string, status: TrajectoryFinalStatus): void {
+    trajectoryId = trajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (!target) return
     const errored = status === "error" || status === "timeout"
@@ -438,6 +442,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   endTrajectory(trajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
+    trajectoryId = trajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (target && finalMetrics) {
       target.metadata = { ...target.metadata, finalMetrics }
@@ -451,6 +456,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   releaseTrajectoryOwnership(trajectoryId: string): void {
+    trajectoryId = trajectoryId.trim()
     if (this.activeMap.has(trajectoryId)) {
       this.finishInternal(trajectoryId, "terminated")
     }
@@ -461,6 +467,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
+    trajectoryId = trajectoryId.trim()
     const found = this.activeMap.get(trajectoryId) ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
     return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
   }
