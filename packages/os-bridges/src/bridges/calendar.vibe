@@ -86,21 +86,22 @@ export error CalendarRefused { method: string; admission: Admission }
 export error CalendarNotAllowed { action: "save" | "stageDeletion" | "undoDeletion" | "dispatchDeletion"; state: CalendarEdit }
 
 const Instant = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
+const CalendarNamed = Schema.String.check(Schema.isPattern(/\S/))
 schema Access { status: "granted" | "denied" }
 const Permissions = Schema.Struct({ calendar: Schema.Literals(["granted", "denied", "prompt", "prompt-with-rationale"]) })
 const Listing = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("ready"),
     calendars: Schema.mutable(Schema.Array(Schema.Struct({
-      id: Schema.String,
+      id: CalendarNamed,
       name: Schema.optionalKey(Schema.String),
       account: Schema.optionalKey(Schema.String),
       writable: Schema.Boolean,
       local: Schema.Boolean,
     }))),
     events: Schema.mutable(Schema.Array(Schema.Struct({
-      id: Schema.String,
-      calendarId: Schema.String,
+      id: CalendarNamed,
+      calendarId: CalendarNamed,
       title: Schema.optionalKey(Schema.String),
       body: Schema.optionalKey(Schema.String),
       location: Schema.optionalKey(Schema.String),
@@ -108,7 +109,7 @@ const Listing = Schema.Union([
       end: Instant,
       allDay: Schema.Boolean,
       recurring: Schema.Boolean,
-      creationId: Schema.optionalKey(Schema.String),
+      creationId: Schema.optionalKey(CalendarNamed),
     }))),
     truncated: Schema.Boolean,
   }),
@@ -120,11 +121,11 @@ const Inserted = Schema.Union([
   Schema.Struct({ status: Schema.Literals(["unavailable", "invalid", "unknown"]) }),
 ])
 const Inspected = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("ready"), revision: Schema.String, sourceRevision: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("ready"), revision: CalendarNamed, sourceRevision: CalendarNamed }),
   Schema.Struct({ status: Schema.Literals(["permission-required", "unavailable", "conflict", "external"]) }),
 ])
 const Saved = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("saved"), id: Schema.String, calendarId: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("saved"), id: CalendarNamed, calendarId: CalendarNamed }),
   Schema.Struct({ status: Schema.Literals(["permission-required", "conflict"]) }),
 ])
 const DeletionInspected = Schema.Union([
@@ -132,8 +133,8 @@ const DeletionInspected = Schema.Union([
     status: Schema.Literal("ready"),
     recurrence: Schema.Literals(["one-off", "rule", "date-list"]),
     writable: Schema.Boolean,
-    revision: Schema.String,
-    sourceRevision: Schema.String,
+    revision: CalendarNamed,
+    sourceRevision: CalendarNamed,
     evidence: Schemas.ScopeEvidence,
   }),
   Schema.Struct({ status: Schema.Literals(["permission-required", "unavailable", "conflict"]) }),
