@@ -885,19 +885,23 @@ export class AcpService extends Service {
     const changes = reviewed && !reviewed.findings.some((finding) => finding.severity === "critical") ? result.changes : undefined
     const safeOutput = redactCodingMemoryText(result.output)
     const envelope = parseCompletionEnvelope(safeOutput)
-    const output = envelope?.summary ?? safeOutput
-    this.appendOutput(sessionId, output)
+    let output = envelope?.summary ?? safeOutput
     this.store.update(sessionId, {
       status: "ready",
       lastActivityAt: Date.now(),
       metadata: { ...settled.metadata, lastChangeSet: changes, lastCompletion: task && result.stopReason === "end_turn" ? envelope : undefined },
     })
-    this.emitSessionEvent(sessionId, "message", { text: output })
-    if (turnOutcome(result.stopReason === "end_turn" ? "EndTurn" : "CancelledTurn") === "TurnCompleted") {
-      if (task && tasks && task.lifecycle.generation === existing.metadata.taskGeneration && tasks.getLifecycleState(task.id)?.generation === task.lifecycle.generation) {
-        tasks.addMessage(task.id, { sessionId, senderKind: "sub_agent", direction: "stdout", content: cleanForChat(output) })
-        if (existing.metadata.singleLane === true && changes) try this.verifyTaskChanges([sessionId], changes)
+    const completed = turnOutcome(result.stopReason === "end_turn" ? "EndTurn" : "CancelledTurn") === "TurnCompleted"
+    if (completed && task && tasks && task.lifecycle.generation === existing.metadata.taskGeneration && tasks.getLifecycleState(task.id)?.generation === task.lifecycle.generation) {
+      tasks.addMessage(task.id, { sessionId, senderKind: "sub_agent", direction: "stdout", content: cleanForChat(output) })
+      if (existing.metadata.singleLane === true && changes) {
+        const note = try this.verifyTaskChanges([sessionId], changes)
+        if (note) output += `\n${note}`
       }
+    }
+    this.appendOutput(sessionId, output)
+    this.emitSessionEvent(sessionId, "message", { text: output })
+    if (completed) {
       this.emitSessionEvent(sessionId, "task_complete", { summary: output, stopReason: result.stopReason })
     } else {
       this.emitSessionEvent(sessionId, "stopped", { reason: `turn ended with ${result.stopReason}`, stopReason: result.stopReason })
@@ -911,7 +915,7 @@ export class AcpService extends Service {
     }
   }
 
-  effect verifyTaskChanges(sessionIds: readonly string[], changes: WorkspaceChangeSet): void!! {
+  effect verifyTaskChanges(sessionIds: readonly string[], changes: WorkspaceChangeSet): (string | undefined)!! {
     const tasks = taskServiceForRuntime(this.runtime)
     const taskId = sessionIds[0] && this.store.get(sessionIds[0])?.taskId
     const task = taskId ? tasks?.getTask(taskId)?.task : undefined
@@ -942,13 +946,31 @@ export class AcpService extends Service {
       changedFiles: changes.changedFiles,
       diffExcerpt: changes.diff,
       testSummary: JSON.stringify({ reportedTests: reports.flatMap((report) => report.tests), reportedEvidence: criteria }),
-    }) catch (failure) => {
-      this.runtime?.reportError("AcpService.verify", failure, { sessionId: coordinator, taskId: task.id })
-      return undefined
+    }) catch (failure) => ({ failure })
+    let note: string | undefined
+    let status = "task" in validation ? validation.task.task.status : undefined
+    if ("failure" in validation) {
+      const context = { sessionId: coordinator, taskId: task.id }
+      if (validation.failure.code !== "EVALUATION_FAILED") {
+        this.runtime?.reportError("AcpService.verify", validation.failure, context)
+        return
+      }
+      if (tasks.getLifecycleState(task.id) !== validating.task.lifecycle) return
+      const summary = "Independent verification was unavailable. No verdict was recorded."
+      const saved = tasks.transitionTask(task.id, { type: "failValidation" }, summary, "orchestrator", (doc) => ({
+        ...doc, task: { ...doc.task, summary },
+      })) catch (failure) => {
+        this.runtime?.reportError("AcpService.verify", failure, context)
+        return undefined
+      }
+      if (!saved) return
+      status = saved.task.status
+      note = summary
     }
-    if (validation && TERMINAL_TASK_STATUSES.has(validation.task.task.status)) {
+    if (status && TERMINAL_TASK_STATUSES.has(status)) {
       for (const id of sessionIds) try Effect.ignore(tryPromise(() => this.finishSession(id, "completed")))
     }
+    return note
   }
 
   async sendPrompt(sessionId: string, input: string, opts?: SendOptions): Promise<PromptResult> {
