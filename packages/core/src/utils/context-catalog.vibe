@@ -221,25 +221,31 @@ function normalizeContexts(
     : []
 }
 
+function catalogContexts(
+  catalog: Record<string, AgentContext[]>,
+  name: string,
+): AgentContext[] | undefined {
+  return Object.hasOwn(catalog, name) ? [...catalog[name]] : undefined
+}
+
 export function resolveActionContexts(action: Action): AgentContext[] {
   const declared = normalizeContexts(action.contexts)
   if (declared.length > 0) {
     return declared
   }
 
-  return (
-    LEGACY_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]
-  )
+  return catalogContexts(
+    LEGACY_ACTION_CONTEXT_FALLBACK,
+    action.name.toUpperCase(),
+  ) ?? ["general"]
 }
 
 export function lookupProviderCatalogContexts(
   name: string,
 ): AgentContext[] | undefined {
-  return (
-    PROVIDER_CONTEXT_MAP[name]
-      ?? PROVIDER_CONTEXT_MAP[name.toLowerCase()]
-      ?? PROVIDER_CONTEXT_MAP[name.toUpperCase()]
-  )
+  return catalogContexts(PROVIDER_CONTEXT_MAP, name)
+    ?? catalogContexts(PROVIDER_CONTEXT_MAP, name.toLowerCase())
+    ?? catalogContexts(PROVIDER_CONTEXT_MAP, name.toUpperCase())
 }
 
 export function resolveProviderContexts(
