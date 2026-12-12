@@ -27,7 +27,7 @@ export const FailureWire = Schema.Literals([
 export const GoogleWire = Schema.Literals(["not-requested", "connected", "refused"])
 
 export schema CodeOnItsWay { request: Request; attempt: Attempt; verdict: "code-on-its-way"; expiresAt: Instant; resendAt: Instant }
-export schema FactorAsked { request: Request; attempt: Attempt; verdict: "factor-asked"; factors: Factor[]; expiresAt: Instant }
+export schema FactorAsked { request: Request; attempt: Attempt; verdict: "factor-asked"; factors: Schema.NonEmptyArray(Factor).check(Schema.makeFilter((factors) => new Set(factors).size === factors.length)); expiresAt: Instant }
 export schema SignedInAs { request: Request; attempt: Attempt; verdict: "signed-in-as"; credentialId: CredentialId; google: GoogleWire }
 export schema AccountConfirmed { request: Request; attempt: Attempt; verdict: "account-confirmed" }
 export schema TryAgain { request: Request; attempt: Attempt; verdict: "try-again"; retry: FailureWire }
