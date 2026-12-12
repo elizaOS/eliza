@@ -1,0 +1,19 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it("frontmatter alias cycles and alias-expanded nesting hit the nest bound (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const cyclic = parseFrontmatterDocument("---\na: &x\n  b: *x\n---\nbody\n")
+  assert.strictEqual(cyclic.kind, "invalid")
+  if (cyclic.kind === "invalid") assert.strictEqual(cyclic.code, "nest-bound")
+
+  const lines = ["a0: &a0 { v: 1 }"]
+  for (let i = 1; i <= 40; i++) lines.push(`a${i}: &a${i} { v: *a${i - 1} }`)
+  const chained = parseFrontmatterDocument(`---\n${lines.join("\n")}\n---\nbody\n`)
+  assert.strictEqual(chained.kind, "invalid")
+  if (chained.kind === "invalid") assert.strictEqual(chained.code, "nest-bound")
+
+  const shared = parseFrontmatterDocument("---\nbase: &base\n  tags: [a, b]\none: *base\ntwo: *base\n---\nbody\n")
+  assert.strictEqual(shared.kind, "parsed")
+  if (shared.kind === "parsed") assert.deepStrictEqual(shared.frontmatter.one, { tags: ["a", "b"] })
+})
