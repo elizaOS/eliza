@@ -1,0 +1,37 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { createCloudClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function answeringFetch(body: unknown): typeof fetch {
+    return async () => Response.json(body)
+  }
+}
+import { answeringFetch } from node
+
+const clientFor = (body: unknown) => createCloudClient({
+  baseUrl: "https://api.example.com", credential: () => "eliza_mobile_one", fetch: answeringFetch(body),
+})
+const account = (patch: object) => ({
+  success: true,
+  data: { id: "user-1", organization_id: "org-1", organization: { id: "org-1", name: "Eliza" }, ...patch },
+})
+
+it.effect("A cloud reply naming no account, referral, plan, or model is refused (spec/cloud/client.md, \"Story: Use the cloud from the device as configured\")", effect () => {
+  const named = try Effect.promise(() => clientFor(account({})).account())
+  try Effect.try(() => assert.strictEqual(named.id, "user-1"))
+  const outcomes = []
+  const attempts = [
+    () => clientFor(account({ id: "  " })).account(),
+    () => clientFor(account({ organization: { id: "org-1", name: "" } })).account(),
+    () => clientFor({ code: " ", total_referrals: 2, is_active: true }).referral(),
+    () => clientFor({ plans: [{ key: "plus_monthly", name: "", amountCents: 100, currency: "usd", interval: "month", allowance: { amountUsd: "5" } }] }).plans(),
+    () => clientFor({ object: "list", data: [{ id: " ", object: "model", owned_by: "eliza" }] }).models(),
+    () => clientFor({ object: "list", data: [{ id: "m1", object: "model", owned_by: "" }] }).models(),
+  ]
+  for (const attempt of attempts) {
+    outcomes.push(try Effect.promise(() => attempt().then(() => "accepted", () => "refused")))
+  }
+  try Effect.try(() => assert.deepStrictEqual(outcomes, ["refused", "refused", "refused", "refused", "refused", "refused"]))
+})
