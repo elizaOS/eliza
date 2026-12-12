@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { completeUserReferenceView, describeUserReference, userReferenceLogView } from "../src/utils/reference-echo.vibe"
 
 it("user reference views carry no control or bidi characters (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
-  assert.strictEqual(describeUserReference("a\u001b[31mred", "target"), '"[31mred"')
+  assert.strictEqual(describeUserReference("a\u001b[31mred", "target"), '"a [31mred"')
   assert.strictEqual(describeUserReference('a" b', "target"), "target")
   assert.strictEqual(userReferenceLogView("a\u202eb\u0007c"), "a b c")
   assert.strictEqual(completeUserReferenceView("a\u001b[0mb"), "a [0mb")
