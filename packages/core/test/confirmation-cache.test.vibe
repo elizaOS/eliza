@@ -1,0 +1,38 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"
+import { assert, it } from "@effect/vitest"
+import { requireConfirmationPromise } from "../src/utils/confirmation.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const message = (id: string, text: string): Memory => ({
+  id: `00000000-0000-4000-8000-${id.padStart(12, "0")}`,
+  entityId: "00000000-0000-4000-8000-000000000002",
+  roomId: "00000000-0000-4000-8000-000000000001",
+  content: { text },
+})
+
+it("a cached confirmation stamped in the future or with an endless ttl settles nothing", async () => {
+  for (const cached of [
+    { createdAt: Date.now() + 1_000_000_000_000, ttlMs: 300_000 },
+    { createdAt: Date.now() - 1_000_000_000_000, ttlMs: Number.POSITIVE_INFINITY },
+  ]) {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      getCache: <T>(key: string) => Promise.resolve(cache.get(key) as T | undefined),
+      setCache: <T>(key: string, value: T) => { cache.set(key, value); return Promise.resolve(true) },
+      deleteCache: (key: string) => Promise.resolve(cache.delete(key)),
+    } as IAgentRuntime
+    const first = await requireConfirmationPromise({
+      runtime, message: message("10", "delete my records"),
+      actionName: "DELETE_RECORDS", pendingKey: "k", prompt: "Confirm?",
+    })
+    assert.strictEqual(first.status, "pending")
+    const [key] = [...cache.keys()]
+    cache.set(key, { ...(cache.get(key) as object), ...cached, requestMessageId: undefined })
+    const reply = await requireConfirmationPromise({
+      runtime, message: message("11", "yes, confirm"),
+      actionName: "DELETE_RECORDS", pendingKey: "k", prompt: "Confirm?",
+    })
+    assert.strictEqual(reply.status, "pending")
+  }
+})
