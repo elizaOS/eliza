@@ -114,7 +114,7 @@ export function transformCommandToDiscordApi(command: SlashCommand): Record<stri
     name: command.name.toLowerCase(),
     description: truncateWellFormed(command.description, 100),
     dm_permission: command.guildOnly !== true,
-    options: (command.options ?? []).map((opt) => ({
+    options: (command.options ?? []).slice(0, 25).map((opt) => ({
       name: opt.name.toLowerCase(),
       description: truncateWellFormed(opt.description, 100),
       type: OPTION_TYPE_TO_DISCORD[opt.type],
