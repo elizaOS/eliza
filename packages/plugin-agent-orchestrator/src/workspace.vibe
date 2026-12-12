@@ -159,6 +159,10 @@ export class WorkspaceRegistry {
   }
 }
 
+export function parseGitNameList(stdout: string): string[] {
+  return stdout.split("\0").filter((name) => name.length > 0)
+}
+
 export interface GitBaselineSnapshot {
   readonly sha: string | null
   readonly dirtyFiles: readonly string[]
@@ -171,11 +175,11 @@ export effect function captureGitBaseline(workdir: string): GitBaselineSnapshot!
     catch: () => null,
   }) catch () => null
   const dirty = tryPromise({
-    try: () => execGit(["diff", "--name-only"], workdir).then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
+    try: () => execGit(["diff", "--name-only", "-z"], workdir).then((r) => parseGitNameList(r.stdout)),
     catch: () => [] as string[],
   }) catch () => [] as string[]
   const untracked = tryPromise({
-    try: () => execGit(["ls-files", "--others", "--exclude-standard"], workdir).then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
+    try: () => execGit(["ls-files", "--others", "--exclude-standard", "-z"], workdir).then((r) => parseGitNameList(r.stdout)),
     catch: () => [] as string[],
   }) catch () => [] as string[]
   return { sha, dirtyFiles: dirty.sort(), untrackedFiles: untracked.sort() }
@@ -198,11 +202,11 @@ export effect function captureWorkspaceChangeSet(
     catch: () => "HEAD",
   }) catch () => "HEAD"
   const tracked = try tryPromise({
-    try: () => execGit(["diff", "--name-only"], workdir).then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
+    try: () => execGit(["diff", "--name-only", "-z"], workdir).then((r) => parseGitNameList(r.stdout)),
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff failed" }),
   })
   const untracked = try tryPromise({
-    try: () => execGit(["ls-files", "--others", "--exclude-standard"], workdir).then((r) => r.stdout.split("\n").map((s) => s.trim()).filter(Boolean)),
+    try: () => execGit(["ls-files", "--others", "--exclude-standard", "-z"], workdir).then((r) => parseGitNameList(r.stdout)),
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_LS_FILES_FAILED", reason: cause instanceof Error ? cause.message : "git ls-files failed" }),
   })
   const allChanged = [...new Set([...tracked, ...untracked])].sort()
@@ -380,7 +384,7 @@ export class CodingWorkspaceService extends Service {
     })
     const staged = try tryPromise({
       try: () => Promise.all([
-        execGit(["diff", "--cached", "--name-only"], ws.path).then((r) => r.stdout.split("\n").map((f) => f.trim()).filter(Boolean)),
+        execGit(["diff", "--cached", "--name-only", "-z"], ws.path).then((r) => parseGitNameList(r.stdout)),
         execGit(["diff", "--cached", "--binary"], ws.path).then((r) => r.stdout),
       ]),
       catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_DIFF_FAILED", reason: cause instanceof Error ? cause.message : "git diff --cached failed" }),
