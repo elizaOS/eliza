@@ -1,4 +1,7 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const DueMinute = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1439 }))
+
 export schema ReminderListColor = "accent" | "blue" | "green" | "amber" | "rose" | "violet"
 
 export schema ReminderListIcon = "list" | "home" | "work" | "shopping" | "heart" | "star" | "bookmark" | "bolt"
@@ -29,7 +32,7 @@ export schema ReminderSubtask {
 }
 
 export schema ReminderCompletion {
-  readonly revision: number
+  readonly revision: Revision
   readonly dueAtMs: number
   readonly completedAtMs: number
   readonly skippedDates?: number
@@ -41,7 +44,7 @@ export schema ReminderItem {
   readonly title: string
   readonly notes: string
   readonly dueDate: string | null
-  readonly dueMinute: number | null
+  readonly dueMinute: Schema.NullOr(DueMinute)
   readonly alertMinutes: number | null
   readonly recurrence: ReminderRecurrence
   readonly priority: ReminderPriority
@@ -53,7 +56,7 @@ export schema ReminderItem {
   readonly snoozedUntilMs: number | null
   readonly notifiedAtMs: number | null
   readonly agentTaskId: string | null
-  readonly revision: number
+  readonly revision: Revision
   readonly createdAtMs: number
   readonly updatedAtMs: number
 }
