@@ -161,14 +161,17 @@ export function nextStep(
 function nextStepLabelsFor(root: string, config?: ResolvedVibestackConfig): { checkCmd: string; acceptCmd: string; traceCmd: string; targetLabel: string } {
   const hasPackage = fs.existsSync(path.join(root, "package.json"));
   const scripts = config && hasPackage ? packageScripts(root) : {};
-  const command = (name: string) => {
-    const script = scripts[name];
-    if (typeof script === "string" && new RegExp(`^(?:pnpm (?:exec )?)?(?:spec|vibestack) ${name}$`).test(script.trim())) return `pnpm ${name}`;
+  const vendored = fs.existsSync(path.join(root, "vibestack/spec.ts"));
+  const command = (name: "check" | "accept" | "qa") => {
+    const script = scripts[name]?.trim() ?? "";
+    const local = vendored && new RegExp(`^node (?:--import [^ ]+ )?vibestack/spec[.]ts ${name}$`).test(script);
+    if (local || new RegExp(`^(?:pnpm (?:exec )?)?(?:spec|vibestack) ${name}$`).test(script)) return `pnpm ${name}`;
+    if (vendored) return `node vibestack/spec.ts ${name}`;
     return hasPackage ? vibestackCommand(name) : `vibestack ${name}`;
   };
   const lang = config?.rootOwner.lang;
   const targetLabel = !lang || lang === "vibelang" || lang === "ts" ? "generated TypeScript" : `generated ${targetLabelOf(lang, lang)} code`;
-  return { checkCmd: command("check"), acceptCmd: command("accept"), traceCmd: hasPackage ? vibestackCommand("qa trace") : "vibestack qa trace", targetLabel };
+  return { checkCmd: command("check"), acceptCmd: command("accept"), traceCmd: `${command("qa")} trace`, targetLabel };
 }
 
 function targetLabelOf(lang: TargetLang, fallback: string): string {

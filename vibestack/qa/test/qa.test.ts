@@ -743,12 +743,23 @@ describe("qa CLI commands", () => {
     const control = "packages/ui/src/Create.tsx";
     writeFile(root, control, "export const Create = () => " + html + ";");
     const { check } = await import("../../pipeline.ts");
-    const stage = async () => (await check(root, false, undefined, "normal", { only: ["prototype"] })).results.find((r) => r.stage === "prototype");
+    const inspect = () => check(root, false, undefined, "normal", { only: ["prototype"] });
+    const stage = async () => (await inspect()).results.find((r) => r.stage === "prototype");
     expect((await invoke(["trace", "--story", id, "--json"], root)).code).toBe(0);
     expect(await stage()).toMatchObject({ ok: true });
     writeFile(root, control, "export const Create = () => <button>Create</button>;");
     expect((await invoke(["trace", "--story", id, "--json"], root)).code).toBe(1);
     expect(await stage()).toMatchObject({ ok: false, detail: expect.stringContaining("rendered interface") });
+    expect((await inspect()).next).toContain("`pnpm exec vibestack qa trace`");
+    writeFile(root, "vibestack/spec.ts", "export {};");
+    expect((await inspect()).next).toContain("`node vibestack/spec.ts qa trace`");
+    writeFile(root, "package.json", JSON.stringify({ name: "qa-fixture", type: "module", scripts: {
+      check: "node --import ./vibestack/ci-check-phase.ts vibestack/spec.ts check",
+      qa: "node vibestack/spec.ts qa",
+    } }));
+    expect((await inspect()).next).toContain("`pnpm qa trace`");
+    writeFile(root, control, "export const Create = () => " + html + ";");
+    expect((await inspect()).next).toContain("`pnpm check`");
   }, 120_000);
 
   it("checks HTML and JSX bindings against an exact story, local Quint and active journey, invalidating only affected receipts", async () => {
