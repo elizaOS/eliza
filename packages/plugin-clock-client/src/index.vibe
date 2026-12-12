@@ -4,7 +4,7 @@ export { ClockInvalid, ClockRefused, ClockUnreachable, clockClient, clockRoot, t
 export { alarmEvent, timerEvent, worldEvent, type Moment } from "./events.vibe"
 export { deviceAlerts, ringingAlarm, ringingTimer } from "./alerts.vibe"
 export { cities, cityById, cityForZone, findCity, searchCities, type City } from "./cities.vibe"
-export { deviceZone, isTimeZone, nextAlarmAt } from "./time.vibe"
+export { deviceZone, isTimeZone, nextAlarmAt, nextAlarmAtAfterOccurrence } from "./time.vibe"
 export * as AlarmsMachine from "../gen/clock__alarms.effect.vibe"
 export * as TimersMachine from "../gen/clock__timers.effect.vibe"
 export * as WorldMachine from "../gen/clock__world.effect.vibe"

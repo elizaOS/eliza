@@ -49,14 +49,24 @@ module zones {
     }
   }
 
-  /** @throws {never} */
-  export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
+  function searchAlarmAt(
+    hour: number,
+    minute: number,
+    daysMask: number,
+    now: number,
+    timeZone: string,
+    skipDay: { year: number; month: number; day: number } | undefined,
+  ): number {
     try {
       const today = civilParts(now, timeZone)
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
+        const year = date.getUTCFullYear()
+        const month = date.getUTCMonth() + 1
+        const day = date.getUTCDate()
+        if (skipDay !== undefined && year === skipDay.year && month === skipDay.month && day === skipDay.day) continue
         if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
-        for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
+        for (const at of wallInstants(year, month, day, hour, minute, timeZone)) {
           if (at > now) return at
         }
       }
@@ -65,6 +75,32 @@ module zones {
     }
     return now + dayMs
   }
+
+  /** @throws {never} */
+  export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
+    return searchAlarmAt(hour, minute, daysMask, now, timeZone, undefined)
+  }
+
+  // The next occurrence after the one that rang at `occurrence`: on the
+  // fall-back night the same wall time comes round twice on one local day,
+  // and advancing a repeating alarm must not land on that second pass.
+  // Setting a new alarm during the repeated hour still uses nextAlarmAt,
+  // so it can ring at the upcoming second pass.
+  /** @throws {never} */
+  export function nextAlarmAtAfterOccurrence(
+    hour: number,
+    minute: number,
+    daysMask: number,
+    occurrence: number,
+    now: number,
+    timeZone: string,
+  ): number {
+    try {
+      return searchAlarmAt(hour, minute, daysMask, now, timeZone, civilParts(occurrence, timeZone))
+    } catch {
+      return now + dayMs
+    }
+  }
 }
-import { deviceZone, isTimeZone, nextAlarmAt } from zones
-export { deviceZone, isTimeZone, nextAlarmAt }
+import { deviceZone, isTimeZone, nextAlarmAt, nextAlarmAtAfterOccurrence } from zones
+export { deviceZone, isTimeZone, nextAlarmAt, nextAlarmAtAfterOccurrence }
