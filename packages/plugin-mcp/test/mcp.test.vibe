@@ -414,6 +414,7 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       nodeEval: { transport: "StdioTransport", command: "node", args: ["-e", "process.exit(0)"] },
       nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
+      pythonCombined: { transport: "StdioTransport", command: "python3", args: ["-Ic", "print(1)"] },
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
@@ -436,6 +437,7 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const evalResult = try attempt("nodeEval", "StdioTransport")
   const requireResult = try attempt("nodeRequire", "StdioTransport")
   const pythonResult = try attempt("pythonInline", "StdioTransport")
+  const pythonCombinedResult = try attempt("pythonCombined", "StdioTransport")
   const denoResult = try attempt("denoEval", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
@@ -453,6 +455,7 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(evalResult.admitted, false)
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
+    assert.strictEqual(pythonCombinedResult.admitted, false)
     assert.strictEqual(denoResult.admitted, false)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
