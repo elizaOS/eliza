@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
-  WalletClientMalformed, WalletClientRefused, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
+  WalletClientMalformed, WalletClientRefused, WalletHolding, WalletQuote, WalletSpendLimits, WalletSpendRoom, atomicOf, createWalletClient, shownUnits, walletPaths,
 } from "../src/index.vibe"
 
 module node {
@@ -166,4 +166,16 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
       ],
     ))
   }
+})
+
+it.effect('Refuse a wallet holding or quote naming no chain, account, or asset, or counting units in a non-canonical form (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A chain amount compares exactly at every digit")', effect () => {
+  const holding = { family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000" }
+  assert.equal(Schema.decodeUnknownOption(WalletHolding)(holding)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(WalletHolding)({ ...holding, asset: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WalletHolding)({ ...holding, atomicUnits: "001000" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WalletHolding)({ ...holding, atomicUnits: "0" })._tag, "Some")
+  const quote = { family: "evm", chainId: "1", network: "Ethereum", account: "0xA1", recipient: "0xB2", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000", maximumFee: "21000", feeSymbol: "ETH", feeDecimals: 18 }
+  assert.equal(Schema.decodeUnknownOption(WalletQuote)(quote)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(WalletQuote)({ ...quote, account: "" })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(WalletQuote)({ ...quote, maximumFee: "021000" })._tag, "None")
 })
