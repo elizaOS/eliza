@@ -1,0 +1,23 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, it } from "@effect/vitest"
+import { ChatRequest } from "../src/index.vibe"
+
+it.effect("A chat request naming no model, function, tool call, or stop sequence is refused (spec/cloud/index.md, \"Story: Use inference on my subscription or funded pilot account\")", effect () => {
+  const decode = Schema.decodeUnknownOption(ChatRequest, { onExcessProperty: "error" })
+  const base = { model: "eliza-1", messages: [{ role: "user", content: "hello" }] }
+  const bodies = [
+    base,
+    { ...base, model: "   " },
+    { ...base, tools: [{ type: "function", function: { name: "  " } }] },
+    { ...base, tools: [{ type: "function", function: { name: "look up" } }] },
+    { ...base, tool_choice: { type: "function", function: { name: "" } } },
+    { model: "eliza-1", messages: [{ role: "tool", tool_call_id: "  ", content: "done" }] },
+    { ...base, stop: "" },
+    { ...base, stop: ["END", ""] },
+    { ...base, stop: ["END"], tools: [{ type: "function", function: { name: "look_up-1" } }] },
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    bodies.map((body) => decode(body)._tag),
+    ["Some", "None", "None", "None", "None", "None", "None", "None", "Some"],
+  ))
+})
