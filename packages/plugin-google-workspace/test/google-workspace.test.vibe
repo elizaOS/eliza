@@ -30,6 +30,7 @@ module node {
     sentMessages: Array<{ readonly raw: string }>
     createdEvents: Array<{ readonly summary: string }>
     uploadedFiles: string[]
+    uploadedContentTypes: string[]
   }
 
   export interface LoopbackGoogleServer {
@@ -52,7 +53,7 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [], uploadedContentTypes: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -147,6 +148,7 @@ module node {
         if (req.method === "POST" && path === "/upload/drive/v3/files") {
           const body = await readBody(req)
           state.uploadedFiles.push(body)
+          state.uploadedContentTypes.push(typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "")
           sendJson(res, 200, { id: "file-2", name: "report.txt" })
           return
         }
@@ -286,7 +288,10 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(server.state.uploadedFiles.length, 2)
         assert.isTrue(boundaryUpload?.success)
         assert.include(server.state.uploadedFiles[1] ?? "", boundaryContent)
-        assert.isTrue((server.state.uploadedFiles[1] ?? "").endsWith("--eliza_workspace_drive_boundary_x--"))
+        const uploadBoundary = /boundary=([^;]+)/.exec(server.state.uploadedContentTypes[1] ?? "")?.[1] ?? ""
+        assert.isTrue(uploadBoundary.length > 0 && uploadBoundary.length <= 70)
+        assert.isFalse(boundaryContent.includes(uploadBoundary))
+        assert.isTrue((server.state.uploadedFiles[1] ?? "").endsWith(`--${uploadBoundary}--`))
         assert.isFalse(injectedMime?.success)
       })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
