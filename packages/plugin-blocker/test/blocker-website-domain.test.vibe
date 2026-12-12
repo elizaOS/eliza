@@ -1,0 +1,10 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { canonicalWebsiteDomain } from "../src/focus.vibe"
+
+it('Canonicalize a website target past backslash paths and repeated ports (spec/blocker/index.md, Block distractions for a chosen interval)', () => {
+  assert.strictEqual(canonicalWebsiteDomain("example.com\\path"), "example.com")
+  assert.strictEqual(canonicalWebsiteDomain("example.com:80:90"), "example.com")
+  assert.strictEqual(canonicalWebsiteDomain("https://user@example.com:8443/feed"), "example.com")
+  assert.strictEqual(canonicalWebsiteDomain("EXAMPLE.com."), "example.com")
+})
