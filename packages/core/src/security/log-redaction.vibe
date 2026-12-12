@@ -1,6 +1,6 @@
 // spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"; spec/core/diagnostics.md, "A renderer's log line redacts its trailing arguments as the host sink does"
 import { redactionMarker } from "../../gen/core__security.effect.vibe"
-import { defineOwnValue } from "../utils/type-guards.vibe"
+import { defineOwnValue, uniqueOwnKey } from "../utils/type-guards.vibe"
 
 export const REDACTION_FAILED_VALUE = "[REDACTED: redaction failed]"
 
@@ -461,13 +461,16 @@ function redactOwnPropertiesInto(
   depth: number,
   shared: SharedReferenceBudget,
 ): void {
+  const usedKeys: Record<string, true> = {}
   for (const key of Object.keys(source)) {
+    const safeKey = uniqueOwnKey(usedKeys, redactSensitiveLogText(key))
+    defineOwnValue(usedKeys, safeKey, true)
     if (!spendRepeatedSlot(shared)) {
-      defineOwnValue(target, key, SHARED_VALUE)
+      defineOwnValue(target, safeKey, SHARED_VALUE)
       continue
     }
     if (isSensitiveLogKey(key)) {
-      defineOwnValue(target, key, redactionMarker)
+      defineOwnValue(target, safeKey, redactionMarker)
       continue
     }
     try {
@@ -476,11 +479,11 @@ function redactOwnPropertiesInto(
       if (typeof entry === "function") continue
       defineOwnValue(
         target,
-        key,
+        safeKey,
         redactWalkValue(entry, seen, depth, shared),
       )
     } catch {
-      defineOwnValue(target, key, REDACTION_FAILED_VALUE)
+      defineOwnValue(target, safeKey, REDACTION_FAILED_VALUE)
     }
   }
 }

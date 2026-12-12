@@ -305,6 +305,7 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
+  import { uniqueOwnKey } from "../utils/type-guards.vibe"
 
   type PiiPseudonymWalkContext = {
     visits: number
@@ -450,7 +451,7 @@ module walk {
         if (!("value" in descriptor)) {
           failPiiPseudonymUnbounded({ accessor: true, key })
         }
-        Object.defineProperty(next, key, {
+        Object.defineProperty(next, uniqueOwnKey(next, mapString(key)), {
           configurable: true,
           enumerable: true,
           value: walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString),
