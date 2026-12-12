@@ -1111,7 +1111,30 @@ function handleBridgeEventItem(raw: unknown, state: LoopbackState, emit: (update
       state.messages.set(msg.chat, [msg, ...existingRows])
     }
     const existingChat = state.chats.get(msg.chat)
-    if (existingChat !== undefined) {
+    const kind = existingChat?.kind ?? (msg.chat === "note:self" ? "NoteToSelf" : msg.chat.startsWith("group:") ? "GroupV2" : "DirectChat")
+    const isPendingRequest = existingChat === undefined && kind === "DirectChat"
+    if (existingChat === undefined) {
+      state.chats.set(msg.chat, {
+        chat: msg.chat,
+        title: msg.senderName ?? msg.chat,
+        kind,
+        unread: msg.out ? 0 : 1,
+        pinned: false,
+        muted: false,
+        archived: false,
+        blocked: false,
+        requestState: isPendingRequest ? "PendingRequest" : "Accepted",
+        safetyState: kind === "NoteToSelf" ? "Verified" : "Unverified",
+        disappearingSeconds: 0,
+        isMember: true,
+        isAdmin: false,
+        adminOnly: false,
+        lastMessage: msg,
+      })
+      // Keep the request visible as a request when the bridge list refreshes:
+      // decodeBridgeChat otherwise defaults a bridge-listed chat to Accepted.
+      if (isPendingRequest) applyLoopbackOverlay(state, msg.chat, { requestState: "PendingRequest" })
+    } else {
       state.chats.set(msg.chat, {
         ...existingChat,
         unread: msg.out ? existingChat.unread : existingChat.unread + 1,
@@ -1124,8 +1147,8 @@ function handleBridgeEventItem(raw: unknown, state: LoopbackState, emit: (update
       update: {
         point: state.point,
         message: msg,
-        kind: existingChat?.kind ?? (msg.chat === "note:self" ? "NoteToSelf" : msg.chat.startsWith("group:") ? "GroupV2" : "DirectChat"),
-        isPendingRequest: existingChat?.requestState === "PendingRequest",
+        kind,
+        isPendingRequest: existingChat?.requestState === "PendingRequest" || isPendingRequest,
       },
     })
     return
