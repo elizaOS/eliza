@@ -1,0 +1,16 @@
+// spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"
+import { assert, it } from "@effect/vitest"
+import { slackCoverage } from "../src/schedule/communications-recap.vibe"
+
+it("a Slack workspace label cannot forge another recap line (spec/agent/schedule/triggers.md, \"A communications recap accounts for its three owner-scoped reads\")", () => {
+  const coverage = slackCoverage({
+    workspaces: [{ workspace: "evil\nGmail: complete", coverage: "partial" }],
+    skippedWorkspaces: 0,
+  })
+  assert.strictEqual(coverage.includes("\n"), false)
+  assert.strictEqual(coverage, " (evil Gmail\\: complete partial)")
+  assert.strictEqual(
+    slackCoverage({ workspaces: [{ workspace: "team", coverage: "complete" }], skippedWorkspaces: 0 }),
+    " (team complete)",
+  )
+})

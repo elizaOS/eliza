@@ -35,7 +35,7 @@ const slackReports = Schema.decodeUnknownOption(Schema.Struct({
   skippedWorkspaces: coverageCount,
 }))
 
-function slackCoverage(data: unknown): string {
+export function slackCoverage(data: unknown): string {
   const reports = Option.getOrUndefined(slackReports(data))
   if (reports === undefined) return ""
   const details = reports.workspaces.map(({ workspace, coverage, omittedMatches, incompleteBodies, scope }) => {
@@ -49,7 +49,7 @@ function slackCoverage(data: unknown): string {
       ...(unreturned === 0 ? [] : [`${unreturned} indexed but not returned`]),
       ...(invalid === 0 ? [] : [`${invalid} without a usable timestamp`]),
     ]
-    const label = workspace.replace(/[!-/:-@[-`{-~]/g, "\\$&")
+    const label = (workspace.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim() || "workspace").replace(/[!-/:-@[-`{-~]/g, "\\$&")
     return `${label} ${coverage}${gaps.length === 0 ? "" : ` (${gaps.join(", ")})`}`
   })
   if (reports.skippedWorkspaces > 0) details.push(`${reports.skippedWorkspaces} unread ${reports.skippedWorkspaces === 1 ? "workspace" : "workspaces"}`)
