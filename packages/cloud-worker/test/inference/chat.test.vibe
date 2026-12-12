@@ -441,7 +441,7 @@ describe("WP5 Inference: chat completions", () => {
 
   it.live("Redeem sponsored inference and complete chat above the plan's allowance until the grant is revoked (spec/cloud/billing/grantCodes.md, \"A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan\"; spec/cloud/billing/entitlements.md, \"Story: Read my plan without substituting another account or source\"; spec/cloud/services/inference.md, \"Story: Answer a chat completion once and charge it once\"; spec/cloud/shared/metering.md, \"A reserved hold covers its quote and splits only account-funded holds between allowance and credits\")", () => scoped(effect {
     const { cloud, llm, chat } = try chatCloud()
-    const { accessToken, user, organizationId } = try signedIn(cloud, "sponsored-chat@gmail.com")
+    const { accessToken, user, organizationId } = try signedIn(cloud, "sponsored.chat@gmail.com")
     const headers = { authorization: `Bearer ${accessToken}` }
     const priced = try cloud.inside(operate(["prices", "set", "--model", request.model, "--input-per-1k", "1000", "--output-per-1k", "10000000"]))
     const expensive = { ...request, max_tokens: 8192 }

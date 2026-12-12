@@ -4614,7 +4614,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const cloud = try testCloud({ stripe: providers.stripe, mount: (fakes) => { providers.mount(fakes) } })
     const now = try Clock.currentTimeMillis
     const owner = { userId: "user-leaving", organizationId: "org-leaving" }
-    const assignedAddress = "user-leaving@gmail.com"
+    const assignedAddress = "user.leaving@gmail.com"
     const assignment = ["grants", "assign", "--email", assignedAddress, "--family", "erase-leaving-assignment"]
     const scheduled = try printed(operator(cloud, assignment))
     try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
@@ -6552,7 +6552,9 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
 
 it.effect(`A sponsored offer names a real Gmail address (spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan")`, effect () => {
   assert.deepStrictEqual(
-    [".ana@gmail.com", "ana.@gmail.com", "an..a@gmail.com", "ana+@gmail.com", `${"a".repeat(65)}@gmail.com`, "ana@googlemail.com", " Ana.Silva+tag@Gmail.com "].map((raw) => gmailAddress(raw)),
-    [undefined, undefined, undefined, undefined, undefined, undefined, "ana.silva+tag@gmail.com"],
+    [".ana@gmail.com", "ana.@gmail.com", "an..a@gmail.com", "anasilva+@gmail.com", `${"a".repeat(65)}@gmail.com`, "ana@googlemail.com", " Ana.Silva+tag@Gmail.com ",
+      "a@gmail.com", `${"a".repeat(31)}@gmail.com`, "anasilva+offer-2026@gmail.com", "anasilva+offer_2026@gmail.com"].map((raw) => gmailAddress(raw)),
+    [undefined, undefined, undefined, undefined, undefined, undefined, "ana.silva+tag@gmail.com",
+      undefined, undefined, "anasilva+offer-2026@gmail.com", "anasilva+offer_2026@gmail.com"],
   )
 })
