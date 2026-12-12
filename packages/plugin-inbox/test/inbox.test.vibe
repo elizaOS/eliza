@@ -1189,6 +1189,8 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/snooze")!
   const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
   assert.equal(snoozed.status, 200)
+  const pastSnooze = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2000-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
+  assert.equal(pastSnooze.status, 400)
   const archiveRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/archive")!
   const archived = try promise(() => Promise.resolve(archiveRoute.handler(routeInput({}, new Map([["id", second.id]])))))
   assert.equal(archived.status, 200)

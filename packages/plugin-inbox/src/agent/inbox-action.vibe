@@ -131,7 +131,7 @@ function resolveSnoozeUntil(params: InboxActionParameters): string | null {
   if (raw === undefined) return new Date(Date.now() + DEFAULT_SNOOZE_MS).toISOString()
   if (typeof raw !== "string" || raw.trim() === "") return null
   const parsed = Date.parse(raw.trim())
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
+  return Number.isFinite(parsed) && parsed > Date.now() ? new Date(parsed).toISOString() : null
 }
 
 function toInboundMessage(item: InboxItem): InboundMessage {
