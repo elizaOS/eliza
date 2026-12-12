@@ -1,0 +1,12 @@
+// spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"
+import { assert, it } from "@effect/vitest"
+import { slackCoverage } from "../src/schedule/communications-recap.vibe"
+it("a Slack recap whose coverage counts cannot agree is dropped (spec/agent/schedule/triggers.md, \"A communications recap accounts for its three owner-scoped reads\")", () => {
+  const report = (workspace: Record<string, unknown>) => ({ workspaces: [workspace], skippedWorkspaces: 0 })
+  const whole = { workspace: "Team", coverage: "complete", scope: { reportedCandidates: 2, returnedCandidates: 2, invalidTimestamps: 0 } }
+  assert.include(slackCoverage(report(whole)), "Team complete")
+  assert.strictEqual(slackCoverage(report({ ...whole, scope: { reportedCandidates: 1, returnedCandidates: 5, invalidTimestamps: 0 } })), "")
+  assert.strictEqual(slackCoverage(report({ ...whole, omittedMatches: 1 })), "")
+  assert.strictEqual(slackCoverage(report({ ...whole, workspace: " " })), "")
+  assert.strictEqual(slackCoverage({ workspaces: [whole, whole], skippedWorkspaces: 0 }), "")
+})

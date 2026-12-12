@@ -26,16 +26,28 @@ interface RecapRead {
 const coverageCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const slackReports = Schema.decodeUnknownOption(Schema.Struct({
   workspaces: Schema.Array(Schema.Struct({
-    workspace: Schema.String,
+    workspace: Schema.String.check(Schema.isPattern(/\S/)),
     coverage: Schema.Literals(["complete", "partial", "unavailable"]),
     omittedMatches: Schema.optionalKey(coverageCount),
     incompleteBodies: Schema.optionalKey(coverageCount),
     scope: Schema.optionalKey(Schema.Struct({ reportedCandidates: coverageCount, returnedCandidates: coverageCount, invalidTimestamps: coverageCount })),
   })),
   skippedWorkspaces: coverageCount,
-}))
+}).check(Schema.makeFilter((reports: {
+  readonly workspaces: ReadonlyArray<{
+    readonly workspace: string
+    readonly coverage: string
+    readonly omittedMatches?: number
+    readonly incompleteBodies?: number
+    readonly scope?: { readonly reportedCandidates: number; readonly returnedCandidates: number; readonly invalidTimestamps: number }
+  }>
+}) => new Set(reports.workspaces.map(({ workspace }) => workspace)).size === reports.workspaces.length
+  && reports.workspaces.every(({ coverage, omittedMatches, incompleteBodies, scope }) =>
+    (scope === undefined || (scope.returnedCandidates <= scope.reportedCandidates && scope.invalidTimestamps <= scope.reportedCandidates))
+    && (coverage !== "complete" || ((omittedMatches ?? 0) === 0 && (incompleteBodies ?? 0) === 0
+      && (scope === undefined || (scope.returnedCandidates === scope.reportedCandidates && scope.invalidTimestamps === 0))))))))
 
-function slackCoverage(data: unknown): string {
+export function slackCoverage(data: unknown): string {
   const reports = Option.getOrUndefined(slackReports(data))
   if (reports === undefined) return ""
   const details = reports.workspaces.map(({ workspace, coverage, omittedMatches, incompleteBodies, scope }) => {
