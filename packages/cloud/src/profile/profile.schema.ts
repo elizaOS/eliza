@@ -86,7 +86,8 @@ export const InferenceSettings = Schema.Struct({
     id: CatalogModel, provider: Identifier, upstreamModel: UpstreamModel, vision: Schema.Boolean,
     defaultMaxTokens: Schema.optionalKey(bounded(1, maxTokensPerSide)),
   })),
-});
+}).check(Schema.makeFilter((settings: { readonly models: ReadonlyArray<{ readonly id: string }> }) =>
+  new Set(settings.models.map((model) => model.id)).size === settings.models.length));
 
 const SpeechOperations = Schema.Struct({
   synthesis: Schema.Boolean,
@@ -107,8 +108,19 @@ export const SpeechSettings = Schema.Struct({
     modelIds: Schema.NonEmptyArray(Identifier),
     microsPerCharacter: bounded(0, 1_000_000),
   }),
-  stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)), microsPerSecond: bounded(0, 1_000_000) }),
-});
+  stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)).check(Schema.isUnique()), microsPerSecond: bounded(0, 1_000_000) }),
+}).check(Schema.makeFilter((settings: {
+  readonly tts: {
+    readonly defaultVoiceId: string
+    readonly defaultModelId: string
+    readonly voiceIds: ReadonlyArray<string>
+    readonly modelIds: ReadonlyArray<string>
+  }
+}) =>
+  new Set(settings.tts.voiceIds).size === settings.tts.voiceIds.length &&
+  new Set(settings.tts.modelIds).size === settings.tts.modelIds.length &&
+  settings.tts.voiceIds.includes(settings.tts.defaultVoiceId) &&
+  settings.tts.modelIds.includes(settings.tts.defaultModelId)));
 
 const legacyGoogleMapsOrigin = "https://maps.googleapis.com";
 const publicGoogleMapsTemplate = "https://{host}.googleapis.com";
