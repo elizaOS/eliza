@@ -4,7 +4,7 @@ import { estimateTokensFromChars, readOutputArtifactSlice, storeOutputArtifact, 
 
 it('Bound output truncation by whole finite counts (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', () => {
   assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
-  assert.strictEqual(estimateTokensFromChars(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(estimateTokensFromChars(Number.POSITIVE_INFINITY), Number.MAX_SAFE_INTEGER)
   assert.isTrue(estimateTokensFromChars(35) > 0)
   const empty = storeOutputArtifact("")
   assert.strictEqual(empty.totalLines, 0)
