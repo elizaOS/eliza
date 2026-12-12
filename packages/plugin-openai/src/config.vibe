@@ -83,7 +83,9 @@ export function getBooleanSetting(runtime: IAgentRuntime, key: string, defaultVa
   const value = getSetting(runtime, key)
   if (value === undefined) return defaultValue
   const normalized = value.trim().toLowerCase()
-  return normalized === "true" || normalized === "1" || normalized === "yes"
+  if (normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "on") return true
+  if (normalized === "false" || normalized === "0" || normalized === "no" || normalized === "off") return false
+  return defaultValue
 }
 
 function compatibleProvider(value: string | undefined): "openai" | "cerebras" | "evolink" | undefined {
