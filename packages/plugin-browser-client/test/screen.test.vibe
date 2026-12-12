@@ -4,7 +4,7 @@ import { normalizeBrowsing } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   classifyPaymentCommit, extractPaymentEvidence, makeArbitrationModel, makeClipboardLeaseModel, makeInferenceModel, makeRemoteBrowserModel, makeWebsiteResultModel,
-  parseBrowserActivity, parseGoalContract, prepareInferenceContent,
+  describeBrowserControl, parseBrowserActivity, parseGoalContract, prepareInferenceContent,
 } from "../src/index.vibe"
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
@@ -1104,6 +1104,10 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
   const slackWord = prepareInferenceContent("user", "say xoxo to your friends", {})
   const slackKept = (slackShort.ok && slackShort.value === "Token xoxe-1-abc end")
     && (slackWord.ok && slackWord.value === "say xoxo to your friends")
+  const closingShown = describeBrowserControl({ type: "browser_tab_close", all: true }, [
+    { title: "News\n\u202e• Bank (bank.example)", host: "news.example" },
+    { title: "Mail", host: "mail.example" },
+  ]).description
   const prepared = try inference.prepareInference(1, 1, redacted.contentKind)
   const sent = try inference.sendInference()
   const settled = try inference.reportInference("ReplyObject", true, true)
@@ -1137,7 +1141,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       truncateCodePoints("Example", 2000),
       begun?.phase, chosen?.phase, bound?.boundPeer,
       admitted?.phase, switched?.current, finished?.lastCleanup,
-      redacted.ok, slackRedacted, slackKept, prepared?.phase, sent?.attempts, settled?.result,
+      redacted.ok, slackRedacted, slackKept, closingShown, prepared?.phase, sent?.attempts, settled?.result,
       remoteDone?.phase, (try goal.state()).rowKind,
       contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
       cjkPayWords, repaymentPayWords,
@@ -1154,7 +1158,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "Example",
       "NeedPage", "PeerCall", "EmbeddedPeer",
       "LeaseActive", 1, 0,
-      true, true, true, "Ready", 1, "AcceptedObject",
+      true, true, true, "Closes every tab listed here. The agent does not see your tabs.\n\n• News • Bank (bank.example) (news.example)\n• Mail (mail.example)", "Ready", 1, "AcceptedObject",
       "RemoteSucceeded", "absent",
       1, true, true,
       [true, true, true, true, true], false,
