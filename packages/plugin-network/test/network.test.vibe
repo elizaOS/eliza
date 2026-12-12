@@ -357,4 +357,21 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
       },
     )
   }), 20_000)
+
+  it.live(`SET_STATE refuses a receipt naming no committed event (spec/network/index.md, "A successful Network action requires its own matching receipt")`, () => scoped(effect {
+    const { service, runtime, entityId, roomId } = try openLoopbackHarness(
+      "network-local-blank-receipt-secret-32",
+      "test-network-blank-receipt",
+      () => ({ body: { eventId: "   ", previous: "open", current: "traveling", committedAt: "2026-12-12T00:00:00.000Z", replayed: false, unchanged: false } }),
+    )
+    const text = "I'm traveling for work"
+    const plugin = createNetworkEdgePlugin({ service, authority: {
+      turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId: "state-blank", activeItemIds: [], messageUnits: [] },
+      channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+    } })
+    const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
+    if (action === undefined) return try Effect.die("The Network availability action is missing")
+    const result = try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state: "traveling" }))
+    try equal({ success: result.success, text: result.text }, { success: false, text: "The Network service did not confirm the change." })
+  }), 20_000)
 })
