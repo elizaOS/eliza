@@ -1186,6 +1186,11 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isTrue(repo.claimReplySend(reinserted.id, "On it"))
   assert.isTrue(repo.confirmReplySent(reinserted.id))
   const second = repo.storeTriage({ source: "slack", sourceMessageId: "s-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Deploy check?" })
+  const collidingA = repo.storeTriage({ source: "a:b", sourceMessageId: "c", channelName: "ops", channelType: "group", classification: "info", urgency: "low", confidence: 0.5, snippet: "First" })
+  const collidingB = repo.storeTriage({ source: "a", sourceMessageId: "b:c", channelName: "ops", channelType: "group", classification: "info", urgency: "low", confidence: 0.5, snippet: "Second" })
+  assert.isTrue(collidingA.id !== collidingB.id)
+  assert.equal(repo.getBySourceMessageId("a:b", "c")?.id, collidingA.id)
+  assert.equal(repo.getBySourceMessageId("a", "b:c")?.id, collidingB.id)
   const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/lifeops/inbox/{id}/snooze")!
   const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
   assert.equal(snoozed.status, 200)
