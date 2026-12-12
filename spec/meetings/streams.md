@@ -2,11 +2,11 @@
 
 ## Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation
 
-> As the transcription pipeline, I buffer mono 16 kHz audio per speaker, submit unconfirmed windows for ASR, confirm stable text without losing audio arriving during a hard-cap submission, and discard stale ASR replies from prior reset generations.
+> As the transcription pipeline, I buffer mono 16 kHz audio per speaker, submit unconfirmed windows for ASR, confirm stable text without losing audio arriving during a hard-cap submission, defer a speaker flush requested while a non-cap submission is in flight until that result lands, and discard stale ASR replies from prior reset generations.
 
 ### Stream buffer tracks unconfirmed samples, generation epochs, and hard-cap submissions safely
 
-Audio chunks advance `totalSamples`. Submissions send only the unconfirmed suffix `totalSamples - confirmedSamples` tagged with the current `generation`. A hard-cap final submission records `capSubmittedSamples` so post-cap audio arriving while ASR is in flight is retained when the cap result lands. A full reset bumps `generation` and clears in-flight state so any orphaned ASR response from an older generation is ignored without disturbing a newer request.
+Audio chunks advance `totalSamples`. Submissions send only the unconfirmed suffix `totalSamples - confirmedSamples` tagged with the current `generation`. A hard-cap final submission records `capSubmittedSamples` so post-cap audio arriving while ASR is in flight is retained when the cap result lands. A full reset bumps `generation` and clears in-flight state so any orphaned ASR response from an older generation is ignored without disturbing a newer request. A speaker flush requested while a non-cap submission is in flight is deferred until that result lands, so the window it covers still reaches the transcript instead of being discarded as stale.
 
 ```quint
 type SpeakerStream = {
@@ -17,6 +17,7 @@ type SpeakerStream = {
   inFlightGen: int,
   capSubmittedSamples: int,
   flushAfterCap: bool,
+  flushPending: bool,
   idleSubmitted: bool,
   confirmedSegments: int,
   minSamples: int,
@@ -31,6 +32,7 @@ pure val initial: SpeakerStream = {
   inFlightGen: 0,
   capSubmittedSamples: 0,
   flushAfterCap: false,
+  flushPending: false,
   idleSubmitted: false,
   confirmedSegments: 0,
   minSamples: 2,
@@ -86,6 +88,14 @@ pure def requestFlushDuringCap(s: SpeakerStream): SpeakerStream = {
   flushAfterCap: true
 }
 
+pure def canRequestFlushDuringSubmit(s: SpeakerStream): bool =
+  s.inFlight and s.capSubmittedSamples == 0 and not(s.flushPending)
+
+pure def requestFlushDuringSubmit(s: SpeakerStream): SpeakerStream = {
+  ...s,
+  flushPending: true
+}
+
 pure def canHandleResult(s: SpeakerStream, responseGen: int, advanceSamples: int, confirmed: bool): bool =
   responseGen >= 0 and advanceSamples >= 0 and
   (responseGen < s.generation or (s.inFlight and responseGen == s.inFlightGen))
@@ -103,6 +113,7 @@ pure def handleResult(s: SpeakerStream, responseGen: int, advanceSamples: int, c
     confirmedSamples: 0,
     capSubmittedSamples: 0,
     flushAfterCap: false,
+    flushPending: false,
     confirmedSegments: nextConfirmed
   } else if (s.idleSubmitted) {
     ...s,
@@ -112,6 +123,7 @@ pure def handleResult(s: SpeakerStream, responseGen: int, advanceSamples: int, c
     idleSubmitted: false,
     capSubmittedSamples: 0,
     flushAfterCap: false,
+    flushPending: false,
     generation: s.generation + 1,
     confirmedSegments: nextConfirmed
   } else {
@@ -119,6 +131,7 @@ pure def handleResult(s: SpeakerStream, responseGen: int, advanceSamples: int, c
     inFlight: false,
     totalSamples: remaining,
     confirmedSamples: 0,
+    flushPending: false,
     confirmedSegments: nextConfirmed
   }
 }
@@ -133,6 +146,7 @@ pure def fullReset(s: SpeakerStream): SpeakerStream = {
   inFlight: false,
   capSubmittedSamples: 0,
   flushAfterCap: false,
+  flushPending: false,
   idleSubmitted: false,
   generation: s.generation + 1
 }
@@ -140,7 +154,7 @@ pure def fullReset(s: SpeakerStream): SpeakerStream = {
 
 ### Stream invariants guarantee bounded offsets, generation monotonicity, and stale-result immunity
 
-Confirmed samples never exceed total samples, hard-cap submissions only exist while in flight and never exceed unconfirmed audio, `flushAfterCap` is only armed while a cap submission is active, and generation counters and confirmed segment counts never decrease.
+Confirmed samples never exceed total samples, hard-cap submissions only exist while in flight and never exceed unconfirmed audio, `flushAfterCap` is only armed while a cap submission is active, a deferred non-cap flush is only armed while a non-cap submission is in flight, and generation counters and confirmed segment counts never decrease.
 
 ```quint
 pure def alwaysOffsetsValid(s: SpeakerStream): bool =
@@ -152,13 +166,17 @@ pure def alwaysCapStateCoherent(s: SpeakerStream): bool =
   s.capSubmittedSamples >= 0 and
   s.capSubmittedSamples <= unconfirmedCount(s) and
   (s.capSubmittedSamples > 0 implies (s.inFlight and s.inFlightGen == s.generation)) and
-  (s.flushAfterCap implies (s.inFlight and s.capSubmittedSamples > 0))
+  (s.flushAfterCap implies (s.inFlight and s.capSubmittedSamples > 0)) and
+  (s.flushPending implies (s.inFlight and s.capSubmittedSamples == 0))
 
 pure def stepMonotonicGenerationAndSegments(before: SpeakerStream, after: SpeakerStream): bool =
   after.generation >= before.generation and after.confirmedSegments >= before.confirmedSegments
 
 pure def sometimesCapRetainsPostCapAudio(s: SpeakerStream): bool =
   not(s.inFlight) and s.confirmedSegments >= 1 and s.totalSamples > 0
+
+pure def sometimesFlushDeferredDuringSubmit(s: SpeakerStream): bool =
+  s.flushPending and s.inFlight and s.capSubmittedSamples == 0 and unconfirmedCount(s) > 0
 
 pure def sometimesStaleResultIgnoredAfterReset(s: SpeakerStream): bool =
   s.generation >= 1 and not(s.inFlight) and s.confirmedSegments >= 1
@@ -167,5 +185,6 @@ pure val chunkSamplesValues = Set(0, 2, 4, 5)
 pure val responseGenValues = Set(-1, 0, 1, 2)
 pure val advanceSamplesValues = Set(-1, 0, 2, 4)
 pure val eval_witness_sometimesCapRetainsPostCapAudio = (("feedAudio", 4), ("feedAudio", 4), "submitHardCap", ("feedAudio", 2), "requestFlushDuringCap", ("handleResult", 0, 0, true))
+pure val eval_witness_sometimesFlushDeferredDuringSubmit = (("feedAudio", 2), ("feedAudio", 2), "submitInterim", "requestFlushDuringSubmit")
 pure val eval_witness_sometimesStaleResultIgnoredAfterReset = (("feedAudio", 2), "submitIdleFlush", ("handleResult", 0, 0, true), ("handleResult", 0, 2, true))
 ```
