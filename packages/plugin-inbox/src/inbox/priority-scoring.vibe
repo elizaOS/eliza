@@ -129,7 +129,7 @@ effect function scoreBatch(
     const rec = row as Record<string, unknown>
     const id = typeof rec.id === "string" ? rec.id : null
     if (!id || !out.has(id)) continue
-    const rawScore = typeof rec.score === "number" ? rec.score : typeof rec.score === "string" ? Number(rec.score) : Number.NaN
+    const rawScore = typeof rec.score === "number" ? rec.score : typeof rec.score === "string" && rec.score.trim() !== "" ? Number(rec.score) : Number.NaN
     const cat = typeof rec.category === "string" ? rec.category.trim().toLowerCase() as PriorityCategory : null
     if (!Number.isFinite(rawScore) || !cat || !VALID_CATEGORIES.has(cat)) continue
     const flags = parseFlagsEffect(rec.flags) catch () => null
