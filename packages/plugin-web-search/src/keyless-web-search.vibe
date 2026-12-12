@@ -201,9 +201,29 @@ module node {
   function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
-    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000
-    const at = Date.parse(trimmed)
-    return Number.isNaN(at) ? undefined : Math.max(0, at - now)
+    if (/^\d+$/.test(trimmed)) {
+      const ms = Number(trimmed) * 1000
+      return Number.isSafeInteger(ms) ? ms : undefined
+    }
+    const httpDate = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(trimmed)
+      ?? /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(trimmed)
+    if (httpDate === null) return undefined
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    const day = Number(httpDate[1])
+    const month = months.indexOf(httpDate[2] as string)
+    const horizonYear = new Date(now).getUTCFullYear() + 50
+    const twoDigitYear = Math.floor(horizonYear / 100) * 100 + Number(httpDate[3])
+    const year = httpDate[3]?.length === 2
+      ? (twoDigitYear > horizonYear ? twoDigitYear - 100 : twoDigitYear)
+      : Number(httpDate[3])
+    const hour = Number(httpDate[4])
+    const minute = Number(httpDate[5])
+    const second = Number(httpDate[6])
+    if (hour > 23 || minute > 59 || second > 60) return undefined
+    const at = Date.UTC(year, month, day, hour, minute, Math.min(second, 59))
+    const check = new Date(at)
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day) return undefined
+    return Math.max(0, at - now)
   }
 
   async function readTextCapped(

@@ -365,6 +365,14 @@ describe("Keyless search and public article fetch transport", () => {
       searchKeylessWeb("oversized", { fetchImpl: async () => mcpResponse("x".repeat(2000)), maxResponseBytes: 100 }),
     ).rejects.toMatchObject({ reason: "response_too_large" })
 
+    for (const retryAfter of ["-5", "1.5", "99999999999999999999", "Sun, 30 Feb 2027 00:00:00 GMT"]) {
+      const failure = await searchKeylessWeb("retry", {
+        fetchImpl: async () => httpResponse("unavailable", { status: 429, headers: { "Retry-After": retryAfter } }),
+      }).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ reason: "rate_limited", status: 429 })
+      expect((failure as { retryAfterMs?: number }).retryAfterMs).toBeUndefined()
+    }
+
     const unicode = await searchKeylessWeb("unicode", {
       fetchImpl: async () => mcpResponse(`${"x".repeat(19)}🤖${"y".repeat(20)}`),
       maxResultChars: 5,
