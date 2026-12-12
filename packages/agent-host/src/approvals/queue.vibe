@@ -243,7 +243,7 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
   effect function request(row: NewApproval): ApprovalRecord!(ApprovalsUnavailable | RequestRefused) {
     const parsed = decodeNewApproval(plainJson(row))
     const expiresAt = Option.isSome(parsed) ? instant(Date.parse(parsed.value.expiresAt)) : undefined
-    if (Option.isNone(parsed) || expiresAt === undefined) throw new RequestRefused({ id: row.id, reason: "invalid" })
+    if (Option.isNone(parsed) || expiresAt === undefined || parsed.value.reason.trim() === "") throw new RequestRefused({ id: row.id, reason: "invalid" })
     const at = try stamp(try host.now)
     const details: Details = { ...parsed.value, expiresAt, createdAt: at, updatedAt: at }
     const machine = try machineFor(host, details)
