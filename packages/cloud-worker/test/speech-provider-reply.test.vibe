@@ -1,0 +1,12 @@
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"
+import { assert, it } from "@effect/vitest"
+import { speechSttEdgeOf, speechTranscriptionOf } from "../src/providers/speech.vibe"
+
+it.effect("a prototype-named event is invalid and a word cannot end after the recording (spec/cloud/services/speech.md, 'Story: Speak a reply as audio')", () =>
+  effect {
+    assert.strictEqual(speechSttEdgeOf(JSON.stringify({ type: "turn.end", transcript: "hi" })).kind, "edge")
+    assert.strictEqual(speechSttEdgeOf(JSON.stringify({ type: "toString", transcript: "hi" })).kind, "invalid")
+    assert.strictEqual(speechTranscriptionOf({ text: "hi", duration: 2, words: [{ start: 0, end: 1, word: "hi" }] })?.durationMs, 2000)
+    assert.strictEqual(speechTranscriptionOf({ text: "hi", duration: 2, words: [{ start: 0, end: 99, word: "hi" }] }), undefined)
+    assert.strictEqual(speechTranscriptionOf({ text: "hi there", duration: 4, words: [{ start: 2, end: 3, word: "there" }, { start: 0, end: 1, word: "hi" }] }), undefined)
+  })

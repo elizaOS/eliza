@@ -187,17 +187,21 @@ function timedFrameOf(line: string): TimedFrame | undefined {
   return alignment === undefined ? undefined : { audioBase64: parsed.audio_base64, alignment }
 }
 
-function spansOf(spans: ReadonlyArray<{ readonly start: number; readonly end: number }>, text: (index: number) => string): ReadonlyArray<TimedSpan> | undefined {
+function spansOf(spans: ReadonlyArray<{ readonly start: number; readonly end: number }>, text: (index: number) => string, duration: number): ReadonlyArray<TimedSpan> | undefined {
   const timed = spans.map((span, index) => ({ text: text(index).trim(), startMs: Math.round(span.start * 1000), endMs: Math.round(span.end * 1000), start: span.start, end: span.end }))
-  if (timed.some((span) => span.text.length === 0 || !Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start < 0 || span.end < span.start)) return undefined
+  if (timed.some((span, index) => span.text.length === 0 || !Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start < 0 || span.end < span.start || span.end > duration || (index > 0 && span.start < (timed[index - 1]?.start ?? 0)))) return undefined
   return timed.map(({ text: spoken, startMs, endMs }) => ({ text: spoken, startMs, endMs }))
+}
+
+export function speechTranscriptionOf(input: unknown): Transcription | undefined {
+  return transcriptionOf(input)
 }
 
 function transcriptionOf(input: unknown): Transcription | undefined {
   const parsed = decodedWith(ProviderTranscript, input)
   if (parsed === undefined || !Number.isFinite(parsed.duration) || parsed.duration <= 0) return undefined
-  const words = parsed.words === undefined ? [] : spansOf(parsed.words, (index) => parsed.words?.[index]?.word ?? "")
-  const segments = parsed.segments === undefined ? [] : spansOf(parsed.segments, (index) => parsed.segments?.[index]?.text ?? "")
+  const words = parsed.words === undefined ? [] : spansOf(parsed.words, (index) => parsed.words?.[index]?.word ?? "", parsed.duration)
+  const segments = parsed.segments === undefined ? [] : spansOf(parsed.segments, (index) => parsed.segments?.[index]?.text ?? "", parsed.duration)
   if (words === undefined || segments === undefined) return undefined
   return {
     transcript: parsed.text,
@@ -215,10 +219,14 @@ function pcmOf(data: string): Uint8Array | undefined {
   return pcm.byteLength > 0 && pcm.byteLength <= maxProviderPcmBytes && pcm.byteLength % 2 === 0 ? pcm : undefined
 }
 
+export function speechSttEdgeOf(chunk: string | Uint8Array): Decoded<SttEdge> {
+  return sttEdgeOf(chunk)
+}
+
 function sttEdgeOf(chunk: string | Uint8Array): Decoded<SttEdge> {
   if (typeof chunk !== "string") return { kind: "invalid" }
   const message = decodedWith(SttMessage, jsonOf(chunk))
-  const kind = message === undefined ? undefined : sttKinds[message.type]
+  const kind = message === undefined || !Object.hasOwn(sttKinds, message.type) ? undefined : sttKinds[message.type]
   if (message === undefined || kind === undefined) return { kind: "invalid" }
   if (spokenKinds.has(kind) && message.transcript === undefined) return { kind: "invalid" }
   return { kind: "edge", edge: { kind, transcript: message.transcript ?? "" } }
@@ -230,7 +238,7 @@ function ttsEdgeOf(chunk: string | Uint8Array): Decoded<TtsEdge> {
   if (message === undefined) return { kind: "invalid" }
   if (message.type === "error") return { kind: "failed" }
   const id = message.context_id
-  if (id === undefined) return { kind: "invalid" }
+  if (id === undefined || id.trim().length === 0) return { kind: "invalid" }
   switch (message.type) {
     case "chunk": {
       const pcm = message.data === undefined ? undefined : pcmOf(message.data)
