@@ -1391,13 +1391,13 @@ function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
       continue
     }
     if (/\b(?:no test files found|no tests (?:found|ran|collected))\b|\[(?:no test files|no tests to run)\]/i.test(line)) {
-      discovered ??= false
+      completed ??= false
       continue
     }
     if (/^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s|$)/.test(line)) completed = true
     const passed = /^(?:[#ℹ]\s+pass\s+(\d+)\b|(?:test result: ok\.\s+)?(\d+)(?:\s+tests?)?\s+passed\b)/i.exec(line)
     if (passed) completed ||= Number(passed[1] ?? passed[2]) > 0
-    const count = /^(?:[#ℹ]\s+)?tests\s+(\d+)\b|\b(\d+)\s+tests?\b/i.exec(line)
+    const count = /^(?:(?:[#ℹ]\s+)?tests\s+(\d+)\b|(?:(?:ran|running)\s+)?(\d+)\s+tests?(?:\s|$))/i.exec(line)
     if (count) discovered ||= Number(count[1] ?? count[2]) > 0
   }
   return (completed ?? discovered) === false ? "no_tests" : undefined
