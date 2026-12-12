@@ -55,7 +55,7 @@ public abstract class CalendarPlugin extends Plugin {
  @PluginMethod public void list(PluginCall c){
   if(!allowed()){status(c,"permission-required");return;}
   Long begin=c.getLong("begin"),end=c.getLong("end");
-  if(begin==null||end==null||begin<0||end<=begin||end-begin>370L*86400000){c.reject("A valid calendar range of at most 370 days is required");return;}
+  if(begin==null||end==null||begin<0||end<=begin||end>9007199254740991L||end-begin>370L*86400000){c.reject("A valid calendar range of at most 370 days is required");return;}
   try{
    ai.eliza.plugins.calendar.read.CalendarReadAccess reader=new ai.eliza.plugins.calendar.read.CalendarReadAccess(getContext().getContentResolver(),getContext().getPackageName(),configuration.creationUriPrefix);
    JSObject value=new JSObject();value.put("status","ready");value.put("calendars",reader.calendars());if(configuration.maximumReadEvents==0){value.put("events",reader.events(begin,end));value.put("truncated",false);}else{org.json.JSONObject window=reader.window(begin,end,configuration.maximumReadEvents);value.put("events",window.getJSONArray("events"));value.put("truncated",window.getBoolean("truncated"));}c.resolve(value);

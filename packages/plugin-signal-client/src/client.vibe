@@ -1,0 +1,318 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import {
+  SignalAccountEventWire,
+  SignalAccountProfileWire,
+  SignalAttachmentDataWire,
+  SignalChangeWire,
+  SignalChatPageWire,
+  SignalChatWire,
+  SignalDecisionWire,
+  SignalDevicesReplyWire,
+  SignalGroupInviteLinkWire,
+  SignalMessagePageWire,
+  SignalPinStatusWire,
+  SignalPolicyWire,
+  SignalPrivacySettingsWire,
+  SignalProposalsWire,
+  SignalReadWire,
+  SignalSafetyNumberWire,
+  SignalSearchPageWire,
+  SignalStatusWire,
+  type SignalAccountEvent,
+  type SignalAccountProfile,
+  type SignalAttachmentData,
+  type SignalAttachmentMime,
+  type SignalChange,
+  type SignalChat,
+  type SignalChatPage,
+  type SignalDecision,
+  type SignalDevice,
+  type SignalDisappearingTimer,
+  type SignalFilter,
+  type SignalGroupInviteLink,
+  type SignalMessagePage,
+  type SignalPhoneNumberSharing,
+  type SignalPinStatus,
+  type SignalPolicy,
+  type SignalPrivacySettings,
+  type SignalProposals,
+  type SignalRead,
+  type SignalSafetyNumber,
+  type SignalSearchPage,
+  type SignalStatus,
+  type TransferMethod,
+  type Transport,
+} from "./wire.schema.vibe"
+
+export const signalAccountRoot = "/api/signal/account"
+export const signalAccountEvent = "signal:account"
+export const signalAccountFeed = "module"
+
+export interface SignalAccountReply {
+  readonly status: number
+  readonly body: unknown
+}
+
+export interface SignalAccountTransport {
+  request(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): SignalAccountReply!SignalAccountUnreachable
+}
+
+export error SignalAccountUnreachable { reason: string }
+export error SignalAccountRefused { status: number; code: string; message: string }
+export error SignalAccountInvalid { path: string }
+
+export type SignalAccountFailure = SignalAccountUnreachable | SignalAccountRefused | SignalAccountInvalid
+
+schema RefusalReason { readonly code: string; readonly message: string }
+schema Refusal { readonly error: RefusalReason }
+const decodeRefusal = Schema.decodeUnknownOption(Refusal)
+
+function query(entries: Readonly<Record<string, string | number | undefined>>): string {
+  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
+  return pairs.length === 0 ? "" : `?${pairs.join("&")}`
+}
+
+export interface SignalChatQuery {
+  readonly filter?: SignalFilter
+  readonly query?: string
+  readonly cursor?: string
+  readonly limit?: number
+}
+
+export interface SignalRegisterStartInput {
+  readonly phone: string
+  readonly transport?: Transport
+}
+
+export interface SignalProfilePinInput {
+  readonly displayName: string
+  readonly pin: string
+  readonly regLock?: boolean
+}
+
+export interface SignalMigrateStartInput {
+  readonly method: Exclude<TransferMethod, "NoTransfer">
+  readonly phone?: string
+}
+
+export interface SignalMigrateVerifyInput {
+  readonly method: Exclude<TransferMethod, "NoTransfer">
+  readonly pin?: string
+  readonly matched?: boolean
+  readonly passphrase?: string
+  readonly backupPayload?: string
+  readonly backupMac?: string
+}
+
+export interface SignalCreateGroupInput {
+  readonly title: string
+  readonly members: readonly string[]
+  readonly disappearingSeconds?: SignalDisappearingTimer
+  readonly adminOnly?: boolean
+}
+
+export interface SignalUpdateGroupInput {
+  readonly title?: string
+  readonly description?: string
+  readonly adminOnly?: boolean
+  readonly promoteAdmin?: string
+  readonly demoteAdmin?: string
+}
+
+export interface SignalGroupInviteLinkInput {
+  readonly enabled: boolean
+  readonly requiresApproval?: boolean
+  readonly reset?: boolean
+}
+
+export interface SignalUploadAttachmentInput {
+  readonly mime: SignalAttachmentMime
+  readonly base64: string
+  readonly fileName?: string
+  readonly voiceNote?: boolean
+  readonly caption?: string
+}
+
+export interface SignalUpdateProfileInput {
+  readonly displayName?: string
+  readonly about?: string
+  readonly aboutEmoji?: string
+  readonly avatar?: string
+  readonly username?: string
+}
+
+export interface SignalUpdatePrivacyInput {
+  readonly readReceipts?: boolean
+  readonly typingIndicators?: boolean
+  readonly linkPreviews?: boolean
+  readonly sealedSender?: boolean
+  readonly defaultDisappearingSeconds?: SignalDisappearingTimer
+  readonly phoneNumberSharing?: SignalPhoneNumberSharing
+}
+
+export interface SignalUpdatePinInput {
+  readonly pin?: string
+  readonly currentPin?: string
+  readonly regLock?: boolean
+  readonly removePin?: boolean
+}
+
+export interface SignalAccountClient {
+  status(): SignalStatus!SignalAccountFailure
+  registerStart(input: SignalRegisterStartInput): SignalStatus!SignalAccountFailure
+  registerCaptcha(token: string): SignalStatus!SignalAccountFailure
+  registerResend(transport?: Transport): SignalStatus!SignalAccountFailure
+  registerVerify(code: string): SignalStatus!SignalAccountFailure
+  registerProfilePin(input: SignalProfilePinInput): SignalStatus!SignalAccountFailure
+  cancelOnboarding(): SignalStatus!SignalAccountFailure
+  startLinkQr(deviceName?: string): SignalStatus!SignalAccountFailure
+  confirmLink(deviceName: string): SignalStatus!SignalAccountFailure
+  migrateStart(input: SignalMigrateStartInput): SignalStatus!SignalAccountFailure
+  migrateVerify(input: SignalMigrateVerifyInput): SignalStatus!SignalAccountFailure
+  signOut(): SignalStatus!SignalAccountFailure
+  updateProfile(input: SignalUpdateProfileInput): SignalAccountProfile!SignalAccountFailure
+  privacy(): SignalPrivacySettings!SignalAccountFailure
+  updatePrivacy(input: SignalUpdatePrivacyInput): SignalPrivacySettings!SignalAccountFailure
+  updatePin(input: SignalUpdatePinInput): SignalPinStatus!SignalAccountFailure
+  devices(): (readonly SignalDevice[])!SignalAccountFailure
+  linkCompanion(uri: string, confirm?: boolean): SignalStatus!SignalAccountFailure
+  confirmCompanionLink(): SignalStatus!SignalAccountFailure
+  dismissCompanionLink(): SignalStatus!SignalAccountFailure
+  unlinkDevice(deviceId: number, confirm?: boolean): SignalStatus!SignalAccountFailure
+  confirmUnlinkDevice(): SignalStatus!SignalAccountFailure
+  dismissUnlinkDevice(): SignalStatus!SignalAccountFailure
+  chats(query: SignalChatQuery): SignalChatPage!SignalAccountFailure
+  createChat(recipient: string, title?: string): SignalChat!SignalAccountFailure
+  pinChat(chat: string, pinned: boolean): SignalChange!SignalAccountFailure
+  muteChat(chat: string, muted: boolean, mutedUntil?: number): SignalChange!SignalAccountFailure
+  archiveChat(chat: string, archived: boolean): SignalChange!SignalAccountFailure
+  blockChat(chat: string, blocked: boolean): SignalChange!SignalAccountFailure
+  clearChat(chat: string): SignalChange!SignalAccountFailure
+  deleteChat(chat: string): SignalChange!SignalAccountFailure
+  pinMessage(chat: string, message: number | null, pinnedUntil?: number): SignalChange!SignalAccountFailure
+  respondRequest(chat: string, decision: "accept" | "delete" | "block"): SignalChange!SignalAccountFailure
+  setDisappearing(chat: string, seconds: SignalDisappearingTimer): SignalChange!SignalAccountFailure
+  history(chat: string, cursor?: string, limit?: number): SignalMessagePage!SignalAccountFailure
+  search(text: string, chat?: string, cursor?: string, limit?: number): SignalSearchPage!SignalAccountFailure
+  send(chat: string, text: string, key?: string, attachmentIds?: readonly string[]): SignalChange!SignalAccountFailure
+  reply(chat: string, replyTo: number, text: string, key?: string, attachmentIds?: readonly string[]): SignalChange!SignalAccountFailure
+  forward(fromChat: string, toChat: string, message: number): SignalChange!SignalAccountFailure
+  react(chat: string, message: number, emoji: string): SignalChange!SignalAccountFailure
+  edit(chat: string, message: number, text: string): SignalChange!SignalAccountFailure
+  remove(chat: string, message: number, forEveryone: boolean): SignalChange!SignalAccountFailure
+  markRead(chat: string, upTo: number): SignalRead!SignalAccountFailure
+  sendTyping(chat: string, typing: boolean): void!SignalAccountFailure
+  uploadAttachment(input: SignalUploadAttachmentInput): SignalAttachmentData!SignalAccountFailure
+  getAttachment(id: string): SignalAttachmentData!SignalAccountFailure
+  createGroup(input: SignalCreateGroupInput): SignalChat!SignalAccountFailure
+  updateGroup(id: string, input: SignalUpdateGroupInput): SignalChat!SignalAccountFailure
+  addGroupMembers(id: string, members: readonly string[]): SignalChat!SignalAccountFailure
+  removeGroupMember(id: string, aci: string): SignalChat!SignalAccountFailure
+  leaveGroup(id: string): SignalChange!SignalAccountFailure
+  setGroupInviteLink(id: string, input: SignalGroupInviteLinkInput): SignalGroupInviteLink!SignalAccountFailure
+  joinGroupByLink(inviteLink: string): SignalChat!SignalAccountFailure
+  safetyNumber(chat: string): SignalSafetyNumber!SignalAccountFailure
+  verifySafetyNumber(chat: string): SignalSafetyNumber!SignalAccountFailure
+  policy(): SignalPolicy!SignalAccountFailure
+  updatePolicy(policy: SignalPolicy): SignalPolicy!SignalAccountFailure
+  front(chat: string): void!SignalAccountFailure
+  proposals(): SignalProposals!SignalAccountFailure
+  approveProposal(id: number, revision: number): SignalDecision!SignalAccountFailure
+  declineProposal(id: number): SignalDecision!SignalAccountFailure
+  undoAutoSend(id: number): SignalDecision!SignalAccountFailure
+}
+
+export function signalAccountClient(transport: SignalAccountTransport): SignalAccountClient {
+  effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): A!SignalAccountFailure {
+    const reply = try transport.request(method, `${signalAccountRoot}${path}`, body)
+    if (reply.status < 200 || reply.status >= 300) {
+      const refusal = decodeRefusal(reply.body)
+      throw new SignalAccountRefused({
+        status: reply.status,
+        code: Option.isSome(refusal) ? refusal.value.error.code : "SIGNAL_REFUSED",
+        message: Option.isSome(refusal) ? refusal.value.error.message : "",
+      })
+    }
+    return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
+  }
+  const encoded = (value: string) => encodeURIComponent(value)
+  return {
+    status: () => call(SignalStatusWire, "GET", "/status"),
+    registerStart: (input) => call(SignalStatusWire, "POST", "/register/start", input),
+    registerCaptcha: (token) => call(SignalStatusWire, "POST", "/register/captcha", { token }),
+    registerResend: (transport) => call(SignalStatusWire, "POST", "/register/resend", transport === undefined ? {} : { transport }),
+    registerVerify: (code) => call(SignalStatusWire, "POST", "/register/verify", { code }),
+    registerProfilePin: (input) => call(SignalStatusWire, "POST", "/register/profile-pin", input),
+    cancelOnboarding: () => call(SignalStatusWire, "POST", "/onboarding/cancel", {}),
+    startLinkQr: (deviceName) => call(SignalStatusWire, "POST", "/sign-in/qr", deviceName === undefined ? {} : { deviceName }),
+    confirmLink: (deviceName) => call(SignalStatusWire, "POST", "/link/confirm", { deviceName }),
+    migrateStart: (input) => call(SignalStatusWire, "POST", "/migrate/start", input),
+    migrateVerify: (input) => call(SignalStatusWire, "POST", "/migrate/verify", input),
+    signOut: () => call(SignalStatusWire, "POST", "/sign-out", {}),
+    updateProfile: (input) => call(SignalAccountProfileWire, "PATCH", "/profile", input),
+    privacy: () => call(SignalPrivacySettingsWire, "GET", "/privacy"),
+    updatePrivacy: (input) => call(SignalPrivacySettingsWire, "PATCH", "/privacy", input),
+    updatePin: (input) => call(SignalPinStatusWire, "POST", "/pin", input),
+    devices: () => Effect.map(call(SignalDevicesReplyWire, "GET", "/devices"), (reply) => reply.devices),
+    linkCompanion: (uri, confirm = true) => call(SignalStatusWire, "POST", "/devices/link-companion", { uri, confirm }),
+    confirmCompanionLink: () => call(SignalStatusWire, "POST", "/devices/link-companion/confirm", {}),
+    dismissCompanionLink: () => call(SignalStatusWire, "POST", "/devices/link-companion/dismiss", {}),
+    unlinkDevice: (deviceId, confirm = true) => call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm }),
+    confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),
+    dismissUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/dismiss", {}),
+    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    createChat: (recipient, title) => call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient } : { recipient, title }),
+    pinChat: (chat, pinned) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin`, { pinned }),
+    muteChat: (chat, muted, mutedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }),
+    archiveChat: (chat, archived) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/archive`, { archived }),
+    blockChat: (chat, blocked) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/block`, { blocked }),
+    clearChat: (chat) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/clear`, {}),
+    deleteChat: (chat) => call(SignalChangeWire, "DELETE", `/chats/${encoded(chat)}`),
+    pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
+    respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
+    setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
+    history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
+    search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
+    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
+    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
+    forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
+    react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
+    edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
+    remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
+    markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
+    effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
+    uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
+    getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),
+    createGroup: (input) => call(SignalChatWire, "POST", "/groups", input),
+    updateGroup: (id, input) => call(SignalChatWire, "PATCH", `/groups/${encoded(id)}`, input),
+    addGroupMembers: (id, members) => call(SignalChatWire, "POST", `/groups/${encoded(id)}/members`, { members }),
+    removeGroupMember: (id, aci) => call(SignalChatWire, "DELETE", `/groups/${encoded(id)}/members/${encoded(aci)}`),
+    leaveGroup: (id) => call(SignalChangeWire, "POST", `/groups/${encoded(id)}/leave`, {}),
+    setGroupInviteLink: (id, input) => call(SignalGroupInviteLinkWire, "POST", `/groups/${encoded(id)}/invite-link`, input),
+    joinGroupByLink: (inviteLink) => call(SignalChatWire, "POST", "/groups/join", { inviteLink }),
+    safetyNumber: (chat) => call(SignalSafetyNumberWire, "GET", `/safety-number/${encoded(chat)}`),
+    verifySafetyNumber: (chat) => call(SignalSafetyNumberWire, "POST", `/safety-number/${encoded(chat)}/verify`, {}),
+    policy: () => call(SignalPolicyWire, "GET", "/policy"),
+    updatePolicy: (next) => call(SignalPolicyWire, "PATCH", "/policy", next),
+    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    proposals: () => call(SignalProposalsWire, "GET", "/proposals"),
+    approveProposal: (id, revision) => call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision }),
+    declineProposal: (id) => call(SignalDecisionWire, "POST", "/proposals/decline", { id }),
+    undoAutoSend: (id) => call(SignalDecisionWire, "POST", "/proposals/undo", { id }),
+  }
+}
+
+const ModuleFrame = Schema.Struct({ stream: Schema.Literal(signalAccountEvent), payload: Schema.Unknown })
+
+export function readSignalAccountEvent(frame: unknown): SignalAccountEvent | undefined {
+  const event = Schema.decodeUnknownOption(ModuleFrame)(frame)
+  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(SignalAccountEventWire)(event.value.payload)) : undefined
+}
+
+export function signalChatDeepLink(chat: string): string {
+  return `/signal/chats/${encodeURIComponent(chat)}`
+}
+
+export function signalProposalDeepLink(proposal: number): string {
+  return `/signal/proposals/${proposal}`
+}

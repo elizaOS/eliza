@@ -1466,7 +1466,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         closed: [Number(states?.total), Number(states?.retired)], forms, pkce: s256(google.tokenRequests[0]?.get("code_verifier") ?? "") === auth.searchParams.get("code_challenge")
       }, {
         rejected: ["401 authentication_required credential_unknown", "400 invalid_request", "400 invalid_request", "400 redirect_mismatch", "400 invalid_request", "400 invalid_request"], none: [],
-        opened: [200, 2, offered, "S256", "false"], pending: ["Pending", "AwaitingCallback", caller.organizationId, caller.userId, true, true, null],
+        opened: [200, 2, offered, "S256", "true"], pending: ["Pending", "AwaitingCallback", caller.organizationId, caller.userId, true, true, null],
         tampered: [400, ""], accepted: [302, registration.connectReturn, { state: appState, result: "connected", connectionId: grantId }, true],
         replay: [400, ""], live: [200, true, ["google.basic_identity", "google.gmail.triage"], granted],
         wrongMailbox: [302, { state: appState, result: "failed" }],
@@ -4087,6 +4087,12 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         summary: "Moved standup", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T10:15:00Z" },
         recurringEventId: "daily-standup", originalStartTime: { dateTime: "2026-12-01T09:00:00Z" },
       })
+      seedEvent(google, "plain@example.com", "blank-fields", {
+        summary: "Blank metadata", start: { dateTime: "2026-12-01T14:00:00Z" }, end: { dateTime: "2026-12-01T14:30:00Z" },
+        hangoutLink: "", recurringEventId: "   ",
+        organizer: { email: "org@example.com", displayName: "" },
+        attendees: [{ email: "guest@example.com", displayName: " ", responseStatus: "" }],
+      })
     })
     const window = "timeMin=2026-11-30T24:00:00.000000000Z&timeMax=2026-12-02T01:00:00%2B01:00"
     const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
@@ -4113,6 +4119,15 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         seriesId: Schema.NullOr(Schema.String), metadata: Schema.Struct({ originalStartTime: Schema.optional(Schema.String) }),
       })),
     }))(feed.body)
+    const plainFeedBody = try Schema.decodeUnknownEffect(Schema.Struct({
+      events: Schema.Array(Schema.Struct({
+        externalId: Schema.String,
+        conferenceLink: Schema.NullOr(Schema.String),
+        seriesId: Schema.NullOr(Schema.String),
+        organizer: Schema.NullOr(Schema.Struct({ email: Schema.NullOr(Schema.String), displayName: Schema.NullOr(Schema.String) })),
+        attendees: Schema.Array(Schema.Struct({ email: Schema.NullOr(Schema.String), displayName: Schema.NullOr(Schema.String), responseStatus: Schema.NullOr(Schema.String) })),
+      })),
+    }))(plainFeed.body)
     try check(() => assert.deepStrictEqual(
       {
         calendars: [calendars.status, calendars.body],
@@ -4122,6 +4137,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
         invalidDay: [invalidDay.status, calendarRefusal(invalidDay.body), invalidDayProviderCalls],
         rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status, teamEvent.status],
+        blankNormalized: plainFeedBody.events[0],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
         anonymous: anonymous.status
@@ -4134,6 +4150,13 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
         invalidDay: [400, ["invalid_request", undefined, undefined], 0],
         rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200, 200],
+        blankNormalized: {
+          externalId: "blank-fields",
+          conferenceLink: null,
+          seriesId: null,
+          organizer: { email: "org@example.com", displayName: null },
+          attendees: [{ email: "guest@example.com", displayName: null, responseStatus: null }],
+        },
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401

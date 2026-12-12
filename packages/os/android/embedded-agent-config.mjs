@@ -48,9 +48,8 @@ const flag = (object, key) => {
     fail(`Embedded agent ${key} must be true or false`);
   return value;
 };
-const trim = (value) => value.replace(/^[\0- ]+|[\0- ]+$/g, "");
 const text = (words, key) => {
-  const value = trim(string(words, key));
+  const value = string(words, key).trim();
   if (!value || value.length > 200)
     fail(`Invalid embedded agent notification ${key}`);
   return value;
@@ -129,8 +128,8 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
     )
       fail(`The embedded agent environment may not set ${key}`);
   }
-  const name = trim(string(character, "name"));
-  if (!name || name.length > 50 || !trim(string(character, "system")))
+  const name = string(character, "name");
+  if (!name || name.length > 50 || name !== name.trim() || !string(character, "system").trim())
     fail("Invalid embedded agent character");
   const allowed = record(policy.actions?.allowed)
     ? Object.keys(policy.actions.allowed).sort()

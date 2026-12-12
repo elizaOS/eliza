@@ -1,0 +1,291 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"; spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"; spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"; spec/cloud/services/google/drive.md, "Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks"; spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"; spec/cloud/services/google/drive.md, "External image URLs for Docs and Slides block SSRF and enforce Google's media limits"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_MIME_TYPES,
+  DRIVE_READ_CAPABILITY,
+  DRIVE_RESUMABLE_CHUNK_QUANTUM,
+  DRIVE_WRITE_CAPABILITY,
+  DriveChangesDisabled,
+  DriveProtocolFailed,
+  DriveUnreachable,
+  buildDocInsertText,
+  buildDocUpdateParagraphStyle,
+  buildDocUpdateTextStyle,
+  buildDriveQuery,
+  buildSheetAddTab,
+  buildSheetFreezeRows,
+  buildSlideCreate,
+  buildSlideInsertText,
+  chooseDriveUploadMode,
+  classifyDriveError,
+  driveAccountGrantTier,
+  driveAccountIsReadable,
+  driveAccountIsWritable,
+  driveBackoffDelayMs,
+  driveCacheKey,
+  driveConsentCapabilitiesFor,
+  driveShouldDropCache,
+  escapeDriveQueryLiteral,
+  extractCloudRefusalDetails,
+  extractDocPlainText,
+  extractSlideTextAndNotes,
+  formatSheetValuesAsText,
+  isByteRangeValid,
+  isExportPairSupported,
+  isExternalImageUrlSafe,
+  isPermissionTargetValid,
+  isResumableChunkValid,
+  isValidDriveId,
+  managedDriveClient,
+  parseBoundedSheetRange,
+  supportedExportMimesFor,
+  type DriveAccount,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = {
+  grants: 'spec/drive/index.md, "Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection"',
+  failures: 'spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"',
+  validation: 'spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"',
+  exportCap: `spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"`,
+  uploads: 'spec/cloud/services/google/drive.md, "Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks"',
+  workspace: 'spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"',
+}
+
+const readAccount: DriveAccount = {
+  configured: true,
+  connected: true,
+  reason: "connected",
+  connectionId: "conn-1",
+  grantedCapabilities: ["google.basic_identity", "google.gmail.triage", DRIVE_READ_CAPABILITY],
+  label: "owner@example.com",
+  email: "owner@example.com",
+}
+
+const writeAccount: DriveAccount = {
+  ...readAccount,
+  connectionId: "conn-2",
+  grantedCapabilities: ["google.basic_identity", "google.gmail.triage", DRIVE_READ_CAPABILITY, DRIVE_WRITE_CAPABILITY],
+}
+
+it.effect(`Drive incremental consent preserves held capabilities and scopes caches to session and connection (${story.grants})`, effect () => {
+  const readCaps = driveConsentCapabilitiesFor("read", ["google.basic_identity", "google.gmail.triage"])
+  assert.include(readCaps, DRIVE_READ_CAPABILITY)
+  assert.include(readCaps, "google.gmail.triage")
+  assert.notInclude(readCaps, DRIVE_WRITE_CAPABILITY)
+
+  const writeCaps = driveConsentCapabilitiesFor("write", readAccount.grantedCapabilities)
+  assert.include(writeCaps, DRIVE_READ_CAPABILITY)
+  assert.include(writeCaps, DRIVE_WRITE_CAPABILITY)
+  assert.include(writeCaps, "google.gmail.triage")
+
+  assert.isTrue(driveAccountIsReadable(readAccount))
+  assert.isFalse(driveAccountIsWritable(readAccount))
+  assert.equal(driveAccountGrantTier(readAccount), "readonly")
+  assert.isTrue(driveAccountIsWritable(writeAccount))
+  assert.equal(driveAccountGrantTier(writeAccount), "write")
+  assert.equal(driveAccountGrantTier({ ...readAccount, connected: false }), "none")
+
+  assert.isNotNull(driveCacheKey("sess-1", readAccount))
+  assert.isNull(driveCacheKey("", readAccount))
+  assert.isFalse(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-1", account: readAccount }))
+  assert.isTrue(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-2", account: readAccount }))
+  assert.isTrue(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-1", account: writeAccount }))
+  assert.isTrue(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-1", account: { ...readAccount, connected: false } }))
+})
+
+it.effect(`Failure classifier maps every Drive transport error to an actionable client kind (${story.failures})`, effect () => {
+  assert.equal(classifyDriveError(new DriveUnreachable({ cause: "net" })), "offline")
+  assert.equal(classifyDriveError(new DriveChangesDisabled({ detail: "off" })), "changes-off")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 409, errorCode: "google_reauth_required", reason: "" })), "reauth-required")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 403, errorCode: "access_denied", reason: "google_account_changed" })), "account-changed")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 403, errorCode: "access_denied", reason: "capability_missing" })), "capability-missing")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 403, errorCode: "access_denied", reason: "abuse_confirmation_required" })), "abuse-warning")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 412, errorCode: "precondition_failed", reason: "" })), "revision-conflict")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "FAILED_PRECONDITION", reason: "" })), "revision-conflict")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "" })), "export-too-large")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 429, errorCode: "rate_limited", reason: "provider_rate_limited" })), "rate-limited")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 503, errorCode: "provider_unavailable", reason: "" })), "offline")
+  assert.equal(classifyDriveError(new DriveProtocolFailed({ code: "http", status: 400, errorCode: "invalid_request", reason: "" })), "rejected")
+
+  assert.equal(driveBackoffDelayMs(429, 0, true), 1000)
+  assert.equal(driveBackoffDelayMs(429, 4, true), 16000)
+  assert.equal(driveBackoffDelayMs(429, 5, true), 0)
+  assert.equal(driveBackoffDelayMs(429, 0, false), 0)
+  assert.equal(driveBackoffDelayMs(400, 0, true), 0)
+
+  const fromRetryAt = extractCloudRefusalDetails({ error: "rate_limited", reason: "provider_rate_limited", retryAt: 100_000 + 7_500 }, 100_000)
+  assert.equal(fromRetryAt.errorCode, "rate_limited")
+  assert.equal(fromRetryAt.reason, "provider_rate_limited")
+  assert.equal(fromRetryAt.retryAfterSeconds, 8)
+})
+
+it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks, and upload alignment enforce spec bounds (${story.validation})`, effect () => {
+  assert.isTrue(isValidDriveId("1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"))
+  assert.isFalse(isValidDriveId(""))
+  assert.isFalse(isValidDriveId("../etc/passwd"))
+  assert.isFalse(isValidDriveId("id with spaces"))
+  assert.isFalse(isValidDriveId("a".repeat(257)))
+
+  assert.equal(escapeDriveQueryLiteral("O'Brien \\ Q1'26"), "O\\'Brien \\\\ Q1\\'26")
+  const q = buildDriveQuery({
+    folderId: "folder_1",
+    starred: true,
+    nameContains: "Bob's \\ Budget",
+    mimeType: DRIVE_MIME_TYPES.sheet,
+  })
+  assert.equal(
+    q,
+    `trashed = false and 'folder_1' in parents and starred = true and mimeType = '${DRIVE_MIME_TYPES.sheet}' and name contains 'Bob\\'s \\\\ Budget'`,
+  )
+
+  assert.isTrue(isExportPairSupported(DRIVE_MIME_TYPES.doc, DRIVE_MIME_TYPES.pdf))
+  assert.isTrue(isExportPairSupported(DRIVE_MIME_TYPES.sheet, DRIVE_MIME_TYPES.csv))
+  assert.isFalse(isExportPairSupported(DRIVE_MIME_TYPES.sheet, DRIVE_MIME_TYPES.docx))
+  assert.isFalse(isExportPairSupported(DRIVE_MIME_TYPES.pdf, DRIVE_MIME_TYPES.plainText))
+  assert.include(supportedExportMimesFor(DRIVE_MIME_TYPES.slide), DRIVE_MIME_TYPES.pptx)
+
+  assert.equal(chooseDriveUploadMode(0), "refused")
+  assert.equal(chooseDriveUploadMode(1024), "multipart")
+  assert.equal(chooseDriveUploadMode(5 * 1024 * 1024), "multipart")
+  assert.equal(chooseDriveUploadMode(5 * 1024 * 1024 + 1), "resumable")
+  assert.isTrue(isResumableChunkValid(0, DRIVE_RESUMABLE_CHUNK_QUANTUM, 600_000))
+  assert.isFalse(isResumableChunkValid(0, 100_000, 600_000))
+  assert.isTrue(isResumableChunkValid(2 * DRIVE_RESUMABLE_CHUNK_QUANTUM, 600_000 - 2 * DRIVE_RESUMABLE_CHUNK_QUANTUM, 600_000))
+
+  assert.isTrue(isByteRangeValid(0, 1023, 2048))
+  assert.isFalse(isByteRangeValid(500, 100, 2048))
+  assert.isNotNull(parseBoundedSheetRange("Sheet1!A1:Z50"))
+  assert.isNotNull(parseBoundedSheetRange("'Bob''s Sheet'!$A$1:$Z$50"))
+  assert.isNull(parseBoundedSheetRange("Sheet1!A1:A201"))
+  assert.isNull(parseBoundedSheetRange("Sheet1!A1:ZZ10"))
+
+  assert.isTrue(isExternalImageUrlSafe("https://images.example.com/chart.png"))
+  assert.isFalse(isExternalImageUrlSafe("http://images.example.com/chart.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://127.0.0.1/secret.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://169.254.169.254/latest/meta-data"))
+  assert.isFalse(isExternalImageUrlSafe("https://metadata.google.internal./x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://localhost./x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://foo.local./x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://metadata.goog/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[::ffff:169.254.169.254]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[::a9fe:a9fe]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[64:ff9b::a9fe:a9fe]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[100::1]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://192.0.2.1/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://198.18.0.1/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://224.0.0.1/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://user:pass@images.example.com/a.png"))
+
+  assert.isTrue(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "a@b.com" }))
+  assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer" }))
+  assert.isTrue(isPermissionTargetValid({ type: "anyone", role: "reader" }))
+  assert.isFalse(isPermissionTargetValid({ type: "anyone", role: "owner" }))
+})
+
+it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes, validates inputs, and falls back from 413 export to files.download (${story.exportCap})`, effect () => {
+  const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+  const sampleFile = {
+    id: "file_123",
+    name: "Roadmap",
+    mimeType: DRIVE_MIME_TYPES.doc,
+    starred: false,
+    trashed: false,
+    headRevisionId: "rev_1",
+  }
+  const transport: ManagedDriveTransport = {
+    effect request(path, options) {
+      const method = options.method ?? "GET"
+      calls.push({ method, path, ...(options.body === undefined ? {} : { body: options.body }) })
+      if (path.startsWith("/api/v1/eliza/google/drive/files/file_123/export")) {
+        throw new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "export_size_limit_exceeded" })
+      }
+      if (path === "/api/v1/eliza/google/drive/files/file_123/download" && method === "POST") {
+        return { fileId: "file_123", mimeType: DRIVE_MIME_TYPES.pdf, size: 12_000_000, dataBase64: "JVBERi0=", sha256: "a".repeat(64) }
+      }
+      if (path.startsWith("/api/v1/eliza/google/drive/files?")) {
+        return { files: [sampleFile], nextPageToken: null, incompleteSearch: false }
+      }
+      if (path.startsWith("/api/v1/eliza/google/drive/docs/file_123")) {
+        if (method === "POST") {
+          return { documentId: "file_123", writeControl: { requiredRevisionId: "rev_2" }, replies: [{}] }
+        }
+        return {
+          document: {
+            documentId: "file_123",
+            title: "Roadmap",
+            revisionId: "rev_1",
+            tabs: [{ tabProperties: { title: "Main" }, documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: "Hello Drive\n" } }] } }] } } }],
+          },
+        }
+      }
+      if (path.startsWith("/api/v1/eliza/google/drive/slides/deck_1")) {
+        return {
+          presentation: {
+            presentationId: "deck_1",
+            title: "Pitch",
+            revisionId: "srev_1",
+            layouts: [{ objectId: "lay_1", layoutProperties: { name: "TITLE", displayName: "Title Slide" } }],
+            slides: [{
+              objectId: "slide_1",
+              pageElements: [{ shape: { text: { textElements: [{ textRun: { content: "Q4 Goals" } }] } } }],
+              slideProperties: {
+                isSkipped: false,
+                notesPage: {
+                  notesProperties: { speakerNotesObjectId: "notes_1" },
+                  pageElements: [{ shape: { text: { textElements: [{ textRun: { content: "Emphasize revenue" } }] } } }],
+                },
+              },
+            }],
+          },
+        }
+      }
+      if (path === "/api/v1/eliza/google/drive/files" && method === "POST") {
+        return { file: { ...sampleFile, id: "shortcut_1", mimeType: DRIVE_MIME_TYPES.shortcut, shortcutDetails: { targetId: "file_123", targetMimeType: null } } }
+      }
+      return { ok: true }
+    },
+  }
+
+  const client = managedDriveClient(transport)
+  const listed = try client.listFiles({ parentId: "folder_1", pageSize: 10 }, { grantId: "conn-1" })
+  assert.equal(listed.files.length, 1)
+  assert.include(calls[0]?.path ?? "", "parentId=folder_1")
+  assert.include(calls[0]?.path ?? "", "pageSize=10")
+
+  const exported = try client.exportWorkspaceWithFallback("file_123", DRIVE_MIME_TYPES.pdf, { sourceMimeType: DRIVE_MIME_TYPES.doc }, { grantId: "conn-1" })
+  assert.equal(exported.size, 12_000_000)
+  assert.equal(calls.some((c) => c.path === "/api/v1/eliza/google/drive/files/file_123/download" && c.method === "POST"), true)
+
+  const doc = try client.getDoc("file_123", { grantId: "conn-1" })
+  assert.equal(extractDocPlainText(doc), "Hello Drive")
+  const updated = try client.batchUpdateDoc("file_123", "rev_1", [
+    buildDocInsertText(1, "Updated "),
+    buildDocUpdateTextStyle(1, 8, { bold: true }),
+    buildDocUpdateParagraphStyle(1, 8, { alignment: "CENTER" }),
+  ], { grantId: "conn-1" })
+  assert.equal(updated.revisionId, "rev_2")
+
+  const deck = try client.getSlide("deck_1", { grantId: "conn-1" })
+  assert.equal(deck.layouts[0]?.displayName, "Title Slide")
+  const deckText = extractSlideTextAndNotes(deck)
+  assert.include(deckText, "Q4 Goals")
+  assert.include(deckText, "Speaker notes: Emphasize revenue")
+
+  const sheetText = formatSheetValuesAsText({ range: "Sheet1!A1:B2", majorDimension: "ROWS", values: [["Item", "Cost"], ["Phone", 799]] })
+  assert.include(sheetText, "Phone\t799")
+  assert.deepEqual(buildSheetAddTab("Summary"), { addSheet: { properties: { title: "Summary" } } })
+  assert.deepEqual(buildSheetFreezeRows(0, 1), { updateSheetProperties: { properties: { sheetId: 0, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } })
+  assert.deepEqual(buildSlideCreate(1, "lay_1"), { createSlide: { insertionIndex: 1, slideLayoutReference: { layoutId: "lay_1" } } })
+  assert.deepEqual(buildSlideInsertText("notes_1", "Note"), { insertText: { objectId: "notes_1", insertionIndex: 0, text: "Note" } })
+
+  const shortcut = try client.createShortcut({ name: "Shortcut", targetId: "file_123" }, { grantId: "conn-1" })
+  assert.equal(shortcut.mimeType, DRIVE_MIME_TYPES.shortcut)
+
+  const badId = Effect.flip(client.getFile("../evil")) catch () => null
+  assert.equal(badId?._tag, "DriveValidationFailed")
+  const badPage = Effect.flip(client.listFiles({ pageSize: 51 })) catch () => null
+  assert.equal(badPage?._tag, "DriveValidationFailed")
+  const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
+  assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+})

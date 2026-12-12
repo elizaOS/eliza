@@ -307,6 +307,9 @@ final class ClockAlerts {
             }
             notice.setTimeoutAfter(ClockSchedule.MISSED_AFTER_MS - (now - row.posted));
         }
+        var channel = notices.getNotificationChannel(alert.vibrate ? CHANNEL + "_vibrate" : CHANNEL);
+        if (!ClockSchedule.canPost(notices.areNotificationsEnabled(),
+                channel == null ? NotificationManager.IMPORTANCE_NONE : channel.getImportance())) return;
         Notification ringing = notice.build();
         ringing.flags |= Notification.FLAG_INSISTENT;
         notices.notify(row.tag(), 1, ringing);

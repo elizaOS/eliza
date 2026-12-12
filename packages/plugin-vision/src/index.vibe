@@ -24,6 +24,8 @@ export interface VisionCaptureResult {
   readonly width: number
   readonly height: number
   readonly controlTable: string
+  readonly sourceWidth?: number | undefined
+  readonly sourceHeight?: number | undefined
 }
 
 export type VisionCaptureProvider = (
@@ -210,10 +212,11 @@ module node {
       const cmd = resolveCaptureCommand(platform, source, camera, file)
       await run(cmd.bin, [...cmd.args], limits)
       const bytes = await readFile(file)
+      const metadata = await sharp(bytes, { limitInputPixels: 33554432 }).metadata()
       const image = await sharp(bytes, { limitInputPixels: 33554432 }).resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
         .png().toBuffer({ resolveWithObject: true })
       const words = ocr ? await run("tesseract", [file, "stdout", "tsv"], limits) : undefined
-      return { dataUrl: "data:image/png;base64," + image.data.toString("base64"), width: image.info.width, height: image.info.height, controlTable: words?.stdout ?? "" }
+      return { dataUrl: "data:image/png;base64," + image.data.toString("base64"), width: image.info.width, height: image.info.height, controlTable: words?.stdout ?? "", sourceWidth: metadata.width, sourceHeight: metadata.height }
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -259,14 +262,20 @@ effect function screenIsProtected(runtime: IAgentRuntime) {
   }))
 }
 
-function words(table: string): VisionTextElement[] {
+function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
   return table.split(/\r?\n/).slice(1).flatMap((entry) => {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
     if (level !== "5" || text === "" || ![left, top, width, height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return []
-    return typeof left === "number" && typeof top === "number" && typeof width === "number" && typeof height === "number"
-      ? [{ left, top, width, height, text }] : []
+    if (typeof left !== "number" || typeof top !== "number" || typeof width !== "number" || typeof height !== "number") return []
+    const scaledLeft = Math.round(left * scaleX)
+    const scaledTop = Math.round(top * scaleY)
+    return [{ left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text }]
   })
+}
+
+function captureScale(returned: number, source: number | undefined): number {
+  return source !== undefined && source > 0 && returned > 0 ? returned / source : 1
 }
 
 const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
@@ -490,7 +499,7 @@ export class VisionService extends Service {
         throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
       }
 
-      const elements = words(captured.controlTable)
+      const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
       const ocr = elements.map((word) => word.text).join(" ")
 
       let title = ocr
@@ -552,6 +561,17 @@ export class VisionService extends Service {
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
         })
         subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
+        const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+        if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
+          (tryPromise(() => configure({
+            mode: visionMode(runtime),
+            cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+            screenConnected,
+            protectedScreen: detectorProtected,
+            revision: revision + 1,
+          }))) catch () => undefined
+          throw new VisionRefused({ reason: "The capture authorization changed while its subjects were being detected." })
+        }
       }
 
       return {

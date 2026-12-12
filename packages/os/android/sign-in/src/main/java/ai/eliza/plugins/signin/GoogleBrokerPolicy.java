@@ -1,4 +1,4 @@
-// spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.RouteGate.Method;
@@ -9,15 +9,19 @@ import ai.eliza.plugins.signin.CloudRequestPolicy.Refusal;
 import ai.eliza.plugins.signin.CloudRequestPolicy.Refuse;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public final class GoogleBrokerPolicy {
+  static final String EVENT_ID_PATTERN = "[A-Za-z0-9_-]{1,1024}";
+  private static final Pattern EVENT_ID = Pattern.compile(EVENT_ID_PATTERN);
+
   private GoogleBrokerPolicy() {}
 
   public record Ask(boolean get, boolean bodiless, boolean loopbackHost, boolean origin, boolean bearer) {}
 
   public enum AskVerdict { ASK_ADMITTED, NOT_PRIVATE, NOT_AUTHORIZED }
 
-  public enum Read { ACCOUNT_LIST, MAIL_SEARCH, NOT_BROKERED }
+  public enum Read { ACCOUNT_LIST, MAIL_SEARCH, CALENDAR_LIST, CALENDAR_FEED, CALENDAR_EVENT_READ, NOT_BROKERED }
 
   public record Call(Read read, List<String> fields, boolean ownerHolds) {
     public Call { fields = List.copyOf(fields); }
@@ -43,13 +47,21 @@ public final class GoogleBrokerPolicy {
   public record Refused(int status, BrokerRefusal reason) implements Reply {}
 
   private static final String GOOGLE = "/api/v1/eliza/google/";
+  private static final String CALENDAR_EVENTS_PREFIX = GOOGLE + "calendar/events/";
+  private static final String CALENDAR_EVENT_ROUTE = CALENDAR_EVENTS_PREFIX + ":eventId";
   private static final Map<Read, List<String>> PARTS = Map.of(
     Read.ACCOUNT_LIST, List.of("api", "v1", "eliza", "google", "accounts"),
     Read.MAIL_SEARCH, List.of("api", "v1", "eliza", "google", "gmail", "search"),
+    Read.CALENDAR_LIST, List.of("api", "v1", "eliza", "google", "calendar", "calendars"),
+    Read.CALENDAR_FEED, List.of("api", "v1", "eliza", "google", "calendar", "feed"),
+    Read.CALENDAR_EVENT_READ, List.of("api", "v1", "eliza", "google", "calendar", "events", ":eventId"),
     Read.NOT_BROKERED, List.of());
   private static final Map<Read, List<String>> FIELDS = Map.of(
     Read.ACCOUNT_LIST, List.of("side"),
     Read.MAIL_SEARCH, List.of("side", "grantId", "query", "maxResults", "pageToken"),
+    Read.CALENDAR_LIST, List.of("side", "grantId", "expectedAccountId"),
+    Read.CALENDAR_FEED, List.of("side", "grantId", "calendarId", "expectedAccountId", "timeMin", "timeMax", "timeZone"),
+    Read.CALENDAR_EVENT_READ, List.of("side", "grantId", "calendarId", "expectedAccountId"),
     Read.NOT_BROKERED, List.of());
 
   public static AskVerdict askVerdict(Ask ask) {
@@ -59,13 +71,20 @@ public final class GoogleBrokerPolicy {
   }
 
   public static Read readOf(String path) {
-    for (Read read : List.of(Read.ACCOUNT_LIST, Read.MAIL_SEARCH))
+    if (path == null) return Read.NOT_BROKERED;
+    for (Read read : List.of(Read.ACCOUNT_LIST, Read.MAIL_SEARCH, Read.CALENDAR_LIST, Read.CALENDAR_FEED))
       if (path.equals("/" + String.join("/", PARTS.get(read)))) return read;
+    if (path.startsWith(CALENDAR_EVENTS_PREFIX)) {
+      String eventId = path.substring(CALENDAR_EVENTS_PREFIX.length());
+      if (EVENT_ID.matcher(eventId).matches()) return Read.CALENDAR_EVENT_READ;
+    }
     return Read.NOT_BROKERED;
   }
 
   static List<String> queriesFor(String route) {
-    Read read = route == null || !route.startsWith(GOOGLE) ? Read.NOT_BROKERED : readOf(route);
+    if (route == null || !route.startsWith(GOOGLE)) return null;
+    if (CALENDAR_EVENT_ROUTE.equals(route)) return FIELDS.get(Read.CALENDAR_EVENT_READ);
+    Read read = readOf(route);
     return read == Read.NOT_BROKERED ? null : FIELDS.get(read);
   }
 

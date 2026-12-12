@@ -127,7 +127,10 @@ export function normalizeDiscordAllowList(
     const prefix = prefixes.find((p) => text.startsWith(p))
     if (prefix) {
       const candidate = text.slice(prefix.length).trim()
-      if (candidate) ids.add(candidate)
+      if (candidate) {
+        const mentionId = candidate.replace(/^<@!?/, "").replace(/>$/, "")
+        ids.add(/^\d+$/.test(mentionId) ? mentionId : candidate)
+      }
       continue
     }
     const slug = normalizeDiscordSlug(text)
@@ -182,18 +185,27 @@ export function resolveDiscordUserAllowed(params: {
   })
 }
 
+function ownEntry<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
+
 export function resolveDiscordGuildEntry(
   guilds: Readonly<Record<string, DiscordGuildEntry>> | undefined,
   guild?: Pick<Guild, "id" | "name"> | null,
 ): DiscordGuildEntry | null {
   if (!guilds || !guild) return null
-  if (guilds[guild.id]) return guilds[guild.id]
+  const byId = ownEntry(guilds, guild.id)
+  if (byId) return byId
   const slug = normalizeDiscordSlug(guild.name)
-  if (slug && guilds[slug]) return guilds[slug]
+  if (slug) {
+    const bySlug = ownEntry(guilds, slug)
+    if (bySlug) return bySlug
+  }
   for (const entry of Object.values(guilds)) {
     if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
   }
-  if (guilds["*"]) return guilds["*"]
+  const wildcard = ownEntry(guilds, "*")
+  if (wildcard) return wildcard
   return null
 }
 
@@ -203,28 +215,32 @@ export function resolveDiscordChannelConfig(
 ): DiscordChannelConfigResolved | null {
   const channels = guildEntry?.channels
   if (!channels) return null
-  if (channels[channel.id]) {
-    const cfg = channels[channel.id]
-    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: channel.id, matchSource: "id" }
-  }
-  if (channel.name && channels[channel.name]) {
-    const cfg = channels[channel.name]
-    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: channel.name, matchSource: "name" }
+  const byId = ownEntry(channels, channel.id)
+  if (byId) {
+    return { ...byId, allowed: byId.allow !== false && byId.enabled !== false, matchKey: channel.id, matchSource: "id" }
   }
   if (channel.name) {
+    const byName = ownEntry(channels, channel.name)
+    if (byName) {
+      return { ...byName, allowed: byName.allow !== false && byName.enabled !== false, matchKey: channel.name, matchSource: "name" }
+    }
     const slug = normalizeDiscordSlug(channel.name)
-    if (slug && channels[slug]) {
-      const cfg = channels[slug]
-      return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: slug, matchSource: "slug" }
+    if (slug) {
+      const bySlug = ownEntry(channels, slug)
+      if (bySlug) {
+        return { ...bySlug, allowed: bySlug.allow !== false && bySlug.enabled !== false, matchKey: slug, matchSource: "slug" }
+      }
     }
   }
-  if (channel.parentId && channels[channel.parentId]) {
-    const cfg = channels[channel.parentId]
-    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: channel.parentId, matchSource: "parent" }
+  if (channel.parentId) {
+    const byParent = ownEntry(channels, channel.parentId)
+    if (byParent) {
+      return { ...byParent, allowed: byParent.allow !== false && byParent.enabled !== false, matchKey: channel.parentId, matchSource: "parent" }
+    }
   }
-  if (channels["*"]) {
-    const cfg = channels["*"]
-    return { ...cfg, allowed: cfg.allow !== false && cfg.enabled !== false, matchKey: "*", matchSource: "wildcard" }
+  const wildcard = ownEntry(channels, "*")
+  if (wildcard) {
+    return { ...wildcard, allowed: wildcard.allow !== false && wildcard.enabled !== false, matchKey: "*", matchSource: "wildcard" }
   }
   return null
 }

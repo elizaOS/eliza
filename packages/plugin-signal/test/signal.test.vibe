@@ -1,0 +1,752 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { assert, it } from "@effect/vitest"
+import type { Action, ActionResult, IAgentRuntime, Memory, State } from "@elizaos/core"
+import type { SignalAccountEvent } from "@elizaos/plugin-signal-client"
+import {
+  computeBackupMac,
+  computeSafetyNumber60,
+  createSignalServiceHttpApi,
+  decodeProvisionEnvelope,
+  decodeProvisionMessage,
+  decodeSignalContent,
+  decodeSignalEnvelope,
+  decodeValidatedBase64,
+  deriveProvisionFingerprint,
+  encodeProvisionEnvelope,
+  encodeProvisionMessage,
+  encodeSignalEnvelope,
+  encodeSignalTextContent,
+  generateEphemeralX25519,
+  openLocalStore,
+  openSignalAccount,
+  openSignalAgent,
+  parseSignalLinkUri,
+  sealLocalStore,
+  signalAccountRoutes,
+  signalActions,
+  signalBridgeAdmits,
+  verifyBearerConstantTime,
+} from "../src/index.vibe"
+import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
+import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
+import { createSignalFake } from "./signal-fake.vibe"
+
+module nodeHelpers {
+  import { createHash } from "node:crypto"
+  import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+  import http from "node:http"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import type { Duplex } from "node:stream"
+
+  /** @throws {never} */
+  export function tempDir(): { readonly dir: string; readonly file: string; readonly cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-signal-test-"))
+    return { dir, file: join(dir, "session.json"), cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  /** @throws {never} */
+  export function readText(file: string): string {
+    return readFileSync(file, "utf8")
+  }
+
+  /** @throws {never} */
+  export function writeText(file: string, content: string): void {
+    writeFileSync(file, content, "utf8")
+  }
+
+  /** @throws {never} */
+  export function toBase64(text: string): string {
+    return Buffer.from(text, "utf8").toString("base64")
+  }
+
+  /** @throws {never} */
+  export function fromBase64(b64: string): string {
+    return Buffer.from(b64, "base64").toString("utf8")
+  }
+
+  function makeWsFrame(payload: Buffer, opcode = 0x1): Buffer {
+    const len = payload.length
+    if (len < 126) return Buffer.concat([Buffer.from([0x80 | opcode, len]), payload])
+    const header = Buffer.alloc(4)
+    header[0] = 0x80 | opcode
+    header[1] = 126
+    header.writeUInt16BE(len, 2)
+    return Buffer.concat([header, payload])
+  }
+
+  export async function startMockSignalServer(): Promise<{
+    readonly baseUrl: string
+    readonly pushWsJson: (payload: Record<string, unknown>) => void
+    readonly pushWsBinary: (payload: Uint8Array) => void
+    readonly closeWsWithCode: (code: number) => void
+    readonly setPeerKey: (chat: string, key: string) => void
+    readonly close: () => Promise<void>
+  }> {
+    const sockets = new Set<Duplex>()
+    const binaryAttachments = new Map<string, { readonly mime: string; readonly bytes: Buffer }>()
+    const peerKeys = new Map<string, string>([["aci:alice", "peer-key-v1"]])
+    let profile: Record<string, unknown> = { displayName: "Alice" }
+    let privacy: Record<string, unknown> = {
+      readReceipts: true,
+      typingIndicators: true,
+      linkPreviews: true,
+      sealedSender: true,
+      defaultDisappearingSeconds: 0,
+      phoneNumberSharing: "contacts",
+    }
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1")
+        const rawText = Buffer.concat(chunks).toString("utf8")
+        const body = rawText.trim() === "" ? {} : (JSON.parse(rawText) as Record<string, unknown>)
+        const json = (status: number, data: Record<string, unknown>) => {
+          const out = Buffer.from(JSON.stringify(data), "utf8")
+          res.writeHead(status, { "content-type": "application/json", "content-length": out.length })
+          res.end(out)
+        }
+        if (req.method === "POST" && url.pathname === "/v1/verification/session") {
+          json(200, { id: "sess-http-1" })
+          return
+        }
+        if (req.method === "PATCH" && url.pathname.startsWith("/v1/verification/session/")) {
+          json(200, { ok: true })
+          return
+        }
+        if (req.method === "PUT" && url.pathname.endsWith("/code")) {
+          json(200, { verified: true })
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/v1/registration") {
+          json(200, { aci: "aci:owner-http", pni: "pni:owner-http" })
+          return
+        }
+        if (req.method === "PUT" && url.pathname === "/v2/keys") {
+          json(200, { ok: true })
+          return
+        }
+        if ((req.method === "PUT" || req.method === "PATCH") && url.pathname === "/v1/profile") {
+          profile = { ...profile, ...body }
+          json(200, profile)
+          return
+        }
+        if (req.method === "PUT" && url.pathname === "/v2/pin") {
+          json(200, { pinSet: true, registrationLock: body.registrationLock === true })
+          return
+        }
+        if (req.method === "GET" && url.pathname === "/v1/privacy") {
+          json(200, privacy)
+          return
+        }
+        if (req.method === "PATCH" && url.pathname === "/v1/privacy") {
+          privacy = { ...privacy, ...body }
+          json(200, privacy)
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/v1/attachments") {
+          const id = `att-bin-${binaryAttachments.size + 1}`
+          const mime = typeof body.mime === "string" ? body.mime : "application/octet-stream"
+          const b64 = typeof body.base64 === "string" ? body.base64 : ""
+          binaryAttachments.set(id, { mime, bytes: Buffer.from(b64, "base64") })
+          json(200, { id })
+          return
+        }
+        if (req.method === "GET" && url.pathname.startsWith("/v1/attachments/")) {
+          const id = decodeURIComponent(url.pathname.slice("/v1/attachments/".length))
+          const stored = binaryAttachments.get(id) ?? (id === "att-inbound-raw" ? { mime: "image/png", bytes: Buffer.from("raw-png-binary") } : undefined)
+          if (stored === undefined) {
+            json(404, { code: "ATTACHMENT_NOT_FOUND", message: "Missing attachment" })
+            return
+          }
+          res.writeHead(200, { "content-type": stored.mime, "content-length": stored.bytes.length })
+          res.end(stored.bytes)
+          return
+        }
+        if (req.method === "PUT" && url.pathname.startsWith("/v1/messages/")) {
+          json(200, { sent: true })
+          return
+        }
+        if (req.method === "GET" && url.pathname.startsWith("/v1/safety-number/")) {
+          const peer = decodeURIComponent(url.pathname.slice("/v1/safety-number/".length))
+          json(200, { remoteIdentityKey: peerKeys.get(peer) ?? "peer-default-key" })
+          return
+        }
+        if (req.method === "POST" && url.pathname.endsWith("/acknowledge")) {
+          json(200, { acknowledged: true })
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/v1/blocklist") {
+          json(200, { blocked: true })
+          return
+        }
+        if (req.method === "DELETE" && url.pathname.startsWith("/v1/blocklist/")) {
+          json(200, { blocked: false })
+          return
+        }
+        json(404, { code: "NOT_FOUND", message: `Unknown ${url.pathname}` })
+      })
+    })
+    server.on("upgrade", (req, socket) => {
+      const key = req.headers["sec-websocket-key"]
+      if (typeof key !== "string") {
+        socket.destroy()
+        return
+      }
+      const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64")
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+      sockets.add(socket)
+      socket.on("close", () => sockets.delete(socket))
+      socket.on("error", () => sockets.delete(socket))
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      pushWsJson(payload) {
+        const frame = makeWsFrame(Buffer.from(JSON.stringify(payload), "utf8"))
+        for (const s of sockets) s.write(frame)
+      },
+      pushWsBinary(payload) {
+        const frame = makeWsFrame(Buffer.from(payload), 0x2)
+        for (const s of sockets) s.write(frame)
+      },
+      closeWsWithCode(code) {
+        const body = Buffer.alloc(2)
+        body.writeUInt16BE(code, 0)
+        const frame = makeWsFrame(body, 0x8)
+        for (const s of sockets) {
+          s.write(frame)
+          s.end()
+        }
+      },
+      setPeerKey(chat, key) {
+        peerKeys.set(chat, key)
+      },
+      async close() {
+        for (const s of sockets) s.destroy()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      },
+    }
+  }
+}
+import { fromBase64, readText, startMockSignalServer, tempDir, toBase64, writeText } from nodeHelpers
+
+function routeCaller(routes: ReturnType<typeof signalAccountRoutes>) {
+  return async (
+    method: string,
+    path: string,
+    opts: {
+      readonly body?: unknown
+      readonly query?: ReadonlyArray<readonly [string, string]>
+      readonly parameters?: ReadonlyArray<readonly [string, string]>
+    } = {},
+  ): Promise<{ readonly status: number; readonly body: object }> => {
+    const matched = routes.find((r) => r.method === method && r.path === path)
+    if (matched === undefined) return { status: 404, body: { code: "MISSING_ROUTE", message: `Missing route ${method} ${path}` } }
+    const res = await matched.handler({
+      body: opts.body,
+      query: new Map(opts.query ?? []),
+      parameters: new Map(opts.parameters ?? []),
+      headers: new Map<string, string>(),
+      signal: new AbortController().signal,
+    })
+    if ("json" in res) {
+      const body = (await res.json()) as object
+      return { status: res.status, body }
+    }
+    return res
+  }
+}
+
+type ActionParams = NonNullable<NonNullable<Parameters<Action["handler"]>[3]>["parameters"]>
+
+async function invokeAction(actions: readonly Action[], name: string, params: ActionParams): Promise<ActionResult | void> {
+  const action = actions.find((a) => a.name === name)
+  if (action === undefined) return { success: false, text: `Missing action ${name}` }
+  const ownerId = "00000000-0000-0000-0000-000000000002"
+  const roomId = "00000000-0000-0000-0000-000000000003"
+  const worldId = "00000000-0000-0000-0000-000000000004"
+  const fakeRuntime = {
+    agentId: "00000000-0000-0000-0000-000000000001",
+    getRoom: async () => ({ id: roomId, worldId, type: "DM", source: "local" }),
+    getWorld: async () => ({
+      id: worldId,
+      metadata: {
+        ownership: { ownerId },
+        roles: { [ownerId]: "OWNER" },
+        roleSources: { [ownerId]: "owner" },
+      },
+    }),
+    getWorlds: async () => [],
+    getSetting: () => undefined,
+    getEntityById: async () => ({ id: ownerId, names: ["Owner"], metadata: {} }),
+  } as unknown as IAgentRuntime
+  const fakeMessage = { entityId: ownerId, roomId, content: { text: "", source: "local" } } as unknown as Memory
+  const fakeState = {} as unknown as State
+  return await action.handler(fakeRuntime, fakeMessage, fakeState, { parameters: params })
+}
+
+it.effect("Primary account registration with CAPTCHA handoff, companion linking, unlink guard, encrypted session, and sign-out wipe", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake({ requireCaptcha: true, expectedCode: "123456" })
+  const rawStoreKey = try Schema.decodeUnknownEffect(SignalSchemas.SecretSignalStoreKey)("0123456789abcdef0123456789abcdef")
+  const redactedKey = Redacted.make(rawStoreKey)
+  const cipher = {
+    seal: (plain: string) => sealLocalStore(plain, redactedKey),
+    open: (enc: string) => openLocalStore(enc, redactedKey),
+  }
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, cipher, publish: () => undefined, notices: undefined })
+  const s1 = try account.registerStart("+15550100", "Sms")
+  const captchaToken = try Schema.decodeUnknownEffect(AccountSchemas.SecretCaptchaToken)("signalcaptcha://owner-solved")
+  const s2 = try account.registerCaptcha(captchaToken)
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  const s3 = try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  const s4 = try account.registerProfilePin("Alice", pin, true)
+  const encryptedOnDisk = readText(tmp.file)
+  const s5 = try account.linkCompanion("sgnl://linkdevice?uuid=u1&pub_key=k1", true)
+  const unlinkPrimary = try Effect.result(account.unlinkDevice(1, true))
+  const s6 = try account.unlinkDevice(2, true)
+
+  const corruptTmp = tempDir()
+  writeText(corruptTmp.file, "not-valid-ciphertext")
+  const corruptAccount = try openSignalAccount({ api: fake.api, sessionFile: corruptTmp.file, cipher, publish: () => undefined, notices: undefined })
+  try corruptAccount.restore()
+  const corruptStatus = try corruptAccount.status()
+
+  const s7 = try account.signOut()
+  try Effect.try(() => {
+    assert.strictEqual(s1.auth.stage, "RegisterCaptcha")
+    assert.strictEqual(s2.auth.stage, "RegisterVerify")
+    assert.strictEqual(s3.auth.stage, "RegisterProfilePin")
+    assert.strictEqual(s4.auth.stage, "Authenticated")
+    assert.strictEqual(s4.auth.mode, "PrimaryDevice")
+    assert.strictEqual(s4.auth.deviceId, 1)
+    assert.strictEqual(encryptedOnDisk.includes("aci:owner-1"), false)
+    assert.strictEqual(s5.auth.linkedDevices, 1)
+    assert.strictEqual(unlinkPrimary._tag, "Failure")
+    assert.strictEqual(s6.auth.linkedDevices, 0)
+    assert.strictEqual(corruptStatus.auth.stage, "SignedOut")
+    assert.strictEqual(s7.auth.stage, "SignedOut")
+    assert.strictEqual(s7.auth.aciSet, false)
+    assert.strictEqual(s7.profile, undefined)
+  })
+  try Effect.try(() => { tmp.cleanup(); corruptTmp.cleanup() })
+})
+
+it.effect("Secondary device QR linking refuses companion linking on LinkedDevice", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const qr = try account.startLinkQr("Alpha Phone")
+  const linked = try account.confirmLink("Alpha Phone")
+  const companionRefused = try Effect.result(account.linkCompanion("sgnl://linkdevice?uuid=u2&pub_key=k2", true))
+  try Effect.try(() => {
+    assert.strictEqual(qr.auth.stage, "LinkSecondaryNaming")
+    assert.ok(qr.qrUri?.startsWith("sgnl://linkdevice?uuid="))
+    assert.strictEqual(linked.auth.stage, "Authenticated")
+    assert.strictEqual(linked.auth.mode, "LinkedDevice")
+    assert.strictEqual(linked.auth.deviceId, 2)
+    assert.strictEqual(companionRefused._tag, "Failure")
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.effect("Migration enforces SVR2 10-try lockout, phone threading, SAS mismatch abort, and explicit backup MAC", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake({ expectedPin: "9999", expectedPassphrase: "11111-22222-33333-44444-55555-66666" })
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  try account.migrateStart("Svr2PinRecovery", "+14155550199")
+  const wrongPin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("0000")
+  let lastTries = 10
+  for (let i = 0; i < 10; i += 1) {
+    const st = try account.migrateSvrPin(wrongPin)
+    lastTries = st.auth.pinTriesLeft
+  }
+  const lockedTry = try Effect.result(account.migrateSvrPin(wrongPin))
+
+  try account.migrateStart("DirectDeviceTransfer")
+  const sasAbort = try account.migrateConfirmSas(false)
+
+  try account.migrateStart("EncryptedBackupImport")
+  const pass = try Schema.decodeUnknownEffect(AccountSchemas.SecretBackupPassphrase)("11111-22222-33333-44444-55555-66666")
+  const missingMac = try account.migrateImportBackup(pass, "backup-payload", "")
+  const tampered = try account.migrateImportBackup(pass, "backup-payload", "bad-mac")
+  const validMac = try Effect.try(() => computeBackupMac("backup-payload", "11111-22222-33333-44444-55555-66666"))
+  const restored = try account.migrateImportBackup(pass, "backup-payload", validMac)
+
+  try Effect.try(() => {
+    assert.strictEqual(lastTries, 0)
+    assert.strictEqual(lockedTry._tag, "Failure")
+    assert.strictEqual(sasAbort.auth.trouble, "TransferSasMismatch")
+    assert.strictEqual(missingMac.auth.trouble, "BackupCorrupt")
+    assert.strictEqual(tampered.auth.trouble, "BackupCorrupt")
+    assert.strictEqual(restored.auth.stage, "Authenticated")
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/cancels/releases, and StartSync delivers notices", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const postedNotices: Array<{ readonly chat: string; readonly title: string; readonly body: string }> = []
+  const events: SignalAccountEvent[] = []
+  const account = try openSignalAccount({
+    api: fake.api,
+    sessionFile: tmp.file,
+    publish: (ev) => { events.push(ev) },
+    notices: {
+      available: () => true,
+      post: async (chat, title, body) => { postedNotices.push({ chat, title, body }) },
+      withdraw: async () => undefined,
+    },
+  })
+  const agent = try openSignalAgent(account, (ev) => { events.push(ev) }, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  try account.createChat("aci:alice", "Alice")
+  try account.createChat("aci:bob", "Bob")
+  const seedMsg = try account.send("aci:alice", "Hello world", "k-seed", [])
+  const msgId = seedMsg.message?.id ?? 100
+
+  fake.injectInbound({
+    id: 901,
+    chat: "aci:alice",
+    senderId: "aci:alice",
+    senderName: "Alice",
+    timestamp: Date.now(),
+    text: "Ping inbound",
+    out: false,
+    reactions: [],
+  })
+  try sleep("50 millis")
+
+  const actions = signalActions(account, agent, () => true)
+  const rStatus = try tryPromise(() => invokeAction(actions, "SIGNAL_STATUS", { includeDevices: true }))
+  const rChats = try tryPromise(() => invokeAction(actions, "SIGNAL_LIST_CHATS", { limit: 10 }))
+  const rRead = try tryPromise(() => invokeAction(actions, "SIGNAL_READ_MESSAGES", { chat: "aci:alice", limit: 10 }))
+  const rSearch = try tryPromise(() => invokeAction(actions, "SIGNAL_SEARCH_MESSAGES", { query: "Hello", limit: 10 }))
+  const rSum = try tryPromise(() => invokeAction(actions, "SIGNAL_SUMMARIZE_THREAD", { chat: "aci:alice", limit: 10 }))
+  const rDev = try tryPromise(() => invokeAction(actions, "SIGNAL_LIST_DEVICES", { includePrimary: false }))
+  const rSafety = try tryPromise(() => invokeAction(actions, "SIGNAL_GET_SAFETY_NUMBER", { chat: "aci:alice" }))
+
+  const wSend = try tryPromise(() => invokeAction(actions, "SIGNAL_SEND_MESSAGE", { chat: "aci:alice", text: "Hi Alice" }))
+  const pSend = (try agent.pending()).pending
+  const dSend = pSend !== undefined ? try agent.approve(pSend.id, pSend.revision) : undefined
+
+  const wReply = try tryPromise(() => invokeAction(actions, "SIGNAL_REPLY_MESSAGE", { chat: "aci:alice", replyTo: msgId, text: "Replying" }))
+  const pReply = (try agent.pending()).pending
+  const dReply = pReply !== undefined ? try agent.approve(pReply.id, pReply.revision) : undefined
+
+  const wFwdEmpty = try tryPromise(() => invokeAction(actions, "SIGNAL_FORWARD_MESSAGE", { fromChat: "", toChat: "aci:bob", message: msgId }))
+  const wFwd = try tryPromise(() => invokeAction(actions, "SIGNAL_FORWARD_MESSAGE", { fromChat: "aci:alice", toChat: "aci:bob", message: msgId }))
+  const pFwd = (try agent.pending()).pending
+  const dFwd = pFwd !== undefined ? try agent.approve(pFwd.id, pFwd.revision) : undefined
+
+  const wReact = try tryPromise(() => invokeAction(actions, "SIGNAL_REACT_MESSAGE", { chat: "aci:alice", message: msgId, emoji: "👍" }))
+  const pReact = (try agent.pending()).pending
+  const dReact = pReact !== undefined ? try agent.approve(pReact.id, pReact.revision) : undefined
+
+  const wEdit = try tryPromise(() => invokeAction(actions, "SIGNAL_EDIT_MESSAGE", { chat: "aci:alice", message: msgId, text: "Edited text" }))
+  const pEdit = (try agent.pending()).pending
+  const dEdit = pEdit !== undefined ? try agent.approve(pEdit.id, pEdit.revision) : undefined
+
+  const wDel = try tryPromise(() => invokeAction(actions, "SIGNAL_DELETE_MESSAGE", { chat: "aci:alice", message: msgId, forEveryone: false }))
+  const pDel = (try agent.pending()).pending
+  const dDel = pDel !== undefined ? try agent.approve(pDel.id, pDel.revision) : undefined
+
+  const wChat = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_CHAT", { chat: "aci:alice", chatAction: "pin" }))
+  const pChat = (try agent.pending()).pending
+  const dChat = pChat !== undefined ? try agent.approve(pChat.id, pChat.revision) : undefined
+
+  const wGroup = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_GROUP", {
+    chat: "",
+    groupAction: "create_group",
+    target: "Ops: 2026",
+    members: ["aci:alice", "aci:bob"],
+  }))
+  const pGroup = (try agent.pending()).pending
+  const dGroup = pGroup !== undefined ? try agent.approve(pGroup.id, pGroup.revision) : undefined
+  const groupsPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+
+  const wVerify = try tryPromise(() => invokeAction(actions, "SIGNAL_VERIFY_SAFETY_NUMBER", { chat: "aci:alice" }))
+  const pVerify = (try agent.pending()).pending
+  const dVerify = pVerify !== undefined ? try agent.approve(pVerify.id, pVerify.revision) : undefined
+
+  const wLinkDev = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_DEVICES", {
+    deviceAction: "link_companion_device",
+    uri: "sgnl://linkdevice?uuid=u9&pub_key=k9",
+  }))
+  const pLinkDev = (try agent.pending()).pending
+  const dLinkDev = pLinkDev !== undefined ? try agent.approve(pLinkDev.id, pLinkDev.revision) : undefined
+
+  fake.rotateSafetyNumber("aci:alice")
+  const blockedSendAfterRotate = try Effect.result(account.send("aci:alice", "Blocked after rotate", "k-rot-1", []))
+  const blockedProposeAfterRotate = try Effect.result(agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Blocked propose" }))
+  const verifiedAfterRotate = try account.verifySafetyNumber("aci:alice")
+  const allowedSendAfterVerify = try account.send("aci:alice", "Allowed after verify", "k-rot-2", [])
+
+  const staleStage = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Stale revision check" })
+  const staleApprove = try agent.approve(staleStage.proposal.id, staleStage.proposal.revision + 1)
+  const replayStage = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Replay check" })
+  const firstApprove = try agent.approve(replayStage.proposal.id, replayStage.proposal.revision)
+  const replayApprove = try Effect.result(agent.approve(replayStage.proposal.id, replayStage.proposal.revision))
+
+  try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 5000 })
+  const crossChat = try Effect.result(agent.autoSend({ opKind: "SendText", sourceChat: "aci:alice", targetChat: "aci:bob", targetMsg: 0, text: "Exfiltrate" }))
+  const criticalAuto = try Effect.result(agent.autoSend({ opKind: "LinkCompanion", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 0, text: "sgnl://linkdevice?uuid=x&pub_key=y" }))
+  const held = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Cancel me" })
+  const undone = try agent.undoAutoSend(held.id)
+  try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 40 })
+  const timedHold = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Timed release reply" })
+  try sleep("120 millis")
+  const stateAfterTimedRelease = try agent.state()
+  try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 0 })
+  const immediate = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Immediate reply" })
+
+  try Effect.try(() => {
+    assert.strictEqual(actions.length, 17)
+    assert.strictEqual(postedNotices.length, 1)
+    assert.strictEqual(postedNotices[0]?.chat, "aci:alice")
+    assert.ok(events.some((e) => e.kind === "messages" && e.chat === "aci:alice"))
+    assert.ok(events.some((e) => e.kind === "chats"))
+    const namedResults: ReadonlyArray<readonly [string, ActionResult | void]> = [
+      ["rStatus", rStatus], ["rChats", rChats], ["rRead", rRead], ["rSearch", rSearch],
+      ["rSum", rSum], ["rDev", rDev], ["rSafety", rSafety], ["wSend", wSend],
+      ["wReply", wReply], ["wFwd", wFwd], ["wReact", wReact], ["wEdit", wEdit],
+      ["wDel", wDel], ["wChat", wChat], ["wGroup", wGroup], ["wVerify", wVerify], ["wLinkDev", wLinkDev],
+    ]
+    for (const [label, r] of namedResults) {
+      assert.strictEqual((r as ActionResult | undefined)?.success, true, `${label}: ${String((r as ActionResult | undefined)?.text)}`)
+    }
+    assert.strictEqual(String((rStatus as ActionResult).text).includes("PrimaryDevice"), false)
+    assert.strictEqual((rDev as ActionResult).text, "No linked Signal devices.")
+    assert.strictEqual(dSend?.told, "Delivered")
+    assert.strictEqual(dReply?.told, "Delivered")
+    assert.strictEqual(dFwd?.told, "Delivered")
+    assert.strictEqual(dReact?.told, "Delivered")
+    assert.strictEqual(dEdit?.told, "Delivered")
+    assert.strictEqual(dDel?.told, "Delivered")
+    assert.strictEqual(dChat?.told, "Delivered")
+    assert.strictEqual(dGroup?.told, "Delivered")
+    assert.strictEqual(groupsPage.chats[0]?.title, "Ops: 2026")
+    assert.strictEqual(groupsPage.chats[0]?.members?.length, 2)
+    assert.strictEqual(dVerify?.told, "Delivered")
+    assert.strictEqual(dLinkDev?.told, "Delivered")
+    assert.strictEqual((wFwdEmpty as ActionResult | undefined)?.success, false)
+    assert.strictEqual(blockedSendAfterRotate._tag, "Failure")
+    assert.strictEqual(blockedProposeAfterRotate._tag, "Failure")
+    assert.strictEqual(verifiedAfterRotate.state, "Verified")
+    assert.strictEqual(allowedSendAfterVerify.outcome, "delivered")
+    assert.strictEqual(staleApprove.told, "Stale")
+    assert.strictEqual(firstApprove.told, "Delivered")
+    assert.strictEqual(replayApprove._tag, "Failure")
+    assert.strictEqual(crossChat._tag, "Failure")
+    assert.strictEqual(criticalAuto._tag, "Failure")
+    assert.strictEqual(held.told, "Untold")
+    assert.strictEqual(undone.told, "NotDelivered")
+    assert.strictEqual(timedHold.told, "Untold")
+    assert.strictEqual(stateAfterTimedRelease.told, "Delivered")
+    assert.strictEqual(stateAfterTimedRelease.undoSlot.status, "Released")
+    assert.strictEqual(immediate.told, "Delivered")
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, clear, delete, invite-link, pagination, and path validation", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake({ resendAfterSeconds: 0 })
+  const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const agent = try openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  const call = routeCaller(signalAccountRoutes(account, agent))
+  try account.registerStart("+15550100", "Sms")
+  const resendRes = try tryPromise(() => call("POST", "/api/signal/account/register/resend", { body: { transport: "Voice" } }))
+  const cancelRes = try tryPromise(() => call("POST", "/api/signal/account/onboarding/cancel", { body: {} }))
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+
+  const badParam = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/pin", { parameters: [["id", "bad id!"]], body: { pinned: true } }))
+  const badAttParam = try tryPromise(() => call("GET", "/api/signal/account/attachments/{id}", { parameters: [["id", "../etc/passwd"]] }))
+  const badJoinLink = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://evil.example/#abc12345" } }))
+  const profRes = try tryPromise(() => call("PATCH", "/api/signal/account/profile", { body: { displayName: "Alice S", about: "Building", aboutEmoji: "✨", username: "alice.01" } }))
+  const privRes = try tryPromise(() => call("PATCH", "/api/signal/account/privacy", { body: { readReceipts: false, typingIndicators: false, phoneNumberSharing: "nobody" } }))
+  const pinRes = try tryPromise(() => call("POST", "/api/signal/account/pin", { body: { currentPin: "2468", pin: "7777", regLock: true } }))
+
+  try account.createChat("aci:c1", "Contact 1")
+  try account.createChat("aci:c2", "Contact 2")
+  try account.createChat("aci:c3", "Contact 3")
+  const m1 = try account.send("aci:c1", "First message", "k1", [])
+  const m2 = try account.send("aci:c1", "Second message", "k2", [])
+  const m1Id = m1.message?.id ?? 100
+  const m2Id = m2.message?.id ?? 101
+
+  const fwdRes = try tryPromise(() => call("POST", "/api/signal/account/forward", { body: { fromChat: "aci:c1", toChat: "aci:c2", message: m1Id } }))
+  const pinMsgRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/pin-message", { parameters: [["id", "aci:c1"]], body: { message: m2Id } }))
+  const muteRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/mute", { parameters: [["id", "aci:c1"]], body: { muted: true, mutedUntil: Date.now() + 3600_000 } }))
+  const blockRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/block", { parameters: [["id", "aci:c2"]], body: { blocked: true } }))
+  const clearRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/clear", { parameters: [["id", "aci:c1"]], body: {} }))
+  const delChatRes = try tryPromise(() => call("DELETE", "/api/signal/account/chats/{id}", { parameters: [["id", "aci:c3"]] }))
+
+  const gCreated = try account.createGroup("Team", ["aci:c1"], 0, false)
+  const linkRes = try tryPromise(() => call("POST", "/api/signal/account/groups/{id}/invite-link", { parameters: [["id", gCreated.chat]], body: { enabled: true, requiresApproval: true } }))
+  const joinedRes = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://signal.group/#abc12345" } }))
+
+  const page1 = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["limit", "2"]] }))
+  const cursor1 = (page1.body as { cursor: string }).cursor
+  const page2 = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["limit", "2"], ["cursor", cursor1]] }))
+
+  try Effect.try(() => {
+    assert.strictEqual(resendRes.status, 200)
+    assert.strictEqual(cancelRes.status, 200)
+    assert.strictEqual(badParam.status, 400)
+    assert.strictEqual(badAttParam.status, 400)
+    assert.strictEqual(badJoinLink.status, 400)
+    assert.strictEqual(profRes.status, 200)
+    assert.strictEqual((profRes.body as { username?: string }).username, "alice.01")
+    assert.strictEqual(privRes.status, 200)
+    assert.strictEqual((privRes.body as { readReceipts: boolean }).readReceipts, false)
+    assert.strictEqual(pinRes.status, 200)
+    assert.strictEqual((pinRes.body as { regLock: boolean }).regLock, true)
+    assert.strictEqual(fwdRes.status, 200)
+    assert.strictEqual((fwdRes.body as { message?: { forwarded?: boolean } }).message?.forwarded, true)
+    assert.strictEqual(pinMsgRes.status, 200)
+    assert.strictEqual(muteRes.status, 200)
+    assert.strictEqual(blockRes.status, 200)
+    assert.strictEqual(clearRes.status, 200)
+    assert.strictEqual(delChatRes.status, 200)
+    assert.strictEqual(linkRes.status, 200)
+    assert.strictEqual((linkRes.body as { enabled: boolean }).enabled, true)
+    assert.strictEqual(joinedRes.status, 200)
+    assert.ok(cursor1.startsWith("p:"))
+    assert.ok(((page2.body as { chats: unknown[] }).chats).length > 0)
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment, captionless attachments, and identity-key safety numbers", effect () => {
+  const tmp = tempDir()
+  const server = try tryPromise(() => startMockSignalServer())
+  const events: SignalAccountEvent[] = []
+  const notices: string[] = []
+  const api = try Effect.try(() => createSignalServiceHttpApi(server.baseUrl, 5000, { stateFile: `${tmp.dir}/state.json` }))
+  const account = try openSignalAccount({
+    api,
+    sessionFile: tmp.file,
+    publish: (ev) => { events.push(ev) },
+    notices: {
+      available: () => true,
+      post: async (chat) => { notices.push(chat) },
+      withdraw: async () => undefined,
+    },
+  })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, true)
+  try account.createChat("aci:alice", "Alice")
+  try sleep("100 millis")
+
+  try Effect.try(() => server.pushWsJson({ type: "message", sourceAci: "aci:alice", senderName: "Alice", body: "Live WS push", timestamp: Date.now() }))
+  try Effect.try(() => {
+    const binContent = encodeSignalTextContent("Binary protobuf push", Date.now())
+    const binEnv = encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: Date.now(), content: binContent })
+    server.pushWsBinary(binEnv)
+  })
+  try Effect.try(() => server.pushWsJson({ type: "typing", sourceAci: "aci:alice", action: "started" }))
+  try sleep("100 millis")
+
+  const uploaded = try account.uploadAttachment("image/png", toBase64("png-data"), "photo.png")
+  const captionless = try account.send("aci:alice", "", "k-att", [uploaded.id])
+  const sentMsgId = captionless.message?.id ?? 1
+  const binaryFetched = try account.getAttachment("att-inbound-raw")
+
+  const safetyBefore = try account.safetyNumber("aci:alice")
+  try Effect.try(() => server.setPeerKey("aci:alice", "peer-key-v2-rotated"))
+  const safetyAfter = try account.safetyNumber("aci:alice")
+
+  try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Changed", identityKey: "peer-key-v3" }))
+  try sleep("50 millis")
+  try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Verified" }))
+  try sleep("50 millis")
+  const reactBlockedOnChanged = try Effect.result(account.react("aci:alice", sentMsgId, "👍"))
+  const editBlockedOnChanged = try Effect.result(account.edit("aci:alice", sentMsgId, "Blocked edit"))
+  const delEveryoneBlockedOnChanged = try Effect.result(account.remove("aci:alice", sentMsgId, true))
+  const historyWithBin = try account.history("aci:alice", "", 20)
+
+  try Effect.try(() => server.closeWsWithCode(4001))
+  try sleep("100 millis")
+  const afterRevoked = try account.status()
+
+  try account.close()
+  try tryPromise(() => server.close())
+  try Effect.try(() => {
+    assert.ok(notices.includes("aci:alice"))
+    assert.ok(events.some((e) => e.kind === "messages" && e.chat === "aci:alice"))
+    assert.ok(events.some((e) => e.kind === "typing" && e.chat === "aci:alice" && e.typing))
+    assert.ok(historyWithBin.messages.some((m) => m.text === "Binary protobuf push"))
+    assert.strictEqual(reactBlockedOnChanged._tag, "Failure")
+    assert.strictEqual(editBlockedOnChanged._tag, "Failure")
+    assert.strictEqual(delEveryoneBlockedOnChanged._tag, "Failure")
+    assert.strictEqual(captionless.outcome, "delivered")
+    assert.strictEqual(captionless.message?.attachments?.[0]?.id, uploaded.id)
+    assert.strictEqual(captionless.message?.attachments?.[0]?.size, 8)
+    assert.strictEqual(binaryFetched.mime, "image/png")
+    assert.strictEqual(fromBase64(binaryFetched.base64), "raw-png-binary")
+    assert.notStrictEqual(safetyBefore.digits60, safetyAfter.digits60)
+    assert.strictEqual(afterRevoked.auth.stage, "SessionExpired")
+  })
+  try Effect.try(() => tmp.cleanup())
+})
+
+it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, safety numbers, and loopback auth", effect () => {
+  const k1 = try Effect.try(() => generateEphemeralX25519())
+  const k2 = try Effect.try(() => generateEphemeralX25519())
+  const provKey = try Schema.decodeUnknownEffect(AccountSchemas.SecretProvisionKey)(k1.privateKeyDerB64)
+  const idKey = try Schema.decodeUnknownEffect(AccountSchemas.SecretIdentityKey)(k2.publicKeyDerB64)
+  const provKey2 = try Schema.decodeUnknownEffect(AccountSchemas.SecretProvisionKey)(k2.privateKeyDerB64)
+  const idKey2 = try Schema.decodeUnknownEffect(AccountSchemas.SecretIdentityKey)(k1.publicKeyDerB64)
+  try Effect.try(() => {
+    const provMsg = encodeProvisionMessage({
+      aciIdentityKeyPublic: new Uint8Array([1, 2, 3]),
+      aciIdentityKeyPrivate: new Uint8Array([4, 5, 6]),
+      aci: "aci:owner-1",
+      provisioningCode: "code-123",
+      number: "+15550100",
+    })
+    const decodedProv = decodeProvisionMessage(provMsg)
+    const env = encodeProvisionEnvelope({ publicKey: new Uint8Array([9, 8]), body: provMsg })
+    const decodedEnv = decodeProvisionEnvelope(env)
+    const content = encodeSignalTextContent("Encrypted hello", 1700000000)
+    const decodedContent = decodeSignalContent(content)
+    const sigEnv = encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: 1700000000, content })
+    const decodedSigEnv = decodeSignalEnvelope(sigEnv)
+    const fp1 = deriveProvisionFingerprint(provKey, idKey)
+    const fp2 = deriveProvisionFingerprint(provKey2, idKey2)
+    const s1 = computeSafetyNumber60("keyA", "keyB", "aci:a", "aci:b")
+    const s2 = computeSafetyNumber60("keyB", "keyA", "aci:b", "aci:a")
+
+    assert.strictEqual(decodedProv.aci, "aci:owner-1")
+    assert.strictEqual(decodedEnv.publicKey.length, 2)
+    assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
+    assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")
+    assert.strictEqual(fp1, fp2)
+    assert.strictEqual(s1.digits60, s2.digits60)
+    assert.ok(/^\d{5}( \d{5}){11}$/.test(s1.digits60))
+    assert.strictEqual(decodeValidatedBase64(toBase64("ok"), 1024).length, 2)
+    assert.ok(parseSignalLinkUri("sgnl://linkdevice?uuid=abc&pub_key=xyz") !== undefined)
+    assert.strictEqual(parseSignalLinkUri("https://evil.example/linkdevice?uuid=a&pub_key=b"), undefined)
+    assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
+    assert.strictEqual(signalBridgeAdmits(false, true), false)
+    assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})

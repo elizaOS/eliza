@@ -48,7 +48,9 @@ public final class AgentConfig {
   public record Notification(Words status, Words failure) {}
 
   /** What the owner allowed the agent to change in Google, as the service subclass keeps it for the next launch. */
-  public record GoogleConsent(boolean gmailChanges, boolean calendarEdits) {}
+  public record GoogleConsent(boolean gmailChanges, boolean calendarEdits, boolean driveChanges) {
+    public GoogleConsent(boolean gmailChanges, boolean calendarEdits) { this(gmailChanges, calendarEdits, false); }
+  }
 
   public record WorkflowWorker(String runtimeDir, String executable, String sha256) {
     public WorkflowWorker {
@@ -120,7 +122,7 @@ public final class AgentConfig {
     for (Map.Entry<String, Object> entry : launch.entrySet()) if (!entry.getKey().equals("model")) document.put(entry.getKey(), entry.getValue());
     String deviceZone = ZoneId.systemDefault().getId();
     if (!launch.containsKey("timeZone") && namedZone(deviceZone)) document.put("timeZone", deviceZone);
-    if (consent != null) document.put("google", ordered("gmailChanges", consent.gmailChanges(), "calendarEdits", consent.calendarEdits()));
+    if (consent != null) document.put("google", ordered("gmailChanges", consent.gmailChanges(), "calendarEdits", consent.calendarEdits(), "driveChanges", consent.driveChanges()));
     if (workflowWorker != null)
       document.put("workflowWorker", ordered("runtimeDir", workflowWorker.runtimeDir(), "executable", workflowWorker.executable(), "sha256", workflowWorker.sha256()));
     return json(document);
@@ -151,7 +153,7 @@ public final class AgentConfig {
 
   private static String words(Map<String, Object> words, String key, String name) throws Refused {
     if (!(words.get(key) instanceof String value)) throw new Refused("The agent " + name + " needs a " + key);
-    String trimmed = value.trim();
+    String trimmed = trimLikeJs(value);
     if (trimmed.isEmpty() || trimmed.length() > NOTIFICATION_TEXT_LIMIT) throw new Refused("The agent " + name + " " + key + " is not 1 to 200 characters");
     return trimmed;
   }
@@ -237,7 +239,7 @@ public final class AgentConfig {
     }
     if (host.containsKey("hostContextRevision")) launch.put("hostContextRevision", positiveInteger(host.get("hostContextRevision"), "hostContextRevision"));
     if (host.containsKey("privacy")) launch.put("privacy", switches(host.get("privacy"), "secretSwap", "piiSwap"));
-    if (host.containsKey("google")) launch.put("google", switches(host.get("google"), "gmailChanges", "calendarEdits"));
+    if (host.containsKey("google")) launch.put("google", googleSwitches(host.get("google")));
     if (host.containsKey("retention")) launch.put("retention", retention(host.get("retention")));
     if (host.containsKey("environment")) launch.put("environment", environment(host.get("environment")));
     return launch;
@@ -286,10 +288,23 @@ public final class AgentConfig {
     int start = "https://".length(), end = start;
     while (end < url.length() && url.charAt(end) != '/') end++;
     String authority = url.substring(start, end);
-    int colon = authority.lastIndexOf(':');
+    if (authority.startsWith("[")) {
+      int close = authority.indexOf(']');
+      if (close < 2 || !authority.substring(1, close).matches("[0-9A-Fa-f:.]+")
+          || !authority.substring(1, close).contains(":"))
+        return false;
+      if (close == authority.length() - 1) return true;
+      return authority.charAt(close + 1) == ':' && validPort(authority.substring(close + 2));
+    }
+    int colon = authority.indexOf(':');
     if (colon < 0) return !authority.isEmpty();
-    String port = authority.substring(colon + 1);
-    return colon > 0 && !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit) && Integer.parseInt(port) <= 65535;
+    if (authority.indexOf(':', colon + 1) >= 0) return false;
+    return colon > 0 && validPort(authority.substring(colon + 1));
+  }
+
+  private static boolean validPort(String port) {
+    return !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit)
+        && Integer.parseInt(port) <= 65535;
   }
 
   private static List<Object> views(Object value) throws Refused {
@@ -326,6 +341,18 @@ public final class AgentConfig {
     Map<String, Object> switches = exact(value, Set.of(first, second), first + " and " + second);
     if (!(switches.get(first) instanceof Boolean) || !(switches.get(second) instanceof Boolean)) throw new Refused("The agent " + first + " and " + second + " are true or false");
     return ordered(first, switches.get(first), second, switches.get(second));
+  }
+
+  private static Map<String, Object> googleSwitches(Object value) throws Refused {
+    Map<String, Object> switches = exactOptional(value, Set.of("gmailChanges", "calendarEdits", "driveChanges"), "google");
+    if (!(switches.get("gmailChanges") instanceof Boolean) || !(switches.get("calendarEdits") instanceof Boolean))
+      throw new Refused("The agent gmailChanges and calendarEdits are true or false");
+    Map<String, Object> out = ordered("gmailChanges", switches.get("gmailChanges"), "calendarEdits", switches.get("calendarEdits"));
+    if (switches.containsKey("driveChanges")) {
+      if (!(switches.get("driveChanges") instanceof Boolean)) throw new Refused("The agent driveChanges is true or false");
+      out.put("driveChanges", switches.get("driveChanges"));
+    }
+    return out;
   }
 
   private static Map<String, Object> retention(Object value) throws Refused {
@@ -373,6 +400,13 @@ public final class AgentConfig {
   }
 
   private static boolean trimmedLikeJs(String text) { return !jsSpace(text.charAt(0)) && !jsSpace(text.charAt(text.length() - 1)); }
+
+  private static String trimLikeJs(String text) {
+    int start = 0, end = text.length();
+    while (start < end && jsSpace(text.charAt(start))) start++;
+    while (end > start && jsSpace(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
 
   private static boolean jsSpace(char c) {
     return c == ' ' || (c >= 0x09 && c <= 0x0d) || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)

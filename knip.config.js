@@ -50,6 +50,7 @@ export default {
     "packages/plugin-openai/src/index.vibe": ["duplicates"],
     "packages/plugin-pdf/src/index.vibe": ["duplicates"],
     "packages/plugin-pty/src/index.vibe": ["duplicates"],
+    "packages/plugin-signal/src/index.vibe": ["duplicates"],
     "packages/plugin-slack/src/index.vibe": ["duplicates"],
     "packages/plugin-telegram/src/index.vibe": ["duplicates"],
     "packages/plugin-video/src/index.vibe": ["duplicates"],
@@ -59,6 +60,7 @@ export default {
     "packages/plugin-assistant/src/index.vibe": ["duplicates"],
     "packages/plugin-browser/src/index.vibe": ["duplicates"],
     "packages/plugin-calendar/src/index.vibe": ["duplicates"],
+    "packages/plugin-drive/src/index.vibe": ["duplicates"],
     "packages/plugin-files/src/index.vibe": ["duplicates"],
     "packages/plugin-inbox/src/index.vibe": ["duplicates"],
     "packages/plugin-maps/src/index.vibe": ["duplicates"],
@@ -252,6 +254,9 @@ export default {
     "packages/plugin-calendar-client": {
       "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-drive-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-inbox-client": {
       "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
@@ -259,6 +264,9 @@ export default {
       "entry": ["gen/workflow__screen{,__list,__runs,__approvals,__sheet,__builder,__generate,__automations,__clock}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-telegram-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-signal-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-maps-client": {

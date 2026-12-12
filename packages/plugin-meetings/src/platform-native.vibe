@@ -710,13 +710,17 @@ module node {
             /^Google Participant \(/.test(name) || /spaces\//.test(name) || /devices\//.test(name)
           const junkPhrases = ["let participants", "send messages", "turn on captions"]
           const selfLower = self.toLowerCase()
+          const isSelf = (name: string): boolean => {
+            const lower = name.toLowerCase()
+            return lower === selfLower || lower.replace(/\s+\([^)]*\)$/, "").trim() === selfLower
+          }
           const names = new Set<string>()
           for (const sel of namesSel) {
             for (const el of Array.from(document.querySelectorAll(sel))) {
               const text = (el.textContent || "").trim()
               if (!text || text.length > 60) continue
               const lower = text.toLowerCase()
-              if (lower.includes(selfLower) || selfLower.includes(lower)) continue
+              if (isSelf(lower)) continue
               if (junkPhrases.some((p) => lower.includes(p)) || isJunk(text)) continue
               names.add(text)
             }
@@ -730,7 +734,7 @@ module node {
                 const text = (labelled?.textContent || "").trim()
                 if (text && text.length <= 60) {
                   const lower = text.toLowerCase()
-                  if (!lower.includes(selfLower) && !selfLower.includes(lower)) speaking.add(text)
+                  if (!isSelf(lower)) speaking.add(text)
                   break
                 }
                 node = node.parentElement
@@ -816,10 +820,23 @@ module node {
     )
     const speakerRows = new Map<string, { label: string; participant?: MeetingParticipant }>()
     const stableSlug = (label: string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown"
+    const speakerIdByLabel = new Map<string, string>()
+    const labelBySpeakerId = new Map<string, string>()
+    const speakerIdFor = (label: string): string => {
+      const key = label.toLowerCase()
+      const known = speakerIdByLabel.get(key)
+      if (known !== undefined) return known
+      const base = `zoom-speaker:${stableSlug(label)}`
+      let speakerId = base
+      for (let suffix = 2; labelBySpeakerId.has(speakerId); suffix++) speakerId = `${base}-${suffix}`
+      speakerIdByLabel.set(key, speakerId)
+      labelBySpeakerId.set(speakerId, key)
+      return speakerId
+    }
     const transcriptSpans = input.segments.map((segment) => {
       const label = segment.speakerLabel?.trim()
       const participant = label ? participantByName.get(label.toLowerCase()) : undefined
-      const speakerId = label ? `zoom-speaker:${stableSlug(label)}` : undefined
+      const speakerId = label ? speakerIdFor(label) : undefined
       if (speakerId && label) speakerRows.set(speakerId, { label, participant })
       return {
         id: segment.id,
