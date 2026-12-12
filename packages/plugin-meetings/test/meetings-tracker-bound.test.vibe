@@ -1,0 +1,19 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { SpecMachineTracker } from "../src/types.vibe"
+
+it.effect('Keep the session tracker bounded for a non-finite cap, and evict the least recently stepped session (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', effect () => {
+  try Effect.try(() => {
+    const tracker = new SpecMachineTracker<number, number>(0, () => true, (_state, event) => event, 2)
+    tracker.stepMachine("a", 1)
+    tracker.stepMachine("b", 2)
+    tracker.stepMachine("a", 3)
+    tracker.stepMachine("c", 4)
+    assert.equal(tracker.size(), 2)
+    assert.equal(tracker.getState("a"), 3)
+    assert.equal(tracker.getState("b"), 0)
+    const unbounded = new SpecMachineTracker<number, number>(0, () => true, (_state, event) => event, Number.NaN)
+    for (let index = 0; index < 501; index++) unbounded.stepMachine(`s-${index}`, index)
+    assert.equal(unbounded.size(), 500)
+  })
+})
