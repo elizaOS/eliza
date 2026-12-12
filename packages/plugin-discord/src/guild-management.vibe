@@ -165,7 +165,7 @@ export function normalizeGuildManagementOperation(raw: string): GuildManagementO
 
 export function normalizePermissionName(raw: string): string | undefined {
   const key = raw.trim().toLowerCase().replace(/[\s_-]+/g, "")
-  return KNOWN_PERMISSIONS[key]
+  return Object.hasOwn(KNOWN_PERMISSIONS, key) ? KNOWN_PERMISSIONS[key] : undefined
 }
 
 export function normalizePermissionList(raw: readonly string[] | undefined): {
