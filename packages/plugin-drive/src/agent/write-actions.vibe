@@ -1,0 +1,688 @@
+// spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import {
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineAction, hasRoleAccess, promoteSubactionsToActions,
+  type Action, type Asked, type Handled, type IAgentRuntime, type Memory, type Refused, type State,
+} from "@elizaos/core"
+import {
+  DRIVE_MIME_TYPES, buildDocInsertText, buildSheetAddTab, chooseDriveUploadMode, driveAccountIsWritable,
+  isPermissionTargetValid, isValidDriveId, parseBoundedSheetRange,
+  type DrivePermissionRole, type DrivePermissionType, type ManagedDriveClient,
+} from "@elizaos/plugin-drive-client"
+import type { MaybeFlag, MaybeText, MaybeTexts } from "../../gen/core__actionInput.effect.vibe"
+import { driveEdit, driveOrganize, driveShare, type DriveOpClass } from "../../gen/drive.effect.vibe"
+import { agentDriveClient, driveChangesAdmitted, matchDriveAccount, observeDriveGrants, withVerifiedDriveGrant } from "./cloud.vibe"
+import {
+  buildDriveApprovalCard, canonicalDriveApprovalDigest, evaluateDrivePolicy, isHostOwnerConfirmed, isOwnerAloneTurn,
+  refusedFromFailure, refusedFromGrantReason, sanitizeDriveLabel, toldOwner,
+  type DriveApprovalRequest,
+} from "./safety.vibe"
+
+type DriveOutcome = Handled<readonly []> | Refused | Asked
+
+const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given.trim() || undefined : undefined)
+const givenTexts = (value: MaybeTexts): readonly string[] | undefined => (value.tag === "SomeTexts" ? value.given : undefined)
+const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
+
+const noCloudText = "Google Drive is available only when this agent is linked to Eliza Cloud."
+const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
+const changesOffText = "Google Drive edits and changes are turned off in Agent Access settings."
+
+const decodeJsonArray = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))))
+const decodeSheetValues = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Array(Schema.NullOr(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))))))
+
+const validPermTypes = new Set<DrivePermissionType>(["user", "group", "domain", "anyone"])
+const validPermRoles = new Set<DrivePermissionRole>(["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"])
+const validProposalRoles = new Set(["reader", "commenter", "writer"])
+
+function base64ByteLength(base64: string): number {
+  const cleaned = base64.trim()
+  if (cleaned === "") return 0
+  const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0
+  return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding)
+}
+
+function invalidIdRefusal(field: string): Refused {
+  return { refused: `Invalid ${field}: must match ^[A-Za-z0-9_-]{1,256}$.` }
+}
+
+async function tryLookupFileName(client: ManagedDriveClient, fileId: string, accountId: string | undefined): Promise<string | undefined> {
+  const looked = await runPromise(withVerifiedDriveGrant(client, accountId, false, (scope) => client.getFile(fileId, scope)))
+  return looked.kind === "ok" ? sanitizeDriveLabel(looked.value.name) : undefined
+}
+
+async function gateDriveWrite(
+  runtime: IAgentRuntime,
+  message: Memory,
+  state: State | undefined,
+  opClass: DriveOpClass,
+  accountId: string | undefined,
+  approval: DriveApprovalRequest,
+  lookupFileId?: string,
+): Promise<{ readonly kind: "proceed"; readonly client: ManagedDriveClient } | { readonly kind: "stop"; readonly result: Refused | Asked }> {
+  const isOwner = await hasRoleAccess(runtime, message, "OWNER")
+  const ownerAlone = isOwnerAloneTurn(message, state)
+  if (!isOwner || !ownerAlone) {
+    return { kind: "stop", result: { refused: ownerOnlyText, ...toldOwner(ownerOnlyText), data: { refusal: "owner-only" } } }
+  }
+  const client = agentDriveClient(runtime)
+  if (client === undefined) {
+    return { kind: "stop", result: { refused: noCloudText, ...toldOwner(noCloudText), data: { refusal: "no-cloud" } } }
+  }
+  const grantObs = await runPromise(Effect.result(observeDriveGrants(client)))
+  if (Result.isFailure(grantObs)) {
+    return { kind: "stop", result: refusedFromFailure(grantObs.failure) }
+  }
+  const { grants } = grantObs.success
+  if (grants.length === 0) {
+    return { kind: "stop", result: refusedFromGrantReason("not-connected") }
+  }
+  const matched = matchDriveAccount(grants, accountId)
+  if (matched === undefined) {
+    return { kind: "stop", result: refusedFromGrantReason("account-not-found", grants.map((g) => g.label).filter((l) => l !== "")) }
+  }
+  const hasWriteCap = driveAccountIsWritable(matched)
+  const changesEnabled = driveChangesAdmitted(runtime)
+  const digest = canonicalDriveApprovalDigest(approval)
+  const confirmed = isHostOwnerConfirmed(message, state, digest)
+  const verdict = evaluateDrivePolicy(opClass, {
+    isOwner,
+    ownerAlone,
+    cloudLinked: true,
+    driveChangesEnabled: changesEnabled,
+    hasReadCap: true,
+    hasWriteCap,
+    approvalPref: "PrefReviewEach",
+    explicitOwnerConfirmed: confirmed,
+  })
+  if (!hasWriteCap) {
+    return { kind: "stop", result: refusedFromGrantReason("write-not-granted") }
+  }
+  if (!changesEnabled || verdict === "AgentRefused") {
+    return { kind: "stop", result: { refused: changesOffText, ...toldOwner(changesOffText), data: { refusal: "changes-off" } } }
+  }
+  if (verdict === "AgentAwaitOwnerApproval") {
+    const fileName = lookupFileId === undefined ? approval.fileName : (await tryLookupFileName(client, lookupFileId, accountId)) ?? approval.fileName
+    const summary = fileName === undefined || lookupFileId === undefined ? approval.summary : approval.summary.replaceAll(lookupFileId, fileName)
+    return { kind: "stop", result: buildDriveApprovalCard({ ...approval, summary, ...(fileName ? { fileName } : {}) }) }
+  }
+  return { kind: "proceed", client }
+}
+
+export const driveEditAction = defineAction(driveEdit, {
+  description: "Owner-gated Google Docs, Sheets, and Slides creation, structured editing (with requiredRevisionId optimistic concurrency), and commenting. Requires driveChanges consent and explicit host-verified owner approval.",
+  descriptionCompressed: "Create/edit Google Docs, Sheets, Slides, and comments (owner approval required).",
+  similes: ["DRIVE_CREATE_DOC", "DRIVE_CREATE_SHEET", "DRIVE_CREATE_SLIDE", "DRIVE_EDIT_DOC", "DRIVE_EDIT_SHEET", "DRIVE_EDIT_SLIDE", "DRIVE_ADD_COMMENT"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  describe: {
+    action: "Drive editing operation to perform.",
+    title: "Title for the new Doc, Sheet, or Slides presentation.",
+    folderId: "Optional parent folder ID.",
+    initialText: "Optional initial body text to insert into a newly created Doc.",
+    sheetTitles: "Optional additional sheet tab titles for a newly created Spreadsheet.",
+    fileId: "Target Google Doc, Sheet, Slide, or Drive file ID.",
+    requiredRevisionId: "Exact revisionId read before editing to prevent conflicting overwrites.",
+    operationsJson: "JSON array of Google Docs or Slides batchUpdate request objects.",
+    range: "Explicit bounded A1 range for Google Sheets value updates (e.g. Sheet1!A1:D10).",
+    valuesJson: "JSON 2D array of cell values (strings, numbers, booleans, or null).",
+    valueInputOption: "Sheets value parsing mode: USER_ENTERED (default) or RAW.",
+    content: "Comment body text.",
+    quotedText: "Optional quoted text anchor for the comment.",
+    accountId: "Optional connected Google account ID or email.",
+  },
+  validate: async (runtime, message, state) =>
+    (await hasRoleAccess(runtime, message, "OWNER")) && isOwnerAloneTurn(message, state) && agentDriveClient(runtime) !== undefined,
+  handle: {
+    CreateDoc: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const folderId = givenText(asked.folderId)
+      if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
+      if (asked.title.trim() === "") return { refused: "title must not be empty." }
+      const initialText = givenText(asked.initialText)
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
+        operation: "create_doc", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Doc "${sanitizeDriveLabel(asked.title)}"`,
+        details: { title: asked.title, ...(folderId ? { folderId } : {}) },
+      })
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, effect (scope) => {
+        const created = try gate.client.createFile({
+          name: asked.title, mimeType: DRIVE_MIME_TYPES.doc, ...(folderId ? { parents: [folderId] } : {}),
+        }, scope)
+        if (initialText !== undefined) {
+          const doc = try gate.client.getDoc(created.id, scope)
+          if (doc.revisionId !== "") {
+            try gate.client.batchUpdateDoc(created.id, doc.revisionId, [buildDocInsertText(1, initialText)], scope)
+          }
+        }
+        return created
+      }))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Created Google Doc "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    CreateSheet: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const folderId = givenText(asked.folderId)
+      if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
+      if (asked.title.trim() === "") return { refused: "title must not be empty." }
+      const sheetTitles = givenTexts(asked.sheetTitles)
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
+        operation: "create_sheet", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Sheet "${sanitizeDriveLabel(asked.title)}"`,
+        details: { title: asked.title, ...(folderId ? { folderId } : {}) },
+      })
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, effect (scope) => {
+        const created = try gate.client.createFile({
+          name: asked.title, mimeType: DRIVE_MIME_TYPES.sheet, ...(folderId ? { parents: [folderId] } : {}),
+        }, scope)
+        if (sheetTitles && sheetTitles.length > 0) {
+          const requests = sheetTitles.filter((t) => t.trim() !== "").map((t) => buildSheetAddTab(t.trim()))
+          if (requests.length > 0) try gate.client.batchUpdateSheet(created.id, requests, scope)
+        }
+        return created
+      }))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Created Google Sheet "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    CreateSlide: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const folderId = givenText(asked.folderId)
+      if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
+      if (asked.title.trim() === "") return { refused: "title must not be empty." }
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
+        operation: "create_slide", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Slides deck "${sanitizeDriveLabel(asked.title)}"`,
+        details: { title: asked.title, ...(folderId ? { folderId } : {}) },
+      })
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.createFile({ name: asked.title, mimeType: DRIVE_MIME_TYPES.slide, ...(folderId ? { parents: [folderId] } : {}) }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Created Google Slides deck "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    EditDoc: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const decoded = decodeJsonArray(asked.operationsJson)
+      if (decoded._tag === "None" || decoded.value.length === 0) return { refused: "operationsJson must be a non-empty JSON array of Google Docs batchUpdate requests." }
+      if (asked.requiredRevisionId.trim() === "") return { refused: "requiredRevisionId is required to edit a Google Doc safely." }
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "edit_doc", highRisk: false, fileId: asked.fileId,
+        summary: `Apply ${decoded.value.length} edit operation(s) to Google Doc ${asked.fileId} (revision ${asked.requiredRevisionId})`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.batchUpdateDoc(asked.fileId, asked.requiredRevisionId, decoded.value, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Updated Google Doc ${outcome.value.documentId}.`, data: { result: outcome.value }, filed: [] }
+    },
+
+    EditSheet: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (parseBoundedSheetRange(asked.range) === null) return { refused: `Range "${asked.range}" exceeds 200x50 A1 bounds or is invalid.` }
+      const decoded = decodeSheetValues(asked.valuesJson)
+      if (decoded._tag === "None") return { refused: "valuesJson must be a JSON 2D array of string, number, boolean, or null cell values." }
+      const rawOption = givenText(asked.valueInputOption)
+      const valueInputOption = rawOption === "RAW" ? "RAW" : "USER_ENTERED"
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "edit_sheet", highRisk: false, fileId: asked.fileId, range: asked.range,
+        summary: `Update Google Sheet ${asked.fileId} range ${asked.range} (${decoded.value.length} row(s), ${valueInputOption})`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updateSheetValues(asked.fileId, { range: asked.range, values: decoded.value, valueInputOption }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return {
+        text: `Updated ${outcome.value.updatedCells} cell(s) in ${outcome.value.updatedRange ?? asked.range}.`,
+        data: { result: outcome.value },
+        filed: [],
+      }
+    },
+
+    EditSlide: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const decoded = decodeJsonArray(asked.operationsJson)
+      if (decoded._tag === "None" || decoded.value.length === 0) return { refused: "operationsJson must be a non-empty JSON array of Google Slides batchUpdate requests." }
+      const requiredRevisionId = givenText(asked.requiredRevisionId)
+      if (requiredRevisionId === undefined) return { refused: "requiredRevisionId is required to edit a Google Slides presentation safely." }
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "edit_slide", highRisk: false, fileId: asked.fileId,
+        summary: `Apply ${decoded.value.length} edit operation(s) to Google Slides ${asked.fileId} (revision ${requiredRevisionId})`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.batchUpdateSlide(asked.fileId, requiredRevisionId, decoded.value, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Updated Google Slides presentation ${outcome.value.presentationId}.`, data: { result: outcome.value }, filed: [] }
+    },
+
+    AddComment: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (asked.content.trim() === "") return { refused: "Comment content must not be empty." }
+      const quoted = givenText(asked.quotedText)
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "add_comment", highRisk: false, fileId: asked.fileId, summary: `Add comment on file ${asked.fileId}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.createComment(asked.fileId, {
+          content: asked.content,
+          ...(quoted ? { quotedFileContent: { value: quoted, mimeType: "text/plain" } } : {}),
+        }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Added comment [id ${outcome.value.id}] on file ${asked.fileId}.`, data: { comment: outcome.value }, filed: [] }
+    },
+  },
+})
+
+export const driveOrganizeAction = defineAction(driveOrganize, {
+  description: "Owner-gated Google Drive file organization: create folder, upload file, copy/shortcut, rename, move, star, trash, restore, permanent delete, and empty trash. Requires driveChanges consent and explicit host-verified owner approval.",
+  descriptionCompressed: "Organize Drive files: folders, upload, copy/shortcut, rename, move, star, trash, restore, delete.",
+  similes: ["DRIVE_CREATE_FOLDER", "DRIVE_UPLOAD_FILE", "DRIVE_COPY_FILE", "DRIVE_ADD_SHORTCUT", "DRIVE_RENAME_FILE", "DRIVE_MOVE_FILE", "DRIVE_STAR_FILE", "DRIVE_TRASH_FILE", "DRIVE_RESTORE_FILE", "DRIVE_DELETE_PERMANENTLY", "DRIVE_EMPTY_TRASH"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  describe: {
+    action: "Drive organization operation to perform.",
+    name: "New folder or file name.",
+    parentId: "Optional parent folder ID.",
+    mimeType: "MIME type of the file to upload.",
+    contentBase64: "Base64-encoded file content (<= 5 MiB for direct upload).",
+    fileId: "Target Google Drive file ID.",
+    targetMimeType: "Optional conversion MIME type for CopyFile (or application/vnd.google-apps.shortcut to create a shortcut).",
+    addParentId: "Destination parent folder ID for MoveFile.",
+    removeParentId: "Current parent folder ID to remove in MoveFile.",
+    starred: "Whether to star (true) or unstar (false) the file.",
+    driveId: "Optional Shared Drive ID for EmptyTrash.",
+    accountId: "Optional connected Google account ID or email.",
+  },
+  validate: async (runtime, message, state) =>
+    (await hasRoleAccess(runtime, message, "OWNER")) && isOwnerAloneTurn(message, state) && agentDriveClient(runtime) !== undefined,
+  handle: {
+    CreateFolder: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const parentId = givenText(asked.parentId)
+      if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
+      if (asked.name.trim() === "") return { refused: "Folder name must not be empty." }
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
+        operation: "create_folder", highRisk: false, targetLabel: asked.name.trim(), summary: `Create folder "${sanitizeDriveLabel(asked.name)}"`,
+      })
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.createFile({ name: asked.name, mimeType: DRIVE_MIME_TYPES.folder, ...(parentId ? { parents: [parentId] } : {}) }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Created folder "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    UploadFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const parentId = givenText(asked.parentId)
+      if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
+      if (asked.name.trim() === "") return { refused: "File name must not be empty." }
+      if (asked.mimeType.trim() === "") return { refused: "mimeType must not be empty." }
+      const byteLength = base64ByteLength(asked.contentBase64)
+      if (chooseDriveUploadMode(byteLength) !== "multipart") {
+        return { refused: "Direct agent upload requires 1 to 5,242,880 bytes (5 MiB). Upload larger files in the Drive app." }
+      }
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
+        operation: "upload_file", highRisk: false, targetLabel: asked.name.trim(), summary: `Upload "${sanitizeDriveLabel(asked.name)}" (${asked.mimeType}, ${byteLength} bytes)`,
+      })
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.uploadMultipart({
+          name: asked.name, mimeType: asked.mimeType, dataBase64: asked.contentBase64, byteLength, ...(parentId ? { parents: [parentId] } : {}),
+        }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Uploaded "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    CopyFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const parentId = givenText(asked.parentId)
+      if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
+      const name = givenText(asked.name)
+      const targetMimeType = givenText(asked.targetMimeType)
+      const isShortcut = targetMimeType === DRIVE_MIME_TYPES.shortcut
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
+        operation: isShortcut ? "add_shortcut" : "copy_file", highRisk: false, fileId: asked.fileId,
+        ...(name ? { targetLabel: name } : {}),
+        summary: isShortcut ? `Create shortcut to file ${asked.fileId}` : `Copy file ${asked.fileId}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        isShortcut
+          ? gate.client.createShortcut({ name: name ?? `Shortcut to ${asked.fileId}`, targetId: asked.fileId, ...(parentId ? { parents: [parentId] } : {}) }, scope)
+          : gate.client.copyFile(asked.fileId, {
+            ...(name ? { name } : {}), ...(parentId ? { parents: [parentId] } : {}), ...(targetMimeType ? { mimeType: targetMimeType } : {}),
+          }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `${isShortcut ? "Created shortcut" : "Copied file"} "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    RenameFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (asked.name.trim() === "") return { refused: "New file name must not be empty." }
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "rename_file", highRisk: false, fileId: asked.fileId, targetLabel: asked.name.trim(),
+        summary: `Rename file ${asked.fileId} to "${sanitizeDriveLabel(asked.name)}"`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updateFile(asked.fileId, { name: asked.name }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Renamed file to "${sanitizeDriveLabel(outcome.value.name)}" [id ${outcome.value.id}].`, data: { file: outcome.value }, filed: [] }
+    },
+
+    MoveFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (!isValidDriveId(asked.addParentId)) return invalidIdRefusal("addParentId")
+      if (!isValidDriveId(asked.removeParentId)) return invalidIdRefusal("removeParentId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "move_file", highRisk: false, fileId: asked.fileId, targetLabel: asked.addParentId,
+        summary: `Move file ${asked.fileId} to folder ${asked.addParentId}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updateFile(asked.fileId, { addParents: [asked.addParentId], removeParents: [asked.removeParentId] }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Moved "${sanitizeDriveLabel(outcome.value.name)}" to folder ${asked.addParentId}.`, data: { file: outcome.value }, filed: [] }
+    },
+
+    StarFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "star_file", highRisk: false, fileId: asked.fileId, targetLabel: asked.starred ? "starred" : "unstarred",
+        summary: `${asked.starred ? "Star" : "Unstar"} file ${asked.fileId}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updateFile(asked.fileId, { starred: asked.starred }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `${asked.starred ? "Starred" : "Unstarred"} "${sanitizeDriveLabel(outcome.value.name)}".`, data: { file: outcome.value }, filed: [] }
+    },
+
+    TrashFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "trash_file", highRisk: false, fileId: asked.fileId, summary: `Move file ${asked.fileId} to Trash`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updateFile(asked.fileId, { trashed: true }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Moved "${sanitizeDriveLabel(outcome.value.name)}" to Trash.`, data: { file: outcome.value }, filed: [] }
+    },
+
+    RestoreFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
+        operation: "restore_file", highRisk: false, fileId: asked.fileId, summary: `Restore file ${asked.fileId} from Trash`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updateFile(asked.fileId, { trashed: false }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Restored "${sanitizeDriveLabel(outcome.value.name)}" from Trash.`, data: { file: outcome.value }, filed: [] }
+    },
+
+    DeletePermanently: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
+        operation: "delete_permanently",
+        highRisk: true,
+        fileId: asked.fileId,
+        summary: `Permanently delete file ${asked.fileId} (cannot be undone)`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.deleteFilePermanently(asked.fileId, { ownerConfirmed: true }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Permanently deleted file ${asked.fileId}.`, data: { deleted: true, fileId: asked.fileId }, filed: [] }
+    },
+
+    EmptyTrash: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      const driveId = givenText(asked.driveId)
+      if (driveId !== undefined && !isValidDriveId(driveId)) return invalidIdRefusal("driveId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
+        operation: "empty_trash",
+        highRisk: true,
+        ...(driveId ? { driveId } : {}),
+        targetLabel: driveId ? `Shared Drive ${driveId}` : "My Drive Trash",
+        summary: `Permanently empty ${driveId ? `Shared Drive ${driveId}` : "My Drive"} Trash (cannot be undone)`,
+      })
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.emptyTrash({ ownerConfirmed: true, ...(driveId ? { driveId } : {}) }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Emptied ${driveId ? `Shared Drive ${driveId}` : "My Drive"} Trash.`, data: { emptied: true, ...(driveId ? { driveId } : {}) }, filed: [] }
+    },
+  },
+})
+
+export const driveShareAction = defineAction(driveShare, {
+  description: "High-risk owner-gated Google Drive sharing and access control: share file, update permission role, revoke permission, and resolve access requests. Always requires driveChanges consent and explicit host-verified owner approval naming exact file, audience/public badge, and role.",
+  descriptionCompressed: "Share Drive files, update/revoke permissions, resolve access requests (high-risk owner approval required).",
+  similes: ["DRIVE_SHARE_FILE", "DRIVE_UPDATE_PERMISSION", "DRIVE_REVOKE_PERMISSION", "DRIVE_RESOLVE_ACCESS_PROPOSAL"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  describe: {
+    action: "Drive sharing operation to perform.",
+    fileId: "Target Google Drive file ID.",
+    permType: "Permission target type: user, group, domain, or anyone.",
+    role: "Access role: reader, commenter, writer, fileOrganizer, organizer, or owner.",
+    emailAddress: "Recipient email address (required for user/group).",
+    domain: "Organization domain (required for domain).",
+    sendNotificationEmail: "Whether Google sends a sharing notification email.",
+    permissionId: "Existing permission ID to update or revoke.",
+    proposalId: "Pending access proposal ID to accept or deny.",
+    accept: "Whether to accept (true) or deny (false) the access proposal.",
+    sendNotification: "Whether to notify the requester when resolving an access proposal.",
+    accountId: "Optional connected Google account ID or email.",
+  },
+  validate: async (runtime, message, state) =>
+    (await hasRoleAccess(runtime, message, "OWNER")) && isOwnerAloneTurn(message, state) && agentDriveClient(runtime) !== undefined,
+  handle: {
+    ShareFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (!validPermTypes.has(asked.permType as DrivePermissionType)) return { refused: "permType must be user, group, domain, or anyone." }
+      if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, organizer, or owner." }
+      const permType = asked.permType as DrivePermissionType
+      const role = asked.role as DrivePermissionRole
+      const emailAddress = givenText(asked.emailAddress)
+      const domain = givenText(asked.domain)
+      if (!isPermissionTargetValid({ type: permType, role, ...(emailAddress ? { emailAddress } : {}), ...(domain ? { domain } : {}) })) {
+        return { refused: "Permission fields do not match permType (user/group need emailAddress, domain needs domain, anyone takes neither and cannot be owner/organizer)." }
+      }
+      const isPublic = permType === "anyone"
+      const targetLabel = isPublic ? "Anyone with the link" : emailAddress ?? domain ?? permType
+      const externalRecipient = isPublic || emailAddress !== undefined
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
+        operation: "share_file",
+        highRisk: true,
+        fileId: asked.fileId,
+        targetLabel,
+        publicBadge: isPublic,
+        externalRecipient,
+        role,
+        summary: `Share ${asked.fileId} with ${targetLabel} as ${role}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const sendNotificationEmail = givenFlag(asked.sendNotificationEmail)
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.createPermission(asked.fileId, {
+          type: permType,
+          role,
+          ...(emailAddress ? { emailAddress } : {}),
+          ...(domain ? { domain } : {}),
+          ...(sendNotificationEmail === undefined ? {} : { sendNotificationEmail }),
+          externalRecipient,
+          ownerConfirmed: true,
+        }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Shared file ${asked.fileId} with ${sanitizeDriveLabel(targetLabel)} as ${outcome.value.role}.`, data: { permission: outcome.value }, filed: [] }
+    },
+
+    UpdatePermission: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (!isValidDriveId(asked.permissionId)) return invalidIdRefusal("permissionId")
+      if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, organizer, or owner." }
+      const role = asked.role as DrivePermissionRole
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
+        operation: "update_permission",
+        highRisk: true,
+        fileId: asked.fileId,
+        targetLabel: `permission ${asked.permissionId}`,
+        role,
+        summary: `Change permission ${asked.permissionId} on ${asked.fileId} to ${role}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.updatePermission(asked.fileId, asked.permissionId, { role, ownerConfirmed: true }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Updated permission ${outcome.value.id} on file ${asked.fileId} to ${outcome.value.role}.`, data: { permission: outcome.value }, filed: [] }
+    },
+
+    RevokePermission: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (!isValidDriveId(asked.permissionId)) return invalidIdRefusal("permissionId")
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
+        operation: "revoke_permission",
+        highRisk: true,
+        fileId: asked.fileId,
+        targetLabel: `permission ${asked.permissionId}`,
+        summary: `Revoke permission ${asked.permissionId} from ${asked.fileId}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.deletePermission(asked.fileId, asked.permissionId, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `Revoked permission ${asked.permissionId} from file ${asked.fileId}.`, data: { revoked: true, permissionId: asked.permissionId }, filed: [] }
+    },
+
+    ResolveAccessProposal: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
+      if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
+      if (!isValidDriveId(asked.proposalId)) return invalidIdRefusal("proposalId")
+      const rawRole = givenText(asked.role)
+      if (asked.accept && (rawRole === undefined || !validProposalRoles.has(rawRole))) {
+        return { refused: "Accepting an access request requires role to be reader, commenter, or writer." }
+      }
+      if (rawRole !== undefined && !validProposalRoles.has(rawRole)) {
+        return { refused: "role must be reader, commenter, or writer." }
+      }
+      const role = rawRole as DrivePermissionRole | undefined
+      const action = asked.accept ? "ACCEPT" : "DENY"
+      const accountId = givenText(asked.accountId)
+      const gate = await gateDriveWrite(runtime, message, state, "OpHighRisk", accountId, {
+        operation: "resolve_access_proposal",
+        highRisk: true,
+        fileId: asked.fileId,
+        targetLabel: `proposal ${asked.proposalId}`,
+        ...(role ? { role } : {}),
+        summary: `${action === "ACCEPT" ? "Approve" : "Deny"} access request ${asked.proposalId} for ${asked.fileId}`,
+      }, asked.fileId)
+      if (gate.kind === "stop") return gate.result
+      const sendNotification = givenFlag(asked.sendNotification)
+      const outcome = await runPromise(withVerifiedDriveGrant(gate.client, accountId, true, (scope) =>
+        gate.client.resolveAccessProposal(asked.fileId, asked.proposalId, {
+          action,
+          ...(role ? { role } : {}),
+          ...(sendNotification === undefined ? {} : { sendNotification }),
+          ownerConfirmed: true,
+        }, scope),
+      ))
+      if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
+      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      return { text: `${action === "ACCEPT" ? "Approved" : "Denied"} access request ${asked.proposalId} on file ${asked.fileId}.`, data: { resolved: true, action, proposalId: asked.proposalId }, filed: [] }
+    },
+  },
+})
+
+export function buildPromotedDriveWriteActions(): readonly Action[] {
+  return [
+    ...promoteSubactionsToActions(driveEditAction, {
+      namePrefix: "DRIVE",
+      overrides: {
+        create_doc: { description: "Create a new Google Doc (owner approval required).", similes: ["DRIVE_CREATE_DOC"] },
+        create_sheet: { description: "Create a new Google Sheet (owner approval required).", similes: ["DRIVE_CREATE_SHEET"] },
+        create_slide: { description: "Create a new Google Slides presentation (owner approval required).", similes: ["DRIVE_CREATE_SLIDE"] },
+        edit_doc: { description: "Edit a Google Doc using batchUpdate with requiredRevisionId (owner approval required).", similes: ["DRIVE_EDIT_DOC"] },
+        edit_sheet: { description: "Update a bounded A1 range in a Google Sheet (owner approval required).", similes: ["DRIVE_EDIT_SHEET"] },
+        edit_slide: { description: "Edit a Google Slides presentation or speaker notes using requiredRevisionId (owner approval required).", similes: ["DRIVE_EDIT_SLIDE"] },
+        add_comment: { description: "Add a comment to a Google Drive file (owner approval required).", similes: ["DRIVE_ADD_COMMENT"] },
+      },
+    }),
+    ...promoteSubactionsToActions(driveOrganizeAction, {
+      namePrefix: "DRIVE",
+      overrides: {
+        create_folder: { description: "Create a new Google Drive folder (owner approval required).", similes: ["DRIVE_CREATE_FOLDER"] },
+        upload_file: { description: "Upload a file to Google Drive (owner approval required).", similes: ["DRIVE_UPLOAD_FILE"] },
+        copy_file: { description: "Copy a Drive file or create a Drive shortcut (owner approval required).", similes: ["DRIVE_COPY_FILE", "DRIVE_ADD_SHORTCUT"] },
+        rename_file: { description: "Rename a Google Drive file or folder (owner approval required).", similes: ["DRIVE_RENAME_FILE"] },
+        move_file: { description: "Move a Google Drive file to another folder (owner approval required).", similes: ["DRIVE_MOVE_FILE"] },
+        star_file: { description: "Star or unstar a Google Drive file (owner approval required).", similes: ["DRIVE_STAR_FILE"] },
+        trash_file: { description: "Move a Google Drive file to Trash (owner approval required).", similes: ["DRIVE_TRASH_FILE"] },
+        restore_file: { description: "Restore a Google Drive file from Trash (owner approval required).", similes: ["DRIVE_RESTORE_FILE"] },
+        delete_permanently: { description: "Permanently delete a Google Drive file (HIGH RISK, owner approval required).", similes: ["DRIVE_DELETE_PERMANENTLY"] },
+        empty_trash: { description: "Permanently empty My Drive or Shared Drive Trash (HIGH RISK, owner approval required).", similes: ["DRIVE_EMPTY_TRASH"] },
+      },
+    }),
+    ...promoteSubactionsToActions(driveShareAction, {
+      namePrefix: "DRIVE",
+      overrides: {
+        share_file: { description: "Share a Google Drive file with a user, group, domain, or public link (HIGH RISK, owner approval required).", similes: ["DRIVE_SHARE_FILE"] },
+        update_permission: { description: "Update an existing permission role on a Google Drive file (HIGH RISK, owner approval required).", similes: ["DRIVE_UPDATE_PERMISSION"] },
+        revoke_permission: { description: "Revoke a permission on a Google Drive file (HIGH RISK, owner approval required).", similes: ["DRIVE_REVOKE_PERMISSION"] },
+        resolve_access_proposal: { description: "Approve or deny a pending access request on a Google Drive file (HIGH RISK, owner approval required).", similes: ["DRIVE_RESOLVE_ACCESS_PROPOSAL"] },
+      },
+    }),
+  ]
+}
