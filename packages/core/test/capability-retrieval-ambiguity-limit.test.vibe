@@ -1,0 +1,18 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow } from "../src/capabilities/retrieval.vibe"
+
+it("reports ambiguity even when limit truncates results to one (spec/core/retrieval.md, \"Story: Ranked retrieval\")", () => {
+  const entry = (capabilityId: string, domain: string) => ({
+    capabilityId, domain, summary: "does things", keywords: ["email"],
+    operations: [], promptTokenEstimate: 10,
+  })
+  const result = retrieveCapabilitiesOrThrow({
+    catalog: [entry("mail-send", "mail"), entry("chat-send", "chat")],
+    intentText: "email",
+    limit: 1,
+  })
+  assert.strictEqual(result.results.length, 1)
+  assert.strictEqual(result.ambiguity.ambiguous, true)
+  assert.deepStrictEqual([...result.ambiguity.contenders].sort(), ["chat-send", "mail-send"])
+})
