@@ -75,7 +75,11 @@ export function launchModel(launch: LaunchDocument): LaunchModel {
     embeddings: launch.embeddings === "local" ? { tag: "LocalEmbeddings", dimensions: launch.embeddingDimensions ?? 0 } : { tag: "NoEmbeddings" },
     persistMemory: launch.persistMemory ?? false,
     callerRole: launch.callerRole === "owner" ? "ChatAsOwner" : "ChatAsUser",
-    google: { gmailChanges: launch.google?.gmailChanges ?? false, calendarEdits: launch.google?.calendarEdits ?? false },
+    google: {
+      gmailChanges: launch.google?.gmailChanges ?? false,
+      calendarEdits: launch.google?.calendarEdits ?? false,
+      driveChanges: launch.google?.driveChanges ?? false,
+    },
     retention: retention === undefined ? { tag: "KeepLogs" }
       : { tag: "PruneLogs", dayThousandths: Math.ceil(retention.days * 1000), maxRowsPerRoom: retention.maxRowsPerRoom, intervalMinutes: retention.intervalMinutes },
     environment: Object.entries(launch.environment ?? {}).map(([key, value]) => ({ key, keyKind: "PluginSetting", singleLine: !/[\r\n]/.test(value) })),
