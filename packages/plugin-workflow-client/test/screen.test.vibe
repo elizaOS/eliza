@@ -7,7 +7,7 @@ import {
   type WorkflowApproval, type WorkflowCalendarReadOperation, type WorkflowNoteSource, type WorkflowNotesReadOperation, type WorkflowReminderReadOperation, type WorkflowRun,
 } from "../src/index.vibe"
 import {
-  type WorkflowDefinitions, WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsClock, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
+  RetainedRun, type WorkflowDefinitions, WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsClock, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
@@ -930,4 +930,12 @@ it.effect('Describe an alarm, review and hand it over to Clock, and record what 
     assert.equal(finalState.hour, 7)
     assert.equal(finalState.minute, 30)
   }
+})
+
+it.effect('Refuse a retained workflow run counting from zero or naming nothing (spec/workflow/screen/runs.md, "Story: Keep runs to their owner and through a restart")', effect () => {
+  const retained = { id: 1, submission: "sub-1", workflow: "wf-1", version: "version-1" }
+  assert.equal(Schema.decodeUnknownOption(RetainedRun)(retained)._tag, "Some")
+  assert.equal(Schema.decodeUnknownOption(RetainedRun)({ ...retained, id: 0 })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(RetainedRun)({ ...retained, submission: " " })._tag, "None")
+  assert.equal(Schema.decodeUnknownOption(RetainedRun)({ ...retained, workflow: " " })._tag, "None")
 })
