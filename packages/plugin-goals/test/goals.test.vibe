@@ -5,6 +5,7 @@ import type { GoalReviewEntry, GoalViewRow } from "../gen/goals.effect.vibe"
 import {
   createGoalsPlugin,
   createMemoryGoalCache,
+  goalRoutes,
   goalViewsAction,
   goalsOverviewProvider,
   goalsPlugin,
@@ -263,6 +264,19 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       )
       assert.strictEqual(overview.data?.unavailable, true)
       assert.strictEqual(overview.data?.total, 0)
+    })
+  })
+})
+
+describe("Goal import validation (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\")", () => {
+  it.effect("Refuse an imported goal whose id or title is only whitespace", () => effect {
+    const routes = goalRoutes(async () => ({ ownerId: "owner-1", directory: {} as never }))
+    const importRoute = routes.find((route) => route.method === "POST" && route.path === "/api/goals/import")!
+    const blankTitle = try tryPromise(() => importRoute.handler({ parameters: new Map(), query: new Map(), body: { goalId: "goal-1", title: "   " } }))
+    const blankId = try tryPromise(() => importRoute.handler({ parameters: new Map(), query: new Map(), body: { goalId: "  ", title: "Run" } }))
+    try Effect.try(() => {
+      assert.strictEqual(blankTitle.status, 400)
+      assert.strictEqual(blankId.status, 400)
     })
   })
 })
