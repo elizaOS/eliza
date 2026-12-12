@@ -1,0 +1,26 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+
+const row = (revision: string) => ({ id: "n1", revision, source: "external", appLabel: "Chat", title: "Hi", text: "hello", at: 1_800_000_000_000, clearable: true, canOpen: true })
+
+effect function refusedList(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { list: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.list()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+effect function refusedHistory(reply: unknown) {
+  const client = noticesClient({ name: "TestNotices", plugin: { notificationHistory: async () => reply } as never })
+  const { cause } = try flip(tryPromise(() => client.mirrorHistory()))
+  return cause instanceof MalformedReply ? "malformed" : cause
+}
+
+it.live("A notice list and its history name each notice once (spec/os/android/notificationMirror.md, \"Story: Act on exactly the notice I see\")", () => effect {
+  assert.strictEqual(try refusedList({ items: [row("r1"), row("r2")], scope: "s1" }), "malformed")
+  assert.strictEqual(try refusedHistory({ items: [{ id: "h1", appLabel: "Chat", at: 1, state: "mirrored" }, { id: "h1", appLabel: "Chat", at: 2, state: "cleared" }] }), "malformed")
+  const client = noticesClient({ name: "TestNotices", plugin: { list: async () => ({ items: [row("r1")], scope: "s1" }) } as never })
+  assert.strictEqual((try promise(() => client.list())).items.length, 1)
+})
+
