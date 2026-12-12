@@ -103,11 +103,71 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
   return undefined
 }
 
-function positionalArgs(args: readonly string[]): string[] {
-  return args.map((arg) => arg.trim()).filter((arg) => arg === "-" || (arg !== "" && !arg.startsWith("-")))
+const STDIN_SCRIPT_COMMANDS = new Set(["node", "bun", "python", "python3", "deno"])
+
+// Flags that consume the following argument as their value. Without skipping
+// that value, `python3 -W ignore -` or `deno run --config cfg.json -` would
+// mistake the flag value for the script and admit the stdin program after it.
+const VALUE_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
+  (
+    [
+      ["node", "--allow-fs-read --allow-fs-write --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --diagnostic-dir --disable-proto --dns-result-order --env-file --env-file-if-exists --heap-prof-dir --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --input-type --inspect-port --inspect-publish-uid --max-http-header-size --max-old-space-size --max-semi-space-size --network-family-autoselection-attempt-timeout --openssl-config --policy-integrity --redirect-warnings --report-dir --report-filename --report-signal --secure-heap --secure-heap-min --snapshot-blob --stack-trace-limit --test-concurrency --test-name-pattern --test-reporter --test-reporter-destination --test-shard --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog --trace-event-categories --trace-event-file-pattern --trace-require-module --unhandled-rejections --v8-pool-size --watch-path"],
+      ["bun", "--asset-naming --banner --chunk-naming --conditions --config --cwd --define --elide-lines --entry-naming --env-file --external --feature --fetch-preconnect --filter --footer --format --hostname --jsx-factory --jsx-fragment --jsx-import-source --jsx-runtime --loader --main-fields --max-http-header-size --outdir --packages --port --public-path --root --target --tsconfig-override --user-agent"],
+      ["python", "-W -X --check-hash-based-pycs"],
+      ["python3", "-W -X --check-hash-based-pycs"],
+      ["deno", "--cert --config --coverage-dir --exclude --ext --filter --import-map --include --jobs --location --lock --log-level --output --reporter --seed --target --timeout --v8-flags --watch-exclude"],
+    ] as const
+  ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
+)
+
+const VALUE_SHORT_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
+  node: new Set(["C"]),
+  bun: new Set(["c"]),
+  python: new Set(["W", "X"]),
+  python3: new Set(["W", "X"]),
+  deno: new Set(["c", "j", "L", "o"]),
 }
 
-const STDIN_SCRIPT_COMMANDS = new Set(["node", "bun", "python", "python3", "deno"])
+// The argument in script position, or undefined when the program comes from
+// elsewhere (e.g. `python3 -m server`, where a later "-" is just argv).
+// A "-" after a real script (`node server.js -`) is likewise argv, not stdin.
+function scriptPositionalArg(command: string, args: readonly string[]): string | undefined {
+  const valueFlags = VALUE_FLAGS_BY_COMMAND[command] ?? new Set<string>()
+  const valueShortFlags = VALUE_SHORT_FLAGS_BY_COMMAND[command] ?? new Set<string>()
+  let sawRun = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i].trim()
+    if (arg === "") continue
+    if (arg === "--") return args[i + 1]?.trim()
+    if (arg === "-") return "-"
+    if (!arg.startsWith("-")) {
+      if ((command === "deno" || command === "bun") && arg === "run" && !sawRun) {
+        sawRun = true
+        continue
+      }
+      return arg
+    }
+    const eq = arg.indexOf("=")
+    const name = eq >= 0 ? arg.slice(0, eq) : arg
+    if (valueFlags.has(name)) {
+      if (eq < 0) i++
+      continue
+    }
+    if (/^-[A-Za-z]+$/.test(arg)) {
+      let consumedNext = false
+      for (let j = 1; j < arg.length; j++) {
+        const ch = arg[j]
+        if ((command === "python" || command === "python3") && ch === "m") return undefined
+        if (valueShortFlags.has(ch)) {
+          consumedNext = j === arg.length - 1
+          break
+        }
+      }
+      if (consumedNext) i++
+    }
+  }
+  return undefined
+}
 
 export function validateStdioArgs(command: string, args: readonly string[]): string | undefined {
   for (const arg of args) {
@@ -119,10 +179,8 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
-  if (STDIN_SCRIPT_COMMANDS.has(normalized)) {
-    const positionals = positionalArgs(args)
-    const script = positionals[0] === "run" && (normalized === "deno" || normalized === "bun") ? positionals[1] : positionals[0]
-    if (script === "-") return `stdio argument "-" reads the program from stdin for "${normalized}"`
+  if (STDIN_SCRIPT_COMMANDS.has(normalized) && scriptPositionalArg(normalized, args) === "-") {
+    return `stdio argument "-" reads the program from stdin for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
