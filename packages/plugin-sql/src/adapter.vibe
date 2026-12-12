@@ -335,6 +335,13 @@ module node {
     }
   }
 
+  function slicePage<T>(items: readonly T[], offset = 0, limit?: number): T[] {
+    const start = Number.isNaN(offset) ? 0 : Math.max(0, Math.floor(offset))
+    if (limit === undefined) return items.slice(start)
+    const count = Number.isNaN(limit) ? 0 : Math.max(0, Math.floor(limit))
+    return items.slice(start, start + count)
+  }
+
   function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
     if (left.length === 0 || left.length !== right.length) return -1
     let dot = 0
@@ -685,7 +692,7 @@ module node {
       this.own(params.agentId)
       const q = params.query.trim().toLowerCase()
       const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
-      return params.limit === undefined ? matched : matched.slice(0, params.limit)
+      return slicePage(matched, 0, params.limit)
     }
 
     async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
@@ -720,7 +727,7 @@ module node {
           .map((entity) => (params.includeAllComponents && entity.id ? { ...entity, components: byEntity.get(entity.id) ?? [] } : entity))
       }
       const offset = params.offset ?? 0
-      return entities.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      return slicePage(entities, offset, params.limit)
     }
 
     async getEntitiesForRooms(roomIds: UUID[], includeComponents = false): Promise<EntitiesForRoomsResult> {
@@ -919,7 +926,7 @@ module node {
         "SELECT tenant_id, agent_id, data FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND world_id = ANY($3::text[]) ORDER BY created_at, id",
         [this.actor.tenantId, this.actor.agentId, worldIds],
       )
-      return this.filterVisible(res.rows).slice(offset, limit === undefined ? undefined : offset + limit)
+      return slicePage(this.filterVisible(res.rows), offset, limit)
     }
 
     async createRooms(rooms: Room[]): Promise<UUID[]> {
@@ -1293,8 +1300,7 @@ module node {
       }
       const offset = params.offset ?? 0
       const limit = params.limit ?? params.count
-      return memories
-        .slice(offset, limit === undefined ? undefined : offset + limit)
+      return slicePage(memories, offset, limit)
         .map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
     }
 
@@ -1308,7 +1314,7 @@ module node {
       })
       const roomSet = new Set(params.roomIds)
       const offset = params.offset ?? 0
-      return all.filter((m) => roomSet.has(m.roomId)).slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      return slicePage(all.filter((m) => roomSet.has(m.roomId)), offset, params.limit)
     }
 
     async getMemoriesByWorldId(params: { worldIds?: UUID[]; limit?: number; tableName?: string }): Promise<Memory[]> {
@@ -1321,7 +1327,7 @@ module node {
         [this.actor.tenantId, this.actor.agentId, params.worldIds && params.worldIds.length > 0 ? params.worldIds : null, params.tableName ?? null],
       )
       const memories = this.filterVisible(res.rows)
-      return params.limit === undefined ? memories : memories.slice(0, params.limit)
+      return slicePage(memories, 0, params.limit)
     }
 
     async searchMemories(params: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
@@ -1359,7 +1365,7 @@ module node {
         : scored
       const offset = params.offset ?? 0
       const limit = params.count ?? params.limit
-      const sliced = readable.slice(offset, limit === undefined ? undefined : offset + limit)
+      const sliced = slicePage(readable, offset, limit)
       return rerankMemories(params.query, sliced).map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
     }
 
@@ -1380,7 +1386,7 @@ module node {
         })
         .map((memory) => ({ memory, ftsRank: 1, trigramSimilarity: 1 }))
       const offset = params.offset ?? 0
-      return hits.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      return slicePage(hits, offset, params.limit)
     }
 
     async getCachedEmbeddings(params: Parameters<IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
@@ -1399,7 +1405,7 @@ module node {
           results.push({ embedding: row.embedding, levenshtein_score: distance })
         }
       }
-      return results.sort((a, b) => a.levenshtein_score - b.levenshtein_score).slice(0, params.query_match_count)
+      return slicePage(results.sort((a, b) => a.levenshtein_score - b.levenshtein_score), 0, params.query_match_count)
     }
 
     async deleteMemories(memoryIds: UUID[]): Promise<void> {
@@ -1532,7 +1538,7 @@ module node {
           && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t))),
       )
       const offset = params.offset ?? 0
-      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      return slicePage(matched, offset, params.limit)
     }
 
     async updateRelationships(relationships: Relationship[]): Promise<void> {
@@ -1601,7 +1607,7 @@ module node {
       )
       const matched = this.filterVisible(res.rows).filter((t) => (params.tags ?? []).every((tag) => t.tags?.includes(tag)))
       const offset = params.offset ?? 0
-      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      return slicePage(matched, offset, params.limit)
     }
 
     async updateTasks(updates: Array<{ id: UUID; task: Partial<Task> }>): Promise<void> {
@@ -1651,8 +1657,7 @@ module node {
         [this.actor.tenantId, this.actor.agentId, params.entityId ?? null, params.roomId ?? null, params.type ?? null],
       )
       const offset = params.offset ?? 0
-      return this.filterVisible(res.rows)
-        .slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      return slicePage(this.filterVisible(res.rows), offset, params.limit)
         .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
     }
 
@@ -1770,7 +1775,7 @@ module node {
         results.push({
           channel: query.channel,
           agentId: query.agentId,
-          requests: items.slice(offset, query.limit === undefined ? undefined : offset + query.limit),
+          requests: slicePage(items, offset, query.limit),
         })
       }
       return results
@@ -1791,7 +1796,7 @@ module node {
         results.push({
           channel: query.channel,
           agentId: query.agentId,
-          entries: items.slice(offset, query.limit === undefined ? undefined : offset + query.limit),
+          entries: slicePage(items, offset, query.limit),
         })
       }
       return results

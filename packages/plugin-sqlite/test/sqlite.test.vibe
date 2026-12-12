@@ -164,3 +164,22 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect("Page entity reads from the start for negative or fractional bounds (spec/sqlite/index.md, \"A SQLite session fences competing writers with monotonic leases and atomic transactions\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("paging.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        await adapter.createEntities([
+          { id: ENTITY_1, agentId: AGENT_A, names: ["Ada Lovelace"] },
+          { id: ENTITY_2, agentId: AGENT_A, names: ["Grace Hopper"] },
+        ])
+        assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "a", agentId: AGENT_A, limit: -1 }), [])
+        const firstPage = await adapter.queryEntities({ agentId: AGENT_A, offset: -1, limit: 1 })
+        assert.deepStrictEqual(firstPage.map((entity) => entity.id), [ENTITY_1])
+        assert.deepStrictEqual(await adapter.queryEntities({ agentId: AGENT_A, offset: Number.NaN, limit: 0.5 }), [])
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
