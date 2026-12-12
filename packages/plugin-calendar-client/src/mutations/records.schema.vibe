@@ -3,13 +3,15 @@ import type { CalendarEvent, CalendarEventFields, CalendarSourceKey } from "../m
 import { RecurrenceRecord, WriteScopeRecord } from "../series/rows.schema.vibe"
 
 const Text = Schema.String.check(Schema.isMaxLength(16_000))
+const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
+const GrantIdentity = Schema.String.check(Schema.isMaxLength(512), Schema.isPattern(/^$|\S/))
 
 export const SourceKeyRecord = Schema.Struct({
   provider: Schema.Literals(["eliza", "google", "microsoft", "apple_calendar", "ics", "device"]),
   side: Schema.Literals(["owner", "agent"]),
-  grantId: Schema.String.check(Schema.isMaxLength(512)),
-  connectorAccountId: Schema.String.check(Schema.isMaxLength(512)),
-  calendarId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  grantId: GrantIdentity,
+  connectorAccountId: GrantIdentity,
+  calendarId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024), Schema.isPattern(/\S/)),
 })
 
 const Attendee = Schema.Struct({
@@ -87,7 +89,7 @@ export const ReceiptRecord = Schema.Struct({
   acceptedAt: Schema.String,
 })
 
-export const FailureRecord = Schema.Struct({ code: Schema.String, message: Schema.String, retryable: Schema.Boolean })
+export const FailureRecord = Schema.Struct({ code: NonBlank, message: NonBlank, retryable: Schema.Boolean })
 
 export const ReceiptRow = Schema.Struct({ token: Schema.Int.check(Schema.isGreaterThan(0)), receipt: ReceiptRecord })
 
