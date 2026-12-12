@@ -200,6 +200,7 @@ export const currentTodosProvider = defineProvider(currentTodosProviderInstance,
   private: true,
   get: async (runtime) => {
     const list = await onAgent(runtime, Effect.orElseSucceed(currentTodos(), () => undefined))
-    return { text: list === undefined ? "" : renderTodos(list.todos, false), data: { todos: list?.todos ?? [] } }
+    if (list === undefined) return { text: "# Current todos\nUnavailable: the to-do list could not be read. Do not infer that the owner has no open to-dos.", values: { currentTodosAvailable: false }, data: { todos: [], unavailable: true } }
+    return { text: renderTodos(list.todos, false), data: { todos: list.todos } }
   },
 })

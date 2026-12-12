@@ -1874,3 +1874,25 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect(`Offer the owner's goals, routines, reminders and open to-dos as unavailable when they cannot be read, not as none (spec/assistant/goals.md, "Story: Review how my goals are going"; spec/assistant/goals.md, "The owner's goals are offered to a turn that asks for them"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "The owner's routines are offered to a turn that asks for them"; spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/reminders.md, "The owner's reminders that have not settled are offered to a turn that asks for them"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them")`, effect () => {
+  const cache = new Map<string, unknown>()
+  const tasks: ScheduledTasksApi = { create: async () => { throw new Error("unused") }, deliverKind: () => undefined, get: async () => null, list: async () => [], applyVerb: async () => { throw new Error("unused") } } as never
+  let scheduler: ScheduledTasksApi | undefined = tasks
+  const runtime: IAgentRuntime = {
+    agentId: "agent-1",
+    getCache: async (key: string) => cache.get(key),
+    setCache: async (key: string, value: unknown) => { cache.set(key, value); return true },
+    deleteCache: async (key: string) => cache.delete(key),
+    getService: (name: string) => name === scheduledTasksServiceType ? scheduler : null,
+  } as never
+  const names = ["PERSONAL_ASSISTANT_GOALS", "PERSONAL_ASSISTANT_ROUTINES", "PERSONAL_ASSISTANT_REMINDERS", "CURRENT_TODOS"]
+  const offered = names.map((name) => personalAssistantPlugin.providers?.find((provider) => provider.name === name))
+  const read = () => Effect.forEach(offered, (provider) => tryPromise(() => provider!.get(runtime, heard("m-ctx", "what do I have going on?"), { values: {}, data: {}, text: "" })))
+  const empty = try read()
+  for (const key of ["goals", "routines", "todos"]) cache.set(`eliza:personal-assistant:v1:${key}`, "{not json")
+  scheduler = undefined
+  const unreadable = try read()
+  try equal(empty.map((result) => [result.text, result.data?.unavailable]), [["", undefined], ["", undefined], ["", undefined], ["", undefined]])
+  try equal(unreadable.map((result) => [result.text?.includes("Unavailable:") && result.text.includes("Do not infer"), result.data?.unavailable]), [[true, true], [true, true], [true, true], [true, true]])
+})
