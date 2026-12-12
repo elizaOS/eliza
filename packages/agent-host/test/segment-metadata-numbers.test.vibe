@@ -1,0 +1,25 @@
+// spec/agent/conversation/conversations.md, "Story: Read history a page at a time"
+import { assert, it } from "@effect/vitest"
+import { segmentMetadataOf } from "../src/conversation/history.vibe"
+
+const valid = {
+  type: "message-content-segment",
+  messageId: "123e4567-e89b-12d3-a456-426614174000",
+  sourceKind: "message-text",
+  sourceRevision: "r1",
+  segmentVersion: 1,
+  ordinal: 0,
+  byteStart: 0,
+  byteEnd: 5,
+  segmentSha256: "a".repeat(64),
+  timestamp: 1,
+}
+
+it("stored segment metadata with impossible numbers is refused (spec/agent/conversation/conversations.md, \"Story: Read history a page at a time\")", () => {
+  assert.isDefined(segmentMetadataOf(valid))
+  assert.isUndefined(segmentMetadataOf({ ...valid, ordinal: Number.NaN }))
+  assert.isUndefined(segmentMetadataOf({ ...valid, ordinal: 1.5 }))
+  assert.isUndefined(segmentMetadataOf({ ...valid, byteStart: -1 }))
+  assert.isUndefined(segmentMetadataOf({ ...valid, byteStart: 5, byteEnd: 4 }))
+  assert.isUndefined(segmentMetadataOf({ ...valid, timestamp: Number.POSITIVE_INFINITY }))
+})
