@@ -1,0 +1,23 @@
+// spec/telegram/chats.md, "The chat list holds the signed-in credential, the selection, the ticketed read, the cursor, the spent cursors, the mute attempt, the muted chats and the counts"
+import { assert, it } from "@effect/vitest"
+import { ChangeWire, ForwardResultWire, PeerProfileWire, PinResultWire, ReactionWire } from "../src/wire.schema.vibe"
+
+it.effect('Refuse a Telegram profile counting fewer members than it lists, or a change outcome carrying the wrong message or reason (spec/telegram/chats.md, "The chat list holds the signed-in credential, the selection, the ticketed read, the cursor, the spent cursors, the mute attempt, the muted chats and the counts")', effect () => {
+  const member = { id: "user:1", name: "Ana", role: "creator" }
+  const profile = { chat: "channel:10", kind: "BroadcastChannel", title: "News", memberCount: 10, members: [member, { id: "user:2", name: "Ben", role: "member" }], membersOffset: 0, nextMembersOffset: 2 }
+  try Effect.try(() => {
+    assert.equal(Schema.decodeUnknownOption(PeerProfileWire)(profile)._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(PeerProfileWire)({ ...profile, memberCount: 1, membersOffset: 5 })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(PeerProfileWire)({ ...profile, members: [member, { ...member, id: "user:2" }] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ChangeWire)({ outcome: "delivered" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ChangeWire)({ outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ChangeWire)({ outcome: "not-delivered" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ChangeWire)({ outcome: "unknown", reason: "UNREACHABLE" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ForwardResultWire)({ outcome: "not-delivered", messages: [], reason: "TELEGRAM_READ_ONLY_CHAT" })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ForwardResultWire)({ outcome: "delivered", messages: [] })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(PinResultWire)({ outcome: "delivered", chat: "channel:10", message: 5, pinned: true })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(PinResultWire)({ outcome: "not-delivered", chat: "channel:10", message: 5, pinned: true, reason: "NOPE" })._tag, "None")
+    assert.equal(Schema.decodeUnknownOption(ReactionWire)({ emoji: "👍", count: 1, chosen: true })._tag, "Some")
+    assert.equal(Schema.decodeUnknownOption(ReactionWire)({ emoji: "👍", count: 0, chosen: true })._tag, "None")
+  })
+})

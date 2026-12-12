@@ -209,7 +209,7 @@ export const StatusWire = Schema.Struct({
   qrUrl: Schema.optionalKey(Text),
 })
 
-export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
+export const ReactionWire = Schema.Struct({ emoji: Text, count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), chosen: Schema.Boolean })
 
 export const MessageWire = Schema.Struct({
   id: Id, chat: PeerKeyWire, from: Schema.optionalKey(PeerKeyWire), fromName: Schema.optionalKey(Text),
@@ -243,7 +243,11 @@ export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire
 
 export const OutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
 
-export const ChangeWire = Schema.Struct({ outcome: OutcomeWire, message: Schema.optionalKey(MessageWire), reason: Schema.optionalKey(Text) })
+const outcomeAgrees = Schema.makeFilter((change: { readonly outcome: string; readonly message?: unknown; readonly reason?: string }) =>
+  change.outcome === "not-delivered" ? change.reason !== undefined && /\S/.test(change.reason) && change.message === undefined
+  : change.outcome === "unknown" ? change.message === undefined && change.reason === undefined
+  : change.reason === undefined)
+export const ChangeWire = Schema.Struct({ outcome: OutcomeWire, message: Schema.optionalKey(MessageWire), reason: Schema.optionalKey(Text) }).check(outcomeAgrees)
 
 export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire, muteUntil: Count })
 
@@ -328,7 +332,10 @@ export const PeerProfileWire = Schema.Struct({
   membersOffset: Schema.optionalKey(Count),
   nextMembersOffset: Schema.optionalKey(Count),
   canViewMembers: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((profile: { readonly memberCount?: number; readonly members?: ReadonlyArray<{ readonly role: string }>; readonly membersOffset?: number; readonly nextMembersOffset?: number }) =>
+  (profile.members === undefined || profile.members.filter((member) => member.role === "creator").length <= 1) &&
+  (profile.memberCount === undefined || profile.members === undefined || (profile.membersOffset ?? 0) + profile.members.length <= profile.memberCount) &&
+  (profile.memberCount === undefined || profile.nextMembersOffset === undefined || profile.nextMembersOffset <= profile.memberCount)))
 
 export const MeProfileWire = Schema.Struct({
   user: PersonWire,
@@ -339,7 +346,10 @@ export const ForwardResultWire = Schema.Struct({
   outcome: OutcomeWire,
   messages: Schema.Array(MessageWire),
   reason: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((forward: { readonly outcome: string; readonly messages: ReadonlyArray<unknown>; readonly reason?: string }) =>
+  forward.outcome === "delivered" ? forward.messages.length >= 1 && forward.reason === undefined
+  : forward.outcome === "not-delivered" ? forward.messages.length === 0 && forward.reason !== undefined && /\S/.test(forward.reason)
+  : forward.messages.length === 0 && forward.reason === undefined))
 
 export const PinResultWire = Schema.Struct({
   outcome: OutcomeWire,
@@ -347,7 +357,10 @@ export const PinResultWire = Schema.Struct({
   message: Id,
   pinned: Schema.Boolean,
   reason: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((pin: { readonly outcome: string; readonly pinned: boolean; readonly reason?: string }) =>
+  pin.outcome === "not-delivered" ? pin.reason !== undefined && /\S/.test(pin.reason) && !pin.pinned
+  : pin.outcome === "unknown" ? pin.reason === undefined && !pin.pinned
+  : pin.reason === undefined))
 
 export type TelegramProfilePhotoMime = typeof ProfilePhotoMimeWire.Type
 export type TelegramProfilePhotoUpload = typeof ProfilePhotoUploadWire.Type
