@@ -62,7 +62,8 @@ const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
 function daysMaskOf(named: readonly string[]): { readonly mask: number } | { readonly unknown: readonly string[] } {
   const days = named.map((day) => {
     const normalized = day.trim().toLowerCase().replace(/\.$/u, "")
-    return { day, index: dayNames.findIndex((full) => full === normalized || `${full}s` === normalized || full.slice(0, 3) === normalized) }
+    const alias = { tues: "tue", thur: "thu", thurs: "thu" }[normalized] ?? normalized
+    return { day, index: dayNames.findIndex((full) => full === alias || `${full}s` === alias || full.slice(0, 3) === alias) }
   })
   const unknown = days.filter((entry) => entry.index < 0).map((entry) => entry.day)
   return unknown.length > 0 ? { unknown } : { mask: days.reduce((mask, entry) => mask | (1 << entry.index), 0) }

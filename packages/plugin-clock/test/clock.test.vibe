@@ -194,6 +194,9 @@ journey(`Set an alarm by asking the agent, hear it ring on time, snooze it, dism
   const pluralDays = await again.act(clockAlarmActionName, { action: "create", hour: 9, minute: 0, days: ["mondays", "Wed."], label: "Gym" })
   assert.isTrue(pluralDays.success, pluralDays.text)
   assert.deepInclude((await run(again.phone.snapshot())).alarms.items.find((entry) => entry.label === "Gym"), { label: "Gym", daysMask: 0b0001010 })
+  const abbreviatedDays = await again.act(clockAlarmActionName, { action: "create", hour: 10, minute: 0, days: ["tues", "thurs"], label: "Run" })
+  assert.isTrue(abbreviatedDays.success, abbreviatedDays.text)
+  assert.deepInclude((await run(again.phone.snapshot())).alarms.items.find((entry) => entry.label === "Run"), { label: "Run", daysMask: 0b0010100 })
   await again.stop()
 })
 
