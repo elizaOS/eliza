@@ -9,7 +9,7 @@ export function buildDeterministicSeed(
   const filtered = parts
     .map((part) => part === undefined || part === null ? "" : String(part).trim())
     .filter((part) => part.length > 0)
-  return filtered.length > 0 ? filtered.join("::") : "default"
+  return filtered.length > 0 ? filtered.map((part) => `${part.length}:${part}`).join("::") : "default"
 }
 
 export function hashStringToUint32(value: string): number {
