@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it.effect("formatByteSize tolerates invalid precision options (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () =>
+  effect {
+    assert.strictEqual(formatByteSize(2048, { precision: -1 }), "2.0 KB")
+    assert.strictEqual(formatByteSize(2048, { precision: Number.NaN }), "2.0 KB")
+    assert.strictEqual(formatByteSize(2048, { kbPrecision: Number.POSITIVE_INFINITY }), "2.0 KB")
+    assert.strictEqual(formatByteSize(2048, { precision: 2.7 }), "2.00 KB")
+    assert.strictEqual(formatByteSize(2048, { precision: 101 }).startsWith("2.000"), true)
+    assert.strictEqual(formatByteSize(512), "512 B")
+  })
