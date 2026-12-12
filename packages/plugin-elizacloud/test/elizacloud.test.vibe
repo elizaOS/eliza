@@ -296,6 +296,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       try Effect.try(() => {
         assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", ["openai/gpt-4.1-mini"], "gpt-4.1-mini", "gpt-4.1"), "LargeUnavailable")
         assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", [], "gpt-4.1-mini", "gpt-4.1"), "UnknownTextModels")
+        assert.strictEqual(evaluateCloudTextReadiness("CatalogSnapshot", ["acme/gpt-4.1-mini", "acme/gpt-4.1"], "gpt-4.1-mini", "gpt-4.1"), "BothUnavailable")
       })
     }),
   )
