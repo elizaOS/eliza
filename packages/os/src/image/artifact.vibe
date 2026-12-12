@@ -88,6 +88,7 @@ module node {
   }
 
   export async function readArtifact(file: string, maximum: number): Promise<ArtifactBytes> {
+    if (!Number.isSafeInteger(maximum) || maximum <= 0) throw new Error("An artifact read needs a positive safe byte budget")
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const before = await handle.stat({ bigint: true })
