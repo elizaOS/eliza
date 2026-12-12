@@ -1,0 +1,20 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, describe, it } from "@effect/vitest"
+import { scopedEntityIdFromMetadata } from "../src/access-control/memory-scope.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const addedBy = "11111111-1111-4111-8111-111111111111" as UUID
+const fallback = "22222222-2222-4222-8222-222222222222" as UUID
+
+describe("scopedEntityIdFromMetadata", () => {
+  it("falls through blank or non-UUID scoped ids to addedBy, then the fallback", () => {
+    assert.strictEqual(
+      scopedEntityIdFromMetadata({ scopedToEntityId: "  ", addedBy }, fallback),
+      addedBy,
+    )
+    assert.strictEqual(
+      scopedEntityIdFromMetadata({ scopedToEntityId: "not-a-uuid", addedBy: "also-not" }, fallback),
+      fallback,
+    )
+  })
+})
