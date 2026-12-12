@@ -111,7 +111,9 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   }
   const parts = items === undefined ? written : { title: written.title, body: "" }
   const color: StickyColor = request.color ?? "yellow"
-  const createdId = request.creationId === undefined ? undefined : document.creations[request.creationId]
+  const createdId = request.creationId === undefined || !Object.hasOwn(document.creations, request.creationId)
+    ? undefined
+    : document.creations[request.creationId]
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined
@@ -504,6 +506,8 @@ export effect function listIn(notes: readonly StickyNote[], query: NotesQuery): 
     : content === undefined || content.trim() === "" ? eligible : lookupMatches(eligible, "query", content).map(({ note }) => note)
   const latestBy = query.latestBy
   if (latestBy === undefined || matched.length === 0) return matched
-  const newest = Math.max(...matched.map((note) => Date.parse(note[latestBy])))
+  const stamps = matched.map((note) => Date.parse(note[latestBy])).filter((stamp) => Number.isFinite(stamp))
+  if (stamps.length === 0) return matched
+  const newest = Math.max(...stamps)
   return matched.filter((note) => Date.parse(note[latestBy]) === newest)
 }

@@ -1,0 +1,26 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import type { StickyNote } from "@elizaos/plugin-notes-client"
+import { createIn, emptyNotesDocument, listIn } from "../src/collection.vibe"
+
+function note(id: string, updatedAt: string): StickyNote {
+  return { id, title: id, body: "", color: "yellow", createdAt: "2026-10-01T08:00:00.000Z", updatedAt }
+}
+
+it.effect('Keep the latest note readable under an unreadable timestamp and a prototype creation id (spec/notes/records.md, A creation the client names is made once)', effect () => {
+  const latest = try listIn(
+    [note("old", "2026-10-01T08:00:00.000Z"), note("new", "2026-10-03T08:00:00.000Z"), note("garbled", "not-a-date")],
+    { latestBy: "updatedAt" },
+  )
+  const at = { ms: 0, iso: "2026-10-01T08:00:00.000Z" }
+  const created = try createIn(emptyNotesDocument, { content: "Trip", creationId: "constructor" }, "note-1", at)
+  const replayed = created.next === undefined
+    ? undefined
+    : try createIn(created.next, { content: "Other", creationId: "constructor" }, "note-2", at)
+  try Effect.try(() => {
+    assert.deepStrictEqual(latest.map((entry) => entry.id), ["new"])
+    assert.strictEqual(created.value.replayed, false)
+    assert.strictEqual(replayed?.value.replayed, true)
+    assert.strictEqual(replayed?.value.note.id, "note-1")
+  })
+})
