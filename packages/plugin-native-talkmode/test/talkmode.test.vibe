@@ -256,3 +256,19 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Audio and playback frames outside their bounds are not forwarded (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, emitAudio, emitPlayback } = createFakeTalkMode()
+  const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const audioFrames: TalkModeAudioFrameEvent[] = []
+  const playbackFrames: TalkModePlaybackFrameEvent[] = []
+  try scoped(effect {
+    try observeTalkAudio(() => session, (event) => { audioFrames.push(event) }, port)
+    try observeTalkPlaybackFrames(() => session, (event) => { playbackFrames.push(event) }, port)
+    emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
+    emitAudio({ pcm16: "AAAA", sampleRate: 0, channels: 1, samples: 320, rms: 2, timestamp: 1020, frameIndex: -1 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1040, frameIndex: 0 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 0, samples: 0, timestamp: -1, frameIndex: 1 })
+  })
+  try equal([audioFrames.length, playbackFrames.length], [1, 1])
+})
