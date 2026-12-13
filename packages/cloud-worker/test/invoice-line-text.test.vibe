@@ -6,4 +6,8 @@ it("a control-bearing or unbounded line description is refused and readable line
     assert.strictEqual(invoiceLineTextProblem([{ description: "Plus plan" }, { description: null }]), undefined)
     assert.isTrue(invoiceLineTextProblem([{ description: "bad\u0001line" }]) !== undefined)
     assert.isTrue(invoiceLineTextProblem([{ description: "x".repeat(2001) }]) !== undefined)
+    assert.strictEqual(invoiceLineTextProblem([{ description: "x".repeat(2000) }]), undefined)
+    const embedded = [{ description: "Plus plan" }]
+    const rest = [{ description: "bad\u0001line" }]
+    assert.isTrue(invoiceLineTextProblem([...embedded, ...rest]) !== undefined)
 })
