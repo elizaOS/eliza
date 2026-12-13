@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { answeredChoice, openChoice } from "../src/routing.vibe"
+
+it.effect("an answered choice hands on each place once past padding", effect () => {
+  const runtime = {} as never
+  const asked = { id: "m1", roomId: "room-1", entityId: "owner-1" } as never
+  const next = { id: "m2", roomId: "room-1", entityId: "owner-1" } as never
+  const now = 1_700_000_000_000
+  openChoice(runtime, asked, {
+    operation: "route", field: "destinationPlaceId", params: {}, askedAt: now,
+    options: [
+      { providerPlaceId: " p1 ", name: "Ferry Building" },
+      { providerPlaceId: "p1", name: "Ferry Building" },
+      { providerPlaceId: "p2", name: "Coit Tower" },
+    ] as never,
+  })
+  const answer = answeredChoice(runtime, next, now + 1000, "route", { destinationPlaceId: "p1" }, () => true)
+  try Effect.try(() => {
+    assert.strictEqual(answer?.course, "ContinueTheAskedRequest")
+    if (answer?.course === "ContinueTheAskedRequest") {
+      assert.strictEqual(answer.place.providerPlaceId, "p1")
+      assert.deepStrictEqual(answer.choice.options.map((option) => option.providerPlaceId), ["p1", "p2"])
+    }
+  })
+})
