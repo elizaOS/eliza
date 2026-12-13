@@ -1,0 +1,10 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+import { assert, it } from "@effect/vitest"
+import { enrollmentExcessProblem } from "../src/image/signing-record.vibe"
+
+it("an enrollment with an extra field at any level is refused and a whole enrollment is read (spec/os/image/signing.md, 'Story: Sign a release only with keys I enrolled')", () => {
+    const whole = { schema: 1, channel: "stable", product: "phone", device: "phone", otaCertificateSha256: "a".repeat(64), avbPublicKeySha256: "b".repeat(64), downgradeAllowed: false, recovery: { stockFactoryImage: { filename: "factory.zip", sha256: "c".repeat(64) } } }
+    assert.strictEqual(enrollmentExcessProblem(whole), undefined)
+    assert.isTrue(enrollmentExcessProblem({ ...whole, extra: true }) !== undefined)
+    assert.isTrue(enrollmentExcessProblem({ ...whole, recovery: { ...whole.recovery, extra: true } }) !== undefined)
+})

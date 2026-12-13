@@ -112,7 +112,22 @@ schema enrollment {
   readonly downgradeAllowed: false
   readonly recovery: EnrollmentRecovery
 }
-const decodeEnrollment = Schema.decodeUnknownEffect(enrollment)
+const decodeEnrollment = Schema.decodeUnknownEffect(enrollment, { onExcessProperty: "error" })
+
+export function enrollmentExcessProblem(raw: unknown): string | undefined {
+  const root = object(raw)
+  const recovery = object(root.recovery)
+  const factory = object(recovery.stockFactoryImage)
+  const allowed: ReadonlyArray<readonly [Json, readonly string[]]> = [
+    [root, ["schema", "channel", "product", "device", "otaCertificateSha256", "avbPublicKeySha256", "downgradeAllowed", "recovery"]],
+    [recovery, ["stockFactoryImage"]],
+    [factory, ["filename", "sha256"]],
+  ]
+  for (const [value, keys] of allowed) {
+    if (Object.keys(value).some((key) => !keys.includes(key))) return "the enrollment carries a field it does not name"
+  }
+  return undefined
+}
 
 export interface SigningSourceLock {
   readonly sha256: string
@@ -156,6 +171,7 @@ export function releaseDescriptorProblems(raw: unknown, source: SigningSourceLoc
 }
 
 export effect function releaseChannel(raw: unknown) {
+  if (enrollmentExcessProblem(raw) !== undefined) throw new SigningRefused({ reason: "The channel enrollment carries a field it does not name" })
   const channel = try decodeEnrollment(raw)
   const model: ReleaseChannel = { name: channel.channel, product: channel.product, device: channel.device,
     otaCertificate: parseDigest(channel.otaCertificateSha256), avbPublicKey: parseDigest(channel.avbPublicKeySha256),
