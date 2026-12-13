@@ -1,9 +1,13 @@
 // spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"
 import { assert, it } from "@effect/vitest"
-import { githubChange } from "../src/index.vibe"
+import { repoOf } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof githubChange, "function")
+    assert.deepStrictEqual(repoOf("my-org/my.repo"), { owner: "my-org", name: "my.repo" })
+    assert.strictEqual(repoOf("bad-/repo"), undefined)
+    assert.strictEqual(repoOf("a--b/repo"), undefined)
+    assert.strictEqual(repoOf("owner/---"), undefined)
+    assert.strictEqual(repoOf("owner/..."), undefined)
   })
 })

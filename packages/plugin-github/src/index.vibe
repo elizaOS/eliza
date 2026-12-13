@@ -119,7 +119,7 @@ export effect function openGitHubOperation() {
   }
 }
 
-function repoOf(raw: string | undefined): { owner: string; name: string } | undefined {
+export function repoOf(raw: string | undefined): { owner: string; name: string } | undefined {
   if (raw === undefined || [...raw].some((ch) => ch.charCodeAt(0) <= 0x1f || ch === "\\")) return undefined
   const value = raw.trim().replace(/^(?:https?:\/\/)?github\.com\//iu, "").replace(/\/$/u, "").replace(/\.git$/iu, "")
   const [owner, name, extra] = value.split("/")
