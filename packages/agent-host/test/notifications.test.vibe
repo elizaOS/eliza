@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { AgentEventService, ModelType, NotificationService, type AgentNotification, type NotificationInput } from "@elizaos/core"
 import { workflowHttpError, workflowNoticeOffers, type WorkflowRequest } from "@elizaos/plugin-workflow-client"
+import { buildDeterministicNotificationSummary } from "../src/notifications/classifier.vibe"
 import { createNotificationSummaryCoordinator, type NotificationSummaryDigest, type NotificationSummaryResult, type NotificationSummaryStatus } from "../src/notifications/summaries.vibe"
 import { ask, call, events, host, scratch, startInProcess, type InProcess } from "./support/kernel.vibe"
 
@@ -605,3 +606,18 @@ it.effect('RAM floor skips local below 1024 MiB, cloud requires consent and rout
     assert.strictEqual(namedLocalCalls, 1)
   })
 }, 120_000)
+
+it.effect('Summarize notifications deterministically: the summary names its sender unless the title already does (spec/agent/notificationSummaries.md, "Clear notifications can be summarized locally, via consented cloud, or deterministically, while sensitive ones redact and opt-out purges the digest")', effect () => {
+  const summaries = [
+    buildDeterministicNotificationSummary({ id: "lead-1", packageName: "com.example.chat", sender: "Sam", title: "Sample sale starts", text: "Shoes are half price" }),
+    buildDeterministicNotificationSummary({ id: "lead-2", packageName: "com.example.chat", sender: "   ", appName: "Chat", title: "Dinner", text: "At seven" }),
+    buildDeterministicNotificationSummary({ id: "lead-3", packageName: "com.example.chat", sender: "Sam", title: "Sam: dinner", text: "At seven" }),
+    buildDeterministicNotificationSummary({ id: "lead-4", packageName: "com.example.chat", sender: "Sam", title: "Sam", text: "At seven" }),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(summaries, [
+    "Sam - Sample sale starts: Shoes are half price",
+    "Chat - Dinner: At seven",
+    "Sam: dinner: At seven",
+    "Sam: At seven",
+  ]))
+})
