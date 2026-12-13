@@ -98,7 +98,8 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
   const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
   const maxAgeMs = options?.maxAge ?? 0
-  const fix = toSpecFix(reading.coords, reading.source === "cached")
+  const fromCache = typeof reading.source === "string" && reading.source.trim().toLowerCase() === "cached"
+  const fix = toSpecFix(reading.coords, fromCache)
   if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {

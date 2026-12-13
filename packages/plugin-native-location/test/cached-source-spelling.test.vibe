@@ -1,0 +1,25 @@
+// spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+import { assert, it } from "@effect/vitest"
+import { NativeLocationRejected, readCurrentDeviceLocation } from "../src/index.vibe"
+
+it.effect("a cached fix is held to its cache age past source spelling", effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const client = {
+    async checkPermissions() {
+      return { location: "granted", accuracy: "precise" }
+    },
+    async getCurrentPosition() {
+      return {
+        kind: "fix", source: " Cached ", precise: true,
+        coords: { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs },
+      }
+    },
+  }
+  const refused = readCurrentDeviceLocation(client as never, { maxAge: 0 })
+    catch (error) => error instanceof NativeLocationRejected ? "rejected-cache" : "other"
+  const allowed = try readCurrentDeviceLocation(client as never, { maxAge: 5_000 })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "rejected-cache")
+    assert.strictEqual(allowed.kind, "fix")
+  })
+})
