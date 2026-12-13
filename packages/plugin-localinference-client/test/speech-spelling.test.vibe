@@ -1,0 +1,13 @@
+// spec/localInference/speechRoute.md, "A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak"
+import { assert, it } from "@effect/vitest"
+import { serviceLimitOf, speechFailureOf } from "../src/speech-route.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const now = 1700000000000
+    assert.deepStrictEqual(serviceLimitOf({ kind: " Rate_Limited ", observedAt: now }, now), { tag: "LimitedUntil", untilMs: now + 60000 })
+    assert.deepStrictEqual(speechFailureOf({ code: " Voice-Http-429 ", data: { retryAfterSeconds: 2 } }), { tag: "RateLimited", retryAfterMs: 2000 })
+    assert.deepStrictEqual(speechFailureOf({ code: "SIGN_IN" }), { tag: "SignInNeeded" })
+    assert.deepStrictEqual(speechFailureOf({ code: " Connect " }), { tag: "Offline" })
+  })
+})
