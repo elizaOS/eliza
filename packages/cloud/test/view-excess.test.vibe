@@ -1,0 +1,9 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { readViewAnswer } from "../src/client/views.vibe"
+
+it("an answer carrying an unnamed field is refused and a named one is read (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () => {
+    const schema = Schema.Struct({ url: Schema.String })
+    assert.deepStrictEqual(readViewAnswer(schema, { url: "https://example.com" }), { url: "https://example.com" })
+    assert.strictEqual(readViewAnswer(schema, { url: "https://example.com", admin: true }), undefined)
+})

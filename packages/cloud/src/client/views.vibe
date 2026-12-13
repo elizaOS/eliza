@@ -152,10 +152,15 @@ function unreadable(answer: Answer, issue: unknown): CloudError {
   return new CloudError({ failure: { tag: "CloudProviderIssue" }, cause: { answer, issue } })
 }
 
+export function readViewAnswer<T>(schema: Schema.ConstraintDecoder<T>, body: unknown): T | undefined {
+  const read = Schema.decodeUnknownOption(schema, { onExcessProperty: "error" })(body)
+  return Option.isSome(read) ? read.value : undefined
+}
+
 effect function decode<T>(schema: Schema.ConstraintDecoder<T>, answer: Answer, body: unknown): T!CloudError {
-  const read = Schema.decodeUnknownExit(schema)(body)
-  if (read._tag === "Failure") throw unreadable(answer, read.cause)
-  return read.value
+  const value = readViewAnswer(schema, body)
+  if (value === undefined) throw unreadable(answer, "the answer carries a field it does not name")
+  return value
 }
 
 export effect function snapshotFromResponse(body: unknown): BillingSnapshot!CloudError {
