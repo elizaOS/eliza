@@ -167,6 +167,10 @@ effect function dispatch(origin: string, credential: CloudClientOptions["credent
   )
 }
 
+export function cloudAnswerStatusProblem(status: number): string | undefined {
+  return Number.isInteger(status) && status >= 200 && status < 300 ? undefined : "the answer status is not a success status"
+}
+
 function transportOf(options: CloudClientOptions): CloudTransport {
   const origin = Effect.runSync(originOf(options.baseUrl))
   const layer = Layer.mergeAll(
@@ -192,7 +196,7 @@ function transportOf(options: CloudClientOptions): CloudTransport {
         arrayBuffer: () => Effect.runPromise(response.arrayBuffer, { signal: request.signal }),
         stream: () => Stream.toReadableStream(response.stream)
       }
-      if (answer.status < 200 || answer.status >= 300) throw await readCloudError(answer)
+      if (cloudAnswerStatusProblem(answer.status) !== undefined) throw await readCloudError(answer)
       return answer
     }
   }

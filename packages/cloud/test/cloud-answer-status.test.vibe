@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { cloudAnswerStatusProblem } from "../src/client/client.vibe"
+
+it("a NaN or fractional cloud answer status is refused and a real success status stands (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () => {
+    assert.strictEqual(cloudAnswerStatusProblem(200), undefined)
+    assert.strictEqual(cloudAnswerStatusProblem(299), undefined)
+    assert.isTrue(cloudAnswerStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(cloudAnswerStatusProblem(200.5) !== undefined)
+    assert.isTrue(cloudAnswerStatusProblem(500) !== undefined)
+})
