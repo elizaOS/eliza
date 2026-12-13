@@ -32,7 +32,8 @@ export function sameTitle(title: string, value: string): boolean {
 }
 
 export function titleAppearsAsNamedPhrase(text: string, title: string): boolean {
-  return namedPhrase(normalizedLookup(text), normalizedLookup(title))
+  const clean = (value: string) => normalizedLookup(value).replace(/[\p{P}\p{S}]+$/gu, "").trim()
+  return namedPhrase(clean(text), clean(title))
 }
 
 function searchable(note: StickyNote): string {

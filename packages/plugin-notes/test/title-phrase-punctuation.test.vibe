@@ -1,0 +1,10 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { titleAppearsAsNamedPhrase } from "../src/lookup.vibe"
+
+it.effect("a note title is found as a named phrase past its trailing punctuation", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(titleAppearsAsNamedPhrase("shopping list", "Shopping!"), true)
+    assert.strictEqual(titleAppearsAsNamedPhrase("shopping list", "Shop"), false)
+  })
+})
