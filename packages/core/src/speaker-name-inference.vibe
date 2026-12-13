@@ -264,9 +264,13 @@ function findExistingEntities(
   candidate: SpeakerNameCandidate,
   existingEntities: readonly ExistingSpeakerEntity[],
 ): ExistingSpeakerEntity[] {
-  return existingEntities.filter(
-    (entity) => normalizeName(entity.displayName) === candidate.normalizedName,
-  )
+  const seen = new Set<string>()
+  return existingEntities.filter((entity) => {
+    if (normalizeName(entity.displayName) !== candidate.normalizedName) return false
+    if (seen.has(entity.entityId)) return false
+    seen.add(entity.entityId)
+    return true
+  })
 }
 
 function detectBorrowedDeviceConflict(
