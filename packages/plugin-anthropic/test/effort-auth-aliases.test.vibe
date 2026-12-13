@@ -1,0 +1,12 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, it } from "@effect/vitest"
+import { getAnthropicEffort, getAuthMode } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const runtime = (settings: Record<string, string>) => ({ getSetting: (key: string) => settings[key] ?? null }) as never
+    assert.strictEqual(getAnthropicEffort(runtime({ ANTHROPIC_EFFORT: "x-high" }), "small"), "xhigh")
+    assert.strictEqual(getAnthropicEffort(runtime({ ANTHROPIC_EFFORT: "extra_high" }), "large"), "xhigh")
+    assert.strictEqual(getAuthMode(runtime({ ANTHROPIC_AUTH_MODE: "api_key" })), "apikey")
+  })
+})

@@ -189,7 +189,8 @@ export function getAnthropicEffort(
   const specificKey = modelSize === "small" ? "ANTHROPIC_EFFORT_SMALL" : "ANTHROPIC_EFFORT_LARGE"
   const raw = getRawSetting(runtime, specificKey) ?? getRawSetting(runtime, "ANTHROPIC_EFFORT")
   if (raw === undefined) return undefined
-  const normalized = raw.trim().toLowerCase()
+  const spelled = raw.trim().toLowerCase().replace(/[\s_]+/g, "-")
+  const normalized = spelled === "x-high" || spelled === "extra-high" ? "xhigh" : spelled
   if (!normalized) return undefined
   if (!isAnthropicEffortLevel(normalized)) {
     logger.warn(
@@ -316,9 +317,10 @@ export function getAnthropicModelOutputLimit(modelName: string): number | undefi
 }
 
 export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {
-  const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.toLowerCase()
+  const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.trim().toLowerCase().replace(/[\s_]+/g, "-")
   if (mode === "claude-cli" || mode === "cli") return "cli"
   if (mode === "oauth") return "oauth"
+  if (mode === "api-key" || mode === "apikey" || mode === "api") return "apikey"
   return "apikey"
 }
 
