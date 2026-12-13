@@ -1,0 +1,11 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect('a blank-rendering trajectory id reads as unset (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")', effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 4, maxCompleted: 4 })
+  try Effect.try(() => {
+    assert.strictEqual(service.startTrajectory("agent-1", { trajectoryId: "\u200b\u1160" }), "traj-1")
+    assert.strictEqual(service.startTrajectory("agent-1", { trajectoryId: " turn-2 " }), "turn-2")
+  })
+})

@@ -147,6 +147,21 @@ interface MutableTrajectory {
   metadata: Record<string, unknown>
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no trajectory: trim() alone let an id
+// made only of them start a run under an id that renders as nothing,
+// instead of generating the usual traj-<seq> id like an empty one. Only
+// an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
 export class TrajectoryLoggerService extends Service {
@@ -261,7 +276,7 @@ export class TrajectoryLoggerService extends Service {
   ): string {
     if (!this.enabled) return ""
     this.seq += 1
-    const trajectoryId = options?.trajectoryId && options.trajectoryId.trim() !== "" ? options.trajectoryId.trim() : `traj-${this.seq}`
+    const trajectoryId = visibleText(options?.trajectoryId) ?? `traj-${this.seq}`
     const ok = this.applySync({ type: "startRun", runId: trajectoryId, agentId })
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
