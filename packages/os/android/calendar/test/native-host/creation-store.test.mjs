@@ -1,3 +1,4 @@
+// spec/calendar/screen/editor.md, "Story: Never create an event twice"; spec/calendar/screen/editor.md, "While a create is in doubt its form waits; checking the phone's receipts finds it or not"
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

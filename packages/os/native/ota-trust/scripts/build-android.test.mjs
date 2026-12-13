@@ -1,3 +1,4 @@
+// spec/os/appUpdate/admission.md, "Story: Install an app update only when every authority allows it"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

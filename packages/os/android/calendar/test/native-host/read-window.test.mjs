@@ -39,7 +39,7 @@ const dependencies = [
 const options = { skip: !json && "Pinned JVM JSON dependency unavailable" };
 
 test(
-  "shared Calendar range preserves complete reads and reports an explicit host bound",
+  `shared Calendar range preserves complete reads and reports an explicit host bound (spec/calendar/screen/index.md, "A read the phone cut short, or Google gave only in part, is shown as limited, never as complete")`,
   options,
   () => {
     const output = readThroughJvm("CalendarReadWindowTest", [
@@ -58,7 +58,7 @@ test(
 );
 
 test(
-  "selected workflow Calendar reads preserve timed bounds and the reviewed civil days",
+  `selected workflow Calendar reads preserve timed bounds and the reviewed civil days (spec/calendar/screen/sharing.md, "Story: Let a reviewed step read my phone's calendars for the range I approved"; spec/calendar/screen/sharing.md, "An event is in the range when its time overlaps it; one without length when it begins inside")`,
   options,
   () => {
     const output = readThroughJvm("SelectedCalendarReaderTest", [
