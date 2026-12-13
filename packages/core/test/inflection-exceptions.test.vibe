@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it.effect("series, species and news key only as themselves (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.deepStrictEqual(inflectionTermKeys("series"), ["series"])
+    assert.deepStrictEqual(inflectionTermKeys("News"), ["news"])
+    assert.deepStrictEqual(inflectionTermKeys("cities"), ["cities", "city"])
+  })
