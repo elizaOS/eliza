@@ -73,9 +73,15 @@ export effect function redactStoredTranscript(requester: Requester, evidence: Re
   })
 }
 
+export error TranscriptGranteeBlank { grantee: string }
+
+export function transcriptGranteeNamed(grantee: string): boolean {
+  return /[\p{L}\p{N}]/u.test(grantee.trim())
+}
+
 export effect function shareStoredTranscript(requester: Requester, grantee: string, mode: ShareMode, evidence: RedactionEvidence) {
   const named = grantee.trim()
-  if (!/[\p{L}\p{N}]/u.test(named)) return try (try TranscriptPrivacyMachine).get()
+  if (!transcriptGranteeNamed(named)) throw new TranscriptGranteeBlank({ grantee })
   return try (try TranscriptPrivacyMachine).send({
     type: "shareTranscript",
     requester,

@@ -1,9 +1,10 @@
 // spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"
 import { assert, it } from "@effect/vitest"
-import { shareStoredTranscript } from "../src/transcript-privacy.vibe"
+import { shareStoredTranscript, transcriptGranteeNamed } from "../src/transcript-privacy.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a blank or punctuation-only grantee is not a named grantee", () => {
+    assert.strictEqual(transcriptGranteeNamed(" sam "), true)
+    assert.strictEqual(transcriptGranteeNamed("   "), false)
+    assert.strictEqual(transcriptGranteeNamed("!!!"), false)
     assert.strictEqual(typeof shareStoredTranscript, "function")
-  })
 })
