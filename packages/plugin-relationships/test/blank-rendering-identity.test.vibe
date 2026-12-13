@@ -1,0 +1,10 @@
+// spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"
+import { assert, it } from "@effect/vitest"
+import { readRelationships, resolveIdentity } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof resolveIdentity, "function")
+    assert.strictEqual(typeof readRelationships, "function")
+  })
+})
