@@ -52,11 +52,15 @@ export const libraryRows: Layer.Layer<LibraryRows> = Layer.effect(LibraryRows, e
   }
 })
 
+export function bookmarkTitleShown(title: string | undefined): boolean {
+  return title !== undefined && title.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u0600\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu, "").replace(/\p{M}/gu, "").trim() !== ""
+}
+
 function entries(saved: BrowserBookmarkList): Bookmark[] {
   const titles = new Map(saved.entries?.map((entry) => [entry.url, entry.title]))
   return [...new Set(saved.urls.filter(bookmarkBrowserUrl))].slice(0, Library.maxMarks).map((url) => {
     const title = titles.get(url)
-    return title !== undefined && title.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? { url, title } : { url }
+    return bookmarkTitleShown(title) ? { url, title } : { url }
   })
 }
 
