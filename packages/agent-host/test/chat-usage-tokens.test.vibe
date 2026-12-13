@@ -7,4 +7,6 @@ it("negative, fractional or NaN token counts carry no usage and whole counts sta
     assert.strictEqual(usageOf({ prompt_tokens: -5, completion_tokens: 2, total_tokens: 5 }), undefined)
     assert.strictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 1.5, total_tokens: 5 }), undefined)
     assert.strictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 2, total_tokens: Number.NaN }), undefined)
+    assert.strictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 2, total_tokens: 5, prompt_tokens_details: { cached_tokens: -5 } }), undefined)
+    assert.strictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 2, total_tokens: 5, completion_tokens_details: { reasoning_tokens: 1.5 } }), undefined)
 })

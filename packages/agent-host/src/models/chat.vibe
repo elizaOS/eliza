@@ -526,6 +526,8 @@ export function usageOf(usage: WireUsage | null | undefined): TokenUsage | undef
   if (usage === undefined || usage === null) return undefined
   const whole = (value: number) => Number.isSafeInteger(value) && value >= 0
   if (!whole(usage.prompt_tokens) || !whole(usage.completion_tokens) || !whole(usage.total_tokens)) return undefined
+  if ((usage.prompt_tokens_details?.cached_tokens !== undefined && !whole(usage.prompt_tokens_details.cached_tokens))
+    || (usage.completion_tokens_details?.reasoning_tokens !== undefined && !whole(usage.completion_tokens_details.reasoning_tokens))) return undefined
   const cached = usage.prompt_tokens_details?.cached_tokens
   const reasoning = usage.completion_tokens_details?.reasoning_tokens
   return {
