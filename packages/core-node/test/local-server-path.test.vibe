@@ -1,0 +1,10 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { getLocalServerUrl } from "../src/media/local-store.vibe"
+
+it.effect("an empty or padded path still builds a rooted local URL (spec/core/media.md, 'Story: Fetch an attachment through its correct trust boundary')", () =>
+  effect {
+    assert.isTrue(getLocalServerUrl("").endsWith("/"))
+    assert.isTrue(getLocalServerUrl(" api/media ").endsWith("/api/media"))
+    assert.isTrue(getLocalServerUrl("/api/media").endsWith("/api/media"))
+  })

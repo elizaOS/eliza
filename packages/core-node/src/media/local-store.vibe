@@ -80,6 +80,7 @@ function resolveLocalServerPort(): string {
 
 export function getLocalServerUrl(path: string): string {
   const port = resolveLocalServerPort()
-  const normalizedPath = path && !path.startsWith("/") ? `/${path}` : path
+  const trimmed = path.trim()
+  const normalizedPath = trimmed === "" ? "/" : trimmed.startsWith("/") ? trimmed : `/${trimmed}`
   return `http://localhost:${port}${normalizedPath}`
 }
