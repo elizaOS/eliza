@@ -1,0 +1,15 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { selectedDocumentsClient } from "../src/bridges/media.vibe"
+
+it.effect("a rendered reply for another page or with no image is refused (spec/os/android/files/documentGrants.md, 'Story: Keep only the documents I selected')", () =>
+  effect {
+    const clientOf = (reply: unknown) => selectedDocumentsClient({ pdfSelected: async () => reply } as never)
+    const ok = try promise(() => clientOf({ status: "rendered", message: "ok", page: 2, pageCount: 3, imageUri: "file:///p2.png" }).pdf("sel" as never, 2))
+    assert.strictEqual(ok.page, 2)
+    const other = try flip(tryPromise(() => clientOf({ status: "rendered", message: "ok", page: 3, pageCount: 3, imageUri: "file:///p3.png" }).pdf("sel" as never, 2)))
+    assert.strictEqual(other.cause instanceof MalformedReply, true)
+    const imageless = try flip(tryPromise(() => clientOf({ status: "rendered", message: "ok", page: 2, pageCount: 3 }).pdf("sel" as never, 2)))
+    assert.strictEqual(imageless.cause instanceof MalformedReply, true)
+  })
