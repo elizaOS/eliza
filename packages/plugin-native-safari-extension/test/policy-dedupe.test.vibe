@@ -11,6 +11,6 @@ it.effect("each Safari policy domain is sent once", effect () => {
   )
   try Effect.try(() => {
     assert.strictEqual(reply.ok, true)
-    assert.deepStrictEqual(sent, [{ allowedDomains: ["example.com", "news.example"], blockedDomains: ["bank.example"] }])
+    assert.deepStrictEqual(sent, [{ allowedDomains: ["example.com", "news.example"], blockedDomains: ["*.bank.example", "bank.example"] }])
   })
 })
