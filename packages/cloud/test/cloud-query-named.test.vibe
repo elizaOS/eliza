@@ -1,0 +1,8 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { queryOf } from "../src/client/answer.vibe"
+
+it.effect("blank and padded query names are not sent (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    assert.deepStrictEqual(queryOf({ " ": "x", " limit": 2, limit: 3, cursor: "abc", missing: undefined }), { limit: "3", cursor: "abc" })
+  })
