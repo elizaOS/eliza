@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { renderPath, routesByName } from "../src/client/routes.vibe"
+
+it.effect("a missing, blank or dot route parameter renders no path (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    assert.throws(() => renderPath(routesByName.mapsTile, { z: "1", x: "0" }))
+    assert.throws(() => renderPath(routesByName.mapsTile, { z: "1", x: " ", y: "0" }))
+    assert.throws(() => renderPath(routesByName.mapsTile, { z: "1", x: "..", y: "0" }))
+    assert.strictEqual(renderPath(routesByName.mapsTile, { z: "1", x: "0", y: "0" }), "/api/v1/maps/tiles/1/0/0")
+  })
