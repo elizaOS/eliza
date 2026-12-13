@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeChatType } from "../src/utils/channel-utils.vibe"
+
+it.effect("a chat type joined by spaces or hyphens is still that type (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(normalizeChatType("group-chat"), "group")
+    assert.strictEqual(normalizeChatType("Direct Message"), "direct")
+    assert.strictEqual(normalizeChatType("private_chat"), "direct")
+    assert.strictEqual(normalizeChatType("channel"), "channel")
+  })
