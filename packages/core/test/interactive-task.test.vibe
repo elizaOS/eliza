@@ -1,0 +1,233 @@
+// spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope"; spec/core/interactiveTask.md, "Interruption preserves uncertainty and final operation evidence"
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  createInteractiveTaskOrThrow,
+  type InteractiveTask,
+  type TaskOwner,
+  transitionInteractiveTaskOrThrow,
+  validateInteractiveTaskOrThrow,
+} from "../src/messaging/interactive-task.vibe"
+
+const OWNER: TaskOwner = {
+  agentId: "agent-1",
+  actorId: "actor-1",
+  connector: { source: "browser", accountId: "acct-1" },
+}
+
+function makeTask(now = 1_000): InteractiveTask {
+  return createInteractiveTaskOrThrow({
+    id: "task-1",
+    goalRef: "goal-1",
+    owner: OWNER,
+    now,
+    authorization: {
+      decisionId: "dec-1",
+      policyRevision: "rev-1",
+      decidedAt: "2026-01-01T00:00:00.000Z",
+      state: "active",
+      revokedAt: null,
+    },
+    allowedCapabilities: ["read"],
+    allowedOrigins: ["https://inbox.local"],
+  })
+}
+
+function captureElizaError(run: () => unknown): ElizaError {
+  try {
+    run()
+  } catch (error) {
+    assert.instanceOf(error, ElizaError)
+    return error as ElizaError
+  }
+  assert.fail("Expected ElizaError to be thrown")
+}
+
+describe("interactive-task spec validation and revocation invariants", () => {
+  it("rejects empty allowedOrigins on creation and persisted task validation", () => {
+    const createErr = captureElizaError(() =>
+      createInteractiveTaskOrThrow({
+        id: "task-empty-origins",
+        goalRef: "goal-1",
+        owner: OWNER,
+        now: 1_000,
+        authorization: {
+          decisionId: "dec-1",
+          policyRevision: "rev-1",
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          state: "active",
+          revokedAt: null,
+        },
+        allowedCapabilities: ["read"],
+        allowedOrigins: [],
+      }),
+    )
+    assert.strictEqual(createErr.code, "TASK_INVALID")
+
+    const persisted = makeTask()
+    persisted.allowedOrigins = []
+    const validateErr = captureElizaError(() => validateInteractiveTaskOrThrow(persisted))
+    assert.strictEqual(validateErr.code, "TASK_INVALID")
+  })
+
+  it("rejects sparse allowedOrigins and allowedCapabilities arrays during validation", () => {
+    const withSparseOrigin = makeTask()
+    const sparseOrigins = new Array<string>(1)
+    withSparseOrigin.allowedOrigins = sparseOrigins
+    const originErr = captureElizaError(() => validateInteractiveTaskOrThrow(withSparseOrigin))
+    assert.strictEqual(originErr.code, "TASK_INVALID")
+
+    const withSparseCapability = makeTask()
+    const sparseCapabilities = new Array<string>(1)
+    withSparseCapability.allowedCapabilities = sparseCapabilities
+    const capErr = captureElizaError(() => validateInteractiveTaskOrThrow(withSparseCapability))
+    assert.strictEqual(capErr.code, "TASK_INVALID")
+  })
+
+  it("reports TASK_REVOKED when creating a task with a valid revoked authorization", () => {
+    const revokedErr = captureElizaError(() =>
+      createInteractiveTaskOrThrow({
+        id: "task-revoked",
+        goalRef: "goal-1",
+        owner: OWNER,
+        now: 1_000,
+        authorization: {
+          decisionId: "dec-1",
+          policyRevision: "rev-1",
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          state: "revoked",
+          revokedAt: "2026-01-01T00:05:00.000Z",
+        },
+        allowedCapabilities: ["read"],
+        allowedOrigins: ["https://inbox.local"],
+      }),
+    )
+    assert.strictEqual(revokedErr.code, "TASK_REVOKED")
+
+    const malformedErr = captureElizaError(() =>
+      createInteractiveTaskOrThrow({
+        id: "task-revoked-malformed",
+        goalRef: "goal-1",
+        owner: OWNER,
+        now: 1_000,
+        authorization: {
+          decisionId: "dec-1",
+          policyRevision: "rev-1",
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          state: "revoked",
+          revokedAt: null,
+        },
+        allowedCapabilities: ["read"],
+        allowedOrigins: ["https://inbox.local"],
+      }),
+    )
+    assert.strictEqual(malformedErr.code, "TASK_INVALID")
+  })
+
+  it("rejects non-string authorization timestamps in persisted tasks", () => {
+    const numericDecided = makeTask()
+    ;(numericDecided.authorization as { decidedAt: unknown }).decidedAt = 2026
+    const err1 = captureElizaError(() => validateInteractiveTaskOrThrow(numericDecided))
+    assert.strictEqual(err1.code, "TASK_INVALID")
+
+    const arrayDecided = makeTask()
+    ;(arrayDecided.authorization as { decidedAt: unknown }).decidedAt = ["2026-01-01T00:00:00.000Z"]
+    const err2 = captureElizaError(() => validateInteractiveTaskOrThrow(arrayDecided))
+    assert.strictEqual(err2.code, "TASK_INVALID")
+
+    const numericRevoked = makeTask()
+    numericRevoked.status = "paused"
+    numericRevoked.authorization.state = "revoked"
+    ;(numericRevoked.authorization as { revokedAt: unknown }).revokedAt = 2026
+    const err3 = captureElizaError(() => validateInteractiveTaskOrThrow(numericRevoked))
+    assert.strictEqual(err3.code, "TASK_INVALID")
+
+    const arrayRevoked = makeTask()
+    arrayRevoked.status = "paused"
+    arrayRevoked.authorization.state = "revoked"
+    ;(arrayRevoked.authorization as { revokedAt: unknown }).revokedAt = ["2026-01-01T00:05:00.000Z"]
+    const err4 = captureElizaError(() => validateInteractiveTaskOrThrow(arrayRevoked))
+    assert.strictEqual(err4.code, "TASK_INVALID")
+  })
+
+  it("preserves original revokedAt timestamp on repeated revoke transitions", () => {
+    const task = makeTask(1_000)
+    const first = transitionInteractiveTaskOrThrow(
+      task,
+      { owner: OWNER, expectedRevision: 0, now: 2_000 },
+      { type: "revoke" },
+    )
+    assert.strictEqual(first.task.authorization.state, "revoked")
+    assert.strictEqual(first.task.authorization.revokedAt, "1970-01-01T00:00:02.000Z")
+
+    const second = transitionInteractiveTaskOrThrow(
+      first.task,
+      { owner: OWNER, expectedRevision: 1, now: 5_000 },
+      { type: "revoke" },
+    )
+    assert.strictEqual(second.task.authorization.state, "revoked")
+    assert.strictEqual(second.task.authorization.revokedAt, "1970-01-01T00:00:02.000Z")
+    assert.strictEqual(second.task.epoch, 2)
+    assert.strictEqual(second.task.revision, 2)
+    assert.strictEqual(second.task.updatedAt, 5_000)
+  })
+
+  it("rejects out-of-Date-range revoke timestamps with TASK_INVALID instead of RangeError", () => {
+    const boundaryTask = makeTask(1_000)
+    const maxDateErr = captureElizaError(() =>
+      transitionInteractiveTaskOrThrow(
+        boundaryTask,
+        { owner: OWNER, expectedRevision: 0, now: 8_640_000_000_000_001 },
+        { type: "revoke" },
+      ),
+    )
+    assert.strictEqual(maxDateErr.code, "TASK_INVALID")
+
+    const exactBoundary = transitionInteractiveTaskOrThrow(
+      boundaryTask,
+      { owner: OWNER, expectedRevision: 0, now: 8_640_000_000_000_000 },
+      { type: "revoke" },
+    )
+    assert.strictEqual(exactBoundary.task.authorization.revokedAt, "+275760-09-13T00:00:00.000Z")
+  })
+
+  it("rejects non-array allowedOrigins or allowedCapabilities on creation with TASK_INVALID", () => {
+    const badOriginsErr = captureElizaError(() =>
+      createInteractiveTaskOrThrow({
+        id: "task-bad-origins",
+        goalRef: "goal-1",
+        owner: OWNER,
+        now: 1_000,
+        authorization: {
+          decisionId: "dec-1",
+          policyRevision: "rev-1",
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          state: "active",
+          revokedAt: null,
+        },
+        allowedCapabilities: ["read"],
+        allowedOrigins: null as unknown as string[],
+      }),
+    )
+    assert.strictEqual(badOriginsErr.code, "TASK_INVALID")
+
+    const badCapsErr = captureElizaError(() =>
+      createInteractiveTaskOrThrow({
+        id: "task-bad-caps",
+        goalRef: "goal-1",
+        owner: OWNER,
+        now: 1_000,
+        authorization: {
+          decisionId: "dec-1",
+          policyRevision: "rev-1",
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          state: "active",
+          revokedAt: null,
+        },
+        allowedCapabilities: null as unknown as string[],
+        allowedOrigins: ["https://inbox.local"],
+      }),
+    )
+    assert.strictEqual(badCapsErr.code, "TASK_INVALID")
+  })
+})
