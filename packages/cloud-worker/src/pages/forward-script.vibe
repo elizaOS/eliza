@@ -39,7 +39,7 @@ module edge {
 
   /** @throws {never} */
   export const styleHashes = (source: string): ReadonlyArray<string> =>
-    [...source.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi)].map((found) => `'sha256-${sha256Base64(found[1] ?? "")}'`)
+    [...source.matchAll(/<style(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/style\s*>/gi)].map((found) => `'sha256-${sha256Base64(found[1] ?? "")}'`)
 }
 
 import { sha256Base64, styleHashes } from edge

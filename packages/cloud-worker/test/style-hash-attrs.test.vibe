@@ -6,4 +6,5 @@ it("a style element with attributes or capitals is hashed for the policy (spec/c
     const hashes = styleHashes("<style type=\"text/css\">a{color:red}</style><STYLE>b{}</STYLE>")
     assert.strictEqual(hashes.length, 2)
     assert.isTrue(hashes.every((hash) => hash.startsWith("'sha256-")))
+    assert.deepStrictEqual(styleHashes('<style data-note="a>b">x{}</style>'), styleHashes("<style>x{}</style>"))
 })
