@@ -69,7 +69,32 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+function pdfDate(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const match = /^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(Z|[+-]\d{2}'\d{2}'?)?$/u.exec(value)
+  if (match === null) return undefined
+  const [, year, month, day, hour, minute, second, zone] = match
+  const leap = Number(year) % 4 === 0 && (Number(year) % 100 !== 0 || Number(year) % 400 === 0)
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  if (month !== undefined && (Number(month) < 1 || Number(month) > 12)) return undefined
+  if (day !== undefined && (Number(day) < 1 || Number(day) > daysInMonth[Number(month) - 1]!)) return undefined
+  if (hour !== undefined && Number(hour) > 23) return undefined
+  if (minute !== undefined && Number(minute) > 59) return undefined
+  if (second !== undefined && Number(second) > 59) return undefined
+  let offset = ""
+  if (zone === "Z") offset = "Z"
+  else if (zone !== undefined) {
+    const zoneHour = Number(zone.slice(1, 3))
+    const zoneMinute = Number(zone.slice(4, 6))
+    if (zoneHour > 14 || zoneMinute > 59 || (zoneHour === 14 && zoneMinute !== 0)) return undefined
+    offset = `${zone[0]}${zone.slice(1, 3)}:${zone.slice(4, 6)}`
+  }
+  const date = [year, month, day].filter((part) => part !== undefined).join("-")
+  const time = [hour, minute, second].filter((part) => part !== undefined).join(":")
+  return `${date}${time === "" ? "" : `T${time}`}${offset}`
+}
+
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
@@ -80,8 +105,8 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   const keywords = readInfoText(info, "Keywords")
   const creator = readInfoText(info, "Creator")
   const producer = readInfoText(info, "Producer")
-  const creationDate = readInfoText(info, "CreationDate")
-  const modificationDate = readInfoText(info, "ModDate")
+  const creationDate = pdfDate(readInfoText(info, "CreationDate"))
+  const modificationDate = pdfDate(readInfoText(info, "ModDate"))
   const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
   return {
     ...(title !== undefined ? { title } : {}),

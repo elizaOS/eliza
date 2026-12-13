@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("PDF metadata dates normalize to ISO shape and impossible dates drop", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      normalizeMetadata({ info: { Title: "Doc", CreationDate: "D:20240229120000+01'00'", ModDate: "D:20230229120000Z" } }),
+      { title: "Doc", creationDate: "2024-02-29T12:00:00+01:00" },
+    )
+    assert.deepStrictEqual(normalizeMetadata({ info: { CreationDate: "D:2024" } }), { creationDate: "2024" })
+    assert.deepStrictEqual(normalizeMetadata({ info: { CreationDate: "not a date" } }), {})
+  })
+})
