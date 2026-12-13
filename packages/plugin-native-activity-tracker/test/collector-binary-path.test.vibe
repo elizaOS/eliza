@@ -1,9 +1,10 @@
 // spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"
 import { assert, it } from "@effect/vitest"
-import { observeActivity } from "../src/index.vibe"
+import { collectorBinaryPresent, observeActivity } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a punctuation-only collector path is not present and a real path is", () => {
+    assert.strictEqual(collectorBinaryPresent("  ---  "), false)
+    assert.strictEqual(collectorBinaryPresent(""), false)
+    assert.strictEqual(collectorBinaryPresent("  /usr/bin/collector  "), true)
     assert.strictEqual(typeof observeActivity, "function")
-  })
 })

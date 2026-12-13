@@ -128,6 +128,10 @@ export effect function parseCollectorLine(line: string, generation: number) {
     : Option.none<ActivityObservation>()
 }
 
+export function collectorBinaryPresent(binaryPath: string): boolean {
+  return /[\p{L}\p{N}]/u.test(binaryPath.trim())
+}
+
 export effect function* observeActivity(
   binaryPath: string,
   args: readonly string[] = [],
@@ -136,7 +140,7 @@ export effect function* observeActivity(
   provide machine() {
     const gate = try Machine
     const trimmedPath = binaryPath.trim()
-    const binaryPresent = /[\p{L}\p{N}]/u.test(trimmedPath)
+    const binaryPresent = collectorBinaryPresent(trimmedPath)
     const next = gate.send({
       type: "startCollector",
       platform,
