@@ -1,10 +1,28 @@
 // spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages"
 import { assert, it } from "@effect/vitest"
-import { fetchSlackFileBytes, isTrustedSlackFileUrl } from "../src/inbound-files.vibe"
+import { fetchSlackFileBytes } from "../src/inbound-files.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof fetchSlackFileBytes, "function")
-    assert.strictEqual(typeof isTrustedSlackFileUrl, "function")
+it.effect("a parameterized text/html expectation admits the HTML page and a non-HTML expectation still rejects it (spec/slack/security.md, 'Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages')", effect () => {
+  const htmlFetch = async () =>
+    new Response("<html><body>Sign in to Slack</body></html>", {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    })
+  const url = "https://files.slack.com/files-pri/T1-F1/page.html"
+  const downloaded = try fetchSlackFileBytes(url, "xoxb-test", {
+    maxBytes: 1024,
+    expectedMimeType: "text/html; charset=utf-8",
+    fetchImpl: htmlFetch,
   })
+  assert.strictEqual(downloaded.contentType, "text/html")
+  assert.isTrue(downloaded.buffer.byteLength > 0)
+  const rejected = try Effect.match(
+    fetchSlackFileBytes(url, "xoxb-test", {
+      maxBytes: 1024,
+      expectedMimeType: "image/png",
+      fetchImpl: htmlFetch,
+    }),
+    { onFailure: (error) => error.code, onSuccess: () => "OK" as const },
+  )
+  assert.strictEqual(rejected, "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
 })
