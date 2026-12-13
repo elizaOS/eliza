@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { validateTaskChoiceWidgetOrThrow } from "../src/messaging/task-widgets.vibe"
+
+it.effect("duplicate option labels and a blank prompt are refused (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const widget = (options: unknown[], prompt?: string) => ({ schemaVersion: 1, taskId: "task-1", epoch: 1, contextKey: "a".repeat(64), callbackData: `is1:${"b".repeat(32)}`, expiresAt: "2030-01-01T00:00:00.000Z", state: "pending", block: { kind: "choice", id: "block-1", scope: "task", ...(prompt === undefined ? {} : { prompt }), options } })
+    validateTaskChoiceWidgetOrThrow(widget([{ value: "yes", label: "Yes" }, { value: "no", label: "No" }], "Pick one"))
+    assert.throws(() => validateTaskChoiceWidgetOrThrow(widget([{ value: "yes", label: " Yes " }, { value: "also", label: "yes" }])))
+    assert.throws(() => validateTaskChoiceWidgetOrThrow(widget([{ value: "yes", label: "Yes" }], "   ")))
+  })

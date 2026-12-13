@@ -91,7 +91,7 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
     || !/^[A-Za-z0-9_.:-]{1,64}$/.test(block.scope)
     || (block.allowCustom !== undefined && block.allowCustom !== false)
     || (block.prompt !== undefined
-      && (typeof block.prompt !== "string" || block.prompt.length > 1000))
+      && (typeof block.prompt !== "string" || block.prompt.trim() === "" || block.prompt.length > 1000))
     || !Array.isArray(block.options)
     || block.options.length < 1
     || block.options.length > 25
@@ -100,6 +100,7 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
   }
   if (Object.keys(block).some((key) => !BLOCK_FIELDS.includes(key))) throw invalidWidget()
   const seen = new Set<string>()
+  const seenLabels = new Set<string>()
   for (const option of block.options) {
     if (
       !option
@@ -108,6 +109,7 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
       || seen.has(option.value)
       || typeof option.label !== "string"
       || !option.label.trim()
+      || seenLabels.has(option.label.trim().toLowerCase())
       || utf8.encode(option.label).length > 80
       || (option.description !== undefined
         && (typeof option.description !== "string"
@@ -117,6 +119,7 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
       throw invalidWidget()
     }
     seen.add(option.value)
+    seenLabels.add(option.label.trim().toLowerCase())
   }
 }
 
