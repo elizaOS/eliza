@@ -102,5 +102,10 @@ export effect function permanentlyDeleteReviewedMedia(
   const access = try tryPromise(() => device.libraryAccess())
   const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
   try requireMediaFence(input.reviewed, input.observed, "PermanentlyDeleteMedia", stillPermitted, input.ownerReviewed)
-  return try tryPromise(() => device.deletePermittedTrash([input.item]))
+  const report = try tryPromise(() => device.deletePermittedTrash([input.item]))
+  const outcome = report.outcomes.length === 1 ? report.outcomes[0] : undefined
+  const agrees = outcome !== undefined && outcome.id === input.item.id &&
+    (report.status === "complete") === (outcome.status === "deleted")
+  if (!agrees) throw new MediaSelectionRefused({ operation: "PermanentlyDeleteMedia", itemId: input.item.id })
+  return report
 }
