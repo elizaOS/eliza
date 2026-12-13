@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { alertInstant, createItem, emptyReminders, updateItem } from "../src/document.vibe"
+
+it.effect("an unreadable alert lead stores no alert instead of NaN", effect () => {
+  const now = Date.UTC(2026, 11, 1, 6, 0)
+  const created = createItem(emptyReminders(now), now, {
+    id: "rem-1", title: "Take pills", dueDate: "2026-12-13", dueMinute: 90, alertMinutes: Number.NaN,
+  })
+  const alerted = createItem(emptyReminders(now), now, {
+    id: "rem-2", title: "Call home", dueDate: "2026-12-13", dueMinute: 90, alertMinutes: 15,
+  })
+  const patched = updateItem(alerted.next ?? emptyReminders(now), now, "rem-2", { alertMinutes: Number.NaN })
+  try Effect.try(() => {
+    assert.isNull(created.value.alertMinutes)
+    assert.isNull(alertInstant(created.value, "UTC"))
+    assert.strictEqual(alerted.value.alertMinutes, 15)
+    assert.isNull(patched.value?.alertMinutes)
+  })
+})
