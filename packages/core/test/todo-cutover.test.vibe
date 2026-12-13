@@ -1,0 +1,452 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createSharedTodoCutoverSnapshotPromise,
+  parseSharedTodoCutoverSnapshotPromise,
+  SHARED_TODO_CUTOVER_VERSION,
+  SHARED_TODO_MUTATION_WIRE_VERSION,
+  TODO_CUTOVER_PROVENANCE_KEY,
+  TodoCutoverContractError,
+} from "../src/todo-cutover.vibe"
+
+const UUID_A = "11111111-1111-4111-8111-111111111111"
+const UUID_B = "22222222-2222-4222-8222-222222222222"
+const UUID_C = "33333333-3333-4333-8333-333333333333"
+const UUID_M1 = "44444444-4444-4444-8444-444444444444"
+const UUID_M2 = "55555555-5555-4555-8555-555555555555"
+const SHA256_A = "a".repeat(64)
+const SHA256_B = "b".repeat(64)
+
+function makeTodo(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    sourceId: UUID_A,
+    roomId: null,
+    worldId: null,
+    content: "Ship cutover hardening",
+    activeForm: "Shipping cutover hardening",
+    status: "pending",
+    parentSourceId: null,
+    parentTrajectoryStepId: null,
+    metadata: {},
+    createdAt: "2026-12-13T10:00:00Z",
+    updatedAt: "2026-12-13T10:05:00Z",
+    completedAt: null,
+    ...overrides,
+  }
+}
+
+function makeMutation(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    version: SHARED_TODO_MUTATION_WIRE_VERSION,
+    mutationId: UUID_M1,
+    idempotencyKey: "idem-1",
+    requestDigest: SHA256_A,
+    operation: "create",
+    applied: true,
+    resultJson: { ok: true },
+    committedAt: "2026-12-13T10:05:00Z",
+    ...overrides,
+  }
+}
+
+async function expectContractError(
+  promise: Promise<unknown>,
+  expectedCode?: string,
+): Promise<TodoCutoverContractError> {
+  try {
+    await promise
+  } catch (error) {
+    assert.instanceOf(error, TodoCutoverContractError)
+    const typed = error as TodoCutoverContractError
+    if (expectedCode !== undefined) {
+      assert.strictEqual(typed.code, expectedCode)
+    }
+    return typed
+  }
+  assert.fail("Expected TodoCutoverContractError to be thrown")
+}
+
+function makeRevokedProxy(): unknown {
+  const { proxy, revoke } = Proxy.revocable({ version: SHARED_TODO_CUTOVER_VERSION }, {})
+  revoke()
+  return proxy
+}
+
+describe("todo-cutover hardening", () => {
+  it("eliminates getter TOCTOU on metadata provenance, status, mutation fields, and snapshot envelope", async () => {
+    let metadataReads = 0
+    const toctouTodo = makeTodo()
+    delete toctouTodo.metadata
+    Object.defineProperty(toctouTodo, "metadata", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        metadataReads += 1
+        return metadataReads <= 2
+          ? { safe: true }
+          : { [TODO_CUTOVER_PROVENANCE_KEY]: { forged: true } }
+      },
+    })
+    const safeSnap = await createSharedTodoCutoverSnapshotPromise({
+      sourceAgentId: "agent-1",
+      todos: [toctouTodo],
+      mutations: [],
+    })
+    assert.strictEqual(metadataReads, 1)
+    assert.deepStrictEqual(safeSnap.todos[0].metadata, { safe: true })
+    assert.isFalse(Object.hasOwn(safeSnap.todos[0].metadata, TODO_CUTOVER_PROVENANCE_KEY))
+
+    let statusReads = 0
+    const statusTodo = makeTodo()
+    delete statusTodo.status
+    Object.defineProperty(statusTodo, "status", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        statusReads += 1
+        return statusReads === 1 ? "pending" : "forged_status"
+      },
+    })
+    const statusSnap = await createSharedTodoCutoverSnapshotPromise({
+      sourceAgentId: "agent-1",
+      todos: [statusTodo],
+      mutations: [],
+    })
+    assert.strictEqual(statusReads, 1)
+    assert.strictEqual(statusSnap.todos[0].status, "pending")
+
+    let opReads = 0
+    let appliedReads = 0
+    const toctouMutation = makeMutation()
+    delete toctouMutation.operation
+    delete toctouMutation.applied
+    Object.defineProperty(toctouMutation, "operation", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        opReads += 1
+        return opReads === 1 ? "create" : "forged_op"
+      },
+    })
+    Object.defineProperty(toctouMutation, "applied", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        appliedReads += 1
+        return appliedReads === 1 ? true : "forged_bool"
+      },
+    })
+    const mutSnap = await createSharedTodoCutoverSnapshotPromise({
+      sourceAgentId: "agent-1",
+      todos: [],
+      mutations: [toctouMutation],
+    })
+    assert.strictEqual(opReads, 1)
+    assert.strictEqual(appliedReads, 1)
+    assert.strictEqual(mutSnap.mutations[0].operation, "create")
+    assert.strictEqual(mutSnap.mutations[0].applied, true)
+
+    let todosReads = 0
+    let mutationsReads = 0
+    let digestReads = 0
+    const envelope: Record<string, unknown> = {
+      version: SHARED_TODO_CUTOVER_VERSION,
+      sourceAgentId: "agent-1",
+    }
+    Object.defineProperty(envelope, "todos", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        todosReads += 1
+        return todosReads === 1 ? safeSnap.todos : "not-an-array"
+      },
+    })
+    Object.defineProperty(envelope, "mutations", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        mutationsReads += 1
+        return mutationsReads === 1 ? safeSnap.mutations : "not-an-array"
+      },
+    })
+    Object.defineProperty(envelope, "digest", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        digestReads += 1
+        return digestReads === 1 ? safeSnap.digest : "tampered"
+      },
+    })
+    const parsed = await parseSharedTodoCutoverSnapshotPromise(envelope)
+    assert.strictEqual(todosReads, 1)
+    assert.strictEqual(mutationsReads, 1)
+    assert.strictEqual(digestReads, 1)
+    assert.strictEqual(parsed.digest, safeSnap.digest)
+
+    let hasOwnCalls = 0
+    const lyingMetadata = new Proxy(
+      { [TODO_CUTOVER_PROVENANCE_KEY]: { smuggled: true } },
+      {
+        getOwnPropertyDescriptor(target, prop) {
+          if (prop === TODO_CUTOVER_PROVENANCE_KEY && hasOwnCalls === 0) {
+            hasOwnCalls += 1
+            return undefined
+          }
+          return Reflect.getOwnPropertyDescriptor(target, prop)
+        },
+      },
+    )
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [makeTodo({ metadata: lyingMetadata })],
+        mutations: [],
+      }),
+      "TODO_CUTOVER_RESERVED_METADATA",
+    )
+  })
+
+  it("rejects sparse arrays and resists Array.prototype poisoning in todos, mutations, metadata, and resultJson", async () => {
+    const sparseTodos = new Array<unknown>(2)
+    sparseTodos[0] = makeTodo()
+    Object.defineProperty(Array.prototype, 1, {
+      configurable: true,
+      writable: true,
+      value: makeTodo({ sourceId: UUID_B, content: "forged-from-proto" }),
+    })
+    try {
+      await expectContractError(
+        createSharedTodoCutoverSnapshotPromise({
+          sourceAgentId: "agent-1",
+          todos: sparseTodos,
+          mutations: [],
+        }),
+        "TODO_CUTOVER_INVALID_RECORD",
+      )
+
+      const sparseMeta = new Array<unknown>(3)
+      sparseMeta[0] = 1
+      sparseMeta[2] = 3
+      await expectContractError(
+        createSharedTodoCutoverSnapshotPromise({
+          sourceAgentId: "agent-1",
+          todos: [makeTodo({ metadata: { items: sparseMeta } })],
+          mutations: [],
+        }),
+        "TODO_CUTOVER_INVALID_METADATA",
+      )
+    } finally {
+      delete (Array.prototype as unknown as Record<number, unknown>)[1]
+    }
+
+    const sparseMutations = new Array<unknown>(2)
+    sparseMutations[0] = makeMutation()
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [],
+        mutations: sparseMutations,
+      }),
+      "TODO_CUTOVER_INVALID_MUTATION_RECORD",
+    )
+
+    const hugeSparse = new Array<unknown>(1_000_000)
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [],
+        mutations: [makeMutation({ resultJson: hugeSparse })],
+      }),
+      "TODO_CUTOVER_INVALID_METADATA",
+    )
+  })
+
+  it("ignores Object.prototype inherited fields and rejects non-plain objects in records and canonical JSON", async () => {
+    Object.defineProperty(Object.prototype, "roomId", {
+      configurable: true,
+      writable: true,
+      value: UUID_B,
+    })
+    Object.defineProperty(Object.prototype, "version", {
+      configurable: true,
+      writable: true,
+      value: SHARED_TODO_CUTOVER_VERSION,
+    })
+    try {
+      const missingRoomTodo = makeTodo()
+      delete missingRoomTodo.roomId
+      await expectContractError(
+        createSharedTodoCutoverSnapshotPromise({
+          sourceAgentId: "agent-1",
+          todos: [missingRoomTodo],
+          mutations: [],
+        }),
+        "TODO_CUTOVER_INVALID_FIELD",
+      )
+
+      await expectContractError(
+        parseSharedTodoCutoverSnapshotPromise({
+          sourceAgentId: "agent-1",
+          todos: [],
+          mutations: [],
+          digest: SHA256_A,
+        }),
+        "TODO_CUTOVER_INVALID_VERSION",
+      )
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).roomId
+      delete (Object.prototype as Record<string, unknown>).version
+    }
+
+    for (const nonPlain of [new Date(), new Map([["a", 1]]), new Set([1]), /abc/, new Uint8Array([1, 2])]) {
+      await expectContractError(
+        createSharedTodoCutoverSnapshotPromise({
+          sourceAgentId: "agent-1",
+          todos: [makeTodo({ metadata: { bad: nonPlain } })],
+          mutations: [],
+        }),
+        "TODO_CUTOVER_INVALID_METADATA",
+      )
+    }
+
+    const dateRecord = Object.assign(new Date(), makeTodo())
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [dateRecord],
+        mutations: [],
+      }),
+      "TODO_CUTOVER_INVALID_RECORD",
+    )
+  })
+
+  it("fails closed with TodoCutoverContractError on non-array inputs, null, revoked proxies, and throwing getters", async () => {
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise(null as unknown as Parameters<typeof createSharedTodoCutoverSnapshotPromise>[0]),
+      "TODO_CUTOVER_INVALID_RECORD",
+    )
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: "not-an-array" as unknown as unknown[],
+        mutations: [],
+      }),
+      "TODO_CUTOVER_INVALID_RECORDS",
+    )
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [],
+        mutations: {} as unknown as unknown[],
+      }),
+      "TODO_CUTOVER_INVALID_MUTATIONS",
+    )
+    await expectContractError(
+      parseSharedTodoCutoverSnapshotPromise(makeRevokedProxy()),
+      "TODO_CUTOVER_INVALID_VERSION",
+    )
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [makeRevokedProxy()],
+        mutations: [],
+      }),
+      "TODO_CUTOVER_INVALID_RECORD",
+    )
+
+    const revoked = makeRevokedProxy() as object
+    const throwingEnvelope = {}
+    Object.defineProperty(throwingEnvelope, "version", {
+      enumerable: true,
+      get() {
+        return Object.keys(revoked)
+      },
+    })
+    await expectContractError(
+      parseSharedTodoCutoverSnapshotPromise(throwingEnvelope),
+      "TODO_CUTOVER_INVALID_VERSION",
+    )
+
+    const throwingMeta = {}
+    Object.defineProperty(throwingMeta, "x", {
+      enumerable: true,
+      get() {
+        return Object.keys(revoked)
+      },
+    })
+    await expectContractError(
+      createSharedTodoCutoverSnapshotPromise({
+        sourceAgentId: "agent-1",
+        todos: [makeTodo({ metadata: throwingMeta })],
+        mutations: [],
+      }),
+      "TODO_CUTOVER_INVALID_METADATA",
+    )
+  })
+
+  it("preserves canonical round-trip, sorting, hierarchy, __proto__ own-data safety, and normalizes -0 to +0", async () => {
+    const nullProtoMeta = Object.create(null) as Record<string, unknown>
+    nullProtoMeta["z"] = -0
+    nullProtoMeta["__proto__"] = { nested: -0, ok: true }
+    nullProtoMeta["a"] = [1, -0, "x"]
+
+    const parent = makeTodo({
+      sourceId: UUID_A.toUpperCase(),
+      createdAt: "2026-12-13T12:00:00+02:00",
+      updatedAt: "2026-12-13T12:05:00+02:00",
+      metadata: nullProtoMeta,
+    })
+    const child = makeTodo({
+      sourceId: UUID_C.toUpperCase(),
+      parentSourceId: UUID_A.toUpperCase(),
+      status: "completed",
+      completedAt: "2026-12-13T10:10:00Z",
+    })
+    const mut2 = makeMutation({
+      mutationId: UUID_M2,
+      idempotencyKey: "idem-2",
+      requestDigest: SHA256_B,
+      committedAt: "2026-12-13T10:06:00Z",
+      resultJson: { delta: -0 },
+    })
+    const mut1 = makeMutation({
+      mutationId: UUID_M1,
+      idempotencyKey: "idem-1",
+      requestDigest: SHA256_A,
+      committedAt: "2026-12-13T10:05:00Z",
+    })
+
+    const created = await createSharedTodoCutoverSnapshotPromise({
+      sourceAgentId: "agent-1",
+      todos: [child, parent],
+      mutations: [mut2, mut1],
+    })
+
+    assert.strictEqual(created.todos[0].sourceId, UUID_A)
+    assert.strictEqual(created.todos[1].sourceId, UUID_C)
+    assert.strictEqual(created.todos[1].parentSourceId, UUID_A)
+    assert.strictEqual(created.todos[0].createdAt, "2026-12-13T10:00:00.000Z")
+    assert.strictEqual(created.mutations[0].mutationId, UUID_M1)
+    assert.strictEqual(created.mutations[1].mutationId, UUID_M2)
+    assert.isTrue(Object.is(created.todos[0].metadata.z, 0))
+    assert.isTrue(Object.is((created.todos[0].metadata.a as number[])[1], 0))
+    assert.isTrue(Object.is((created.mutations[1].resultJson as Record<string, unknown>).delta, 0))
+    assert.strictEqual(Object.getPrototypeOf(created.todos[0].metadata), Object.prototype)
+    assert.isTrue(Object.prototype.hasOwnProperty.call(created.todos[0].metadata, "__proto__"))
+    assert.isTrue(
+      Object.is(
+        (created.todos[0].metadata["__proto__"] as Record<string, unknown>).nested,
+        0,
+      ),
+    )
+
+    const reparsed = await parseSharedTodoCutoverSnapshotPromise(created)
+    assert.strictEqual(reparsed.digest, created.digest)
+    assert.deepStrictEqual(reparsed, created)
+
+    await expectContractError(
+      parseSharedTodoCutoverSnapshotPromise({ ...created, digest: SHA256_A }),
+      "TODO_CUTOVER_DIGEST_MISMATCH",
+    )
+  })
+})

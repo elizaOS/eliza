@@ -111,7 +111,118 @@ module contract {
 
   /** @throws {never} */
   export function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === "object" && !Array.isArray(value)
+    if (value === null || typeof value !== "object") return false
+    try {
+      if (Array.isArray(value)) return false
+      const proto = Object.getPrototypeOf(value)
+      return proto === Object.prototype || proto === null
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {never} */
+  function isSafeArray(value: unknown): value is readonly unknown[] {
+    try {
+      if (!Array.isArray(value)) return false
+      const descriptor = Object.getOwnPropertyDescriptor(value, "length")
+      return Boolean(
+        descriptor
+          && "value" in descriptor
+          && Number.isSafeInteger(descriptor.value)
+          && descriptor.value >= 0,
+      )
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {TodoCutoverContractError} */
+  function safeArrayLength(value: unknown, errorCode: string, errorMessage: string): number {
+    try {
+      if (!Array.isArray(value)) {
+        return invalid(errorCode, errorMessage)
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, "length")
+      if (!descriptor || !("value" in descriptor)) {
+        return invalid(errorCode, errorMessage)
+      }
+      const length = descriptor.value
+      if (!Number.isSafeInteger(length) || length < 0) {
+        return invalid(errorCode, errorMessage)
+      }
+      return length
+    } catch (error) {
+      if (error instanceof TodoCutoverContractError) throw error
+      return invalid(errorCode, errorMessage)
+    }
+  }
+
+  /** @throws {TodoCutoverContractError} */
+  function readOwnProperty(
+    record: Record<string, unknown>,
+    key: string,
+    errorCode: string,
+    errorMessage: string,
+  ): unknown {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(record, key)
+      if (!descriptor) return undefined
+      if ("value" in descriptor) return descriptor.value
+      if (typeof descriptor.get === "function") {
+        return descriptor.get.call(record)
+      }
+      return undefined
+    } catch {
+      return invalid(errorCode, errorMessage)
+    }
+  }
+
+  /** @throws {TodoCutoverContractError} */
+  function hasOwnPropertySafe(
+    record: Record<string, unknown>,
+    key: string,
+    errorCode: string,
+    errorMessage: string,
+  ): boolean {
+    try {
+      return Object.getOwnPropertyDescriptor(record, key) !== undefined
+    } catch {
+      return invalid(errorCode, errorMessage)
+    }
+  }
+
+  /** @throws {TodoCutoverContractError} */
+  function readOwnArrayElement(
+    arr: readonly unknown[],
+    index: number,
+    errorCode: string,
+    errorMessage: string,
+  ): unknown {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(arr, String(index))
+      if (!descriptor) {
+        return invalid(errorCode, errorMessage)
+      }
+      if ("value" in descriptor) return descriptor.value
+      if (typeof descriptor.get === "function") {
+        return descriptor.get.call(arr)
+      }
+      return undefined
+    } catch (error) {
+      if (error instanceof TodoCutoverContractError) throw error
+      return invalid(errorCode, errorMessage)
+    }
+  }
+
+  /** @throws {never} */
+  function defineOwnSlot(target: object, key: string | number, value: unknown): void {
+    Object.defineProperty(target, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
   }
 
   /** @throws {TodoCutoverContractError} */
@@ -187,19 +298,58 @@ module contract {
       if (!Number.isFinite(value)) {
         return invalid("TODO_CUTOVER_INVALID_METADATA", `${path} contains a non-finite number`)
       }
-      return value
+      return value === 0 ? 0 : value
     }
-    if (Array.isArray(value)) {
-      return value.map((entry, index) => canonicalJsonValue(entry, `${path}[${index}]`, depth + 1))
+    if (isSafeArray(value)) {
+      const length = safeArrayLength(
+        value,
+        "TODO_CUTOVER_INVALID_METADATA",
+        `${path} must contain JSON values only`,
+      )
+      const out: TodoCutoverJsonValue[] = []
+      for (let index = 0; index < length; index += 1) {
+        const entry = readOwnArrayElement(
+          value,
+          index,
+          "TODO_CUTOVER_INVALID_METADATA",
+          `${path}[${index}] must contain JSON values only`,
+        )
+        defineOwnSlot(out, index, canonicalJsonValue(entry, `${path}[${index}]`, depth + 1))
+      }
+      return out
     }
     if (!isRecord(value)) {
       return invalid("TODO_CUTOVER_INVALID_METADATA", `${path} must contain JSON values only`)
     }
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonicalJsonValue(value[key], `${path}.${key}`, depth + 1)]),
-    )
+    let keys: string[]
+    try {
+      keys = Object.keys(value)
+    } catch {
+      return invalid("TODO_CUTOVER_INVALID_METADATA", `${path} must contain JSON values only`)
+    }
+    keys.sort(compareCanonicalStrings)
+    const out: Record<string, TodoCutoverJsonValue> = {}
+    for (const key of keys) {
+      let descriptor: PropertyDescriptor | undefined
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key)
+      } catch {
+        return invalid("TODO_CUTOVER_INVALID_METADATA", `${path}.${key} must contain JSON values only`)
+      }
+      if (!descriptor?.enumerable) continue
+      let entry: unknown
+      try {
+        entry = "value" in descriptor
+          ? descriptor.value
+          : typeof descriptor.get === "function"
+          ? descriptor.get.call(value)
+          : undefined
+      } catch {
+        return invalid("TODO_CUTOVER_INVALID_METADATA", `${path}.${key} must contain JSON values only`)
+      }
+      defineOwnSlot(out, key, canonicalJsonValue(entry, `${path}.${key}`, depth + 1))
+    }
+    return out
   }
 
   /** @throws {TodoCutoverContractError} */
@@ -207,30 +357,102 @@ module contract {
     if (!isRecord(value)) {
       return invalid("TODO_CUTOVER_INVALID_RECORD", `todos[${index}] must be an object`)
     }
-    if (!SHARED_TODO_STATUSES.includes(value.status as SharedTodoStatus)) {
+    const rawStatus = readOwnProperty(
+      value,
+      "status",
+      "TODO_CUTOVER_INVALID_STATUS",
+      `todos[${index}].status is invalid`,
+    )
+    if (typeof rawStatus !== "string" || !SHARED_TODO_STATUSES.includes(rawStatus as SharedTodoStatus)) {
       return invalid("TODO_CUTOVER_INVALID_STATUS", `todos[${index}].status is invalid`)
     }
-    if (!isRecord(value.metadata)) {
+    const rawMetadata = readOwnProperty(
+      value,
+      "metadata",
+      "TODO_CUTOVER_INVALID_METADATA",
+      `todos[${index}].metadata must be an object`,
+    )
+    if (!isRecord(rawMetadata)) {
       return invalid("TODO_CUTOVER_INVALID_METADATA", `todos[${index}].metadata must be an object`)
     }
-    if (Object.hasOwn(value.metadata, TODO_CUTOVER_PROVENANCE_KEY)) {
+    if (
+      hasOwnPropertySafe(
+        rawMetadata,
+        TODO_CUTOVER_PROVENANCE_KEY,
+        "TODO_CUTOVER_INVALID_METADATA",
+        `todos[${index}].metadata must be an object`,
+      )
+    ) {
       return invalid("TODO_CUTOVER_RESERVED_METADATA", `todos[${index}].metadata uses a reserved cutover key`)
     }
-    const completedAt = value.completedAt === null
+    const rawCompletedAt = readOwnProperty(
+      value,
+      "completedAt",
+      "TODO_CUTOVER_INVALID_TIMESTAMP",
+      `todos[${index}].completedAt must be an ISO timestamp`,
+    )
+    const completedAt = rawCompletedAt === null
       ? null
-      : canonicalTimestamp(value.completedAt, `todos[${index}].completedAt`)
+      : canonicalTimestamp(rawCompletedAt, `todos[${index}].completedAt`)
+    const sourceId = requiredUuid(
+      readOwnProperty(value, "sourceId", "TODO_CUTOVER_INVALID_UUID", `todos[${index}].sourceId must be a UUID`),
+      `todos[${index}].sourceId`,
+    )
+    const roomId = nullableUuid(
+      readOwnProperty(value, "roomId", "TODO_CUTOVER_INVALID_UUID", `todos[${index}].roomId must be a UUID`),
+      `todos[${index}].roomId`,
+    )
+    const worldId = nullableUuid(
+      readOwnProperty(value, "worldId", "TODO_CUTOVER_INVALID_UUID", `todos[${index}].worldId must be a UUID`),
+      `todos[${index}].worldId`,
+    )
+    const content = requiredString(
+      readOwnProperty(value, "content", "TODO_CUTOVER_INVALID_FIELD", `todos[${index}].content must be a non-empty string`),
+      `todos[${index}].content`,
+      MAX_CONTENT_LENGTH,
+    )
+    const activeForm = requiredString(
+      readOwnProperty(value, "activeForm", "TODO_CUTOVER_INVALID_FIELD", `todos[${index}].activeForm must be a non-empty string`),
+      `todos[${index}].activeForm`,
+      MAX_ACTIVE_FORM_LENGTH,
+    )
+    const parentSourceId = nullableUuid(
+      readOwnProperty(value, "parentSourceId", "TODO_CUTOVER_INVALID_UUID", `todos[${index}].parentSourceId must be a UUID`),
+      `todos[${index}].parentSourceId`,
+    )
+    const parentTrajectoryStepId = nullableString(
+      readOwnProperty(
+        value,
+        "parentTrajectoryStepId",
+        "TODO_CUTOVER_INVALID_FIELD",
+        `todos[${index}].parentTrajectoryStepId must be a non-empty string`,
+      ),
+      `todos[${index}].parentTrajectoryStepId`,
+    )
+    const metadata = canonicalJsonValue(rawMetadata, `todos[${index}].metadata`) as Record<string, TodoCutoverJsonValue>
+    if (Object.hasOwn(metadata, TODO_CUTOVER_PROVENANCE_KEY)) {
+      return invalid("TODO_CUTOVER_RESERVED_METADATA", `todos[${index}].metadata uses a reserved cutover key`)
+    }
+    const createdAt = canonicalTimestamp(
+      readOwnProperty(value, "createdAt", "TODO_CUTOVER_INVALID_TIMESTAMP", `todos[${index}].createdAt must be an ISO timestamp`),
+      `todos[${index}].createdAt`,
+    )
+    const updatedAt = canonicalTimestamp(
+      readOwnProperty(value, "updatedAt", "TODO_CUTOVER_INVALID_TIMESTAMP", `todos[${index}].updatedAt must be an ISO timestamp`),
+      `todos[${index}].updatedAt`,
+    )
     return {
-      sourceId: requiredUuid(value.sourceId, `todos[${index}].sourceId`),
-      roomId: nullableUuid(value.roomId, `todos[${index}].roomId`),
-      worldId: nullableUuid(value.worldId, `todos[${index}].worldId`),
-      content: requiredString(value.content, `todos[${index}].content`, MAX_CONTENT_LENGTH),
-      activeForm: requiredString(value.activeForm, `todos[${index}].activeForm`, MAX_ACTIVE_FORM_LENGTH),
-      status: value.status as SharedTodoStatus,
-      parentSourceId: nullableUuid(value.parentSourceId, `todos[${index}].parentSourceId`),
-      parentTrajectoryStepId: nullableString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`),
-      metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoCutoverJsonValue>,
-      createdAt: canonicalTimestamp(value.createdAt, `todos[${index}].createdAt`),
-      updatedAt: canonicalTimestamp(value.updatedAt, `todos[${index}].updatedAt`),
+      sourceId,
+      roomId,
+      worldId,
+      content,
+      activeForm,
+      status: rawStatus as SharedTodoStatus,
+      parentSourceId,
+      parentTrajectoryStepId,
+      metadata,
+      createdAt,
+      updatedAt,
       completedAt,
     }
   }
@@ -240,39 +462,90 @@ module contract {
     if (!isRecord(value)) {
       return invalid("TODO_CUTOVER_INVALID_MUTATION_RECORD", `mutations[${index}] must be an object`)
     }
-    if (value.version !== SHARED_TODO_MUTATION_WIRE_VERSION) {
+    const rawVersion = readOwnProperty(
+      value,
+      "version",
+      "TODO_CUTOVER_INVALID_MUTATION_VERSION",
+      `mutations[${index}].version is invalid`,
+    )
+    if (rawVersion !== SHARED_TODO_MUTATION_WIRE_VERSION) {
       return invalid("TODO_CUTOVER_INVALID_MUTATION_VERSION", `mutations[${index}].version is invalid`)
     }
     const idempotencyKey = requiredString(
-      value.idempotencyKey,
+      readOwnProperty(
+        value,
+        "idempotencyKey",
+        "TODO_CUTOVER_INVALID_FIELD",
+        `mutations[${index}].idempotencyKey must be a non-empty string`,
+      ),
       `mutations[${index}].idempotencyKey`,
       MAX_IDEMPOTENCY_KEY_LENGTH,
     )
     if (idempotencyKey.trim().length === 0) {
       return invalid("TODO_CUTOVER_INVALID_FIELD", `mutations[${index}].idempotencyKey must not be blank`)
     }
-    const requestDigest = requiredString(value.requestDigest, `mutations[${index}].requestDigest`, 64)
+    const requestDigest = requiredString(
+      readOwnProperty(
+        value,
+        "requestDigest",
+        "TODO_CUTOVER_INVALID_REQUEST_DIGEST",
+        `mutations[${index}].requestDigest must be a lowercase SHA-256 digest`,
+      ),
+      `mutations[${index}].requestDigest`,
+      64,
+    )
     if (!/^[a-f0-9]{64}$/.test(requestDigest)) {
       return invalid(
         "TODO_CUTOVER_INVALID_REQUEST_DIGEST",
         `mutations[${index}].requestDigest must be a lowercase SHA-256 digest`,
       )
     }
-    if (!SHARED_TODO_MUTATION_OPERATIONS.includes(value.operation as SharedTodoMutationOperation)) {
+    const rawOperation = readOwnProperty(
+      value,
+      "operation",
+      "TODO_CUTOVER_INVALID_MUTATION_OPERATION",
+      `mutations[${index}].operation is invalid`,
+    )
+    if (typeof rawOperation !== "string" || !SHARED_TODO_MUTATION_OPERATIONS.includes(rawOperation as SharedTodoMutationOperation)) {
       return invalid("TODO_CUTOVER_INVALID_MUTATION_OPERATION", `mutations[${index}].operation is invalid`)
     }
-    if (typeof value.applied !== "boolean") {
+    const rawApplied = readOwnProperty(
+      value,
+      "applied",
+      "TODO_CUTOVER_INVALID_FIELD",
+      `mutations[${index}].applied must be a boolean`,
+    )
+    if (typeof rawApplied !== "boolean") {
       return invalid("TODO_CUTOVER_INVALID_FIELD", `mutations[${index}].applied must be a boolean`)
     }
+    const mutationId = requiredUuid(
+      readOwnProperty(value, "mutationId", "TODO_CUTOVER_INVALID_UUID", `mutations[${index}].mutationId must be a UUID`),
+      `mutations[${index}].mutationId`,
+    )
+    const rawResultJson = readOwnProperty(
+      value,
+      "resultJson",
+      "TODO_CUTOVER_INVALID_METADATA",
+      `mutations[${index}].resultJson must contain JSON values only`,
+    )
+    const committedAt = canonicalTimestamp(
+      readOwnProperty(
+        value,
+        "committedAt",
+        "TODO_CUTOVER_INVALID_TIMESTAMP",
+        `mutations[${index}].committedAt must be an ISO timestamp`,
+      ),
+      `mutations[${index}].committedAt`,
+    )
     return {
       version: SHARED_TODO_MUTATION_WIRE_VERSION,
-      mutationId: requiredUuid(value.mutationId, `mutations[${index}].mutationId`),
+      mutationId,
       idempotencyKey,
       requestDigest,
-      operation: value.operation as SharedTodoMutationOperation,
-      applied: value.applied,
-      resultJson: canonicalJsonValue(value.resultJson, `mutations[${index}].resultJson`),
-      committedAt: canonicalTimestamp(value.committedAt, `mutations[${index}].committedAt`),
+      operation: rawOperation as SharedTodoMutationOperation,
+      applied: rawApplied,
+      resultJson: canonicalJsonValue(rawResultJson, `mutations[${index}].resultJson`),
+      committedAt,
     }
   }
 
@@ -328,27 +601,72 @@ module contract {
     todos: readonly unknown[]
     mutations: readonly unknown[]
   }) {
-    const sourceAgentId = requiredString(input.sourceAgentId, "sourceAgentId", MAX_ID_LENGTH)
-    if (input.todos.length > MAX_SHARED_TODO_CUTOVER_COUNT) {
+    if (!isRecord(input)) {
+      return invalid("TODO_CUTOVER_INVALID_RECORD", "Todo snapshot input must be an object")
+    }
+    const sourceAgentId = requiredString(
+      readOwnProperty(input, "sourceAgentId", "TODO_CUTOVER_INVALID_FIELD", "sourceAgentId must be a non-empty string"),
+      "sourceAgentId",
+      MAX_ID_LENGTH,
+    )
+    const rawTodos = readOwnProperty(
+      input,
+      "todos",
+      "TODO_CUTOVER_INVALID_RECORDS",
+      "Todo snapshot must include a todos array",
+    )
+    const rawMutations = readOwnProperty(
+      input,
+      "mutations",
+      "TODO_CUTOVER_INVALID_MUTATIONS",
+      "Todo snapshot must include a mutations array",
+    )
+    const todosLength = safeArrayLength(
+      rawTodos,
+      "TODO_CUTOVER_INVALID_RECORDS",
+      "Todo snapshot must include a todos array",
+    )
+    const mutationsLength = safeArrayLength(
+      rawMutations,
+      "TODO_CUTOVER_INVALID_MUTATIONS",
+      "Todo snapshot must include a mutations array",
+    )
+    if (todosLength > MAX_SHARED_TODO_CUTOVER_COUNT) {
       invalid("TODO_CUTOVER_TOO_MANY_RECORDS", `Todo snapshot exceeds ${MAX_SHARED_TODO_CUTOVER_COUNT} records`)
     }
-    if (input.mutations.length > MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT) {
+    if (mutationsLength > MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT) {
       invalid(
         "TODO_CUTOVER_TOO_MANY_MUTATIONS",
         `Todo snapshot exceeds ${MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT} mutations`,
       )
     }
-    const todos = input.todos
-      .map((todo, index) => normalizeRecord(todo, index))
-      .sort((left, right) => compareCanonicalStrings(left.sourceId, right.sourceId))
-    assertHierarchy(todos)
-    const mutations = input.mutations
-      .map((mutation, index) => normalizeMutation(mutation, index))
-      .sort(
-        (left, right) =>
-          compareCanonicalStrings(left.committedAt, right.committedAt)
-          || compareCanonicalStrings(left.mutationId, right.mutationId),
+    const todos: SharedTodoCutoverRecord[] = []
+    for (let index = 0; index < todosLength; index += 1) {
+      const rawTodo = readOwnArrayElement(
+        rawTodos as readonly unknown[],
+        index,
+        "TODO_CUTOVER_INVALID_RECORD",
+        `todos[${index}] must be an object`,
       )
+      todos.push(normalizeRecord(rawTodo, index))
+    }
+    todos.sort((left, right) => compareCanonicalStrings(left.sourceId, right.sourceId))
+    assertHierarchy(todos)
+    const mutations: SharedTodoMutationCutoverRecord[] = []
+    for (let index = 0; index < mutationsLength; index += 1) {
+      const rawMutation = readOwnArrayElement(
+        rawMutations as readonly unknown[],
+        index,
+        "TODO_CUTOVER_INVALID_MUTATION_RECORD",
+        `mutations[${index}] must be an object`,
+      )
+      mutations.push(normalizeMutation(rawMutation, index))
+    }
+    mutations.sort(
+      (left, right) =>
+        compareCanonicalStrings(left.committedAt, right.committedAt)
+        || compareCanonicalStrings(left.mutationId, right.mutationId),
+    )
     assertUniqueMutations(mutations)
     const payload = JSON.stringify({ version: SHARED_TODO_CUTOVER_VERSION, sourceAgentId, todos, mutations })
     if (utf8ByteLength(payload) > MAX_SHARED_TODO_CUTOVER_BYTES) {
@@ -356,8 +674,60 @@ module contract {
     }
     return { sourceAgentId, todos, mutations, payload }
   }
+
+  /** @throws {TodoCutoverContractError} */
+  export function parseSnapshotEnvelope(value: unknown) {
+    if (!isRecord(value)) {
+      return invalid("TODO_CUTOVER_INVALID_VERSION", "Todo snapshot version is invalid")
+    }
+    const version = readOwnProperty(
+      value,
+      "version",
+      "TODO_CUTOVER_INVALID_VERSION",
+      "Todo snapshot version is invalid",
+    )
+    if (version !== SHARED_TODO_CUTOVER_VERSION) {
+      return invalid("TODO_CUTOVER_INVALID_VERSION", "Todo snapshot version is invalid")
+    }
+    const todos = readOwnProperty(
+      value,
+      "todos",
+      "TODO_CUTOVER_INVALID_RECORDS",
+      "Todo snapshot must include a todos array",
+    )
+    if (!isSafeArray(todos)) {
+      return invalid("TODO_CUTOVER_INVALID_RECORDS", "Todo snapshot must include a todos array")
+    }
+    const mutations = readOwnProperty(
+      value,
+      "mutations",
+      "TODO_CUTOVER_INVALID_MUTATIONS",
+      "Todo snapshot must include a mutations array",
+    )
+    if (!isSafeArray(mutations)) {
+      return invalid("TODO_CUTOVER_INVALID_MUTATIONS", "Todo snapshot must include a mutations array")
+    }
+    const sourceAgentId = readOwnProperty(
+      value,
+      "sourceAgentId",
+      "TODO_CUTOVER_INVALID_FIELD",
+      "sourceAgentId must be a non-empty string",
+    )
+    const digest = readOwnProperty(
+      value,
+      "digest",
+      "TODO_CUTOVER_DIGEST_MISMATCH",
+      "Todo snapshot digest does not match its records",
+    )
+    const normalized = normalizeSnapshot({
+      sourceAgentId: sourceAgentId as string,
+      todos,
+      mutations,
+    })
+    return { ...normalized, digest }
+  }
 }
-import { isRecord, normalizeSnapshot } from contract
+import { normalizeSnapshot, parseSnapshotEnvelope } from contract
 
 const contractFailure = (cause: unknown) =>
   cause instanceof TodoCutoverContractError ? cause : new Foreign({ cause })
@@ -384,24 +754,22 @@ effect function createSharedTodoCutoverSnapshot(input: {
 export const createSharedTodoCutoverSnapshotPromise = promised(createSharedTodoCutoverSnapshot)
 
 effect function parseSharedTodoCutoverSnapshot(value: unknown) {
-  if (!isRecord(value) || value.version !== SHARED_TODO_CUTOVER_VERSION) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_INVALID_VERSION", "Todo snapshot version is invalid")
-  }
-  if (!Array.isArray(value.todos)) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_INVALID_RECORDS", "Todo snapshot must include a todos array")
-  }
-  if (!Array.isArray(value.mutations)) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_INVALID_MUTATIONS", "Todo snapshot must include a mutations array")
-  }
-  const normalized = try createSharedTodoCutoverSnapshot({
-    sourceAgentId: value.sourceAgentId as string,
-    todos: value.todos,
-    mutations: value.mutations,
+  const { sourceAgentId, todos, mutations, payload, digest } = try Effect.try({
+    try: () => parseSnapshotEnvelope(value),
+    catch: contractFailure,
   })
-  if (typeof value.digest !== "string" || value.digest !== normalized.digest) {
+  const computedDigest = sha256Hex(payload)
+  if (typeof digest !== "string" || digest !== computedDigest) {
     throw new TodoCutoverContractError("TODO_CUTOVER_DIGEST_MISMATCH", "Todo snapshot digest does not match its records")
   }
-  return normalized
+  const snapshot: SharedTodoCutoverSnapshot = {
+    version: SHARED_TODO_CUTOVER_VERSION,
+    sourceAgentId,
+    todos,
+    mutations,
+    digest: computedDigest,
+  }
+  return snapshot
 }
 
 export const parseSharedTodoCutoverSnapshotPromise = promised(parseSharedTodoCutoverSnapshot)
