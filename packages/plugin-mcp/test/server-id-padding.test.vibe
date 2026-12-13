@@ -1,0 +1,10 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const servers = parseMcpServersSetting({ " docs ": { transport: "HttpTransport", url: "https://example.com/mcp" }, docs: { transport: "HttpTransport", url: "https://other.example.com/mcp" }, "\u200b": { transport: "HttpTransport", url: "https://blank.example.com/mcp" } })
+    assert.deepStrictEqual(Object.keys(servers), ["docs"])
+  })
+})
