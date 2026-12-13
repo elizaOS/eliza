@@ -1,0 +1,9 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
+import { assert, it } from "@effect/vitest"
+import { liveCheckoutChoice } from "../src/billing/checkout.vibe"
+
+it("the earliest live checkout is resumed however the rows are listed (spec/cloud/billing/checkout.md, 'Story: Subscribe once, whichever screen or payer finishes it')", () => {
+    assert.strictEqual(liveCheckoutChoice([]), undefined)
+    assert.strictEqual(liveCheckoutChoice([{ key: "cmd_b", updatedAt: 200 }, { key: "cmd_a", updatedAt: 100 }]), "cmd_a")
+    assert.strictEqual(liveCheckoutChoice([{ key: "cmd_b", updatedAt: 100 }, { key: "cmd_a", updatedAt: 100 }]), "cmd_a")
+})
