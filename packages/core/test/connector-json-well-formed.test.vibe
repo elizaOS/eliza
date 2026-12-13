@@ -1,0 +1,9 @@
+// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { cloneConnectorJsonValueOrThrow } from "../src/database/connector-json.vibe"
+
+it.effect("lone-surrogate and NUL text is not connector JSON (spec/core/storage.md, 'Story: Preserve storage compatibility without hiding unsupported operations')", () =>
+  effect {
+    const outcome = (value: unknown) => { try { cloneConnectorJsonValueOrThrow(value); return "kept" } catch { return "refused" } }
+    assert.deepStrictEqual([outcome({ a: "\ud800" }), outcome({ a: "x\u0000y" }), outcome({ ["k\u0000"]: 1 }), outcome({ a: "ok" })], ["refused", "refused", "refused", "kept"])
+  })
