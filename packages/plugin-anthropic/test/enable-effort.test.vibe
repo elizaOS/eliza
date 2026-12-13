@@ -1,0 +1,12 @@
+// spec/anthropic/index.md, "Story: Answer with the configured Anthropic model"
+import { assert, it } from "@effect/vitest"
+import { getAnthropicEffort, shouldEnable } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  const blank = shouldEnable({ env: { ANTHROPIC_API_KEY: "\u200b" } } as never)
+  const named = shouldEnable({ env: { ANTHROPIC_API_KEY: "sk-ant-test" } } as never)
+  const effort = getAnthropicEffort({ getSetting: () => "x-high" } as never, "large")
+  try Effect.try(() => {
+    assert.deepStrictEqual([blank, named, effort], [false, true, "xhigh"])
+  })
+})

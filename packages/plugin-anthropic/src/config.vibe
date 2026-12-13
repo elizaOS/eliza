@@ -68,11 +68,17 @@ function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined 
   return envValue(key)
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function shouldEnable(ctx: Pick<PluginAutoEnableContext, "env">): boolean {
   const env = ctx.env
   return Boolean(
-    (typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.trim() !== "")
-      || (typeof env.CLAUDE_API_KEY === "string" && env.CLAUDE_API_KEY.trim() !== ""),
+    (typeof env.ANTHROPIC_API_KEY === "string" && visibleText(env.ANTHROPIC_API_KEY) !== "")
+      || (typeof env.CLAUDE_API_KEY === "string" && visibleText(env.CLAUDE_API_KEY) !== "")
   )
 }
 
@@ -189,7 +195,8 @@ export function getAnthropicEffort(
   const specificKey = modelSize === "small" ? "ANTHROPIC_EFFORT_SMALL" : "ANTHROPIC_EFFORT_LARGE"
   const raw = getRawSetting(runtime, specificKey) ?? getRawSetting(runtime, "ANTHROPIC_EFFORT")
   if (raw === undefined) return undefined
-  const normalized = raw.trim().toLowerCase()
+  const spelled = raw.trim().toLowerCase().replace(/[\s_]+/g, "-")
+  const normalized = spelled === "x-high" || spelled === "extra-high" ? "xhigh" : spelled
   if (!normalized) return undefined
   if (!isAnthropicEffortLevel(normalized)) {
     logger.warn(
