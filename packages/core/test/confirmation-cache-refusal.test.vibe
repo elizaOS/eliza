@@ -1,0 +1,70 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"; spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import { requireConfirmationPromise } from "../src/utils/confirmation.vibe"
+
+const roomId: UUID = "00000000-0000-4000-8000-000000000001"
+const entityId: UUID = "00000000-0000-4000-8000-000000000002"
+
+function makeMessage(seq: number, text: string): Memory {
+  return {
+    id: `00000000-0000-4000-8000-${String(seq + 10).padStart(12, "0")}`,
+    entityId,
+    roomId,
+    content: { text },
+  }
+}
+
+it('a pending confirmation the cache declines to store is refused before prompting, and a settled one the cache declines to drop is not reported settled (spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user\'s reply")', async () => {
+  const refusingSet = {
+    getCache: <T>(_key: string) => Promise.resolve(undefined as T | undefined),
+    setCache: <T>(_key: string, _value: T) => Promise.resolve(false),
+    deleteCache: (_key: string) => Promise.resolve(true),
+  } as IAgentRuntime
+  let prompts = 0
+  await assert.rejects(
+    requireConfirmationPromise({
+      runtime: refusingSet,
+      message: makeMessage(0, "delete my records"),
+      actionName: "DELETE_RECORDS",
+      pendingKey: "refused-store",
+      prompt: "Confirm?",
+      callback: async () => {
+        prompts += 1
+        return []
+      },
+    }),
+    /Cache refused to store the pending confirmation/,
+  )
+  assert.strictEqual(prompts, 0)
+
+  const entries = new Map<string, unknown>()
+  const refusingDelete = {
+    getCache: <T>(key: string) => Promise.resolve(entries.get(key) as T | undefined),
+    setCache: <T>(key: string, value: T) => {
+      entries.set(key, value)
+      return Promise.resolve(true)
+    },
+    deleteCache: (_key: string) => Promise.resolve(false),
+  } as IAgentRuntime
+  const pending = await requireConfirmationPromise({
+    runtime: refusingDelete,
+    message: makeMessage(1, "delete my records"),
+    actionName: "DELETE_RECORDS",
+    pendingKey: "refused-drop",
+    prompt: "Confirm?",
+  })
+  assert.strictEqual(pending.status, "pending")
+  await assert.rejects(
+    requireConfirmationPromise({
+      runtime: refusingDelete,
+      message: makeMessage(2, "yes, confirm"),
+      actionName: "DELETE_RECORDS",
+      pendingKey: "refused-drop",
+      prompt: "Confirm?",
+    }),
+    /Cache refused to drop the settled confirmation/,
+  )
+})

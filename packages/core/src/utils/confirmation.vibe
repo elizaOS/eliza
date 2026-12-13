@@ -1,6 +1,6 @@
 // spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"; spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
 import { initial, step } from "../../gen/core__confirmation.effect.vibe"
-import { type Foreign, foreign, promised } from "../edge.vibe"
+import { Foreign, foreign, promised } from "../edge.vibe"
 import { unwrapUserMessageText } from "../security/incoming-message-security.vibe"
 import type { HandlerCallback } from "../types/components.vibe"
 import type { Memory } from "../types/memory.vibe"
@@ -224,7 +224,13 @@ effect function requireConfirmation(
     }
     const status = settleReply(classifyConfirmationReply(args.message))
     if (status !== "pending") {
-      try foreign(() => args.runtime.deleteCache(cacheKey))
+      const dropped = try foreign(() => args.runtime.deleteCache(cacheKey))
+      if (!dropped) {
+        const remaining = try foreign(() => args.runtime.getCache<PendingConfirmation>(cacheKey))
+        if (remaining !== undefined && remaining.createdAt === live.createdAt) {
+          throw new Foreign({ cause: new Error("Cache refused to drop the settled confirmation.") })
+        }
+      }
       return { status, metadata: live.metadata }
     }
   }
@@ -238,7 +244,10 @@ effect function requireConfirmation(
     metadata: args.metadata ?? live?.metadata,
     ...(args.message.id ? { requestMessageId: String(args.message.id) } : {}),
   }
-  try foreign(() => args.runtime.setCache(cacheKey, record))
+  const saved = try foreign(() => args.runtime.setCache(cacheKey, record))
+  if (!saved) {
+    throw new Foreign({ cause: new Error("Cache refused to store the pending confirmation.") })
+  }
   const callback = args.callback
   if (callback) {
     try foreign(() =>
