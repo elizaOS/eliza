@@ -1,0 +1,12 @@
+// spec/browser/screen/reading.md, "Story: Read the page aloud"
+import { assert, it } from "@effect/vitest"
+import { readingLabelOf, truncateCodePoints } from "../src/screen/reading.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(readingLabelOf("\u200b", "Page"), "Page")
+    assert.strictEqual(readingLabelOf("News", "Page"), "News")
+    assert.strictEqual(truncateCodePoints("abc", -1), "")
+    assert.strictEqual(truncateCodePoints("abc", 2), "ab")
+  })
+})

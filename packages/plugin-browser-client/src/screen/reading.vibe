@@ -37,12 +37,12 @@ export type ReadingNeeds = Surface | Reader.Machine | PageReading | BrowserReadi
 const proposed = "Summarize this excerpt."
 
 // spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
-export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, limit).join("")
+export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, Math.max(0, Math.floor(limit) || 0)).join("")
 
 export const readingLabelOf = (title: string | undefined, fallback: string): string => {
   if (title === undefined || title === "") return fallback
   const label = Array.from(title).filter((char) => char >= " " && char !== "\u007f").slice(0, 120).join("")
-  return label === "" ? fallback : label
+  return label.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? label : fallback
 }
 
 export const pageReading: Layer.Layer<PageReading, never, BrowserTabHost> = Layer.effect(PageReading, effect {
