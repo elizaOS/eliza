@@ -72,6 +72,20 @@ function routeOver(target: MeetingsRouteTarget) {
   })
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
   const route = routeOver(target)
   const audit = new DisclosureAuditTracker()
@@ -79,7 +93,7 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
     route("POST", "/api/meetings", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const body = (input.body && typeof input.body === "object" ? input.body : undefined) as CreateMeetingRequest | undefined
-      if (!body || typeof body.meetingUrl !== "string" || !body.meetingUrl.trim()) {
+      if (!body || typeof body.meetingUrl !== "string" || visibleText(body.meetingUrl) === undefined) {
         return { status: 400, body: { error: "meetingUrl is required" } }
       }
       const parsed = parseMeetingUrl(body.meetingUrl)
@@ -106,11 +120,11 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       const request: MeetingJoinRequest = {
         platform: parsed.platform,
         meetingUrl: body.meetingUrl,
-        botName: body.botName,
-        language: body.language,
+        botName: visibleText(body.botName),
+        language: visibleText(body.language),
         retainAudio: body.retainAudio,
         maxDurationMs: body.maxDurationMs,
-        calendarEventId: body.calendarEventId,
+        calendarEventId: visibleText(body.calendarEventId),
       }
       try {
         const session = await service.requestJoin(request)
@@ -133,10 +147,10 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
     route("POST", "/api/meetings/import/zoom", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const body = (input.body && typeof input.body === "object" ? input.body : undefined) as ImportZoomMeetingRequest | undefined
-      if (!body || typeof body.meetingId !== "string" || !body.meetingId.trim()) {
+      if (!body || typeof body.meetingId !== "string" || visibleText(body.meetingId) === undefined) {
         return { status: 400, body: { error: "meetingId is required" } }
       }
-      if (body.accessToken !== undefined && (typeof body.accessToken !== "string" || !body.accessToken.trim())) {
+      if (body.accessToken !== undefined && (typeof body.accessToken !== "string" || visibleText(body.accessToken) === undefined)) {
         return { status: 400, body: { error: "accessToken must be a non-empty string" } }
       }
       if (body.retainRecordings !== undefined && typeof body.retainRecordings !== "boolean") {

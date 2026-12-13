@@ -1,0 +1,11 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/routes.vibe"
+
+it.effect('a blank-rendering meeting id or access token reads as unset (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
