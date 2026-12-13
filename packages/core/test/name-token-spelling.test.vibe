@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { replaceNameTokens } from "../src/name-tokens.vibe"
+
+it.effect("a cased or underscored name token is still the name token (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(replaceNameTokens("Hi {{Name}} and {{agent_name}}", "Ana"), "Hi Ana and Ana")
+    assert.strictEqual(replaceNameTokens("Hi {{name}}", "  "), "Hi {{name}}")
+  })
