@@ -39,7 +39,7 @@ export type Proven =
   | { readonly kind: "unproven" }
 
 export function proven(attempts: readonly Attempt[], rawTarget: string): Proven {
-  const target = rawTarget.trim()
+  const target = rawTarget.split(":").map((part) => part.trim()).join(":")
   const results = turnResults(attempts)
   if (claimSupported(results, "ClaimedDone", target, 0)) return { kind: "done" }
   const cited = results.findIndex((_, index) => claimSupported(results, "ClaimedNotDone", target, index) && results[index]?.target === target)

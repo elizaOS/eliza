@@ -8,5 +8,6 @@ it.effect("a claim about the record named past padding is proven", effect () => 
   try Effect.try(() => {
     assert.deepStrictEqual(proven(attempts, " note:1 "), { kind: "done" })
     assert.deepStrictEqual(proven(attempts, "note:2"), { kind: "unproven" })
+    assert.deepStrictEqual(proven(attempts, "note : 1"), { kind: "done" })
   })
 })
