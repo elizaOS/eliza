@@ -179,7 +179,8 @@ export effect function openSqlite(path: string, agentId: string, lease: SqliteLe
       catch: () => new SqliteFailure({ reason: "schema version is unreadable" }),
     })
     const desired = migrations.length
-    if (version > desired || migrations.some((migration, index) => migration.revision !== index + 1)) {
+    if (version > desired || migrations.some((migration, index) => migration.revision !== index + 1
+      || migration.sql.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "")) {
       throw new SqliteFailure({ reason: "schema version conflicts with the migration sequence" })
     }
     for (const migration of migrations.slice(version)) {
