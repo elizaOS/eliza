@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { SystemSurfaceRefused, openNativeSystemSettings, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("opening settings past padding opens the named page, an unknown page is refused", effect () => {
+  const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+  const opened: string[] = []
+  const device = {
+    openSettingsPage: async ({ page }: { page: string }) => {
+      opened.push(page)
+      return { status: "opened", page, specific: true }
+    },
+  }
+  const unknown = openNativeSystemSettings("carrier-pigeon" as never, authority, device as never) catch (error) =>
+    error instanceof SystemSurfaceRefused ? "refused" : "unexpected"
+  const result = try openNativeSystemSettings(" Display " as never, authority, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(unknown, "refused")
+    assert.deepStrictEqual(opened, ["display"])
+    assert.strictEqual(result.result.page, "display")
+  })
+})
