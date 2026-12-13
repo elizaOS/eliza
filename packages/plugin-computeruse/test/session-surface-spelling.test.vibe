@@ -1,0 +1,15 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, it } from "@effect/vitest"
+import { toCanonicalInteractionSession, toSurface } from "../src/sessions.vibe"
+
+it.effect("a session target and status read past case and padding", effect () => {
+  const session = toCanonicalInteractionSession({
+    contractVersion: "1", id: "s1", ownerId: "o1", adapterId: "a1", generation: 2,
+    target: { kind: " Browser " }, status: " Closed ",
+  } as never)
+  try Effect.try(() => {
+    assert.strictEqual(toSurface("remote-guest" as never), "RemoteDesktop")
+    assert.deepStrictEqual(session.surfaces, ["BrowserSurface"])
+    assert.strictEqual(session.open, false)
+  })
+})

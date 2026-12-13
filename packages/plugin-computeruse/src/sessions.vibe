@@ -222,9 +222,11 @@ function toSpecTargetKind(kind: ComputerUseSessionTargetKind): SpecSessionTarget
   return "HostTarget"
 }
 
+const plainKind = (kind: string): string => kind.trim().toLowerCase().replace(/[\s-]+/gu, "_")
+
 export function toSurface(kind: ComputerUseSessionTargetKind): ComputerSurface {
-  if (kind === "browser") return "BrowserSurface"
-  if (kind === "remote_guest") return "RemoteDesktop"
+  if (plainKind(kind) === "browser") return "BrowserSurface"
+  if (plainKind(kind) === "remote_guest") return "RemoteDesktop"
   return "LocalDesktop"
 }
 
@@ -305,7 +307,7 @@ export function toCanonicalInteractionSession(snapshot: ComputerUseSessionSnapsh
     adapterId: snapshot.adapterId,
     epoch: snapshot.generation,
     surfaces: [toSurface(snapshot.target.kind)],
-    open: snapshot.status !== "closed",
+    open: plainKind(snapshot.status) !== "closed",
   }
 }
 
