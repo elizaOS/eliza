@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { blockKey, FocusIdentityMissing } from "../src/focus.vibe"
+
+it.effect("a reserved focus owner named past padding is refused", effect () => {
+  const refused = blockKey(" device ", "ApplicationBlock") catch (error) =>
+    error instanceof FocusIdentityMissing ? "refused" : "unexpected"
+  const key = try blockKey(" owner-1 ", "ApplicationBlock")
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(key, "focus:ApplicationBlock:owner-1")
+  })
+})

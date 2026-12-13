@@ -153,7 +153,8 @@ export effect function clearFocus(ownerId: Sender<string>, blockKind: BlockKind,
   }
 }
 
-effect function blockKey(ownerId: string, blockKind: BlockKind) {
+export effect function blockKey(rawOwnerId: string, blockKind: BlockKind) {
+  const ownerId = rawOwnerId.trim()
   if (ownerId === "" || ownerId === "device" || ownerId === "scheduler") throw new FocusIdentityMissing()
   return "focus:" + blockKind + ":" + ownerId
 }
