@@ -71,13 +71,16 @@ module node {
 
   const mark = (provisional: boolean): Mark => provisional ? { provisional: true } : {}
 
-  export function copiedTurnEnd(end: TurnEnd): TurnEnd {
-    return end.type === "error" ? { ...end } : {
-      ...end,
-      actionResults: end.actionResults.map((result) => ({ ...result })),
-      ...(end.taskChoices === undefined ? {} : { taskChoices: [...end.taskChoices] }),
-      ...(end.action === undefined ? {} : { action: { ...end.action } }),
+  function clonedTurnValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(clonedTurnValue)
+    if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clonedTurnValue(entry)]))
     }
+    return value
+  }
+
+  export function copiedTurnEnd(end: TurnEnd): TurnEnd {
+    return clonedTurnValue(end) as TurnEnd
   }
 
   export class ReplyWire {
