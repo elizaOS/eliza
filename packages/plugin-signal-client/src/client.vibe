@@ -68,17 +68,16 @@ schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
 export function signalQuery(entries: Readonly<Record<string, string | number | undefined>>): string {
-  const numeric = /^[+-]?(\d+\.?\d*|\.\d+)$/
   const pairs = Object.entries(entries).flatMap(([name, value]) => {
     if (value === undefined) return []
     if (name === "limit") {
-      const asked = typeof value === "number" ? value : numeric.test(value.trim()) ? Number(value) : Number.NaN
-      return Number.isNaN(asked) ? [] : [`limit=${Math.max(0, Math.floor(asked))}`]
+      const asked = typeof value === "number" ? value
+        : /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) ? Number(value.trim()) : Number.NaN
+      const whole = Math.floor(asked)
+      return Number.isSafeInteger(whole) ? [`limit=${Math.max(0, whole)}`] : []
     }
-    if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? [`${encodeURIComponent(name)}=${value}`] : []
-    const trimmed = value.trim()
-    if (numeric.test(trimmed)) return Number.isSafeInteger(Number(trimmed)) && Number(trimmed) > 0 ? [`${encodeURIComponent(name)}=${trimmed}`] : []
-    return /[\p{L}\p{N}]/u.test(trimmed) ? [`${encodeURIComponent(name)}=${encodeURIComponent(trimmed)}`] : []
+    const text = String(value)
+    return text.trim() === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(text)}`]
   })
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
