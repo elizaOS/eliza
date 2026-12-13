@@ -5,6 +5,7 @@ import { findNoteFolder, notesFolderName } from "../src/organize.vibe"
 it.effect("a notes folder is named with a readable name", effect () => {
   try Effect.try(() => {
     assert.strictEqual(notesFolderName("\u200b"), undefined)
+    assert.strictEqual(notesFolderName("\u2066Trip\u2069"), "Trip")
     assert.strictEqual(notesFolderName("  Trip\u0001  notes "), "Trip notes")
     assert.strictEqual(findNoteFolder([{ id: "f1", name: "Trip notes" }], " Trip\nnotes ")?.id, "f1")
   })
