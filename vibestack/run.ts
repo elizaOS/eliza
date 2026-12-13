@@ -1119,6 +1119,21 @@ export function startGroup(command: string, cwd: string, env?: NodeJS.ProcessEnv
   return { child, closed, stop };
 }
 
+export async function runDriver(
+  root: string, name: string, command: string, cwd: string,
+  check: (child: ReturnType<typeof startGroup>["child"]) => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const outcome = await withProgramCapacity(programKey("driver", name, root), undefined, 1, { global: false }, "external-driver", async (held) => {
+    const { child, stop } = startGroup(command, cwd);
+    try {
+      held.track(child.pid);
+      const problem = await check(child);
+      return { status: problem === undefined ? 0 : 1, stdout: "", stderr: problem ?? "" };
+    } finally { await stop(); }
+  });
+  return outcome.status === 0 ? undefined : outcome.stderr;
+}
+
 /** What the proof stage needs installed. */
 export const NEEDS_DAFNY = "the proof stage needs Dafny 4.11 on PATH or installed via `pnpm exec vibestack doctor --install-dafny`: https://github.com/dafny-lang/dafny/releases";
 

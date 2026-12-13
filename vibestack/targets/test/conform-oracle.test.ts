@@ -337,6 +337,7 @@ for await (const line of rl) {
     const elapsed = Date.now() - started;
     expect(hangRes[0][0]).toBe(false);
     expect(hangRes[0][3]).toContain("did not answer within 0.25 seconds");
+    expect(hangRes[0][3]).toContain("request 1");
     expect(elapsed).toBeLessThan(5000);
   });
 
