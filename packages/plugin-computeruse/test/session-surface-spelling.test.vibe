@@ -1,6 +1,6 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
 import { assert, it } from "@effect/vitest"
-import { toCanonicalInteractionSession, toSurface } from "../src/sessions.vibe"
+import { ComputerUseSessionManager, toCanonicalInteractionSession, toSurface } from "../src/sessions.vibe"
 
 it.effect("a session target and status read past case and padding", effect () => {
   const session = toCanonicalInteractionSession({
@@ -11,5 +11,10 @@ it.effect("a session target and status read past case and padding", effect () =>
     assert.strictEqual(toSurface("remote-guest" as never), "RemoteDesktop")
     assert.deepStrictEqual(session.surfaces, ["BrowserSurface"])
     assert.strictEqual(session.open, false)
+    const manager = new ComputerUseSessionManager()
+    const opened = manager.create({ target: { kind: " Browser " } } as never)
+    const machine = JSON.stringify(manager.getMachineState(opened.id))
+    assert.include(machine, "BrowserTarget")
+    assert.notInclude(machine, "HostTarget")
   })
 })

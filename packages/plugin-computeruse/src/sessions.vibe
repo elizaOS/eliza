@@ -215,14 +215,14 @@ const NON_CONSEQUENTIAL_COMMANDS = new Set<string>([
   "detect_elements",
 ])
 
+const plainKind = (kind: string): string => kind.trim().toLowerCase().replace(/[\s-]+/gu, "_")
+
 function toSpecTargetKind(kind: ComputerUseSessionTargetKind): SpecSessionTargetKind {
-  if (kind === "browser") return "BrowserTarget"
-  if (kind === "sandbox") return "SandboxTarget"
-  if (kind === "remote_guest") return "RemoteGuestTarget"
+  if (plainKind(kind) === "browser") return "BrowserTarget"
+  if (plainKind(kind) === "sandbox") return "SandboxTarget"
+  if (plainKind(kind) === "remote_guest") return "RemoteGuestTarget"
   return "HostTarget"
 }
-
-const plainKind = (kind: string): string => kind.trim().toLowerCase().replace(/[\s-]+/gu, "_")
 
 export function toSurface(kind: ComputerUseSessionTargetKind): ComputerSurface {
   if (plainKind(kind) === "browser") return "BrowserSurface"
@@ -389,7 +389,7 @@ export class ComputerUseSessionManager {
     const opened = Result.isSuccess(openedRes) ? openedRes.success : initialSessionMachine
     const record: ManagedSessionRecord = {
       machine: opened,
-      operations: grantedOperations(input.target.kind === "host", targetBound),
+      operations: grantedOperations(plainKind(input.target.kind) === "host", targetBound),
       id,
       ownerId,
       adapterId: `computeruse-${input.target.kind}`,
