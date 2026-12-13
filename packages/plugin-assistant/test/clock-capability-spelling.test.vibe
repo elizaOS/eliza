@@ -1,0 +1,11 @@
+// spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
+import { assert, it } from "@effect/vitest"
+import { clockHandoffCapabilities } from "../src/clock.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(clockHandoffCapabilities({ offered: [" clock.handoff.v1 ", "Clock.Handoff.V2"], handler: true, repeatDays: true }), ["clock.handoff.v1", "clock.handoff.v2"])
+    assert.deepStrictEqual(clockHandoffCapabilities({ offered: ["clock.handoff.v1"], handler: false, repeatDays: true }), [])
+    assert.deepStrictEqual(clockHandoffCapabilities({ offered: [42, null], handler: true, repeatDays: true }), [])
+  })
+})

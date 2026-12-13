@@ -24,9 +24,10 @@ export interface ClockHandoffHostSupport {
 
 export function clockHandoffCapabilities(support: ClockHandoffHostSupport): string[] {
   if (!support.handler) return []
+  const offered = new Set(support.offered.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim().toLowerCase()))
   return [
-    ...(support.offered.includes(clockCapability) ? [clockCapability] : []),
-    ...(support.repeatDays && support.offered.includes(clockRepeatCapability) ? [clockRepeatCapability] : []),
+    ...(offered.has(clockCapability) ? [clockCapability] : []),
+    ...(support.repeatDays && offered.has(clockRepeatCapability) ? [clockRepeatCapability] : []),
   ]
 }
 
