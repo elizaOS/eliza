@@ -1,0 +1,10 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { tokenizeText } from "../src/retrieval.vibe"
+
+it.effect("a word tokenizes past its diacritics", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(tokenizeText("Café résumé"), ["cafe", "resume"])
+    assert.deepStrictEqual(tokenizeText("cafe resume"), ["cafe", "resume"])
+  })
+})
