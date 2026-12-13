@@ -103,8 +103,15 @@ export function confirmedMailRecipient(
   contactAddress: string,
   exactAddresses: readonly string[],
 ): AddressDecision {
-  const unique = [...new Set(exactAddresses.filter((address): address is string => typeof address === "string").map((address) => address.trim().toLowerCase()).filter((address) => address !== ""))]
-  return selectRecipient(claim, typeof contactAddress === "string" ? contactAddress.trim().toLowerCase() : contactAddress, unique)
+  const canonical = (address: string): string => {
+    const value = address.trim().normalize("NFC").toLowerCase()
+    const at = value.lastIndexOf("@")
+    if (at < 0) return value
+    const host = URL.parse(`https://${value.slice(at + 1)}`)?.hostname
+    return host ? `${value.slice(0, at)}@${host}` : value
+  }
+  const unique = [...new Set(exactAddresses.filter((address): address is string => typeof address === "string").map(canonical).filter((address) => address !== ""))]
+  return selectRecipient(claim, typeof contactAddress === "string" ? canonical(contactAddress) : contactAddress, unique)
 }
 
 export effect function queryWorkspace(

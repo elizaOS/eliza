@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ana@example.com", [" Ana@Example.com ", "ana@example.com"]), { tag: "ChosenAddress", email: "ana@example.com" })
     assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["spoof@evil.test"]), { tag: "AddressConflict" })
+    assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ana\u0301@example.com", ["an\u00e1@example.com"]), { tag: "ChosenAddress", email: "an\u00e1@example.com" })
+    assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ana@xn--mnchen-3ya.de", ["ana@m\u00fcnchen.de"]), { tag: "ChosenAddress", email: "ana@xn--mnchen-3ya.de" })
   })
 })
