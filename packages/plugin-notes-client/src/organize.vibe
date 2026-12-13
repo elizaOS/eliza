@@ -44,7 +44,7 @@ const kindOf = {
 export const NOTES_ORGANIZE_TYPES: readonly NotesOrganizeType[] = ["notes_filter", "notes_list_filter", "notes_move", "notes_folder_create", "notes_restore", "notes_record"]
 
 export function isNotesOrganizeType(value: unknown): value is NotesOrganizeType {
-  return typeof value === "string" && Object.hasOwn(kindOf, value)
+  return typeof value === "string" && Object.hasOwn(kindOf, value.trim().toLowerCase())
 }
 
 export function notesOrganizeOffered(type: NotesOrganizeType, capabilities: readonly string[] | undefined): boolean {
@@ -85,7 +85,7 @@ export function notesFolderName(value: unknown): string | undefined {
   return folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
 }
 
-const folderKey = (name: string) => name.normalize("NFKC").toLowerCase()
+const folderKey = (name: string) => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/ø/gu, "o").trim()
 const folderIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 
 export function readNoteFolders(metadata: unknown): NoteFolder[] | undefined {

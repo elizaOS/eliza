@@ -1,0 +1,12 @@
+// spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"
+import { assert, it } from "@effect/vitest"
+import { findNoteFolder, isNotesOrganizeType } from "../src/organize.vibe"
+
+it.effect("regression", effect () => {
+  const folders = [{ id: "f1", name: "Café Straße" }]
+  try Effect.try(() => {
+    assert.strictEqual(findNoteFolder(folders, "cafe strasse")?.id, "f1")
+    assert.strictEqual(isNotesOrganizeType(" Notes_Move "), true)
+    assert.strictEqual(isNotesOrganizeType("notes_delete"), false)
+  })
+})
