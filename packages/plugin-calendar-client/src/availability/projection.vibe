@@ -85,7 +85,21 @@ export function canonicalAvailability(result: CalendarAvailabilityResult): Calen
 }
 
 export function sameAvailabilityResult(left: CalendarAvailabilityResult, right: CalendarAvailabilityResult): boolean {
-  return JSON.stringify(canonicalAvailability(left)) === JSON.stringify(canonicalAvailability(right))
+  const instant = (value: string) => {
+    const at = Date.parse(value)
+    return Number.isFinite(at) ? at : value
+  }
+  const shape = (result: CalendarAvailabilityResult) => {
+    const canonical = canonicalAvailability(result)
+    return JSON.stringify({
+      ...canonical,
+      window: { ...canonical.window, start: instant(canonical.window.start), end: instant(canonical.window.end) },
+      busy: canonical.busy
+        .map((slot) => ({ ...slot, start: instant(slot.start), end: instant(slot.end) }))
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    })
+  }
+  return shape(left) === shape(right)
 }
 
 export effect function calendarEventOverlapsRange(range: unknown, event: unknown): boolean!AvailabilityRefused {
