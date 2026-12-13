@@ -9,6 +9,10 @@ function usesAsciiWordBoundaries(term: string): boolean {
   return /^[a-z0-9][a-z0-9' -]*$/i.test(term)
 }
 
+function usesAsciiWordEdges(term: string): boolean {
+  return /^[ -~]+$/.test(term) && /[a-z0-9]/i.test(term) && /[^a-z0-9' ._-]/i.test(term)
+}
+
 export function splitKeywordDoc(value: string | undefined): string[] {
   if (!value) {
     return []
@@ -40,6 +44,10 @@ function compileKeywordTerm(term: string): (normalizedText: string) => boolean {
   if (usesAsciiWordBoundaries(normalizedTerm)) {
     const trailingBoundary = /[a-z0-9]$/i.test(normalizedTerm) ? "\\b" : "(?![a-z0-9_])"
     const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}${trailingBoundary}`, "i")
+    return (normalizedText) => pattern.test(normalizedText)
+  }
+  if (usesAsciiWordEdges(normalizedTerm)) {
+    const pattern = new RegExp(`(?<![a-z0-9_])${escapeRegExp(normalizedTerm)}(?![a-z0-9_])`, "i")
     return (normalizedText) => pattern.test(normalizedText)
   }
   return (normalizedText) => normalizedText.includes(normalizedTerm)
