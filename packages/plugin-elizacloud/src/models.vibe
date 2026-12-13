@@ -145,7 +145,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat request requires a prompt or messages." })
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
-  const [firstStop, ...restStop] = params.stopSequences ?? []
+  const [firstStop, ...restStop] = [...new Set((params.stopSequences ?? []).filter((stop) => /[\p{L}\p{N}]/u.test(stop)))]
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
