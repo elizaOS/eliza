@@ -21,13 +21,13 @@ export function replaceIndexedNameTokens(
 
 export function tokenizeNameOccurrences(text: string, name: string): string {
   if (!text || !name) return text
-  const trimmed = name.trim()
+  const trimmed = name.trim().replace(/\s+/g, " ")
   if (trimmed.length < 2) return text
-  const escaped = escapeRegExp(trimmed)
+  const escaped = trimmed.split(" ").map(escapeRegExp).join("\\s+")
 
   const pattern = new RegExp(
     `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`,
-    "gu",
+    "giu",
   )
   return text.replace(pattern, "{{name}}")
 }

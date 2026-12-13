@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { tokenizeNameOccurrences } from "../src/name-tokens.vibe"
+
+it.effect("a name in another case or spacing still tokenizes (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(tokenizeNameOccurrences("eliza said hi to ELIZA", "Eliza"), "{{name}} said hi to {{name}}")
+    assert.strictEqual(tokenizeNameOccurrences("Ana  Maria left", "Ana Maria"), "{{name}} left")
+    assert.strictEqual(tokenizeNameOccurrences("Elizabet left", "Eliza"), "Elizabet left")
+  })
