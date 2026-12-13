@@ -1,0 +1,11 @@
+// spec/core/stateComposition.md, "Core's own providers are offered in their contexts, the session to users and recent failures to any caller"
+import { assert, it } from "@effect/vitest"
+import { describeSendPolicy } from "../src/runtime/session-provider.vibe"
+
+it("a session send denial is honoured however it is spelled (spec/core/stateComposition.md, 'the session to users')", () => {
+    const policy = (sendPolicy: string) => describeSendPolicy({ entry: { sendPolicy } } as never).values?.canSend
+    assert.strictEqual(policy("deny"), false)
+    assert.strictEqual(policy("Deny"), false)
+    assert.strictEqual(policy(" deny "), false)
+    assert.strictEqual(policy("allow"), true)
+})

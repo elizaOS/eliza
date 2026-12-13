@@ -50,6 +50,10 @@ function turnSession(
   }
 }
 
+const sendDenied = (context: SessionContext | null): boolean =>
+  typeof context?.entry?.sendPolicy === "string"
+  && context.entry.sendPolicy.trim().toLowerCase() === "deny"
+
 function describeSession(context: SessionContext): ProviderResult {
   const entry = context.entry
   const lines = [`Session ID: ${context.sessionId ?? "unknown"}`]
@@ -74,7 +78,7 @@ function describeSession(context: SessionContext): ProviderResult {
     if (entry.thinkingLevel) {
       lines.push(`Thinking Level: ${entry.thinkingLevel}`)
     }
-    if (entry.sendPolicy === "deny") {
+    if (sendDenied(context)) {
       lines.push(
         "",
         "⚠️ SEND POLICY: DENY - Do not send messages externally.",
@@ -139,8 +143,8 @@ export function createSessionSkillsProvider(): Provider {
   ))
 }
 
-function describeSendPolicy(context: SessionContext | null): ProviderResult {
-  if (context?.entry?.sendPolicy === "deny") {
+export function describeSendPolicy(context: SessionContext | null): ProviderResult {
+  if (sendDenied(context)) {
     return {
       text: [
         "🚫 SEND POLICY: DENY",
