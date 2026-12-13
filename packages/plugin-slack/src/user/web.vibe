@@ -126,6 +126,7 @@ export function isSlackUserToken(token: string): boolean {
 }
 
 export function slackTsOf(micros: number): string {
+  if (!Number.isSafeInteger(micros) || micros < 0) return "0.000000"
   return `${Math.floor(micros / 1_000_000)}.${String(micros % 1_000_000).padStart(6, "0")}`
 }
 
@@ -133,5 +134,5 @@ export function slackTsMicros(ts: string): number {
   const [seconds = "0", fraction = ""] = ts.split(".")
   const whole = Number(seconds)
   const part = Number(fraction.padEnd(6, "0").slice(0, 6))
-  return Number.isSafeInteger(whole) && Number.isSafeInteger(part) ? whole * 1_000_000 + part : 0
+  return Number.isSafeInteger(whole) && whole >= 0 && Number.isSafeInteger(part) && part >= 0 ? whole * 1_000_000 + part : 0
 }
