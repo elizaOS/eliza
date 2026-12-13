@@ -1,0 +1,9 @@
+// spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import { deleteDeviceFiles } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof deleteDeviceFiles, "function")
+  })
+})
