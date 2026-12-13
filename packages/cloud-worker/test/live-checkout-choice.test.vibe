@@ -1,9 +1,13 @@
 // spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
 import { assert, it } from "@effect/vitest"
-import { liveCheckoutChoice } from "../src/billing/checkout.vibe"
+import { checkoutRowTime, liveCheckoutChoice } from "../src/billing/checkout.vibe"
 
 it("the earliest live checkout is resumed however the rows are listed (spec/cloud/billing/checkout.md, 'Story: Subscribe once, whichever screen or payer finishes it')", () => {
     assert.strictEqual(liveCheckoutChoice([]), undefined)
     assert.strictEqual(liveCheckoutChoice([{ key: "cmd_b", updatedAt: 200 }, { key: "cmd_a", updatedAt: 100 }]), "cmd_a")
     assert.strictEqual(liveCheckoutChoice([{ key: "cmd_b", updatedAt: 100 }, { key: "cmd_a", updatedAt: 100 }]), "cmd_a")
+    assert.strictEqual(liveCheckoutChoice([{ key: "cmd_b", updatedAt: Number.NaN }, { key: "cmd_a", updatedAt: 100 }]), "cmd_a")
+    assert.strictEqual(checkoutRowTime("2026-01-01T00:00:00Z"), Date.parse("2026-01-01T00:00:00Z"))
+    assert.strictEqual(checkoutRowTime(new Date(123)), 123)
+    assert.isTrue(Number.isNaN(checkoutRowTime("not-a-time")))
 })

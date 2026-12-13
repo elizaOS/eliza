@@ -214,6 +214,12 @@ export function liveCheckoutChoice(rows: ReadonlyArray<{ readonly key: string; r
   })[0]?.key
 }
 
+export function checkoutRowTime(value: unknown): number {
+  if (value instanceof Date) return value.getTime()
+  const numeric = Number(value)
+  return Number.isNaN(numeric) && typeof value === "string" ? Date.parse(value) : numeric
+}
+
 effect function admit(tx: Tx, caller: Signed, commandId: string, by: Sender<SessionOwner>, digest: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
   const existing = try loadCheckout(tx, commandId)
@@ -226,7 +232,7 @@ effect function admit(tx: Tx, caller: Signed, commandId: string, by: Sender<Sess
   const liveRows = try tx.query("SELECT key, updated_at FROM checkouts WHERE organization_id = $1 AND status IN ('opening', 'open')", [caller.organizationId])
   const live = liveCheckoutChoice(liveRows.flatMap((row) => {
     const key = toText(row.key)
-    return key === undefined ? [] : [{ key, updatedAt: Number(row.updated_at) }]
+    return key === undefined ? [] : [{ key, updatedAt: checkoutRowTime(row.updated_at) }]
   }))
   const stored = live === undefined ? undefined : try loadCheckout(tx, live)
   if (stored !== undefined) return { kind: "live", stored } satisfies Admission
