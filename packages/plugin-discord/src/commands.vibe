@@ -644,11 +644,12 @@ export function getRegisteredCommands(): ReadonlyMap<string, SlashCommand> {
 }
 
 export function addCommand(command: SlashCommand): void {
-  commandRegistry.set(command.name.toLowerCase(), command)
+  const name = command.name.trim().toLowerCase()
+  if (name !== "") commandRegistry.set(name, command)
 }
 
 export function removeCommand(name: string): boolean {
-  return commandRegistry.delete(name.toLowerCase())
+  return commandRegistry.delete(name.trim().toLowerCase())
 }
 
 export async function handleSlashCommand(
