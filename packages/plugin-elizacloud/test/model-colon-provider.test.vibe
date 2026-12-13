@@ -1,0 +1,10 @@
+// spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"
+import { assert, it } from "@effect/vitest"
+import { normalizeCloudModelIdentifier } from "../src/catalog.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeCloudModelIdentifier("::gpt-4.1"), "gpt-4.1")
+    assert.strictEqual(normalizeCloudModelIdentifier("openai::"), "")
+  })
+})
