@@ -1,0 +1,28 @@
+// spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"
+import { assert, it } from "@effect/vitest"
+import { elizaTasksMachine, scheduleTaskWake, type ElizaTasksPlugin } from "../src/index.vibe"
+
+it.effect('Occupy the processing slot only when the platform says it scheduled one (spec/nativeElizaTasks/index.md, separate pending slots)', effect () => {
+  const silentPort: ElizaTasksPlugin = {
+    scheduleNext: async () => ({
+      scheduled: true,
+      identifier: "ai.eliza.tasks.refresh",
+      earliestBeginAtMs: 2000,
+      reason: null,
+    }),
+    getStatus: async () => ({
+      supported: true, platform: "ios", refreshScheduled: true, processingScheduled: false,
+      lastWakeFiredAtMs: null, lastWakeKind: null, reason: null,
+    }),
+    cancelAll: async () => ({ cancelled: true }),
+    addListener: async () => ({ remove: async () => undefined }),
+    removeAllListeners: async () => undefined,
+  }
+  provide elizaTasksMachine() {
+    const { schedule } = try scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, silentPort)
+    try Effect.try(() => {
+      assert.ok(schedule.refreshAt > 0)
+      assert.strictEqual(schedule.processingAt, 0)
+    })
+  }
+})
