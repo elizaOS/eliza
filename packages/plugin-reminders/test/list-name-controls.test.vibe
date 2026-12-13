@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { createList, updateList } from "../src/document.vibe"
+
+it.effect("a reminder list name is stored on one line", effect () => {
+  const document = { lists: [], items: [], deletedAgentTaskIds: [] }
+  const created = createList(document as never, 1000, { id: "list-1", name: "Home\n- fake\t list" })
+  const renamed = created.next === undefined ? undefined
+    : updateList(created.next, 2000, "list-1", { name: "Work\r\n- fake" }).value
+  try Effect.try(() => {
+    assert.strictEqual(created.value.name, "Home - fake list")
+    assert.strictEqual(renamed?.name, "Work - fake")
+  })
+})

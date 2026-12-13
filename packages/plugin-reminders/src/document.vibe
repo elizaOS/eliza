@@ -201,9 +201,16 @@ export interface NewList {
   readonly icon?: ReminderListIcon
 }
 
+function cleanListName(name: string): string {
+  return [...name].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
+}
+
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
   const list: ReminderList = {
-    id: input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id: input.id, name: capped(cleanListName(input.name), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
@@ -217,7 +224,7 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
   if (existing === undefined) return unchanged(undefined)
   const updated: ReminderList = {
     ...existing,
-    name: patch.name === undefined ? existing.name : capped(patch.name.trim(), 80) || existing.name,
+    name: patch.name === undefined ? existing.name : capped(cleanListName(patch.name), 80) || existing.name,
     color: patch.color ?? existing.color,
     icon: patch.icon ?? existing.icon,
     updatedAtMs: now,
