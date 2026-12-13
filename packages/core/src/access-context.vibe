@@ -8,6 +8,7 @@ import type { AccessContext } from "./types/access-context.vibe"
 import type { Memory } from "./types/memory.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
+import { isPlainObject } from "./utils/type-guards.vibe"
 import type { InvalidUuidSource } from "./utils/uuid.vibe"
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -22,6 +23,51 @@ function readOwnNonBlankString(target: unknown, key: string): string | undefined
   if (!isObjectRecord(target) || !Object.hasOwn(target, key)) return undefined
   const value = target[key]
   return isNonBlankString(value) ? value : undefined
+}
+
+function copyOwnPlainRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!isPlainObject(value)) return undefined
+  const own = Object.create(null) as Record<string, unknown>
+  for (const key of Object.keys(value)) {
+    own[key] = value[key]
+  }
+  return own
+}
+
+function copyOwnMessageMetadata(message: Memory): Record<string, unknown> | undefined {
+  if (!Object.hasOwn(message, "metadata")) return undefined
+  const rawMetadata = (message as Memory & { metadata?: unknown }).metadata
+  if (!isPlainObject(rawMetadata)) return undefined
+  const ownMetadata = Object.create(null) as Record<string, unknown>
+  for (const key of Object.keys(rawMetadata)) {
+    const entry = rawMetadata[key]
+    if (isPlainObject(entry)) {
+      const nested = copyOwnPlainRecord(entry)
+      if (nested !== undefined) {
+        ownMetadata[key] = nested
+      }
+    } else if (typeof entry !== "object" || entry === null) {
+      ownMetadata[key] = entry
+    }
+  }
+  return ownMetadata
+}
+
+function buildOwnSourceMessage(
+  message: Memory,
+  sourceField: string | undefined,
+): Memory {
+  const ownContent = Object.create(null) as Record<string, unknown>
+  if (sourceField !== undefined) {
+    ownContent.source = sourceField
+  }
+  const ownMetadata = copyOwnMessageMetadata(message)
+  return ({
+    entityId: message.entityId,
+    roomId: message.roomId,
+    content: ownContent,
+    ...(ownMetadata !== undefined ? { metadata: ownMetadata } : {}),
+  } as unknown) as Memory
 }
 
 effect function normalizeRoomIdList(
@@ -63,16 +109,19 @@ export effect function buildAccessContext(
   }
 
   const requesterEntityId = message.entityId
-  const sourceField = readOwnNonBlankString(message.content, "source")
+  const sourceField = Object.hasOwn(message, "content")
+    ? readOwnNonBlankString(message.content, "source")
+    : undefined
+  const sanitizedMessage = buildOwnSourceMessage(message, sourceField)
 
-  const resolved = try resolveWorldForMessage(runtime, message)
+  const resolved = try resolveWorldForMessage(runtime, sanitizedMessage)
   if (!resolved) {
     return { requesterEntityId, source: sourceField }
   }
 
   const { world, metadata } = resolved
   const role = try resolveEntityRole(runtime, world, metadata, requesterEntityId, {
-    liveEntityMetadata: getLiveEntityMetadataFromMessage(message),
+    liveEntityMetadata: sourceField ? getLiveEntityMetadataFromMessage(sanitizedMessage) : undefined,
     liveEntityId: requesterEntityId,
   })
   const worldId = isNonBlankString(world?.id) ? world.id : undefined

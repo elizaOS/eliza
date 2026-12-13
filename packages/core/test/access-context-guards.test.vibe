@@ -26,6 +26,8 @@ module accessMocks {
     worldMetadata?: Record<string, unknown>
     requesterRooms?: unknown
     agentRooms?: unknown
+    entities?: Record<string, { metadata?: Record<string, unknown> }>
+    settings?: Record<string, unknown>
     onGetRoom?: () => void
     onGetRoomsForParticipants?: (ids: UUID[]) => void
   }
@@ -35,8 +37,18 @@ module accessMocks {
     const hasWorld = config.worldId !== undefined
     return ({
       agentId: config.agentId as UUID,
-      getSetting: () => undefined,
+      getSetting: (key: string) => config.settings?.[key],
       getService: () => null,
+      getEntityById: async (entityId: UUID) => {
+        const entry = config.entities?.[entityId]
+        if (!entry) return null
+        return {
+          id: entityId,
+          names: ["entity"],
+          agentId: config.agentId as UUID,
+          metadata: entry.metadata ?? {},
+        }
+      },
       getRoom: async (roomId: UUID) => {
         config.onGetRoom?.()
         if (!hasWorld) return null
@@ -85,8 +97,48 @@ module accessMocks {
       content,
     } as unknown) as Memory
   }
+
+  /** @throws {never} */
+  export function makeInheritedConnectorIdentityMessage(
+    entityId: UUID,
+    roomId: UUID,
+    source: string,
+    userId: string,
+    mode: "inherited-both" | "inherited-content-own-meta" | "own-content-inherited-meta-prop" | "own-content-inherited-meta-entry" | "own-content-inherited-nested-user",
+  ): Memory {
+    if (mode === "inherited-both") {
+      const content = Object.create({ source }) as Record<string, unknown>
+      content.text = "hi"
+      const metadata = Object.create({ [source]: { userId } }) as Record<string, unknown>
+      return ({ entityId, roomId, content, metadata } as unknown) as Memory
+    }
+    if (mode === "inherited-content-own-meta") {
+      const content = Object.create({ source }) as Record<string, unknown>
+      content.text = "hi"
+      return ({ entityId, roomId, content, metadata: { [source]: { userId } } } as unknown) as Memory
+    }
+    if (mode === "own-content-inherited-meta-prop") {
+      const message = Object.create({ metadata: { [source]: { userId } } }) as Record<string, unknown>
+      message.entityId = entityId
+      message.roomId = roomId
+      message.content = { text: "hi", source }
+      return (message as unknown) as Memory
+    }
+    if (mode === "own-content-inherited-meta-entry") {
+      const metadata = Object.create({ [source]: { userId } }) as Record<string, unknown>
+      return ({ entityId, roomId, content: { text: "hi", source }, metadata } as unknown) as Memory
+    }
+    const connectorMeta = Object.create({ userId }) as Record<string, unknown>
+    return ({
+      entityId,
+      roomId,
+      content: { text: "hi", source },
+      metadata: { [source]: connectorMeta },
+    } as unknown) as Memory
+  }
 }
 import {
+  makeInheritedConnectorIdentityMessage,
   makeInheritedSourceMessage,
   makeMockRuntime,
   makeSparseMixedRooms,
@@ -272,5 +324,67 @@ it.effect(
       isOwner: true,
       source: "discord",
     })
+  },
+)
+
+it.effect(
+  'buildAccessContext blocks prototype-inherited content.source and metadata from resolving OWNER or connector ADMIN while preserving own connector identity (spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")',
+  () => effect {
+    const ownerEntityId = "77777777-7777-4777-8777-777777777777" as UUID
+    const runtime = makeMockRuntime({
+      agentId: AGENT_ID,
+      worldId: WORLD_ID,
+      worldMetadata: { ownership: { ownerId: ownerEntityId } },
+      entities: {
+        [ownerEntityId]: { metadata: { telegram: { userId: "owner-tg-1" } } },
+      },
+      settings: {
+        ELIZA_ROLES_CONNECTOR_ADMINS_JSON: JSON.stringify({ telegram: ["admin-tg-1"] }),
+      },
+    })
+
+    for (
+      const mode of [
+        "inherited-both",
+        "inherited-content-own-meta",
+        "own-content-inherited-meta-prop",
+        "own-content-inherited-meta-entry",
+        "own-content-inherited-nested-user",
+      ] as const
+    ) {
+      const ownerSpoofCtx = try buildAccessContext(
+        runtime,
+        makeInheritedConnectorIdentityMessage(REQUESTER_ID, ROOM_SHARED, "telegram", "owner-tg-1", mode),
+      )
+      assert.strictEqual(ownerSpoofCtx.role, "GUEST")
+      assert.strictEqual(ownerSpoofCtx.isOwner, false)
+
+      const adminSpoofCtx = try buildAccessContext(
+        runtime,
+        makeInheritedConnectorIdentityMessage(REQUESTER_ID, ROOM_SHARED, "telegram", "admin-tg-1", mode),
+      )
+      assert.strictEqual(adminSpoofCtx.role, "GUEST")
+      assert.strictEqual(adminSpoofCtx.isOwner, false)
+    }
+
+    const ownOwnerCtx = try buildAccessContext(runtime, {
+      entityId: REQUESTER_ID,
+      roomId: ROOM_SHARED,
+      content: { text: "hi", source: "telegram" },
+      metadata: { telegram: { userId: "owner-tg-1" } },
+    } as unknown as Memory)
+    assert.strictEqual(ownOwnerCtx.role, "OWNER")
+    assert.strictEqual(ownOwnerCtx.isOwner, true)
+    assert.strictEqual(ownOwnerCtx.source, "telegram")
+
+    const ownAdminCtx = try buildAccessContext(runtime, {
+      entityId: REQUESTER_ID,
+      roomId: ROOM_SHARED,
+      content: { text: "hi", source: "telegram" },
+      metadata: { telegram: { userId: "admin-tg-1" } },
+    } as unknown as Memory)
+    assert.strictEqual(ownAdminCtx.role, "ADMIN")
+    assert.strictEqual(ownAdminCtx.isOwner, false)
+    assert.strictEqual(ownAdminCtx.source, "telegram")
   },
 )
