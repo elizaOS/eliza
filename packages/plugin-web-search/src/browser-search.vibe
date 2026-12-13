@@ -157,7 +157,7 @@ function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "in
     if (
       !isRecord(frame) ||
       frame.complete !== true ||
-      typeof frame.frameId !== "number" ||
+      typeof frame.frameId !== "number" || !Number.isSafeInteger(frame.frameId) || frame.frameId < 0 ||
       typeof frame.url !== "string" ||
       typeof frame.title !== "string" ||
       typeof frame.text !== "string" ||
@@ -198,7 +198,7 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
   const links = new Map<string, { title: string; url: string }>()
   for (const element of page.elements) {
     const heading = element.heading?.trim()
-    if (!element.href || !heading) continue
+    if (!element.href || !heading || !/[\p{L}\p{N}]/u.test(heading)) continue
     let url = parseUrlSafe(element.href, page.url)
     if (!url) continue
     if ((url.protocol === "https:" || url.protocol === "http:") && isGoogleHost(url.hostname) && url.pathname === "/url") {
