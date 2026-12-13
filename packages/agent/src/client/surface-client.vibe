@@ -27,11 +27,14 @@ export error SurfaceProtocol { reason: string }
 export type SurfaceFailure = SurfaceTransport | SurfaceProtocol
 
 type Reply = { readonly result: unknown } | { readonly error: { readonly code: string; readonly message: string } }
-schema Connection { readonly connectionId: Schema.NonEmptyString }
-schema Command { readonly id: string; readonly sequence: Schema.Int; readonly effect: boolean; readonly expiresAt: Schema.Int; readonly input: Schema.Unknown }
+const Named = Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== ""))
+schema Connection { readonly connectionId: Named }
+schema Command { readonly id: Named; readonly sequence: Schema.Int; readonly effect: boolean; readonly expiresAt: Schema.Int; readonly input: Schema.Unknown }
 error HandlerRefused { cause: unknown }
 
-const Pulled = Schema.Struct({ command: Schema.NullOr(Command), cancellations: Schema.Array(Schema.String) })
+const Pulled = Schema.Struct({ command: Schema.NullOr(Command), cancellations: Schema.Array(Named) }).check(Schema.makeFilter((pulled) =>
+  new Set(pulled.cancellations).size === pulled.cancellations.length
+  && (pulled.command === null || !pulled.cancellations.includes(pulled.command.id))))
 const closeTimeoutMs = 3_000
 const errorCode = /^[A-Z_]{1,64}$/
 const maxMessageLength = 1024
@@ -130,6 +133,8 @@ effect function open(options: SurfaceClientOptions): Connection!SurfaceFailure {
 }
 
 export async function createSurfaceClient(options: SurfaceClientOptions): Promise<SurfaceClient> {
+  if (options.clientId.trim() === "" || !Number.isSafeInteger(options.epoch) || options.epoch < 0)
+    throw new SurfaceProtocol({ reason: "Invalid surface client identity" })
   const connection = await runPromise(open(options), { signal: options.signal })
   const ended = Deferred.makeUnsafe<void, SurfaceFailure>()
   const stop = () => {

@@ -1,0 +1,15 @@
+// spec/agent/surfaceChannel.md, "A pull hands over only the oldest command not yet handed over, and only one pull waits at a time"
+import { assert, it } from "@effect/vitest"
+import { createSurfaceClient } from "../src/client/surface-client.vibe"
+
+it.effect("a pulled command with a blank id or cancelled in its own pull is refused (spec/agent/surfaceChannel.md, 'A pull hands over only the oldest command not yet handed over, and only one pull waits at a time')", () =>
+  effect {
+    const clientOf = (pulled: unknown) => createSurfaceClient({ clientId: "screen-1", epoch: 1, handleCommand: async () => ({}), request: async (path: string) => path === "/api/surface/connect" ? { connectionId: "c1" } : path === "/api/surface/pull" ? pulled : {} } as never)
+    const command = { id: "cmd-1", sequence: 1, effect: false, expiresAt: Date.now() + 60000, input: {} }
+    const blank = try promise(() => clientOf({ command: { ...command, id: " " }, cancellations: [] }))
+    const blankFailed = try flip(tryPromise(() => blank.completion))
+    assert.strictEqual(blankFailed.cause !== undefined, true)
+    const cancelled = try promise(() => clientOf({ command, cancellations: ["cmd-1"] }))
+    const cancelledFailed = try flip(tryPromise(() => cancelled.completion))
+    assert.strictEqual(cancelledFailed.cause !== undefined, true)
+  })
