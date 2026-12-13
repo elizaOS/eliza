@@ -318,4 +318,117 @@ describe('post-delivery-task-tracker ownership, boundary, and error-reporting in
       await lease.release()
     }
   })
+
+  it("rejects or ignores whitespace-only roomIds in explicit tracking, delivery settlement, and ambient ownership paths", async () => {
+    const { runtime, roomHandlerQueue } = await makeRuntimeAsync({ asyncContext: "auto" })
+    const spaceLease = await roomHandlerQueue.acquire(" ")
+    const tabLease = await roomHandlerQueue.acquire("\t\n ")
+    let executed = 0
+    let deliverCalled = false
+
+    try {
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "whitespace-explicit-space",
+            async () => {
+              executed += 1
+            },
+            { kind: "room-state", roomId: " ", roomHandlerLease: spaceLease },
+          ),
+        "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
+      )
+
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "whitespace-explicit-tabs",
+            async () => {
+              executed += 1
+            },
+            { kind: "room-state", roomId: "\t\n ", roomHandlerLease: tabLease },
+          ),
+        "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
+      )
+
+      await expectAsyncElizaErrorCode(
+        () =>
+          withRoomDeliverySettlement(runtime, " ", spaceLease, async () => {
+            deliverCalled = true
+            return "bad"
+          }),
+        "POST_DELIVERY_SETTLEMENT_LEASE_MISMATCH",
+      )
+
+      await expectAsyncElizaErrorCode(
+        () =>
+          withRoomDeliverySettlement(runtime, "\t\n ", tabLease, async () => {
+            deliverCalled = true
+            return "bad"
+          }),
+        "POST_DELIVERY_SETTLEMENT_LEASE_MISMATCH",
+      )
+
+      assert.strictEqual(executed, 0)
+      assert.strictEqual(deliverCalled, false)
+      assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 0)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, " "), 0)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, "\t\n "), 0)
+    } finally {
+      await spaceLease.release()
+      await tabLease.release()
+    }
+
+    const ambientGate = Promise.withResolvers<void>()
+    let observedDuringAmbient: { total: number; room: number } | undefined
+    await roomHandlerQueue.withLease(" ", async () => {
+      const pending = trackPostDeliveryTask(
+        runtime,
+        "ambient-whitespace-room",
+        async () => {
+          executed += 1
+          await ambientGate.promise
+        },
+        { kind: "room-state" },
+      )
+      observedDuringAmbient = {
+        total: pendingPostDeliveryTaskCount(runtime),
+        room: pendingRoomPostDeliveryTaskCount(runtime, " "),
+      }
+      ambientGate.resolve()
+      await pending
+    })
+    assert.deepStrictEqual(observedDuringAmbient, { total: 1, room: 0 })
+    assert.strictEqual(executed, 1)
+    assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 0)
+    assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, " "), 0)
+
+    const strictAmbientRuntime = {
+      agentId: runtime.agentId,
+      reportError: runtime.reportError,
+      roomHandlerQueue: {
+        currentOwnership: () => ({ roomId: "   ", lease: { release: async () => {} } }),
+        currentLease: () => undefined,
+        ownsLease: () => false,
+        requiresExplicitOwnership: () => true,
+      },
+    } as unknown as typeof runtime
+    await expectSyncElizaErrorCode(
+      () =>
+        trackPostDeliveryTask(
+          strictAmbientRuntime,
+          "strict-ambient-whitespace",
+          async () => {
+            executed += 1
+          },
+          { kind: "room-state" },
+        ),
+      "POST_DELIVERY_ROOM_OWNERSHIP_REQUIRED",
+    )
+    assert.strictEqual(executed, 1)
+    assert.strictEqual(pendingPostDeliveryTaskCount(strictAmbientRuntime), 0)
+    assert.strictEqual(pendingRoomPostDeliveryTaskCount(strictAmbientRuntime, "   "), 0)
+  })
 })

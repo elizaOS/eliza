@@ -38,6 +38,10 @@ const quarantineByRuntime = new WeakMap<object, { reason: string }>()
 const deliveryByRuntimeRoom = new WeakMap<object, Map<string, RoomDeliverySettlement>>()
 const POST_DELIVERY_QUARANTINE_REASON = "post-delivery drain was cancelled"
 
+function isNonBlankRoomId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
 function leaseMismatch(): ElizaError {
   return new ElizaError("Delivery settlement requires the live room owner", {
     code: "POST_DELIVERY_SETTLEMENT_LEASE_MISMATCH",
@@ -75,7 +79,7 @@ effect function withRoomDeliverySettlement<T>(
   lease: RoomHandlerLease,
   deliver: () => Promise<T>,
 ) {
-  if (typeof roomId !== "string" || roomId.length === 0 || !runtime.roomHandlerQueue?.ownsLease(roomId, lease)) {
+  if (!isNonBlankRoomId(roomId) || !runtime.roomHandlerQueue?.ownsLease(roomId, lease)) {
     throw leaseMismatch()
   }
   if (deliveryByRuntimeRoom.get(runtime)?.has(roomId)) {
@@ -169,7 +173,7 @@ export effect function trackPostDeliveryTask(
   const hasExplicitLease = explicitLease !== undefined
   if (
     hasExplicitRoom !== hasExplicitLease
-    || (hasExplicitRoom && (typeof explicitRoomId !== "string" || explicitRoomId.length === 0))
+    || (hasExplicitRoom && !isNonBlankRoomId(explicitRoomId))
   ) {
     throw new ElizaError("Room-state post-delivery ownership requires both room and lease", {
       code: "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
@@ -186,7 +190,7 @@ export effect function trackPostDeliveryTask(
     ? runtime.roomHandlerQueue?.currentOwnership()?.roomId
     : undefined
   const roomId = options.kind === "room-state"
-    ? (explicitRoomId ?? (typeof ambientRoomId === "string" && ambientRoomId.length > 0 ? ambientRoomId : undefined))
+    ? (explicitRoomId ?? (isNonBlankRoomId(ambientRoomId) ? ambientRoomId : undefined))
     : undefined
   if (options.kind === "room-state" && !roomId && runtime.roomHandlerQueue?.requiresExplicitOwnership()) {
     throw new ElizaError("Room-state post-delivery work requires explicit ownership in this runtime", {
