@@ -40,7 +40,7 @@ const imageDigests = Schema.Struct({ vbmeta: hex, vbmeta_system: hex, vbmeta_ven
 const file = Schema.Struct({ file: label, sha256: hex, sizeBytes: Schema.optionalKey(bytes) })
 const nullable = Schema.optionalKey(Schema.NullOr(Schema.String))
 const keyDigests = Schema.Record(Schema.String.check(Schema.isPattern(keyName)), hex)
-const publicProperty = Schema.String.check(Schema.isPattern(/^(?!.*(?:password|passphrase|private[-_.]?key|credential|secret))[A-Za-z0-9._-]+$/i))
+const publicProperty = Schema.String.check(Schema.isPattern(/^(?!.*(?:password|passphrase|private[-_.]?key|credential|secret|token|api[-_.]?key|auth|bearer|session|cookie|signing[-_.]?key))[A-Za-z0-9._-]+$/i))
 const publicProperties = Schema.Record(publicProperty, Schema.String)
 const artifact = Schema.Struct({ file: label, sha256: hex, sizeBytes: Schema.optionalKey(bytes), type: Schema.Literals(["full", "incremental"]),
   incrementalFrom: Schema.NullOr(file) })
