@@ -37,7 +37,7 @@ export effect function setGmailReadState(client: GmailReadStateClient, grantId: 
   if (receipt.requestId !== requestId || receipt.kind !== kind) throw mismatch()
   const result = receipt.providerResult
   if (receipt.state !== "succeeded" || result === null || result.messageId !== input.messageId || result.unread !== input.unread) return null
-  return { unread: input.unread, historyId: typeof result.historyId === "string" ? result.historyId : null }
+  return { unread: input.unread, historyId: typeof result.historyId === "string" && result.historyId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? result.historyId : null }
 }
 
 export interface MailReadStateGuard {

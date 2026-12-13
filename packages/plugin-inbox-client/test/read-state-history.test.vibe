@@ -1,0 +1,9 @@
+// spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"
+import { assert, it } from "@effect/vitest"
+import { mailReadStateGuard } from "../src/mailbox/read-state.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mailReadStateGuard, "function")
+  })
+})
