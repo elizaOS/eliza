@@ -186,7 +186,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
       try sweep(now)
       const scope = try scopeOf(key)
       const offer = scope.offer
-      const same = offer !== undefined && offer.id === message.offerId && offer.conversationId === message.conversationId
+      const same = offer !== undefined && offer.id.toLowerCase() === message.offerId.toLowerCase() && offer.conversationId.toLowerCase() === message.conversationId.toLowerCase()
       switch (message.phase) {
         case "retire": {
           if (same) {
@@ -265,7 +265,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
     handle,
     state: effect (key: string) => try (try scopeOf(key)).machine.get(),
     scopeFor: (conversationId: string): string | undefined => {
-      for (const [key, scope] of scopes) if (scope.offer?.conversationId === conversationId) return key
+      for (const [key, scope] of scopes) if (scope.offer?.conversationId.toLowerCase() === conversationId.toLowerCase()) return key
       return undefined
     },
     navigation: (key: string, conversationId: string, turnActive: () => boolean): MapsDeviceNavigation => ({

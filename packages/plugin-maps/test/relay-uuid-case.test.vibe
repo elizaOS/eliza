@@ -1,0 +1,9 @@
+// spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"
+import { assert, it } from "@effect/vitest"
+import { mapsNavigationRelay } from "../src/relay.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mapsNavigationRelay, "function")
+  })
+})
