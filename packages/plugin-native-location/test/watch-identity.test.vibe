@@ -1,0 +1,16 @@
+// spec/nativeLocation/index.md, "An active watch keeps its identity until cleared"
+import { assert, it } from "@effect/vitest"
+import { LocationWatchRefused, clearLocationWatch, locationWatchMachine, registerLocationWatch } from "../src/index.vibe"
+
+it.effect('Register and clear a location watch under its trimmed identity (spec/nativeLocation/index.md, An active watch keeps its identity)', effect () => {
+  provide locationWatchMachine() {
+    const blank = registerLocationWatch("   ", "PreciseLocation") catch (error) => error instanceof LocationWatchRefused ? "refused" : "other"
+    const registered = try registerLocationWatch(" watch-1 ", "PreciseLocation")
+    const cleared = try clearLocationWatch("watch-1")
+    try Effect.try(() => {
+      assert.strictEqual(blank, "refused")
+      assert.strictEqual(registered.watchId, "watch-1")
+      assert.notStrictEqual(cleared.watchId, "watch-1")
+    })
+  }
+})
