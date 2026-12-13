@@ -244,8 +244,8 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
 
   function calendarNumber(source: Source, calendarId: string): number {
     if (source === "Google") return 0
-    const own = Number(calendarId)
-    if (Number.isInteger(own) && own > 0) return own
+    const own = /^[1-9]\d*$/.test(calendarId) ? Number(calendarId) : Number.NaN
+    if (Number.isSafeInteger(own) && own > 0) return own
     const known = calendars.get(calendarId)
     if (known !== undefined) return known
     const made = 1_000_000 + calendars.size
