@@ -1,0 +1,13 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { clockWords, dayWords, instantWords, nextOccurrence } from "../src/when.vibe"
+
+it.effect("regression", effect () => {
+  const clock = clockWords(Number.NaN, "UTC")
+  const instant = instantWords(Number.POSITIVE_INFINITY, "UTC")
+  const day = dayWords("2026-02-30")
+  const once = nextOccurrence({ kind: "once", at: 5000.5 }, 1000, () => undefined)
+  try Effect.try(() => {
+    assert.deepStrictEqual([clock, instant, day, once], ["an unreadable time", "an unreadable time", "2026-02-30", undefined])
+  })
+})

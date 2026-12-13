@@ -41,17 +41,22 @@ export function askedDay(named: string | undefined, now: number, timeZone: strin
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === named ? named : today
 }
 
+function instantFallback(at: number): string {
+  return Number.isFinite(at) && Math.abs(at) <= 8_640_000_000_000_000 ? new Date(at).toISOString() : "an unreadable time"
+}
+
 export function clockWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? instantFallback(at)
 }
 
 export function instantWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? instantFallback(at)
 }
 
 export function dayWords(day: string): string {
   const at = Date.parse(`${day}T12:00:00Z`)
-  return Number.isFinite(at) ? formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day : day
+  if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) return day
+  return formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day
 }
 
 function following(nextCron: NextCron, expression: string, after: number, timeZone: string, before = Number.POSITIVE_INFINITY): number | undefined {
@@ -66,7 +71,7 @@ function following(nextCron: NextCron, expression: string, after: number, timeZo
 export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCron): number | undefined {
   switch (schedule.kind) {
     case "cron": return following(nextCron, schedule.expression, now, schedule.timeZone)
-    case "once": return schedule.at > now ? schedule.at : undefined
+    case "once": return Number.isSafeInteger(schedule.at) && Number.isSafeInteger(now) && schedule.at > now ? schedule.at : undefined
     case "event":
     case "manual": return undefined
   }
