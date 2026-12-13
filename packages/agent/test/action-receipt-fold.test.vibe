@@ -1,0 +1,10 @@
+// spec/agent/conversation/planning.md, "A direct request to open an app gets one receipt before planning"
+import { assert, it } from "@effect/vitest"
+import { appOpenAcknowledgment } from "../src/conversation/action-receipt.vibe"
+
+it.effect("an app named in decomposed form is recognized (spec/agent/conversation/planning.md, 'A direct request to open an app gets one receipt before planning')", () =>
+  effect {
+    assert.strictEqual(appOpenAcknowledgment("open Café   Corner", ["cafe\u0301 corner"]), "Sure.")
+    assert.strictEqual(appOpenAcknowledgment("open O\u2019Brien", ["o'brien"]), "Sure.")
+    assert.isUndefined(appOpenAcknowledgment("open nowhere", ["cafe\u0301 corner"]))
+  })

@@ -14,11 +14,12 @@ export function appOpenAcknowledgment(text: string, viewNames: Iterable<string>)
   const request = appOpen.exec(text.trim())
   if (request === null) return undefined
   const [, verb, article, target, app] = request
-  const name = target.trim().toLowerCase()
-  const nameWithArticle = article === undefined ? name : `${article.toLowerCase()} ${name}`
+  const fold = (value: string) => value.normalize("NFC").replace(/\u2019/g, "'").replace(/\s+/g, " ").trim().toLowerCase()
+  const name = fold(target)
+  const nameWithArticle = article === undefined ? name : `${fold(article)} ${name}`
   const names = [name, nameWithArticle]
   if (app !== undefined) names.push(`${name} app`, `${nameWithArticle} app`)
   const explicitApp = app !== undefined && /^(?:open(?: up)?|launch)$/iu.test(verb) && appName.test(name) && !anotherInstruction.test(name)
-  const recognized = explicitApp || Array.from(viewNames).some((view) => names.includes(view.trim().toLowerCase()))
+  const recognized = explicitApp || Array.from(viewNames).some((view) => names.includes(fold(view)))
   return acknowledgeAppRequest(recognized, asksForQuietActions(text)) ? "Sure." : undefined
 }
