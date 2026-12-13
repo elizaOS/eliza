@@ -304,6 +304,7 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const before = try itemNamed(book, idOf(input))
       const completed = try book.store.change((document, now) => completeItem(document, now, idOf(input), book.timeZone))
       if (completed === undefined || before === undefined) return missing("reminder_not_found")
+      if (completed.outcome === "AlreadyCompleted") return try withSnapshot(book, 200, { item: completed.item, nextItem: null })
       try book.store.stash(before)
       const followed = try followTask(book, before, completed.item)
       if (!followed.followed) return conflict("scheduled_task_kept")

@@ -1,5 +1,5 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"; spec/reminders/lists.md, "Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
-import { completion, defaultListId, itemKept, listAfterDelete, mayDeleteList, type ListRemoval } from "../gen/reminders__lists.effect.vibe"
+import { completion, defaultListId, itemKept, listAfterDelete, mayDeleteList, type Completion, type ListRemoval } from "../gen/reminders__lists.effect.vibe"
 import { nextOccurrence, validDate, type CivilDate, type Repeat } from "../gen/reminders__recurrence.effect.vibe"
 import type {
   ReminderItem, ReminderList, ReminderListColor, ReminderListIcon, ReminderPriority, ReminderRecurrence, ReminderSubtask, RemindersSnapshot,
@@ -323,6 +323,7 @@ export function updateItem(document: RemindersSnapshot, now: number, id: string,
 }
 
 export interface Completed {
+  readonly outcome: Completion
   readonly item: ReminderItem
   readonly nextItem: ReminderItem | null
 }
@@ -332,16 +333,17 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
   if (existing === undefined) return unchanged(undefined)
   const repeats = existing.recurrence !== "none" && existing.dueDate !== null
   const next = repeats ? nextFutureOccurrence(existing, now, timeZone) : undefined
+  const outcome = completion(existing.completed, repeats, next !== undefined)
   const dueAtMs = dueInstant(existing, timeZone)
   const history = dueAtMs === null ? existing.history : [
     ...(existing.history ?? []), { revision: existing.revision, dueAtMs, completedAtMs: now, ...(next !== undefined && next.skippedDates > 0 ? { skippedDates: next.skippedDates } : {}) },
   ].slice(-historyLimit)
   const settled = (item: ReminderItem, nextItem: ReminderItem | null): Changed<Completed> => ({
-    next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? item : entry) }), value: { item, nextItem },
+    next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? item : entry) }), value: { outcome, item, nextItem },
   })
-  switch (completion(existing.completed, repeats, next !== undefined)) {
+  switch (outcome) {
     case "AlreadyCompleted":
-      return unchanged({ item: existing, nextItem: null })
+      return unchanged({ outcome, item: existing, nextItem: null })
     case "CompletionRefused":
       return unchanged(undefined)
     case "AdvanceToNext": {
