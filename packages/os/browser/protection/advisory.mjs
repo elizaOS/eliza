@@ -45,6 +45,10 @@ export function renderProtectionAdvisory(state) {
   words.append(title, detail);
   const button = document.createElement("button");
   button.type = "button";
+  for (const element of [words, button]) {
+    element.dataset.story = 'spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded"';
+    element.dataset.quint = "pageAdvice";
+  }
   let current = state;
   let advice = "";
   let failed = false;
@@ -352,7 +356,16 @@ export function createProtectionAdvisory(
     if (message.marked) acknowledgements.set(origin, shown.evidence);
     else acknowledgements.delete(origin);
     const tabId = sender.tab.id;
-    void show(tabId, sender.url).then(
+    const render = show(tabId, sender.url);
+    const ticket = tickets.get(tabId);
+    const refuse = async () => {
+      rollback();
+      if (epoch === revision && tickets.get(tabId) === ticket) {
+        await show(tabId, sender.url).catch(() => undefined);
+      }
+      respond({ accepted: false });
+    };
+    void render.then(
       (drawn) => {
         if (
           drawn === true &&
@@ -366,14 +379,9 @@ export function createProtectionAdvisory(
           respond({ accepted: true });
           return;
         }
-        rollback();
-        respond({ accepted: false });
+        return refuse();
       },
-      () => {
-        rollback();
-        displays.delete(tabId);
-        respond({ accepted: false });
-      },
+      refuse,
     );
     return true;
   });

@@ -1,6 +1,7 @@
 // spec/os/browser/protection.md, "A page shows look-alike advice always, unscanned advice only as the build chose, and a mark only for the same finding and a bound owner"
+import { chromium } from "playwright";
 import { describe, expect, it } from "vitest";
-import { createProtectionAdvisory } from "../browser/protection/advisory.mjs";
+import { createProtectionAdvisory, renderProtectionAdvisory } from "../browser/protection/advisory.mjs";
 
 type MessageListener = (
   message: unknown,
@@ -139,6 +140,10 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
     const reply = await ackTab1(harness, initial.nonce, true);
     expect(reply).toEqual({ accepted: false });
     expect(harness.drawnByTab.get(2)?.length ?? 0).toBe(tab2CountBefore);
+    const retry = harness.drawnByTab.get(1)?.at(-1) as { nonce: string; marked: boolean };
+    expect(retry.marked).toBe(false);
+    expect(retry.nonce).not.toBe(initial.nonce);
+    expect(await ackTab1(harness, initial.nonce)).toBeUndefined();
 
     await harness.advisory.refreshAll();
     const afterRefresh = harness.drawnByTab.get(1)?.at(-1) as { marked: boolean };
@@ -183,6 +188,65 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
     expect(ackReply).toEqual({ accepted: false });
     const latest = harness.drawnByTab.get(1)?.at(-1) as { marked: boolean };
     expect(latest.marked).toBe(false);
+  });
+
+  it('Mark and undo the visible advice as its owner (spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded")', async () => {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const url = "https://shop.example.test/";
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Shop</title>" }));
+      await page.goto(url);
+      let rejectRender = false;
+      const harness = makeAdvisoryHarness({
+        tabs: [{ id: 1, url }],
+        onExecuteScript: async ({ target, args }) => {
+          if (rejectRender) {
+            rejectRender = false;
+            return [];
+          }
+          await page.evaluate(renderProtectionAdvisory, args[0]);
+          return [{ frameId: 0, documentId: target.documentIds[0] }];
+        },
+      });
+      await page.exposeFunction("sendCommand", (message: unknown) => harness.sendMessage(message, {
+        id: harness.extensionId, frameId: 0, tab: { id: 1 }, documentId: "doc-1", url,
+      }));
+      await page.evaluate(() => {
+        const sendMessage: unknown = Reflect.get(globalThis, "sendCommand");
+        if (typeof sendMessage !== "function") throw Error("Missing advisory boundary");
+        Object.assign(globalThis, { chrome: { runtime: { sendMessage } } });
+      });
+      await harness.advisory.refreshAll();
+      const control = await page.evaluateHandle(() => {
+        const advisory: unknown = Reflect.get(globalThis, "__elizaProtectionAdvisory");
+        if (!advisory || typeof advisory !== "object" || !("shadow" in advisory)) throw Error("Missing advisory");
+        const { shadow } = advisory;
+        if (!(shadow instanceof ShadowRoot)) throw Error("Missing advisory");
+        const link = `[data-story='spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded"'][data-quint="pageAdvice"]`;
+        const button = shadow.querySelector("button" + link);
+        if (!(button instanceof HTMLButtonElement) || !shadow.querySelector('[role="status"]' + link)) throw Error("Missing linked advice");
+        return button;
+      });
+      const status = () => control.evaluate((button) => button.parentElement?.querySelector('[role="status"]')?.textContent);
+      expect(await control.isDisabled()).toBe(true);
+      await harness.advisory.setOwner("acct-1");
+      expect(await control.innerText()).toBe("Mark as not suspicious");
+      rejectRender = true;
+      await control.click();
+      await expect.poll(status).toContain("That choice could not be saved");
+      expect(await control.innerText()).toBe("Mark as not suspicious");
+      await control.click();
+      await expect.poll(() => control.innerText()).toBe("Undo");
+      expect(await status()).toContain("Marked as not suspicious");
+      await control.click();
+      await expect.poll(() => control.innerText()).toBe("Mark as not suspicious");
+      expect(await status()).toContain("Protection lists are unavailable");
+      await harness.advisory.setOwner(null);
+      expect(await control.isDisabled()).toBe(true);
+    } finally {
+      await browser.close();
+    }
   });
 
   it("commits valid acknowledgements to other tabs and rolls back failed undo renders", async () => {
