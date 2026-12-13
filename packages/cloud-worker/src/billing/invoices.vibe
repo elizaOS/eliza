@@ -171,6 +171,16 @@ function issued(invoice: ProviderInvoiceRead): InvoiceStatus | undefined {
   return invoice.status === null || invoice.status === "draft" ? undefined : invoice.status
 }
 
+export function invoiceCursorProblem(hasMore: boolean, lastId: string | undefined): string | undefined {
+  return !hasMore || (lastId !== undefined && invoiceIdPattern.test(lastId)) ? undefined : "the provider page names no invoice to page from"
+}
+
+export function invoiceLineTextProblem(lines: ReadonlyArray<{ readonly description?: string | null }>): string | undefined {
+  return lines.some((line) => line.description !== undefined && line.description !== null &&
+    (line.description.length > 2000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(line.description)))
+    ? "the provider invoice line does not read whole" : undefined
+}
+
 function pageLimit(query: URLSearchParams): number | undefined {
   const given = query.get("limit")
   if (given === null) return invoicePageDefault
@@ -197,6 +207,7 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
   })
   const last = listed.data.at(-1)
+  if (invoiceCursorProblem(listed.has_more, last?.id) !== undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
   return { invoices, nextCursor: listed.has_more && last !== undefined ? last.id : null }
 }
 
