@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { pushCanvasUi, resetCanvasUi, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("pushing and resetting past padding act on the named canvas", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const calls: string[] = []
+  const port = {
+    a2uiPush: async () => { calls.push("a2uiPush") },
+    a2uiReset: async () => { calls.push("a2uiReset") },
+  }
+  try pushCanvasUi({ frame, canvasId: " drawing ", options: { jsonl: "{}" } }, port as never)
+  try resetCanvasUi({ frame, canvasId: " drawing " }, port as never)
+  try Effect.try(() => assert.deepStrictEqual(calls, ["a2uiPush", "a2uiReset"]))
+})

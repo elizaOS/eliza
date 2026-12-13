@@ -112,7 +112,8 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
 }
 
 export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: string; options: A2UIPushOptions }, port: CanvasPlugin = Canvas) {
-  const { frame, canvasId, options } = input
+  const { frame, options } = input
+  const canvasId = input.canvasId.trim()
   if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "PushCanvasUi" })
   }
@@ -120,7 +121,8 @@ export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: strin
 }
 
 export effect function resetCanvasUi(input: { frame: CanvasFrame; canvasId: string }, port: CanvasPlugin = Canvas) {
-  const { frame, canvasId } = input
+  const { frame } = input
+  const canvasId = input.canvasId.trim()
   if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ResetCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ResetCanvasUi" })
   }
