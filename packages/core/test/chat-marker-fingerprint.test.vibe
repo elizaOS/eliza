@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { readDurableConversationChatMarker } from "../src/conversation-chat-marker.vibe"
+
+it.effect("an upper-case fingerprint is the same marker, read back lower-case (spec/core/protocols.md, 'A store holds only values of the version it declares')", () =>
+  effect {
+    const marker = readDurableConversationChatMarker({ version: 1, scope: "room", clientMessageId: "m1", fingerprint: "A".repeat(64) })
+    assert.strictEqual(marker?.fingerprint, "a".repeat(64))
+  })
