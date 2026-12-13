@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+it.effect("no approved join is asked of a device that cannot do one", effect () => {
+  const asked: string[] = []
+  const device = {
+    getCapabilities: async () => ({ sdk: 29, approvedJoin: false, internetPanel: false }),
+    addNetworkWithApproval: async () => { asked.push("add"); return { status: "connected" } },
+    openInternetPanel: async () => { asked.push("panel"); return "Opened" },
+    getConnectivity: async () => ({ online: false, validated: false, captivePortal: false, ssid: null }),
+  }
+  const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(asked, [])
+    assert.strictEqual(joined.report, "WifiNotJoined")
+  })
+})
