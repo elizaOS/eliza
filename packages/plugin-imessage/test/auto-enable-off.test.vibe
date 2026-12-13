@@ -1,0 +1,11 @@
+// spec/imessage/index.md, "Story: Read and reply to my iMessages"
+import { assert, it } from "@effect/vitest"
+import { shouldEnableIMessage } from "../src/accounts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "off" }, config: {} } as never), false)
+    assert.strictEqual(shouldEnableIMessage({ env: {}, config: { connectors: { imessage: { enabled: "false" } } } } as never), false)
+    assert.strictEqual(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "true" }, config: {} } as never), true)
+  })
+})

@@ -75,7 +75,7 @@ export interface IMessageAutoEnableContext {
 
 function isFalseFlag(value: string | undefined): boolean {
   const normalized = value?.trim().toLowerCase()
-  return normalized === "0" || normalized === "false" || normalized === "no"
+  return normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off"
 }
 
 export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {
@@ -90,7 +90,9 @@ export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {
       entry !== null &&
       typeof entry === "object" &&
       !Array.isArray(entry) &&
-      (entry as Record<string, unknown>).enabled !== false,
+      !((entry as Record<string, unknown>).enabled === false || (entry as Record<string, unknown>).enabled === 0
+        || (typeof (entry as Record<string, unknown>).enabled === "string"
+          && ["false", "0", "no", "off"].includes(((entry as Record<string, unknown>).enabled as string).trim().toLowerCase()))),
   )
   return Boolean(configured)
 }
