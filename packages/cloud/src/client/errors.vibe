@@ -53,7 +53,7 @@ function timeOf(value: unknown): Millis {
 function refusalOf(text: string): RefusalRead | undefined {
   let body: unknown
   try {
-    body = JSON.parse(text)
+    body = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text)
   } catch {
     return undefined
   }

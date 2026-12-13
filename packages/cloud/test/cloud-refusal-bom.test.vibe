@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { readCloudError } from "../src/client/errors.vibe"
+
+it.effect("a BOM does not hide a refusal code (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () =>
+  effect {
+    const answer = (text: string) => ({ status: 429, headers: { get: () => null }, text: async () => text })
+    const plain = try promise(() => readCloudError(answer(JSON.stringify({ error: "rate_limited", retryAt: 61000 })) as never, 1000))
+    const marked = try promise(() => readCloudError(answer("\uFEFF" + JSON.stringify({ error: "rate_limited", retryAt: 61000 })) as never, 1000))
+    assert.deepStrictEqual(marked.failure, plain.failure)
+  })
