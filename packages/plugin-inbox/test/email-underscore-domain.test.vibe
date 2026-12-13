@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractAsciiEmailAddress } from "../src/inbox/email-address.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractAsciiEmailAddress("a@example.co_m"), null)
+    assert.strictEqual(extractAsciiEmailAddress("a@example.com"), "a@example.com")
+  })
+})
