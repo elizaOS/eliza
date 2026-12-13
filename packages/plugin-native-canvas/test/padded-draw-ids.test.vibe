@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { drawCanvasLayer, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("drawing named past padding reaches the canvas and layer trimmed", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const sent: string[] = []
+  const port = {
+    getLayers: async ({ canvasId }: { canvasId: string }) => {
+      sent.push(`layers:${canvasId}`)
+      return { layers: [{ id: " fg ", visible: true, opacity: 1, zIndex: 0 }] }
+    },
+    drawBatch: async ({ canvasId, commands }: { canvasId: string; commands: readonly { args: { drawOptions?: { layerId?: string } } }[] }) => {
+      sent.push(`draw:${canvasId}:${commands[0]?.args.drawOptions?.layerId ?? ""}`)
+    },
+  }
+  try drawCanvasLayer({
+    frame, canvasId: " drawing ", layerId: " fg ",
+    commands: [{ type: "rect", args: { rect: { x: 0, y: 0, width: 10, height: 10 }, drawOptions: { layerId: " fg " } } }],
+  }, port as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(sent, ["layers:drawing", "draw:drawing:fg"])
+  })
+})
