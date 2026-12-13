@@ -9,5 +9,13 @@ it.effect("a running digest hex can be read more than once", effect () => {
     const first = digest.hex()
     assert.strictEqual(first, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     assert.strictEqual(digest.hex(), first)
+    let threw = false
+    try {
+      digest.update(new TextEncoder().encode("more"))
+    } catch {
+      threw = true
+    }
+    assert.isTrue(threw)
+    assert.strictEqual(digest.hex(), first)
   })
 })

@@ -13,7 +13,10 @@ module node {
     const hash = createHash("sha256")
     let finished: string | undefined
     return {
-      update: (bytes) => { if (finished === undefined) hash.update(bytes) },
+      update: (bytes) => {
+        if (finished !== undefined) throw new Error("cannot update a digest after its hex has been read")
+        hash.update(bytes)
+      },
       hex: () => {
         finished ??= hash.digest("hex")
         return finished
