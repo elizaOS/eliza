@@ -128,12 +128,13 @@ export const MapsSettings = Schema.Union([
   Schema.Struct({ provider: Schema.Literal("none") }),
 ]);
 
+export const EntitlementCoordinate = pattern(/^[A-Za-z0-9_-]{42}[AQgw]$/);
 export const EntitlementKey = Schema.Struct({
   kid: Identifier,
   kty: Schema.Literal("EC"),
   crv: Schema.Literal("P-256"),
-  x: pattern(/^[A-Za-z0-9_-]{43}$/),
-  y: pattern(/^[A-Za-z0-9_-]{43}$/),
+  x: EntitlementCoordinate,
+  y: EntitlementCoordinate,
 });
 
 export const EntitlementSettings = Schema.Struct({

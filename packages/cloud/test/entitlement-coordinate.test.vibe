@@ -1,0 +1,10 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { EntitlementCoordinate } from "../src/profile/profile.schema.ts"
+
+it("a coordinate with non-canonical trailing bits is refused and a canonical one stands (spec/cloud/deployment.md, 'Story: Configure a deployment from one reviewed profile')", () => {
+    assert.isTrue(Schema.is(EntitlementCoordinate)("A".repeat(43)))
+    assert.isFalse(Schema.is(EntitlementCoordinate)("A".repeat(42) + "B"))
+    assert.isFalse(Schema.is(EntitlementCoordinate)("A".repeat(42)))
+})
