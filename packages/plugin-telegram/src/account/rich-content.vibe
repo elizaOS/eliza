@@ -38,7 +38,9 @@ export function validateSafeLinkUrl(raw: string | undefined): string | undefined
 }
 
 export function decodeBotCallbackData(encoded: string): Uint8Array | undefined {
-  const decoded = Base64.decode(encoded)
+  const written = encoded.trim().replace(/-/gu, "+").replace(/_/gu, "/")
+  const padded = written + "=".repeat((4 - written.length % 4) % 4)
+  const decoded = Base64.decode(padded)
   if (!Result.isSuccess(decoded)) return undefined
   const bytes = decoded.success
   if (bytes.length === 0 || bytes.length > maxCallbackBytes) return undefined

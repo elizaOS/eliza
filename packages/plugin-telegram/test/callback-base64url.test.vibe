@@ -1,0 +1,10 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { decodeBotCallbackData } from "../src/account/rich-content.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual([...(decodeBotCallbackData("-_8") ?? [])], [251, 255])
+    assert.deepStrictEqual([...(decodeBotCallbackData("aGk=") ?? [])], [104, 105])
+  })
+})
