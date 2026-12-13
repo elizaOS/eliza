@@ -1,9 +1,18 @@
 // spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"
 import { assert, it } from "@effect/vitest"
-import { PtySessionStore } from "../src/session-store.vibe"
+import { ptyIdleMs, ptyReadCursor, PtySessionStore } from "../src/session-store.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    assert.strictEqual(ptyReadCursor(Number.NaN), 0)
+    assert.strictEqual(ptyReadCursor(-1), 0)
+    assert.strictEqual(ptyReadCursor(1.5), 1)
+    assert.strictEqual(ptyReadCursor(undefined), 0)
+    assert.strictEqual(ptyIdleMs(Number.NaN, 1_500), 200)
+    assert.strictEqual(ptyIdleMs(Number.POSITIVE_INFINITY, 1_500), 200)
+    assert.strictEqual(ptyIdleMs(0, 1_500), 200)
+    assert.strictEqual(ptyIdleMs(50, 1_500), 50)
+    assert.strictEqual(ptyIdleMs(5_000, 1_500), 1_500)
     assert.strictEqual(typeof PtySessionStore, "function")
   })
 })

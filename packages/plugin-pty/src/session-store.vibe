@@ -31,6 +31,14 @@ export function scheduleEffectTimer(delayMs: number, run: () => void): PtyTimerH
   }
 }
 
+export function ptyReadCursor(cursor: number | undefined): number {
+  return cursor !== undefined && Number.isFinite(cursor) && cursor > 0 ? Math.floor(cursor) : 0
+}
+
+export function ptyIdleMs(idleMs: number | undefined, waitMs: number): number {
+  return Math.max(10, Math.min(waitMs, idleMs !== undefined && Number.isFinite(idleMs) && idleMs > 0 ? idleMs : 200))
+}
+
 export function formatBoundedTail(
   text: string,
   maxChars = 16_000,
@@ -84,7 +92,7 @@ module node {
   import { bunTruePtySpawn, isBunRuntime } from "./bun-pty-spawn.vibe"
   import { spawnWithCredentials } from "./child-environment.egress.vibe"
   import { routeOperator, type StoreDriver } from "./senders.auth.vibe"
-  import { formatBoundedTail, scheduleEffectTimer, type PoolProof, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle, type SentAndWaited } from "./session-store.vibe"
+  import { formatBoundedTail, ptyIdleMs, ptyReadCursor, scheduleEffectTimer, type PoolProof, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle, type SentAndWaited } from "./session-store.vibe"
   import type {
     BoundedOutputOptions,
     BoundedOutputResult,
@@ -541,7 +549,7 @@ module node {
     readBoundedOutput(sessionId: string, opts: BoundedOutputOptions = {}): BoundedOutputResult | undefined {
       const session = this.sessions.get(sessionId)
       if (!session) return undefined
-      const requestedCursor = opts.cursor !== undefined && Number.isFinite(opts.cursor) && opts.cursor > 0 ? Math.floor(opts.cursor) : 0
+      const requestedCursor = ptyReadCursor(opts.cursor)
       const clampedCursor = Math.max(0, Math.min(requestedCursor, session.totalOutputChars))
       const sliceIndex = Math.max(0, clampedCursor - session.bufferStartOffset)
       const delta = session.outputBuffer.slice(sliceIndex)
@@ -579,7 +587,7 @@ module node {
       const startCursor = session.totalOutputChars
       const written = this.write(sessionId, input, by)
       const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
-      const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs !== undefined && Number.isFinite(opts.idleMs) && opts.idleMs > 0 ? opts.idleMs : 200))
+      const idleMs = ptyIdleMs(opts.idleMs, waitMs)
       const readDelta = () => {
         const live = this.sessions.get(sessionId)
         if (!live) return ""
