@@ -241,6 +241,9 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
+    if (options.scopes.length === 0 || !/[\p{L}\p{N}]/u.test(options.redirectUri)) {
+      throw new WorkspaceConnectionRejected({ reason: "Google connect requires at least one scope and a redirect URI that renders." })
+    }
     const entry = this.entryFor(ownerId, accountId)
     const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
