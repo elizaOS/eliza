@@ -390,6 +390,20 @@ effect function responseSchemaForInteraction(
   block: InteractionBlock,
   options: { maxTextResponseBytes?: number } = {},
 ): MessageInteractionResponseSchema!ElizaError {
+  if (options.maxTextResponseBytes !== undefined
+    && (!Number.isSafeInteger(options.maxTextResponseBytes) || options.maxTextResponseBytes < 1)) {
+    throw sessionError(
+      "INVALID_MESSAGE_INTERACTION_RESPONSE",
+      "Text response bound must be a positive byte count.",
+    )
+  }
+  if (block.kind === "form" && block.fields.some((field) =>
+    field.maxBytes !== undefined && (!Number.isSafeInteger(field.maxBytes) || field.maxBytes < 1))) {
+    throw sessionError(
+      "INVALID_MESSAGE_INTERACTION_RESPONSE",
+      "Field byte bound must be a positive byte count.",
+    )
+  }
   switch (block.kind) {
     case "choice":
       return {
