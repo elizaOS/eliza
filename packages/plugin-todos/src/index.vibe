@@ -140,10 +140,11 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
       }
-      try tryPromise({
+      const persisted = try tryPromise({
         try: () => adapter.setCaches([{ key: `${keyPrefix}${ownerId}`, value: next }]),
         catch: () => new TodoStoreUnavailable({ reason: "Failed to persist todos to database cache" }),
       })
+      if (!persisted) throw new TodoStoreUnavailable({ reason: "Failed to persist todos to database cache" })
       return next
     },
   }

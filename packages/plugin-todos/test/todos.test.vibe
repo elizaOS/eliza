@@ -205,3 +205,24 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Refuse a todo mutation the database cache declines to persist (spec/todos/index.md, "A lookup uses the owner and the item identifier together")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
+    async setCaches<T>(_entries: Array<{ key: string; value: T }>) {
+      return false
+    },
+  }
+  const store = makeDatabaseTodoStore(adapter, "todos:declined:")
+  const err = try Effect.flip(store.mutate("alice", { type: "createTodo", key: "db-declined", content: "Ship release", affirmed: false }))
+  const rows = try store.list("alice")
+  try Effect.try(() => {
+    assert.strictEqual(err._tag, "TodoStoreUnavailable")
+    assert.include(err.reason, "Failed to persist")
+    assert.strictEqual(backing.size, 0)
+    assert.strictEqual(rows.length, 0)
+  })
+})
