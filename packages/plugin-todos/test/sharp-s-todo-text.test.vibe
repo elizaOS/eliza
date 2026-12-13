@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+it.effect("to-do text folds sharp s and ligature spellings", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeTodoText("Straße kaufen"), normalizeTodoText("strasse kaufen"))
+    assert.strictEqual(normalizeTodoText("Æsop lesen"), normalizeTodoText("aesop lesen"))
+    assert.strictEqual(normalizeTodoText("Buy milk"), "buy milk")
+  })
+})
