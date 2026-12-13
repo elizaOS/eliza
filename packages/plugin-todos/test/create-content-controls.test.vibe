@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+
+it.effect("a created to-do is stored on one line", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    try createTodoItem("owner-a", "k1", "buy\nmilk\t today")
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    try Effect.try(() => assert.deepStrictEqual(rows.map((row) => row.value.content), ["buy milk today"]))
+  }
+})
