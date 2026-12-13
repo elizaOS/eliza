@@ -34,6 +34,11 @@ const samples: Sample[] = [
     kind: "slack-webhook-url",
     text: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
   },
+  {
+    label: "discord webhook",
+    kind: "discord-webhook-url",
+    text: "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOpQrStUvWx",
+  },
   { label: "stripe webhook secret", kind: "stripe-webhook-secret", text: "whsec_AbCdEfGhIjKlMnOpQrStUvWxYz012345" },
   {
     label: "jwt",
