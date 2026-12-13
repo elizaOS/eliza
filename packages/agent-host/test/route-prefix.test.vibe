@@ -1,0 +1,11 @@
+// spec/agent/plugins/profile.md, "A product route never claims a route prefix an agent module owns"
+import { assert, it } from "@effect/vitest"
+import { routePrefix, routePrefixes } from "../src/host/module.vibe"
+
+it("a query, fragment or dot segment does not disguise the prefix a route claims (spec/agent/plugins/profile.md, 'A product route never claims a route prefix an agent module owns')", () => {
+    assert.strictEqual(routePrefix("/api/status"), "/api/status")
+    assert.strictEqual(routePrefix("/api//status?ready=1"), "/api/status")
+    assert.strictEqual(routePrefix("/api/./status#top"), "/api/status")
+    assert.strictEqual(routePrefix("/api/%2e%2e/admin/panel"), "/admin/panel")
+    assert.deepStrictEqual(routePrefixes({ routes: [{ path: "/api/x?a=1" }, { path: "/api/x" }] } as never), ["/api/x"])
+})
