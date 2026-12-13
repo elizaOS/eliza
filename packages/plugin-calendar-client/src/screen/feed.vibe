@@ -23,6 +23,10 @@ export function feedVersion(event: FeedEvent): string {
 }
 
 const managed = (event: FeedEvent): boolean => event.metadata["managed"] === true
+const renders = (value: string | null | undefined): string => {
+  const cleaned = (value ?? "").replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+  return cleaned
+}
 
 export function feedRow(event: FeedEvent): ShownRead {
   const begin = event.isAllDay ? localDateStart(event.startAt) : Date.parse(event.startAt)
@@ -34,7 +38,7 @@ export function feedRow(event: FeedEvent): ShownRead {
   const mode = cancellation(organizes, own !== undefined, false, false)
   const page = event.htmlLink ?? ""
   const people: ReadonlyArray<ShownPerson> = event.attendees.filter((person) => !person.self).map((person) => ({
-    name: person.displayName ?? person.email ?? "", email: person.email ?? "", organizer: person.organizer, status: person.responseStatus ?? "",
+    name: renders(person.displayName) || renders(person.email), email: renders(person.email), organizer: person.organizer, status: person.responseStatus ?? "",
   }))
   const version = feedVersion(event)
   return {
