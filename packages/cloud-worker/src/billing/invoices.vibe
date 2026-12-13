@@ -158,7 +158,7 @@ export function invoiceProblem(invoice: {
 }): string | undefined {
   if (!invoiceIdPattern.test(invoice.id)) return "the provider invoice names no invoice"
   if (invoice.number !== undefined && invoice.number !== null && (invoice.number.trim() === "" || invoice.number.trim() !== invoice.number || /[\u0000-\u001f\u007f]/.test(invoice.number))) return "the provider invoice number is not written whole"
-  if (!Number.isSafeInteger(invoice.amount_due) || invoice.amount_due < 0 || !Number.isSafeInteger(invoice.amount_paid) || invoice.amount_paid < 0 || invoice.amount_paid > invoice.amount_due) return "the provider invoice amounts cannot stand"
+  if (!Number.isSafeInteger(invoice.amount_due) || invoice.amount_due < 0 || !Number.isSafeInteger(invoice.amount_paid) || invoice.amount_paid < 0) return "the provider invoice amounts cannot stand"
   if (!/^[a-z]{3}$/.test(invoice.currency)) return "the provider invoice currency cannot stand"
   if (!Number.isSafeInteger(invoice.created) || invoice.created <= 0 || !Number.isSafeInteger(invoice.period_start) || !Number.isSafeInteger(invoice.period_end) || invoice.period_end < invoice.period_start) return "the provider invoice period cannot stand"
   for (const url of [invoice.hosted_invoice_url, invoice.invoice_pdf]) {
@@ -174,7 +174,7 @@ export function invoiceProblem(invoice: {
     if (line.id.trim() === "" || line.id.trim() !== line.id || lineIds.has(line.id)) return "the provider invoice names a line twice"
     lineIds.add(line.id)
     if (!Number.isSafeInteger(line.amount) || line.currency !== invoice.currency) return "the provider invoice line cannot stand"
-    if (line.quantity !== undefined && line.quantity !== null && (!Number.isSafeInteger(line.quantity) || line.quantity <= 0)) return "the provider invoice line quantity cannot stand"
+    if (line.quantity !== undefined && line.quantity !== null && (!Number.isSafeInteger(line.quantity) || line.quantity < 0)) return "the provider invoice line quantity cannot stand"
     if (!Number.isSafeInteger(line.period.start) || !Number.isSafeInteger(line.period.end) || line.period.end < line.period.start) return "the provider invoice line period cannot stand"
   }
   return undefined
@@ -222,10 +222,11 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     path: "/v1/invoices",
     params: [["customer", customerIdOf(subscription)], ["limit", String(limit)], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
   }, ProviderInvoices)
-  if (listed.data.some((invoice) => invoiceProblem(invoice) !== undefined)) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
   const invoices = listed.data.flatMap((invoice) => {
     const status = issued(invoice)
-    return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
+    if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) return []
+    if (invoiceProblem(invoice) !== undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
+    return [summaryOf(invoice, status)]
   })
   const last = listed.data.at(-1)
   return { invoices, nextCursor: listed.has_more && last !== undefined ? last.id : null }
