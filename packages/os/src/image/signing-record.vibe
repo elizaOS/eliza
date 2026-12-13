@@ -249,11 +249,11 @@ export effect function qualificationGateProblems(review: GateReview) {
 }
 
 export function buildFieldProblem(build: ReleaseRecord["build"]): string | undefined {
-  const plain = (value: string | null | undefined, pattern: RegExp) => value === undefined || value === null || pattern.test(value)
-  if (!plain(build.sdk, /^[1-9][0-9]{0,2}$/)) return "The release record names no sdk level"
-  if (!plain(build.androidRelease, /^[0-9]+(?:\.[0-9]+)*$/)) return "The release record names no Android release"
-  if (!plain(build.id, /^[A-Za-z0-9][A-Za-z0-9._-]*$/) || !plain(build.incremental, /^[A-Za-z0-9][A-Za-z0-9._-]*$/)) return "The release record names no build id"
-  if (!plain(build.vendorFingerprint, /^[^\s\u0000-\u001f\u007f]{1,4096}$/)) return "The release record names no vendor fingerprint"
+  const written = (value: string | null | undefined, pattern: RegExp) => typeof value === "string" && pattern.test(value)
+  if (!written(build.sdk, /^[1-9][0-9]{0,2}$/)) return "The release record names no sdk level"
+  if (!written(build.androidRelease, /^[0-9]+(?:\.[0-9]+)*$/)) return "The release record names no Android release"
+  if (!written(build.id, /^[A-Za-z0-9][A-Za-z0-9._-]*$/) || !written(build.incremental, /^[A-Za-z0-9][A-Za-z0-9._-]*$/)) return "The release record names no build id"
+  if (build.vendorFingerprint !== null && build.vendorFingerprint !== undefined && !written(build.vendorFingerprint, /^[A-Za-z0-9][^\s\u0000-\u001f\u007f<>]{0,4095}$/)) return "The release record names no vendor fingerprint"
   return undefined
 }
 
