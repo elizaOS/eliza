@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactText } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+it.effect("a summary marker behind a byte order mark is still synthetic (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(isSyntheticConversationArtifactText("\uFEFF[conversation summary] earlier"), true)
+    assert.strictEqual(isSyntheticConversationArtifactText("a real message"), false)
+  })

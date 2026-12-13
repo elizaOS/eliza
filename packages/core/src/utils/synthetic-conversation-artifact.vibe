@@ -5,7 +5,7 @@ const SYNTHETIC_SOURCE_RE = /\b(?:compaction|compactor|synthetic|summary)\b/i
 const SYNTHETIC_MARKER_RE = /^\[(?:conversation|system)\s+(?:summary|hybrid-ledger|state)(?:\s+\[[^\]]+\])?\]/i
 
 export function isSyntheticConversationArtifactText(text: string): boolean {
-  const trimmed = text.trim()
+  const trimmed = text.replace(/^\uFEFF/, "").trim()
   return (
     SYNTHETIC_MARKER_RE.test(trimmed)
     || /\b(?:conversation summary|compacted prior planner|compactor|summary mode)\b/i.test(trimmed)
