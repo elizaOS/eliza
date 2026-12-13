@@ -152,7 +152,11 @@ function heard<A, I>(plugin: string, event: string, shape: Schema.Codec<A, I>, l
 export function permittedPhotosClient(plugin: PermittedPhotosPlugin = permittedPhotosPlugin(), name = "ElizaPhotos"): PermittedPhotosClient {
   return {
     libraryAccess: () => settled(reply(name, "libraryAccess", LibraryAccess, () => plugin.libraryAccess())),
-    watchLibrary: async (active) => (await settled(reply(name, "watchLibrary", Watching, () => plugin.watchLibrary({ active })))).active,
+    watchLibrary: async (active) => {
+      const answered = (await settled(reply(name, "watchLibrary", Watching, () => plugin.watchLibrary({ active })))).active
+      if (answered !== active) throw new MalformedReply({ plugin: name, method: "watchLibrary", issue: "The watch reply does not confirm the state asked" })
+      return answered
+    },
     openLibrarySettings: () => settled(done(name, "openLibrarySettings", () => plugin.openLibrarySettings())),
     requestLibraryAccess: () => settled(reply(name, "requestLibraryAccess", LibraryAccess, () => plugin.requestLibraryAccess())),
     listPermitted: async (options = {}) => paged(await settled(reply(name, "listPermitted", MediaPage, () => plugin.listPermitted(options)))),
@@ -196,7 +200,11 @@ export function deviceLibraryClient(plugin: DeviceLibraryPlugin = deviceLibraryP
   return {
     scope: () => settled(reply(name, "scope", LibraryScope, () => plugin.scope())),
     requestAccess: () => settled(reply(name, "requestAccess", LibraryScope, () => plugin.requestAccess())),
-    watch: async (active) => (await settled(reply(name, "watch", Watching, () => plugin.watch({ active })))).active,
+    watch: async (active) => {
+      const answered = (await settled(reply(name, "watch", Watching, () => plugin.watch({ active })))).active
+      if (answered !== active) throw new MalformedReply({ plugin: name, method: "watch", issue: "The watch reply does not confirm the state asked" })
+      return answered
+    },
     page: async (options = {}) => paged(await settled(reply(name, "page", LibraryPage, () => plugin.page(options)))),
     inspect: (id, pixels) => settled(oneItem(name, "inspect", id, () => plugin.inspect(pixels === undefined ? { id } : { id, pixels }))),
     validate: async (items) => {

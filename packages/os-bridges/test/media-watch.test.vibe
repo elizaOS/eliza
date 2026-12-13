@@ -1,0 +1,12 @@
+// spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"
+import { assert, it } from "@effect/vitest"
+import { permittedPhotosClient } from "../src/bridges/media.vibe"
+
+it.effect("a watch answering the opposite state is refused (spec/os/android/media/catalog.md, 'Story: Stop reads when my photo access changes')", () =>
+  effect {
+    const clientOf = (active: boolean) => permittedPhotosClient({ watchLibrary: async () => ({ active }) } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    assert.strictEqual(try promise(() => clientOf(true).watchLibrary(true)), true)
+    assert.strictEqual(try promise(() => failureOf(clientOf(false).watchLibrary(true))), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(clientOf(true).watchLibrary(false))), "MalformedReply")
+  })
