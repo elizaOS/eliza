@@ -90,7 +90,8 @@ function returnedRevisions(read: EarlierRequest): readonly NamedItem[] {
   }
 }
 
-function returned(items: readonly NamedItem[], known: readonly NamedItem[]): boolean {
+export function returnedPhotoItems(items: readonly NamedItem[], known: readonly NamedItem[]): boolean {
+  if (new Set(items.map(({ id }) => id)).size !== items.length) return false
   return items.every(({ id, revision }) => known.some((seen) => seen.id === id && (revision === undefined || seen.revision === revision)))
 }
 
@@ -139,7 +140,7 @@ export effect function photosDecision(proposed: CheckedOperation, turn: DeviceTu
   const reads = names.naming === "LibraryIdsNamed" ? (try turn.earlier(returningReads, scanned)) : []
   const known = [...reads.flatMap(returnedRevisions), ...openLibraryId(turn.observation)]
   return {
-    verdict: photosVerdict(names.naming, shown !== undefined && "selected" in shown, returned(names.items, known)),
+    verdict: photosVerdict(names.naming, shown !== undefined && "selected" in shown, returnedPhotoItems(names.items, known)),
     refusal: names.naming === "OpenItemNamed" ? openItemUnshown : idsUnreturned,
   }
 }

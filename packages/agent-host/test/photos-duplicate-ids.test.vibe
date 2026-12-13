@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/surfaces.md, "A Photos proposal names only the item open in the viewer or library IDs the phone returned"
+import { assert, it } from "@effect/vitest"
+import { returnedPhotoItems } from "../src/device-actions/photos-view.vibe"
+
+it.effect("a photo id named twice is not a returned naming (spec/agent/deviceActions/surfaces.md, 'A Photos proposal names only the item open in the viewer or library IDs the phone returned')", () =>
+  effect {
+    assert.strictEqual(returnedPhotoItems([{ id: "a" }], [{ id: "a" }]), true)
+    assert.strictEqual(returnedPhotoItems([{ id: "a" }, { id: "a" }], [{ id: "a" }]), false)
+    assert.strictEqual(returnedPhotoItems([{ id: "a", revision: "1" }, { id: "a", revision: "2" }], [{ id: "a", revision: "1" }, { id: "a", revision: "2" }]), false)
+  })
