@@ -201,6 +201,19 @@ export effect function calendarCreateEvent(
   )
 }
 
+export function calendarUpdateProblem(
+  patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
+  existing?: { readonly startMs?: number; readonly endMs?: number },
+): boolean {
+  const startMs = patch.startIso === undefined ? existing?.startMs : Date.parse(patch.startIso)
+  const endMs = patch.endIso === undefined ? existing?.endMs : Date.parse(patch.endIso)
+  return (patch.summary === undefined && patch.description === undefined && patch.startIso === undefined && patch.endIso === undefined)
+    || (patch.summary !== undefined && !/[\p{L}\p{N}]/u.test(patch.summary))
+    || (startMs !== undefined && !Number.isFinite(startMs))
+    || (endMs !== undefined && !Number.isFinite(endMs))
+    || (startMs !== undefined && endMs !== undefined && endMs <= startMs)
+}
+
 export effect function calendarUpdateEvent(
   principal: WorkspacePrincipal,
   calendarId: string,
@@ -208,16 +221,23 @@ export effect function calendarUpdateEvent(
   patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const startMs = patch.startIso === undefined ? undefined : Date.parse(patch.startIso)
-  const endMs = patch.endIso === undefined ? undefined : Date.parse(patch.endIso)
-  if ((patch.summary === undefined && patch.description === undefined && patch.startIso === undefined && patch.endIso === undefined)
-    || (patch.summary !== undefined && !/[\p{L}\p{N}]/u.test(patch.summary))
-    || (startMs !== undefined && !Number.isFinite(startMs))
-    || (endMs !== undefined && !Number.isFinite(endMs))
-    || (startMs !== undefined && endMs !== undefined && endMs <= startMs)) {
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
+  let existing: { readonly startMs?: number; readonly endMs?: number } | undefined
+  if ((patch.startIso === undefined) !== (patch.endIso === undefined)) {
+    const current = try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
+      googleAuthorized(HttpClientRequest.get(url), token).pipe(HttpClientRequest.acceptJson),
+    )
+    const record = typeof current === "object" && current !== null ? current as Record<string, unknown> : {}
+    const instantOf = (value: unknown): number => {
+      const fields = typeof value === "object" && value !== null ? value as Record<string, unknown> : {}
+      const text = typeof fields.dateTime === "string" ? fields.dateTime : typeof fields.date === "string" ? fields.date : ""
+      return Date.parse(text)
+    }
+    existing = { startMs: instantOf(record.start), endMs: instantOf(record.end) }
+  }
+  if (calendarUpdateProblem(patch, existing)) {
     throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
   }
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
   const payload = {
     ...(patch.summary === undefined ? {} : { summary: patch.summary }),
     ...(patch.description === undefined ? {} : { description: patch.description }),

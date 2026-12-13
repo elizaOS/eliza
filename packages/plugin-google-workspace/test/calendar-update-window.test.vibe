@@ -1,9 +1,14 @@
 // spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
 import { assert, it } from "@effect/vitest"
-import { calendarUpdateEvent } from "../src/api.vibe"
+import { calendarUpdateProblem } from "../src/api.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof calendarUpdateEvent, "function")
+    const startMs = Date.parse("2026-01-01T10:00:00Z")
+    assert.strictEqual(calendarUpdateProblem({ endIso: "2026-01-01T09:00:00Z" }, { startMs }), true)
+    assert.strictEqual(calendarUpdateProblem({ endIso: "2026-01-01T11:00:00Z" }, { startMs }), false)
+    assert.strictEqual(calendarUpdateProblem({ startIso: "2026-01-01T12:00:00Z" }, { endMs: Date.parse("2026-01-01T11:00:00Z") }), true)
+    assert.strictEqual(calendarUpdateProblem({ summary: "!!!" }), true)
+    assert.strictEqual(calendarUpdateProblem({}), true)
   })
 })
