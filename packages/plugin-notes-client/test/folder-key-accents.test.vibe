@@ -6,7 +6,8 @@ it.effect("regression", effect () => {
   const folders = [{ id: "f1", name: "Café Straße" }]
   try Effect.try(() => {
     assert.strictEqual(findNoteFolder(folders, "cafe strasse")?.id, "f1")
-    assert.strictEqual(isNotesOrganizeType(" Notes_Move "), true)
+    assert.strictEqual(isNotesOrganizeType("notes_move"), true)
+    assert.strictEqual(isNotesOrganizeType(" Notes_Move "), false)
     assert.strictEqual(isNotesOrganizeType("notes_delete"), false)
   })
 })
