@@ -88,6 +88,12 @@ export function liveEdgePlan(edges: ReadonlyArray<"speech-start" | "speech-end">
   return plan
 }
 
+export function finalsAnswerOf<T>(finals: readonly T[]): { readonly final?: T; readonly finals?: readonly T[] } {
+  if (finals.length === 0) return {}
+  if (finals.length === 1) return { final: finals[0] }
+  return { final: finals[finals.length - 1], finals }
+}
+
 const refused = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code === undefined ? {} : { code }) } })
 
 function pcmOf(frame: Frame): Uint8Array | string {
@@ -193,7 +199,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
   }
 
   async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, soFar: boolean, signal: AbortSignal): Promise<Answer> {
-    let final: Final | undefined
+    const finals: Final[] = []
     let heardSoFar: SoFar | undefined
     let pcmAdded = false
     const addPcm = () => {
@@ -213,7 +219,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
       session.segment = undefined
       publish(sessionId, { phase: "speech-end", turnId: segment.turnId })
       try {
-        final = await recognise(sessionId, segment, now(), signal)
+        finals.push(await recognise(sessionId, segment, now(), signal))
         return undefined
       } catch (cause: unknown) {
         publish(sessionId, { phase: "error", turnId: segment.turnId, code: "ASR_FAILED" })
@@ -246,7 +252,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
       status: 200,
       body: {
         ok: true, sessionId, mode: "batch", framesReceived: session.framesReceived,
-        ...(final === undefined ? {} : { final }), ...(heardSoFar === undefined ? {} : { soFar: heardSoFar }), ...(closing ? { closed: true } : {}),
+        ...finalsAnswerOf(finals), ...(heardSoFar === undefined ? {} : { soFar: heardSoFar }), ...(closing ? { closed: true } : {}),
       },
     }
   }

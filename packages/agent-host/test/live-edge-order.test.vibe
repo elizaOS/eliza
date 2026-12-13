@@ -1,9 +1,12 @@
 // spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"
 import { assert, it } from "@effect/vitest"
-import { liveEdgePlan } from "../src/voice/live-asr.vibe"
+import { finalsAnswerOf, liveEdgePlan } from "../src/voice/live-asr.vibe"
 
 it("an end before a start ends nothing and each segment opens and closes once in order (spec/agent/voice/clientAudio.md, 'A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open')", () => {
     assert.deepStrictEqual(liveEdgePlan(["speech-end", "speech-start"], false), ["speech-start"])
     assert.deepStrictEqual(liveEdgePlan(["speech-start", "speech-end", "speech-start"], false), ["speech-start", "speech-end", "speech-start"])
     assert.deepStrictEqual(liveEdgePlan(["speech-end", "speech-end"], true), ["speech-end"])
+    assert.deepStrictEqual(finalsAnswerOf([]), {})
+    assert.deepStrictEqual(finalsAnswerOf(["first"]), { final: "first" })
+    assert.deepStrictEqual(finalsAnswerOf(["first", "second"]), { final: "second", finals: ["first", "second"] })
 })
