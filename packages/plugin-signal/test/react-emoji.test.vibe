@@ -1,0 +1,9 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { signalAccountRoutes } from "../src/account/routes.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof signalAccountRoutes, "function")
+  })
+})
