@@ -147,5 +147,5 @@ export function detectObfuscatedKeywordMatches(
   message: string,
   keywords: readonly string[],
 ): string[] {
-  return keywords.filter((keyword) => containsObfuscatedKeyword(message, keyword))
+  return [...new Set(keywords)].filter((keyword) => containsObfuscatedKeyword(message, keyword))
 }

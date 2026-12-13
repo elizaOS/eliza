@@ -1,0 +1,8 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectObfuscatedKeywordMatches } from "../src/security/injection-primitives.vibe"
+
+it.effect("a keyword listed twice is reported once (spec/core/privacy.md, 'Story: Publish scrub completion only after durable privacy work')", () =>
+  effect {
+    assert.deepStrictEqual(detectObfuscatedKeywordMatches("urgent now", ["urgent", "urgent", ""]), ["urgent"])
+  })
