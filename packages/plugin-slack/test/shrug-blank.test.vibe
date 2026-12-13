@@ -1,0 +1,10 @@
+// spec/slack/rich.md, "Only built-in user-scope slash commands execute, and commands that take text require non-empty input"
+import { assert, it } from "@effect/vitest"
+import { formatSlackShrugText } from "../src/user/rich.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatSlackShrugText("  ").startsWith(" "), false)
+    assert.strictEqual(formatSlackShrugText("ok").startsWith("ok "), true)
+  })
+})
