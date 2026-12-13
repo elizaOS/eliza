@@ -173,6 +173,11 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
 }
 
 export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
+  if ((spec.kind === "event" && spec.eventName.trim() === "") ||
+      (spec.kind === "after_task" && spec.dependsOnTaskId.trim() === "") ||
+      (spec.kind === "relative_to_anchor" && spec.anchorName.trim() === "")) {
+    return { due: false, nextFireAtMs: null }
+  }
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {

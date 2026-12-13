@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect("a trigger naming nothing is never due, a named one still fires", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0, 0)
+  try Effect.try(() => {
+    assert.deepStrictEqual(evaluateTrigger({ kind: "event", eventName: "  ", matched: true }, now), { due: false, nextFireAtMs: null })
+    assert.deepStrictEqual(evaluateTrigger({ kind: "after_task", dependsOnTaskId: "", dependencyCompleted: true }, now), { due: false, nextFireAtMs: null })
+    assert.deepStrictEqual(evaluateTrigger({ kind: "relative_to_anchor", anchorName: " ", anchorTimeMs: now - 1000, offsetMs: 500 }, now), { due: false, nextFireAtMs: null })
+    assert.strictEqual(evaluateTrigger({ kind: "event", eventName: "sync", matched: true }, now).due, true)
+  })
+})
