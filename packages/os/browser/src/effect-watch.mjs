@@ -48,13 +48,31 @@ const normalizeHost = (host) =>
 const isIpLiteral = (host) =>
   /^\d+(?:\.\d+){3}$/.test(host) || host.startsWith("[") || host.includes(":");
 const tail = (host, count) => host.split(".").slice(-count).join(".");
+const SHARED_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+  "co.nz", "com.br", "com.cn", "com.tw", "co.jp", "co.kr", "co.in",
+  "github.io", "gitlab.io", "vercel.app", "netlify.app", "appspot.com",
+  "herokuapp.com", "cloudfront.net", "azurewebsites.net",
+  "firebaseapp.com", "web.app", "fly.dev", "onrender.com",
+  "railway.app", "amazonaws.com", "s3.amazonaws.com",
+]);
+const siteOf = (host) => {
+  const labels = host.split(".").filter(Boolean);
+  if (labels.length < 2) return null;
+  if (labels.length >= 3 && SHARED_SUFFIXES.has(tail(host, 3)))
+    return labels.length >= 4 ? tail(host, 4) : null;
+  if (SHARED_SUFFIXES.has(tail(host, 2)))
+    return labels.length >= 3 ? tail(host, 3) : null;
+  return tail(host, 2);
+};
 export function sameSite(host, pageHost) {
   const a = normalizeHost(host);
   const b = normalizeHost(pageHost);
   if (!a || !b) return false;
   if (a === b) return true;
   if (isIpLiteral(a) || isIpLiteral(b)) return false;
-  return tail(a, 2) === tail(b, 2) || tail(a, 3) === tail(b, 3);
+  const siteA = siteOf(a);
+  return siteA !== null && siteA === siteOf(b);
 }
 
 const reads = (request) => ["GET", "HEAD"].includes(request.method);
