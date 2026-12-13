@@ -1,0 +1,12 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { findCity } from "../src/cities.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(findCity("manhat")?.city, "New York")
+    assert.strictEqual(findCity("bangal")?.city, "Bengaluru")
+    assert.strictEqual(findCity("univ")?.city, "UTC")
+    assert.strictEqual(findCity("zzzz"), undefined)
+  })
+})

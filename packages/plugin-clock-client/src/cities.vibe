@@ -171,6 +171,7 @@ export function findCity(query: string): City | undefined {
   const named = cities.filter((entry) => {
     const name = fold(entry.city)
     return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
+      || entry.aliases.some((alias) => fold(alias).startsWith(needle))
   })
   return named.length === 1 ? named[0] : undefined
 }
