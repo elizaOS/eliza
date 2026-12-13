@@ -1,0 +1,11 @@
+// spec/workflow/screen/approvals.md, "Story: Answer a run's approval on the phone"
+import { assert, it } from "@effect/vitest"
+import { sameAsking } from "../src/screen/approvals.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const asking = { runId: "r", workflowId: "w", workflowVersionId: "v", nodeId: "n", iteration: 0, requestDigest: "d", title: "t", summary: "s", operation: "op", target: "phone", account: "a", supported: true, status: "pending" } as const
+    assert.isTrue(sameAsking(asking, { ...asking }))
+    assert.isFalse(sameAsking(asking, { ...asking, status: "approved" }))
+  })
+})

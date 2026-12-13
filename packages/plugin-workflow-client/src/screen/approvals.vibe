@@ -19,7 +19,8 @@ export function sameAsking(approval: WorkflowApproval, other: WorkflowApproval):
     approval.iteration === other.iteration && approval.requestDigest === other.requestDigest &&
     approval.expiresAt === other.expiresAt && approval.supported === other.supported &&
     approval.title === other.title && approval.summary === other.summary && approval.operation === other.operation &&
-    approval.target === other.target && approval.account === other.account
+    approval.target === other.target && approval.account === other.account &&
+    approval.status === other.status && approval.decidedBy === other.decidedBy && approval.decidedAt === other.decidedAt
 }
 
 export interface PendingApproval {
