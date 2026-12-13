@@ -145,7 +145,12 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const status = try nativeReply("ElizaWebsiteBlocker", "getStatus", WebsiteStatusReply, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
-  const active = status.active && inForce
+  const listed = new Set(status.websites.map((website) => normalizeDomain(website)).filter((website) => website !== ""))
+  const blockedAgree = status.blockedWebsites.every((website) => {
+    const domain = normalizeDomain(website)
+    return domain !== "" && (listed.size === 0 || listed.has(domain))
+  })
+  const active = status.active && blockedAgree && inForce
   const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
   return { ...status, active, status: normalizedStatus }
 }

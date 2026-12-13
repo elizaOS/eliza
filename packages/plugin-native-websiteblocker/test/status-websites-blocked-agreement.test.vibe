@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("a block whose websites disagree with its blocked list reads inactive", effect () => {
+  const base = {
+    status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
+    websites: ["other.example"], requestedWebsites: ["social.example"], blockedWebsites: ["social.example"], allowedWebsites: [],
+    matchMode: "subdomain", canUnblockEarly: true, requiresElevation: false,
+    engine: "vpn-dns", platform: "android", supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent",
+  }
+  let reply: Record<string, unknown> = { ...base }
+  const port = { getStatus: async () => reply }
+  const disagreeing = try getStatus(port as never)
+  reply = { ...base, websites: ["social.example"] }
+  const agreeing = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(disagreeing.active, false)
+    assert.strictEqual(disagreeing.status, "inactive")
+    assert.strictEqual(agreeing.active, true)
+  })
+})
