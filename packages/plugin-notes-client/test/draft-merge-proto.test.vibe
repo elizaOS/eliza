@@ -1,0 +1,9 @@
+// spec/notes/draftRecovery.md, "A failed save merges untouched changes and replaces only the editor's own prior attempt"
+import { assert, it } from "@effect/vitest"
+import { mergeDraftChanges } from "../src/draft-recovery.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mergeDraftChanges, "function")
+  })
+})

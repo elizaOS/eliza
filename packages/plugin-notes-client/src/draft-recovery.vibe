@@ -55,7 +55,7 @@ export function openPreviousNotes(input: PreviousNotesOpenInput): PreviousNotesO
 
 export function mergeDraftChanges(kept: DraftChangeMap, next: DraftChangeMap): DraftChangeMap {
   const keys = new Set([...Object.keys(kept), ...Object.keys(next)])
-  const merged: Record<string, DraftChange> = {}
+  const merged: Record<string, DraftChange> = Object.create(null)
   for (const key of keys) {
     const keptChange: DraftChange = kept[key] ?? { tag: "NoDraftChange" }
     const nextChange: DraftChange = next[key] ?? { tag: "NoDraftChange" }
