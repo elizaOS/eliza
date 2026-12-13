@@ -411,6 +411,19 @@ describe("Authorized browser-first web search", () => {
     await expect(searchAuthorizedBrowser(invalidRt, "trains")).rejects.toMatchObject({
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
     })
+
+    // A saved profile or target of only blank-rendering characters names
+    // no profile or target: it is invalid, not a ready selection.
+    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
+      const blankProfileRt = makeBrowserRuntime({ targetId: "chromium-device", profileId: blank }, null)
+      await expect(searchAuthorizedBrowser(blankProfileRt, "trains")).rejects.toMatchObject({
+        code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
+      })
+      const blankTargetRt = makeBrowserRuntime({ targetId: blank, profileId: "p1" }, null)
+      await expect(searchAuthorizedBrowser(blankTargetRt, "trains")).rejects.toMatchObject({
+        code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
+      })
+    }
   })
 
   it('opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
