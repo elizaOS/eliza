@@ -78,8 +78,19 @@ effect function complimentaryCompute(tx: Tx, flags: OperatorFlags, now: number) 
   return [assignment ?? "assignment pending verified sign-in"]
 }
 
+export function codeListProblem(values: ReadonlyArray<string>): string | undefined {
+  const seen = new Set<string>()
+  for (const value of values) {
+    if (value.trim() === "" || /[\u0000-\u001f\u007f]/.test(value)) return "a code names nothing"
+    if (seen.has(value)) return "one code is named twice"
+    seen.add(value)
+  }
+  return undefined
+}
+
 effect function disable(tx: Tx, flags: OperatorFlags) {
   const codes = flags.values("code")
+  if (codeListProblem(codes) !== undefined) throw new OperatorUsageInvalid({ problem: "grants disable needs each --code named once" })
   const family = flags.values("family")[0]
   if ((codes.length === 0) === (family === undefined)) throw new OperatorUsageInvalid({ problem: "grants disable needs --code or --family, not both" })
   const disabled = try disableGrantCodes(tx, family === undefined ? { kind: "codes", codes } : { kind: "family", family })
@@ -90,6 +101,7 @@ effect function revoke(tx: Tx, flags: OperatorFlags) {
   const codes = flags.values("code")
   const grantIds = flags.values("grant-id")
   const reason = (try flags.required("reason")).trim()
+  if (codeListProblem(codes) !== undefined || codeListProblem(grantIds) !== undefined) throw new OperatorUsageInvalid({ problem: "grants revoke needs each code or grant named once" })
   if (reason === "" || (codes.length === 0) === (grantIds.length === 0))
     throw new OperatorUsageInvalid({ problem: "grants revoke needs --reason and either --grant-id or --code" })
   const count = try revokeGrants(tx, codes.length === 0 ? { kind: "grants", grantIds } : { kind: "codes", codes }, reason)

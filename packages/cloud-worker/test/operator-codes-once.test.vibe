@@ -1,0 +1,9 @@
+// spec/cloud/billing/grantCodes.md, "A disabled code stays disabled and issues no new grant, but its grants stand"
+import { assert, it } from "@effect/vitest"
+import { codeListProblem } from "../src/operator/grants.vibe"
+
+it("a repeated or blank code is refused and distinct codes are acted on (spec/cloud/billing/grantCodes.md, 'A disabled code stays disabled and issues no new grant, but its grants stand')", () => {
+    assert.strictEqual(codeListProblem(["code-a", "code-b"]), undefined)
+    assert.isTrue(codeListProblem(["code-a", "code-a"]) !== undefined)
+    assert.isTrue(codeListProblem([""]) !== undefined)
+})
