@@ -23,7 +23,9 @@ export function foldName(name: string): string {
 }
 
 function folded(view: DeclaredView): DeclaredView {
-  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), aliases: [...new Set(view.aliases.map(foldName).filter((alias) => alias !== ""))] }
+  const viewId = foldName(view.viewId)
+  const label = foldName(view.label)
+  return { ...view, viewId, label, aliases: [...new Set(view.aliases.map(foldName).filter((alias) => alias !== "" && alias !== viewId && alias !== label))] }
 }
 
 function replaces(launched: ViewDeclaration, builtin: PluginView): boolean {
