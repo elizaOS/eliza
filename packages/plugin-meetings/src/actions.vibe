@@ -301,6 +301,14 @@ async function handleTranscriptOp(
     return reply(callback, false, `The transcript record for that meeting (${target.transcriptId}) is missing.`)
   }
   const label = `${MEETING_PLATFORM_LABELS[target.platform]} ${target.nativeMeetingId}`
+  if (disclosure === "RedactedDisclosure") {
+    return reply(
+      callback,
+      true,
+      `Transcript of ${label} (${transcript.status}) [redacted]: segment text is withheld under your redacted share grant.`,
+      { sessionId: target.id, transcriptId: transcript.id, totalSegments: transcript.segments.length, redacted: true },
+    )
+  }
   if (transcript.segments.length === 0) {
     return reply(callback, false, `No speech has been transcribed in ${label} yet (status: ${transcript.status}).`)
   }
@@ -315,11 +323,10 @@ async function handleTranscriptOp(
   }
   const rangeNote = `segments ${bounded.window.offset + 1}-${bounded.window.offset + bounded.window.returnedSegments} of ${bounded.matchedSegments}`
   const moreNote = bounded.nextOffset !== null ? ` (more available at offset=${bounded.nextOffset})` : ""
-  const redactedNote = disclosure === "RedactedDisclosure" ? " [redacted]" : ""
   return reply(
     callback,
     true,
-    `Transcript of ${label} (${transcript.status}, ${rangeNote}${moreNote})${redactedNote}:\n\n${bounded.text}`,
+    `Transcript of ${label} (${transcript.status}, ${rangeNote}${moreNote}):\n\n${bounded.text}`,
     {
       sessionId: target.id,
       transcriptId: transcript.id,
