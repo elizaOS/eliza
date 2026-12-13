@@ -146,8 +146,19 @@ export function workflowRunDeepLink(route: Pick<WorkflowNoticeRoute, "workflowId
 }
 
 export function parseWorkflowRunDeepLink(link: string): Pick<WorkflowNoticeRoute, "workflowId" | "runId" | "versionId"> | undefined {
-  const found = /^eliza:\/\/workflows\/runs\/([A-Za-z0-9_-]{1,128})\?workflowId=([A-Za-z0-9_-]{1,128})&versionId=([A-Za-z0-9_-]{1,128})$/.exec(link)
-  return found === null ? undefined : { runId: found[1], workflowId: found[2], versionId: found[3] }
+  const found = /^eliza:\/\/workflows\/runs\/([^/?#]{1,384})\?([^#]+)$/iu.exec(link.trim())
+  if (found === null) return undefined
+  const params = new URLSearchParams(found[2] ?? "")
+  const workflowId = params.get("workflowId") ?? ""
+  const versionId = params.get("versionId") ?? ""
+  let runId = ""
+  try {
+    runId = decodeURIComponent(found[1] ?? "")
+  } catch {
+    return undefined
+  }
+  const named = (value: string) => value.length >= 1 && value.length <= 128 && !/[\u0000-\u001f\u007f]/u.test(value)
+  return named(runId) && named(workflowId) && named(versionId) ? { runId, workflowId, versionId } : undefined
 }
 
 export interface SuspendedWorkflowApprovalNotice { readonly id: string; readonly bindingHash: string; readonly expiresAt: number; readonly route: WorkflowNoticeRoute }

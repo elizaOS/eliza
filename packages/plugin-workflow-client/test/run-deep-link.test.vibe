@@ -1,0 +1,15 @@
+// spec/workflow/notices.md, "A notice opens only its own run, at its own version, of a workflow still present"
+import { assert, it } from "@effect/vitest"
+import { parseWorkflowRunDeepLink, workflowRunDeepLink } from "../src/client/notices.vibe"
+
+it.effect("a deep link the app built opens its run", effect () => {
+  const route = { workflowId: "wf:2", runId: "run.1", versionId: "v3" }
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseWorkflowRunDeepLink(workflowRunDeepLink(route)), route)
+    assert.deepStrictEqual(
+      parseWorkflowRunDeepLink("ELIZA://WORKFLOWS/runs/run.1?versionId=v3&workflowId=wf%3A2"),
+      route,
+    )
+    assert.strictEqual(parseWorkflowRunDeepLink("eliza://workflows/runs/run.1?workflowId=wf:2"), undefined)
+  })
+})
