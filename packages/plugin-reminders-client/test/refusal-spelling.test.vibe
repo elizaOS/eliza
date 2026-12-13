@@ -1,0 +1,9 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { refusalReason } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(refusalReason(409, "Scheduled-Task-Kept"), "taskKept")
+  })
+})
