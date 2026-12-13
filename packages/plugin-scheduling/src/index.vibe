@@ -158,9 +158,9 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
       return { ...base, kind: "CronTrigger", scheduledAt }
     }
     case "interval":
-      return { ...base, kind: "IntervalTrigger", intervalMs: spec.intervalMs, lastFiredAt: spec.lastFiredAt ?? 0 }
+      return { ...base, kind: "IntervalTrigger", intervalMs: spec.intervalMs, lastFiredAt: spec.lastFiredAt !== undefined && Number.isSafeInteger(spec.lastFiredAt) ? spec.lastFiredAt : 0 }
     case "once":
-      return { ...base, kind: "OnceTrigger", scheduledAt: spec.atMs, lastFiredAt: spec.lastFiredAt ?? 0 }
+      return { ...base, kind: "OnceTrigger", scheduledAt: spec.atMs, lastFiredAt: spec.lastFiredAt !== undefined && Number.isSafeInteger(spec.lastFiredAt) ? spec.lastFiredAt : 0 }
     case "event":
       return { ...base, kind: "EventTrigger", eventMatched: spec.matched }
     case "after_task":
@@ -180,11 +180,13 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: next ?? null }
   }
   if (spec.kind === "interval") {
-    const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
+    const lastFiredAt = spec.lastFiredAt !== undefined && Number.isSafeInteger(spec.lastFiredAt) ? spec.lastFiredAt : 0
+    const next = nextIntervalFireAt(lastFiredAt, spec.intervalMs, nowMs)
     return { due, nextFireAtMs: next > 0 ? next : null }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    const lastFiredAt = spec.lastFiredAt !== undefined && Number.isSafeInteger(spec.lastFiredAt) ? spec.lastFiredAt : 0
+    return { due, nextFireAtMs: lastFiredAt === 0 && spec.atMs > nowMs ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
