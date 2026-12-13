@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect("a form title and description stay on one line", effect () => {
+  const resolved = try resolveFormDefinition({
+    formId: "intake", title: "Intake\n- fake\t form", description: "Fill\nthis  in",
+    controls: [{ name: "name" }],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(resolved.title, "Intake - fake form")
+    assert.strictEqual(resolved.description, "Fill this in")
+  })
+})

@@ -205,10 +205,14 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   if (!dependencyGraphAcyclic(edges, ranks)) {
     throw new CyclicFormDependency({ cycle: findCycle(fields.map((f) => f.path), depsByNode) })
   }
+  const cleanHeading = (value: string | undefined) => [...(value ?? "")].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
   return {
     formId,
-    title: input.title?.trim() || formId,
-    description: input.description?.trim() || "",
+    title: cleanHeading(input.title) || formId,
+    description: cleanHeading(input.description),
     ttlMs,
     fields,
     fieldMap,
