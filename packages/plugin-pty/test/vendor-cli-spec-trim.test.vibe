@@ -4,10 +4,13 @@ import { buildClaudeCliSpec, buildCodexCliSpec } from "../src/vendor-cli-spec.vi
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    const claude = buildClaudeCliSpec({ cwd: " /tmp/work ", binPath: " /opt/claude ", extraEnv: { OPENAI_API_KEY: "leak", FOO: "bar" } })
+    const claude = buildClaudeCliSpec({ cwd: " /tmp/work ", binPath: " /opt/claude ", extraEnv: { OPENAI_API_KEY: "leak", PRIVATE_KEY: "leak", SESSION_COOKIE: "leak", AUTH_HEADER: "leak", FOO: "bar" } })
     assert.strictEqual(claude.command, "/opt/claude")
     assert.strictEqual(claude.env?.FOO, "bar")
     assert.strictEqual(claude.env?.OPENAI_API_KEY, undefined)
+    assert.strictEqual(claude.env?.PRIVATE_KEY, undefined)
+    assert.strictEqual(claude.env?.SESSION_COOKIE, undefined)
+    assert.strictEqual(claude.env?.AUTH_HEADER, undefined)
     const codex = buildCodexCliSpec({ cwd: "/tmp/work", binPath: " /opt/codex ", codexHome: " /home/codex ", extraEnv: { CODEX_HOME: "/evil", MY_TOKEN: "leak" } })
     assert.strictEqual(codex.command, "/opt/codex")
     assert.strictEqual(codex.env?.CODEX_HOME, "/home/codex")

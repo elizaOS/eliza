@@ -36,7 +36,7 @@ module node {
       command: opts.binPath.trim(),
       args: [],
       cwd: path.resolve(opts.cwd.trim()),
-      env: Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => !/(?:api[_-]?key|oauth|token|secret|password|credential)/i.test(key))),
+      env: Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => !/(?:api[_-]?key|private[_-]?key|oauth|token|secret|password|credential|session|cookie|bearer|(?:^|_)auth(?:[_-]|$))/i.test(key))),
       credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
       label: "claude · interactive",
       kind: "claude",
@@ -58,7 +58,7 @@ module node {
       args: [],
       cwd,
       env: {
-        ...Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => key !== "CODEX_HOME" && !/(?:api[_-]?key|oauth|token|secret|password|credential)/i.test(key))),
+        ...Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => key !== "CODEX_HOME" && !/(?:api[_-]?key|private[_-]?key|oauth|token|secret|password|credential|session|cookie|bearer|(?:^|_)auth(?:[_-]|$))/i.test(key))),
         ...(codexHome ? { CODEX_HOME: codexHome } : {}),
       },
       label: "codex · interactive",
