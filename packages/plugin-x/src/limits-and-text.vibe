@@ -267,6 +267,8 @@ export function getEpochMs(ts: number | undefined): number | undefined {
   const digits = Math.floor(Math.log10(ts)) + 1
   if (digits <= 12) return Math.floor(ts * 1000)
   if (digits === 13) return Math.floor(ts)
+  if (digits === 14) return Math.floor(ts / 10)
+  if (digits === 15) return Math.floor(ts / 100)
   if (digits === 16) return Math.floor(ts / 1000)
   let scaled = ts
   while (scaled > 9_999_999_999_999) {
