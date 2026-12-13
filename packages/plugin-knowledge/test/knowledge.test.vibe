@@ -177,6 +177,27 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       try Effect.try(() => assert.strictEqual(ownerDocs.length, 1))
     }
 
+    const limitDoc = try knowledgeService.ingestDocumentEffect({
+      docId: "doc-limit",
+      ownerId: "owner-1",
+      title: "Consensus Notes",
+      content: "Distributed consensus protocols coordinate state transitions. ".repeat(60),
+      chunking: { maxChars: 240, overlapChars: 40 },
+    })
+    try Effect.try(() => assert.strictEqual(limitDoc.doc.documentState, "ReadyDocument"))
+    const exactLimitHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus", { limit: 2 })
+    const fractionalLimitHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus", { limit: 2.5 })
+    const nanLimitHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus", { limit: Number.NaN })
+    const defaultLimitHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    const wideLimitHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus", { limit: 100 })
+    try Effect.try(() => {
+      assert.strictEqual(wideLimitHits.length > 10, true)
+      assert.strictEqual(exactLimitHits.length, 2)
+      assert.strictEqual(fractionalLimitHits.length, 2)
+      assert.strictEqual(nanLimitHits.length, 10)
+      assert.strictEqual(defaultLimitHits.length, 10)
+    })
+
     const failedDoc = try knowledgeService.ingestDocumentEffect({
       docId: "doc-empty",
       ownerId: "owner-1",
