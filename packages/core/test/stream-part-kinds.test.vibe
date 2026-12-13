@@ -5,7 +5,7 @@ import { resolveStructuredStreamFields } from "../src/runtime/model-policy.vibe"
 it.effect("repeated and blank part kinds collapse to one each (spec/core/models.md, 'Story: Dispatch a complete admitted request')", () =>
   effect {
     const skeleton = { spans: [{ key: "answer", kind: "free-json" }, { key: "note", kind: "free-json" }] } as never
-    const resolved = resolveStructuredStreamFields(skeleton, [{ field: "answer", partKinds: ["text", " text ", ""] }, { field: "note", partKinds: ["  "] }] as never)
+    const resolved = resolveStructuredStreamFields(skeleton, [{ field: "answer", partKinds: ["Text", "text", " text ", ""] }, { field: "note", partKinds: ["  "] }] as never)
     assert.deepStrictEqual(resolved.fields, ["answer"])
     assert.deepStrictEqual(resolved.parts, { answer: ["text"] })
   })
