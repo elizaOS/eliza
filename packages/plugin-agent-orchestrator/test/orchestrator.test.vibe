@@ -1046,7 +1046,14 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
       const queued = try tryPromise(() => createTaskAction.handler(launched, makeMessage(agents), undefined, { parameters: { agents, workdir } }))
       const taskId = String(queued.promptData?.taskId)
       assert.deepStrictEqual([queued.success, waiting.getCapacity().queuedCount, durable.getTask(taskId)?.task.status], [true, Math.max(2, turns), "open"])
-      if (turns === 1) assert.strictEqual(try waiting.cancelQueued(waiting.admissionQueue[1]!.id), true)
+      if (turns === 1) {
+        const ticket = waiting.admissionQueue[1]
+        assert.ok(ticket)
+        const cancelled = try tryPromise(() => tasksAction.handler(launched, makeMessage("cancel"), undefined, {
+          parameters: { action: "cancel", sessionId: ticket.id },
+        }))
+        assert.deepStrictEqual(cancelled.promptData?.cancelledQueueIds, [ticket.id])
+      }
       const finished = try Deferred.make<void>()
       const seen = new Set<string>()
       const unsubscribe = waiting.onSessionEvent((id, event) => {
@@ -1057,9 +1064,17 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
       try tryPromise(() => Promise.all([waiting.stopSession(first.sessionId), waiting.stopSession(second.sessionId)]))
       try Deferred.await(finished)
       unsubscribe()
-      const after = durable.getTask(taskId)!
+      const after = durable.getTask(taskId)
+      assert.ok(after)
       assert.deepStrictEqual([after.task.status, after.sessions.length, after.decisions.length, waiting.getCapacity().activeWorkers, waiting.getCapacity().queuedCount],
         turns === 1 ? ["active", 1, 0, 1, 0] : ["done", turns, 1, 0, 0])
+      if (turns === 1) {
+        const archived = try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, {
+          parameters: { action: "archive", taskId },
+        }))
+        assert.deepStrictEqual([archived.success, durable.getTask(taskId)?.task.status, waiting.getCapacity().activeWorkers],
+          [true, "archived", 0])
+      }
     }, Effect.promise(() => waiting.stop()))
   }
   const storage = makeTempDir("store-", outside)
@@ -1099,7 +1114,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.strictEqual(done.stopReason, "end_turn")
     assert.strictEqual(cutOff.stopReason, "max_tokens")
     assert.deepStrictEqual(events.filter((e) => e.endsWith(":task_complete")), ["sess-real:task_complete"])
-    assert.ok(crashed.reason.includes("exited"))
+    assert.match(crashed.reason, /exited/u)
     assert.strictEqual(afterCrash?.status, "errored")
     assert.strictEqual(acp.getCapacity().activeWorkers, 0)
     assert.strictEqual(missing.ok, true)
@@ -1328,11 +1343,13 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const unaddressedSendRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("everyone, run the linter"), undefined, { parameters: { action: "send", input: "run the linter" } }))
   const taskId = (createRes.promptData as { taskId: string }).taskId
   const pauseRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("pause"), undefined, { parameters: { action: "control", controlAction: "pause", taskId } }))
-  const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
-  const reopenRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
   const cancelByTaskRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId } }))
   const cancelledLabel = tasks.getTask(taskId)!.sessions[0]!.label
   const historyAfterCancelRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
+  const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
+  const reopenRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
+  const staleCancel = try tryPromise(() => tasksAction.handler(runtime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId } }))
+  assert.deepStrictEqual([staleCancel.success, staleCancel.error], [false, "SESSION_NOT_FOUND"])
   const acpBlocked = new AcpService(undefined, { transport: new FakeAcpTransport() })
   acpBlocked.setDiskBackpressure(true)
   const blockedRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acpBlocked, [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks, [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor() })

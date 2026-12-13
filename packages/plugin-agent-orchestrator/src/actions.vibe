@@ -821,7 +821,7 @@ async function handleStopOrCancel(
   if (invalid || [allFlag, sessionId, taskId, search].filter(Boolean).length > 1) {
     return failResult(op, "INVALID_TARGET", "Choose one target only. Use a session ID, all sessions, or a task ID or search for cancellation.")
   }
-  if (op === "stop_agent" && (taskId || search)) return failResult(op, "SESSION_ID_REQUIRED", "Provide sessionId when using stop_agent.")
+  if (op === "stop_agent" && (taskId || search)) return failResult(op, "SESSION_ID_REQUIRED", "Use sessionId to stop one session. To cancel a task, use TASKS.cancel with taskId.")
   if (sessionId && acp.admissionQueue.some((entry) => entry.id === sessionId)) {
     const dequeued = await runPromise(effect { return acp.cancelQueued(sessionId) catch (failure) => ({ failure }) })
     if (typeof dequeued === "object") return failWith(runtime, op, "CANCEL_FAILED", dequeued.failure, `Queued spawn ${sessionId} could not be cancelled`)
@@ -1017,6 +1017,14 @@ async function handleControl(
     }
   }
   let current: OrchestratorTaskDocument | undefined = updated
+  if (controlAction === "archive" && tasks.getTask(taskId)?.task.archived) {
+    const stopped = await acp.stopSessions({ taskId })
+    current = tasks.getTask(taskId) ?? updated
+    if (!stopped) {
+      const failure = failResult(op, "STOP_FAILED", `Task ${taskId} was archived, but some workers could not be confirmed stopped. Check its sessions before reopening.`)
+      return { ...failure, effectReceipts: [buildReceipt(op, taskId, "applied")] }
+    }
+  }
   if ((controlAction === "resume" || controlAction === "continue") && instruction && resumeSessionId) {
     signal?.throwIfAborted()
     const resumed = await runPromise(effect { return deliverChildPrompt(acp, resumeSessionId, instruction, signal) catch (failure) => ({ failure }) })
@@ -1294,7 +1302,7 @@ const COMPACT_PARAMETERS: ActionParameter[] = [
   { name: "body", description: "Issue or comment body.", descriptionCompressed: "Body.", required: false, subactions: ["manage_issues"], schema: { type: "string" } },
   { name: "budgetCents", description: "Spend ceiling in cents across a create's lanes; a lane that would exceed it is not launched.", descriptionCompressed: "Lane budget (cents).", required: false, subactions: ["create"], schema: { type: "integer", minimum: 0 } },
   { name: "commitMessage", description: "Commit message.", descriptionCompressed: "Commit msg.", required: false, subactions: ["submit_workspace"], schema: { type: "string" } },
-  { name: "controlAction", description: "Lifecycle transition.", descriptionCompressed: "Control op.", required: false, subactions: ["control"], schema: { type: "string", enum: ["archive", "continue", "pause", "reopen", "resume", "stop"] } },
+  { name: "controlAction", description: "Use stop with a session ID. Use cancel with a task ID to stop the whole task.", descriptionCompressed: "Stop by session. Cancel by task.", required: false, subactions: ["control"], schema: { type: "string", enum: ["archive", "continue", "pause", "reopen", "resume", "stop"] } },
   { name: "dependencies", description: "Lane DAG dependency map.", descriptionCompressed: "Lane deps.", required: false, subactions: ["create"], schema: { type: "object", additionalProperties: true } },
   { name: "draft", description: "Open pull request as draft.", descriptionCompressed: "Draft PR.", required: false, subactions: ["submit_workspace"], schema: { type: "boolean" } },
   { name: "includeArchived", description: "Include archived tasks.", descriptionCompressed: "Archived.", required: false, subactions: ["history"], schema: { type: "boolean" } },

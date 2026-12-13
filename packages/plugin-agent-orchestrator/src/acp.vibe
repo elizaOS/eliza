@@ -47,7 +47,7 @@ module node {
       this.child = spawn(bin, parts.slice(1), { cwd, env, stdio: "pipe", detached: ownProcessGroup, windowsHide: true })
       this.child.on("error", (error: Error) => this.fail(`could not run ${bin}: ${error.message}`))
       this.child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-        const reason = this.child.stdout?.readableEnded ? "agent closed stdout" : "agent process exited"
+        const reason = this.child.stdout?.readableEnded ? "agent closed stdout and exited" : "agent process exited"
         this.fail(`${reason} (code ${code ?? "none"}, signal ${signal ?? "none"})`)
       })
       this.child.once("close", () => this.handlers.onExit(this.exitReason ?? "ACP process closed"))
@@ -93,7 +93,7 @@ module node {
           try {
             process.kill(-pid, "SIGKILL")
           } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) return false
+            if (!error || typeof error !== "object" || !("code" in error) || (error.code !== "ESRCH" && error.code !== "EPERM")) return false
           }
         }
       }
@@ -1246,11 +1246,17 @@ export class AcpService extends Service {
     return truncateTail(joined, maxLines).text
   }
 
+  async stopSessions(scope: "all" | { readonly taskId: string }): Promise<boolean> {
+    const matches = (entry: { readonly taskId?: string }) => scope === "all" || entry.taskId === scope.taskId
+    const active = this.listSessions().filter((s) => matches(s) && !isSessionTerminal(s.status))
+    for (const entry of this.admissionQueue.filter(matches)) runSync(effect { return this.cancelQueued(entry.id) catch () => false })
+    const stopped = await Promise.allSettled(active.map((s) => this.stopSession(s.id)))
+    return !this.admissionQueue.some(matches) && stopped.every((result) => result.status === "fulfilled")
+  }
+
   override async stop(): Promise<void> {
     this.closing = true
-    for (const entry of [...this.admissionQueue]) runSync(effect { return this.cancelQueued(entry.id) catch () => false })
-    const active = this.listSessions().filter((s) => !isSessionTerminal(s.status))
-    await Promise.allSettled(active.map((s) => this.stopSession(s.id)))
+    await this.stopSessions("all")
     this.sessionListeners.clear()
     this.acpListeners.clear()
     if (this.transport instanceof NativeStdioAcpTransport) {
