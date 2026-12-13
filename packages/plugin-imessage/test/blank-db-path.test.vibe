@@ -1,0 +1,28 @@
+// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+import { assert, it } from "@effect/vitest"
+import { resolveIMessageAccount } from "../src/accounts.vibe"
+
+it.effect('a blank-rendering iMessage db path, name or region reads as unset (spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply")', effect () => {
+  const runtimeFor = (imessage: Record<string, unknown>, settings: Record<string, string> = {}) => ({
+    character: { settings: { imessage } },
+    getSetting: (key: string) => settings[key],
+  }) as never
+  // A blank-rendering account dbPath must not override the visible
+  // IMESSAGE_DB_PATH setting, and on its own it configures nothing.
+  const fallback = resolveIMessageAccount(
+    runtimeFor(
+      { accounts: { default: { name: "\u1160", dbPath: "\uFFA0" } } },
+      { IMESSAGE_DB_PATH: "/tmp/chat.db" },
+    ),
+  )
+  const blankOnly = resolveIMessageAccount(runtimeFor({ dbPath: "\u200b", region: "\u2800" }))
+  const visible = resolveIMessageAccount(runtimeFor({ dbPath: " /tmp/chat.db " }))
+  try Effect.try(() => {
+    assert.strictEqual(fallback.dbPath, "/tmp/chat.db")
+    assert.isUndefined(fallback.name)
+    assert.isTrue(fallback.configured)
+    assert.isUndefined(blankOnly.dbPath)
+    assert.isFalse(blankOnly.configured)
+    assert.strictEqual(visible.dbPath, "/tmp/chat.db")
+  })
+})
