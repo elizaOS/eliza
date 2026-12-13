@@ -86,6 +86,7 @@ export function isDiscordUserAddressed(
 
 export function normalizeDiscordSlug(value: string): string {
   const slug = value
+    .normalize("NFKC")
     .trim()
     .toLowerCase()
     .replace(/^#/, "")
