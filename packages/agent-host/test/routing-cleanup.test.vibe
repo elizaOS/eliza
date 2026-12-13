@@ -1,16 +1,18 @@
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { assert, it } from "@effect/vitest"
-import { ChannelType, stringToUuid, type Action, type Memory, type UUID } from "@elizaos/core"
+import { ChannelType, stringToUuid, type Action, type AgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { configurePlannerProfile, isSafeParallelReadCall, readTurnContext, type AgentTurnProcessingOptions, type TurnTelemetry } from "../src/index.vibe"
 import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
+import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
 import { compactToolSearchContent, maxToolSearchRecordBytes, recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
+import { agendaOffer, mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 import { text, toolCalls } from "./support/cloud-fake.ts"
 import { deviceClient, openConversation } from "./support/device.ts"
-import { cloudFake, deviceKey, host, startInProcess } from "./support/kernel.vibe"
+import { answerOf, call, cloudFake, deviceKey, host, startInProcess } from "./support/kernel.vibe"
 
 const sampleAction = (
   name: string,
@@ -470,3 +472,165 @@ it.live(`emits accurate per-turn token, round, and latency telemetry without fai
     })
   })
 }, 60_000)
+
+it.live(`P1-8: turns.vibe wires onTurnTelemetry into structured debug logs on conversation turns (spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const probePlugin: AgentPlugin = {
+    name: "turns-telemetry-wire-probe",
+    description: "Probe plugin for turns.vibe onTurnTelemetry wiring.",
+    actions: [sampleAction("CORE_PING", "Return pong.")],
+    init: async (_config, runtime) => {
+      configurePlannerProfile(runtime, { coreTools: ["CORE_PING"] })
+    },
+  }
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [probePlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "CORE_PING"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[probePlugin.name, probePlugin]]),
+  })
+
+  const created = answerOf(try call(agent, { method: "POST", path: "/api/conversations", body: { title: "Telemetry Wire" } }))
+  const convId = (created.body as { readonly conversation: { readonly id: string } }).conversation.id
+
+  const debugLogs: { readonly payload: Record<string, unknown>; readonly message: string }[] = []
+  const origDebug = agent.agent.runtime.logger.debug.bind(agent.agent.runtime.logger)
+  agent.agent.runtime.logger.debug = ((obj: unknown, msg?: string) => {
+    if (typeof obj === "object" && obj !== null && typeof msg === "string") {
+      debugLogs.push({ payload: obj as Record<string, unknown>, message: msg })
+    }
+    return (origDebug as (...args: unknown[]) => unknown)(obj, msg)
+  }) as typeof agent.agent.runtime.logger.debug
+
+  try Effect.sync(() => cloud.script(text("[answer] Telemetry wired.")))
+  const replied = answerOf(try call(agent, {
+    method: "POST",
+    path: `/api/conversations/${convId}/messages`,
+    body: { text: "Check telemetry." },
+  }))
+  const telemetryLog = debugLogs.find(({ message }) => message === "Turn telemetry")
+
+  try Effect.try(() => assert.deepStrictEqual({
+    status: replied.status,
+    turnsWiredTelemetryLog: telemetryLog !== undefined
+      && telemetryLog.payload.src === "agent"
+      && typeof telemetryLog.payload.roomId === "string"
+      && typeof telemetryLog.payload.messageId === "string"
+      && typeof telemetryLog.payload.modelCalls === "number"
+      && typeof telemetryLog.payload.durationMs === "number"
+      && typeof telemetryLog.payload.estimatedHistoryTokens === "number"
+      && typeof telemetryLog.payload.historyCompacted === "boolean",
+  }, {
+    status: 200,
+    turnsWiredTelemetryLog: true,
+  }))
+}, 120_000)
+
+it.effect(`P1-7 and P1-8: turn-evaluators unify system prompt across 1-vs-N batches and agenda pre-gate skips TEXT_SMALL on unrelated turns (spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"; spec/agent/deviceActions/index.md, "An offer goes only to the enrolled device, for a capability it declared")`, effect () => {
+  const seenCalls: { readonly system?: string; readonly providerOptions?: unknown; readonly prompt?: string }[] = []
+  const processed: string[] = []
+  const makeEvaluator = (name: string): RegisteredEvaluator => ({
+    name,
+    description: `Evaluator ${name}`,
+    schema: { type: "object", properties: { kept: { type: "boolean" } }, required: ["kept"], additionalProperties: false },
+    shouldRun: async () => true,
+    prompt: () => `Check ${name}\nThe owner's message: "hello"`,
+    processors: [{
+      name: `proc-${name}`,
+      process: async ({ output }) => {
+        processed.push(`${name}:${JSON.stringify(output)}`)
+        return undefined
+      },
+    }],
+  })
+  const evalAgentId = try Effect.try(() => stringToUuid("eval-agent") as UUID)
+  const message: Memory = {
+    id: try Effect.try(() => stringToUuid("eval-msg") as UUID),
+    entityId: try Effect.try(() => stringToUuid("eval-owner") as UUID),
+    roomId: try Effect.try(() => stringToUuid("eval-room") as UUID),
+    agentId: evalAgentId,
+    content: { text: "hello" },
+  }
+  const state = { values: {}, data: {}, text: "" }
+  const makeRuntime = (evaluators: readonly RegisteredEvaluator[]) => ({
+    agentId: evalAgentId,
+    evaluators,
+    useModel: async (_type: string, params: { readonly system?: string; readonly prompt?: string; readonly providerOptions?: unknown }) => {
+      seenCalls.push({ system: params.system, providerOptions: params.providerOptions, prompt: params.prompt })
+      return evaluators.length === 1
+        ? JSON.stringify({ kept: true })
+        : JSON.stringify(Object.fromEntries(evaluators.map(({ name }) => [name, { kept: true }])))
+    },
+  }) as unknown as AgentRuntime
+
+  const singleRt = makeRuntime([makeEvaluator("EVAL_ONE")])
+  const multiRt = makeRuntime([makeEvaluator("EVAL_A"), makeEvaluator("EVAL_B")])
+  try host("run single evaluator", () => runTurnEvaluators(singleRt, message, state, [], new AbortController().signal))
+  try host("run merged evaluators", () => runTurnEvaluators(multiRt, message, state, [], new AbortController().signal))
+
+  let agendaModelCalls = 0
+  const agendaRt = {
+    useModel: async () => {
+      agendaModelCalls += 1
+      return JSON.stringify({ kind: "reply" })
+    },
+  } as unknown as AgentRuntime
+  const offer = try Effect.try(() => agendaOffer(agendaRt))
+  const unrelatedResult = try host("agenda pre-gate skips unrelated prompt", () => offer({
+    message: {
+      ...message,
+      content: {
+        text: "set a 5 minute timer",
+        metadata: {
+          clientDevice: { calendarAgendaSource: { sourceId: "cal-1", sourceRevision: "a".repeat(64) } },
+          observation: {
+            view: "calendar",
+            revision: 1,
+            sensitive: false,
+            timeZone: "Etc/UTC",
+            calendarDay: { date: "2026-11-18", timeZone: "Etc/UTC" },
+          },
+        },
+      },
+    },
+    signal: new AbortController().signal,
+  } as never))
+
+  try Effect.try(() => assert.deepStrictEqual({
+    callCount: seenCalls.length,
+    sameSystemAcross1AndN: typeof seenCalls[0]?.system === "string" && seenCalls[0].system.length > 0 && seenCalls[0].system === seenCalls[1]?.system,
+    sameCacheOptions: JSON.stringify(seenCalls[0]?.providerOptions) === JSON.stringify(seenCalls[1]?.providerOptions),
+    processed,
+    agendaUnrelatedResult: unrelatedResult,
+    agendaUnrelatedModelCalls: agendaModelCalls,
+    agendaGatePositives: [
+      "Please read the agenda for the day I have open.",
+      "Can I see this day's agenda?",
+      "Read my agenda for today.",
+      "What's on my schedule today?",
+      "What do I have today?",
+      "Am I free at 3pm?",
+    ].map(mayAskForCalendarAgenda),
+    agendaGateNegatives: [
+      "Set a 5 minute timer.",
+      "Call Mom",
+      "What's the weather?",
+      "Turn on Bluetooth",
+      "Go back home",
+    ].map(mayAskForCalendarAgenda),
+  }, {
+    callCount: 2,
+    sameSystemAcross1AndN: true,
+    sameCacheOptions: true,
+    processed: ['EVAL_ONE:{"kept":true}', 'EVAL_A:{"kept":true}', 'EVAL_B:{"kept":true}'],
+    agendaUnrelatedResult: undefined,
+    agendaUnrelatedModelCalls: 0,
+    agendaGatePositives: [true, true, true, true, true, true],
+    agendaGateNegatives: [false, false, false, false, false],
+  }))
+})
