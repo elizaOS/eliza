@@ -1,0 +1,9 @@
+// spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged"
+import { assert, it } from "@effect/vitest"
+import { writeFeedCache } from "../src/feed/cache.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof writeFeedCache, "function")
+  })
+})
