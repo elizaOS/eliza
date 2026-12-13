@@ -1,0 +1,13 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { toInt } from "../src/store/connection.vibe"
+
+it("a fractional, padded or overflowing stored integer reads as no integer and a whole one stands (spec/cloud/deployment.md, 'Story: Configure a deployment from one reviewed profile')", () => {
+    assert.strictEqual(toInt(42), 42)
+    assert.strictEqual(toInt("42"), 42)
+    assert.strictEqual(toInt(-7n), -7)
+    assert.isTrue(Number.isNaN(toInt(1.5)))
+    assert.isTrue(Number.isNaN(toInt("00123")))
+    assert.isTrue(Number.isNaN(toInt("9".repeat(400))))
+    assert.isTrue(Number.isNaN(toInt(Number.POSITIVE_INFINITY)))
+})
