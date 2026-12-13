@@ -11,7 +11,8 @@ it.effect("triage choice markers stay inside a whole limit, one per thread", eff
     ] as never
     assert.strictEqual(appendInboxTriageChoiceMarkers("hi", entries, -1), "hi")
     const marked = appendInboxTriageChoiceMarkers("hi", entries, Number.NaN)
-    assert.strictEqual(marked.split("[CHOICE:").length - 1, 2)
+    assert.strictEqual(marked.split("[CHOICE:").length - 1, 3)
+    assert.include(marked, "id=ab-2")
     assert.strictEqual(appendInboxTriageChoiceMarkers("hi", entries, 1).split("[CHOICE:").length - 1, 1)
   })
 })

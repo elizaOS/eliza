@@ -22,15 +22,18 @@ inbox archive ${id}=Archive
 export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
   const limit = Number.isFinite(maxEntries) ? Math.max(0, Math.floor(maxEntries)) : 8
   const seen = new Set<string>()
-  const bounded = entries.filter((entry) => {
-    const id = safeChoiceId(entry.id)
-    if (id === "" || seen.has(id)) return false
+  const bounded: { readonly entry: TriageEntry; readonly id: string }[] = []
+  for (const entry of entries) {
+    const base = safeChoiceId(entry.id)
+    if (base === "") continue
+    let id = base
+    for (let suffix = 2; seen.has(id); suffix += 1) id = `${base}-${suffix}`
     seen.add(id)
-    return true
-  }).slice(0, limit)
+    bounded.push({ entry, id })
+    if (bounded.length >= limit) break
+  }
   if (bounded.length === 0) return text
-  const blocks = bounded.map((entry) => {
-    const id = safeChoiceId(entry.id)
+  const blocks = bounded.map(({ entry, id }) => {
     const sender = choiceLabelText(entry.senderName ?? entry.channelName) || "sender"
     return `[CHOICE:inbox-thread-${id} id=${id}]
 inbox reply ${id}=Reply to ${sender}
