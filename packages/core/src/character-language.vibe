@@ -54,6 +54,11 @@ export function normalizeCharacterLanguage(input: unknown): CharacterLanguage {
     return trimmed as CharacterLanguage
   }
 
-  const primary = trimmed.toLowerCase().split(/[-_]/u)[0] ?? ""
+  const subtags = trimmed.toLowerCase().split(/[-_]/u)
+  const primary = subtags[0] ?? ""
+  if (primary === "zh" && subtags.some((subtag) => subtag === "hant" || subtag === "tw" || subtag === "hk" || subtag === "mo")) {
+    return DEFAULT_CHARACTER_LANGUAGE
+  }
+  if (primary === "pt" && subtags.includes("pt")) return DEFAULT_CHARACTER_LANGUAGE
   return LANGUAGE_BY_PRIMARY_SUBTAG.get(primary) ?? DEFAULT_CHARACTER_LANGUAGE
 }
