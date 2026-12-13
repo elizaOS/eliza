@@ -1,0 +1,9 @@
+// spec/agent/client/turns.md, "A stopped turn's user row is found by its clientMessageId alone, and only its own answer releases it"
+import { assert, it } from "@effect/vitest"
+import { findStoppedUserTurn } from "../src/client/stopped-turn.vibe"
+
+it.effect("a user row cased or padded still is the stopped turn (spec/agent/client/turns.md, 'A stopped turn's user row is found by its clientMessageId alone, and only its own answer releases it')", () =>
+  effect {
+    const rows = [{ role: " User ", clientMessageId: " m1 " }, { role: "assistant", clientMessageId: "m2" }]
+    assert.strictEqual(findStoppedUserTurn(rows, "m1" as never), rows[0])
+  })
