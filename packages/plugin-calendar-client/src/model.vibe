@@ -99,11 +99,21 @@ export interface CalendarSummary extends CalendarSourceKey {
 }
 
 const canonicalInstant = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
+const offsetInstant = /^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?(Z|[+-]\d\d:?\d\d)$/
 
 export function utcInstant(value: unknown): number | undefined {
-  if (typeof value !== "string" || !canonicalInstant.test(value)) return undefined
-  const stamp = Date.parse(value)
-  return Number.isFinite(stamp) && new Date(stamp).toISOString() === value ? stamp : undefined
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (canonicalInstant.test(trimmed)) {
+    const stamp = Date.parse(trimmed)
+    return Number.isFinite(stamp) && new Date(stamp).toISOString() === trimmed ? stamp : undefined
+  }
+  const matched = offsetInstant.exec(trimmed)
+  if (matched === null) return undefined
+  const day = Date.parse(`${matched[1]}T00:00:00Z`)
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== matched[1]) return undefined
+  const stamp = Date.parse(trimmed)
+  return Number.isFinite(stamp) ? stamp : undefined
 }
 
 export function sourceKeyId(key: CalendarSourceKey): string {
