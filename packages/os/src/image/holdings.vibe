@@ -85,15 +85,15 @@ function defaultNamesPackage(held: LauncherHeld, value: string, packageName: str
 export function frameworkProtections(manifestXml: string): ReadonlyMap<string, Protection> {
   const protections = new Map<string, Protection>()
   for (const [, attributes = ""] of manifestXml.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<permission\s([^>]*?)\/?>/g)) {
-    const name = /android:name="([^"]+)"/.exec(attributes)?.[1]
-    if (name === undefined) continue
+    const name = /android:name="([^"]+)"/.exec(attributes)?.[1]?.trim()
+    if (name === undefined || name === "" || protections.has(name)) continue
     const flags = (/android:protectionLevel="([^"]+)"/.exec(attributes)?.[1] ?? "normal")
       .split("|")
-      .map((flag) => flag.trim())
+      .map((flag) => flag.trim().toLowerCase())
       .filter(Boolean)
     const base = flags[0] ?? "normal"
     protections.set(name, flags.includes("dangerous") ? "DangerousPermission"
-      : flags.includes("signatureOrSystem") || flags.includes("privileged") ? "PrivilegedPermission"
+      : flags.includes("signatureorsystem") || flags.includes("privileged") ? "PrivilegedPermission"
       : flags.includes("appop") ? "AppOpPermission"
       : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission")
   }
@@ -101,9 +101,10 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
 }
 
 export function requestedPermissions(badging: string, imageSdk: number): readonly string[] {
-  return [...badging.matchAll(/^uses-permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
-    .filter(([, fromSdk23, , maxSdk]) => (fromSdk23 === undefined || imageSdk >= 23) && (maxSdk === undefined || Number(maxSdk) >= imageSdk))
-    .map(([, , name = ""]) => name)
+  if (!Number.isSafeInteger(imageSdk) || imageSdk < 1) return []
+  return [...new Set([...badging.matchAll(/^[ \t]*uses-permission(-sdk-23)?: name=(?:'([^']+)'|"([^"]+)")(?: maxSdkVersion=(?:'(\d+)'|"(\d+)"))?/gm)]
+    .filter(([, fromSdk23, , , maxSdk, maxSdkDouble]) => (fromSdk23 === undefined || imageSdk >= 23) && ((maxSdk ?? maxSdkDouble) === undefined || Number(maxSdk ?? maxSdkDouble) >= imageSdk))
+    .map(([, , name, nameDouble]) => (name ?? nameDouble ?? "").trim()).filter(Boolean))]
 }
 
 function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
