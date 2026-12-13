@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { observeCanvasRender, type CanvasFrame, type CanvasRenderEvent } from "../src/index.vibe"
+
+it.effect("a render report at a frame already passed is dropped", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const seen: CanvasRenderEvent[] = []
+  let handler: ((event: CanvasRenderEvent) => void) | undefined
+  const port = { addListener: async (_name: string, listener: (event: CanvasRenderEvent) => void) => { handler = listener; return { remove: async () => {} } } }
+  try scoped(effect {
+    try observeCanvasRender(() => frame, "drawing", (event) => { seen.push(event) }, port as never)
+    handler?.({ timestamp: 1000, frameNumber: 10, fps: 60 })
+    handler?.({ timestamp: 1001, frameNumber: 9, fps: 60 })
+    handler?.({ timestamp: 1002, frameNumber: 10, fps: 60 })
+    handler?.({ timestamp: 1003, frameNumber: 11, fps: 60 })
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen.map((event) => event.frameNumber), [10, 11]))
+})
