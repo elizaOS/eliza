@@ -15,9 +15,16 @@ function readOf(result: LatestSenderResult): SenderRead {
 }
 
 export function latestSenderReply(result: LatestSenderResult): string {
+  const clean = (value: string) => value.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").replace(/\s+/g, " ").trim()
   switch (senderAnswer(readOf(result))) {
-    case "SaysAddress": return "address" in result ? `Your latest incoming SMS came from ${result.address.replace(/\s+/g, " ").trim()}.` : ""
-    case "SaysEnding": return "numberEnding" in result ? `Your latest incoming SMS came from the number ending in ${result.numberEnding.replace(/\s+/g, " ").trim()}.` : ""
+    case "SaysAddress": {
+      const address = "address" in result ? clean(result.address) : ""
+      return address === "" ? "The latest incoming SMS has no readable phone number." : `Your latest incoming SMS came from ${address}.`
+    }
+    case "SaysEnding": {
+      const ending = "numberEnding" in result ? clean(result.numberEnding) : ""
+      return ending === "" ? "The latest incoming SMS has no readable phone number." : `Your latest incoming SMS came from the number ending in ${ending}.`
+    }
     case "SaysNoMessages": return "There are no incoming SMS messages on this phone."
     case "SaysNoNumber": return "The latest incoming SMS has no readable phone number."
     case "SaysReadFailed": return "I couldn’t read the latest incoming SMS right now."
