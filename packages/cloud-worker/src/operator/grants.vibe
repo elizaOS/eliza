@@ -25,27 +25,44 @@ effect function termOf(flags: OperatorFlags): Term!OperatorUsageInvalid {
   const days = try wholeFlag(flags, "days")
   if (flags.has("lifetime") && days !== undefined) throw new OperatorUsageInvalid({ problem: "--days and --lifetime are exclusive" })
   if (flags.has("lifetime")) return { tag: "TermLifetime" }
+  if (days === 0) throw new OperatorUsageInvalid({ problem: "--days must be at least one whole day" })
   return days === undefined ? defaultTerm : { tag: "TermDays", days }
 }
 
-effect function expiryOf(flags: OperatorFlags): (number | undefined)!OperatorUsageInvalid {
+export function mintCountValue(text: string): number | undefined {
+  if (!/^(0|[1-9]\d*)$/.test(text)) return undefined
+  const count = Number(text)
+  return count >= 1 && count <= 10_000 ? count : undefined
+}
+
+export function expiryValue(text: string, now: number): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.test(text)) return undefined
+  const at = Date.parse(text)
+  return Number.isSafeInteger(at) && at > now ? at : undefined
+}
+
+effect function expiryOf(flags: OperatorFlags, now: number): (number | undefined)!OperatorUsageInvalid {
   const text = flags.values("expires-at")[0]
   if (text === undefined) return undefined
-  const at = Date.parse(text)
-  if (Number.isNaN(at)) throw new OperatorUsageInvalid({ problem: "--expires-at must be a date and time such as 2027-01-31T00:00:00Z" })
+  const at = expiryValue(text, now)
+  if (at === undefined) throw new OperatorUsageInvalid({ problem: "--expires-at must be a future date and time such as 2027-01-31T00:00:00Z" })
   return at
 }
 
 effect function mint(tx: Tx, flags: OperatorFlags, now: number) {
   const sponsored = flags.has("sponsored-inference")
+  const count = mintCountValue(try flags.required("count"))
+  if (count === undefined) throw new OperatorUsageInvalid({ problem: "--count must be a whole number from 1 to 10000" })
+  const maxRedemptions = (try wholeFlag(flags, "max-redemptions")) ?? 1
+  if (maxRedemptions < 1) throw new OperatorUsageInvalid({ problem: "--max-redemptions must be at least one" })
   const request = {
     family: try flags.required("family"),
     planKey: try planOf(flags),
     term: try termOf(flags),
     requiresNoPaidPlan: sponsored || flags.has("requires-no-paid-plan"),
-    maxRedemptions: (try wholeFlag(flags, "max-redemptions")) ?? 1,
-    expiresAt: try expiryOf(flags),
-    count: Number(try flags.required("count"))
+    maxRedemptions,
+    expiresAt: try expiryOf(flags, now),
+    count
   }
   if (sponsored && !sponsoredTermsFit(request.planKey, request.term, request.maxRedemptions, request.requiresNoPaidPlan))
     throw new OperatorUsageInvalid({ problem: "--sponsored-inference requires --plan pro_monthly --lifetime and one redemption per code" })
