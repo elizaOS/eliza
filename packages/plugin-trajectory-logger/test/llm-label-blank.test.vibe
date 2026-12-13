@@ -1,9 +1,11 @@
 // spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"
 import { assert, it } from "@effect/vitest"
-import { describeTrajectory } from "../src/index.vibe"
+import { normalizedLlmLabel } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof describeTrajectory, "function")
+    assert.strictEqual(normalizedLlmLabel({ stepType: "\u200bplan\u202e" } as never), "plan")
+    assert.strictEqual(normalizedLlmLabel({ stepType: "\u200b", purpose: "summarize" } as never), "summarize")
+    assert.strictEqual(normalizedLlmLabel({ stepType: "\u200b" } as never), "response")
   })
 })
