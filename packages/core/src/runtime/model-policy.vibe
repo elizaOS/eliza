@@ -75,9 +75,10 @@ export function resolveStructuredStreamFields(
       fields.push(field)
       continue
     }
-    if (partKinds?.length) {
+    const kinds = [...new Set((partKinds ?? []).map((kind) => kind.trim()).filter((kind) => kind !== ""))]
+    if (kinds.length) {
       fields.push(field)
-      parts[field] = partKinds
+      parts[field] = kinds
     }
   }
   return { fields, parts }
