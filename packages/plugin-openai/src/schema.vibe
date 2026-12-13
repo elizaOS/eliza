@@ -643,11 +643,13 @@ export function resolveWireProviderExtraFields(
     ? openaiOpts.promptCacheKey
     : undefined
 
-  const promptCacheRetention = !cerebras && !forOpenRouter && typeof openaiOpts?.promptCacheRetention === "string"
-    ? openaiOpts.promptCacheRetention
+  const retention = typeof openaiOpts?.promptCacheRetention === "string" ? openaiOpts.promptCacheRetention.trim().toLowerCase() : ""
+  const promptCacheRetention = !cerebras && !forOpenRouter && (retention === "in_memory" || retention === "24h")
+    ? retention
     : undefined
 
-  const explicitReasoning = typeof openaiOpts?.reasoningEffort === "string" ? openaiOpts.reasoningEffort : undefined
+  const explicitRaw = typeof openaiOpts?.reasoningEffort === "string" ? openaiOpts.reasoningEffort.trim().toLowerCase() : ""
+  const explicitReasoning = (VALID_REASONING_EFFORTS as readonly string[]).includes(explicitRaw) || explicitRaw === "none" ? explicitRaw : undefined
   const envEffort = resolveReasoningEffort(runtime, modelName)
   const rawConfigured = getSetting(runtime, "OPENAI_REASONING_EFFORT")
   const normalizedConfigured = typeof rawConfigured === "string" ? rawConfigured.trim().toLowerCase() : ""
@@ -673,9 +675,10 @@ export function resolveWireProviderExtraFields(
     ?? thinkingLowEffort
     ?? envEffort
 
+  const cacheKey = promptCacheKey !== undefined && promptCacheKey.trim() !== "" ? promptCacheKey.trim() : undefined
   if (forOpenRouter) {
     return {
-      ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
+      ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
       provider: { require_parameters: true, data_collection: "deny", sort: "latency" },
       ...(effectiveReasoning
         ? { reasoning: effectiveReasoning === "none" ? { enabled: false } : { effort: effectiveReasoning } }
@@ -683,7 +686,7 @@ export function resolveWireProviderExtraFields(
     }
   }
   return {
-    ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
+    ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     ...(promptCacheRetention ? { prompt_cache_retention: promptCacheRetention } : {}),
     ...(effectiveReasoning ? { reasoning_effort: effectiveReasoning } : {}),
   }
