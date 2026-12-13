@@ -1,0 +1,19 @@
+// spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
+import { assert, it } from "@effect/vitest"
+import { fileArchive } from "../src/documents/archive.vibe"
+
+it.effect("an archive naming one path in two cases is refused", effect () => {
+  const bytes = new Uint8Array([1])
+  const outcome = fileArchive([
+    { path: "Docs/Report.txt", bytes },
+    { path: "docs/report.txt", bytes },
+  ]) catch () => "refused"
+  const distinct = try fileArchive([
+    { path: "Docs/Report.txt", bytes },
+    { path: "Docs/Other.txt", bytes },
+  ])
+  try Effect.try(() => {
+    assert.strictEqual(outcome, "refused")
+    assert.strictEqual(distinct.type, "application/zip")
+  })
+})
