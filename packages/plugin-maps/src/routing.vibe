@@ -41,7 +41,13 @@ function conversationOf(message: Memory): string {
 }
 
 export function openChoice(runtime: IAgentRuntime, message: Memory, choice: PlaceChoice): void {
-  openQuestions(runtime).set(conversationOf(message), { choice, askedBy: message.id, answeredBy: undefined })
+  const seen = new Set<string>()
+  const options = choice.options.filter((option) => {
+    if (seen.has(option.providerPlaceId)) return false
+    seen.add(option.providerPlaceId)
+    return true
+  })
+  openQuestions(runtime).set(conversationOf(message), { choice: { ...choice, options }, askedBy: message.id, answeredBy: undefined })
 }
 
 export function placeKey(value: string): string {
