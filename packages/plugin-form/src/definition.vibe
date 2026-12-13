@@ -64,10 +64,10 @@ function splitPathParts(raw: string): string[] {
 export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
   const expanded: string[] = []
   for (const segment of segments) {
-    const trimmed = segment.trim()
+    const trimmed = segment.normalize("NFKC").trim()
     if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
     for (const part of trimmed.split(".")) {
-      const clean = part.normalize("NFKC").trim()
+      const clean = part.trim()
       if (clean === "" || !segmentPattern.test(clean)) {
         throw new InvalidFormDefinition({ reason: `Invalid control path segment "${part}".`, fieldPath: segment })
       }
