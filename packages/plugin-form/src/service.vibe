@@ -305,12 +305,13 @@ export class FormService extends Service {
 
   effect listSessionsEffect(ownerId: string): readonly FormSessionRecord[]!FormStorageUnavailable {
     return try this.serial(effect {
+      const now = try this.host.now
       const entries = try this.readIndex()
       const owned = entries.filter((entry) => entry.ownerId === ownerId)
       const records: FormSessionRecord[] = []
       for (const entry of owned) {
         const session = this.readStoredSession(entry) catch () => undefined
-        if (session !== undefined && session.formPhase !== "UnstartedForm") {
+        if (session !== undefined && session.formPhase !== "UnstartedForm" && !((session.formPhase === "WorkingForm" || session.formPhase === "StashedForm") && session.expiresAt <= now)) {
           records.push({ sessionId: entry.sessionId, session })
         }
       }
