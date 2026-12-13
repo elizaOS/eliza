@@ -1,0 +1,13 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+import { assert, it } from "@effect/vitest"
+import { createHeardReports } from "../src/voice/heard-reports.vibe"
+
+it.effect("a blank or padded id posts nothing (spec/agent/voice/session.md, 'A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct')", () =>
+  effect {
+    let posts = 0
+    const reports = createHeardReports({ heard: async () => { posts += 1; return { status: 200, body: {} } }, clock: { now: () => 0, after: () => {} }, machine: { read: () => ({ receipts: [] }), send: () => false } } as never)
+    const attempt = (over: Record<string, unknown>) => reports.report({ reply: 1, conversationId: "c1", messageId: "m1", heardText: "hi", nothingHeard: false, ...over } as never).then(() => "posted", (error: unknown) => error instanceof Error ? error.message : "failed")
+    assert.strictEqual(try promise(() => attempt({ conversationId: "  " })), "The report does not name its conversation and message")
+    assert.strictEqual(try promise(() => attempt({ messageId: " m1 " })), "The report does not name its conversation and message")
+    assert.strictEqual(posts, 0)
+  })

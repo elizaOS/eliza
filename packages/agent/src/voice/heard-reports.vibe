@@ -35,6 +35,10 @@ module node {
 
     function report(asked: HeardReport): Promise<SettledHeard> {
       const { conversationId, messageId, reply } = asked
+      if (conversationId.trim() === "" || conversationId.trim() !== conversationId
+          || messageId.trim() === "" || messageId.trim() !== messageId) {
+        return Promise.reject(new Error("The report does not name its conversation and message"))
+      }
       const repeated = pending.get(reply)
       if (repeated !== undefined) return repeated
       const reserved = receipt(reply)
