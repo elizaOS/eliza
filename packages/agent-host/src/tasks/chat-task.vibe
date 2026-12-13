@@ -21,7 +21,7 @@ module node {
   }
 
   const Receipt = Schema.Struct({
-    revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.makeFilter((value: number) => Number.isSafeInteger(value))),
     choiceDigest: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   })
   type Receipt = typeof Receipt.Type
@@ -40,7 +40,7 @@ module node {
   const decodeReceipt = Schema.decodeUnknownOption(Receipt, { onExcessProperty: "error" })
   const decodeRequest = Schema.decodeUnknownOption(Schema.Struct({
     taskId: Schema.String.check(Schema.isPattern(TASK_ID_PATTERN)),
-    expectedEpoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    expectedEpoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.makeFilter((value: number) => Number.isSafeInteger(value))),
   }), { onExcessProperty: "error" })
   const missing: Presentation = { tag: "PresentationRefused" }
   const presenters = new WeakMap<IAgentRuntime, { host: TaskHostHandle; ports: TaskPresentationPorts }>()

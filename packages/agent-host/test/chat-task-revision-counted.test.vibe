@@ -1,0 +1,10 @@
+// spec/agent/tasks/wire.md, "A choice batch is shown only when every choice is valid for the task and epoch"
+import { assert, it } from "@effect/vitest"
+import { replayTaskChoices } from "../src/tasks/chat-task.vibe"
+
+it.effect("a receipt revision past safe counting replays no choices (spec/agent/tasks/wire.md, 'A choice batch is shown only when every choice is valid for the task and epoch')", () =>
+  effect {
+    const ending = { kind: "Shown", receipt: { revision: 1e20, choiceDigest: null }, choices: [{ id: "w1" }] } as never
+    const replayed = replayTaskChoices(ending, { revision: 1e20, choiceDigest: null })
+    assert.deepStrictEqual(replayed.kind === "Shown" ? replayed.choices : replayed, [])
+  })
