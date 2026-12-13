@@ -132,13 +132,15 @@ export function createProtectionAdvisory(
   if (
     typeof unscanned !== "boolean" ||
     typeof unscannedWhileLoading !== "boolean" ||
-    Object.keys(copy).some((key) => !(key in defaultCopy)) ||
+    Object.keys(copy).some((key) => !Object.hasOwn(defaultCopy, key)) ||
     Object.values(labels).some(
       (value) =>
         typeof value !== "string" || !value.trim() || value.length > 400,
     ) ||
     !Array.isArray(referenceDomains) ||
-    referenceDomains.some((value) => typeof value !== "string")
+    referenceDomains.length > 100 ||
+    referenceDomains.some((value) => typeof value !== "string" || value.trim() !== value || !value.includes(".")) ||
+    new Set(referenceDomains).size !== referenceDomains.length
   )
     throw Error("Invalid advisory policy");
   let owner = null;
