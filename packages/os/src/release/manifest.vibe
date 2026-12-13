@@ -101,7 +101,15 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function normalizeHost(host: string): string {
-  return host.trim().toLowerCase()
+  return host.trim().toLowerCase().replace(/\.$/, "")
+}
+
+export function allowedHostProblem(allowedHosts: readonly string[]): string | undefined {
+  for (const entry of allowedHosts) {
+    const host = normalizeHost(entry)
+    if (host === "" || /[\s\/:@*?#\[\]]/.test(host) || host.startsWith(".") || host.includes("..") || host.split(".").some((label) => label.startsWith("-") || label.endsWith("-"))) return "allowedHosts must name plain hosts"
+  }
+  return undefined
 }
 
 function normalizeSha256(value: string): string {
@@ -120,18 +128,21 @@ export function validateOtaUrl(
   const problems: string[] = []
   const allowed = new Set(allowedHosts.map(normalizeHost).filter((entry) => entry.length > 0))
   if (allowed.size === 0) problems.push("allowedHosts must not be empty")
+  const hostProblem = allowedHostProblem(allowedHosts)
+  if (hostProblem !== undefined) problems.push(hostProblem)
   const parsed = parseUrlParts(rawUrl)
   if (parsed === undefined) {
     problems.push("URL is malformed")
     return problems
   }
-  const loopback = isLoopbackHost(parsed.host)
+  const host = normalizeHost(parsed.host)
+  const loopback = isLoopbackHost(host)
   const schemeAllowed = parsed.protocol === "https" || (parsed.protocol === "http" && allowLoopbackHttp && loopback)
   if (!schemeAllowed) {
     problems.push(`URL must use https (got ${parsed.protocol})`)
   }
-  if (!allowed.has(parsed.host)) {
-    problems.push(`URL host ${parsed.host} is not in allowedHosts`)
+  if (!allowed.has(host)) {
+    problems.push(`URL host ${host} is not in allowedHosts`)
   }
   return problems
 }
