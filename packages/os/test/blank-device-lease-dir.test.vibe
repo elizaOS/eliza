@@ -1,0 +1,13 @@
+// spec/os/update/operator.md, "One device has one operator: every journal change and device write happens under the device's install lock"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/image/device.vibe"
+
+it.effect('blank-rendering text reads as unset (spec/os/update/operator.md, "One device has one operator: every journal change and device write happens under the device's install lock")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText("\u2800"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

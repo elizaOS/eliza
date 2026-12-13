@@ -51,6 +51,21 @@ module node {
     return createHash("sha256").update(bytes).digest("hex")
   }
 
+
+  const BLANK_RENDERING =
+    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+  // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+  // control or format controls) name nothing here: trim() alone let a value
+  // made only of them count as given instead of reading as unset like an
+  // empty one. Only an all-blank value reads as unset; a visible value is
+  // returned unmutated apart from trimming the ends.
+  export function visibleText(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined
+    const trimmed = value.trim()
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  }
+
   export interface LeaseDirectories {
     readonly leaseVariable: string | undefined
     readonly stateVariable: string | undefined
@@ -59,8 +74,8 @@ module node {
 
   /** @throws {never} */
   export function leaseDirectories(): LeaseDirectories {
-    const lease = process.env.ELIZA_DEVICE_LEASE_DIR?.trim()
-    const state = process.env.ELIZA_STATE_DIR?.trim()
+    const lease = visibleText(process.env.ELIZA_DEVICE_LEASE_DIR)
+    const state = visibleText(process.env.ELIZA_STATE_DIR)
     return {
       leaseVariable: lease ? path.resolve(lease) : undefined,
       stateVariable: state ? path.resolve(state, "device-leases") : undefined,
@@ -238,7 +253,7 @@ module node {
   }
 }
 import { hostName, leaseDirectories, listenSingleDevice, preparePrivateDirectory, processAlive, processId, sha256Hex, syncDirectory, uniqueToken } from node
-export { legacyInstallLockPath } from node
+export { legacyInstallLockPath, visibleText } from node
 
 export type AdbSerial = string & { readonly __brand: "AdbSerial" }
 type AndroidPackage = string & { readonly __brand: "AndroidPackage" }
