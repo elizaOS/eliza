@@ -1,0 +1,14 @@
+// spec/assistant/reminders.md, "The written reminder keeps the planned clock"
+import { assert, it } from "@effect/vitest"
+import { minuteOf, nextDate } from "../src/time.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(minuteOf("9:05"), 545)
+    assert.strictEqual(minuteOf("24:00"), 0)
+    assert.strictEqual(minuteOf("25:00"), undefined)
+    assert.strictEqual(nextDate("2026-01-01", 0.5), "2026-01-01")
+    assert.strictEqual(nextDate("2026-02-30", 1), "2026-02-30")
+    assert.strictEqual(nextDate("2026-01-01", 1), "2026-01-02")
+  })
+})
