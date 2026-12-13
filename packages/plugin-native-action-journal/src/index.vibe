@@ -63,11 +63,17 @@ export effect function markJournalEntryApplying(attemptId: string, client?: Acti
     })
   }
   if (client !== undefined && next.tag === "Applying") {
-    try tryPromise(() => client.markApplying({
+    const reply = try tryPromise(() => client.markApplying({
       scope: next.reserved.ownerScope,
       proposalId: next.reserved.proposalId,
       attemptId: next.attemptId,
     }))
+    if (reply.phase !== "applying" || reply.scope !== next.reserved.ownerScope ||
+        reply.proposalId !== next.reserved.proposalId || reply.attemptId !== next.attemptId) {
+      throw new ActionJournalRefused({
+        reason: `Durable applying reply names a different attempt than "${next.attemptId}" for proposal "${next.reserved.proposalId}".`,
+      })
+    }
   }
   return next
 }
