@@ -14,11 +14,13 @@ function validFenceIntegers(fence: MediaFence): boolean {
 }
 
 function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
-  const denied = (value: unknown): boolean => typeof value === "string" && value.trim().toLowerCase() === "denied"
-  if (denied(access.scope)) return false
-  if (kind === "image") return !denied(access.images)
-  if (kind === "video") return !denied(access.videos)
-  return !denied(access.images) || !denied(access.videos)
+  const read = (value: unknown): string => typeof value === "string" ? value.trim().toLowerCase().replace(/\.+$/, "") : ""
+  const scopePermits = ["full", "partial", "selected", "owned"].includes(read(access.scope))
+  const kindPermits = (value: unknown): boolean => ["full", "selected", "owned"].includes(read(value))
+  if (!scopePermits) return false
+  if (kind === "image") return kindPermits(access.images)
+  if (kind === "video") return kindPermits(access.videos)
+  return kindPermits(access.images) || kindPermits(access.videos)
 }
 
 effect function requireMediaFence(

@@ -13,5 +13,8 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(refused, "refused")
     assert.strictEqual(reads, 0)
+    const unknown = readReviewedMedia({ id: "photo42" as never, reviewed: fence, observed: { ...fence } }, { libraryAccess: async () => ({ scope: "restricted", images: "full", videos: "full" }), readPermitted: async () => { reads += 1; return { id: "photo42", kind: "image" } } } as never) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    assert.strictEqual(unknown, "refused")
+    assert.strictEqual(reads, 0)
   })
 })
