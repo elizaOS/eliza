@@ -1,0 +1,11 @@
+// spec/cloud/identity/sessions.md, "Story: Stay signed in"
+import { assert, it } from "@effect/vitest"
+import { bearerToken } from "../src/identity/sessions.vibe"
+
+it("a lower-case or tab-separated bearer scheme reads its token and punctuation does not (spec/cloud/identity/sessions.md, 'Story: Stay signed in')", () => {
+    assert.strictEqual(bearerToken("Bearer abc_DEF-123"), "abc_DEF-123")
+    assert.strictEqual(bearerToken("bearer abc_DEF-123"), "abc_DEF-123")
+    assert.strictEqual(bearerToken("BEARER\tabc_DEF-123"), "abc_DEF-123")
+    assert.strictEqual(bearerToken("Bearer abc|def"), undefined)
+    assert.strictEqual(bearerToken("Bearer abc def"), undefined)
+})
