@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("format version metadata carries no control characters", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMetadata({ info: { PDFFormatVersion: "1.\u00017" } }).pdfFormatVersion, "1.7")
+    assert.strictEqual(normalizeMetadata({ info: { PDFFormatVersion: "\u0007" } }).pdfFormatVersion, undefined)
+  })
+})

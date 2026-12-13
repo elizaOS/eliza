@@ -69,7 +69,7 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
@@ -82,7 +82,12 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   const producer = readInfoText(info, "Producer")
   const creationDate = readInfoText(info, "CreationDate")
   const modificationDate = readInfoText(info, "ModDate")
-  const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
+  const rawVersion = readInfoText(info, "PDFFormatVersion")
+  const cleanedVersion = rawVersion === undefined ? undefined : [...rawVersion].filter((character) => {
+    const code = character.charCodeAt(0)
+    return code >= 32 && code !== 127
+  }).join("").trim()
+  const pdfFormatVersion = cleanedVersion === "" ? undefined : cleanedVersion
   return {
     ...(title !== undefined ? { title } : {}),
     ...(author !== undefined ? { author } : {}),
