@@ -1,0 +1,8 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it.effect("map entries whose keys stringify alike are both kept (spec/core/services.md, 'Story: Acquire a declared service')", () =>
+  effect {
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([[1, "a"], ["1", "b"]])), { "1": "a", "1 (string)": "b" })
+  })
