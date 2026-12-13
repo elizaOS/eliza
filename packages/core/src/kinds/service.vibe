@@ -57,7 +57,8 @@ export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<stri
 
 export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
   if (typeof runtime.getServicesByType !== "function") return []
-  return runtime.getServicesByType(key.key).filter((found): found is V => key.holds(found))
+  const found: unknown = runtime.getServicesByType(key.key)
+  return Array.isArray(found) ? found.filter((entry): entry is V => key.holds(entry)) : []
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {

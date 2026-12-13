@@ -1,0 +1,10 @@
+// spec/kinds/service.md, "A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs"
+import { assert, it } from "@effect/vitest"
+import { serviceContractKey, servicesOf } from "../src/kinds/service.vibe"
+
+it.effect("a non-list service answer lists nothing instead of throwing (spec/kinds/service.md, 'A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs')", () =>
+  effect {
+    const key = serviceContractKey("k", (found): found is string => typeof found === "string")
+    assert.deepStrictEqual(servicesOf({ getServicesByType: () => ({}) as never }, key), [])
+    assert.deepStrictEqual(servicesOf({ getServicesByType: () => ["a", 1] as never }, key), ["a"])
+  })
