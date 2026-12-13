@@ -1,0 +1,9 @@
+// spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose"
+import { assert, it } from "@effect/vitest"
+import { capabilitiesProblem } from "../src/services/google/managed-browser.vibe"
+
+it("an empty or repeated capability list is refused and a named list stands (spec/cloud/services/google/connection.md, 'Story: Connect my Google account with the access I chose')", () => {
+    assert.strictEqual(capabilitiesProblem(["google.gmail.read"]), undefined)
+    assert.isTrue(capabilitiesProblem([]) !== undefined)
+    assert.isTrue(capabilitiesProblem(["google.gmail.read", "google.gmail.read"]) !== undefined)
+})

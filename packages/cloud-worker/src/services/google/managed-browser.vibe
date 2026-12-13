@@ -107,6 +107,11 @@ effect function callbackUrl() {
   return `${(try Deployment).settings.api}${callbackPath}`
 }
 
+export function capabilitiesProblem(capabilities: readonly string[]): string | undefined {
+  return capabilities.length > 0 && new Set(capabilities).size === capabilities.length
+    ? undefined : "the connection names no capability, or names one twice"
+}
+
 function authorizeUrl(google: GoogleProfile, callback: string, state: string, verifier: string, scopes: ReadonlyArray<string>) {
   return `${google.accountsUrl}?${new URLSearchParams({
     client_id: google.clientId, redirect_uri: callback, response_type: "code", state,
@@ -119,6 +124,7 @@ effect function init(context: RouteContext) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const body = try jsonBody(context, connectBody)
+  if (capabilitiesProblem(body.capabilities) !== undefined) throw refused("InvalidRequest")
   const target = parseAppReturn(body.redirectUrl)
   const google = try googleForConnect()
   const store = try Store
