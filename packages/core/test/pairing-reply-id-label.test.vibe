@@ -1,0 +1,46 @@
+// spec/core/pairing/replies.md, "Story: Suppress repeated pairing replies"
+import { assert, it } from "@effect/vitest"
+import { buildPairingReplyMessage } from "../src/services/pairing-integration.vibe"
+
+it.live("names a pairing sender id the way its channel does by default", () =>
+  effect {
+    const cases = [
+      ["whatsapp", "phoneNumber"],
+      ["imessage", "phoneOrEmail"],
+      ["googlechat", "email"],
+      ["telegram", "userId"],
+    ] as const
+    for (const [channel, idLabel] of cases) {
+      const message = buildPairingReplyMessage({
+        channel,
+        senderId: "sender-1",
+        code: "ABC123",
+      })
+      assert.include(message, `Your ${idLabel}: sender-1`)
+    }
+  },
+)
+
+it.live("derives the pairing id label when the given label is blank", () =>
+  effect {
+    const message = buildPairingReplyMessage({
+      channel: "whatsapp",
+      senderId: "+15551234567",
+      code: "ABC123",
+      idLabel: "  ",
+    })
+    assert.include(message, "Your phoneNumber: +15551234567")
+  },
+)
+
+it.live("keeps an explicit pairing id label unchanged", () =>
+  effect {
+    const message = buildPairingReplyMessage({
+      channel: "whatsapp",
+      senderId: "+15551234567",
+      code: "ABC123",
+      idLabel: "account",
+    })
+    assert.include(message, "Your account: +15551234567")
+  },
+)
