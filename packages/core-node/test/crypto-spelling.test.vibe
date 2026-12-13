@@ -1,0 +1,9 @@
+// spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"
+import { assert, it } from "@effect/vitest"
+import { createHashOrThrow } from "../src/utils/crypto-compat.vibe"
+
+it.effect("a padded hash algorithm and encoding still hash (spec/core/settingsKeys.md, 'Recognized ciphertext fails explicitly when authentication or decryption fails')", () =>
+  effect {
+    assert.strictEqual(createHashOrThrow(" SHA256 ").update("x").digest(" HEX " as never).length, 64)
+    assert.throws(() => createHashOrThrow(" sha999 "))
+  })

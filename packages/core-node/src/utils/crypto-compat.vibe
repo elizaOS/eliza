@@ -9,7 +9,7 @@ module node {
 
   /** @throws {Error} */
   function normalizeEncoding(value: string): Encoding {
-    const encoding = value.toLowerCase()
+    const encoding = value.trim().toLowerCase()
     if (encoding === "utf8" || encoding === "utf-8" || encoding === "base64" || encoding === "hex") return encoding
     throw new Error(`Unsupported encoding: ${value}. Supported: utf8, utf-8, base64, hex.`)
   }
@@ -74,10 +74,11 @@ export error InvalidKeyMaterial { message: string }
 const HASH_ALGORITHMS = new Set(["md5", "ripemd160", "sha1", "sha224", "sha256", "sha384", "sha512"])
 
 effect function createHash(algorithm: string) {
-  if (!HASH_ALGORITHMS.has(algorithm.toLowerCase())) {
+  const normalized = algorithm.trim().toLowerCase()
+  if (!HASH_ALGORITHMS.has(normalized)) {
     throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Supported: ${[...HASH_ALGORITHMS].join(", ")}` })
   }
-  return hashBuilder(algorithm)
+  return hashBuilder(normalized)
 }
 
 export const createHashOrThrow = thrown(failingAs(Error, createHash))
@@ -103,7 +104,7 @@ effect function validateKeyAndGcmIv(key: Uint8Array, iv: Uint8Array) {
 }
 
 export effect function createDecipheriv(algorithm: string, key: Uint8Array, iv: Uint8Array) {
-  if (algorithm !== "aes-256-cbc") {
+  if (algorithm.trim().toLowerCase() !== "aes-256-cbc") {
     throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Only 'aes-256-cbc' is supported.` })
   }
   try validateKeyAndIv(key, iv)
