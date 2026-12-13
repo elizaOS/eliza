@@ -117,5 +117,5 @@ const evidence: Readonly<Record<string, PdfExportEvidence>> = {
 }
 
 export function scanExportRetryable(status: string): boolean {
-  return pdfExportRetryable(evidence[status] ?? "PdfOtherOutcome")
+  return pdfExportRetryable(evidence[status.trim().toLowerCase().replace(/[\s_]+/gu, "-")] ?? "PdfOtherOutcome")
 }

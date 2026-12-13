@@ -1,0 +1,10 @@
+// spec/files/documents.md, "Story: Scan a document to PDF"
+import { assert, it } from "@effect/vitest"
+import { scanExportRetryable } from "../src/documents/scan-pdf.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(scanExportRetryable(" Failed "), scanExportRetryable("failed"))
+    assert.strictEqual(scanExportRetryable("TOO_LARGE"), scanExportRetryable("too-large"))
+  })
+})
