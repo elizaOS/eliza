@@ -124,6 +124,12 @@ effect function advanceWorldMetadataRevision(
       code: "WORLD_METADATA_REVISION_EXHAUSTED",
     })
   }
+  if (getWorldMetadataRevision(metadata) !== currentRevision) {
+    throw new ElizaError("World metadata revision does not match the metadata it advances", {
+      code: "WORLD_METADATA_REVISION_INVALID",
+      context: { currentRevision, metadataRevision: getWorldMetadataRevision(metadata) },
+    })
+  }
   const replacement = try cloneMetadata(metadata)
   replacement[WORLD_METADATA_REVISION_KEY] = currentRevision + 1
   return replacement
