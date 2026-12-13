@@ -252,7 +252,10 @@ export interface NewItem {
 }
 
 function knownList(document: RemindersSnapshot, listId: string | undefined): string | undefined {
-  return document.lists.find((list) => list.id === listId?.trim())?.id
+  const wanted = listId?.trim()
+  if (wanted === undefined || wanted === "") return undefined
+  const found = document.lists.find((list) => list.id.trim() === wanted)
+  return found === undefined ? undefined : found.id.trim()
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {

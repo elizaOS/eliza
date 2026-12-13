@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders } from "../src/document.vibe"
+
+it.effect("a reminder naming a stored padded list is filed under it trimmed", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const base = emptyReminders(now)
+  const document = { ...base, lists: [...base.lists, { id: " list-work ", name: "Work", color: "accent", icon: "list", isDefault: false, order: 1, createdAtMs: now, updatedAtMs: now }] }
+  const created = createItem(document as never, now, { id: "rem-1", listId: "list-work", title: "Ship it" })
+  try Effect.try(() => {
+    assert.strictEqual(created.value.listId, "list-work")
+  })
+})
