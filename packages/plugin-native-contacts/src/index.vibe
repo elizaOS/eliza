@@ -9,15 +9,23 @@ import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.
 
 export error NativeContactsUnavailable
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export effect function readNativeContacts(device: AddressBookClient, ask: ContactPageAsk) {
+  const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
+  if (!Number.isSafeInteger(maxRows) || maxRows < 1) throw new NativeContactsUnavailable()
   const status = try tryPromise(() => device.status())
   if (!status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
   const page = try tryPromise(() => device.list(ask))
-  const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
-  if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
+  const hasContinuation = page.next !== null && visibleText(String(page.next)) !== ""
+  if (!validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation })) {
     throw new NativeContactsUnavailable()
   }
-  return page
+  return hasContinuation ? page : { ...page, next: null }
 }
 
 export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
