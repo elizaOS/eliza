@@ -1,0 +1,9 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { stripDashboardOnlyMarkers } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+it.effect("a checklist status written in another case or with a hyphen keeps its glyph (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const body = JSON.stringify({ items: [{ content: "Ship", status: "Completed" }, { content: "Build", status: "in-progress" }, { content: "Wait", status: "pending" }] })
+    assert.strictEqual(stripDashboardOnlyMarkers(`[CHECKLIST]\n${body}\n[/CHECKLIST]`), "- [x] Ship\n- [~] Build\n- [ ] Wait")
+  })
