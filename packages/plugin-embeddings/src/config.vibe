@@ -145,11 +145,17 @@ export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): Vector
   return try checkEmbeddingDimension(dimension)
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
   const hasBaseUrl = typeof ctx.env.EMBEDDING_BASE_URL === "string"
-    && ctx.env.EMBEDDING_BASE_URL.trim() !== ""
+    && visibleText(ctx.env.EMBEDDING_BASE_URL) !== ""
   const hasApiKey = typeof ctx.env.EMBEDDING_API_KEY === "string"
-    && ctx.env.EMBEDDING_API_KEY.trim() !== ""
+    && visibleText(ctx.env.EMBEDDING_API_KEY) !== ""
   return autoEnableEmbedding(hasBaseUrl, hasApiKey)
 }
 
