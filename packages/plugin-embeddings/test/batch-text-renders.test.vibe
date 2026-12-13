@@ -5,7 +5,9 @@ import { embeddingTextRenders, handleBatchTextEmbedding } from "../src/embedding
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof handleBatchTextEmbedding, "function")
-    assert.strictEqual(embeddingTextRenders("+++"), false)
+    assert.strictEqual(embeddingTextRenders("+++"), true)
+    assert.strictEqual(embeddingTextRenders("🎉"), true)
+    assert.strictEqual(embeddingTextRenders("\u200b\ufeff"), false)
     assert.strictEqual(embeddingTextRenders("   "), false)
     assert.strictEqual(embeddingTextRenders("hello"), true)
     assert.strictEqual(embeddingTextRenders("42"), true)

@@ -330,7 +330,7 @@ export function createEmbeddingSession(): EmbeddingRunSession {
 }
 
 export function embeddingTextRenders(text: string): boolean {
-  return /[\p{L}\p{N}]/u.test(text)
+  return text.replace(/[\s\u0000-\u001f\u007f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "") !== ""
 }
 
 effect function embed(
