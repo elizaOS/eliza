@@ -1,9 +1,12 @@
 // spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"
 import { assert, it } from "@effect/vitest"
-import { residentCalendar } from "../src/plugin/providers.vibe"
+import { legacyResidentAccountScope, residentAccountScope } from "../src/plugin/providers.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof residentCalendar, "function")
+    const dotted = { agentId: "a.b", accountId: "c", ownerId: "o" }
+    const shifted = { agentId: "a", accountId: "b.c", ownerId: "o" }
+    assert.notStrictEqual(residentAccountScope(dotted), residentAccountScope(shifted))
+    assert.strictEqual(legacyResidentAccountScope(dotted), "a.b.c")
   })
 })

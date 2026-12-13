@@ -142,19 +142,31 @@ function rowFields(fields: CalendarEventFields): CalendarRowFields {
     allDay: fields.isAllDay, timeZone: fields.timeZone, ...(fields.attendees === undefined ? {} : { who: [...fields.attendees] }) }
 }
 
+export function residentAccountScope(account: CalendarAccount): string {
+  return encodeURIComponent(JSON.stringify([account.agentId, account.accountId]))
+}
+
+export function legacyResidentAccountScope(account: CalendarAccount): string {
+  return `${encodeURIComponent(account.agentId)}.${encodeURIComponent(account.accountId)}`
+}
+
 export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.KeyValueStore {
   const store = try KeyValueStore.KeyValueStore
   const serialize = (try Semaphore.make(1)).withPermits(1)
-  const accountScope = (account: CalendarAccount) => encodeURIComponent(JSON.stringify([account.agentId, account.accountId]))
-  const documentKey = (account: CalendarAccount) => `calendar.resident.rows.${accountScope(account)}`
-  const priorKey = (account: CalendarAccount) => `calendar.resident.${accountScope(account)}`
+  const documentKey = (account: CalendarAccount) => `calendar.resident.rows.${residentAccountScope(account)}`
+  const priorKey = (account: CalendarAccount) => `calendar.resident.${residentAccountScope(account)}`
+  const legacyDocumentKey = (account: CalendarAccount) => `calendar.resident.rows.${legacyResidentAccountScope(account)}`
+  const legacyPriorKey = (account: CalendarAccount) => `calendar.resident.${legacyResidentAccountScope(account)}`
   const refused = (code: string, message: string) => new CalendarWriteNotAccepted({ failure: { code, message, retryable: false } })
 
   effect function load(account: CalendarAccount) {
-    const saved = try mapError(store.get(documentKey(account)), () => new ResidentNeedsReview({ reason: "The resident calendar could not be read" }))
-    const prior = saved === undefined ? (store.get(priorKey(account)) catch () => null) : undefined
+    const current = try mapError(store.get(documentKey(account)), () => new ResidentNeedsReview({ reason: "The resident calendar could not be read" }))
+    const saved = current ?? (store.get(legacyDocumentKey(account)) catch () => null)
+    const prior = saved === undefined || saved === null
+      ? ((store.get(priorKey(account)) catch () => null) ?? (store.get(legacyPriorKey(account)) catch () => null))
+      : undefined
     const imported = typeof prior === "string" ? importPriorResident(prior) : undefined
-    const step = residentImport(saved === undefined ? "NothingSaved" : "SavedRows",
+    const step = residentImport(saved === undefined || saved === null ? "NothingSaved" : "SavedRows",
       prior === undefined ? "PriorAbsent" : prior === null ? "PriorUnreadable" : imported === undefined ? "PriorInvalid" : "PriorValid")
     switch (step) {
       case "KeepRows": return try mapError(decodeDocument(saved ?? ""), () => new ResidentNeedsReview({ reason: "The resident calendar's saved rows are not valid" }))
