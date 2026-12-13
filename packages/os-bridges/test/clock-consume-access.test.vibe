@@ -1,0 +1,14 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { clockAlertsClient } from "../src/bridges/clock-alerts.vibe"
+
+it.effect("a blank tap token and an unnamed access kind never reach the device (spec/clock/index.md, 'Story: Hear and prioritize ringing alerts')", () =>
+  effect {
+    let sent = 0
+    const client = clockAlertsClient({ consumeTap: async () => { sent += 1 }, checkPermissions: async () => { sent += 1; return { notifications: "granted" } }, openNotificationSettings: async () => { sent += 1 } } as never)
+    try promise(() => client.consumeTap("tap-1"))
+    const blank = try flip(tryPromise(() => client.consumeTap(" ")))
+    const bogus = try flip(tryPromise(() => client.openAccess("bogus" as never)))
+    assert.deepStrictEqual([blank.cause instanceof MalformedReply, bogus.cause instanceof MalformedReply, sent], [true, true, 1])
+  })

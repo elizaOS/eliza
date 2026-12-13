@@ -1,5 +1,5 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
-import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { decoded, MalformedReply, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
 
 export type * from "./definitions/clock-alerts.ts"
@@ -37,8 +37,12 @@ export function clockAlertsClient(plugin: ClockAlertsPlugin = clockAlertsPlugin(
   return {
     reconcile: (projection) => settled(nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection))),
     pendingTap: () => settled(pendingTap(name, plugin)),
-    consumeTap: (token) => settled(nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))).then(() => undefined),
-    openAccess: (access) => settled(openAccess(name, plugin, access)).then(() => undefined),
+    consumeTap: (token) => token.trim() === ""
+      ? Promise.reject(new MalformedReply({ plugin: name, method: "consumeTap", issue: "The tap names no token" }))
+      : settled(nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))).then(() => undefined),
+    openAccess: (access) => access !== "notifications" && access !== "exact"
+      ? Promise.reject(new MalformedReply({ plugin: name, method: "openAccess", issue: "The access kind is not named" }))
+      : settled(openAccess(name, plugin, access)).then(() => undefined),
     onOpen: (listener) => plugin.addListener("clockAlertOpen", listener),
   }
 }
