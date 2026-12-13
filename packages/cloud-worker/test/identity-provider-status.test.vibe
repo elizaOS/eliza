@@ -1,0 +1,11 @@
+// spec/cloud/index.md, "Story: Sign in to the Cloud"
+import { assert, it } from "@effect/vitest"
+import { identityProviderStatusProblem } from "../src/identity.vibe"
+
+it("a NaN or fractional identity provider status is refused and a real success status stands (spec/cloud/index.md, 'Story: Sign in to the Cloud')", () => {
+    assert.strictEqual(identityProviderStatusProblem(200), undefined)
+    assert.strictEqual(identityProviderStatusProblem(204), undefined)
+    assert.isTrue(identityProviderStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(identityProviderStatusProblem(200.5) !== undefined)
+    assert.isTrue(identityProviderStatusProblem(500) !== undefined)
+})

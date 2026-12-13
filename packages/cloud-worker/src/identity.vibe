@@ -55,6 +55,10 @@ schema DeviceExchange { code: string; verifier: string }
 schema SmsReceipt { status: string; to?: string; channel?: string; service_sid?: string }
 schema BlooioReceipt { id: string; channel_id: string; status: string; channel_type?: string; to?: string; direction?: string; dry_run?: boolean }
 
+export function identityProviderStatusProblem(status: number): string | undefined {
+  return Number.isInteger(status) && status >= 200 && status < 300 ? undefined : "the provider status is not a success status"
+}
+
 const flowCookie = "__Host-eliza-google"
 const backupFlowMarker = "password_backup"
 const browserGoogleFlow = /^([a-f0-9]{64})\.([a-f0-9]{64})(?:\.(password_backup))?$/
@@ -272,13 +276,13 @@ effect function googleIdentity(flow: BrowserGoogleFlow | null, url: URL, env: Id
       code_verifier: verifier
     })
   })
-  if (response.status < 200 || response.status >= 300) throw new Unauthorized()
+  if (identityProviderStatusProblem(response.status) !== undefined) throw new Unauthorized()
   const token = Schema.decodeUnknownOption(GoogleToken)((response.json catch effect () => { throw new ProviderUnavailable() }))
   if (Option.isNone(token)) throw new ProviderUnavailable()
   const user = try external("https://openidconnect.googleapis.com/v1/userinfo", {
     authorization: "Bearer " + token.value.access_token
   })
-  if (user.status < 200 || user.status >= 300) throw new ProviderUnavailable()
+  if (identityProviderStatusProblem(user.status) !== undefined) throw new ProviderUnavailable()
   const profile = Schema.decodeUnknownOption(GoogleProfile)((user.json catch effect () => { throw new ProviderUnavailable() }))
   if (Option.isNone(profile) || !/^[a-zA-Z0-9_-]{1,255}$/.test(profile.value.sub)) throw new ProviderUnavailable()
   return {
@@ -346,7 +350,7 @@ effect function sendEmail(env: IdentityEnv, address: string, code: string) {
     authorization: "Bearer " + env.RESEND_API_KEY,
     body: JSON.stringify({ ...message, to: [address] })
   })
-  if (sent.status < 200 || sent.status >= 300) throw new ProviderUnavailable()
+  if (identityProviderStatusProblem(sent.status) !== undefined) throw new ProviderUnavailable()
 }
 
 effect function twilio(env: IdentityEnv, address: string, code: string | null) {
@@ -360,7 +364,7 @@ effect function twilio(env: IdentityEnv, address: string, code: string | null) {
   })
   if (response.status === 429) throw new RateLimited()
   if (code !== null && (response.status === 400 || response.status === 404)) throw new Unauthorized()
-  if (response.status < 200 || response.status >= 300) throw new ProviderUnavailable()
+  if (identityProviderStatusProblem(response.status) !== undefined) throw new ProviderUnavailable()
   const receipt = Schema.decodeUnknownOption(SmsReceipt)((response.json catch effect () => { throw new ProviderUnavailable() }))
   if (Option.isNone(receipt)) throw new ProviderUnavailable()
   const result = receipt.value
@@ -380,7 +384,7 @@ effect function sendBlooio(env: IdentityEnv, address: string, code: string, chal
     body: JSON.stringify({ from: env.BLOOIO_SMS_CHANNEL_ID, to: address, text: `Your sign-in code is ${code}. It expires in five minutes.` })
   })
   if (response.status === 429) throw new RateLimited()
-  if (response.status < 200 || response.status >= 300) throw new ProviderUnavailable()
+  if (identityProviderStatusProblem(response.status) !== undefined) throw new ProviderUnavailable()
   const receipt = Schema.decodeUnknownOption(BlooioReceipt)((response.json catch effect () => { throw new ProviderUnavailable() }))
   if (Option.isNone(receipt)) throw new ProviderUnavailable()
   const result = receipt.value
