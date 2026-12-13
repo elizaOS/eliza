@@ -1,0 +1,250 @@
+// spec/core/memo.md, "Story: Reuse concurrent reads and evict only the matching rejected promise"; spec/core/memo.md, "A rejection affects only its captured key and promise identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/edge.vibe"
+
+interface Outcome<T> {
+  syncThrew: boolean
+  rejected: boolean
+  value?: T
+  message?: string
+}
+
+module memoScenarios {
+  import {
+    getTrajectoryContextManager,
+    invalidateTurnMemo,
+    invalidateTurnMemoPrefix,
+    type ITrajectoryContextManager,
+    memoizeTurnWork,
+    runWithTrajectoryContext,
+    setTrajectoryContextManager,
+    type TrajectoryContext,
+  } from "../src/trajectory-context.vibe"
+
+  async function settleOutcome<T>(
+    invoke: () => Promise<T>,
+  ): Promise<{ syncThrew: boolean; rejected: boolean; value?: T; message?: string }> {
+    let promise: Promise<T>
+    try {
+      promise = invoke()
+    } catch (error) {
+      return {
+        syncThrew: true,
+        rejected: false,
+        message: error instanceof Error ? error.message : String(error),
+      }
+    }
+    try {
+      const value = await promise
+      return { syncThrew: false, rejected: false, value }
+    } catch (error) {
+      return {
+        syncThrew: false,
+        rejected: true,
+        message: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  /** @throws {never} */
+  export async function runSyncThrowScenario() {
+    const withoutMemo = await settleOutcome(() =>
+      memoizeTurnWork<string>("no-memo", () => {
+        throw new Error("sync-boom-no-memo")
+      }),
+    )
+
+    const turnMemo = new Map<string, Promise<unknown>>()
+    let withMemo = { syncThrew: false, rejected: false } as {
+      syncThrew: boolean
+      rejected: boolean
+      value?: string
+      message?: string
+    }
+    let staleAfterThrow = true
+    let recovered = ""
+
+    await runWithTrajectoryContext({ turnMemo }, async () => {
+      withMemo = await settleOutcome(() =>
+        memoizeTurnWork<string>("k1", () => {
+          throw new Error("sync-boom-with-memo")
+        }),
+      )
+      staleAfterThrow = turnMemo.has("k1")
+      recovered = await memoizeTurnWork("k1", () => Promise.resolve("recovered"))
+    })
+
+    return { withoutMemo, withMemo, staleAfterThrow, recovered }
+  }
+
+  /** @throws {never} */
+  export async function runThenableAndIdentityScenario() {
+    const turnMemo = new Map<string, Promise<unknown>>()
+
+    return await runWithTrajectoryContext({ turnMemo }, async () => {
+      const rejectingThenable = {
+        then(
+          _onFulfilled?: (value: string) => unknown,
+          onRejected?: (reason: unknown) => unknown,
+        ) {
+          onRejected?.(new Error("thenable-failed"))
+        },
+      }
+
+      const rejectedThenable = await settleOutcome(() =>
+        memoizeTurnWork<string>("thenable-fail", () =>
+          rejectingThenable as unknown as Promise<string>,
+        ),
+      )
+      await Promise.resolve()
+      const staleRejectedThenable = turnMemo.has("thenable-fail")
+
+      const resolvingThenable = {
+        then(onFulfilled?: (value: string) => unknown) {
+          onFulfilled?.("ok-from-thenable")
+        },
+      }
+
+      const resolvedThenable = await settleOutcome(() =>
+        memoizeTurnWork<string>("thenable-ok", () =>
+          resolvingThenable as unknown as Promise<string>,
+        ),
+      )
+
+      let rejectFirst!: (reason: Error) => void
+      const firstPromise = new Promise<string>((_resolve, reject) => {
+        rejectFirst = reject
+      })
+      const p1a = memoizeTurnWork("replace-key", () => firstPromise)
+      const p1b = memoizeTurnWork("replace-key", () => Promise.resolve("unused"))
+      const sameFirstIdentity = p1a === firstPromise && p1b === firstPromise
+
+      invalidateTurnMemo("replace-key")
+
+      const secondPromise = Promise.resolve("fresh-second")
+      const p2a = memoizeTurnWork("replace-key", () => secondPromise)
+      const p2b = memoizeTurnWork("replace-key", () => Promise.resolve("unused-2"))
+      const sameSecondIdentity = p2a === secondPromise && p2b === secondPromise
+
+      rejectFirst(new Error("stale-first-failed"))
+      const firstRejection = await settleOutcome(() => p1a)
+      await Promise.resolve()
+      const replacementPreserved = turnMemo.get("replace-key") === secondPromise
+      const freshValue = await p2a
+
+      return {
+        rejectedThenable,
+        staleRejectedThenable,
+        resolvedThenable,
+        sameFirstIdentity,
+        sameSecondIdentity,
+        firstRejection,
+        replacementPreserved,
+        freshValue,
+      }
+    })
+  }
+
+  /** @throws {never} */
+  export async function runManagerAndCorruptMemoScenario() {
+    const original = getTrajectoryContextManager()
+
+    try {
+      setTrajectoryContextManager(null as unknown as ITrajectoryContextManager)
+      const keptAfterNull = getTrajectoryContextManager() === original
+
+      setTrajectoryContextManager({
+        run: original.run.bind(original),
+      } as unknown as ITrajectoryContextManager)
+      const keptAfterPartial = getTrajectoryContextManager() === original
+
+      setTrajectoryContextManager("bad-manager" as unknown as ITrajectoryContextManager)
+      const keptAfterPrimitive = getTrajectoryContextManager() === original
+
+      const observed = await settleOutcome(async () => {
+        const corruptedContext = {
+          runId: "run-corrupt-memo",
+          turnMemo: {} as unknown as Map<string, Promise<unknown>>,
+        } satisfies TrajectoryContext
+
+        return await runWithTrajectoryContext(corruptedContext, async () => {
+          invalidateTurnMemo("any-key")
+          invalidateTurnMemoPrefix("any-")
+          return await memoizeTurnWork("k-corrupt", () =>
+            Promise.resolve(`safe:${corruptedContext.runId}`),
+          )
+        })
+      })
+
+      return {
+        keptAfterNull,
+        keptAfterPartial,
+        keptAfterPrimitive,
+        observed,
+      }
+    } finally {
+      setTrajectoryContextManager(original)
+    }
+  }
+}
+import {
+  runManagerAndCorruptMemoScenario,
+  runSyncThrowScenario,
+  runThenableAndIdentityScenario,
+} from memoScenarios
+
+it.effect(
+  'memoizeTurnWork converts synchronous throws into rejected promises without leaving stale turnMemo entries (spec/core/memo.md, "Story: Reuse concurrent reads and evict only the matching rejected promise"; spec/core/memo.md, "A rejection affects only its captured key and promise identity")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runSyncThrowScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      withoutMemo: { syncThrew: false, rejected: true, message: "sync-boom-no-memo" } as Outcome<string>,
+      withMemo: { syncThrew: false, rejected: true, message: "sync-boom-with-memo" } as Outcome<string>,
+      staleAfterThrow: false,
+      recovered: "recovered",
+    })
+  },
+)
+
+it.effect(
+  'memoizeTurnWork normalizes PromiseLike thenables without poisoning turnMemo and preserves native promise identity for eviction (spec/core/memo.md, "Story: Reuse concurrent reads and evict only the matching rejected promise"; spec/core/memo.md, "A rejection affects only its captured key and promise identity")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runThenableAndIdentityScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      rejectedThenable: { syncThrew: false, rejected: true, message: "thenable-failed" },
+      staleRejectedThenable: false,
+      resolvedThenable: { syncThrew: false, rejected: false, value: "ok-from-thenable" },
+      sameFirstIdentity: true,
+      sameSecondIdentity: true,
+      firstRejection: { syncThrew: false, rejected: true, message: "stale-first-failed" },
+      replacementPreserved: true,
+      freshValue: "fresh-second",
+    })
+  },
+)
+
+it.effect(
+  'setTrajectoryContextManager ignores malformed managers and turnMemo helpers tolerate non-Map turnMemo values (spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runManagerAndCorruptMemoScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      keptAfterNull: true,
+      keptAfterPartial: true,
+      keptAfterPrimitive: true,
+      observed: {
+        syncThrew: false,
+        rejected: false,
+        value: "safe:run-corrupt-memo",
+      },
+    })
+  },
+)

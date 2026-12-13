@@ -63,17 +63,33 @@ function createTrajectoryContextManager(): ITrajectoryContextManager {
   return new AsyncContextManager<TrajectoryContext | undefined>()
 }
 
+function isTrajectoryContextManager(
+  value: unknown,
+): value is ITrajectoryContextManager {
+  return (
+    typeof value === "object"
+    && value !== null
+    && typeof (value as Partial<ITrajectoryContextManager>).run === "function"
+    && typeof (value as Partial<ITrajectoryContextManager>).active === "function"
+  )
+}
+
 export function setTrajectoryContextManager(
   manager: ITrajectoryContextManager,
 ): void {
+  if (!isTrajectoryContextManager(manager)) return
   setAmbientSingleton(TRAJECTORY_CONTEXT_MANAGER_KEY, manager)
 }
 
 export function getTrajectoryContextManager(): ITrajectoryContextManager {
-  return getAmbientSingleton(
+  const existing = getAmbientSingleton(
     TRAJECTORY_CONTEXT_MANAGER_KEY,
     createTrajectoryContextManager,
   )
+  if (isTrajectoryContextManager(existing)) return existing
+  const fallback = createTrajectoryContextManager()
+  setAmbientSingleton(TRAJECTORY_CONTEXT_MANAGER_KEY, fallback)
+  return fallback
 }
 
 export function runWithTrajectoryContext<T>(
@@ -90,17 +106,51 @@ export function getTrajectoryContext(): TrajectoryContext | undefined {
 module edge {
   import { getTrajectoryContext } from "./trajectory-context.vibe"
 
+  function isTurnMemoMap(
+    value: unknown,
+  ): value is Map<string, Promise<unknown>> {
+    if (value instanceof Map) return true
+    return (
+      typeof value === "object"
+      && value !== null
+      && Object.prototype.toString.call(value) === "[object Map]"
+      && typeof (value as Map<string, Promise<unknown>>).get === "function"
+      && typeof (value as Map<string, Promise<unknown>>).set === "function"
+      && typeof (value as Map<string, Promise<unknown>>).delete === "function"
+      && typeof (value as Map<string, Promise<unknown>>).keys === "function"
+    )
+  }
+
+  /** @throws {never} */
+  export function getActiveTurnMemo(): Map<string, Promise<unknown>> | undefined {
+    const memo = getTrajectoryContext()?.turnMemo
+    return isTurnMemoMap(memo) ? memo : undefined
+  }
+
   /** @throws {never} */
   export function memoizeTurnWork<T>(
     key: string,
     work: () => Promise<T>,
   ): Promise<T> {
-    const memo = getTrajectoryContext()?.turnMemo
-    if (!memo) return work()
+    const memo = getActiveTurnMemo()
+    if (!memo) {
+      try {
+        return Promise.resolve(work())
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
     const cached = memo.get(key)
-    if (cached) return cached as Promise<T>
+    if (cached !== undefined) return cached as Promise<T>
 
-    const promise = work()
+    let raw: Promise<T>
+    try {
+      raw = work()
+    } catch (error) {
+      return Promise.reject(error)
+    }
+
+    const promise = Promise.resolve(raw)
     memo.set(key, promise)
 
     void promise.catch(() => {
@@ -109,18 +159,18 @@ module edge {
     return promise
   }
 }
-import { memoizeTurnWork } from edge
+import { getActiveTurnMemo, memoizeTurnWork } from edge
 export { memoizeTurnWork }
 
 export function invalidateTurnMemo(key: string): void {
-  getTrajectoryContext()?.turnMemo?.delete(key)
+  getActiveTurnMemo()?.delete(key)
 }
 
 export function invalidateTurnMemoPrefix(prefix: string): void {
-  const memo = getTrajectoryContext()?.turnMemo
+  const memo = getActiveTurnMemo()
   if (!memo) return
   for (const key of memo.keys()) {
-    if (key.startsWith(prefix)) memo.delete(key)
+    if (typeof key === "string" && key.startsWith(prefix)) memo.delete(key)
   }
 }
 
