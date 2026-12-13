@@ -218,11 +218,15 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   }
 }
 
+export function answeredQuestions(answers: readonly FormAnswer[]): string[] {
+  return answers.filter((a) => a.answerText.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "").map((a) => a.question)
+}
+
 export function evaluateFormVisibility(
   definition: ResolvedFormDefinition,
   answers: readonly FormAnswer[],
 ): VisibilitySnapshot {
-  const answered = answers.filter((a) => a.answerText.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "").map((a) => a.question)
+  const answered = answeredQuestions(answers)
   const visibleSet = new Set<string>()
   const requiredAll: string[] = []
   for (const path of definition.order) {
