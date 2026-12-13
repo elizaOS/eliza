@@ -73,7 +73,7 @@ function eventType(type: string): ProviderEventType {
 }
 
 export function providerEventName(type: ProviderEventType): string {
-  return [...stripeTypes].find(([, known]) => known === type)?.[0] ?? "customer.created"
+  return [...stripeTypes].find(([, known]) => known === type)?.[0] ?? "other"
 }
 
 export const emptyProviderEvent = initial

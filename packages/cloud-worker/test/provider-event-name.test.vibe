@@ -1,0 +1,8 @@
+// spec/cloud/billing/providerEvents.md, "Story: Apply each payment event once, whatever the delivery order"
+import { assert, it } from "@effect/vitest"
+import { providerEventName } from "../src/billing/provider-events.vibe"
+
+it("an unknown provider event is not renamed as a customer creation (spec/cloud/billing/providerEvents.md, 'Story: Apply each payment event once, whatever the delivery order')", () => {
+    assert.strictEqual(providerEventName("InvoicePaid"), "invoice.paid")
+    assert.strictEqual(providerEventName("OtherEventType"), "other")
+})
