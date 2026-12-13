@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { searchPhotoGraph } from "../src/bridge.vibe"
+
+it.effect("a photo search returns no more records than asked", effect () => {
+  const record = (id: string) => ({
+    id, source: "screenshot", kind: "photo", title: id, summary: id, url: null, placeName: null,
+    merchant: null, amountText: null, latitude: null, longitude: null, deadlineAt: null,
+    capturedAt: "2026-11-29T10:00:00Z",
+  })
+  const port = { searchMemory: async () => ({ records: ["a", "b", "c", "d", "e"].map(record) }) }
+  const found = try searchPhotoGraph("receipt", 2, port as never)
+  try Effect.try(() => assert.deepStrictEqual(found.records.map((row) => row.id), ["a", "b"]))
+})
