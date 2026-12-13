@@ -1,0 +1,22 @@
+// spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"
+import { assert, it } from "@effect/vitest"
+import { calendarHost } from "../src/plugin/host.vibe"
+import type { CalendarCache } from "../src/plugin/runtime-store.vibe"
+
+it.effect('a blank-rendering account filter reads as unspecified (spec/calendar/actions.md, "A write goes to the active account\'s writable calendar, at once only for the resident calendar")', effect () => {
+  const rows = new Map<string, unknown>()
+  const cache: CalendarCache = {
+    async getCache<T>(key: string) { return rows.get(key) as T | undefined },
+    async setCache<T>(key: string, value: T) { rows.set(key, value); return true },
+    async deleteCache(key: string) { return rows.delete(key) },
+  }
+  const host = try calendarHost({ cache, agentId: "agent", approvals: () => undefined })
+  const unspecified = try host.writeTarget(undefined, undefined)
+  const blank = try host.writeTarget(undefined, "\u200b")
+  const unknown = try host.writeTarget(undefined, "nobody@example.com")
+  try Effect.try(() => {
+    assert.notStrictEqual(unspecified, undefined)
+    assert.deepStrictEqual(blank, unspecified)
+    assert.strictEqual(unknown, undefined)
+  })
+})

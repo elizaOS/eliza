@@ -111,6 +111,21 @@ const noticeReason: Readonly<Record<AttendeeNotice, string>> = {
   CannotNotify: ", without telling its attendees: this calendar can't email them",
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no account: trim() alone let an
+// account filter made only of them match no writable calendar and
+// refuse the write instead of reading as unspecified like an empty
+// one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 function writableRow(row: CalendarSummary): boolean {
   return row.accessRole === "owner" || row.accessRole === "writer"
 }
@@ -180,8 +195,9 @@ export effect function calendarHost(options: CalendarHostOptions) {
   }
 
   function narrowedAccount(found: readonly { readonly row: CalendarSummary }[], filter: string | undefined): string | undefined {
-    if (filter === undefined || filter.trim() === "") return undefined
-    return readScope(true, found.some(({ row }) => rowMatchesAccount(row, filter))) === "OneListed" ? filter : undefined
+    const account = visibleText(filter)
+    if (account === undefined) return undefined
+    return readScope(true, found.some(({ row }) => rowMatchesAccount(row, account))) === "OneListed" ? account : undefined
   }
 
   effect function calendars(): (readonly CalendarSummary[] | undefined)!! {
@@ -261,7 +277,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
   effect function writeTarget(calendarId?: string, targetAccount?: string): (CalendarSourceKey | undefined)!! {
     const account = try Ref.get(active)
     if (account === undefined) return undefined
-    const accountFilter = targetAccount?.trim() || undefined
+    const accountFilter = visibleText(targetAccount)
     const writable = (try listed(account)).found.filter(({ row }) => writableRow(row)
       && (calendarId === undefined || row.calendarId === calendarId)
       && (accountFilter === undefined || rowMatchesAccount(row, accountFilter)))
