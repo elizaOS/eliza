@@ -141,6 +141,10 @@ function outcomeOf(verdict: OperatorVerdict, lines: ReadonlyArray<string>): Oper
   return verdict.tag === "Refused" ? { kind: "refused", refusal: verdict.refusal } : { kind: "done", lines }
 }
 
+export function operatorRetryProblem(attempt: number): string | undefined {
+  return Number.isSafeInteger(attempt) && attempt >= 0 && attempt < 10 ? undefined : "the operator command moved too often"
+}
+
 effect function carryOut(handler: OperatorCommandHandler, flags: OperatorFlags, document: OperatorDocument | undefined) {
   const named = handler.account === undefined ? undefined : try handler.account(flags)
   const batch = flags.values("count")[0] ?? ""
@@ -151,7 +155,8 @@ effect function carryOut(handler: OperatorCommandHandler, flags: OperatorFlags, 
     if (verdict.tag === "Refused") return outcomeOf(verdict, [])
     return outcomeOf(verdict, try handler.run(tx, flags, now, verdict.tag, document))
   }
-  while (true) {
+  for (let attempt = 0; ; attempt++) {
+    if (operatorRetryProblem(attempt) !== undefined) throw new OperatorUsageInvalid({ problem: "the operator command moved too often; run it again" })
     const outcome = store.transaction(run) catch effect (failure) => {
       if (failure._tag !== "GrantRevocationMoved") throw failure
       return undefined

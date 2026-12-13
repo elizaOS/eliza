@@ -1,0 +1,10 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { operatorRetryProblem } from "../src/operator/admin.vibe"
+
+it("a tenth moved revocation is refused and earlier attempts are retried (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
+    assert.strictEqual(operatorRetryProblem(0), undefined)
+    assert.strictEqual(operatorRetryProblem(9), undefined)
+    assert.isTrue(operatorRetryProblem(10) !== undefined)
+    assert.isTrue(operatorRetryProblem(-1) !== undefined)
+})
