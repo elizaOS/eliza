@@ -1,0 +1,12 @@
+// spec/assistant/replies.md, "A claim that something was done needs a result that applied it to that record"
+import { assert, it } from "@effect/vitest"
+import { appliedReceipt, proven } from "../src/replies.vibe"
+
+it.effect("a claim about the record named past padding is proven", effect () => {
+  const receipt = appliedReceipt({ operation: "update", kind: "note", id: "1", key: null, at: 1000 })
+  const attempts = [{ actionName: "NOTES", success: true, receipts: [receipt] }]
+  try Effect.try(() => {
+    assert.deepStrictEqual(proven(attempts, " note:1 "), { kind: "done" })
+    assert.deepStrictEqual(proven(attempts, "note:2"), { kind: "unproven" })
+  })
+})

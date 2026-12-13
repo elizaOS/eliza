@@ -11,7 +11,7 @@ export interface Attempt {
 }
 
 function receiptTarget(receipt: EffectReceipt): string {
-  return `${receipt.resource.kind}:${receipt.resource.id}`
+  return `${receipt.resource.kind.trim()}:${receipt.resource.id.trim()}`
 }
 
 function ended(receipt: EffectReceipt, reverted: ReadonlySet<string>): ResultEnd {
@@ -38,7 +38,8 @@ export type Proven =
   | { readonly kind: "notDone"; readonly cited: number }
   | { readonly kind: "unproven" }
 
-export function proven(attempts: readonly Attempt[], target: string): Proven {
+export function proven(attempts: readonly Attempt[], rawTarget: string): Proven {
+  const target = rawTarget.trim()
   const results = turnResults(attempts)
   if (claimSupported(results, "ClaimedDone", target, 0)) return { kind: "done" }
   const cited = results.findIndex((_, index) => claimSupported(results, "ClaimedNotDone", target, index) && results[index]?.target === target)
