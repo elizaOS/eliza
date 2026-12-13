@@ -9,4 +9,6 @@ it.effect("a thumbs-up or check settles a confirmation like a thumbs-down refuse
     assert.strictEqual(reply("✅ please"), true)
     assert.strictEqual(reply("👍 no"), false)
     assert.strictEqual(reply("👎"), false)
+    assert.strictEqual(reply("👍👎"), false)
+    assert.strictEqual(reply("✅❌"), false)
   })
