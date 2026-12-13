@@ -14,10 +14,14 @@ export interface DeviceRootRequest {
   readonly noFollowTraversal?: boolean
 }
 
+export function segmentRenders(segment: string): boolean {
+  return segment.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== ""
+}
+
 function cleanSegments(raw: string): readonly string[] | undefined {
   if (raw.includes("\0") || raw.includes("\\")) return undefined
   const parts = raw.split("/").filter((part) => part.length > 0 && part !== ".")
-  if (parts.some((part) => part === ".." || part.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "")) return undefined
+  if (parts.some((part) => part === ".." || !segmentRenders(part))) return undefined
   return parts
 }
 
@@ -35,7 +39,7 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
 }
 
 function isSafeChildName(name: string): boolean {
-  return name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
+  return segmentRenders(name) && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
 function filesStatusToEffect(status: FilesStatus): FileEffect {

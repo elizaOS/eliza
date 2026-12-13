@@ -1,9 +1,10 @@
 // spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
 import { assert, it } from "@effect/vitest"
-import { makeDeviceDirectory } from "../src/index.vibe"
+import { segmentRenders } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof makeDeviceDirectory, "function")
+    for (const blank of ["\u200b", "\u061c", "\u00ad", "\u180e", " "]) assert.isFalse(segmentRenders(blank), blank)
+    assert.isTrue(segmentRenders("notes"))
   })
 })
