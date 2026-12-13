@@ -1,0 +1,10 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { formatPhoneNumber, normalizeContactHandle } from "../src/types.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatPhoneNumber("＋１４１５５５５０１３２"), "+14155550132")
+    assert.strictEqual(normalizeContactHandle("１４１５５５５０１３２"), normalizeContactHandle("14155550132"))
+  })
+})

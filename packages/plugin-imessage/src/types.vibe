@@ -200,7 +200,7 @@ export function normalizeIMessageTarget(target: string): string | null {
 }
 
 export function formatPhoneNumber(phone: string): string {
-  let cleaned = phone.replace(/[\s\-().]/g, "")
+  let cleaned = phone.normalize("NFKC").replace(/[\s\-().]/g, "")
   if (cleaned.length > 10 && !cleaned.startsWith("+") && !cleaned.startsWith("0")) {
     cleaned = `+${cleaned}`
   }
@@ -208,7 +208,7 @@ export function formatPhoneNumber(phone: string): string {
 }
 
 export function normalizeContactHandle(raw: string): string {
-  const trimmed = raw.trim()
+  const trimmed = raw.normalize("NFKC").trim()
   if (!trimmed || hasC0Control(trimmed)) return ""
   if (trimmed.includes("@")) return trimmed.toLowerCase()
   const hasPlus = trimmed.startsWith("+")
