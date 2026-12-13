@@ -1,0 +1,12 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"
+import { assert, it } from "@effect/vitest"
+import { forkRecords } from "../src/conversation/fork.vibe"
+
+it.effect("stored fork records read once and only whole (spec/agent/conversation/conversations.md, 'Story: Fork a conversation at a message without changing the original')", () =>
+  effect {
+    const digest = "a".repeat(64)
+    const row = (forkId: string, requestId: string, textDigest: string) => ({ forkId, requestId, boundary: "m1", boundaryAt: 1, textDigest, copies: 0 })
+    const runtime = { adapter: { getCaches: async () => new Map([["conversation-forks:c1", { forks: [row("f1", "r1", digest), row("f2", "r1", digest), row("f3", "r3", "nope"), row("f4", "r4", digest)] }]]) } }
+    const records = try promise(() => forkRecords(runtime as never, { id: "c1" } as never))
+    assert.deepStrictEqual(records.map((record) => record.forkId), ["f1", "f4"])
+  })

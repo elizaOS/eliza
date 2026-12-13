@@ -83,7 +83,16 @@ module node {
 
   export async function forkRecords(runtime: AgentRuntime, record: ConversationRecord): Promise<readonly ForkRecord[]> {
     const found = kept((await runtime.adapter.getCaches<unknown>([forkKey(record)])).get(forkKey(record)))
-    return found._tag === "Some" ? found.value.forks : []
+    if (found._tag !== "Some") return []
+    const seen = new Set<string>()
+    return found.value.forks.filter((fork) => {
+      const whole = fork.forkId.trim() !== "" && fork.requestId.trim() !== "" && fork.boundary.trim() !== ""
+        && /^[a-f0-9]{64}$/.test(fork.textDigest)
+      if (!whole || seen.has(fork.requestId) || seen.has(fork.forkId)) return false
+      seen.add(fork.requestId)
+      seen.add(fork.forkId)
+      return true
+    })
   }
 
   function prefixOf(source: ConversationRecord, placed: readonly Placed[], boundary: number): StoredMessage[] {
