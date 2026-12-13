@@ -103,9 +103,12 @@ export interface BuildVoiceTurnSignalContext extends ShouldRespondContext {
 const BYSTANDER_SUPPRESS_CONFIDENCE = 0.7
 const AGENT_SELF_VOICE_THRESHOLD = 0.7
 
+const unitScore = (value: number | undefined): value is number =>
+  value !== undefined && Number.isFinite(value) && value >= 0 && value <= 1
+
 function confidentBystander(speaker: VoiceTurnSpeakerAttribution, known: readonly string[]): boolean {
-  const enrolled = speaker.isOwner === true || (speaker.entityId !== null && known.includes(speaker.entityId))
-  return !enrolled && speaker.entityId !== null && speaker.confidence >= BYSTANDER_SUPPRESS_CONFIDENCE
+  const enrolled = speaker.isOwner === true || (speaker.entityId !== null && speaker.entityId.trim() !== "" && known.includes(speaker.entityId))
+  return !enrolled && speaker.entityId !== null && speaker.entityId.trim() !== "" && unitScore(speaker.confidence) && speaker.confidence >= BYSTANDER_SUPPRESS_CONFIDENCE
 }
 
 const signalSources = {
@@ -121,7 +124,7 @@ export function buildVoiceTurnSignal(transcript: string, context: BuildVoiceTurn
     wakeWord: context.wakeWordActive === true,
     attributed: speaker !== undefined,
     bystander: speaker !== undefined && confidentBystander(speaker, context.knownSpeakerEntityIds ?? []),
-    ownVoice: context.selfVoiceSimilarity !== undefined && context.selfVoiceSimilarity >= (context.selfVoiceThreshold ?? AGENT_SELF_VOICE_THRESHOLD),
+    ownVoice: unitScore(context.selfVoiceSimilarity) && context.selfVoiceSimilarity >= (unitScore(context.selfVoiceThreshold) ? context.selfVoiceThreshold : AGENT_SELF_VOICE_THRESHOLD),
     finishedPercent,
   })
   return {
