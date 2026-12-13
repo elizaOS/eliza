@@ -183,6 +183,7 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
   const blocks: TagBlock[] = []
   const pending = new Map<string, TagBlock[]>()
   const activeOpens: TagBlock[] = []
+  const coveredPending: TagBlock[] = []
   let open = findNextOpenTagNamed(text, 0, tagAlternation)
   let close = findNextCloseTagNamed(text, 0, tagAlternation)
   while (close !== null) {
@@ -201,14 +202,27 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
     const exact = pending.get(close.name)?.pop()
     if (exact !== undefined) {
       exact.exactEnd = close.end
+      const displaced: TagBlock[] = []
       while (
         activeOpens.length > 0
         && (activeOpens[activeOpens.length - 1] as TagBlock).start >= exact.start
       ) {
-        activeOpens.pop()
+        const popped = activeOpens.pop() as TagBlock
+        if (popped !== exact && popped.exactEnd === undefined && popped.aliasEnd === undefined) {
+          displaced.push(popped)
+        }
+      }
+      for (let i = displaced.length - 1; i >= 0; i--) {
+        coveredPending.push(displaced[i] as TagBlock)
       }
     } else {
-      const fallback = activeOpens.pop()
+      let fallback = activeOpens.pop()
+      while (fallback === undefined && coveredPending.length > 0) {
+        const candidate = coveredPending.pop() as TagBlock
+        if (candidate.exactEnd === undefined && candidate.aliasEnd === undefined) {
+          fallback = candidate
+        }
+      }
       if (fallback !== undefined) fallback.aliasEnd = close.end
     }
     close = findNextCloseTagNamed(text, close.end, tagAlternation)
@@ -237,7 +251,7 @@ export function stripPairedTagBlocks(
   let unclosedOuter = false
   for (const block of tagBlocks(text, tagAlternation)) {
     const uncovered = block.start >= cursor
-    const end = block.exactEnd ?? (!unclosedOuter && uncovered ? block.aliasEnd : undefined)
+    const end = block.exactEnd ?? (!unclosedOuter ? block.aliasEnd : undefined)
     if (end === undefined) {
       if (uncovered) unclosedOuter = true
       continue

@@ -74,6 +74,27 @@ it('stripReasoningBlocks preserves fail-closed unclosed-outer, exact-override, a
       crossExactOverlap: stripReasoningBlocks(
         "before <think>one <analysis>two</think> three</analysis> after",
       ),
+      crossAliasOverlapPaired: stripPairedTagBlocks(
+        "before <thinking>outer <analysis>inner</thinking> tail</thought> after",
+        REASONING_TAG_ALTERNATION,
+      ),
+      crossAliasOverlap: stripReasoningBlocks(
+        "before <thinking>outer <analysis>inner</thinking> tail</thought> after",
+      ),
+      crossAliasOverlapMultiInner: stripReasoningBlocks(
+        "before <thinking>a <analysis>b <thought>c</thinking> d</reasoning> e</reflection> after",
+      ),
+      crossAliasOverlapExactOverride: stripReasoningBlocks(
+        "before <thinking>a <analysis>b</thinking> c</thought> d</analysis> after",
+      ),
+      strayAliasAfterCrossAliasOverlapNotGreedy: stripPairedTagBlocks(
+        "before <thinking>outer <analysis>inner</thinking> tail</thought> visible</reasoning> after",
+        REASONING_TAG_ALTERNATION,
+      ),
+      strayAliasAfterCrossExactOverlapNotGreedy: stripPairedTagBlocks(
+        "before <think>one <analysis>two</think> three</analysis> visible</thought> after",
+        REASONING_TAG_ALTERNATION,
+      ),
     },
     {
       unclosedOuterWithInnerAliasClose: "before",
@@ -82,6 +103,12 @@ it('stripReasoningBlocks preserves fail-closed unclosed-outer, exact-override, a
       strayAliasCloseAfterExactCloseNotGreedy: "before  visible</analysis> after",
       secondAliasCloseNotGreedy: "before  visible</reasoning> after",
       crossExactOverlap: "before  after",
+      crossAliasOverlapPaired: "before  after",
+      crossAliasOverlap: "before  after",
+      crossAliasOverlapMultiInner: "before  after",
+      crossAliasOverlapExactOverride: "before  after",
+      strayAliasAfterCrossAliasOverlapNotGreedy: "before  visible</reasoning> after",
+      strayAliasAfterCrossExactOverlapNotGreedy: "before  visible</thought> after",
     },
   )
 
