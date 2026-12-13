@@ -233,8 +233,18 @@ module node {
   ): CompactSearchDigest {
     const dedup = new Map<string, CompactSearchSnippet>()
     for (const source of evidence.sources) {
-      if (!dedup.has(source.url)) {
-        dedup.set(source.url, extractCompactSnippet(source))
+      let key = source.url.trim()
+      try {
+        const parsed = new URL(key)
+        parsed.hash = ""
+        if ((parsed.protocol === "https:" && parsed.port === "443") || (parsed.protocol === "http:" && parsed.port === "80")) parsed.port = ""
+        if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/")) parsed.pathname = parsed.pathname.slice(0, -1)
+        key = parsed.href
+      } catch {
+        key = source.url.trim().toLowerCase()
+      }
+      if (!dedup.has(key)) {
+        dedup.set(key, extractCompactSnippet(source))
       }
     }
     const ordered = [...dedup.values()]

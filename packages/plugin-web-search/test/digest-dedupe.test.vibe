@@ -1,0 +1,20 @@
+// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
+import { assert, it } from "@effect/vitest"
+import { compactWebSearchDigest } from "../src/edge.vibe"
+
+it.effect("regression", effect () => {
+  const source = (url: string) => ({ url, text: JSON.stringify({ title: "Same", text: "body" }) })
+  const digest = compactWebSearchDigest("q", "parallel", "plain", {
+    sources: [
+      source("https://EXAMPLE.com/a"),
+      source("https://example.com/a#section"),
+      source("https://example.com:443/a/"),
+      source("https://example.com/b"),
+    ],
+    sourceUrls: [],
+  }, 4)
+  try Effect.try(() => {
+    assert.strictEqual(digest.count, 2)
+    assert.deepStrictEqual(digest.results.map((entry) => entry.url), ["https://EXAMPLE.com/a", "https://example.com/b"])
+  })
+})
