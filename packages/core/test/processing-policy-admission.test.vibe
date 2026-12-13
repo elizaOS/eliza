@@ -182,6 +182,8 @@ it.live('AgentRuntime.useModel rejects whitespace-only approval receipts/revisio
       const malformedCases: unknown[] = [
         { allow: true, receiptId: "   ", policyRevision: "rev-1" },
         { allow: true, receiptId: "rcpt-1", policyRevision: " \t\n " },
+        { allow: false, code: "   ", policyRevision: "rev-1" },
+        { allow: false, code: "HOST_DENIED", policyRevision: " \t\n " },
         Object.assign([], {
           allow: true,
           receiptId: "rcpt-arr",
@@ -227,21 +229,53 @@ it.live('AgentRuntime.useModel rejects whitespace-only approval receipts/revisio
         assert.isTrue(Object.isFrozen(capturedRequest.model))
       }
 
-      nextDecision = { allow: false, code: "", policyRevision: null }
-      let emptyCodeDenied: unknown
-      try {
-        await runtime.useModel(ModelType.TEXT_SMALL, { prompt: "denied" })
-      } catch (err) {
-        emptyCodeDenied = err
+      for (const emptyRev of [null, ""] as const) {
+        nextDecision = { allow: false, code: "", policyRevision: emptyRev }
+        let emptyCodeDenied: unknown
+        try {
+          await runtime.useModel(ModelType.TEXT_SMALL, { prompt: "denied" })
+        } catch (err) {
+          emptyCodeDenied = err
+        }
+        assert.instanceOf(emptyCodeDenied, ProcessingPolicyDeniedError)
+        assert.strictEqual(
+          (emptyCodeDenied as ProcessingPolicyDeniedError).reason,
+          "policy_denied",
+        )
+        assert.strictEqual(
+          (emptyCodeDenied as ProcessingPolicyDeniedError).policyCode,
+          "",
+        )
+        assert.strictEqual(
+          (emptyCodeDenied as ProcessingPolicyDeniedError).context?.policyRevision,
+          emptyRev,
+        )
       }
-      assert.instanceOf(emptyCodeDenied, ProcessingPolicyDeniedError)
+      assert.strictEqual(handlerCalls, 1)
+
+      nextDecision = {
+        allow: false,
+        code: "  HOST_DENIED  ",
+        policyRevision: " rev-deny ",
+      }
+      let paddedDeny: unknown
+      try {
+        await runtime.useModel(ModelType.TEXT_SMALL, { prompt: "padded-deny" })
+      } catch (err) {
+        paddedDeny = err
+      }
+      assert.instanceOf(paddedDeny, ProcessingPolicyDeniedError)
       assert.strictEqual(
-        (emptyCodeDenied as ProcessingPolicyDeniedError).reason,
+        (paddedDeny as ProcessingPolicyDeniedError).reason,
         "policy_denied",
       )
       assert.strictEqual(
-        (emptyCodeDenied as ProcessingPolicyDeniedError).policyCode,
-        "",
+        (paddedDeny as ProcessingPolicyDeniedError).policyCode,
+        "HOST_DENIED",
+      )
+      assert.strictEqual(
+        (paddedDeny as ProcessingPolicyDeniedError).context?.policyRevision,
+        "rev-deny",
       )
       assert.strictEqual(handlerCalls, 1)
     })
@@ -338,6 +372,82 @@ it.live('admitProcessing and settleActionHandler reject blank, non-string, or sp
     if (lastActionRequest?.kind === "action_effect") {
       assert.isTrue(Object.isFrozen(lastActionRequest.action))
       assert.isTrue(Object.isFrozen(lastActionRequest.action.egress))
+    }
+
+    const paddedPolicy: ProcessingPolicy = {
+      decide: (request) => {
+        lastActionRequest = request
+        return {
+          allow: true,
+          receiptId: "  rcpt-trimmed  ",
+          policyRevision: "\trev-trimmed\n",
+        }
+      },
+    }
+    const admittedAction = try admitProcessing(paddedPolicy, runtime.agentId, {
+      kind: "action_effect",
+      action: {
+        name: "PADDED_EGRESS_ACTION",
+        egress: [" workspace ", "workspace", "\tapi\n", "api"],
+      },
+    })
+    assert.deepStrictEqual(admittedAction, {
+      allow: true,
+      receiptId: "rcpt-trimmed",
+      policyRevision: "rev-trimmed",
+    })
+    assert.isDefined(lastActionRequest)
+    if (lastActionRequest?.kind === "action_effect") {
+      assert.deepStrictEqual(lastActionRequest.action.egress, ["workspace", "api"])
+      assert.isTrue(Object.isFrozen(lastActionRequest.action.egress))
+    }
+
+    const nestedDetails = { tag: "orig" }
+    const modelHandler = () => "ok"
+    let capturedModelRequest: ProcessingRequest | undefined
+    const modelFreezePolicy: ProcessingPolicy = {
+      decide: (request) => {
+        capturedModelRequest = request
+        return {
+          allow: true,
+          receiptId: " rcpt-model ",
+          policyRevision: " rev-model ",
+        }
+      },
+    }
+    const admittedModel = try admitProcessing(modelFreezePolicy, runtime.agentId, {
+      kind: "model_attempt",
+      model: {
+        modelType: ModelType.TEXT_SMALL,
+        requestedModelType: ModelType.TEXT_SMALL,
+        modality: " text " as ProcessingModality,
+        provider: "test-provider",
+        handler: modelHandler,
+        attempt: 1,
+        reason: "primary",
+        nested: nestedDetails,
+      } as unknown as {
+        modelType: string
+        requestedModelType: string
+        modality: ProcessingModality | undefined
+        provider: string
+        handler: (...args: never[]) => unknown
+        attempt: number
+        reason: "primary" | "failover"
+      },
+    })
+    assert.deepStrictEqual(admittedModel, {
+      allow: true,
+      receiptId: "rcpt-model",
+      policyRevision: "rev-model",
+    })
+    assert.isDefined(capturedModelRequest)
+    if (capturedModelRequest?.kind === "model_attempt") {
+      assert.strictEqual(capturedModelRequest.model.modality, "text")
+      assert.strictEqual(capturedModelRequest.model.handler, modelHandler)
+      const nestedSnapshot = (capturedModelRequest.model as unknown as { nested: { tag: string } }).nested
+      assert.isTrue(Object.isFrozen(nestedSnapshot))
+      assert.isFalse(Object.isFrozen(nestedDetails))
     }
   },
 )

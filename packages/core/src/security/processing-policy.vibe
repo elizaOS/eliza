@@ -168,6 +168,13 @@ export function processingPolicyFor(
   return policy === undefined ? undefined : (policy as ProcessingPolicy)
 }
 
+function normalizeDenyField(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0) return ""
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 function parseDecision(value: unknown): ProcessingDecision | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined
@@ -175,41 +182,85 @@ function parseDecision(value: unknown): ProcessingDecision | undefined {
   const decision = value as Record<string, unknown>
   const allow = decision.allow
   if (allow === true) {
-    const receiptId = decision.receiptId
-    const policyRevision = decision.policyRevision
+    const rawReceiptId = decision.receiptId
+    const rawPolicyRevision = decision.policyRevision
     if (
-      typeof receiptId === "string"
-      && receiptId.trim().length > 0
-      && typeof policyRevision === "string"
-      && policyRevision.trim().length > 0
+      typeof rawReceiptId === "string"
+      && typeof rawPolicyRevision === "string"
     ) {
-      return Object.freeze({ allow: true, receiptId, policyRevision })
+      const receiptId = rawReceiptId.trim()
+      const policyRevision = rawPolicyRevision.trim()
+      if (receiptId.length > 0 && policyRevision.length > 0) {
+        return Object.freeze({ allow: true, receiptId, policyRevision })
+      }
     }
     return undefined
   }
   if (allow === false) {
-    const code = decision.code
-    const policyRevision = decision.policyRevision
-    if (
-      typeof code === "string"
-      && (policyRevision === null || typeof policyRevision === "string")
-    ) {
+    const code = normalizeDenyField(decision.code)
+    const rawPolicyRevision = decision.policyRevision
+    const policyRevision = rawPolicyRevision === null
+      ? null
+      : normalizeDenyField(rawPolicyRevision)
+    if (code !== undefined && policyRevision !== undefined) {
       return Object.freeze({ allow: false, code, policyRevision })
     }
   }
   return undefined
 }
 
-function hasValidDeclaredEgress(
+function normalizeDeclaredEgress(
   egress: readonly string[] | undefined,
-): egress is readonly string[] {
-  if (!Array.isArray(egress)) return false
+): readonly string[] | undefined {
+  if (!Array.isArray(egress)) return undefined
+  const normalized: string[] = []
+  const seen = new Set<string>()
   for (let index = 0; index < egress.length; index += 1) {
-    if (!(index in egress)) return false
+    if (!(index in egress)) return undefined
     const entry: unknown = egress[index]
-    if (typeof entry !== "string" || entry.trim().length === 0) return false
+    if (typeof entry !== "string") return undefined
+    const trimmed = entry.trim()
+    if (trimmed.length === 0) return undefined
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed)
+      normalized.push(trimmed)
+    }
   }
-  return true
+  return Object.freeze(normalized)
+}
+
+function freezeSnapshot<T>(
+  value: T,
+  seen: WeakMap<object, unknown> = new WeakMap(),
+): T {
+  if (typeof value !== "object" || value === null) return value
+  const existing = seen.get(value)
+  if (existing !== undefined) return existing as T
+  if (Array.isArray(value)) {
+    const copy: unknown[] = []
+    seen.set(value, copy)
+    for (let index = 0; index < value.length; index += 1) {
+      copy.push(freezeSnapshot(value[index], seen))
+    }
+    return Object.freeze(copy) as unknown as T
+  }
+  const proto = Object.getPrototypeOf(value) as object | null
+  if (proto !== Object.prototype && proto !== null) {
+    return value
+  }
+  const copy: Record<string, unknown> = proto === null
+    ? (Object.create(null) as Record<string, unknown>)
+    : {}
+  seen.set(value, copy)
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    Object.defineProperty(copy, key, {
+      value: freezeSnapshot(entry, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return Object.freeze(copy) as T
 }
 
 type AdmissionInput =
@@ -271,24 +322,28 @@ export effect function admitProcessing(
   }
   let request: ProcessingRequest
   if (input.kind === "model_attempt") {
-    const { modality } = input.model
-    if (typeof modality !== "string" || modality.trim().length === 0) {
+    const rawModality = input.model.modality
+    const modality = typeof rawModality === "string" ? rawModality.trim() : ""
+    if (modality.length === 0) {
       throw deny("modality_unknown")
     }
     request = Object.freeze({
-      ...scope,
+      ...freezeSnapshot(scope),
       kind: input.kind,
-      model: Object.freeze({ ...input.model, modality }),
+      model: freezeSnapshot({
+        ...input.model,
+        modality: modality as ProcessingModality,
+      }),
     })
   } else {
-    const { egress } = input.action
-    if (!hasValidDeclaredEgress(egress)) throw deny("destination_undeclared")
+    const normalizedEgress = normalizeDeclaredEgress(input.action.egress)
+    if (normalizedEgress === undefined) throw deny("destination_undeclared")
     request = Object.freeze({
-      ...scope,
+      ...freezeSnapshot(scope),
       kind: input.kind,
       action: Object.freeze({
         name: input.action.name,
-        egress: Object.freeze([...egress]),
+        egress: normalizedEgress,
       }),
     })
   }
