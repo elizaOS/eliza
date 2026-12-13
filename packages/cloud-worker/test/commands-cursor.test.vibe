@@ -1,0 +1,11 @@
+// spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"
+import { assert, it } from "@effect/vitest"
+import { commandCursorProblem } from "../src/billing/commands.vibe"
+
+it("a padded or unsafe cursor time is refused and a written cursor pages (spec/cloud/billing/subscriptionCommands.md, 'Story: See my commands')", () => {
+    const id = "cmd_" + "a".repeat(32)
+    assert.strictEqual(commandCursorProblem("1730000000000." + id), undefined)
+    assert.isTrue(commandCursorProblem("000123." + id) !== undefined)
+    assert.isTrue(commandCursorProblem("9999999999999999." + id) !== undefined)
+    assert.isTrue(commandCursorProblem("1730000000000.nope") !== undefined)
+})

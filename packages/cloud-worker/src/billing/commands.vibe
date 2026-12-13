@@ -480,11 +480,19 @@ effect function readCommand(organizationId: string, commandId: string, kind: Wir
   return row
 }
 
+export function commandCursorProblem(cursor: string): string | undefined {
+  const match = cursorPattern.exec(cursor)
+  if (match === null) return "the cursor names no command"
+  const stamp = match[1]!
+  return (stamp === "0" || !stamp.startsWith("0")) && Number.isSafeInteger(Number(stamp)) && Number(stamp) <= 253402300799999
+    ? undefined : "the cursor names no command time"
+}
+
 effect function commandsPage(organizationId: string, limit: number, cursor: string | undefined): CommandsPage!(StoreFailure | RowCorrupt | Refused)!Store {
   const store = try Store
   const now = try Clock.currentTimeMillis
   const after = cursor === undefined ? undefined : cursorPattern.exec(cursor)
-  if (after === null) throw refused("InvalidRequest")
+  if (after === null || (cursor !== undefined && commandCursorProblem(cursor) !== undefined)) throw refused("InvalidRequest")
   const items = try store.transaction(effect (tx: Tx) => {
     const rows = try tx.query(after === undefined
       ? `${history} ORDER BY created_at DESC, command_id DESC LIMIT $2`
