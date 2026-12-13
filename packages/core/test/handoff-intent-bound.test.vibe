@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parsePersonalWorkspaceCapabilityHandoff } from "../src/capability-catalog.vibe"
+
+it.effect("an original intent past the bound refuses the handoff (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const base = { version: 1, kind: "capability_handoff", capabilityId: "calendar", label: "Calendar", availability: "needs_workspace", reason: "Needs a workspace", currentTier: "shared", requiredTier: "personal", nextAction: "upgrade_workspace", requiresConfirmation: true, cta: { label: "Open", href: "/cloud/agents/agent-1" } }
+    assert.isNotNull(parsePersonalWorkspaceCapabilityHandoff({ ...base, continuation: { originalIntent: "book it" } }))
+    assert.isNull(parsePersonalWorkspaceCapabilityHandoff({ ...base, continuation: { originalIntent: "x".repeat(8193) } }))
+  })
