@@ -84,9 +84,26 @@ export effect function readSigningJson(file: string, maxBytes: number = 2 * 1024
   })
 }
 
+export function keyManifestProblem(manifest: KeyManifest): string | undefined {
+  const certificates = new Set<string>()
+  for (const key of manifest.keys) {
+    if (key.kind === "ed25519" && key.bits !== undefined && key.bits !== 256) return `ed25519 key ${key.name} names ${key.bits} bits`
+    if (key.consumer !== undefined && !/\S/.test(key.consumer)) return `key ${key.name} names no consumer`
+    if (key.subject !== undefined && !/\S/.test(key.subject)) return `key ${key.name} names no subject`
+    if (typeof key.rotatable === "string" && !["true", "false"].includes(key.rotatable.trim().toLowerCase())) return `key ${key.name} rotatable does not read as a boolean`
+    if (key.certificateSha256 !== undefined) {
+      if (certificates.has(key.certificateSha256)) return `two keys share certificate ${key.certificateSha256}`
+      certificates.add(key.certificateSha256)
+    }
+  }
+  return undefined
+}
+
 export effect function loadKeyManifest(file: string) {
   const document = try readSigningJson(file)
   const decoded = try decodeManifest(document.value)
+  const problem = keyManifestProblem(decoded)
+  if (problem !== undefined) throw new SigningRefused({ reason: `The consumer key manifest is malformed: ${problem}` })
   if (!manifestAdmitted(decoded.schemaVersion, decoded.keys.map((key) => ({ name: key.name, kind: keyKind(key) })))) {
     throw new SigningRefused({ reason: "The consumer key manifest is empty or contains a repeated name or unsupported key size" })
   }

@@ -1,0 +1,12 @@
+// spec/os/image/signing.md, "The key set comes only from the consumer manifest, as x509-pk8 or avb-rsa keys of RSA-4096 or ed25519 keys"
+import { assert, it } from "@effect/vitest"
+import { keyManifestProblem } from "../src/image/signing-keys.vibe"
+
+it("a shared certificate, an ed25519 size that cannot exist, and a blank consumer are refused (spec/os/image/signing.md, 'The key set comes only from the consumer manifest, as x509-pk8 or avb-rsa keys of RSA-4096 or ed25519 keys')", () => {
+    const hex = "a".repeat(64)
+    assert.strictEqual(keyManifestProblem({ schemaVersion: 1, keys: [{ name: "platform", kind: "x509-pk8", bits: 4096, certificateSha256: hex }] } as never), undefined)
+    assert.isTrue(keyManifestProblem({ schemaVersion: 1, keys: [{ name: "a", kind: "x509-pk8", bits: 4096, certificateSha256: hex }, { name: "b", kind: "x509-pk8", bits: 4096, certificateSha256: hex }] } as never) !== undefined)
+    assert.isTrue(keyManifestProblem({ schemaVersion: 1, keys: [{ name: "a", kind: "ed25519", bits: 2048 }] } as never) !== undefined)
+    assert.isTrue(keyManifestProblem({ schemaVersion: 1, keys: [{ name: "a", kind: "x509-pk8", bits: 4096, consumer: "  " }] } as never) !== undefined)
+    assert.isTrue(keyManifestProblem({ schemaVersion: 1, keys: [{ name: "a", kind: "x509-pk8", bits: 4096, rotatable: "yes" }] } as never) !== undefined)
+})
