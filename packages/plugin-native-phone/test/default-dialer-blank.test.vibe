@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     const base = { voiceCapable: true, roles: { dialer: { available: false, held: false } }, permissions: { phoneState: "granted", callLog: "granted" } }
     assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u200b" } as never).dialerAvailable, false)
     assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "com.example.dialer" } as never).dialerAvailable, true)
+    assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u3164" } as never).dialerAvailable, false)
+    assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u2800" } as never).dialerAvailable, false)
   })
 })
