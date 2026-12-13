@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { writeJsonPromise } from "../src/utils/filesystem.vibe"
+
+it.effect("a circular value is refused as unserializable JSON (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const refused = try Effect.flip(tryPromise(() => writeJsonPromise("/tmp/eliza-write-json-circular.json", circular)))
+    assert.include(String(refused.cause ?? refused), "circular")
+  })
