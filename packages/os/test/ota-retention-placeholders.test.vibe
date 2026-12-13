@@ -1,0 +1,12 @@
+// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"
+import { assert, it } from "@effect/vitest"
+import { buildKeys, placeholders } from "../src/image/ota-retention.vibe"
+
+it("an embedded placeholder is counted and a padded release-keys fingerprint is read (spec/os/update/operator.md, 'A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record')", () => {
+    assert.strictEqual(placeholders({ build: { note: "sign TODO later" } }), 1)
+    assert.strictEqual(placeholders({ key: "changeme" }), 1)
+    assert.strictEqual(placeholders({ key: "<release-key>" }), 1)
+    assert.strictEqual(placeholders({ description: "TODO", build: { id: "abc" } }), 0)
+    assert.strictEqual(buildKeys("brand/a/b:14/1/1:user/release-keys "), "ReleaseKeys")
+    assert.strictEqual(buildKeys("brand/a/b:14/1/1:user/test-keys"), "TestKeys")
+})
