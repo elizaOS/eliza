@@ -1,0 +1,9 @@
+// spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { listenerOverlay } from "../src/image/listener-admission.vibe"
+
+it("an overlay written with single quotes and translatable first is read (spec/os/image/listener.md, 'Story: Put the wake listener in an image only as reviewed')", () => {
+    const overlay = listenerOverlay("<resources><bool name='config_supportsMicToggle'>true</bool><integer translatable=\"false\" name=\"config_longPressOnPowerBehavior\">5</integer></resources>")
+    assert.strictEqual(overlay.microphoneToggle, true)
+    assert.strictEqual(overlay.powerAssistant, true)
+})

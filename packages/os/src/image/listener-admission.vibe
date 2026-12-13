@@ -91,9 +91,11 @@ export function listenerOverlay(xml: string): ListenerOverlay {
   const content = /^\s*(?:<\?xml version="1\.0"(?: encoding="utf-8")?\?>\s*)?<resources>\s*([\s\S]*?)<\/resources>\s*$/.exec(body)?.[1]
   const invalid: ListenerOverlay = { roles: [], microphoneToggle: false, powerAssistant: false, powerMenuChord: false, gesturesUntouched: false }
   if (content === undefined) return invalid
+  const normalized = content.replace(/(\w+)='([^']*)'/g, "$1=\"$2\"")
+    .replace(/<(string|bool|integer)\s+translatable="(true|false)"\s+name="([A-Za-z0-9_]+)"/g, "<$1 name=\"$3\" translatable=\"$2\"")
   const resource = /<(string|bool|integer)\s+name="([A-Za-z0-9_]+)"(?:\s+translatable="(?:true|false)")?\s*>([^<]*)<\/\1>/g
-  const values = [...content.matchAll(resource)]
-  if (content.replace(resource, "").trim() !== "" || new Set(values.map((entry) => entry[2])).size !== values.length) return invalid
+  const values = [...normalized.matchAll(resource)]
+  if (normalized.replace(resource, "").trim() !== "" || new Set(values.map((entry) => entry[2])).size !== values.length) return invalid
   const cleared = values.flatMap((entry) => {
     const role = entry[2]
     if (entry[1] !== "string" || role === undefined || !indicatorExemptRoles.includes(role)) return []
