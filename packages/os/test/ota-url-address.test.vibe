@@ -1,0 +1,10 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateOtaUrl } from "../src/release/manifest.vibe"
+
+it("a fragment or non-default port url is refused and a plain or loopback-port url is read (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    assert.deepStrictEqual(validateOtaUrl("https://example.com/ota.zip", ["example.com"]), [])
+    assert.isTrue(validateOtaUrl("https://example.com/ota.zip#frag", ["example.com"]).length > 0)
+    assert.isTrue(validateOtaUrl("https://example.com:8443/ota.zip", ["example.com"]).length > 0)
+    assert.deepStrictEqual(validateOtaUrl("http://127.0.0.1:8080/ota.zip", ["127.0.0.1"], true), [])
+})
