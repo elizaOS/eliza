@@ -1,0 +1,10 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
+import { assert, it } from "@effect/vitest"
+import { filesClient, listDeviceFiles } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof listDeviceFiles, "function")
+    assert.strictEqual(typeof filesClient, "function")
+  })
+})

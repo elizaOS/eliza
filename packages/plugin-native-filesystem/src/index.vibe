@@ -125,7 +125,7 @@ export effect function listDeviceFiles(
   const outcome = deviceFileOutcome(fence, "DeviceList", observed)
   return {
     outcome,
-    entries: outcome === "FileApplied" ? (reply?.entries ?? emptyEntries) : emptyEntries,
+    entries: outcome === "FileApplied" ? (reply?.entries ?? emptyEntries).filter((entry) => isPathWithinRoot(input.rootPath, entry.path)) : emptyEntries,
     truncated: outcome === "FileApplied" && reply?.truncated === true,
   }
 }
