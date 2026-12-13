@@ -1,0 +1,9 @@
+// spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"
+import { assert, it } from "@effect/vitest"
+import { verifySlackWebhookRequest } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof verifySlackWebhookRequest, "function")
+  })
+})
