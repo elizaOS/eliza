@@ -1,0 +1,14 @@
+// spec/os/android/system.md, "A default-app handoff opens one eligible app other than this one, or is refused"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../src/bridges/system.vibe"
+
+it.effect("an available default app naming no package, and a blank locale, are refused (spec/os/android/system.md, 'A default-app handoff opens one eligible app other than this one, or is refused')", () =>
+  effect {
+    const clientOf = (app: unknown, locale: unknown) => systemClient({ resolveDefaultApp: async () => app, getLocaleInfo: async () => locale, getBuildInfo: async () => ({ launcher: true, version: "1.0" }) } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf({ role: "dial", available: true, packageName: "com.example.dialer", label: "Phone" }, { locale: "en-US", hour24: false }).resolveDefaultApp({ role: "dial" } as never))
+    assert.strictEqual(ok.packageName, "com.example.dialer")
+    const unnamed = try promise(() => failureOf(clientOf({ role: "dial", available: true }, { locale: "en-US", hour24: false }).resolveDefaultApp({ role: "dial" } as never)))
+    const blankLocale = try promise(() => failureOf(clientOf({ role: "dial", available: false }, { locale: " ", hour24: false }).getLocaleInfo()))
+    assert.deepStrictEqual([unnamed, blankLocale], ["MalformedReply", "MalformedReply"])
+  })
