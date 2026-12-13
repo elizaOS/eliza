@@ -145,6 +145,9 @@ export function isOpenCodeGoEndpoint(value: string | undefined): boolean {
     return (
       url.protocol === "https:"
       && url.hostname.toLowerCase() === "opencode.ai"
+      && url.username === ""
+      && url.password === ""
+      && url.port === ""
       && (url.pathname === "/zen/go/v1" || url.pathname.startsWith("/zen/go/v1/"))
     )
   } catch {

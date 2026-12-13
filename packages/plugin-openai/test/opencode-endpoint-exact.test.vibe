@@ -1,0 +1,11 @@
+// spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
+import { assert, it } from "@effect/vitest"
+import { isOpenCodeGoEndpoint } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isOpenCodeGoEndpoint("https://opencode.ai/zen/go/v1"), true)
+    assert.strictEqual(isOpenCodeGoEndpoint("https://user:pass@opencode.ai/zen/go/v1"), false)
+    assert.strictEqual(isOpenCodeGoEndpoint("https://opencode.ai:8443/zen/go/v1"), false)
+  })
+})
