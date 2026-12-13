@@ -1,0 +1,13 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, it } from "@effect/vitest"
+import { embeddingBaseURL } from "../src/config.vibe"
+
+it('Read only an http(s) embedding base URL as configured (spec/embeddings/index.md, An endpoint attempt)', () => {
+  assert.strictEqual(embeddingBaseURL("embed.example/v1"), undefined)
+  assert.strictEqual(embeddingBaseURL("ftp://embed.example/v1"), undefined)
+  assert.strictEqual(embeddingBaseURL("not a url"), undefined)
+  assert.strictEqual(embeddingBaseURL("   "), undefined)
+  assert.strictEqual(embeddingBaseURL(undefined), undefined)
+  assert.strictEqual(embeddingBaseURL(" https://embed.example/v1?api-version=2024-02-01 "), "https://embed.example/v1?api-version=2024-02-01")
+  assert.strictEqual(embeddingBaseURL("http://localhost:11434/v1"), "http://localhost:11434/v1")
+})
