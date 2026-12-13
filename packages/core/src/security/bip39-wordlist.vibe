@@ -2063,18 +2063,21 @@ const VALID_WORD_COUNTS = new Set([12, 15, 18, 21, 24])
 
 const MNEMONIC_WINDOW_SIZES = [24, 21, 18, 15, 12] as const
 
-function checksumMatches(phrase: string): boolean {
-  const words = phrase.trim().toLowerCase().split(/\s+/)
-  if (!VALID_WORD_COUNTS.has(words.length)) return false
+const ASCII_WORD = /^[a-zA-Z]{3,8}$/
 
+const CANDIDATE_WORD_RE = /(?<![\p{L}\p{N}_])[a-zA-Z]{3,8}(?![\p{L}\p{N}_])/gu
+
+function checksumMatchesIndices(
+  indices: ArrayLike<number>,
+  start: number,
+  length: number,
+): boolean {
   let bits = ""
-  for (const word of words) {
-    const index = BIP39_WORD_INDEX.get(word)
-    if (index === undefined) return false
-    bits += index.toString(2).padStart(11, "0")
+  for (let k = start; k < start + length; k += 1) {
+    bits += indices[k].toString(2).padStart(11, "0")
   }
 
-  const totalBits = words.length * 11
+  const totalBits = length * 11
   const checksumBits = totalBits / 33
   const entropyBits = totalBits - checksumBits
   const entropy = bits.slice(0, entropyBits)
@@ -2088,6 +2091,25 @@ function checksumMatches(phrase: string): boolean {
   return firstHashByte.toString(2).padStart(8, "0").slice(0, checksumBits) === checksum
 }
 
+function checksumMatches(phrase: string): boolean {
+  if (typeof phrase !== "string") return false
+  const trimmed = phrase.trim()
+  if (trimmed.length === 0) return false
+  const rawWords = trimmed.split(/\s+/)
+  if (!VALID_WORD_COUNTS.has(rawWords.length)) return false
+
+  const indices = new Int32Array(rawWords.length)
+  for (let i = 0; i < rawWords.length; i += 1) {
+    const raw = rawWords[i]
+    if (!ASCII_WORD.test(raw)) return false
+    const index = BIP39_WORD_INDEX.get(raw.toLowerCase())
+    if (index === undefined) return false
+    indices[i] = index
+  }
+
+  return checksumMatchesIndices(indices, 0, indices.length)
+}
+
 interface MnemonicSpan {
   value: string
   start: number
@@ -2095,44 +2117,74 @@ interface MnemonicSpan {
 }
 
 function findSpans(text: string): MnemonicSpan[] {
-  const tokens = [...text.matchAll(/[a-zA-Z]{3,8}/g)]
+  if (typeof text !== "string" || text.length === 0) return []
+  const tokens = [...text.matchAll(CANDIDATE_WORD_RE)]
   const count = tokens.length
+  if (count < 12) return []
 
-  const words = new Array<string>(count)
-  const brokenLinks = new Uint32Array(count + 1)
-  const unknownWords = new Uint32Array(count + 1)
+  const wordIndices = new Int32Array(count)
   for (let j = 0; j < count; j += 1) {
-    const token = tokens[j]
-    words[j] = token[0].toLowerCase()
-    unknownWords[j + 1] = unknownWords[j] + (BIP39_WORD_INDEX.has(words[j]) ? 0 : 1)
-    let broken = 0
-    if (j > 0) {
-      const prev = tokens[j - 1]
-      const gapStart = prev.index + prev[0].length
-      if (!/^\s+$/.test(text.slice(gapStart, token.index))) broken = 1
-    }
-    brokenLinks[j + 1] = brokenLinks[j] + broken
+    wordIndices[j] = BIP39_WORD_INDEX.get(tokens[j][0].toLowerCase()) ?? -1
   }
+
   const spans: MnemonicSpan[] = []
-  let i = 0
-  while (i < count) {
-    let matched = false
-    for (const size of MNEMONIC_WINDOW_SIZES) {
-      const end = i + size
-      if (end > count) continue
-      if (brokenLinks[end] !== brokenLinks[i + 1]) continue
-      if (unknownWords[end] !== unknownWords[i]) continue
-      if (checksumMatches(words.slice(i, end).join(" "))) {
-        const last = tokens[end - 1]
-        const start = tokens[i].index
-        const spanEnd = last.index + last[0].length
-        spans.push({ value: text.slice(start, spanEnd), start, end: spanEnd })
-        i = end
-        matched = true
-        break
+  let runStart = 0
+  while (runStart < count) {
+    if (wordIndices[runStart] < 0) {
+      runStart += 1
+      continue
+    }
+    let runEnd = runStart + 1
+    while (runEnd < count && wordIndices[runEnd] >= 0) {
+      const prev = tokens[runEnd - 1]
+      const curr = tokens[runEnd]
+      const gapStart = prev.index + prev[0].length
+      if (!/^\s+$/.test(text.slice(gapStart, curr.index))) break
+      runEnd += 1
+    }
+    const runLen = runEnd - runStart
+    if (runLen >= 12) {
+      const bestWords = new Int32Array(runLen + 1)
+      const bestSpans = new Int32Array(runLen + 1)
+      const chosenSize = new Int32Array(runLen)
+      for (let offset = runLen - 12; offset >= 0; offset -= 1) {
+        let winWords = bestWords[offset + 1]
+        let winSpans = bestSpans[offset + 1]
+        let winSize = 0
+        for (const size of MNEMONIC_WINDOW_SIZES) {
+          if (offset + size > runLen) continue
+          if (!checksumMatchesIndices(wordIndices, runStart + offset, size)) continue
+          const candWords = size + bestWords[offset + size]
+          const candSpans = 1 + bestSpans[offset + size]
+          if (
+            candWords > winWords
+            || (candWords === winWords && (candSpans < winSpans || (candSpans === winSpans && winSize === 0)))
+          ) {
+            winWords = candWords
+            winSpans = candSpans
+            winSize = size
+          }
+        }
+        bestWords[offset] = winWords
+        bestSpans[offset] = winSpans
+        chosenSize[offset] = winSize
+      }
+      let offset = 0
+      while (offset < runLen) {
+        const size = chosenSize[offset]
+        if (size > 0) {
+          const first = tokens[runStart + offset]
+          const last = tokens[runStart + offset + size - 1]
+          const start = first.index
+          const spanEnd = last.index + last[0].length
+          spans.push({ value: text.slice(start, spanEnd), start, end: spanEnd })
+          offset += size
+        } else {
+          offset += 1
+        }
       }
     }
-    if (!matched) i += 1
+    runStart = runEnd
   }
   return spans
 }
