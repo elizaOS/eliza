@@ -37,7 +37,14 @@ function normalEmail(text: string | undefined): string | undefined {
 }
 
 export function domainOfEmail(email: string | undefined): string {
-  return email !== undefined && email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email) ? email.split("@")[1] : ""
+  const text = email?.trim().toLowerCase() ?? ""
+  if (text.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(text)) return ""
+  const [local = "", domain = ""] = text.split("@")
+  const bare = domain.replace(/\.$/, "")
+  const labels = bare.split(".")
+  const whole = !local.startsWith(".") && !local.endsWith(".") && !local.includes("..") && labels.length >= 2
+    && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+  return whole ? bare : ""
 }
 
 function plain(identity: Identity): Identity {
@@ -103,7 +110,7 @@ export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: strin
   const emailDomain = domainOfEmail(observedEmail)
   const domainProof = identity.method === "EmailSignIn" ||
     (identity.method === "GoogleSignIn" && offer?.googleHostedDomain === emailDomain)
-  const configuredDomain = offer?.emailDomain ?? ""
+  const configuredDomain = (offer?.emailDomain ?? "").trim().toLowerCase().replace(/\.$/, "")
   const pro = eligibleForDomainPro(emailDomain, configuredDomain, domainProof)
   const protectedDomain = eligibleForDomainPro(emailDomain, configuredDomain, true)
   const verified = normalizedEmail !== undefined && (!protectedDomain || domainProof)

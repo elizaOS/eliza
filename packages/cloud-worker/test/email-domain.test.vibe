@@ -1,0 +1,11 @@
+// spec/cloud/identity/accounts.md, "A deployment may grant lifetime Pro after proof of an email at its configured domain"
+import { assert, it } from "@effect/vitest"
+import { domainOfEmail } from "../src/identity/accounts.vibe"
+
+it("a domain written cased or dotted is read canonically, and a broken domain names none (spec/cloud/identity/accounts.md, 'A deployment may grant lifetime Pro after proof of an email at its configured domain')", () => {
+    assert.strictEqual(domainOfEmail(" User@EXAMPLE.COM. "), "example.com")
+    assert.strictEqual(domainOfEmail("user@example..com"), "")
+    assert.strictEqual(domainOfEmail("user@-example.com"), "")
+    assert.strictEqual(domainOfEmail("a..b@example.com"), "")
+    assert.strictEqual(domainOfEmail("user@localhost"), "")
+})
