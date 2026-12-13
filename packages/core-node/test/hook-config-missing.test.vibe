@@ -8,4 +8,5 @@ it.effect("a config requirement with no config is unmet, as is a NaN value (spec
     assert.isFalse(hooks.checkRequirements({ config: ["feature.enabled"] }).eligible)
     assert.isFalse(hooks.checkRequirements({ config: ["feature.enabled"] }, { feature: { enabled: Number.NaN } }).eligible)
     assert.isTrue(hooks.checkRequirements({ config: ["feature.enabled"] }, { feature: { enabled: true } }).eligible)
+    assert.isTrue(hooks.checkRequirements({ config: ["limits.maxRetries"] }, { limits: { maxRetries: Number.POSITIVE_INFINITY } }).eligible)
   })
