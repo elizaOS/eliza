@@ -98,7 +98,7 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
     {
       method: "GET", path: walletPaths.holdings,
       query: [
-        { key: "family", accepts: { kind: "pattern", pattern: "(evm|solana)" } },
+        { key: "family", accepts: { kind: "pattern", pattern: "[ ]*([Ee][Vv][Mm]|[Ss][Oo][Ll][Aa][Nn][Aa])[ ]*" } },
         { key: "account", accepts: { kind: "pattern", pattern: "[A-Za-z0-9]{32,44}" } },
       ],
       handler: ({ query, signal }) => {
@@ -141,7 +141,7 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
     {
       method: "GET", path: walletPaths.spendRoom,
       query: [
-        { key: "family", accepts: { kind: "pattern", pattern: "(evm|solana)" } },
+        { key: "family", accepts: { kind: "pattern", pattern: "[ ]*([Ee][Vv][Mm]|[Ss][Oo][Ll][Aa][Nn][Aa])[ ]*" } },
         { key: "asset", accepts: { kind: "pattern", pattern: "[A-Za-z0-9._:-]{1,64}" } },
         { key: "service", accepts: { kind: "pattern", pattern: "[A-Za-z0-9._:-]{1,64}" } },
       ],
