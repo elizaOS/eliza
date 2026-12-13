@@ -3,8 +3,10 @@ import { assert, it } from "@effect/vitest"
 import { readRelationships, resolveIdentity } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof resolveIdentity, "function")
-    assert.strictEqual(typeof readRelationships, "function")
-  })
+  assert.strictEqual(try resolveIdentity("tenant", "source", "   "), undefined)
+  assert.strictEqual(try resolveIdentity("tenant", "source", "\u200b"), undefined)
+  assert.strictEqual(try resolveIdentity("tenant", "source", "\u2060"), undefined)
+  assert.strictEqual(try resolveIdentity("\u00ad", "source", "person"), undefined)
+  assert.deepStrictEqual(try readRelationships("  "), [])
+  assert.deepStrictEqual(try readRelationships("\u2060"), [])
 })

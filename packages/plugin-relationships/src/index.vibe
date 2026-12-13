@@ -143,7 +143,7 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  const renders = (value: string) => value.replace(/[\s\u200b-\u200d\ufeff]/gu, "") !== ""
+  const renders = (value: string) => value.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") !== ""
   if (!renders(tenant) || !renders(source) || !renders(identity)) return undefined
   const graph = try (try GraphStore).snapshot(tenant)
   const matching = findIdentity(graph.identities, tenant, source, identity)
@@ -151,7 +151,7 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
 }
 
 export effect function readRelationships(tenant: string) {
-  if (tenant.replace(/[\s\u200b-\u200d\ufeff]/gu, "") === "") return []
+  if (tenant.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") === "") return []
   const graph = try (try GraphStore).snapshot(tenant)
   return graphFor(graph.edges, graph.entities, tenant)
 }
