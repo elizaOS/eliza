@@ -1,12 +1,21 @@
 // spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
 import { assert, it } from "@effect/vitest"
-import { givenText } from "../src/agent/write-actions.vibe"
+import { givenText, isBlankText } from "../src/agent/write-actions.vibe"
 
 it.effect('a blank-rendering Drive text input reads as unset (spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval")', effect () => {
   try Effect.try(() => {
     assert.strictEqual(givenText({ tag: "SomeText", given: "\u200b" }), undefined)
     assert.strictEqual(givenText({ tag: "SomeText", given: "\u1160" }), undefined)
     assert.strictEqual(givenText({ tag: "SomeText", given: " Q4 Plan " }), "Q4 Plan")
+    // Title/name refusal predicate: blank-rendering refuses like empty.
+    assert.strictEqual(isBlankText("\u200b"), true)
+    assert.strictEqual(isBlankText("\u1160"), true)
+    assert.strictEqual(isBlankText(""), true)
+    assert.strictEqual(isBlankText(" Q4 Plan "), false)
+    // ID/account inputs read unset like an empty given value, so a blank
+    // folderId creates in the root and a blank accountId uses the default
+    // account, exactly as an empty folderId/accountId already did.
+    assert.strictEqual(givenText({ tag: "SomeText", given: "\u200b" }), undefined)
   })
 })
 
