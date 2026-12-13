@@ -120,7 +120,7 @@ pure def lawActiveRequiredAreVisible(visible: Set[str], required: Set[str]): boo
 
 ### External submission callbacks fire only for active registrations matching a submitted form
 
-External consumers may register callbacks for a specific `formId`. A callback is eligible to be dispatched only when its identifier is non-empty, its registration is active, its target `formId` matches the session's `formId`, and the session has reached `SubmittedForm`.
+External consumers may register callbacks for a specific `formId`. A callback is eligible to be dispatched only when its identifier is non-empty, its registration is active, its target `formId` matches the session's `formId`, and the session has reached `SubmittedForm`. Callbacks run after the submitted session is stored and outside the form service's serial lock, so a handler may read the submitted session or start another form without deadlocking the submit.
 
 ```quint
 type SubmissionCallback = { callbackId: str, formId: str, active: bool }
