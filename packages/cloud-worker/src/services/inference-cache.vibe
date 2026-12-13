@@ -57,9 +57,10 @@ export effect function canReturnUnpreparedInferenceState(cache: InferenceCache, 
 
 export function inferenceCache(env: InferenceCacheBindings, deployment: string, policy: string): InferenceCache | undefined {
   const endpoint = env.INFERENCE_CACHE_URL && URL.parse(env.INFERENCE_CACHE_URL)
-  const token = env.INFERENCE_CACHE_TOKEN
-  if (!endpoint || !token || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) return undefined
-  const local = endpoint.hostname === "127.0.0.1" || endpoint.hostname === "[::1]"
+  const token = env.INFERENCE_CACHE_TOKEN?.trim()
+  if (!endpoint || !token || /\s/.test(token) || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) return undefined
+  const host = endpoint.hostname.toLowerCase().replace(/\.$/, "")
+  const local = host === "127.0.0.1" || host === "127.1" || host === "[::1]" || host === "::1" || host === "localhost"
   if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) return undefined
   const prefix = `inference:{${sha256Hex(deployment)}}:`
   return {

@@ -1,0 +1,8 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, it } from "@effect/vitest"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+
+it("a cache on localhost over http is admitted and a remote http cache is not (spec/cloud/deployment.md, 'Story: Serve the deployment from a Worker')", () => {
+    assert.notStrictEqual(inferenceCache({ INFERENCE_CACHE_URL: "http://localhost:1234", INFERENCE_CACHE_TOKEN: " tok " }, "dep", "pol"), undefined)
+    assert.strictEqual(inferenceCache({ INFERENCE_CACHE_URL: "http://cache.example", INFERENCE_CACHE_TOKEN: "tok" }, "dep", "pol"), undefined)
+})
