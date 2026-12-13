@@ -40,6 +40,11 @@ const changed = <R>(text: string, data: Data, resourceId: number, receipt: R) =>
 
 const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : undefined)
 const givenText = (value: MaybeText) => (value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined)
+
+// A label as the owner says it back: accents, ß, apostrophe shape and
+// spacing vary between the stored label and the spoken one ("Café" asked
+// as "cafe"), so label targeting compares folded forms, like city lookup.
+const foldLabel = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/ß/g, "ss").replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim()
 const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
 
 const pad = (value: number) => String(value).padStart(2, "0")
@@ -89,12 +94,13 @@ function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp)
   const id = givenInt(target.id)
   if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
   if (op === "update") return alarms.length === 1 ? alarms[0] : undefined
-  const label = givenText(target.label)?.toLowerCase()
+  const given = givenText(target.label)
+  const label = given === undefined ? undefined : foldLabel(given)
   const hour = givenInt(target.hour)
   const minute = givenInt(target.minute)
   if (hour === undefined && minute !== undefined) return undefined
   if (label !== undefined || hour !== undefined) {
-    const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label)
+    const named = alarms.filter((alarm) => (label === undefined || foldLabel(alarm.label) === label)
       && (hour === undefined || (alarm.hour === hour && alarm.minute === (minute ?? 0))))
     return named.length === 1 ? named[0] : undefined
   }
@@ -115,9 +121,10 @@ type TimerOp = "pause" | "resume" | "add_time" | "reset" | "cancel" | "dismiss"
 function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp): Timer | undefined {
   const id = givenInt(target.id)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
-  const label = givenText(target.label)?.toLowerCase()
+  const given = givenText(target.label)
+  const label = given === undefined ? undefined : foldLabel(given)
   if (label !== undefined) {
-    const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
+    const named = timers.filter((timer) => live(timer) && foldLabel(timer.label) === label)
     return named.length === 1 ? named[0] : undefined
   }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
