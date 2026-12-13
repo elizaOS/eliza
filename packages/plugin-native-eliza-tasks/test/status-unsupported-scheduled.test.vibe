@@ -1,0 +1,20 @@
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"
+import { assert, it } from "@effect/vitest"
+import { readTaskStatus, TaskScheduleRefused } from "../src/index.vibe"
+
+it.effect("a status scheduling wakes on an unsupported platform is refused", effect () => {
+  const base = {
+    supported: false, platform: "web", refreshScheduled: true, processingScheduled: false,
+    lastWakeFiredAtMs: null, lastWakeKind: null, reason: null,
+  }
+  let reply: Record<string, unknown> = { ...base }
+  const port = { getStatus: async () => reply }
+  const refused = readTaskStatus(port as never) catch (error) =>
+    error instanceof TaskScheduleRefused ? "refused" : "unexpected"
+  reply = { ...base, refreshScheduled: false }
+  const status = try readTaskStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(status.supported, false)
+  })
+})

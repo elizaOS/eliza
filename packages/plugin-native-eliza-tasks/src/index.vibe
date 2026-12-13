@@ -143,7 +143,11 @@ export effect function recordTaskWake(
 }
 
 export effect function readTaskStatus(port: ElizaTasksPlugin = ElizaTasks) {
-  return try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  const status = try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  if (!status.supported && (status.refreshScheduled || status.processingScheduled)) {
+    throw new TaskScheduleRefused({ reason: "Task status schedules wakes on an unsupported platform." })
+  }
+  return status
 }
 
 export effect function receiveTaskScheduleEvent(input: unknown) {
