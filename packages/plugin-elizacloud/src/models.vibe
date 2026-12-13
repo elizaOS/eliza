@@ -330,6 +330,10 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
   })
 }
 
+export function transcriptionMimeOf(declared: string): string | undefined {
+  return declared === "" ? "audio/wav" : /^audio\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(declared) ? declared : undefined
+}
+
 export function handleCloudTranscription(runtime: IAgentRuntime, params: TranscriptionParams | Uint8Array | ArrayBuffer | string): Promise<string> {
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
@@ -350,10 +354,10 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
       ? ""
       : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
-    if (declared !== "" && !/^audio\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(declared)) {
+    const mimeType = transcriptionMimeOf(declared)
+    if (mimeType === undefined) {
       throw new CloudModelFailed({ stage: "transcription", status: 400, detail: "Cloud transcription requires an audio mime type." })
     }
-    const mimeType = declared === "" ? "audio/wav" : declared
     const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
       : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
         : mimeType === "audio/webm" ? "webm"
