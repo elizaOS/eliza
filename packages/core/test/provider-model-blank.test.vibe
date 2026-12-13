@@ -8,4 +8,6 @@ it.effect("a blank model name falls through to the next source (spec/core/models
     assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "  ", " model-x "), "model-x")
     assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", " model-y ", "  "), "model-y")
     assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "  ", "  "), "TEXT_SMALL")
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "model-x", "\u200b"), "model-x")
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "\u2066\u2069", "  "), "TEXT_SMALL")
   })

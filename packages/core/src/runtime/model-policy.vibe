@@ -207,14 +207,16 @@ const PROVIDER_MODEL_SETTING_PREFIXES = [
   "",
 ]
 
+const readableModel = (value: string | undefined): string => (value ?? "").replace(/[\u0000-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+/gu, "").trim()
+
 export function resolveProviderModelString(
   runtime: IAgentRuntime,
   resolvedModelType: string,
   optionsModel?: string,
   effectiveModelId?: string,
 ): string {
-  if (effectiveModelId?.trim()) return effectiveModelId.trim()
-  if (optionsModel?.trim()) return optionsModel.trim()
+  if (readableModel(effectiveModelId)) return readableModel(effectiveModelId)
+  if (readableModel(optionsModel)) return readableModel(optionsModel)
 
   for (
     const candidate of getModelFallbackChain(
@@ -225,7 +227,7 @@ export function resolveProviderModelString(
     if (!settingKey) continue
     for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
       const val = runtime.getSetting(`${prefix}${settingKey}`)
-      if (typeof val === "string" && val.trim()) return val.trim()
+      if (typeof val === "string" && readableModel(val)) return readableModel(val)
     }
   }
 
