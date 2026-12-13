@@ -8,4 +8,6 @@ it("a loopback name written cased, dotted or bracketed is not sent to an externa
     assert.strictEqual(lookupNameOf("[::1]"), "AddressLiteral")
     assert.strictEqual(lookupNameOf("127.1"), "AddressLiteral")
     assert.strictEqual(lookupNameOf("example.com"), "ExternalName")
+    assert.strictEqual(lookupNameOf("127"), "ExternalName")
+    assert.strictEqual(lookupNameOf("127.0.1"), "AddressLiteral")
 })

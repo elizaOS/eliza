@@ -20,7 +20,7 @@ module node {
     if (isIP(bare) !== 0) return "AddressLiteral"
     if (bare === "localhost" || bare.endsWith(".localhost")) return "LoopbackName"
     const parts = bare.split(".")
-    return parts.length >= 1 && parts.length <= 4 && parts[0] === "127" && parts.every((part) => /^\d+$/.test(part) && Number(part) <= 255) ? "AddressLiteral" : "ExternalName"
+    return parts.length >= 2 && parts.length <= 4 && parts[0] === "127" && parts.every((part) => /^\d+$/.test(part) && Number(part) <= 255) ? "AddressLiteral" : "ExternalName"
   }
   const nameOf = lookupNameOf
 
@@ -29,7 +29,9 @@ module node {
       const answer = (typeof options === "function" ? options : callback) as Answer
       const all = typeof options === "object" && options !== null && "all" in options && options.all === true
       if (lookupRoute("OtherMobile", nameOf(hostname)) === "NoLookup") {
-        const address = nameOf(hostname) === "LoopbackName" ? "127.0.0.1" : hostname.trim().replace(/^\[(.*)\]$/, "$1")
+        const bare = hostname.trim().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "")
+        const shorthand = bare.split(".")
+        const address = nameOf(hostname) === "LoopbackName" || (shorthand.length >= 2 && shorthand.length <= 4 && shorthand[0] === "127" && shorthand.every((part) => /^\d+$/.test(part) && Number(part) <= 255)) ? "127.0.0.1" : bare
         const family = isIP(address)
         answer(null, all ? [{ address, family }] : address, family)
         return
