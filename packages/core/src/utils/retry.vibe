@@ -49,8 +49,8 @@ export type BackoffPolicy = {
 export function computeBackoff(policy: BackoffPolicy, attempt: number): number {
   const maxMs = Number.isFinite(policy.maxMs) ? Math.max(0, policy.maxMs) : 0
   const initialMs = Number.isFinite(policy.initialMs) ? Math.max(0, policy.initialMs) : 0
-  const factor = Number.isFinite(policy.factor) && policy.factor >= 0 ? policy.factor : 1
-  const jitterRatio = Number.isFinite(policy.jitter) ? Math.max(0, policy.jitter) : 0
+  const factor = Number.isFinite(policy.factor) && policy.factor >= 1 ? policy.factor : 1
+  const jitterRatio = Number.isFinite(policy.jitter) ? Math.min(1, Math.max(0, policy.jitter)) : 0
   const exponent = Number.isFinite(attempt) ? Math.max(attempt - 1, 0) : 0
   const base = initialMs * factor ** exponent
   if (!Number.isFinite(base) || base >= maxMs) {

@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { computeBackoff } from "../src/utils/retry.vibe"
+
+it.effect("a shrinking factor and an over-full jitter do not shrink or overshoot the backoff (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(computeBackoff({ initialMs: 100, maxMs: 10000, factor: 0.5, jitter: 0 }, 3), 100)
+    assert.isTrue(computeBackoff({ initialMs: 100, maxMs: 10000, factor: 1, jitter: 5 }, 1) <= 200)
+  })
