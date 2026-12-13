@@ -178,23 +178,36 @@ export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph)
   return try nativeReply("ElizaPhotoGraph", "runDemoOCR", PhotoGraphDemoReplySchema, () => port.runDemoOCR())
 }
 
+function uniqueRecords<T extends { readonly id: string }>(records: readonly T[]): T[] {
+  const seen = new Set<string>()
+  return records.flatMap((record) => {
+    const id = record.id.trim()
+    if (id === "" || seen.has(id)) return []
+    seen.add(id)
+    return [{ ...record, id }]
+  })
+}
+
 export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
   const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 40
-  return try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
+  const reply = try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
     query: query.trim(),
     limit: boundedLimit,
   }))
+  return { records: uniqueRecords(reply.records) }
 }
 
 export effect function listSavedPlaces(port: PhotoGraphPlugin = PhotoGraph) {
-  return try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+  const reply = try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+  return { places: uniqueRecords(reply.places) }
 }
 
 export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPlugin = PhotoGraph) {
   const boundedDays = Number.isSafeInteger(withinDays) && withinDays > 0 ? Math.min(withinDays, 365) : 45
-  return try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
+  const reply = try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
     withinDays: boundedDays,
   }))
+  return { deadlines: uniqueRecords(reply.deadlines) }
 }
 
 export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {

@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { listSavedPlaces, listUpcomingDeadlines, searchPhotoGraph } from "../src/index.vibe"
+
+it.effect("photo replies return each record once under its trimmed id", effect () => {
+  const record = (id: string) => ({
+    id, source: "screenshot", kind: "place", title: "Spot", summary: "A spot",
+    url: null, placeName: null, merchant: null, amountText: null,
+    latitude: null, longitude: null, deadlineAt: null, capturedAt: "2026-11-29T10:00:00Z",
+  })
+  const rows = [record(" spot-1 "), record("spot-1"), record("   "), record("spot-2")]
+  const port = {
+    searchMemory: async () => ({ records: rows }),
+    getSavedPlaces: async () => ({ places: rows }),
+    getUpcomingDeadlines: async () => ({ deadlines: rows }),
+  }
+  const searched = try searchPhotoGraph("spot", 40, port as never)
+  const places = try listSavedPlaces(port as never)
+  const deadlines = try listUpcomingDeadlines(45, port as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(searched.records.map((row) => row.id), ["spot-1", "spot-2"])
+    assert.deepStrictEqual(places.places.map((row) => row.id), ["spot-1", "spot-2"])
+    assert.deepStrictEqual(deadlines.deadlines.map((row) => row.id), ["spot-1", "spot-2"])
+  })
+})
