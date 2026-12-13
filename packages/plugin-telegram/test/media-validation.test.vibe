@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
-import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+import { sanitizeUploadFileName, validMediaPayloadBytes } from "../src/account/media-validation.vibe"
 
 it.effect("upload file names with control or bidi format characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
@@ -21,4 +21,13 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName("dir/file.pdf"))
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
+})
+
+it.effect("text, CSV and JSON payloads that are not valid UTF-8 are refused", () => effect {
+  for (const mime of ["text/plain", "text/csv", "application/json"] as const) {
+    assert.isFalse(validMediaPayloadBytes(mime, new Uint8Array([0x68, 0x69, 0xff])))
+    assert.isFalse(validMediaPayloadBytes(mime, new Uint8Array([0x68, 0xc3])))
+    assert.isFalse(validMediaPayloadBytes(mime, new Uint8Array([0xed, 0xa0, 0x80])))
+    assert.isTrue(validMediaPayloadBytes(mime, new TextEncoder().encode("héllo 🙂")))
+  }
 })
