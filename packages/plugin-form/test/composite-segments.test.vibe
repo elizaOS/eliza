@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect("a composite field's segments are its path segments", effect () => {
+  const resolved = try resolveFormDefinition({
+    formId: "intake",
+    controls: [{ name: "billing.address", children: [{ name: "city", required: true }] }],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(resolved.fields[0]?.path, "billing.address.city")
+    assert.deepStrictEqual(resolved.fields[0]?.segments, ["billing", "address", "city"])
+  })
+})

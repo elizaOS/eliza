@@ -106,7 +106,7 @@ effect function collectControls(
     } else {
       out.push({
         path,
-        segments,
+        segments: path.split("."),
         parentPath,
         label: control.label?.trim() || path,
         required: control.required ?? false,
