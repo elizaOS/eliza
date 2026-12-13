@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { sanitizeHeaderValue } from "../src/mailbox/preview.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeHeaderValue("\u200b"), null)
+    assert.strictEqual(sanitizeHeaderValue("  Weekly   report "), "Weekly report")
+  })
+})
