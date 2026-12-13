@@ -167,7 +167,30 @@ effect function admitObservation(organizationId: string, saved: Subscription, ob
   throw invalid(organizationId, "provider plan change lacks its reviewed settlement")
 }
 
+export function subscriptionObservationProblem(observation: SubscriptionObservation, now: number): string | undefined {
+  const named = (value: string) => value.trim() !== "" && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
+  const instant = (value: number) => Number.isSafeInteger(value) && value >= 0
+  if (!instant(now) || !named(observation.customerId)) return "provider observation names no customer at a real instant"
+  if (observation.status === "none") {
+    return observation.subscriptionId === null && observation.plan === "free" && observation.payment === undefined
+      ? undefined : "provider observation mixes no subscription with a paid plan or payment"
+  }
+  if (observation.subscriptionId === null || !named(observation.subscriptionId) || observation.plan === "free") {
+    return "provider observation names no paid subscription"
+  }
+  if (!instant(observation.startsAt) || !instant(observation.endsAt) || observation.startsAt >= observation.endsAt) {
+    return "provider subscription period does not run forward"
+  }
+  const payment = observation.payment
+  if (payment !== undefined && (!named(payment.id) || !instant(payment.startsAt) || !instant(payment.endsAt) || payment.startsAt >= payment.endsAt)) {
+    return "provider payment period does not run forward"
+  }
+  return undefined
+}
+
 export effect function reconcileSubscription(tx: Tx, organizationId: string, observation: SubscriptionObservation, now: number, admission?: SubscriptionAdmission) {
+  const problem = subscriptionObservationProblem(observation, now)
+  if (problem !== undefined) throw invalid(organizationId, problem)
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
   const row = (try tx.query("SELECT state, revision, status, customer_id, provider_subscription_id FROM subscriptions WHERE key = $1 FOR UPDATE", [organizationId]))[0]
   const held: Held = row === undefined

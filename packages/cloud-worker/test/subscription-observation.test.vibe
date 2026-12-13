@@ -1,0 +1,11 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { subscriptionObservationProblem } from "../src/billing/subscriptions.vibe"
+
+it("an inverted subscription or payment period is refused before reconciliation (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    const observed = { customerId: "cus_1", subscriptionId: "sub_1", plan: "plus_monthly", status: "active", startsAt: 1000, endsAt: 2000, cancelAtPeriodEnd: false, latestInvoice: "PeriodInvoicePaid", payment: { id: "in_1", startsAt: 1000, endsAt: 2000, condition: "paid" } } as const
+    assert.strictEqual(subscriptionObservationProblem(observed, 1500), undefined)
+    assert.isTrue(subscriptionObservationProblem({ ...observed, startsAt: 2000, endsAt: 1000 }, 1500) !== undefined)
+    assert.isTrue(subscriptionObservationProblem({ ...observed, payment: { ...observed.payment, startsAt: 2000, endsAt: 1000 } }, 1500) !== undefined)
+    assert.isTrue(subscriptionObservationProblem({ ...observed, customerId: " " }, 1500) !== undefined)
+})
