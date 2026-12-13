@@ -29,19 +29,9 @@ export function isLocalProvider(provider: string): boolean {
     return true
   }
 
-  return (
-    normalized.includes("ollama")
-    || normalized.includes("lm-studio")
-    || normalized.includes("lmstudio")
-    || normalized.includes("mlx")
-    || normalized.includes("llama.cpp")
-    || normalized.includes("llamacpp")
-    || normalized.includes("eliza-local-inference")
-    || normalized.includes("eliza-device-bridge")
-    || normalized.includes("capacitor-llama")
-    || normalized.includes("eliza-aosp-llama")
-    || normalized === "local"
-  )
+  const segments = normalized.split(/[^a-z0-9.]+/).filter(Boolean)
+  const localNames = ["ollama", "lm-studio", "lmstudio", "mlx", "llama.cpp", "llamacpp", "eliza-local-inference", "eliza-device-bridge", "capacitor-llama", "eliza-aosp-llama", "local"]
+  return localNames.some((name) => normalized === name || segments.includes(name) || normalized.startsWith(`${name}-`) || normalized.startsWith(`${name}/`))
 }
 
 export function isLocalHandler(candidate: ModelCapabilityView): boolean {

@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { isLocalProvider } from "../src/runtime/action-model-routing.vibe"
+
+it.effect("a remote provider mentioning a local name is not local (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    assert.strictEqual(isLocalProvider("not-ollama-cloud"), false)
+    assert.strictEqual(isLocalProvider("ollama"), true)
+    assert.strictEqual(isLocalProvider("ollama-local"), true)
+  })
