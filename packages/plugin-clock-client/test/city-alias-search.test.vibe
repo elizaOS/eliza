@@ -1,0 +1,12 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cities, searchCities } from "../src/cities.vibe"
+
+it.effect("a city search reads alias starts and blank queries", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(searchCities("manhat").some((entry) => entry.city === "New York"), true)
+    assert.strictEqual(searchCities("bangal").some((entry) => entry.city === "Bengaluru"), true)
+    assert.strictEqual(searchCities("\u200b").length, cities.length)
+    assert.strictEqual(searchCities("tokyo").some((entry) => entry.city === "Tokyo"), true)
+  })
+})

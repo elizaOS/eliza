@@ -152,7 +152,9 @@ export function cityById(id: number): City | undefined {
   return byId.get(id)
 }
 
-const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
+const fold = (value: string) => value.replace(/[\u00ad\u034f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, "")
+  .normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
+  .replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/ø/gu, "o").replace(/ł/gu, "l").replace(/đ/gu, "d").replace(/þ/gu, "th")
 
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
@@ -181,5 +183,5 @@ export function searchCities(query: string): readonly City[] {
   const plainNeedle = plain(query)
   return cities.filter((entry) =>
     fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
-    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
+    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias).includes(needle)))
 }
