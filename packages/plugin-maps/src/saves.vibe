@@ -163,6 +163,20 @@ function savedPlaceReceipt(
   }
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function agentSaves(store: AgentSavedPlaceStore) {
   effect function load(ownerEntityId: string): { readonly revision: number | undefined; readonly saves: Saves }!MapsFailure {
     const stored = try store.read(ownerEntityId)
@@ -173,7 +187,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   }
 
   effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
-    const name = label?.trim() || place.name
+    const name = visibleText(label) ?? visibleText(place.name) ?? ""
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
     const explicit = idempotencyKey?.trim()
     if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })

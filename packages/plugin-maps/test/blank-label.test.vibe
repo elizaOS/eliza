@@ -1,0 +1,11 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/saves.vibe"
+
+it.effect('a blank-rendering saved-place label reads as unset (spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
