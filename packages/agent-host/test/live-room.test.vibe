@@ -7,4 +7,6 @@ it("a session continued from another room is refused and its own room is heard (
     assert.strictEqual(roomBindingProblem(undefined, "room-1"), undefined)
     assert.isTrue(roomBindingProblem("room-1", "room-2") !== undefined)
     assert.isTrue(roomBindingProblem(undefined, " ") !== undefined)
+    assert.isTrue(roomBindingProblem("room-1", undefined) !== undefined)
+    assert.strictEqual(roomBindingProblem(undefined, undefined), undefined)
 })

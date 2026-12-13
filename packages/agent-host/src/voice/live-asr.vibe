@@ -35,7 +35,8 @@ type SessionSchedule =
 
 export function roomBindingProblem(stored: string | undefined, given: string | undefined): string | undefined {
   if (given !== undefined && (given.trim() === "" || given.length > 128)) return "roomId must be a non-empty string of at most 128 characters"
-  return stored === undefined || given === undefined || stored === given.trim() ? undefined : "the live session belongs to another room"
+  if (stored !== undefined && given === undefined) return "the live session belongs to another room"
+  return stored === undefined || stored === given?.trim() ? undefined : "the live session belongs to another room"
 }
 
 interface LiveSession {
