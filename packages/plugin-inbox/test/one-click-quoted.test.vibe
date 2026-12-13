@@ -7,5 +7,8 @@ it.effect("a one-click unsubscribe header is read past quoting", effect () => {
     assert.strictEqual(isOneClickPostHeader('List-Unsubscribe="One-Click"'), true)
     assert.strictEqual(isOneClickPostHeader(" List-Unsubscribe = One-Click "), true)
     assert.strictEqual(isOneClickPostHeader("List-Unsubscribe=Two-Click"), false)
+    assert.strictEqual(isOneClickPostHeader("List-Unsubscribe='One-Click'"), true)
+    assert.strictEqual(isOneClickPostHeader("List-Unsubscribe='One-Click\""), false)
+    assert.strictEqual(isOneClickPostHeader('List-Unsubscribe="One-Click'), false)
   })
 })
