@@ -19,8 +19,12 @@ export interface PtySessionStoreOptions {
   exitedSessionTtlMs?: number
 }
 
+export function boundedTimerDelay(delayMs: number): number {
+  return Number.isFinite(delayMs) ? Math.min(2_147_483_647, Math.max(0, Math.floor(delayMs))) : 2_147_483_647
+}
+
 export function scheduleEffectTimer(delayMs: number, run: () => void): PtyTimerHandle {
-  const bounded = Number.isFinite(delayMs) ? Math.min(2_147_483_647, Math.max(0, Math.floor(delayMs))) : 0
+  const bounded = boundedTimerDelay(delayMs)
   const fiber = runFork(effect {
     try sleep(Duration.millis(bounded))
     try sync(run)

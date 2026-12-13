@@ -1,9 +1,14 @@
 // spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"
 import { assert, it } from "@effect/vitest"
-import { scheduleEffectTimer } from "../src/session-store.vibe"
+import { boundedTimerDelay, scheduleEffectTimer } from "../src/session-store.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    assert.strictEqual(boundedTimerDelay(-5), 0)
+    assert.strictEqual(boundedTimerDelay(1e12), 2_147_483_647)
+    assert.strictEqual(boundedTimerDelay(Number.NaN), 2_147_483_647)
+    assert.strictEqual(boundedTimerDelay(Number.POSITIVE_INFINITY), 2_147_483_647)
+    assert.strictEqual(boundedTimerDelay(250), 250)
     assert.strictEqual(typeof scheduleEffectTimer, "function")
   })
 })
