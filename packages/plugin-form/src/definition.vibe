@@ -161,6 +161,12 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   if (fields.length === 0) {
     throw new InvalidFormDefinition({ reason: "Form definition must declare at least one leaf control." })
   }
+  const declaredByFolded = new Map(fields.map((field) => [field.path.toLowerCase(), field.path] as const))
+  for (const field of fields) {
+    Object.assign(field, {
+      dependsOn: [...new Set(field.dependsOn.map((dep) => declaredByFolded.get(dep.toLowerCase()) ?? dep))],
+    })
+  }
   const fieldMap = new Map<string, NormalizedFormField>(fields.map((f) => [f.path, f] as const))
   const edges: DependencyEdge[] = []
   const dependents = new Map<string, string[]>()

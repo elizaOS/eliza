@@ -11,8 +11,19 @@ it.effect("a form naming one field in two cases is refused", effect () => {
     formId: "signup",
     controls: [{ name: "Name" }, { name: "email" }],
   })
+  const foldedDep = try resolveFormDefinition({
+    formId: "signup",
+    controls: [{ name: "Name" }, { name: "email", dependsOn: ["name"] }],
+  })
+  const selfDep = resolveFormDefinition({
+    formId: "signup",
+    controls: [{ name: "Name", dependsOn: ["name"] }],
+  }) catch () => "refused"
   try Effect.try(() => {
     assert.strictEqual(outcome, "refused")
     assert.deepStrictEqual(distinct.order, ["Name", "email"])
+    assert.deepStrictEqual(foldedDep.order, ["Name", "email"])
+    assert.deepStrictEqual(foldedDep.fieldMap.get("email")?.dependsOn, ["Name"])
+    assert.strictEqual(selfDep, "refused")
   })
 })
