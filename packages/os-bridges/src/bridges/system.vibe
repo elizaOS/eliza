@@ -233,7 +233,7 @@ export function filterLauncherApps(apps: readonly InstalledApp[], query: string)
     const label = fold(app.label)
     if (label.startsWith(needle)) return 0
     if (label.includes(needle)) return 1
-    if (tokens.length > 1 && tokens.every((token) => label.includes(token))) return 1
+    if (tokens.length > 1 && tokens.every((token) => label.split(/[^\p{L}\p{N}]+/u).some((word) => word === token || word.startsWith(token)))) return 1
     return fold(app.packageName).includes(needle) ? 2 : -1
   }
   return sorted.map((app) => ({ app, at: rank(app) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at).map(({ app }) => app)

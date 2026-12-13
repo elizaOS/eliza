@@ -7,4 +7,5 @@ it.effect("a multi-word query matches a label holding those words in another ord
     const apps = [{ packageName: "com.example.maps", label: "Maps by Google" }, { packageName: "com.example.mail", label: "Mail" }] as never
     assert.deepStrictEqual(filterLauncherApps(apps, "google maps").map((app) => app.label), ["Maps by Google"])
     assert.deepStrictEqual(filterLauncherApps(apps, "maps").map((app) => app.label), ["Maps by Google"])
+    assert.deepStrictEqual(filterLauncherApps([{ packageName: "com.example.toon", label: "Cartoon" }] as never, "art car").map((app) => app.label), [])
   })
