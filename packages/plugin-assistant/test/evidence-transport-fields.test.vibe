@@ -1,0 +1,14 @@
+// spec/assistant/evaluatorEvidencePages.md, "Story: Request an earlier complete page without applying the current response"
+import { assert, it } from "@effect/vitest"
+import { evidenceRows } from "../src/evaluators/pages.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const rows = evidenceRows([{ id: "m1", entityId: "e1", createdAt: 1, content: { text: "hello", RecoveryToken: "secret-1", meta: { clientMessageId: "c1", note: "keep" } } } as never])
+    assert.strictEqual(rows.length, 1)
+    assert.notInclude(rows[0]?.body ?? "", "secret-1")
+    assert.notInclude(rows[0]?.body ?? "", "clientMessageId")
+    assert.include(rows[0]?.body ?? "", "hello")
+    assert.include(rows[0]?.body ?? "", "keep")
+  })
+})

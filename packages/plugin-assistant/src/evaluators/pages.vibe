@@ -4,10 +4,16 @@ import { previousPage, restorationDecision, type EvidencePage, type EvidencePage
 
 export type { EvidencePageStatus }
 
-const transportFields = new Set(["recovery", "recoveryToken", "transport", "clientMessageId"])
+const transportFields = new Set(["recovery", "recoverytoken", "transport", "clientmessageid"])
+
+function stripTransport(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripTransport)
+  if (typeof value !== "object" || value === null) return value
+  return Object.fromEntries(Object.entries(value).filter(([name]) => !transportFields.has(name.toLowerCase())).map(([name, entry]) => [name, stripTransport(entry)]))
+}
 
 function modelFacing(message: Memory): string {
-  const content = Object.fromEntries(Object.entries(message.content).filter(([name]) => !transportFields.has(name)))
+  const content = stripTransport(message.content)
   return JSON.stringify({ id: message.id, entityId: message.entityId, createdAt: message.createdAt, content })
 }
 
