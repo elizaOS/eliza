@@ -97,5 +97,6 @@ export function isInteractionCallback(data: unknown): data is string {
 
 export function decodeCallback(data: unknown): DecodedCallback | null {
   if (!isInteractionCallback(data)) return null
-  return { kind: "reply", value: data.slice(PREFIX.length) }
+  const value = data.slice(PREFIX.length)
+  return value !== "" && utf8ByteLength(data) <= MAX_CALLBACK_BYTES ? { kind: "reply", value } : null
 }
