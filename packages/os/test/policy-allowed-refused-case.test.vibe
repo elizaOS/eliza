@@ -1,0 +1,9 @@
+// spec/os/agentService/config.md, "Story: Start my agent with my character, policy and model"
+import { assert, it } from "@effect/vitest"
+import { policyClashName } from "../src/build/agent-config.vibe"
+
+it("an action allowed as Send and refused as send is refused whole (spec/os/agentService/config.md, 'Story: Start my agent with my character, policy and model')", () => {
+    assert.strictEqual(policyClashName({ actions: { allowed: ["Send"], refused: { send: true } } }), "send")
+    assert.strictEqual(policyClashName({ actions: { allowed: [" Send "], refused: { SEND: true } } }), "SEND")
+    assert.strictEqual(policyClashName({ actions: { allowed: ["Send"], refused: { read: true } } }), undefined)
+})

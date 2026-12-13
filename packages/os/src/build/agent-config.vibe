@@ -160,6 +160,12 @@ function hostLaunch(host: HostFile): HostLaunch {
   }
 }
 
+export function policyClashName(policy: { readonly actions: { readonly allowed: readonly string[] | Readonly<Record<string, unknown>>; readonly refused?: Readonly<Record<string, unknown>> } }): string | undefined {
+  const names = policy.actions.allowed
+  const allowedNames = new Set((Array.isArray(names) ? names : Object.keys(names)).map((name) => name.trim().toLowerCase()))
+  return Object.keys(policy.actions.refused ?? {}).find((name) => allowedNames.has(name.trim().toLowerCase()))
+}
+
 function allowed(policy: PolicyFile): string[] {
   const names = policy.actions.allowed
   return Array.isArray(names) ? [...names] : Object.keys(names).sort()
@@ -210,8 +216,8 @@ export effect function admitAgentBytes(files: Readonly<Record<AgentFile, Uint8Ar
   const host = try decodeHost(try text("host", files.host)).pipe(Effect.mapError(refused("host")))
   const character = try decodeCharacter(try text("character", files.character)).pipe(Effect.mapError(refused("character")))
   const policy = try decodePolicy(try text("policy", files.policy)).pipe(Effect.mapError(refused("policy")))
-  for (const name of Object.keys(policy.actions.refused ?? {}))
-    if (allowed(policy).includes(name)) throw new AgentConfigRefused({ detail: `Action ${name} is both allowed and refused` })
+  const clash = policyClashName(policy)
+  if (clash !== undefined) throw new AgentConfigRefused({ detail: `Action ${clash} is both allowed and refused` })
   if (host.embeddingDimensions !== undefined && host.embeddingDimensions <= 0) throw new AgentConfigRefused({ detail: "The agent embeddingDimensions is a positive whole number" })
   const data = agentData({ host: files.host.byteLength, character: files.character.byteLength, policy: files.policy.byteLength }, host, character, policy)
   const detail = broken(data, host.nativeRoutes === undefined ? undefined : modelList(host.nativeRoutes))
