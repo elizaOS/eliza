@@ -51,23 +51,38 @@ function ensureProfile(runtime: IAgentRuntime): MutableProfile {
   return created
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no tool or scope: trim() alone let a
+// csv item or configured name made only of them through as a core tool,
+// direct device op or live-context scope.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 function csvSetting(runtime: IAgentRuntime, key: string): readonly string[] | undefined {
   const raw = typeof runtime.getSetting === "function" ? runtime.getSetting(key) : undefined
-  if (typeof raw !== "string" || raw.trim() === "") return undefined
-  const parsed = raw.split(",").map((item) => item.trim()).filter(Boolean)
+  if (typeof raw !== "string" || visibleText(raw) === "") return undefined
+  const parsed = raw.split(",").map((item) => visibleText(item)).filter(Boolean)
   return parsed.length > 0 ? parsed : undefined
 }
 
 export function configurePlannerProfile(runtime: IAgentRuntime, profile: PlannerProfile): void {
   const current = ensureProfile(runtime)
-  if (profile.coreTools !== undefined) current.coreTools = [...new Set(profile.coreTools.map((name) => name.trim()).filter(Boolean))]
-  if (profile.directDeviceOps !== undefined) current.directDeviceOps = [...new Set(profile.directDeviceOps.map((name) => name.trim()).filter(Boolean))]
+  if (profile.coreTools !== undefined) current.coreTools = [...new Set(profile.coreTools.map((name) => visibleText(name)).filter(Boolean))]
+  if (profile.directDeviceOps !== undefined) current.directDeviceOps = [...new Set(profile.directDeviceOps.map((name) => visibleText(name)).filter(Boolean))]
   if (profile.appGuideSections !== undefined) {
     current.appGuideSections = [...profile.appGuideSections]
   }
   if (profile.liveContextScopes !== undefined) {
     for (const scope of profile.liveContextScopes) {
-      current.liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+      const scopeName = visibleText(scope.name).toLowerCase()
+      if (scopeName !== "") current.liveContextScopes.set(scopeName, scope)
     }
   }
 }
@@ -80,7 +95,8 @@ export function registerAppGuideSections(runtime: IAgentRuntime, sections: reado
 }
 
 export function registerLiveContextScope(runtime: IAgentRuntime, scope: LiveContextScope): void {
-  ensureProfile(runtime).liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+  const scopeName = visibleText(scope.name).toLowerCase()
+  if (scopeName !== "") ensureProfile(runtime).liveContextScopes.set(scopeName, scope)
 }
 
 export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {

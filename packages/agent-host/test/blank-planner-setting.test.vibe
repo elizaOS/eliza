@@ -1,0 +1,16 @@
+// spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
+import { assert, it } from "@effect/vitest"
+import { configurePlannerProfile, hasDeferredToolProfile, plannerProfileOf } from "../src/conversation/planner-profile.vibe"
+
+it('a blank-rendering planner tool setting reads as unset (spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps")', () => {
+  const runtimeFor = (settings: Record<string, string>) => ({ getSetting: (key: string) => settings[key] }) as never
+  const mixed = plannerProfileOf(runtimeFor({ ELIZA_CORE_TOOLS: "\u200b, search ,\u1160", ELIZA_DIRECT_DEVICE_OPS: "\uFFA0" }))
+  assert.deepStrictEqual(mixed.coreTools, ["search"])
+  assert.strictEqual(mixed.directDeviceOps, undefined)
+  const blankOnly = runtimeFor({ ELIZA_CORE_TOOLS: "\u2800\u3164" })
+  assert.deepStrictEqual(plannerProfileOf(blankOnly), {})
+  assert.strictEqual(hasDeferredToolProfile(blankOnly), false)
+  const configured = runtimeFor({})
+  configurePlannerProfile(configured, { coreTools: ["\u200b", " search "] })
+  assert.deepStrictEqual(plannerProfileOf(configured).coreTools, ["search"])
+})
