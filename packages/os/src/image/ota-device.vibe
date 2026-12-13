@@ -19,21 +19,22 @@ export effect function deviceTools(serial: string, adb: string = "adb", fastboot
 }
 
 export function slotOf(value: string | undefined): Slot {
-  return value === "_a" || value === "a" ? "SlotA" : value === "_b" || value === "b" ? "SlotB" : "NoSlot"
+  const slot = value?.trim().toLowerCase()
+  return slot === "_a" || slot === "a" ? "SlotA" : slot === "_b" || slot === "b" ? "SlotB" : "NoSlot"
 }
 
 export function slotArgument(slot: Slot): "a" | "b" | null {
   return slot === "SlotA" ? "a" : slot === "SlotB" ? "b" : null
 }
 
-function adbProperties(text: string): ReadonlyMap<string, string> {
+export function adbProperties(text: string): ReadonlyMap<string, string> {
   const values = new Map<string, string>()
   const repeated = new Set<string>()
-  for (const row of text.matchAll(/^\[([^\]\r\n]+)\]: \[([^\]\r\n]*)\]\r?$/gm)) {
-    const key = row[1]
-    if (key === undefined || row[2] === undefined) continue
+  for (const row of text.matchAll(/^\s*\[([^\]\r\n]+)\]:\s*\[([^\]\r\n]*)\]\s*\r?$/gm)) {
+    const key = row[1]?.trim()
+    if (key === undefined || key === "" || row[2] === undefined) continue
     if (values.has(key)) repeated.add(key)
-    values.set(key, row[2])
+    values.set(key, row[2].trim())
   }
   for (const key of repeated) values.delete(key)
   return values
@@ -62,16 +63,16 @@ export effect function observeDevice(tool: DeviceTools) {
   const device = props.get("ro.product.device")
   const fingerprint = props.get("ro.build.fingerprint")
   const locked = props.get("ro.boot.flash.locked")
-  if (props.get("sys.boot_completed") !== "1" || device === undefined || fingerprint === undefined || (locked !== "0" && locked !== "1")) {
+  if (props.get("sys.boot_completed") !== "1" || !device || !fingerprint || (locked !== "0" && locked !== "1")) {
     return { tag: "StillBooting" } satisfies DeviceObservation
   }
-  const mode = try readAdb(tool, ["shell", "getenforce"])
-  const boot = bootStates.get(props.get("ro.boot.verifiedbootstate") ?? "")
+  const mode = (try readAdb(tool, ["shell", "getenforce"]))?.trim().toLowerCase()
+  const boot = bootStates.get((props.get("ro.boot.verifiedbootstate") ?? "").trim().toLowerCase())
   return { tag: "OnAndroid", device, fingerprint, slot: slotOf(props.get("ro.boot.slot_suffix")),
-    selinux: mode === "Enforcing" ? "Enforcing" : mode === "Permissive" ? "Permissive" : "SelinuxUnread",
+    selinux: mode === "enforcing" ? "Enforcing" : mode === "permissive" ? "Permissive" : "SelinuxUnread",
     verifiedBoot: boot === undefined ? { tag: "BootUnread" } : { tag: "BootRead", booted: boot },
     flashLocked: locked === "1", securityPatch: patchLevel(props.get("ro.build.version.security_patch")),
-    virtualAb: props.get("ro.virtual_ab.enabled") === "true" } satisfies DeviceObservation
+    virtualAb: props.get("ro.virtual_ab.enabled")?.toLowerCase() === "true" } satisfies DeviceObservation
 }
 
 export effect function observeSlots(tool: DeviceTools, original: Slot, device: string) {

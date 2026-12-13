@@ -1,0 +1,12 @@
+// spec/os/update/operator.md, "An update starts only from booted Android running the installed build on a known slot, enforcing, with a known verified boot state"
+import { assert, it } from "@effect/vitest"
+import { adbProperties, slotOf } from "../src/image/ota-device.vibe"
+
+it("a padded cased slot and property row are read, and a repeat is still dropped (spec/os/update/operator.md, 'An update starts only from booted Android running the installed build on a known slot, enforcing, with a known verified boot state')", () => {
+    assert.strictEqual(slotOf(" _A "), "SlotA")
+    assert.strictEqual(slotOf("B"), "SlotB")
+    assert.strictEqual(slotOf("_c"), "NoSlot")
+    const props = adbProperties("[ro.product.device]: [ pixel ]\n[ro.boot.slot_suffix]: [_a]\n[ro.boot.slot_suffix]: [_b]")
+    assert.strictEqual(props.get("ro.product.device"), "pixel")
+    assert.strictEqual(props.has("ro.boot.slot_suffix"), false)
+})
