@@ -162,11 +162,11 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
     case "once":
       return { ...base, kind: "OnceTrigger", scheduledAt: spec.atMs, lastFiredAt: spec.lastFiredAt ?? 0 }
     case "event":
-      return { ...base, kind: "EventTrigger", eventMatched: spec.matched }
+      return { ...base, kind: "EventTrigger", eventMatched: spec.matched && /[\p{L}\p{N}]/u.test(spec.eventName) }
     case "after_task":
-      return { ...base, kind: "AfterTaskTrigger", dependencyCompleted: spec.dependencyCompleted }
+      return { ...base, kind: "AfterTaskTrigger", dependencyCompleted: spec.dependencyCompleted && /[\p{L}\p{N}]/u.test(spec.dependsOnTaskId) }
     case "relative_to_anchor":
-      return { ...base, kind: "RelativeToAnchorTrigger", anchorTime: spec.anchorTimeMs, offsetMs: spec.offsetMs }
+      return { ...base, kind: "RelativeToAnchorTrigger", anchorTime: spec.anchorTimeMs, offsetMs: Number.isFinite(spec.offsetMs) ? Math.trunc(spec.offsetMs) : 0 }
     case "during_window":
       return { ...base, kind: "DuringWindowTrigger", windowStart: spec.windowStartMs, windowEnd: spec.windowEndMs }
   }
