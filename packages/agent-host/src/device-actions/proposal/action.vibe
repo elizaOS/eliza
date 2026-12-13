@@ -275,7 +275,7 @@ module node {
     if (proposed === undefined || family === undefined) return coached(familyFor(runtime, prepared)?.unformed?.(prepared, turn) ?? notOffered)
     const phoneRead = phoneRecordRead(proposed.operation.type)
     if (phoneRead && excludesPhoneRead(turn.ownerText)) {
-      return refused({ code: "DEVICE_READ_NOT_REQUESTED", forModel: "No new phone read was requested. Do not try another read.", forOwner: "I didn't read anything new from your phone." })
+      return coached({ code: "DEVICE_READ_NOT_REQUESTED", forModel: "No phone read was requested. Do not read the phone. Address the original request using only the permitted source." })
     }
     const withheld = withheldFor(runtime, turn, prepared).refusal
     if (withheld !== undefined) return withheld === notOffered ? coached(withheld) : refused(withheld)
