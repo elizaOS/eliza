@@ -106,7 +106,7 @@ effect function findViewActionHandoff(
         }
       }
       return {
-        viewId,
+        viewId: isAppBrowserHandoff || isBrowserWorkspaceHandoff ? "browser" : viewId,
         ...(viewPath ? { viewPath } : {}),
         ...(subview ? { subview } : {}),
         ...(readOwnValue(values, "completedActionDelivered") === true
