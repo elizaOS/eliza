@@ -1,0 +1,12 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/adapter.vibe"
+
+it.effect('blank-rendering text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
