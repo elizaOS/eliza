@@ -101,7 +101,8 @@ export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string
 }
 
 export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: string; options?: SnapshotOptions }, port: CanvasPlugin = Canvas) {
-  const { frame, canvasId, options } = input
+  const { frame, options } = input
+  const canvasId = input.canvasId.trim()
   if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ReadCanvasPixels", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }

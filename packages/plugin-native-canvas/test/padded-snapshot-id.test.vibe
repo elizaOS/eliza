@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("snapshotting past padding snapshots the named canvas", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const port = { snapshot: async () => ({ base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }) }
+  const snap = try snapshotCanvas({ frame, canvasId: " drawing ", options: { maxWidth: 400 } }, port as never)
+  try Effect.try(() => assert.strictEqual(snap.width, 800))
+})
