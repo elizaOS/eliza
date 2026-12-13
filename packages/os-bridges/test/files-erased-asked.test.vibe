@@ -1,0 +1,14 @@
+// spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("an erasure counting more items than asked is refused (spec/os/android/files/storage.md, 'Erasing forever takes the owner's confirmation and is counted only when both data and record are gone')", () =>
+  effect {
+    const clientOf = (reply: unknown) => filesClient({ storageEmptyTrash: async () => reply } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf({ status: "ready", count: 2 }).storageEmptyTrash({ ids: ["a", "b"], confirmed: true } as never))
+    assert.strictEqual(ok.count, 2)
+    const over = try promise(() => failureOf(clientOf({ status: "ready", count: 5 }).storageEmptyTrash({ ids: ["a", "b"], confirmed: true } as never)))
+    const uncounted = try promise(() => failureOf(clientOf({ status: "ready" }).storageEmptyTrash({ ids: ["a"], confirmed: true } as never)))
+    assert.deepStrictEqual([over, uncounted], ["MalformedReply", "MalformedReply"])
+  })
