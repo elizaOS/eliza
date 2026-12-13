@@ -1,0 +1,10 @@
+// spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"
+import { assert, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+it.effect("an unregistered identity is connected to itself (spec/core/identityGroups.md, 'Story: Merge identity groups without losing their members')", () =>
+  effect {
+    const groups = new UnionFind<string>()
+    assert.strictEqual(groups.connected("a", "a"), true)
+    assert.strictEqual(groups.connected("a", "b"), false)
+  })
