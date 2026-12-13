@@ -1,0 +1,13 @@
+// spec/core/integrationTelemetry.md, "Finalization claims the latch before invoking dependencies"
+import { assert, it } from "@effect/vitest"
+import { createIntegrationTelemetrySpan } from "../src/integration-observability.vibe"
+
+it.effect("impossible span values are not recorded as telemetry (spec/core/integrationTelemetry.md, 'Finalization claims the latch before invoking dependencies')", () =>
+  effect {
+    const lines: string[] = []
+    let tick = 0
+    const span = createIntegrationTelemetrySpan({ boundary: "cloud", operation: "probe", timeoutMs: -5 }, { now: () => (tick += 1) === 1 ? 1000 : Number.NaN, sink: { info: (line: string) => lines.push(line), warn: (line: string) => lines.push(line) } } as never)
+    span.success({ statusCode: 200.5 })
+    const event = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
+    assert.deepStrictEqual([event.durationMs, event.timeoutMs, event.statusCode], [0, undefined, undefined])
+  })
