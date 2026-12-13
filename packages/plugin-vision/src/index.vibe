@@ -280,6 +280,10 @@ function captureScale(returned: number, source: number | undefined): number {
 
 const activeVisionServices = new WeakMap<IAgentRuntime, VisionService>()
 
+export function visionConcurrencyLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isSafeInteger(limit) && limit > 0 ? limit : 2
+}
+
 export class VisionService extends Service {
   static override serviceType = "vision"
   override capabilityDescription = "Owner-authorized camera and desktop vision with OCR, grounded coordinates, resource gating, and scene subject tracking."
@@ -299,7 +303,7 @@ export class VisionService extends Service {
     this.#captureProvider = options.captureProvider ?? captureNative
     this.#resourceProbe = options.resourceProbe ?? (() => ({ memoryCritical: false, modelAvailable: true }))
     this.#subjectDetector = options.subjectDetector
-    this.#concurrencyLimit = options.concurrencyLimit !== undefined && Number.isSafeInteger(options.concurrencyLimit) && options.concurrencyLimit > 0 ? options.concurrencyLimit : 2
+    this.#concurrencyLimit = visionConcurrencyLimit(options.concurrencyLimit)
     this.#screenAvailableOverride = options.screenAvailable
     if (runtime !== undefined) activeVisionServices.set(runtime, this)
   }

@@ -1,9 +1,16 @@
 // spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
 import { assert, it } from "@effect/vitest"
-import { VisionService } from "../src/index.vibe"
+import { visionConcurrencyLimit, VisionService } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    assert.strictEqual(visionConcurrencyLimit(Number.NaN), 2)
+    assert.strictEqual(visionConcurrencyLimit(Number.POSITIVE_INFINITY), 2)
+    assert.strictEqual(visionConcurrencyLimit(0), 2)
+    assert.strictEqual(visionConcurrencyLimit(-1), 2)
+    assert.strictEqual(visionConcurrencyLimit(1.5), 2)
+    assert.strictEqual(visionConcurrencyLimit(undefined), 2)
+    assert.strictEqual(visionConcurrencyLimit(3), 3)
     assert.strictEqual(typeof VisionService, "function")
   })
 })
