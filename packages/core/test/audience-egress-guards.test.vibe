@@ -1,0 +1,278 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import {
+  parseEgressDisclosureSubject,
+  resolveEgressAudienceAdmission,
+} from "../src/access-control/audience-egress.vibe"
+import type { TrustedDeliveryAudience } from "../src/security/trusted-delivery-audience.vibe"
+import type { DisclosureSubject } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const OWNER_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const GUEST_ID = "33333333-3333-4333-8333-333333333333" as UUID
+const ROOM_ID = "44444444-4444-4444-8444-444444444444" as UUID
+
+module egressMocks {
+  import type { TrustedDeliveryAudience } from "../src/security/trusted-delivery-audience.vibe"
+  import type { DisclosureSubject } from "../src/types/memory.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+
+  /** @throws {never} */
+  export function makeAudience(config: {
+    agentEntityId: UUID
+    canonicalOwnerEntityId: UUID | null
+    participantEntityIds: readonly UUID[]
+  }): TrustedDeliveryAudience {
+    return ({
+      attestationId: "1:1",
+      kind: "direct",
+      provenance: "canonical_room",
+      actorEntityId: config.participantEntityIds[0] ?? config.agentEntityId,
+      canonicalOwnerEntityId: config.canonicalOwnerEntityId,
+      agentEntityId: config.agentEntityId,
+      roomId: "44444444-4444-4444-8444-444444444444" as UUID,
+      participantEntityIds: config.participantEntityIds,
+      membershipVersion: JSON.stringify(config.participantEntityIds),
+      issuedAtMs: 1000,
+      expiresAtMs: 60000,
+    } as unknown) as TrustedDeliveryAudience
+  }
+
+  /** @throws {never} */
+  export function makeArrayWithScope(scope: string): unknown {
+    const list: unknown[] = []
+    ;(list as unknown as Record<string, unknown>).scope = scope
+    return list
+  }
+
+  /** @throws {never} */
+  export function makeInheritedSubject(
+    proto: Record<string, unknown>,
+    own: Record<string, unknown> = {},
+  ): DisclosureSubject {
+    const obj = Object.create(proto) as Record<string, unknown>
+    for (const [k, v] of Object.entries(own)) {
+      obj[k] = v
+    }
+    return (obj as unknown) as DisclosureSubject
+  }
+
+  /** @throws {never} */
+  export function makeNullProtoSubject(
+    own: Record<string, unknown>,
+  ): DisclosureSubject {
+    const obj = Object.create(null) as Record<string, unknown>
+    for (const [k, v] of Object.entries(own)) {
+      obj[k] = v
+    }
+    return (obj as unknown) as DisclosureSubject
+  }
+
+  /** @throws {never} */
+  export function makeInheritedGrant(
+    entityId: UUID,
+    mode: "full" | "redacted",
+  ): unknown {
+    return Object.create({ entityId, mode })
+  }
+
+  /** @throws {never} */
+  export function makeSparseGrants(validGrant: Record<string, unknown>, inheritedGrant: unknown): unknown[] {
+    const arr = new Array<unknown>(3)
+    arr[0] = inheritedGrant
+    arr[2] = validGrant
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeInheritedOwnerAudience(
+    agentEntityId: UUID,
+    inheritedOwnerId: UUID,
+    participantEntityIds: readonly UUID[],
+  ): TrustedDeliveryAudience {
+    const obj = Object.create({ canonicalOwnerEntityId: inheritedOwnerId }) as Record<string, unknown>
+    obj.attestationId = "1:2"
+    obj.kind = "direct"
+    obj.provenance = "canonical_room"
+    obj.actorEntityId = inheritedOwnerId
+    obj.agentEntityId = agentEntityId
+    obj.roomId = "44444444-4444-4444-8444-444444444444"
+    obj.participantEntityIds = participantEntityIds
+    obj.membershipVersion = JSON.stringify(participantEntityIds)
+    obj.issuedAtMs = 1000
+    obj.expiresAtMs = 60000
+    return (obj as unknown) as TrustedDeliveryAudience
+  }
+}
+import {
+  makeArrayWithScope,
+  makeAudience,
+  makeInheritedGrant,
+  makeInheritedOwnerAudience,
+  makeInheritedSubject,
+  makeNullProtoSubject,
+  makeSparseGrants,
+} from egressMocks
+
+it.effect(
+  'parseEgressDisclosureSubject fails closed on arrays, non-plain objects, prototype-inherited fields, and non-finite grant timestamps while preserving own plain and null-prototype subjects (spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions")',
+  () => effect {
+    assert.strictEqual(parseEgressDisclosureSubject(undefined), undefined)
+    assert.strictEqual(parseEgressDisclosureSubject(null), undefined)
+
+    assert.deepStrictEqual(parseEgressDisclosureSubject(makeArrayWithScope("shared")), {
+      scope: "owner-private",
+    })
+    assert.deepStrictEqual(
+      parseEgressDisclosureSubject(
+        makeInheritedSubject({
+          scope: "shared",
+          scopedEntityId: OWNER_ID,
+          grants: [{ entityId: GUEST_ID, mode: "full" }],
+        }),
+      ),
+      { scope: "owner-private" },
+    )
+    assert.deepStrictEqual(parseEgressDisclosureSubject(new Date()), {
+      scope: "owner-private",
+    })
+
+    const withBadGrants = parseEgressDisclosureSubject({
+      scope: "owner-private",
+      grants: makeSparseGrants(
+        { entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID, grantedAtMs: Number.NaN },
+        makeInheritedGrant(OWNER_ID, "full"),
+      ),
+    })
+    assert.deepStrictEqual(withBadGrants, {
+      scope: "owner-private",
+      grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID }],
+    })
+
+    const nullProtoValid = parseEgressDisclosureSubject(
+      makeNullProtoSubject({
+        scope: "shared",
+        scopedEntityId: OWNER_ID,
+        grants: [{ entityId: GUEST_ID, mode: "full", grantedBy: OWNER_ID, grantedAtMs: 1700000000000 }],
+      }),
+    )
+    assert.deepStrictEqual(nullProtoValid, {
+      scope: "shared",
+      scopedEntityId: OWNER_ID,
+      grants: [{ entityId: GUEST_ID, mode: "full", grantedBy: OWNER_ID, grantedAtMs: 1700000000000 }],
+    })
+  },
+)
+
+it.effect(
+  'resolveEgressAudienceAdmission fails closed without throwing when subject or audience is null, undefined, or malformed (spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions")',
+  () => effect {
+    const validAudience = makeAudience({
+      agentEntityId: AGENT_ID,
+      canonicalOwnerEntityId: OWNER_ID,
+      participantEntityIds: [AGENT_ID, OWNER_ID, GUEST_ID],
+    })
+    const validSubject: DisclosureSubject = { scope: "shared" }
+
+    const nullSubjectAdmission = resolveEgressAudienceAdmission(
+      null as unknown as DisclosureSubject,
+      validAudience,
+    )
+    assert.strictEqual(nullSubjectAdmission.level, "none")
+    assert.strictEqual(nullSubjectAdmission.perEntity.get(OWNER_ID), "none")
+    assert.strictEqual(nullSubjectAdmission.perEntity.get(GUEST_ID), "none")
+    assert.deepStrictEqual(nullSubjectAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+    assert.deepStrictEqual(nullSubjectAdmission.resolverFailureEntityIds, [])
+
+    const nullAudienceAdmission = resolveEgressAudienceAdmission(
+      validSubject,
+      null as unknown as TrustedDeliveryAudience,
+    )
+    assert.strictEqual(nullAudienceAdmission.level, "none")
+    assert.strictEqual(nullAudienceAdmission.perEntity.size, 0)
+    assert.deepStrictEqual(nullAudienceAdmission.blockingEntityIds, [])
+
+    const badGrantsAdmission = resolveEgressAudienceAdmission(
+      { scope: "shared", grants: "corrupted" as unknown as DisclosureSubject["grants"] },
+      validAudience,
+    )
+    assert.strictEqual(badGrantsAdmission.level, "none")
+    assert.deepStrictEqual(badGrantsAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+  },
+)
+
+it.effect(
+  'resolveEgressAudienceAdmission blocks prototype-inherited subject scopes, inherited grants, and inherited canonicalOwnerEntityId while preserving valid owner, shared, and granted admissions (spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions")',
+  () => effect {
+    const groupAudience = makeAudience({
+      agentEntityId: AGENT_ID,
+      canonicalOwnerEntityId: OWNER_ID,
+      participantEntityIds: [AGENT_ID, OWNER_ID, GUEST_ID],
+    })
+
+    const inheritedScopeAdmission = resolveEgressAudienceAdmission(
+      makeInheritedSubject({ scope: "shared" }),
+      groupAudience,
+    )
+    assert.strictEqual(inheritedScopeAdmission.level, "none")
+    assert.deepStrictEqual(inheritedScopeAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+
+    const inheritedGrantAdmission = resolveEgressAudienceAdmission(
+      {
+        scope: "owner-private",
+        grants: [makeInheritedGrant(GUEST_ID, "full")] as unknown as DisclosureSubject["grants"],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(inheritedGrantAdmission.level, "none")
+    assert.strictEqual(inheritedGrantAdmission.perEntity.get(OWNER_ID), "full")
+    assert.strictEqual(inheritedGrantAdmission.perEntity.get(GUEST_ID), "none")
+    assert.deepStrictEqual(inheritedGrantAdmission.blockingEntityIds, [GUEST_ID])
+
+    const inheritedOwnerAudience = makeInheritedOwnerAudience(
+      AGENT_ID,
+      GUEST_ID,
+      [AGENT_ID, GUEST_ID],
+    )
+    const inheritedOwnerAdmission = resolveEgressAudienceAdmission(
+      { scope: "owner-private" },
+      inheritedOwnerAudience,
+    )
+    assert.strictEqual(inheritedOwnerAdmission.level, "none")
+    assert.strictEqual(inheritedOwnerAdmission.perEntity.get(GUEST_ID), "none")
+    assert.deepStrictEqual(inheritedOwnerAdmission.blockingEntityIds, [GUEST_ID])
+
+    const validOwnerOnly = resolveEgressAudienceAdmission(
+      { scope: "owner-private" },
+      makeAudience({
+        agentEntityId: AGENT_ID,
+        canonicalOwnerEntityId: OWNER_ID,
+        participantEntityIds: [AGENT_ID, OWNER_ID],
+      }),
+    )
+    assert.strictEqual(validOwnerOnly.level, "full")
+    assert.deepStrictEqual(validOwnerOnly.blockingEntityIds, [])
+
+    const validGrantedGroup = resolveEgressAudienceAdmission(
+      {
+        scope: "owner-private",
+        grants: [{ entityId: GUEST_ID, mode: "full", grantedBy: OWNER_ID }],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(validGrantedGroup.level, "full")
+    assert.deepStrictEqual(validGrantedGroup.blockingEntityIds, [])
+
+    const validNarrowedShared = resolveEgressAudienceAdmission(
+      {
+        scope: "shared",
+        grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID }],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(validNarrowedShared.level, "redacted")
+    assert.deepStrictEqual(validNarrowedShared.blockingEntityIds, [GUEST_ID])
+    assert.strictEqual(ROOM_ID.length, 36)
+  },
+)
