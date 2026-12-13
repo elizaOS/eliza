@@ -17,11 +17,16 @@ export function formatByteSize(
   const {
     unknownLabel = "unknown",
     precision,
-    kbPrecision = precision ?? 1,
-    mbPrecision = precision ?? 1,
-    gbPrecision = precision ?? 1,
-    tbPrecision = precision ?? 1,
+    kbPrecision: kbGiven = precision ?? 1,
+    mbPrecision: mbGiven = precision ?? 1,
+    gbPrecision: gbGiven = precision ?? 1,
+    tbPrecision: tbGiven = precision ?? 1,
   } = options
+  const usable = (value: number) => Number.isInteger(value) && value >= 0 && value <= 100 ? value : 1
+  const kbPrecision = usable(kbGiven)
+  const mbPrecision = usable(mbGiven)
+  const gbPrecision = usable(gbGiven)
+  const tbPrecision = usable(tbGiven)
 
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
     return unknownLabel

@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it.effect("an unwritable precision falls back instead of throwing (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(formatByteSize(2048, { precision: -1 }), "2.0 KB")
+    assert.strictEqual(formatByteSize(2048, { precision: 101 }), "2.0 KB")
+    assert.strictEqual(formatByteSize(2048, { kbPrecision: Number.NaN }), "2.0 KB")
+    assert.strictEqual(formatByteSize(2048, { precision: 2 }), "2.00 KB")
+  })
