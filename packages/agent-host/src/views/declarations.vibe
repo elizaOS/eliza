@@ -18,8 +18,13 @@ interface Declarations {
   readonly labels: ReadonlyMap<string, string>
 }
 
+const FOLDED_LETTERS: Readonly<Record<string, string>> = {
+  "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "å": "a", "ð": "d", "þ": "th", "ł": "l", "đ": "d",
+}
+
 export function foldName(name: string): string {
-  return name.trim().toLocaleLowerCase("en-US")
+  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en-US")
+    .replace(/[ßæœøåðþłđ]/g, (letter) => FOLDED_LETTERS[letter] ?? letter)
 }
 
 function folded(view: DeclaredView): DeclaredView {
