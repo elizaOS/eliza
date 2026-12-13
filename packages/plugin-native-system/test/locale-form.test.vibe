@@ -1,0 +1,9 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof readNativeLocale, "function")
+  })
+})
