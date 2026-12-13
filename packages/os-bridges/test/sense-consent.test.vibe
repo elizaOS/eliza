@@ -1,0 +1,11 @@
+// spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../src/bridges/sense.vibe"
+
+it.effect("listening without consent is not reported as listening (spec/os/voice/listener.md, 'The status chip and host can pause listening, and the host can turn it off, but neither can start it')", () =>
+  effect {
+    const unconsented = parseListenerStatus({ available: true, state: "LISTENING", label: "Listening", consented: false, listening: true, microphoneOpen: true })
+    assert.strictEqual(unconsented.available, false)
+    const consented = parseListenerStatus({ available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true })
+    assert.strictEqual(consented.available, true)
+  })
