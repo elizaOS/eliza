@@ -1,0 +1,13 @@
+// spec/os/launcherUpdate/page.md, "A page answers each activation at most once"
+import { assert, it } from "@effect/vitest"
+import { activationOf } from "../src/bridges/launcher-update.vibe"
+
+it.effect("nothing continues or pauses while no update is pending (spec/os/launcherUpdate/page.md, 'A page answers each activation at most once')", () =>
+  effect {
+    const settled = activationOf({ pending: false, phase: "paused", activationId: "a1", bridgeId: "b1", canContinue: true, outcome: "installed", idle: true })
+    assert.deepStrictEqual([settled.paused, settled.canContinue], [false, false])
+    assert.strictEqual(settled.outcome._tag, "Some")
+    const pending = activationOf({ pending: true, phase: "paused", activationId: "a1", bridgeId: "b1", canContinue: true, outcome: "installed", idle: true })
+    assert.deepStrictEqual([pending.paused, pending.canContinue, pending.idle], [true, true, false])
+    assert.strictEqual(pending.outcome._tag, "None")
+  })
