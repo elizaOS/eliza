@@ -1,0 +1,15 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { commandOf, parseFlags } from "../src/operator/admin.vibe"
+
+it.effect("a following flag is not swallowed as a value and the longest command wins (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () =>
+  effect {
+    const handler = { words: ["account"], operatorCommand: "ShowAccount", valued: ["profile"], repeated: [], switches: ["confirmed-with-owner"], run: () => [] } as never
+    const failure = parseFlags(["--profile", "--confirmed-with-owner"], handler, []) catch (failure) => failure._tag
+    assert.strictEqual(failure, "OperatorUsageInvalid")
+    const flags = try parseFlags(["--profile", "prod.json", "--confirmed-with-owner"], handler, [])
+    assert.deepStrictEqual(flags.values("profile"), ["prod.json"])
+    assert.isTrue(flags.has("confirmed-with-owner"))
+    const nested = { words: ["account", "devices"], operatorCommand: "ShowAccount", valued: [], repeated: [], switches: [], run: () => [] } as never
+    assert.strictEqual((try commandOf(["account", "devices"], [handler, nested])).words.length, 2)
+  })
