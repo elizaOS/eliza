@@ -1,0 +1,11 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { recordProblemsProblem } from "../src/image/signing-record.vibe"
+
+it("a blank, duplicated or unbounded problem is refused and readable problems are carried (spec/os/image/signing.md, 'The release record binds the target files, the signed outputs and the certificates by digest and carries no key material')", () => {
+    assert.strictEqual(recordProblemsProblem([]), undefined)
+    assert.strictEqual(recordProblemsProblem(["The OTA differs"]), undefined)
+    assert.isTrue(recordProblemsProblem([""]) !== undefined)
+    assert.isTrue(recordProblemsProblem(["same", "same"]) !== undefined)
+    assert.isTrue(recordProblemsProblem(["x".repeat(1001)]) !== undefined)
+})

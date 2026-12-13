@@ -248,6 +248,13 @@ export effect function qualificationGateProblems(review: GateReview) {
   return { problems, gates: gateOrder.map((name) => gateNames[name]) }
 }
 
+export function recordProblemsProblem(problems: readonly string[]): string | undefined {
+  if (problems.length > 100) return "The release record carries too many problems to read"
+  if (new Set(problems).size !== problems.length) return "The release record states one problem twice"
+  return problems.some((problem) => problem.trim() !== problem || problem.length === 0 || problem.length > 1000 || /[\u0000-\u001f\u007f]/.test(problem))
+    ? "The release record carries a problem that does not read whole" : undefined
+}
+
 function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "history" | "release"): string[] {
   const problems = [...observed.problems]
   if (observed.product !== channel.product || observed.device !== channel.device || observed.channel !== channel.name) problems.push("The release belongs to another channel, product, or device")
@@ -273,6 +280,8 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "
   }
   if (new Set(boot.rollbackIndexes.map((point) => point.location)).size !== boot.rollbackIndexes.length ||
       boot.rollbackIndexes.some((point) => point.index.length === 20 && point.index > "18446744073709551615")) problems.push("The release has invalid verified-boot rollback indexes")
+  const problemsProblem = recordProblemsProblem(observed.problems)
+  if (problemsProblem !== undefined) problems.push(problemsProblem)
   const { ota } = observed.artifacts
   if ((ota.type === "incremental") !== (ota.incrementalFrom !== null)) problems.push("The OTA type and source target files disagree")
   if (observed.payload.metadata["post-build"] !== observed.build.fingerprint || observed.payload.metadata["post-timestamp"] !== observed.build.dateUtc) {
