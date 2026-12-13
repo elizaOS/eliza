@@ -1,9 +1,10 @@
 // spec/sqlite/index.md, "Only the next unapplied migration can change the SQLite schema version"
 import { assert, it } from "@effect/vitest"
-import { openSqlite } from "../src/index.vibe"
+import { migrationStatementBlank } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof openSqlite, "function")
+    for (const blank of ["\u200b", ";", "-- placeholder", "/* TODO */", " ; -- x"]) assert.isTrue(migrationStatementBlank(blank), blank)
+    assert.isFalse(migrationStatementBlank("CREATE TABLE t (id integer); -- ok"))
   })
 })

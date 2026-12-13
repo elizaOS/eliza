@@ -144,6 +144,12 @@ export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
   })
 }
 
+export function migrationStatementBlank(sql: string): boolean {
+  return sql.replace(/--.*$/gmu, "").replace(/\/\*[\s\S]*?\*\//gu, "")
+    .replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "")
+    .replace(/;/gu, "").trim() === ""
+}
+
 export effect function openSqlite(path: string, agentId: string, lease: SqliteLease, migrations: readonly SqliteMigration[]) {
   const { absolute, database } = try openExclusiveAbsoluteSqlite(path)
   let prepared = false
@@ -180,7 +186,7 @@ export effect function openSqlite(path: string, agentId: string, lease: SqliteLe
     })
     const desired = migrations.length
     if (version > desired || migrations.some((migration, index) => migration.revision !== index + 1
-      || migration.sql.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "")) {
+      || migrationStatementBlank(migration.sql))) {
       throw new SqliteFailure({ reason: "schema version conflicts with the migration sequence" })
     }
     for (const migration of migrations.slice(version)) {
