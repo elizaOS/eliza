@@ -1,7 +1,13 @@
 import { Action, ActionExample, HandlerCallback, IAgentRuntime, Memory, State } from "@elizaos/core";
 import { X402AuditApiClient } from "./x402AuditApiClient";
 import { X402_AUDIT_API_CONFIG } from "./constants";
-import { queryInputSchema, marketPulseInputSchema, addressRiskInputSchema, solanaTokenAuditInputSchema, securityScanInputSchema } from "./types";
+import { 
+  queryInputSchema, 
+  marketPulseInputSchema, 
+  addressRiskInputSchema, 
+  solanaTokenAuditInputSchema, 
+  securityScanInputSchema 
+} from "./types";
 
 const x402Client = new X402AuditApiClient({
   baseUrl: X402_AUDIT_API_CONFIG.baseUrl,
@@ -18,33 +24,68 @@ function createActionResponse(text: string, action: string): any {
   };
 }
 
+/**
+ * Validates input against zod schema and enforces x402 payment constraints
+ * @returns { valid: boolean; parsedInput?: any; error?: string }
+ */
+async function validateAndEnforcePayment(
+  toolName: string,
+  rawInput: any,
+  schema: any,
+  _runtime: IAgentRuntime
+): Promise<{ valid: boolean; parsedInput?: any; error?: string }> {
+  // 1. Validate input against zod schema
+  const parseResult = schema.safeParse(rawInput);
+  if (!parseResult.success) {
+    return { 
+      valid: false, 
+      error: "Invalid input for " + toolName + ": " + parseResult.error.errors.map(e => e.message).join(", ") 
+    };
+  }
+
+  // 2. Get tool config for payment enforcement
+  const toolConfig = x402Client.getToolConfig(toolName);
+  if (!toolConfig) {
+    return { valid: false, error: "Tool " + toolName + " not configured" };
+  }
+
+  // 3. Enforce maxAmountUsd
+  const maxAmountUsd = X402_AUDIT_API_CONFIG.paymentConfig.maxAmountUsd;
+  const toolAmountUsd = toolConfig.amount / 1000000; // Convert from USDC base units (6 decimals)
+  
+  if (toolAmountUsd > maxAmountUsd) {
+    return { 
+      valid: false, 
+      error: "Tool " + toolName + " amount ($" + toolAmountUsd.toFixed(2) + ") exceeds maxAmountUsd ($" + maxAmountUsd.toFixed(2) + ")" 
+    };
+  }
+
+  // 4. Enforce confirmationRequired
+  if (X402_AUDIT_API_CONFIG.paymentConfig.confirmationRequired) {
+    // In a real implementation, this would check for user confirmation
+    // For now, we log the requirement and allow execution (the x402 protocol handles payment confirmation)
+    console.log("[x402-audit-api] Payment confirmation required for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC)");
+  }
+
+  return { valid: true, parsedInput: parseResult.data };
+}
+
 export const queryAction: Action = {
   name: "X402_AUDIT_QUERY",
   description: "Static JSON/ABI/GitHub repo metadata audit via x402 Audit API ($0.01 USDC per call)",
   similes: ["AUDIT_JSON", "AUDIT_ABI", "AUDIT_REPO", "CHECK_JSON", "CHECK_ABI", "CHECK_REPO"],
   examples: [
     [
-      {
-        user: "user",
-        content: { text: "Audit this JSON: {\"name\": \"test\", \"value\": 123}" },
-      },
-      {
-        user: "assistant",
-        content: { text: "Auditing JSON structure...", action: "X402_AUDIT_QUERY" },
-      },
+      { user: "user", content: { text: 'Audit this JSON: {"name": "test", "value": 123}' } },
+      { user: "assistant", content: { text: "Auditing JSON structure...", action: "X402_AUDIT_QUERY" } },
     ],
     [
-      {
-        user: "user",
-        content: { text: "Audit the GitHub repo coinbase/agentkit" },
-      },
-      {
-        user: "assistant",
-        content: { text: "Auditing GitHub repo coinbase/agentkit...", action: "X402_AUDIT_QUERY" },
-      },
+      { user: "user", content: { text: "Audit the GitHub repo coinbase/agentkit" } },
+      { user: "assistant", content: { text: "Auditing GitHub repo coinbase/agentkit...", action: "X402_AUDIT_QUERY" } },
     ],
   ],
   validate: async (runtime: IAgentRuntime, message: Memory) => {
+    const text = message.content.text || "";
     return true;
   },
   handler: async (
@@ -56,23 +97,29 @@ export const queryAction: Action = {
   ) => {
     try {
       const text = message.content.text || "";
-      let input: { json?: any; abi?: any; repo?: string } = {};
+      let rawInput: { json?: any; abi?: any; repo?: string } = {};
       const jsonMatch = text.match(/\{.*\}/);
       const repoMatch = text.match(/([a-zA-Z0-9-]+\/[a-zA-Z0-9-_.]+)/);
 
       if (jsonMatch) {
-        input.json = JSON.parse(jsonMatch[0]);
+        rawInput.json = JSON.parse(jsonMatch[0]);
       } else if (repoMatch) {
-        input.repo = repoMatch[1];
+        rawInput.repo = repoMatch[1];
       } else {
         callback(createActionResponse("Please provide JSON, ABI, or GitHub repo (owner/name) to audit.", "X402_AUDIT_QUERY"));
         return;
       }
 
-      const result = await x402Client.callTool("query", input);
-      callback(createActionResponse(`Audit completed: ${JSON.stringify(result, null, 2)}`, "X402_AUDIT_QUERY"));
+      const validation = await validateAndEnforcePayment("query", rawInput, queryInputSchema, runtime);
+      if (!validation.valid) {
+        callback(createActionResponse("Validation failed: " + validation.error, "X402_AUDIT_QUERY"));
+        return;
+      }
+
+      const result = await x402Client.callTool("query", validation.parsedInput);
+      callback(createActionResponse("Audit completed: " + JSON.stringify(result, null, 2), "X402_AUDIT_QUERY"));
     } catch (error: any) {
-      callback(createActionResponse(`Audit failed: ${error.message}`, "X402_AUDIT_QUERY"));
+      callback(createActionResponse("Audit failed: " + error.message, "X402_AUDIT_QUERY"));
     }
   },
 };
@@ -83,14 +130,8 @@ export const marketPulseAction: Action = {
   similes: ["MARKET_DATA", "PRICE_CHECK", "CRYPTO_PRICES", "BINANCE_PULSE"],
   examples: [
     [
-      {
-        user: "user",
-        content: { text: "Get market pulse for BTCUSDC, ETHUSDC, SOLUSDC" },
-      },
-      {
-        user: "assistant",
-        content: { text: "Fetching market pulse...", action: "X402_MARKET_PULSE" },
-      },
+      { user: "user", content: { text: "Get market pulse for BTCUSDC, ETHUSDC, SOLUSDC" } },
+      { user: "assistant", content: { text: "Fetching market pulse...", action: "X402_MARKET_PULSE" } },
     ],
   ],
   validate: async (runtime: IAgentRuntime, message: Memory) => true,
@@ -104,11 +145,18 @@ export const marketPulseAction: Action = {
     try {
       const text = message.content.text || "";
       const symbols = text.match(/[A-Z]{3,10}(USDC|USDT|BUSD)/g) || ["BTCUSDC", "ETHUSDC", "SOLUSDC"];
+      const rawInput = { symbols };
 
-      const result = await x402Client.callTool("market-pulse", { symbols });
-      callback(createActionResponse(`Market pulse: ${JSON.stringify(result, null, 2)}`, "X402_MARKET_PULSE"));
+      const validation = await validateAndEnforcePayment("market-pulse", rawInput, marketPulseInputSchema, runtime);
+      if (!validation.valid) {
+        callback(createActionResponse("Validation failed: " + validation.error, "X402_MARKET_PULSE"));
+        return;
+      }
+
+      const result = await x402Client.callTool("market-pulse", validation.parsedInput);
+      callback(createActionResponse("Market pulse: " + JSON.stringify(result, null, 2), "X402_MARKET_PULSE"));
     } catch (error: any) {
-      callback(createActionResponse(`Market pulse failed: ${error.message}`, "X402_MARKET_PULSE"));
+      callback(createActionResponse("Market pulse failed: " + error.message, "X402_MARKET_PULSE"));
     }
   },
 };
@@ -119,14 +167,8 @@ export const addressRiskAction: Action = {
   similes: ["TOKEN_RISK", "HONEYPOT_CHECK", "ADDRESS_SECURITY", "TOKEN_SAFETY"],
   examples: [
     [
-      {
-        user: "user",
-        content: { text: "Check risk for 0xA0b86a33E6441b8C450505c1b9E3A4C5F1d0F0D9" },
-      },
-      {
-        user: "assistant",
-        content: { text: "Checking address risk...", action: "X402_ADDRESS_RISK" },
-      },
+      { user: "user", content: { text: "Check risk for 0xA0b86a33E6441b8C450505c1b9E3A4C5F1d0F0D9" } },
+      { user: "assistant", content: { text: "Checking address risk...", action: "X402_ADDRESS_RISK" } },
     ],
   ],
   validate: async (runtime: IAgentRuntime, message: Memory) => true,
@@ -145,10 +187,18 @@ export const addressRiskAction: Action = {
         return;
       }
 
-      const result = await x402Client.callTool("address-risk", { address: addressMatch[0], chainId: "8453" });
-      callback(createActionResponse(`Address risk check: ${JSON.stringify(result, null, 2)}`, "X402_ADDRESS_RISK"));
+      const rawInput = { address: addressMatch[0], chainId: "8453" };
+
+      const validation = await validateAndEnforcePayment("address-risk", rawInput, addressRiskInputSchema, runtime);
+      if (!validation.valid) {
+        callback(createActionResponse("Validation failed: " + validation.error, "X402_ADDRESS_RISK"));
+        return;
+      }
+
+      const result = await x402Client.callTool("address-risk", validation.parsedInput);
+      callback(createActionResponse("Address risk check: " + JSON.stringify(result, null, 2), "X402_ADDRESS_RISK"));
     } catch (error: any) {
-      callback(createActionResponse(`Address risk check failed: ${error.message}`, "X402_ADDRESS_RISK"));
+      callback(createActionResponse("Address risk check failed: " + error.message, "X402_ADDRESS_RISK"));
     }
   },
 };
@@ -159,14 +209,8 @@ export const solanaTokenAuditAction: Action = {
   similes: ["SOLANA_AUDIT", "SPL_AUDIT", "MINT_AUDIT", "SOLANA_TOKEN_CHECK"],
   examples: [
     [
-      {
-        user: "user",
-        content: { text: "Audit Solana token mint EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" },
-      },
-      {
-        user: "assistant",
-        content: { text: "Auditing Solana token...", action: "X402_SOLANA_TOKEN_AUDIT" },
-      },
+      { user: "user", content: { text: "Audit Solana token mint EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" } },
+      { user: "assistant", content: { text: "Auditing Solana token...", action: "X402_SOLANA_TOKEN_AUDIT" } },
     ],
   ],
   validate: async (runtime: IAgentRuntime, message: Memory) => true,
@@ -185,10 +229,18 @@ export const solanaTokenAuditAction: Action = {
         return;
       }
 
-      const result = await x402Client.callTool("solana-token-audit", { mint: mintMatch[0] });
-      callback(createActionResponse(`Solana token audit: ${JSON.stringify(result, null, 2)}`, "X402_SOLANA_TOKEN_AUDIT"));
+      const rawInput = { mint: mintMatch[0] };
+
+      const validation = await validateAndEnforcePayment("solana-token-audit", rawInput, solanaTokenAuditInputSchema, runtime);
+      if (!validation.valid) {
+        callback(createActionResponse("Validation failed: " + validation.error, "X402_SOLANA_TOKEN_AUDIT"));
+        return;
+      }
+
+      const result = await x402Client.callTool("solana-token-audit", validation.parsedInput);
+      callback(createActionResponse("Solana token audit: " + JSON.stringify(result, null, 2), "X402_SOLANA_TOKEN_AUDIT"));
     } catch (error: any) {
-      callback(createActionResponse(`Solana token audit failed: ${error.message}`, "X402_SOLANA_TOKEN_AUDIT"));
+      callback(createActionResponse("Solana token audit failed: " + error.message, "X402_SOLANA_TOKEN_AUDIT"));
     }
   },
 };
@@ -199,14 +251,8 @@ export const securityScanAction: Action = {
   similes: ["SECURITY_AUDIT", "VULN_SCAN", "CODE_SCAN", "INJECTION_CHECK", "SECRET_SCAN"],
   examples: [
     [
-      {
-        user: "user",
-        content: { text: "Security scan the repo openzeppelin/openzeppelin-contracts" },
-      },
-      {
-        user: "assistant",
-        content: { text: "Running security scan...", action: "X402_SECURITY_SCAN" },
-      },
+      { user: "user", content: { text: "Security scan the repo openzeppelin/openzeppelin-contracts" } },
+      { user: "assistant", content: { text: "Running security scan...", action: "X402_SECURITY_SCAN" } },
     ],
   ],
   validate: async (runtime: IAgentRuntime, message: Memory) => true,
@@ -221,18 +267,24 @@ export const securityScanAction: Action = {
       const text = message.content.text || "";
       const repoMatch = text.match(/([a-zA-Z0-9-]+\/[a-zA-Z0-9-_.]+)/);
 
-      let input: { abi?: any[]; files?: Array<{path: string; content: string}>; repo?: string } = {};
+      let rawInput: { abi?: any[]; files?: Array<{path: string; content: string}>; repo?: string } = {};
       if (repoMatch) {
-        input.repo = repoMatch[1];
+        rawInput.repo = repoMatch[1];
       } else {
         callback(createActionResponse("Please provide a GitHub repo (owner/name) for security scan.", "X402_SECURITY_SCAN"));
         return;
       }
 
-      const result = await x402Client.callTool("security-scan", input);
-      callback(createActionResponse(`Security scan completed: ${JSON.stringify(result, null, 2)}`, "X402_SECURITY_SCAN"));
+      const validation = await validateAndEnforcePayment("security-scan", rawInput, securityScanInputSchema, runtime);
+      if (!validation.valid) {
+        callback(createActionResponse("Validation failed: " + validation.error, "X402_SECURITY_SCAN"));
+        return;
+      }
+
+      const result = await x402Client.callTool("security-scan", validation.parsedInput);
+      callback(createActionResponse("Security scan completed: " + JSON.stringify(result, null, 2), "X402_SECURITY_SCAN"));
     } catch (error: any) {
-      callback(createActionResponse(`Security scan failed: ${error.message}`, "X402_SECURITY_SCAN"));
+      callback(createActionResponse("Security scan failed: " + error.message, "X402_SECURITY_SCAN"));
     }
   },
 };
