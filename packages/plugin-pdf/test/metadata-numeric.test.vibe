@@ -1,0 +1,12 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("metadata listed as a number is read as its text", effect () => {
+  const metadata = normalizeMetadata({ info: { Title: 2026, Author: "Ada", Keywords: Number.NaN } })
+  try Effect.try(() => {
+    assert.strictEqual(metadata.title, "2026")
+    assert.strictEqual(metadata.author, "Ada")
+    assert.strictEqual(metadata.keywords, undefined)
+  })
+})

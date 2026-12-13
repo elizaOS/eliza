@@ -64,12 +64,13 @@ export interface PdfDocumentExtraction {
 
 function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
   const value = info[key]
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : undefined
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   return trimmed === "" ? undefined : trimmed
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
