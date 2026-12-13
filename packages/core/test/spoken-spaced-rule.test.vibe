@@ -7,4 +7,5 @@ it.effect("a spaced horizontal rule is markup, not speech (spec/core/packageExpo
     assert.strictEqual(sanitizeSpeechText("Hello\n\n- - -\n\nWorld"), "Hello World")
     assert.strictEqual(sanitizeSpeechText("Hello\n\n* * *\n\nWorld"), "Hello World")
     assert.strictEqual(sanitizeSpeechText("Well - done"), "Well - done")
+    assert.strictEqual(sanitizeSpeechText("Hello\r\n\r\n- - -  \r\n\r\nWorld"), "Hello World")
   })

@@ -89,7 +89,7 @@ function stripThinkingAndMarkup(input: string): string {
   text = text.replace(/```[\s\S]*?```/g, " ")
 
   text = text.replace(/```[\s\S]*$/, " ")
-  text = text.replace(/^[ \t]{0,3}(?:-[ \t]*){3,}$|^[ \t]{0,3}(?:\*[ \t]*){3,}$|^[ \t]{0,3}(?:_[ \t]*){3,}$/gm, " ")
+  text = text.replace(/^[ \t]{0,3}(?:-[ \t]*){3,}\r?$|^[ \t]{0,3}(?:\*[ \t]*){3,}\r?$|^[ \t]{0,3}(?:_[ \t]*){3,}\r?$/gm, " ")
   text = text.replace(/`([^`]+)`/g, "$1")
   text = text.replace(/!\[([^[\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, (_match, alt: string) => ` ${alt} `)
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
