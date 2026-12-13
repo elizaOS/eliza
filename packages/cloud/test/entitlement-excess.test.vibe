@@ -1,0 +1,8 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { parseEntitlementKeys } from "../src/client/entitlement.vibe"
+
+it("a key document carrying an unnamed field is refused and a plain one is read (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    assert.deepStrictEqual(parseEntitlementKeys({ keys: [] }), [])
+    assert.strictEqual(parseEntitlementKeys({ keys: [], extra: 1 }), undefined)
+})

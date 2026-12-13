@@ -102,9 +102,9 @@ const Claims = Schema.Struct({
 
 export type EntitlementClaims = typeof Claims.Type
 
-const readHeader = Schema.decodeUnknownOption(Header)
-const readClaims = Schema.decodeUnknownOption(Claims)
-const readKeys = Schema.decodeUnknownOption(Schema.Struct({ keys: Schema.Array(entitlementKeySchema).check(Schema.isMaxLength(maxEntitlementKeys)) }))
+const readHeader = Schema.decodeUnknownOption(Header, { onExcessProperty: "error" })
+const readClaims = Schema.decodeUnknownOption(Claims, { onExcessProperty: "error" })
+const readKeys = Schema.decodeUnknownOption(Schema.Struct({ keys: Schema.Array(entitlementKeySchema).check(Schema.isMaxLength(maxEntitlementKeys)) }), { onExcessProperty: "error" })
 
 export function parseEntitlementKeys(body: unknown): ReadonlyArray<EntitlementKey> | undefined {
   const read = readKeys(body)
