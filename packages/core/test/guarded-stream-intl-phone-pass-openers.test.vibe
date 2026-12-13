@@ -1,0 +1,187 @@
+// spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/guardedStream.md, "Appending and releasing conserve every source character"
+import { assert, it } from "@effect/vitest"
+import { GuardedStreamScanner, PseudonymSession, SecretSwapSession, detectPii } from "../src/index.vibe"
+
+const FRAGMENT_LENGTH = 8
+
+const scan = (chunks: string[]) => effect {
+  const scanner = new GuardedStreamScanner({
+    secretSession: new SecretSwapSession({ stableKey: "guarded-stream-intl-phone-pass-openers" }),
+    piiSession: new PseudonymSession(),
+  })
+  let safe = ""
+  let visible = ""
+  for (const chunk of chunks) {
+    const output = try Effect.try(() => scanner.push(chunk))
+    safe += output.safe
+    visible += output.visible
+  }
+  const tail = try Effect.try(() => scanner.flush())
+  return { safe: safe + tail.safe, visible: visible + tail.visible }
+}
+
+const tokenChunks = (text: string) => text.split(/(?<=\s)/).filter((part) => part.length > 0)
+
+const fragments = (value: string) => {
+  const parts: string[] = []
+  for (let start = 0; start + FRAGMENT_LENGTH <= value.length; start += 1) {
+    parts.push(value.slice(start, start + FRAGMENT_LENGTH))
+  }
+  return parts
+}
+
+const assertNoFragmentReleased = (safe: string, sensitive: readonly string[], label: string) => {
+  for (const value of sensitive) {
+    assert.strictEqual(
+      safe.includes(value),
+      false,
+      `${label}: whole sensitive value reached safe output (${JSON.stringify(safe)})`,
+    )
+    for (const fragment of fragments(value)) {
+      assert.strictEqual(
+        safe.includes(fragment),
+        false,
+        `${label}: fragment ${JSON.stringify(fragment)} reached safe output (${JSON.stringify(safe)})`,
+      )
+    }
+  }
+}
+
+const splitPlans = (text: string) => {
+  const plans: { name: string; chunks: string[] }[] = []
+  for (let cut = 1; cut < text.length; cut += 1) {
+    plans.push({ name: `split at ${cut}`, chunks: [text.slice(0, cut), text.slice(cut)] })
+  }
+  plans.push({ name: "token boundaries", chunks: tokenChunks(text) })
+  plans.push({ name: "character by character", chunks: Array.from(text) })
+  return plans
+}
+
+it.effect(
+  'GuardedStreamScanner holds international (0) trunk-prefix and 8-digit subscriber phone numbers across chunk boundaries without leaking fragments (spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks")',
+  effect () => {
+    const phoneSamples = [
+      { label: "UK +44 (0) spaced", phone: "+44 (0) 20 7946 0958" },
+      { label: "Germany +49 (0) spaced", phone: "+49 (0) 30 1234567" },
+      { label: "Ireland 3-digit country +353 (0)", phone: "+353 (0) 1 612 3456" },
+      { label: "UK +44-(0) hyphenated", phone: "+44-(0)-20-7946-0958" },
+      { label: "UK +44(0) tight trunk prefix", phone: "+44(0) 20 7946 0958" },
+      { label: "international (0) with 8-digit subscriber group", phone: "+44 (0) 12345678 90" },
+    ] as const
+
+    for (const sample of phoneSamples) {
+      const text = `Here it is:\n${sample.phone}\nthanks`
+      const matches = try Effect.try(() => detectPii(text))
+      assert.strictEqual(
+        matches.some((match) => match.kind === "phone" && match.value === sample.phone),
+        true,
+        `${sample.label}: detectPii must detect whole phone number first`,
+      )
+
+      const whole = try scan([text])
+      assertNoFragmentReleased(whole.safe, [sample.phone], `${sample.label} (whole)`)
+      assert.strictEqual(whole.visible, text)
+
+      for (const plan of splitPlans(text)) {
+        const output = try scan(plan.chunks)
+        assertNoFragmentReleased(output.safe, [sample.phone], `${sample.label} (${plan.name})`)
+        assert.strictEqual(
+          output.safe.includes("__ELIZA_"),
+          true,
+          `${sample.label} (${plan.name}): expected placeholder in safe output (${JSON.stringify(output.safe)})`,
+        )
+        assert.strictEqual(
+          output.visible,
+          text,
+          `${sample.label} (${plan.name}): visible output must restore personal phone number`,
+        )
+      }
+    }
+
+    // Benign prose containing (0) without an international +country prefix must stream immediately
+    const proseScanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({ stableKey: "guarded-stream-zero-prose" }),
+      piiSession: new PseudonymSession(),
+    })
+    const benign = "Found errors (0) "
+    const streamed = try Effect.try(() => proseScanner.push(benign))
+    assert.strictEqual(streamed.visible, benign)
+  },
+)
+
+it.effect(
+  'GuardedStreamScanner holds separated pass_word and pass_phrase openers across unquoted, quoted, and escaped JSON chunk boundaries (spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks")',
+  effect () => {
+    const openerSamples = [
+      {
+        label: "snake_case unquoted pass_phrase assignment",
+        text: 'pass_phrase = "correct horse battery staple"',
+        sensitive: ["correct horse battery staple"],
+      },
+      {
+        label: "UPPER_SNAKE PASS_WORD assignment",
+        text: 'DB_PASS_WORD = "super secret db pass 987654"',
+        sensitive: ["super secret db pass 987654"],
+      },
+      {
+        label: "kebab-case pass-phrase assignment",
+        text: "wallet-pass-phrase: 'alpha bravo charlie delta'",
+        sensitive: ["alpha bravo charlie delta"],
+      },
+      {
+        label: "JSON snake_case pass_word key",
+        text: '{"pass_word": "json secret val 987654"}',
+        sensitive: ["json secret val 987654"],
+      },
+      {
+        label: "JSON space-separated pass phrase key",
+        text: '{"pass phrase": "spaced secret val 987654"}',
+        sensitive: ["spaced secret val 987654"],
+      },
+      {
+        label: "escaped inner JSON pass_phrase key",
+        text: '{"payload": "{\\"pass_phrase\\": \\"escaped secret val 987654\\"}"}',
+        sensitive: ["escaped secret val 987654"],
+      },
+    ] as const
+
+    for (const sample of openerSamples) {
+      const text = `Here it is:\n${sample.text}\nthanks`
+      const whole = try scan([text])
+      assertNoFragmentReleased(whole.safe, sample.sensitive, `${sample.label} (whole)`)
+      assertNoFragmentReleased(whole.visible, sample.sensitive, `${sample.label} (whole visible)`)
+      assert.strictEqual(whole.safe.includes("__ELIZA_"), true)
+
+      for (const plan of splitPlans(text)) {
+        const output = try scan(plan.chunks)
+        assertNoFragmentReleased(output.safe, sample.sensitive, `${sample.label} (${plan.name})`)
+        assertNoFragmentReleased(output.visible, sample.sensitive, `${sample.label} (${plan.name} visible)`)
+        assert.strictEqual(
+          output.safe.includes("__ELIZA_"),
+          true,
+          `${sample.label} (${plan.name}): expected placeholder in safe output (${JSON.stringify(output.safe)})`,
+        )
+      }
+    }
+
+    // Benign prose mentioning "pass" and non-credential quoted "pass ..." must stream without holding
+    const proseScanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({ stableKey: "guarded-stream-pass-prose" }),
+      piiSession: new PseudonymSession(),
+    })
+    const benign = 'Please pass the note, "pass the salt" and phrase the reply clearly '
+    const streamed = try Effect.try(() => proseScanner.push(benign))
+    assert.strictEqual(streamed.visible, benign)
+
+    // Bounded O(window) performance on repeated "pass " openers followed by a real pass_phrase secret
+    const perfSecret = "perf secret val 987654"
+    const perfText = `${'"pass '.repeat(2000)}"pass_phrase": "${perfSecret}"`
+    const perfChunks = perfText.match(/[\s\S]{1,16}/g) ?? [perfText]
+    const startMs = Date.now()
+    const perfOut = try scan(perfChunks)
+    assert.isBelow(Date.now() - startMs, 1500)
+    assertNoFragmentReleased(perfOut.safe, [perfSecret], "repeated quoted pass prefix perf")
+    assertNoFragmentReleased(perfOut.visible, [perfSecret], "repeated quoted pass prefix perf visible")
+    assert.strictEqual(perfOut.safe.includes("__ELIZA_"), true)
+  },
+)

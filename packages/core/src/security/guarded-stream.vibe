@@ -20,14 +20,14 @@ export const NOTHING: GuardedStreamOutput = { safe: "", visible: "" }
 const OPEN_DOUBLE_QUOTED_VALUE = String.raw`"(?:\\[\s\S]|[^"\\])*\\?(?:"[^\s]*)?`
 const OPEN_SINGLE_QUOTED_VALUE = String.raw`'(?:\\[\s\S]|'(?:[sdmt]|ll|re|ve)\b|[^'\\])*\\?(?:'[^\s]*)?`
 const OPEN_ASSIGNED_VALUE = String.raw`(?:${OPEN_DOUBLE_QUOTED_VALUE}|${OPEN_SINGLE_QUOTED_VALUE}|[^\s"'\\]*)`
-const QUOTED_CREDENTIAL_KEY_SUFFIX = String.raw`(?:api[_.\-\s]?key|access[_.\-\s]?key|access[_.\-\s]?token|refresh[_.\-\s]?token|auth[_.\-\s]?token|bot[_.\-\s]?token|session[_.\-\s]?key|private[_.\-\s]?key|client[_.\-\s]?secret|seed[_.\-\s]?phrase|connection[_.\-\s]?string|webhook[_.\-\s]?url|passphrase|password|passwd|mnemonic|credential|authorization|cookie|secret|token|seed|key)`
-const QUOTED_CREDENTIAL_KEY_PREFIX = String.raw`(?:api|access|refresh|auth|bot|session|private|client|seed|connection|webhook)`
+const QUOTED_CREDENTIAL_KEY_SUFFIX = String.raw`(?:api[_.\-\s]?key|access[_.\-\s]?key|access[_.\-\s]?token|refresh[_.\-\s]?token|auth[_.\-\s]?token|bot[_.\-\s]?token|session[_.\-\s]?key|private[_.\-\s]?key|client[_.\-\s]?secret|seed[_.\-\s]?phrase|connection[_.\-\s]?string|webhook[_.\-\s]?url|pass[_.\-\s]?phrase|pass[_.\-\s]?word|passwd|mnemonic|credential|authorization|cookie|secret|token|seed|key)`
+const QUOTED_CREDENTIAL_KEY_PREFIX = String.raw`(?:api|access|refresh|auth|bot|session|private|client|seed|connection|webhook|pass)`
 const OPEN_ESCAPED_JSON_VALUE = String.raw`\\"(?:\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\]|[^"\\])*\\?(?:\\"[^\s]*)?`
 const CLI_CREDENTIAL_FLAG_SUFFIX = String.raw`(?:(?:api|access|session|private|master|signing|ssh|encryption)[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|bot[-_]?token|client[-_]?secret|seed[-_]?phrase|connection[-_]?string|webhook[-_]?url|pass[-_]?phrase|pass[-_]?word|passwd|mnemonic|credential|cookie|secret|token)`
 
 const OPENER_PATTERNS: readonly RegExp[] = [
   new RegExp(
-    String.raw`(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|MNEMONIC|SEED|CREDENTIAL|COOKIE|AUTHORIZATION|SEED[_.-]?PHRASE|CONNECTION[_.-]?STRING|WEBHOOK[_.-]?URL)\s*(?:[=:]\s*${OPEN_ASSIGNED_VALUE}?)?$`,
+    String.raw`(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASS[_.-]?WORD|PASSWD|PASS[_.-]?PHRASE|MNEMONIC|SEED|CREDENTIAL|COOKIE|AUTHORIZATION|SEED[_.-]?PHRASE|CONNECTION[_.-]?STRING|WEBHOOK[_.-]?URL)\s*(?:[=:]\s*${OPEN_ASSIGNED_VALUE}?)?$`,
     "i",
   ),
 
@@ -194,6 +194,21 @@ function groupedNumberRunStart(p: string, cut: number): number {
   return groups >= 1 && validHasDigit ? validRunStart : cut
 }
 
+function internationalCountryPrefixStart(p: string, parenOpen: number): number {
+  let idx = parenOpen
+  if (idx > 0 && (p.charCodeAt(idx - 1) === 32 || p.charCodeAt(idx - 1) === 45)) {
+    idx -= 1
+  }
+  let digits = 0
+  while (idx > 0 && isDigit(p.charCodeAt(idx - 1)) && digits < 3) {
+    idx -= 1
+    digits += 1
+  }
+  if (digits === 0 || p.charCodeAt(idx) === 48) return -1
+  if (idx === 0 || p.charCodeAt(idx - 1) !== 43) return -1
+  return idx - 1
+}
+
 function phoneRunStart(p: string, cut: number): number {
   let i = cut
   let runStart = cut
@@ -215,12 +230,17 @@ function phoneRunStart(p: string, cut: number): number {
       if (digits >= 2 && j > 0 && p.charCodeAt(j - 1) === 40) {
         k = j - 1
         paren = true
+      } else if (digits === 1 && p.charCodeAt(j) === 48 && j > 0 && p.charCodeAt(j - 1) === 40) {
+        const prefixStart = internationalCountryPrefixStart(p, j - 1)
+        if (prefixStart >= 0) {
+          return cut - prefixStart > GROUPED_RUN_SCAN_LIMIT ? cut : prefixStart
+        }
       }
     }
     if (!paren) {
       let j = sepEnd
       let digits = 0
-      while (j > 0 && isDigit(p.charCodeAt(j - 1)) && digits < 7) {
+      while (j > 0 && isDigit(p.charCodeAt(j - 1)) && digits < 8) {
         j -= 1
         digits += 1
       }
