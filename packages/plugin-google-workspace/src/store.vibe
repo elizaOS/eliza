@@ -157,6 +157,11 @@ export function getGoogleWorkspaceService(runtime: IAgentRuntime): GoogleWorkspa
   return activeWorkspaceServices.get(runtime)
 }
 
+export function beginConnectProblem(scopes: readonly string[], redirectUri: string): boolean {
+  const redirect = URL.parse(redirectUri.trim())
+  return scopes.every((scope) => scope.trim() === "") || redirect === null || (redirect.protocol !== "https:" && redirect.protocol !== "http:")
+}
+
 export class GoogleWorkspaceService extends Service {
   static override serviceType = googleWorkspaceService.instance.key
   static override allowsMultiple = false as const
@@ -241,7 +246,7 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
-    if (options.scopes.length === 0 || !/[\p{L}\p{N}]/u.test(options.redirectUri)) {
+    if (beginConnectProblem(options.scopes, options.redirectUri)) {
       throw new WorkspaceConnectionRejected({ reason: "Google connect requires at least one scope and a redirect URI that renders." })
     }
     const entry = this.entryFor(ownerId, accountId)
