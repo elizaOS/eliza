@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(sanitizeHeaderValue("\u200b"), null)
     assert.strictEqual(sanitizeHeaderValue("  Weekly   report "), "Weekly report")
+    assert.strictEqual(sanitizeHeaderValue("Report\u202e"), "Report")
+    assert.strictEqual(sanitizeHeaderValue("\u00ad"), null)
   })
 })
