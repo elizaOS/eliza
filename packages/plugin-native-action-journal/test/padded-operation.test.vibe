@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { ActionJournalRefused, nativeActionJournalMachine, reserveJournalEntry, type Reservation } from "../src/index.vibe"
+
+it.effect("reserving past padding records the trimmed operation, a blank operation is refused", effect () => {
+  const reservation: Reservation = {
+    ownerScope: "owner-1", proposalId: "prop-42", operationId: " op-42 ",
+    operationHash: " sha256:op42 ", recordDigest: " sha256:rec42 ",
+  }
+  const seen: string[] = []
+  const client = {
+    reserve: async ({ operationId, operationHash }: { operationId: string; operationHash: string }) => {
+      seen.push(`${operationId}:${operationHash}`)
+      return { created: true, entry: {} }
+    },
+  }
+  provide nativeActionJournalMachine() {
+    const blank = reserveJournalEntry({ ...reservation, operationId: "   " }, client as never) catch (error) =>
+      error instanceof ActionJournalRefused ? "refused" : "unexpected"
+    const reserved = try reserveJournalEntry(reservation, client as never)
+    try Effect.try(() => {
+      assert.strictEqual(blank, "refused")
+      assert.strictEqual(reserved.tag, "Reserved")
+      assert.deepStrictEqual(seen, ["op-42:sha256:op42"])
+    })
+  }
+})

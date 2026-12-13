@@ -33,10 +33,17 @@ export effect function currentJournalEntry() {
 }
 
 export effect function reserveJournalEntry(
-  held: Reservation,
+  rawHeld: Reservation,
   client?: ActionJournalClient,
   record: Readonly<Record<string, unknown>> = {},
 ) {
+  const held: Reservation = {
+    ...rawHeld,
+    operationId: rawHeld.operationId.trim(),
+    operationHash: rawHeld.operationHash.trim(),
+    recordDigest: rawHeld.recordDigest.trim(),
+  }
+  if (held.operationId === "") throw new ActionJournalRefused({ reason: "Cannot reserve an operation that names nothing." })
   const journal = try Machine
   const next = journal.send({ type: "reserve", held }) catch effect (error) => {
     throw new ActionJournalRefused({
