@@ -12,6 +12,7 @@ import {
   InboxUnsubscribeService,
   brokerTransport,
   buildDeepLink,
+  resolveChannelName,
   buildInboxSummary,
   classifyUnsubscribeMethod,
   crossChannelContextProvider,
@@ -1230,6 +1231,15 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isNull(buildDeepLink({ source: "telegram", room: { chatId: "-100123abc" } }))
   assert.equal(buildDeepLink({ source: "telegram", room: { username: " " }, world: { username: "release_updates" }, messageId: "42" }), "https://t.me/release_updates/42")
   assert.equal(buildDeepLink({ source: "telegram", room: { chatId: "-100bad", channelId: "-100123456" }, messageId: "42" }), "https://t.me/c/123456/42")
+  assert.equal(buildDeepLink({ source: "discord", world: { guildId: " 111 " }, room: { channelId: " 222 " }, messageId: " 333 " }), "https://discord.com/channels/111/222/333")
+  assert.equal(buildDeepLink({ source: "discord", room: { channelId: "222" }, messageId: "   " }), "https://discord.com/channels/%40me/222")
+  assert.equal(buildDeepLink({ source: "slack", world: { teamId: " T1 " }, room: { channelId: " C1 " }, messageId: " p1700000000123456 " }), "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456")
+  assert.equal(buildDeepLink({ source: "gmail", room: { gmailMessageId: " m1 ", gmailAccountEmail: " ana@example.com " }, messageId: "  " }), "https://mail.google.com/mail/u/ana%40example.com/#inbox/m1")
+  assert.equal(buildDeepLink({ source: "imessage", room: { handle: " +15551234567 " } }), "imessage://+15551234567")
+  assert.isNull(buildDeepLink({ source: "discord", room: { channelId: "   " } }))
+  assert.equal(resolveChannelName(" telegram ", "   ", " Ana "), "Ana (telegram)")
+  assert.equal(resolveChannelName("telegram", " Release updates ", "Ana"), "Release updates")
+  assert.equal(resolveChannelName(" telegram ", " ", " "), "telegram")
   const summaryItem = (id: string, receivedAt: string) => ({ id, platform: "gmail" as const, channel: "inbox", senderName: "Ana", snippet: "hi", receivedAt })
   assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date"), summaryItem("old", "2026-12-10T00:00:00.000Z"), summaryItem("new", "2026-12-11T00:00:00.000Z")], ["gmail"]), [{ platform: "gmail", count: 3, latestAt: "2026-12-11T00:00:00.000Z" }])
   assert.deepEqual(buildInboxSummary([summaryItem("bad", "not-a-date")], ["gmail"]), [{ platform: "gmail", count: 1, latestAt: null }])
