@@ -1,0 +1,11 @@
+// spec/agent/tasks/wire.md, "A view shows six public fields of the held task, or null"
+import { assert, it } from "@effect/vitest"
+import { taskViewOf } from "../src/client/task-lifecycle.vibe"
+
+it.effect("a held task view counts from zero up (spec/agent/tasks/wire.md, 'A view shows six public fields of the held task, or null')", () =>
+  effect {
+    const view = (revision: number, epoch: number) => ({ task: { schemaVersion: 1, id: "task-1", revision, epoch, status: "active", hasUnknownOutcome: false } })
+    assert.strictEqual(taskViewOf(view(0, 0))?.revision, 0)
+    assert.strictEqual(taskViewOf(view(-1, 0)), null)
+    assert.strictEqual(taskViewOf(view(0, -1)), null)
+  })
