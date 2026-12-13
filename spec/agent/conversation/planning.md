@@ -451,7 +451,11 @@ without a verbatim transcript, it replays one assistant message calling each
 recorded step's tool with its arguments, under ids that are the reply's own
 (`history_<reply id>_<index>`), then one tool message for each call that says
 how it ended, then the reply's words. Redacting a message scrubs both the
-compact step record and any stored verbatim transcript. The model reads its
+compact step record and any stored verbatim transcript. Before keeping or replaying the transcript,
+the host replaces a settled phone read containing a sender, texts, calls,
+voicemail or a contact with its outcome alone. A cut-off result for such
+a read carries no evidence into another turn. This leaves the assistant's
+visible answer and unrelated tools intact. The model reads its
 earlier work as it reads the work of the turn it is in, so an earlier
 reply is never the only evidence of what was done, and it never takes the
 record for words of a reply: a text mark before or after a reply was

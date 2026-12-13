@@ -3,7 +3,8 @@ import { Schema } from "effect"
 import { asRecord, truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
-import { GET_LIVE_CONTEXT_NAME } from "./planner-profile.vibe"
+import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
+import { GET_LIVE_CONTEXT_NAME, RUN_ACTION_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
@@ -182,19 +183,46 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
 
 const oneTurnScopes = new Set(["screen", "device_status", "reviewed_email", "browser_page"])
 
+const phoneReadTypes = new Set([
+  "sms_latest_sender", "messages_read_selected", "messages_read_recent", "calls_read_recent", "voicemail_read_selected", "contact_read_selected",
+])
+
+function phoneReadCall(call: RecordedToolCall): boolean {
+  if (call.name !== proposeDeviceAction.name && call.name !== RUN_ACTION_NAME) return false
+  const args = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)
+  const deferred = call.name === RUN_ACTION_NAME
+  const action = deferred && typeof args?.action === "string" ? args.action.trim().toLowerCase() : ""
+  if (deferred && action !== proposeDeviceAction.name.toLowerCase() && !phoneReadTypes.has(action)) return false
+  const input = deferred ? asRecord(args?.args) : args
+  const raw = input?.operation
+  const type = asRecord(typeof raw === "string" ? parseJsonSafe(raw) : raw)?.type ?? (deferred ? input?.type ?? action : undefined)
+  return typeof type === "string" && phoneReadTypes.has(type)
+}
+
 function historyExchange(exchange: RecordedExchange): RecordedExchange {
   const oneTurn = new Map<string, string[]>()
+  const phoneReads = new Set<string>()
   for (const call of exchange.toolCalls) {
+    if (phoneReadCall(call)) phoneReads.add(call.id)
     if (call.name !== GET_LIVE_CONTEXT_NAME) continue
     const scopes = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)?.scopes
     if (!Array.isArray(scopes)) continue
     const privateScopes = scopes.filter((key): key is string => typeof key === "string" && oneTurnScopes.has(key.trim().toLowerCase()))
     if (privateScopes.length > 0) oneTurn.set(call.id, privateScopes)
   }
-  if (oneTurn.size === 0) return exchange
+  if (oneTurn.size === 0 && phoneReads.size === 0) return exchange
   return {
     ...exchange,
     toolResults: exchange.toolResults.map((result) => {
+      if (phoneReads.has(result.toolCallId)) {
+        const envelope = asRecord(parseJsonSafe(result.content))
+        if (envelope === null) return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
+        const data = asRecord(envelope.data)
+        const status = asRecord(data?.result)?.status
+        if (data?.state === "done" && (status === "found" || status === "read")) {
+          return { ...result, content: '{"success":true,"text":"A previous phone read completed. Its private result is omitted.","data":{"state":"done","executed":false}}' }
+        }
+      }
       const scopes = oneTurn.get(result.toolCallId)
       if (scopes === undefined) return result
       const data = asRecord(asRecord(parseJsonSafe(result.content))?.data)
