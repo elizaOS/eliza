@@ -1,0 +1,18 @@
+// spec/os/android/deepLinks.md, "Keep two links I followed apart, even when they are the same URL"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+
+it.effect("a receipt opens the first link it named (spec/os/android/deepLinks.md, 'Keep two links I followed apart, even when they are the same URL')", () =>
+  effect {
+    let listener: ((event: unknown) => void) | undefined
+    const acks: Array<{ receipt: number; url: string }> = []
+    const plugin = { pending: async () => ({ link: { receipt: 1, url: "https://links.example.test/first" } }), acknowledge: async (input: { receipt: number; url: string }) => { acks.push(input); return { cleared: true } }, addListener: async (_name: string, callback: never) => { listener = callback; return { remove: async () => {} } } }
+    const opened: string[] = []
+    const links = deepLinksClient(async (url: string) => { opened.push(url); return "LinkApplied" as const }, plugin as never)
+    try promise(() => links.start())
+    listener?.({ receipt: 1, url: "https://links.example.test/second" })
+    try promise(() => links.ready())
+    for (let round = 0; round < 50 && opened.length === 0; round += 1) try sleep("5 millis")
+    assert.deepStrictEqual(opened, ["https://links.example.test/first"])
+    try promise(() => links.stop())
+  })
