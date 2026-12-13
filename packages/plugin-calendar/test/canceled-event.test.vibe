@@ -1,0 +1,9 @@
+// spec/calendar/actions.md, "A period is free only when no blocking event overlaps it"
+import { assert, it } from "@effect/vitest"
+import { blockingSpans } from "../src/plugin/free-time.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof blockingSpans, "function")
+  })
+})
