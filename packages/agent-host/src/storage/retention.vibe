@@ -28,8 +28,14 @@ export effect function logSweeps(launch: LaunchDocument["retention"]): LogSweeps
   return { kind: "every", intervalMs, retention }
 }
 
-function sweepTargets(inventory: Inventory, retention: Prune, now: number): UUID[] {
-  const held = inventory.flatMap(({ id, roomId, createdAt }) => id === undefined ? [] : [{ key: id, room: roomId ?? "", at: createdAt.getTime() }])
+export function sweepTargets(inventory: Inventory, retention: Prune, now: number): UUID[] {
+  const seen = new Set<string>()
+  const held = inventory.flatMap(({ id, roomId, createdAt }) => {
+    const at = createdAt.getTime()
+    if (id === undefined || !/\S/.test(id) || seen.has(id) || !Number.isSafeInteger(at) || at < 0) return []
+    seen.add(id)
+    return [{ key: id, room: roomId ?? "", at }]
+  })
   return [...Map.groupBy(held, ({ room }) => room)].flatMap(([room, inRoom]) => {
     const oldestFirst = inRoom.toSorted((a, b) => a.at - b.at || (a.key < b.key ? -1 : 1))
     const rows = oldestFirst.map(({ at }, id) => ({ id, room, at }))

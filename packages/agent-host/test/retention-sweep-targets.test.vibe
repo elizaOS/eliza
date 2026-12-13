@@ -1,0 +1,10 @@
+// spec/agent/storage/database.md, "A sweep deletes only log rows past the age bound or beyond the newest rows of their room"
+import { assert, it } from "@effect/vitest"
+import { sweepTargets } from "../src/storage/retention.vibe"
+
+it("a repeated row is swept once and a row at no real instant is left alone (spec/agent/storage/database.md, 'A sweep deletes only log rows past the age bound or beyond the newest rows of their room')", () => {
+    const row = (id: string, at: number) => ({ id, roomId: "room", createdAt: new Date(at) })
+    const retention = { tag: "Prune", ageMs: 1000, maxRowsPerRoom: 1 } as never
+    const targets = sweepTargets([row("a", 1000), row("a", 1000), row("b", 2000), row("c", Number.NaN)] as never, retention, 100000)
+    assert.deepStrictEqual(targets, ["a"])
+})
