@@ -1027,6 +1027,26 @@ export class XService extends Service {
     )
   }
 
+  private async persistEngageBarrier(
+    cacheBarrierKey: string,
+    barrier: "engaged" | "indeterminate",
+  ): Promise<void> {
+    try {
+      const persisted = await this.runtime.setCache(cacheBarrierKey, barrier)
+      if (!persisted) {
+        logger.warn(
+          { src: "plugin:x", barrier },
+          "X engage barrier was not persisted; duplicate protection is in-memory only until restart",
+        )
+      }
+    } catch {
+      logger.warn(
+        { src: "plugin:x", barrier },
+        "X engage barrier could not be persisted; duplicate protection is in-memory only until restart",
+      )
+    }
+  }
+
   async engageTweetForAccount(
     accountId: string | undefined,
     params: {
@@ -1091,14 +1111,14 @@ export class XService extends Service {
       }
       if (isIdempotentEngage) {
         this.engageBarriers.set(barrierKey, "engaged")
-        await this.runtime.setCache(cacheBarrierKey, "engaged")
+        await this.persistEngageBarrier(cacheBarrierKey, "engaged")
         this.engagementMachine.step(engageKey, { type: "engageAccepted", tweetId: seqId })
       }
       return { ok: true }
     } catch (error) {
       if (isIdempotentEngage) {
         this.engageBarriers.set(barrierKey, "indeterminate")
-        await this.runtime.setCache(cacheBarrierKey, "indeterminate")
+        await this.persistEngageBarrier(cacheBarrierKey, "indeterminate")
         this.engagementMachine.step(engageKey, { type: "engageIndeterminate", tweetId: seqId })
       }
       throw error

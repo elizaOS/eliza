@@ -1123,4 +1123,49 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live(
+    'Keeps a landed like landed when the engage barrier cannot be persisted (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")',
+    () =>
+      effect {
+        let likePosts = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown } => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+            }
+            if (req.path === "/2/users/500/likes" && req.method === "POST") {
+              likePosts += 1
+              return { body: { data: { liked: true } } }
+            }
+            return { status: 404, body: {} }
+          }),
+        )
+        try ensuring(
+          effect {
+            const { runtime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_POST: "true", TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_DMS: "true",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const baseSetCache = runtime.setCache
+            runtime.setCache = async (key: string, value: unknown) => {
+              if (key.includes("/engage_barrier/")) throw new Error("cache down")
+              return baseSetCache(key, value)
+            }
+            const service = new XService(runtime, { allowLoopback: true })
+            runtime.registerServiceInstance(XService.serviceType, service)
+            const like1 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
+            const like2 = try promise(() => service.engageTweetForAccount(undefined, { verb: "like", targetId: "999" }))
+            try Effect.try(() => {
+              assert.strictEqual(like1.ok, true)
+              assert.strictEqual(like2.alreadyEngaged, true)
+              assert.strictEqual(likePosts, 1)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
 })
