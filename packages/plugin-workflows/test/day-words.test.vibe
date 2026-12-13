@@ -1,0 +1,11 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { dayWords, spokenName } from "../src/when.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
+    assert.strictEqual(dayWords("2026-01-01").includes("Jan"), true)
+    assert.strictEqual(spokenName("Café Straße"), "cafe strasse")
+  })
+})
