@@ -1355,7 +1355,7 @@ export function parsePlannerAction(raw) {
       const question =
         typeof obj.question === "string" ? obj.question.trim() : "";
       const options = Array.isArray(obj.options)
-        ? obj.options.filter((o) => typeof o === "string" && o.trim()).slice(0, 6)
+        ? [...new Set(obj.options.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim()))].slice(0, 6)
         : [];
       if (!question) return { ok: false, error: "ask_user requires a question." };
       return ok({ kind, question, options, reason });
@@ -1374,9 +1374,9 @@ export function parsePlannerAction(raw) {
       const summary =
         typeof obj.summary === "string" ? obj.summary.trim() : "";
       const quotes = Array.isArray(obj.quotes)
-        ? obj.quotes
+        ? [...new Set(obj.quotes
             .filter((q) => typeof q === "string" && q.trim())
-            .map((q) => q.trim())
+            .map((q) => q.trim()))]
         : [];
       if (!summary) return { ok: false, error: "complete requires a summary." };
       return ok({
