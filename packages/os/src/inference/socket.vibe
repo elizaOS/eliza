@@ -15,6 +15,12 @@ module node {
     return reason instanceof Error ? reason : new Error("Inference request was cancelled", { cause: reason })
   }
 
+  export function inferenceFrameProblem(socket: string, bodyBytes: number): string | undefined {
+    if (!/\S/.test(socket) || /[\p{Cc}\p{Cf}]/u.test(socket)) return "the inference socket names nothing"
+    if (!Number.isSafeInteger(bodyBytes) || bodyBytes <= 0 || bodyBytes > MAX_FRAME_BYTES) return "the inference request is past its frame limit"
+    return undefined
+  }
+
   /** @throws {HostUnreachable} */
   export function exchange(socket: string, request: object, signal?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
@@ -23,6 +29,11 @@ module node {
         return
       }
       const body = Buffer.from(JSON.stringify(request), "utf8")
+      const problem = inferenceFrameProblem(socket, body.length)
+      if (problem !== undefined) {
+        reject(new HostUnreachable(problem))
+        return
+      }
       const head = Buffer.alloc(4)
       head.writeInt32BE(body.length)
       const connection = connect({ path: socketPath(socket) })
@@ -89,8 +100,8 @@ module node {
     if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.toString("base64") !== text) return undefined
     const samples = new Float32Array(bytes.length / 4)
     for (let index = 0; index < samples.length; index++) samples[index] = bytes.readFloatLE(index * 4)
-    return samples
+    return samples.every((sample) => Number.isFinite(sample)) ? samples : undefined
   }
 }
 
-export { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from node
+export { exchange, floatsFromBase64, floatsToBase64, HostUnreachable, inferenceFrameProblem } from node
