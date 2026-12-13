@@ -258,7 +258,7 @@ export const TELEPHONY_MAX_SUBSCRIPTIONS = 8;
 const PERMISSIONS: readonly TelephonyPermissionState[] = ["granted", "denied", "prompt", "prompt-with-rationale"];
 const ROLES: readonly TelephonyRole[] = ["dialer", "sms"];
 const DIAL_SHAPE = /^\+?[\d\s().-]{2,40}$/;
-const OPTIONAL_TRUNK_ZERO = /^(\+(?:41|44|49)) ?\(0\) ?(?=\d)/;
+const OPTIONAL_TRUNK_ZERO = /^(\+(?:31|32|33|34|39|41|43|44|45|46|47|48|49|61|64|81|82|86|91)) ?\(0\) ?(?=\d)/;
 const DIGITS = /^\+?\d{2,20}$/;
 const SEPARATORS = /[\s().-]/g;
 
@@ -362,7 +362,8 @@ export function parseTelephonyStatus(value: unknown): TelephonyStatus | undefine
 export function normalizePhoneNumber(value: unknown): PhoneNumber | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!DIAL_SHAPE.test(trimmed)) return null;
+  const balanced = [...trimmed].reduce((depth, character) => depth < 0 ? depth : depth + (character === "(" ? 1 : character === ")" ? -1 : 0), 0) === 0;
+  if (!DIAL_SHAPE.test(trimmed) || !balanced || /\.\./.test(trimmed) || /--/.test(trimmed)) return null;
   const digits = trimmed.replace(OPTIONAL_TRUNK_ZERO, "$1").replace(SEPARATORS, "");
-  return DIGITS.test(digits) ? (digits as PhoneNumber) : null;
+  return DIGITS.test(digits) && digits.replace("+", "").length >= 7 ? (digits as PhoneNumber) : null;
 }

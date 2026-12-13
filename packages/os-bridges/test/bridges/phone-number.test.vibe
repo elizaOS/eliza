@@ -1,0 +1,11 @@
+// spec/os/android/phone.md, "Story: Hand an approved number to my phone"
+import { assert, it } from "@effect/vitest"
+import { normalizePhoneNumber } from "../../src/bridges/definitions/phone.ts"
+
+it("a trunk zero is dropped for its country and an unbalanced dial string names no number (spec/os/android/phone.md, 'Story: Hand an approved number to my phone')", () => {
+    assert.strictEqual(normalizePhoneNumber("+61 (0)2 5550 1234"), "+61255501234")
+    assert.strictEqual(normalizePhoneNumber("+44 (20 7946 0958"), null)
+    assert.strictEqual(normalizePhoneNumber("+44 20..7946 0958"), null)
+    assert.strictEqual(normalizePhoneNumber("123"), null)
+    assert.strictEqual(normalizePhoneNumber("+1 (415) 555-0132"), "+14155550132")
+})
