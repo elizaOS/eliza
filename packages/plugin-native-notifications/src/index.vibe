@@ -73,7 +73,8 @@ export effect function listMirroredNotifications(
   const previewsEnabled = context.previewsEnabled !== false
   const items = listed.items.map((row) => {
     const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
-    return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
+    const namedSource = row.source === "own" || row.source === "external"
+    return projectNoticePreview(row, access, namedSource && appAllowsPreview(status, row, previewsEnabled))
   })
   return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
 }
