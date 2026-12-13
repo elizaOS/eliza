@@ -172,7 +172,9 @@ export const SelectedDocument = Schema.Struct({
   canRename: Schema.optionalKey(Schema.Boolean),
   size: Schema.optionalKey(Count),
   modified: Schema.optionalKey(Count.check(Schema.isGreaterThan(0))),
-})
+}).check(Schema.makeFilter((doc) => doc.status === "selected"
+  ? doc.selectionId !== undefined && doc.name !== undefined && doc.name.trim() !== ""
+  : doc.status === "renamed-reselect" || doc.selectionId === undefined))
 export const PdfPage = Schema.Struct({
   status: Schema.Literals(["rendered", "unavailable", "unsupported", "failed"]),
   message: Schema.String,

@@ -1,0 +1,9 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { SelectedDocument } from "../src/bridges/media.schema.vibe"
+
+it.effect("a selected reply naming no selection or document is refused (spec/os/android/files/documentGrants.md, 'Story: Keep only the documents I selected')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(SelectedDocument)(value)._tag
+    assert.deepStrictEqual([decode({ status: "selected", selectionId: "s1", name: "a.pdf" }), decode({ status: "selected" }), decode({ status: "selected", selectionId: "s1", name: " " }), decode({ status: "unavailable", selectionId: "s1" }), decode({ status: "unavailable" })], ["Some", "None", "None", "None", "Some"])
+  })
