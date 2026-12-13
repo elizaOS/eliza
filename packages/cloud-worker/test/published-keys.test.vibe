@@ -3,8 +3,10 @@ import { assert, it } from "@effect/vitest"
 import { publishedKeys } from "../src/billing/entitlements.vibe"
 
 it("a duplicated kid and a coordinate that cannot be a P-256 point are not published (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
-    const point = "a".repeat(43)
-    const keys = publishedKeys([{ kid: "k1", x: point, y: point }, { kid: "k1", x: point, y: point }, { kid: " ", x: point, y: point }, { kid: "k2", x: "short", y: point }])
+    const x = "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY"
+    const y = "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+    const shapeOnly = "a".repeat(43)
+    const keys = publishedKeys([{ kid: "k1", x, y }, { kid: "k1", x, y }, { kid: " ", x, y }, { kid: "k2", x: "short", y }, { kid: "k3", x: shapeOnly, y: shapeOnly }, { kid: "k4", x: "_".repeat(43), y }])
     assert.strictEqual(keys.length, 1)
     assert.strictEqual(keys[0]?.kid, "k1")
 })

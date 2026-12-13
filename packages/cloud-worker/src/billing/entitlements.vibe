@@ -80,11 +80,33 @@ const entitledServices: ReadonlyArray<EntitledService> = ["inference", "speech",
 
 const planStatuses: Readonly<Record<ClaimedStatus, PlanStatus>> = { ClaimActive: "active", ClaimPastDue: "past_due", ClaimCanceled: "canceled", ClaimNone: "none" }
 
+const p256Prime = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n
+const p256B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn
+const base64urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+function p256Coordinate(value: string): bigint | undefined {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) return undefined
+  let accumulated = 0n
+  for (const character of value) accumulated = (accumulated << 6n) | BigInt(base64urlAlphabet.indexOf(character))
+  if ((accumulated & 3n) !== 0n) return undefined
+  const coordinate = accumulated >> 2n
+  return coordinate < p256Prime ? coordinate : undefined
+}
+
+function p256PointReads(x: string, y: string): boolean {
+  const xValue = p256Coordinate(x)
+  const yValue = p256Coordinate(y)
+  if (xValue === undefined || yValue === undefined) return false
+  const left = (yValue * yValue) % p256Prime
+  const right = (((xValue * xValue * xValue - 3n * xValue + p256B) % p256Prime) + p256Prime) % p256Prime
+  return left === right
+}
+
 export function publishedKeys(keys: ReadonlyArray<{ readonly kid: string; readonly x: string; readonly y: string }>): ReadonlyArray<EntitlementPublicKey> {
   const seen = new Set<string>()
   return keys.flatMap((key) => {
     const kid = key.kid.trim()
-    if (kid === "" || seen.has(kid) || !/^[A-Za-z0-9_-]{43}$/.test(key.x) || !/^[A-Za-z0-9_-]{43}$/.test(key.y)) return []
+    if (kid === "" || seen.has(kid) || !p256PointReads(key.x, key.y)) return []
     seen.add(kid)
     return [{ kid, kty: "EC" as const, crv: "P-256" as const, x: key.x, y: key.y, alg: "ES256" as const, use: "sig" as const }]
   })
