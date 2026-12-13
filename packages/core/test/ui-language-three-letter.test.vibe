@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeLanguage } from "../src/i18n/language.vibe"
+
+it.effect("three-letter codes name their UI language (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.deepStrictEqual(["spa", "kor", "jpn", "vie", "zho", "tgl", "por", "eng"].map((code) => normalizeLanguage(code)), ["es", "ko", "ja", "vi", "zh-CN", "tl", "pt", "en"])
+    assert.strictEqual(normalizeLanguage("es-MX"), "es")
+  })

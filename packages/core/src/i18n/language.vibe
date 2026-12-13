@@ -18,6 +18,14 @@ const UI_LANGUAGE_BY_TAG = new Map<string, UiLanguage>([
   ...UI_LANGUAGES.map((language) => [language, language] as const),
   ["zh", "zh-CN"],
   ["fil", "tl"],
+  ["eng", "en"],
+  ["spa", "es"],
+  ["kor", "ko"],
+  ["jpn", "ja"],
+  ["vie", "vi"],
+  ["zho", "zh-CN"],
+  ["tgl", "tl"],
+  ["por", "pt"],
 ])
 
 export function normalizeLanguage(input: unknown): UiLanguage {
