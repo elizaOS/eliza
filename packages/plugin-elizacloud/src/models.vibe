@@ -83,7 +83,7 @@ effect function requireCloudAccess(runtime: IAgentRuntime, keyOverride?: Redacte
   return { origin: validated.origin, key, fetchFn: svc?.getFetch() }
 }
 
-function imageUrlOf(part: { readonly type: string }): string | undefined {
+export function imageUrlOf(part: { readonly type: string }): string | undefined {
   if (part.type !== "image" || !("image" in part)) return undefined
   const image: unknown = part.image
   if (typeof image === "string") {
