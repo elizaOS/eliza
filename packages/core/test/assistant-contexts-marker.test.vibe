@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it.effect("an empty contexts list or unknown decision does not mark a reply payload (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ contexts: [], replyText: "hi" })), null)
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "MAYBE", contexts: ["chat"], replyText: "hi" })), null)
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ contexts: ["chat"], replyText: "hi" })), "hi")
+  })

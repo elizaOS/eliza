@@ -124,15 +124,15 @@ function isResponseHandlerPayload(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & { replyText: string } {
   const shouldRespond = value.shouldRespond
+  const named = (field: unknown) => Array.isArray(field) && field.some((entry) => typeof entry === "string" && entry.trim() !== "")
+  if (shouldRespond !== undefined && shouldRespond !== "RESPOND" && shouldRespond !== "IGNORE" && shouldRespond !== "STOP") return false
   return (
     typeof value.replyText === "string"
     && (shouldRespond === "RESPOND"
-      || shouldRespond === "IGNORE"
-      || shouldRespond === "STOP"
-      || Array.isArray(value.contexts)
-      || Array.isArray(value.intents)
-      || Array.isArray(value.threadOps)
-      || Array.isArray(value.candidateActionNames))
+      || named(value.contexts)
+      || named(value.intents)
+      || named(value.threadOps)
+      || named(value.candidateActionNames))
   )
 }
 
