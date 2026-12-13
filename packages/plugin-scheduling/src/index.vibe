@@ -311,8 +311,10 @@ export class SchedulingService extends Service {
   }
 
   registerTickHook(hook: TickHook): boolean {
+    const id = hook.id.trim()
+    if (id === "" || this.tickHooks.has(id)) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
-    this.tickHooks.set(hook.id, hook)
+    this.tickHooks.set(id, hook)
     return true
   }
 

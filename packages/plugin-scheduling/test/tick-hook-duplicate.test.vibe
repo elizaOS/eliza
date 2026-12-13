@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("a second tick hook under a held id is refused", effect () => {
+  const service = new SchedulingService()
+  const ran: string[] = []
+  const first = service.registerTickHook({ id: "nightly", onTick: () => { ran.push("first") } })
+  const second = service.registerTickHook({ id: " nightly ", onTick: () => { ran.push("second") } })
+  const blank = service.registerTickHook({ id: "  ", onTick: () => { ran.push("blank") } })
+  const summary = try tryPromise(() => service.runTick(1000))
+  try Effect.try(() => {
+    assert.strictEqual(first, true)
+    assert.strictEqual(second, false)
+    assert.strictEqual(blank, false)
+    assert.deepStrictEqual(ran, ["first"])
+    assert.strictEqual(summary?.hooksExecuted, 1)
+  })
+})
