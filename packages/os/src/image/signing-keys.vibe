@@ -92,8 +92,10 @@ export function keyManifestProblem(manifest: KeyManifest): string | undefined {
     if (key.subject !== undefined && !/\S/.test(key.subject)) return `key ${key.name} names no subject`
     if (typeof key.rotatable === "string" && !["true", "false"].includes(key.rotatable.trim().toLowerCase())) return `key ${key.name} rotatable does not read as a boolean`
     if (key.certificateSha256 !== undefined) {
-      if (certificates.has(key.certificateSha256)) return `two keys share certificate ${key.certificateSha256}`
-      certificates.add(key.certificateSha256)
+      const certificate = key.certificateSha256.trim().toLowerCase()
+      if (!/^[0-9a-f]{64}$/.test(certificate)) return `key ${key.name} certificate is not a sha256`
+      if (certificates.has(certificate)) return `two keys share certificate ${certificate}`
+      certificates.add(certificate)
     }
   }
   return undefined
