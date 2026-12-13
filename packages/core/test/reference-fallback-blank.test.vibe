@@ -7,4 +7,7 @@ it.effect("a blank fallback does not become the reference name (spec/core/protoc
     assert.strictEqual(describeUserReference("", "  \n "), "target")
     assert.strictEqual(describeUserReference("", "the\nfile"), "the file")
     assert.strictEqual(describeUserReference("Ana", "target"), "\"Ana\"")
+    assert.strictEqual(describeUserReference("", "\u200B\u202E"), "target")
+    assert.strictEqual(describeUserReference("", "the\u0007file"), "the file")
+    assert.strictEqual(describeUserReference("", "x".repeat(65)), "target")
   })
