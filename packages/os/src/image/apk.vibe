@@ -345,6 +345,10 @@ const JAVA_HOMES = ["/opt/homebrew/opt/openjdk@21", "/usr/local/opt/openjdk@21",
 const JVM_ROOT = "/usr/lib/jvm"
 const COMPONENT_TAGS = new Set(["activity", "activity-alias", "service", "receiver", "provider"])
 const AAPT_TRUE = "0xffffffff"
+const aaptBoolean = (value: string | undefined): boolean => {
+  const text = (value ?? "").trim().toLowerCase()
+  return text === AAPT_TRUE || text === "true" || text === "1"
+}
 const UNAVAILABLE: Inventory = { tag: "InventoryUnavailable" }
 const FAILED: Inventory = { tag: "InventoryFailed" }
 const UNRECORDED: ApkRow = {
@@ -738,7 +742,7 @@ export function manifestFacts(xml: string, badging = ""): ManifestFacts {
   const components = elements.filter((node) => COMPONENT_TAGS.has(node.name)).map((node): ManifestComponent => ({
     tag: node.name,
     name: qualify(node.attrs.name),
-    exported: node.attrs.exported === AAPT_TRUE,
+    exported: aaptBoolean(node.attrs.exported),
     permission: node.attrs.permission ?? null,
   }))
   const versionCodeText = /versionCode='([^']*)'/.exec(badging)?.[1] ?? manifest?.attrs.versionCode ?? null
@@ -763,7 +767,7 @@ export function manifestFacts(xml: string, badging = ""): ManifestFacts {
 
 export function buildTypeOf(tree: string): ApkBuildType {
   const { application } = manifestFacts(tree)
-  return !application.declared ? "BuildTypeUnread" : application.debuggable === AAPT_TRUE ? "DebuggableBuild" : "ReleaseBuild"
+  return !application.declared ? "BuildTypeUnread" : aaptBoolean(application.debuggable) ? "DebuggableBuild" : "ReleaseBuild"
 }
 
 function signerReport(output: string): SignerReport {
