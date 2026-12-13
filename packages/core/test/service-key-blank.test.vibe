@@ -1,6 +1,6 @@
 // spec/kinds/service.md, "A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs"
 import { assert, it } from "@effect/vitest"
-import { serviceContractKey, serviceOf, servicesOf } from "../src/kinds/service.vibe"
+import { serviceContractKey, serviceKey, serviceOf, servicesOf } from "../src/kinds/service.vibe"
 
 it.effect("a blank service key looks nothing up and a padded key reads plainly (spec/kinds/service.md, 'A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs')", () =>
   effect {
@@ -11,4 +11,12 @@ it.effect("a blank service key looks nothing up and a padded key reads plainly (
     assert.deepStrictEqual(servicesOf(runtime, serviceContractKey("", holds)), [])
     assert.strictEqual(calls, 0)
     assert.strictEqual(serviceContractKey(" notes ", holds).key, "notes")
+    class Notes {}
+    const minted = serviceKey({ key: " notes ", allowsMultiple: false, calls: [] } as never, Notes as never)
+    assert.strictEqual(minted.key, "notes")
+    const seen: string[] = []
+    const named = { getService: (key: string) => { seen.push(key); return new Notes() }, getServicesByType: (key: string) => { seen.push(key); return [new Notes()] } }
+    assert.isDefined(serviceOf(named, minted) ?? undefined)
+    assert.strictEqual(servicesOf(named, minted).length, 1)
+    assert.deepStrictEqual(seen, ["notes", "notes"])
   })

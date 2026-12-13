@@ -42,7 +42,7 @@ export type ServiceLoadRuntime = {
 
 export function serviceKey<I extends ServiceInstance & { readonly allowsMultiple: false }, C extends ServiceClassFor<I>>(instance: I, of: C): ServiceKey<I["key"], ViewOf<C, I>> {
   const made: ServiceClass = of
-  return { [minted]: true as const, key: instance.key, holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
+  return { [minted]: true as const, key: instance.key.trim() as I["key"], holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
 }
 
 export function serviceContractKey<K extends string, V>(key: K, holds: (found: unknown) => found is V): ServiceKey<K, V> {
@@ -51,13 +51,13 @@ export function serviceContractKey<K extends string, V>(key: K, holds: (found: u
 
 export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<string, V>): V | null {
   if (key.key.trim() === "" || typeof runtime.getService !== "function") return null
-  const found: unknown = runtime.getService(key.key)
+  const found: unknown = runtime.getService(key.key.trim())
   return key.holds(found) ? found : null
 }
 
 export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
   if (key.key.trim() === "" || typeof runtime.getServicesByType !== "function") return []
-  return runtime.getServicesByType(key.key).filter((found): found is V => key.holds(found))
+  return runtime.getServicesByType(key.key.trim()).filter((found): found is V => key.holds(found))
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
