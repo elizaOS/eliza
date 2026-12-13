@@ -1,0 +1,11 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { entitlementClaimsOf } from "../src/client/entitlement.vibe"
+
+it("a blank subject, a repeated service and an impossible expiry are not claims (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    const claims = { iss: "https://cloud.example.com", aud: "eliza", sub: "user-1", org: "org-1", jti: "token-1", iat: 1730000000, exp: 1730003600, ver: 3, plan: { id: "plus_monthly", name: "Plus", status: "active" }, plan_ends_at: null, services: ["inference", "maps"], plan_allowance: null }
+    assert.isTrue(entitlementClaimsOf(claims) !== undefined)
+    assert.strictEqual(entitlementClaimsOf({ ...claims, sub: "   " }), undefined)
+    assert.strictEqual(entitlementClaimsOf({ ...claims, services: ["maps", "maps"] }), undefined)
+    assert.strictEqual(entitlementClaimsOf({ ...claims, exp: 9999999999999 }), undefined)
+})

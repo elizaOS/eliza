@@ -73,9 +73,9 @@ export interface EntitlementExpectation {
   readonly now: Millis
 }
 
-const numericDate = Schema.Int.check(Schema.isGreaterThan(0))
-const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const label = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(/^[^\p{Cc}]*$/u))
+const numericDate = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(4_102_444_800))
+const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+const label = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(/^[^\p{Cc}\p{Cf}]*\S[^\p{Cc}\p{Cf}]*$/u))
 
 const Header = Schema.Struct({ alg: Schema.String, typ: Schema.String, kid: label(128), crit: Schema.optionalKey(Schema.Unknown) })
 
@@ -90,7 +90,7 @@ const Claims = Schema.Struct({
   ver: Schema.Int,
   plan: Schema.Struct({ id: label(128), name: label(80), status: Schema.Literals(["active", "past_due", "canceled", "none"]) }),
   plan_ends_at: Schema.NullOr(numericDate),
-  services: Schema.Array(Schema.Literals(["inference", "speech", "maps"])).check(Schema.isMaxLength(16)),
+  services: Schema.Array(Schema.Literals(["inference", "speech", "maps"])).check(Schema.isMaxLength(16), Schema.isUnique()),
   plan_allowance: Schema.NullOr(Schema.Struct({
     unit: Schema.Literal("usd_micros"),
     granted: amount,
@@ -104,6 +104,11 @@ export type EntitlementClaims = typeof Claims.Type
 
 const readHeader = Schema.decodeUnknownOption(Header)
 const readClaims = Schema.decodeUnknownOption(Claims)
+
+export function entitlementClaimsOf(body: unknown): EntitlementClaims | undefined {
+  const read = readClaims(body)
+  return read._tag === "Some" ? read.value : undefined
+}
 const readKeys = Schema.decodeUnknownOption(Schema.Struct({ keys: Schema.Array(entitlementKeySchema).check(Schema.isMaxLength(maxEntitlementKeys)) }))
 
 export function parseEntitlementKeys(body: unknown): ReadonlyArray<EntitlementKey> | undefined {
@@ -131,7 +136,7 @@ export async function verifyEntitlement(token: string, expected: EntitlementExpe
   const read = readClaims(jsonOf(body))
   if (read._tag === "None") throw invalid("BadClaims")
   const claims = read.value
-  if (claims.ver < entitlementVersion) throw invalid("WrongVersion")
+  if (claims.ver !== entitlementVersion) throw invalid("WrongVersion")
   if (claims.iss !== expected.issuer) throw invalid("WrongIssuer")
   if (claims.aud !== expected.audience) throw invalid("WrongAudience")
   if (claims.sub !== expected.userId) throw invalid("WrongSubject")
