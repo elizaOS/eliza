@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { bodyOf } from "../src/client/answer.vibe"
+
+it.effect("an empty or BOM body reads as absent and a BOM JSON body parses (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () =>
+  effect {
+    const answer = (text: string) => ({ headers: { get: () => null }, text: async () => text, arrayBuffer: async () => new ArrayBuffer(0) })
+    assert.isUndefined(try promise(() => bodyOf(answer(""))))
+    assert.isUndefined(try promise(() => bodyOf(answer("  \n"))))
+    assert.deepStrictEqual(try promise(() => bodyOf(answer("\uFEFF{\"ok\":true}"))), { ok: true })
+  })
