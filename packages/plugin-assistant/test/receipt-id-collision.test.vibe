@@ -1,0 +1,12 @@
+// spec/assistant/replies.md, "Story: Answer for what I claimed, with proof"
+import { assert, it } from "@effect/vitest"
+import { appliedReceipt } from "../src/replies.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const first = appliedReceipt({ operation: "a:b", kind: "c", id: "d", key: null, at: 1700000000000 })
+    const second = appliedReceipt({ operation: "a", kind: "b:c", id: "d", key: null, at: 1700000000000 })
+    assert.notStrictEqual(first.receiptId, second.receiptId)
+    assert.include(first.receiptId, "a%3Ab")
+  })
+})
