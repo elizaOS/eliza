@@ -1,0 +1,12 @@
+// spec/cloud/services/google/drive.md, "Workspace exports admit only matching MIME pairs and enforce Google's strict 10 MiB export cap"
+import { assert, it } from "@effect/vitest"
+import { isExportPairSupported, isWorkspaceMimeType, supportedExportMimesFor } from "../src/drive/validation.vibe"
+
+it.effect("a Drive mime type reads past case, padding, and parameters", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isWorkspaceMimeType(" Application/VND.Google-Apps.Document "), true)
+    assert.strictEqual(isExportPairSupported("application/vnd.google-apps.document", "Application/PDF;charset=binary"), true)
+    assert.ok(supportedExportMimesFor(" APPLICATION/VND.GOOGLE-APPS.DOCUMENT ").length > 0)
+    assert.strictEqual(isWorkspaceMimeType("application/pdf"), false)
+  })
+})
