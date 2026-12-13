@@ -1,0 +1,11 @@
+// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, it } from "@effect/vitest"
+import { isBlockedHostname, normalizeHostLike } from "../src/network/ssrf.vibe"
+
+it("a blocked host with repeated trailing dots is still blocked and a plain host stands (spec/core/media.md, 'Fetching requires a screened endpoint and finishing requires complete bounded bytes')", () => {
+    assert.strictEqual(normalizeHostLike("LocalHost.."), "localhost")
+    assert.isTrue(isBlockedHostname("localhost.."))
+    assert.isTrue(isBlockedHostname("foo.localhost.."))
+    assert.isTrue(isBlockedHostname("metadata.google.internal.."))
+    assert.isFalse(isBlockedHostname("example.com.."))
+})

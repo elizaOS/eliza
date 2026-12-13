@@ -44,7 +44,7 @@ export type SsrfPolicy = {
 const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata.google.internal"])
 
 export function normalizeHostLike(hostname: string): string {
-  const normalized = hostname.trim().toLowerCase().replace(/\.$/, "")
+  const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "")
   if (normalized.startsWith("[") && normalized.endsWith("]")) {
     return normalized.slice(1, -1)
   }
