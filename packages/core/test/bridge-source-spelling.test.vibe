@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { isInternalBridgeMessage } from "../src/messaging/automated-turns.vibe"
+
+it.effect("a bridge source written with hyphens and a sub-agent mark written as a word are internal (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    assert.isTrue(isInternalBridgeMessage({ content: { source: "swarm-synthesis" } } as never))
+    assert.isTrue(isInternalBridgeMessage({ content: { source: "acpx:sub-agent-router" } } as never))
+    assert.isTrue(isInternalBridgeMessage({ content: { source: "device", metadata: { subAgent: " true " } } } as never))
+    assert.isFalse(isInternalBridgeMessage({ content: { source: "device", metadata: { subAgent: "false" } } } as never))
+  })
