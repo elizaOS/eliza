@@ -1,0 +1,18 @@
+// spec/agent/client/turns.md, "Story: Get the reply to my message even when the stream drops"
+import { assert, it } from "@effect/vitest"
+import { TurnController } from "../src/client/turn-controller.vibe"
+
+it.effect("a reply naming no agent or its own user message is a protocol failure (spec/agent/client/turns.md, 'Story: Get the reply to my message even when the stream drops')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const reply = (patch: Record<string, unknown>) => ({ text: "hi", agentName: "Eliza", messageId: "m2", userMessageId: "m1", actionResults: [], ...patch })
+    const send = async (body: unknown) => { const controller = new TurnController({ request: async () => body, stream: async () => { throw new Error("no stream") } } as never); await controller.bind({ id: "c1", roomId: "r1" }); return controller.send({ text: "hello" }) }
+    const blankAgent = try promise(() => send(reply({ agentName: " " })))
+    assert.strictEqual(blankAgent.kind, "AgentFailed")
+    const sameMessage = try promise(() => send(reply({ messageId: "m1" })))
+    assert.strictEqual(sameMessage.kind, "AgentFailed")
+    const good = try promise(() => send(reply({})))
+    assert.strictEqual(good.kind, "Replied")
+    const blankBind = try promise(() => failureOf(new TurnController({ request: async () => ({}), stream: async () => { throw new Error("no stream") } } as never).bind({ id: " ", roomId: "r1" })))
+    assert.notStrictEqual(blankBind, "none")
+  })

@@ -17,13 +17,13 @@ import { newClientMessageId, type ClientMessageId } from "./stopped-turn.vibe"
 
 export type TaskPresentation = Omit<Extract<Presentation, { tag: "Presented" }>, "tag">
 
-export schema ConversationRecord { readonly id: Schema.NonEmptyString; readonly roomId: Schema.NonEmptyString }
+export schema ConversationRecord { readonly id: Schema.String.check(Schema.isPattern(/\S/)); readonly roomId: Schema.String.check(Schema.isPattern(/\S/)) }
 schema Created { readonly conversation: ConversationRecord }
 schema BufferedReply {
   readonly text: string
-  readonly agentName: string
-  readonly messageId: Schema.NonEmptyString
-  readonly userMessageId: Schema.NonEmptyString
+  readonly agentName: Schema.String.check(Schema.isPattern(/\S/))
+  readonly messageId: Schema.String.check(Schema.isPattern(/\S/))
+  readonly userMessageId: Schema.String.check(Schema.isPattern(/\S/))
   readonly actionResults: readonly ActionResultFrame[]
   readonly taskChoices?: readonly Schema.Unknown[]
   readonly failureKind?: Schema.NonEmptyString
@@ -224,7 +224,9 @@ function streamed(outcome: ReplyOutcome): Posted {
 
 function buffered(data: unknown): Posted {
   const reply = decodeReply(data)
-  return Option.isSome(reply) ? answered(reply.value) : { ending: "FailureFrame", code: replyProtocol, message: "A reply does not match the reply protocol" }
+  return Option.isSome(reply) && reply.value.messageId.trim() !== reply.value.userMessageId.trim()
+    ? answered(reply.value)
+    : { ending: "FailureFrame", code: replyProtocol, message: "A reply does not match the reply protocol" }
 }
 
 function refusal(status: number, code: string, message: string): Posted {
