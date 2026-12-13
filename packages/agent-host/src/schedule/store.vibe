@@ -84,11 +84,15 @@ module node {
   type TaskRow = Row & { task_id: string; idempotency_key: string | null; owner_visible: boolean }
 
   const Text = Schema.String
+  const Named = Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== ""))
   const Details = Schema.Struct({
-    displayName: Text, instructions: Text, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Text,
-    scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
+    displayName: Named, instructions: Named, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Named,
+    scheduledAtIso: Schema.optionalKey(Named), cronExpression: Schema.optionalKey(Named), eventKind: Schema.optionalKey(Named),
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
-  })
+  }).check(Schema.makeFilter((details) =>
+    details.triggerType === "once" ? details.scheduledAtIso !== undefined && details.cronExpression === undefined && details.eventKind === undefined
+    : details.triggerType === "cron" ? details.cronExpression !== undefined && details.scheduledAtIso === undefined && details.eventKind === undefined
+    : details.eventKind !== undefined && details.scheduledAtIso === undefined && details.cronExpression === undefined))
   const Run = Schema.Struct({
     startedAt: Schema.Number, finishedAt: Schema.Number,
     status: Schemas.RunStatus,
@@ -105,6 +109,7 @@ module node {
     metadata: Schema.Record(Schema.String, Schema.Unknown),
     firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(Text),
   })
+  export const StoredTriggerDetails = Details
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)
   const decodeTaskDetails = Schema.decodeUnknownSync(TaskDetails)
@@ -261,7 +266,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
-export { triggerIn } from node
+export { triggerIn, StoredTriggerDetails } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node

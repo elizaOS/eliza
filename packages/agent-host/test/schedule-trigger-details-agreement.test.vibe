@@ -1,0 +1,10 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"
+import { assert, it } from "@effect/vitest"
+import { StoredTriggerDetails } from "../src/schedule/store.vibe"
+
+it.effect("stored trigger details name exactly the timing of their type (spec/agent/schedule/triggers.md, 'The run history keeps the last 100 records')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(StoredTriggerDetails)(value)._tag
+    const own = { displayName: "Water", instructions: "Water plants", timezone: "Asia/Jakarta" }
+    assert.deepStrictEqual([decode({ ...own, triggerType: "once", scheduledAtIso: "2027-01-01T00:00:00.000Z" }), decode({ ...own, triggerType: "once" }), decode({ ...own, triggerType: "once", scheduledAtIso: "2027-01-01T00:00:00.000Z", cronExpression: "0 9 * * *" }), decode({ ...own, displayName: " ", triggerType: "event", eventKind: "runtime" })], ["Some", "None", "None", "None"])
+  })
