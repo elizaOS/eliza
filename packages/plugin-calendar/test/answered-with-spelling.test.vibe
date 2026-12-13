@@ -1,0 +1,11 @@
+// spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
+import { assert, it } from "@effect/vitest"
+import { answeredWith } from "../src/plugin/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = { attendees: [{ self: true, responseStatus: " Accepted " }] }
+    assert.strictEqual(answeredWith(event as never, "accepted" as never), true)
+    assert.strictEqual(answeredWith(event as never, "declined" as never), false)
+  })
+})
