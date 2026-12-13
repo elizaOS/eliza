@@ -1,9 +1,13 @@
 // spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
 import { assert, it } from "@effect/vitest"
-import { ScreenStateStore } from "../src/scene.vibe"
+import { ScreenStateStore, screenStoreBounds } from "../src/scene.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof ScreenStateStore, "function")
+    assert.deepStrictEqual(screenStoreBounds({ hammingThreshold: 0, freshnessMs: 0, maxEntries: 4, maxImages: 0 }), { threshold: 0, freshnessMs: 0, maxEntries: 4, maxImages: 0 })
+    assert.strictEqual(screenStoreBounds({ maxImages: -2 }).maxImages, 0)
+    assert.strictEqual(screenStoreBounds({ maxImages: 2.9, maxEntries: 10 }).maxImages, 2)
+    assert.strictEqual(screenStoreBounds({ hammingThreshold: Number.NaN }).threshold, 5)
+    assert.strictEqual(new ScreenStateStore({ maxImages: 0 }).getObservationWindow().maxImages, 0)
   })
 })
