@@ -1,0 +1,16 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"
+import { assert, it } from "@effect/vitest"
+import { GatewaySessionRefused, gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  let connects = 0
+  const port = { connect: async () => { connects += 1; return { connected: true, sessionId: "sess-1" } } } as never
+  provide gatewayMachine() {
+    const refused = Effect.scoped(openManagedGatewaySession({ url: "\u200b" }, port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(connects, 0)
+  })
+  }
+
+})

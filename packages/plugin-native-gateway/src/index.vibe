@@ -27,6 +27,12 @@ module capacitor {
 }
 import { native } from capacitor
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export const Gateway = native
 
 schema ConnectionInfoSchema {
@@ -165,7 +171,7 @@ export effect function observeGatewayEvents(
 }
 
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
-  const endpointId = options.url.trim()
+  const endpointId = visibleText(options.url)
   if (endpointId === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
@@ -185,7 +191,7 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     },
   )
   const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  if (!connected.connected || connection === undefined || visibleText(connection) === "") throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,
