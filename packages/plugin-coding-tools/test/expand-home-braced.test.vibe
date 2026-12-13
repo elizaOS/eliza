@@ -1,0 +1,10 @@
+// spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"
+import { assert, it } from "@effect/vitest"
+import { expandHome } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(expandHome("${HOME}/notes").endsWith("/notes"), true)
+    assert.strictEqual(expandHome("${HOME}/notes").includes("$"), false)
+  })
+})
