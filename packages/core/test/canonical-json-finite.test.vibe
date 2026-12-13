@@ -1,0 +1,9 @@
+// spec/core/canonicalJson.md, "Object invisibles are omitted while array invisibles become null"
+import { assert, it } from "@effect/vitest"
+import { AGENT_BACKUP_CANONICAL_JSON, canonicalJsonString } from "../src/canonical-json.vibe"
+
+it.effect("non-finite numbers and lone surrogates are not canonical JSON (spec/core/canonicalJson.md, 'Object invisibles are omitted while array invisibles become null')", () =>
+  effect {
+    const outcome = (value: unknown) => { try { return canonicalJsonString(value, AGENT_BACKUP_CANONICAL_JSON) } catch { return "refused" } }
+    assert.deepStrictEqual([outcome({ a: 1 }), outcome({ a: Number.NaN }), outcome({ a: Number.POSITIVE_INFINITY }), outcome({ a: "\\ud800" }), outcome({ ["k\\ud800"]: 1 })], ['{"a":1}', "refused", "refused", "refused", "refused"])
+  })

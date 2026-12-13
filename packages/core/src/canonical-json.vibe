@@ -180,6 +180,12 @@ module walk {
       if (typeof value === "bigint") {
         ctx.options.onUnbounded({ bigint: true })
       }
+      if (typeof value === "number" && !Number.isFinite(value)) {
+        ctx.options.onUnbounded({ nonFinite: true })
+      }
+      if (typeof value === "string" && !value.isWellFormed()) {
+        ctx.options.onUnbounded({ illFormed: true })
+      }
       return emit(ctx, JSON.stringify(value))
     }
 
@@ -220,6 +226,7 @@ module walk {
       for (let index = 0; index < snapshot.length; index += 1) {
         if (index > 0) body += emit(ctx, ",")
         const entry = snapshot[index] as DataSnapshot
+        if (!entry.key.isWellFormed()) ctx.options.onUnbounded({ illFormedKey: true })
         body += emit(ctx, `${JSON.stringify(entry.key)}:`)
         body += canonicalWalk(entry.value, depth + 1, ctx, true)
       }
