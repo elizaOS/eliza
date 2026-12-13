@@ -265,7 +265,8 @@ function findExistingEntities(
   existingEntities: readonly ExistingSpeakerEntity[],
 ): ExistingSpeakerEntity[] {
   return existingEntities.filter(
-    (entity) => normalizeName(entity.displayName) === candidate.normalizedName,
+    (entity) => entity.entityId.trim() !== ""
+      && normalizeName(entity.displayName) === candidate.normalizedName,
   )
 }
 
@@ -337,10 +338,10 @@ function buildBindingPlan(
     input.existingEntities ?? [],
   )
   const profileId = candidate.provenance.find(
-    (item) => item.profileId,
+    (item) => item.profileId?.trim(),
   )?.profileId
   const directEntityId = candidate.provenance.find(
-    (item) => item.entityId,
+    (item) => item.entityId?.trim(),
   )?.entityId
   if (existing.length > 1) {
     return {

@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow } from "../src/speaker-name-inference.vibe"
+
+it.effect("a blank entity id binds nothing (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const result = inferSpeakerNameOrThrow({ speakerId: "s1", evidence: [{ source: "user_correction", confidence: 0.99, name: "Alice", entityId: "  ", profileId: " " }], existingEntities: [{ entityId: "  ", displayName: "Alice" }] })
+    assert.strictEqual(result.resolution, "confirmed")
+    assert.strictEqual(result.bindingPlan.action, "create_entity")
+    assert.strictEqual(result.entityId, undefined)
+    assert.strictEqual(result.profileId, undefined)
+  })
