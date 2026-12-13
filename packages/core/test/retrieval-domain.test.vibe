@@ -1,0 +1,9 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow } from "../src/capabilities/retrieval.vibe"
+
+it("tied capabilities in one domain spelled by case are not ambiguous and across domains are (spec/core/retrieval.md, 'Story: Ranked retrieval')", () => {
+    const entry = (capabilityId: string, domain: string) => ({ capabilityId, domain, summary: "send mail", keywords: ["mail"], operations: [], promptTokenEstimate: 10 })
+    assert.isFalse(retrieveCapabilitiesOrThrow({ catalog: [entry("a", "Mail"), entry("b", " mail ")], intentText: "mail" }).ambiguity.ambiguous)
+    assert.isTrue(retrieveCapabilitiesOrThrow({ catalog: [entry("a", "Mail"), entry("b", "calendar")], intentText: "mail" }).ambiguity.ambiguous)
+})

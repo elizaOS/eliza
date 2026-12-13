@@ -174,7 +174,7 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
     const [first, second] = results
     const margin = (first.score - second.score) / first.score
     if (
-      first.entry.domain !== second.entry.domain
+      first.entry.domain.trim().toLowerCase() !== second.entry.domain.trim().toLowerCase()
       && margin < ambiguityMargin
     ) {
       ambiguity = {
