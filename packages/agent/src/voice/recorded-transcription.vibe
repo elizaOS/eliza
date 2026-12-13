@@ -83,7 +83,7 @@ const unheard: Heard = { kind: "none" }
 const previewMimeType = "audio/wav"
 
 function textOf(result: unknown): string {
-  return typeof result === "object" && result !== null && "text" in result && typeof result.text === "string" ? result.text : ""
+  return typeof result === "object" && result !== null && "text" in result && typeof result.text === "string" ? result.text.trim() : ""
 }
 
 function heardOf(result: unknown): Heard {
