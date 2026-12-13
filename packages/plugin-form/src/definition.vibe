@@ -108,7 +108,7 @@ effect function collectControls(
         path,
         segments,
         parentPath,
-        label: control.label !== undefined && control.label.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? control.label.trim() : path,
+        label: control.label !== undefined && control.label.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "" ? control.label.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() : path,
         required: control.required ?? false,
         requiresConfirmation: control.requiresConfirmation ?? false,
         dependsOn: normalizedDeps,
@@ -149,8 +149,8 @@ function findCycle(nodes: readonly string[], depsByNode: ReadonlyMap<string, rea
 }
 
 export effect function resolveFormDefinition(input: FormDefinitionInput): ResolvedFormDefinition!(InvalidFormDefinition | CyclicFormDependency) {
-  const formId = input.formId.trim()
-  if (formId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
+  const formId = input.formId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim()
+  if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
   const ttlMs = input.ttlMs ?? 3_600_000
   if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
     throw new InvalidFormDefinition({ reason: "Form ttlMs must be a positive integer." })

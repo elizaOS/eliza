@@ -4,6 +4,8 @@ import { resolveFormDefinition } from "../src/definition.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof resolveFormDefinition, "function")
+    const resolved = try resolveFormDefinition({ formId: "\u200bonboarding", controls: [{ name: "name", label: "\u200bName" }, { name: "city", label: "\u200b" }] })
+    assert.strictEqual(resolved.formId, "onboarding")
+    assert.strictEqual(try (Effect.as(resolveFormDefinition({ formId: "\u200b", controls: [{ name: "name" }] }), "ok") catch () => "refused"), "refused")
   })
 })
