@@ -29,7 +29,8 @@ export function failureOf(failure: TelegramAccountFailure): Failure {
   }
 }
 
-export effect function chatListScreen(client: TelegramAccountClient, limit = 25): ChatListScreen!! {
+export effect function chatListScreen(client: TelegramAccountClient, requestedLimit = 25): ChatListScreen!! {
+  const limit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 100) : 25
   const kept = try Ref.make(initial)
   const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const rows = try Ref.make<readonly TelegramChat[]>([])

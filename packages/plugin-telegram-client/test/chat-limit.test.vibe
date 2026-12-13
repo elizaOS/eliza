@@ -1,0 +1,20 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { chatListScreen } from "../src/chat-list.vibe"
+
+it.effect("regression", effect () => {
+  const limits: number[] = []
+  const client = {
+    chats: (ask: { readonly limit: number }) => effect {
+      limits.push(ask.limit)
+      return { chats: [], folders: [], cursor: "", found: 0, unread: 0, mentions: 0, now: 100 }
+    },
+  } as never
+  const fractional = try chatListScreen(client, 2.5)
+  try fractional.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  const huge = try chatListScreen(client, 5000)
+  try huge.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  try Effect.try(() => {
+    assert.deepStrictEqual(limits, [25, 100])
+  })
+})
