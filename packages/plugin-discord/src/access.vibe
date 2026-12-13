@@ -535,10 +535,11 @@ export function generateInviteUrl(
   permissions: bigint = PERMISSIONS_BASIC,
   scopes: readonly string[] = ["bot", "applications.commands"],
 ): string {
-  const safeAppId = encodeURIComponent(applicationId.trim())
-  const scopeStr = encodeURIComponent([...new Set(scopes.map((scope) => scope.trim()).filter((scope) => scope !== ""))].join(" "))
-  const safePermissions = permissions > 0n ? permissions : 0n
-  return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${safePermissions.toString()}&scope=${scopeStr}`
+  const appId = applicationId.trim()
+  if (!/^\d{17,20}$/.test(appId)) return ""
+  const scopeStr = encodeURIComponent([...new Set(scopes.flatMap((scope) => scope.trim().split(/\s+/)).filter((scope) => scope !== ""))].join(" "))
+  const safePermissions = permissions > 0n ? permissions & ((1n << 53n) - 1n) : 0n
+  return `https://discord.com/oauth2/authorize?client_id=${appId}&permissions=${safePermissions.toString()}&scope=${scopeStr}`
 }
 
 export function getPermissionValues(): Record<DiscordPermissionTier, string> {
