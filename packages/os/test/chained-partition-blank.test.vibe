@@ -1,0 +1,7 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+import { assert, it } from "@effect/vitest"
+import { chainedPartitions } from "../src/image/signing-archive.vibe"
+
+it("a chained partition with a blank key path is not chained (spec/os/image/signing.md, 'Story: Sign a release only with keys I enrolled')", () => {
+    assert.deepStrictEqual(chainedPartitions({ avb_vbmeta_system_key_path: "  ", avb_vbmeta_vendor_key_path: "keys/vendor.pem" }, "pixel"), ["vbmeta_vendor"])
+})
