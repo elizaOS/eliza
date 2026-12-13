@@ -127,9 +127,13 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
   })
 }
 
-function listNamed(snapshot: RemindersSnapshot, name: string | undefined): ReminderList | undefined {
+function listMatches(snapshot: RemindersSnapshot, name: string | undefined): ReminderList[] {
   const wanted = name?.toLowerCase()
-  return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+  return wanted === undefined ? [] : snapshot.lists.filter((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+}
+
+function ambiguousListText(name: string, matches: readonly ReminderList[]): string {
+  return `More than one list matches "${name}". Name it by id: ${matches.map((list) => `"${list.name}" (${list.id})`).join(", ")}.`
 }
 
 function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
@@ -222,13 +226,15 @@ export effect function serially<A>(book: Book, work: A!RemindersUnavailable): (A
   }) catch (error) => refused(error.reason, { code: "REMINDERS_UNAVAILABLE" })
 }
 
-export effect function findReminders(book: Book, op: "list_reminders" | "query", asked: Searched): Handled<readonly []>!RemindersUnavailable {
+export effect function findReminders(book: Book, op: "list_reminders" | "query", asked: Searched): (Handled<readonly []> | Refused)!RemindersUnavailable {
   const now = try book.store.now()
   const snapshot = try book.store.read()
   const view = asked.view.tag === "SomeView" ? views[asked.view.given] : "AllView"
   const search = givenText(asked.query)?.toLowerCase()
   const listName = givenText(asked.listName)
-  const list = listNamed(snapshot, listName)
+  const lists = listMatches(snapshot, listName)
+  if (lists.length > 1) return refused(ambiguousListText(listName ?? "", lists))
+  const list = lists[0]
   const items = listName !== undefined && list === undefined ? [] : snapshot.items.filter((item) => (list === undefined || item.listId === list.id)
     && (search === undefined || item.title.toLowerCase().includes(search) || item.notes.toLowerCase().includes(search))
     && shownIn(view, item, now, book.timeZone))
@@ -254,7 +260,9 @@ export effect function createReminder<R>(book: Book, asked: CreateAsked, receipt
   const recurrence = repeatOf(asked.recurrence)
   if (!hasRequiredDueDate({ ...due, recurrence })) return refused(invalidDueDate)
   const listName = givenText(asked.listName)
-  const list = listNamed(try book.store.read(), listName)
+  const lists = listMatches(try book.store.read(), listName)
+  if (lists.length > 1) return refused(ambiguousListText(listName ?? "", lists))
+  const list = lists[0]
   if (listName !== undefined && list === undefined) return refused(listMissing)
   const created = try book.store.change((document, at) => createItem(document, at, {
     id: newId("rem"), listId: list?.id, title, notes: givenRaw(asked.notes) ?? "", dueDate: due.dueDate ?? null,
@@ -318,7 +326,9 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       return done(`${flagged ? "Flagged" : "Unflagged"} "${item.title}".`, try patchItem(book, item.id, { flagged }))
     }
     case "move": {
-      const list = listNamed(snapshot, givenText(change.listName))
+      const lists = listMatches(snapshot, givenText(change.listName))
+      if (lists.length > 1) return refused(ambiguousListText(givenText(change.listName) ?? "", lists))
+      const list = lists[0]
       return list === undefined ? refused(listMissing) : done(`Moved "${item.title}" to list ${list.name}.`, try patchItem(book, item.id, { listId: list.id }))
     }
     case "delete": {
@@ -340,7 +350,9 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "update": {
       const { asked } = change
       const listName = givenText(asked.listName)
-      const list = listNamed(snapshot, listName)
+      const lists = listMatches(snapshot, listName)
+      if (lists.length > 1) return refused(ambiguousListText(listName ?? "", lists))
+      const list = lists[0]
       if (listName !== undefined && list === undefined) return refused(listMissing)
       const due = dueOf(asked, now, zone)
       if (typeof due === "string") return refused(due)
@@ -365,7 +377,9 @@ export effect function createReminderList<R>(book: Book, asked: { readonly name:
 }
 
 export effect function renameReminderList<R>(book: Book, asked: { readonly listName: MaybeText; readonly name: MaybeText }, receipt: R) {
-  const target = listNamed(try book.store.read(), givenText(asked.listName))
+  const lists = listMatches(try book.store.read(), givenText(asked.listName))
+  if (lists.length > 1) return refused(ambiguousListText(givenText(asked.listName) ?? "", lists))
+  const target = lists[0]
   if (target === undefined) return refused(listMissing)
   const name = givenText(asked.name)
   if (name === undefined) return refused("Please provide the new list name.")
@@ -374,7 +388,9 @@ export effect function renameReminderList<R>(book: Book, asked: { readonly listN
 }
 
 export effect function deleteReminderList<R>(book: Book, asked: { readonly listName: MaybeText }, receipt: R) {
-  const target = listNamed(try book.store.read(), givenText(asked.listName))
+  const lists = listMatches(try book.store.read(), givenText(asked.listName))
+  if (lists.length > 1) return refused(ambiguousListText(givenText(asked.listName) ?? "", lists))
+  const target = lists[0]
   if (target === undefined) return refused(listMissing)
   const { removed, followed } = try deleteListFollowing(book, target.id, "reassign")
   if (!followed) return refused("A reminder in that list kept its scheduled task, so the list was not deleted.")
