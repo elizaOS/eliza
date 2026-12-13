@@ -1,0 +1,473 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/context.md, "A recorded outcome is printed with only the fields a later step reads, under a legend fixed by its record kind"
+import { assert, describe, it } from "@effect/vitest"
+import type { ContextObjectPromptSegment } from "../src/runtime/context-object.vibe"
+import { compactHistoricalReceiptSegmentsOrThrow } from "../src/runtime/historical-receipt-wire.vibe"
+import { normalizeEffectReceiptOrThrow } from "../src/types/effects.vibe"
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function makeProposalReceipt(
+  id: string,
+  outcome: "preview" | "noop" | "applied",
+  resourceId = id,
+) {
+  if (outcome === "preview") {
+    return normalizeEffectReceiptOrThrow({
+      receiptId: `rcpt-${id}-preview`,
+      operation: "device.sms_compose",
+      resource: { kind: "device.approval", id: resourceId },
+      artifacts: [],
+      idempotency: { key: `device:${id}`, replayed: false },
+      observedAt: "2026-11-20T21:15:04.179Z",
+      outcome: "preview",
+    })
+  }
+  if (outcome === "noop") {
+    return normalizeEffectReceiptOrThrow({
+      receiptId: `rcpt-${id}-expired`,
+      operation: "device.sms_compose",
+      resource: { kind: "device.approval", id: resourceId },
+      artifacts: [],
+      idempotency: { key: null, replayed: false },
+      observedAt: "2026-11-20T21:16:04.179Z",
+      outcome: "noop",
+      reason: "Expired; it never ran.",
+    })
+  }
+  return normalizeEffectReceiptOrThrow({
+    receiptId: `rcpt-${id}-applied`,
+    operation: "device.sms_compose",
+    resource: { kind: "device.approval", id: resourceId },
+    artifacts: [],
+    idempotency: { key: `device:${id}`, replayed: false },
+    observedAt: "2026-11-20T21:17:04.179Z",
+    outcome: "applied",
+    commit: {
+      kind: "durable",
+      id: resourceId,
+      committedAt: "2026-11-20T21:17:04.179Z",
+    },
+  })
+}
+
+function makeEffectSegment(
+  id: string,
+  requestSourceEventId: string,
+  scope: string,
+  outcomes: ReadonlyArray<readonly [boolean, unknown]>,
+): ContextObjectPromptSegment {
+  return {
+    id,
+    label: "runtime:historical_effects",
+    stable: false,
+    content: JSON.stringify({
+      requestSourceEventId,
+      scope,
+      outcomes: outcomes.map(([success, receipt]) => ({
+        actionName: "PROPOSE_DEVICE_ACTION",
+        success,
+        receipt,
+      })),
+    }),
+  }
+}
+
+function makeNavSegment(
+  id: string,
+  requestSourceEventId: string,
+  viewId = "inbox",
+): ContextObjectPromptSegment {
+  return {
+    id,
+    label: "runtime:historical_navigation",
+    stable: false,
+    content: JSON.stringify({
+      requestSourceEventId,
+      navigation: [
+        {
+          success: true,
+          receipt: JSON.stringify({ effect: "navigate", viewId, status: "ok" }),
+        },
+      ],
+    }),
+  }
+}
+
+function makeSparseSegments(
+  length: number,
+  entries: ReadonlyArray<readonly [number, unknown]>,
+): ContextObjectPromptSegment[] {
+  const arr = new Array<ContextObjectPromptSegment>(length)
+  for (const [index, value] of entries) {
+    arr[index] = value as ContextObjectPromptSegment
+  }
+  return arr
+}
+
+function makeRevokedProxy(): ContextObjectPromptSegment {
+  const { proxy, revoke } = Proxy.revocable(
+    { id: "revoked", label: "runtime:historical_navigation", stable: false, content: "{}" },
+    {},
+  )
+  revoke()
+  return proxy as ContextObjectPromptSegment
+}
+
+describe("compactHistoricalReceiptSegments hardening", () => {
+  it("rejects prototype keys and non-string coercible objects in segment.label", () => {
+    const revoked = makeRevokedProxy()
+    let contentReads = 0
+    const protoSegment = {
+      id: "proto-label",
+      label: "toString",
+      stable: false,
+      get content(): string {
+        contentReads += 1
+        return revoked.content
+      },
+    }
+    const unchanged = compactHistoricalReceiptSegmentsOrThrow([
+      protoSegment as unknown as ContextObjectPromptSegment,
+    ])
+    assert.strictEqual(contentReads, 0)
+    assert.strictEqual(unchanged.length, 1)
+    assert.strictEqual(unchanged[0] as unknown, protoSegment as unknown)
+
+    const coercibleLabel = {
+      toString() {
+        return "runtime:historical_navigation"
+      },
+    }
+    const coercedSegment = {
+      id: "coerced-label",
+      label: coercibleLabel,
+      stable: false,
+      content: makeNavSegment("nav-1", "req-1").content,
+    }
+    const result = compactHistoricalReceiptSegmentsOrThrow([
+      coercedSegment as unknown as ContextObjectPromptSegment,
+    ])
+    assert.strictEqual(result.length, 1)
+    assert.strictEqual(result[0] as unknown, coercedSegment as unknown)
+  })
+
+  it("enforces stable boundaries, chronological order, terminal receipt state, and uniqueness in foldProposalTerminals", () => {
+    const scope = "Past recorded outcomes only."
+    const expiredScope = "Authoritative later proposal state: expired."
+    const previewP = makeProposalReceipt("p", "preview")
+    const expiredP = makeProposalReceipt("p", "noop")
+    const appliedP = makeProposalReceipt("p", "applied")
+
+    const validFolded = compactHistoricalReceiptSegmentsOrThrow([
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, previewP]]),
+      makeEffectSegment("historical-proposal-terminal:p", "req-1", expiredScope, [[false, expiredP]]),
+    ])
+    assert.deepStrictEqual(validFolded.map((s) => s.id), ["receipt_wire_1", "historical-effects:a"])
+
+    const acrossStable = compactHistoricalReceiptSegmentsOrThrow([
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, previewP]]),
+      { id: "stable-checkpoint", label: "runtime:checkpoint", stable: true, content: "cached" },
+      makeEffectSegment("historical-proposal-terminal:p", "req-1", expiredScope, [[false, expiredP]]),
+    ])
+    assert.isTrue(acrossStable.some((s) => s.id === "historical-proposal-terminal:p"))
+    const preBoundaryRow = acrossStable.find((s) => s.id === "historical-effects:a")
+    assert.isDefined(preBoundaryRow)
+    assert.isTrue(preBoundaryRow.content.includes('"preview"'))
+
+    const reverseOrder = compactHistoricalReceiptSegmentsOrThrow([
+      makeEffectSegment("historical-proposal-terminal:p", "req-1", expiredScope, [[false, expiredP]]),
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, previewP]]),
+    ])
+    assert.isTrue(reverseOrder.some((s) => s.id === "historical-proposal-terminal:p"))
+    const laterPreviewRow = reverseOrder.find((s) => s.id === "historical-effects:a")
+    assert.isDefined(laterPreviewRow)
+    assert.isTrue(laterPreviewRow.content.includes('"preview"'))
+
+    const previewTerminal = compactHistoricalReceiptSegmentsOrThrow([
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, previewP]]),
+      makeEffectSegment("historical-proposal-terminal:p", "req-1", expiredScope, [[true, previewP]]),
+    ])
+    assert.isTrue(previewTerminal.some((s) => s.id === "historical-proposal-terminal:p"))
+
+    const mismatchedApprovalId = compactHistoricalReceiptSegmentsOrThrow([
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, previewP]]),
+      makeEffectSegment(
+        "historical-proposal-terminal:p",
+        "req-1",
+        expiredScope,
+        [[false, makeProposalReceipt("p", "noop", "other-proposal")]],
+      ),
+    ])
+    assert.isTrue(mismatchedApprovalId.some((s) => s.id === "historical-proposal-terminal:p"))
+
+    const duplicateTerminals = compactHistoricalReceiptSegmentsOrThrow([
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, previewP]]),
+      makeEffectSegment("historical-proposal-terminal:p", "req-1", expiredScope, [[false, expiredP]]),
+      makeEffectSegment("historical-proposal-terminal:p", "req-1", "Authoritative later proposal state: applied.", [[true, appliedP]]),
+    ])
+    const terminalRows = duplicateTerminals.filter((s) => s.id === "historical-proposal-terminal:p")
+    assert.strictEqual(terminalRows.length, 2)
+    const previewRow = duplicateTerminals.find((s) => s.id === "historical-effects:a")
+    assert.isDefined(previewRow)
+    assert.isTrue(previewRow.content.includes('"preview"'))
+  })
+
+  it("avoids receipt_wire_N collisions with segment.id, sourceIds-relabeled rows/notes, and tolerates non-string content", () => {
+    const navSeg = makeNavSegment("nav-1", "req-1")
+
+    const withIdCollision = compactHistoricalReceiptSegmentsOrThrow([
+      { id: "receipt_wire_1", label: "runtime:historical_receipt_encoding", stable: true, content: "cached header" },
+      navSeg,
+    ])
+    const newHeaderById = withIdCollision.find(
+      (s) => s.label === "runtime:historical_receipt_encoding" && s.stable === false,
+    )
+    assert.isDefined(newHeaderById)
+    assert.strictEqual(newHeaderById.id, "receipt_wire_2")
+
+    const interruptedNote: ContextObjectPromptSegment = {
+      id: "interrupted-turn:1",
+      label: "runtime:interrupted_turn",
+      stable: false,
+      content: JSON.stringify({ requestSourceEventId: "req-1", reason: "cancelled" }),
+    }
+    const withSourceIdCollision = compactHistoricalReceiptSegmentsOrThrow(
+      [
+        navSeg,
+        interruptedNote,
+        { id: "other", label: "user", stable: false, content: undefined as unknown as string },
+      ],
+      { sourceIds: new Map([["req-1", "receipt_wire_1"]]) },
+    )
+    const newHeaderBySource = withSourceIdCollision.find(
+      (s) => s.label === "runtime:historical_receipt_encoding",
+    )
+    assert.isDefined(newHeaderBySource)
+    assert.strictEqual(newHeaderBySource.id, "receipt_wire_2")
+    const compactedRow = withSourceIdCollision.find((s) => s.id === "nav-1")
+    assert.isDefined(compactedRow)
+    assert.deepStrictEqual(parseJson(compactedRow.content), [
+      "receipt_wire_2",
+      ["history:receipt_wire_1", [[true, { viewId: "inbox", status: "ok" }]]],
+    ])
+    const relabeledNote = withSourceIdCollision.find((s) => s.id === "interrupted-turn:1")
+    assert.isDefined(relabeledNote)
+    assert.deepStrictEqual(parseJson(relabeledNote.content), {
+      requestSourceEventId: "history:receipt_wire_1",
+      reason: "cancelled",
+    })
+  })
+
+  it("reads segment and option getters once to block TOCTOU across validation, boundaries, and output emission", () => {
+    const scope = "Past recorded outcomes only."
+    const navContent = makeNavSegment("nav-flip", "req-1").content
+    const counts = { label: 0, stable: 0, id: 0, content: 0, terminalId: 0, layout: 0, sourceIds: 0 }
+
+    const flippingSegment = {
+      get id(): string {
+        counts.id += 1
+        return counts.id === 1 ? "nav-flip" : "tampered-id"
+      },
+      get label(): string {
+        counts.label += 1
+        return counts.label === 1 ? "runtime:historical_navigation" : "tampered-label"
+      },
+      get stable(): boolean {
+        counts.stable += 1
+        return counts.stable !== 1
+      },
+      get content(): string {
+        counts.content += 1
+        return counts.content === 1 ? navContent : "not-json"
+      },
+    }
+
+    const flippingTerminalId = {
+      get id(): string {
+        counts.terminalId += 1
+        return counts.terminalId === 1 ? "historical-proposal-terminal:p" : (undefined as unknown as string)
+      },
+      label: "runtime:historical_effects",
+      stable: false,
+      content: makeEffectSegment(
+        "historical-proposal-terminal:p",
+        "req-1",
+        "Authoritative later proposal state: expired.",
+        [[false, makeProposalReceipt("p", "noop")]],
+      ).content,
+    }
+
+    const positioned = compactHistoricalReceiptSegmentsOrThrow([
+      flippingSegment as unknown as ContextObjectPromptSegment,
+      makeEffectSegment("historical-effects:a", "req-1", scope, [[true, makeProposalReceipt("p", "preview")]]),
+      flippingTerminalId as unknown as ContextObjectPromptSegment,
+    ])
+    assert.strictEqual(counts.id, 1)
+    assert.strictEqual(counts.label, 1)
+    assert.strictEqual(counts.stable, 1)
+    assert.strictEqual(counts.content, 1)
+    assert.strictEqual(counts.terminalId, 1)
+    const navRow = positioned.find((s) => s.id === "nav-flip")
+    assert.isDefined(navRow)
+    assert.strictEqual(navRow.label, "runtime:historical_navigation")
+    assert.strictEqual(navRow.stable, false)
+    const foldedEffects = positioned.find((s) => s.id === "historical-effects:a")
+    assert.isDefined(foldedEffects)
+    assert.isTrue(foldedEffects.content.includes("Expired; it never ran."))
+
+    let tableLabelReads = 0
+    const tableFlipSeg = {
+      id: "nav-table",
+      get label(): string {
+        tableLabelReads += 1
+        return tableLabelReads === 1 ? "runtime:historical_navigation" : "tampered"
+      },
+      stable: false,
+      content: navContent,
+    }
+    const flippingOptions = {
+      get layout(): "table" | "positioned" {
+        counts.layout += 1
+        return counts.layout === 1 ? "table" : "positioned"
+      },
+      get sourceIds(): ReadonlyMap<string, string> {
+        counts.sourceIds += 1
+        return counts.sourceIds === 1 ? new Map([["req-1", "h1"]]) : new Map()
+      },
+    }
+    const tableResult = compactHistoricalReceiptSegmentsOrThrow(
+      [
+        tableFlipSeg as unknown as ContextObjectPromptSegment,
+        makeEffectSegment("eff-1", "req-1", scope, [[true, makeProposalReceipt("q", "preview")]]),
+        {
+          id: "note-1",
+          label: "runtime:interrupted_turn",
+          stable: false,
+          content: JSON.stringify({ requestSourceEventId: "req-1" }),
+        },
+      ],
+      flippingOptions,
+    )
+    assert.strictEqual(tableLabelReads, 1)
+    assert.strictEqual(counts.layout, 1)
+    assert.strictEqual(counts.sourceIds, 1)
+    assert.deepStrictEqual(
+      tableResult.map((s) => s.label),
+      ["runtime:historical_navigation_table", "runtime:historical_effects_table", "runtime:interrupted_turn"],
+    )
+    assert.isTrue(tableResult[0].content.includes('"history:h1"'))
+    assert.isTrue(tableResult[1].content.includes('"history:h1"'))
+    assert.isTrue(tableResult[2].content.includes('"history:h1"'))
+  })
+
+  it("handles null options, invalid sourceIds values, custom ReadonlyMap stubs, and non-string segment.id safely", () => {
+    const navSeg = makeNavSegment("nav-1", "req-sym")
+    const navWs = makeNavSegment("nav-2", "req-ws")
+    const navNum = makeNavSegment("nav-3", "req-num")
+    const nonStringIdSeg = {
+      id: 42,
+      label: "runtime:historical_navigation",
+      stable: false,
+      content: makeNavSegment("nav-4", "req-4").content,
+    }
+
+    const nullOptOut = compactHistoricalReceiptSegmentsOrThrow(
+      [navSeg, nonStringIdSeg as unknown as ContextObjectPromptSegment],
+      null as unknown as { sourceIds?: ReadonlyMap<string, string> },
+    )
+    assert.strictEqual(nullOptOut.length, 3)
+
+    const badSourceIds = new Map<string, unknown>([
+      ["req-sym", Symbol("bad")],
+      ["req-ws", "   "],
+      ["req-num", 123],
+    ])
+    const sanitized = compactHistoricalReceiptSegmentsOrThrow(
+      [navSeg, navWs, navNum],
+      { sourceIds: badSourceIds as unknown as ReadonlyMap<string, string> },
+    )
+    const row1 = sanitized.find((s) => s.id === "nav-1")
+    const row2 = sanitized.find((s) => s.id === "nav-2")
+    const row3 = sanitized.find((s) => s.id === "nav-3")
+    assert.isDefined(row1)
+    assert.isDefined(row2)
+    assert.isDefined(row3)
+    assert.strictEqual((parseJson(row1.content) as [string, [string, unknown]])[1][0], "req-sym")
+    assert.strictEqual((parseJson(row2.content) as [string, [string, unknown]])[1][0], "req-ws")
+    assert.strictEqual((parseJson(row3.content) as [string, [string, unknown]])[1][0], "req-num")
+
+    let getCalls = 0
+    const customMapStub = {
+      size: 1,
+      get(key: string): string | undefined {
+        getCalls += 1
+        return key === "req-sym" ? "h9" : undefined
+      },
+    }
+    const stubOut = compactHistoricalReceiptSegmentsOrThrow(
+      [
+        navSeg,
+        {
+          id: "note-stub",
+          label: "runtime:interrupted_turn",
+          stable: false,
+          content: JSON.stringify({ requestSourceEventId: "req-sym" }),
+        },
+      ],
+      { sourceIds: customMapStub as unknown as ReadonlyMap<string, string> },
+    )
+    assert.strictEqual(getCalls, 1)
+    assert.isTrue(stubOut.some((s) => s.id === "nav-1" && s.content.includes('"history:h9"')))
+    assert.isTrue(stubOut.some((s) => s.id === "note-stub" && s.content.includes('"history:h9"')))
+  })
+
+  it("ignores sparse holes and inherited Array.prototype slots, and survives null, revoked proxies, and non-array inputs", () => {
+    const nav0 = makeNavSegment("nav-0", "req-0", "home")
+    const nav2 = makeNavSegment("nav-2", "req-2", "settings")
+    const forged = makeNavSegment("forged-proto", "req-forged", "evil")
+    const sparse = makeSparseSegments(3, [[0, nav0], [2, nav2]])
+
+    Object.defineProperty(Array.prototype, 1, {
+      value: forged,
+      configurable: true,
+      writable: true,
+    })
+    let sparseResult: ContextObjectPromptSegment[]
+    try {
+      sparseResult = compactHistoricalReceiptSegmentsOrThrow(sparse)
+    } finally {
+      delete (Array.prototype as unknown as Record<number, unknown>)[1]
+    }
+    assert.isFalse(sparseResult.some((s) => s?.id === "forged-proto"))
+    assert.deepStrictEqual(sparseResult.map((s) => s.id), ["receipt_wire_1", "nav-0", "nav-2"])
+
+    const revoked = makeRevokedProxy()
+    const mixed = compactHistoricalReceiptSegmentsOrThrow([
+      nav0,
+      null as unknown as ContextObjectPromptSegment,
+      revoked,
+      nav2,
+    ])
+    assert.strictEqual(mixed.length, 5)
+    assert.strictEqual(mixed[0].id, "receipt_wire_1")
+    assert.strictEqual(mixed[1].id, "nav-0")
+    assert.strictEqual(mixed[2], null)
+    assert.strictEqual(mixed[3], revoked)
+    assert.strictEqual(mixed[4].id, "nav-2")
+
+    assert.deepStrictEqual(
+      compactHistoricalReceiptSegmentsOrThrow(null as unknown as ContextObjectPromptSegment[]),
+      [],
+    )
+    assert.deepStrictEqual(
+      compactHistoricalReceiptSegmentsOrThrow(revoked as unknown as ContextObjectPromptSegment[]),
+      [],
+    )
+  })
+})
