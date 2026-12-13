@@ -1,0 +1,9 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { payloadPropertyProblem } from "../src/image/signing-record.vibe"
+
+it("a control-bearing or unbounded payload value is refused and readable values are carried (spec/os/image/signing.md, 'The release record binds the target files, the signed outputs and the certificates by digest and carries no key material')", () => {
+    assert.strictEqual(payloadPropertyProblem({ FILE_HASH: "abc" }, { "post-build": "brand/phone:14" }), undefined)
+    assert.isTrue(payloadPropertyProblem({ FILE_HASH: "a\nsecret" }, {}) !== undefined)
+    assert.isTrue(payloadPropertyProblem(undefined, { note: "x".repeat(4097) }) !== undefined)
+})
