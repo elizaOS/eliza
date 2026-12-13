@@ -157,7 +157,11 @@ export function mergeWithRuntime(
   entries: RegistryEntry[],
   overlays: RegistryRuntimeOverlay[],
 ): RegistryView[] {
-  const overlayById = new Map(overlays.map((o) => [o.id, o]))
+  const overlayById = new Map<string, RegistryRuntimeOverlay>()
+  for (const overlay of overlays) {
+    if (overlayById.has(overlay.id)) throw new Error(`duplicate runtime overlay for catalog entry "${overlay.id}"`)
+    overlayById.set(overlay.id, overlay)
+  }
   return entries.map((entry) => {
     const overlay = overlayById.get(entry.id) ?? defaultOverlay(entry.id)
     return { ...entry, ...overlay }

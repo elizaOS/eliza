@@ -1,0 +1,10 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { mergeWithRuntime } from "../src/catalog/loader.vibe"
+
+it("two runtime overlays for one catalog entry are refused and one overlay merges (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () => {
+    const entry = { id: "a", kind: "plugin", name: "A" } as never
+    const overlay = { id: "a", enabled: true, configured: true, isActive: true, validationErrors: [], validationWarnings: [] } as never
+    assert.strictEqual(mergeWithRuntime([entry], [overlay])[0]?.enabled, true)
+    assert.throws(() => mergeWithRuntime([entry], [overlay, overlay]))
+})
