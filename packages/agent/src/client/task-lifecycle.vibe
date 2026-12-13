@@ -54,7 +54,8 @@ const commands = {
   CancelCmd: { retry: "cancel", failed: "cancel" },
 } as const satisfies Record<ClientCommand, { retry: TaskLifecycleCommand; failed: keyof TaskLifecycleMessages | undefined }>
 
-const goalRefPattern = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
+const goalRefPattern = /^[A-Za-z0-9]+(?:[_.:@/-][A-Za-z0-9]+)*$/
+const goalRefAdmitted = (goalRef: string) => goalRef.length <= 256 && goalRefPattern.test(goalRef)
 const currentPath = "/api/tasks/current"
 const invalid: TaskViewResult = { tag: "TaskViewInvalid" }
 const idle: TaskLifecycleState = { task: null, pending: false, error: "" }
@@ -110,7 +111,7 @@ effect function creationSettled(session: Session): void!! {
 }
 
 effect function start(session: Session, goalRef: string): boolean!Rejected {
-  if (session.queued !== undefined || !goalRefPattern.test(goalRef)) return false
+  if (session.queued !== undefined || !goalRefAdmitted(goalRef)) return false
   const ticket = (try advanceTask(session, { type: "beginStart" })).generation
   const found = try ask(session, currentPath)
   const wanted = found.tag !== "TaskViewInvalid" && session.queued === undefined && (try session.machine.get()).generation === ticket

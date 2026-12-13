@@ -1,0 +1,14 @@
+// spec/agent/tasks/wire.md, "Story: Stop a task even before its creation reply arrives"
+import { assert, it } from "@effect/vitest"
+import { TaskLifecycle } from "../src/client/task-lifecycle.vibe"
+
+it.effect("a goal reference with empty or dot segments starts nothing (spec/agent/tasks/wire.md, 'Story: Stop a task even before its creation reply arrives')", () =>
+  effect {
+    const calls: string[] = []
+    const lifecycle = new TaskLifecycle(async (path) => { calls.push(path); return { task: null } }, () => {}, { start: "start", pause: "pause", resume: "resume", cancel: "cancel" })
+    const refused = try promise(() => lifecycle.start("a/../b"))
+    const doubled = try promise(() => lifecycle.start("a//b"))
+    assert.deepStrictEqual([refused, doubled, calls.length], [false, false, 0])
+    try promise(() => lifecycle.start("goal-1"))
+    assert.strictEqual(calls.length > 0, true)
+  })
