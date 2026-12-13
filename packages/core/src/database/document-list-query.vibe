@@ -612,6 +612,24 @@ export effect function validateDocumentListQueryResult(
       )
     }
   }
+  for (
+    const [field, cursorField] of [
+      ["documents", "nextCursor"],
+      ["availableDocuments", "availableNextCursor"],
+    ] as const
+  ) {
+    const rows = result[field] as Array<Record<string, unknown>>
+    const ids = rows.map((row) => row.id)
+    const cursor = result[cursorField] as { id?: unknown } | undefined
+    if (
+      ids.some((id) => id !== undefined && !isUuid(id))
+      || new Set(ids.filter((id) => id !== undefined).map((id) => String(id).toLowerCase())).size
+        !== ids.filter((id) => id !== undefined).length
+      || (cursor !== undefined && String(cursor.id).toLowerCase() !== String(ids.at(-1)).toLowerCase())
+    ) {
+      throw listResultError("Document list adapter returned incoherent rows", { field })
+    }
+  }
   return value as DocumentListQueryResult
 }
 

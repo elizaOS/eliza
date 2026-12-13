@@ -1,0 +1,17 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentListQueryResult } from "../src/database/document-list-query.vibe"
+
+it.effect("a page repeating a row or cursoring elsewhere is refused (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    const b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    const base = { documents: [{ id: a }], availableDocuments: [], totalVisible: 3, totalAvailable: 3, totalMatched: 3, hasMore: false, availableHasMore: false }
+    const params = { limit: 10 } as never
+    const ok = try validateDocumentListQueryResult(base as never, params)
+    assert.strictEqual(ok.totalMatched, 3)
+    const dup = validateDocumentListQueryResult({ ...base, documents: [{ id: a }, { id: a }] } as never, params) catch (failure) => failure.code
+    assert.strictEqual(dup, "DOCUMENT_LIST_INVALID_RESULT")
+    const stray = validateDocumentListQueryResult({ ...base, hasMore: true, nextCursor: { createdAt: 1, id: b } } as never, params) catch (failure) => failure.code
+    assert.strictEqual(stray, "DOCUMENT_LIST_INVALID_RESULT")
+  })
