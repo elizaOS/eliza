@@ -1,0 +1,14 @@
+// spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
+import { assert, it } from "@effect/vitest"
+import { parseCompactionCheckpoint } from "../src/runtime/history-window.vibe"
+
+it.effect("a checkpoint with blank or repeated lines is absent (spec/core/context.md, 'A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim')", () =>
+  effect {
+    const good = { version: 1, boundaryId: "m9", compactedCount: 9, summary: "Earlier.", standingInstructions: ["Always tea."], participants: ["Ana (role=user, id=u1)"], highlights: ["user: hi"] }
+    assert.strictEqual(parseCompactionCheckpoint(good)?.boundaryId, "m9")
+    assert.strictEqual(parseCompactionCheckpoint({ ...good, boundaryId: " " }), undefined)
+    assert.strictEqual(parseCompactionCheckpoint({ ...good, summary: "  " }), undefined)
+    assert.strictEqual(parseCompactionCheckpoint({ ...good, standingInstructions: ["", ""] }), undefined)
+    assert.strictEqual(parseCompactionCheckpoint({ ...good, participants: ["Ana", "Ana"] }), undefined)
+    assert.strictEqual(parseCompactionCheckpoint({ ...good, highlights: [" "] }), undefined)
+  })
