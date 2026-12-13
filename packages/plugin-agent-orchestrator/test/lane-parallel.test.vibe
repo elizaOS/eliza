@@ -7,5 +7,7 @@ it.effect("a lane plan stays inside a whole parallel cap", effect () => {
     assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: Number.NaN }).maxParallel, 3)
     assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: 2.5 }).maxParallel, 2)
     assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: 99 }).maxParallel, 8)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: Number.POSITIVE_INFINITY }).maxParallel, 8)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: Number.NEGATIVE_INFINITY }).maxParallel, 1)
   })
 })

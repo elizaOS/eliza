@@ -175,9 +175,9 @@ export function createDeterministicLanePlan(input: {
   })
   return {
     lanes,
-    maxParallel: Number.isFinite(input.maxParallel)
-      ? Math.max(1, Math.min(Math.floor(input.maxParallel ?? 3), 8))
-      : 3,
+    maxParallel: input.maxParallel === undefined || Number.isNaN(input.maxParallel)
+      ? 3
+      : Math.max(1, Math.min(Math.floor(input.maxParallel), 8)),
   }
 }
 
