@@ -7,7 +7,7 @@ export const VISION_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 
 export const VISION_IMAGE_FETCH_TIMEOUT_MS = 15_000
 
-const LOCAL_MEDIA_STORE_PATH = /^\/api\/media\/[a-f0-9]{64}\.[a-z0-9]{1,8}$/
+const LOCAL_MEDIA_STORE_PATH = /^\/api\/media\/[a-f0-9]{64}\.[a-z0-9]{1,8}$/i
 
 effect function localServerUrl(path: string) {
   return try Effect.try({ try: () => new URL(getLocalServerUrl(path)), catch: (cause) => new Foreign({ cause }) })
@@ -25,7 +25,7 @@ export effect function trustedLocalMediaUrl(rawUrl: string): (URL | null)!(Media
         "local media URL is not a canonical media-store handle",
       )
     }
-    return try localServerUrl(url)
+    return try localServerUrl(url.toLowerCase())
   }
 
   const parsed = Effect.try(() => new URL(url)) catch () => null

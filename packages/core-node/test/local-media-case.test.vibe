@@ -1,0 +1,9 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { trustedLocalMediaUrlOrThrow } from "../src/media/local-store.vibe"
+
+it.effect("an upper-case media handle reads as the canonical lower-case handle (spec/core/media.md, 'Story: Fetch an attachment through its correct trust boundary')", () =>
+  effect {
+    const url = trustedLocalMediaUrlOrThrow(`/api/media/${"A".repeat(64)}.PNG`)
+    assert.strictEqual(url?.pathname, `/api/media/${"a".repeat(64)}.png`)
+  })
