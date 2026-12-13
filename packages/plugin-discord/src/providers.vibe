@@ -59,6 +59,23 @@ export const discordCapabilitiesProvider: Provider = defineProvider(discordCapab
   },
 })
 
+export function shownChannelWindow(recent: readonly { readonly id: string; readonly authorName: string; readonly content: string }[], maxChars: number = MAX_CONTEXT_CHARS): { readonly lines: string[]; readonly participants: string[] } {
+  const seenIds = new Set<string>()
+  const participants = new Set<string>()
+  const lines: string[] = []
+  let chars = 0
+  for (const msg of recent) {
+    if (seenIds.has(msg.id)) continue
+    seenIds.add(msg.id)
+    const line = `${msg.authorName}: ${truncateWellFormed(msg.content.replace(/\s+/g, " ").trim(), 240)}`
+    if (chars + line.length + 1 > maxChars) break
+    if (msg.authorName.trim() !== "") participants.add(msg.authorName.trim())
+    lines.push(line)
+    chars += line.length + 1
+  }
+  return { lines, participants: Array.from(participants).sort().slice(0, 20) }
+}
+
 export const discordChannelStateProvider: Provider = defineProvider(discordChannelState, {
   description: "Bounded live Discord channel history window, deduplicated participants, staleness sequence, and voice status.",
   descriptionCompressed: "Bounded Discord channel history, participants & voice state.",
@@ -75,26 +92,14 @@ export const discordChannelStateProvider: Provider = defineProvider(discordChann
       ? await service.fetchConnectorMessages({ channelId, limit: MAX_CONTEXT_MESSAGES, accountId }).catch(() => [])
       : []
 
-    const seenIds = new Set<string>()
-    const participants = new Set<string>()
-    const lines: string[] = []
-    let chars = 0
-    for (const msg of recent) {
-      if (seenIds.has(msg.id)) continue
-      seenIds.add(msg.id)
-      const line = `${msg.authorName}: ${truncateWellFormed(msg.content.replace(/\s+/g, " ").trim(), 240)}`
-      if (chars + line.length + 1 > MAX_CONTEXT_CHARS) break
-      if (msg.authorName.trim() !== "") participants.add(msg.authorName)
-      lines.push(line)
-      chars += line.length + 1
-    }
+    const { lines, participants } = shownChannelWindow(recent)
 
     const sequence = channelId ? getDiscordChannelMessageSequence(runtime as object, channelId) : 0
     const voiceTargets = service.voice.registry.list({ accountId })
     const compact = {
       accountId,
       ...(channelId ? { channelId, sequence } : {}),
-      participants: Array.from(participants).sort().slice(0, 20),
+      participants,
       voice: voiceTargets.map((v) => ({ guildId: v.guildId, channelId: v.channelId, transcribing: v.transcribing, lane: v.activeLane })),
       recentMessages: lines,
     }

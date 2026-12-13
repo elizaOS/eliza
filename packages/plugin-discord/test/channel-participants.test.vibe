@@ -1,9 +1,11 @@
 // spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"
 import { assert, it } from "@effect/vitest"
-import { discordChannelStateProvider } from "../src/providers.vibe"
+import { shownChannelWindow } from "../src/providers.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof discordChannelStateProvider, "function")
+    const shown = shownChannelWindow([{ id: "1", authorName: " Sam ", content: "hi" }, { id: "2", authorName: "  ", content: "yo" }, { id: "3", authorName: "Late", content: "x".repeat(50) }], 30)
+    assert.deepStrictEqual(shown.participants, ["Sam"])
+    assert.strictEqual(shown.lines.length, 2)
   })
 })
