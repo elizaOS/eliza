@@ -1118,6 +1118,21 @@ it.effect('Apply color updates alongside textEdit and authoredEdit and require e
   ])
 })
 
+it.effect('Refuse an update carrying two edit forms and change nothing (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const made = try notes.create({ content: "Groceries\n- milk" })
+  const id = made.value.note.id
+  assert.equal(try code(notes.update({ id }, { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, title: "Shopping" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, content: "Shopping\n- oat milk" })), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { authoredEdit: { field: "checklist", action: "append", text: "eggs" }, content: "Groceries\n- milk\n- eggs" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { content: "Shopping\n- milk", title: "Errands" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  const after = try notes.snapshot()
+  assert.deepEqual([after.revision, after.notes[0]?.title, after.notes[0]?.body], [made.snapshot.revision, "Groceries", "\n- milk"])
+  const single = try notes.update({ id }, { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, color: "green" }, made.snapshot.revision)
+  assert.deepEqual([single.value.body, single.value.color], ["\n- oat milk", "green"])
+})
+
 it.effect('NOTES_RESTORE uses tiered lookup so an exact title beats a substring match and checklist items are searchable (spec/notes/trash.md, "Story: Recover a deleted note")', effect () => {
   const f = fixture()
   const notes = notesOver(f)
