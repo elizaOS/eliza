@@ -183,8 +183,10 @@ export function revalidateWorkflowApprovalNotice<Run, Review>(notice: SuspendedA
   return settled(revalidateApprovalNotice(notice, reads, valid, signal, now))
 }
 
-schema Status { status: string }
-schema Presentation { protocol: number }
+const NoticeStatus = Schema.Literals(["posted", "applying", "failed", "unknown", "succeeded", "withdrawn", "expired", "owner-changed", "not-suspended", "suspended"])
+schema Status { status: NoticeStatus }
+const Protocol = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+schema Presentation { protocol: Protocol }
 schema Route { scope: string; origin: string; ownerId: string; agentId: string; workflowId: string; runId: string; versionId: string }
 schema Suspended { id: string; bindingHash: string; expiresAt: number; route: Route }
 schema OwnerFence { withdrawn: number; suspended: Suspended[] }

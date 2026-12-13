@@ -1,0 +1,15 @@
+// spec/os/android/noticeRoutes.md, "The host answers presentation protocol 2, and a renderer presents only through a host that answers it"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+it.effect("a fractional presentation protocol and a blank notice status are refused (spec/os/android/noticeRoutes.md, 'The host answers presentation protocol 2, and a renderer presents only through a host that answers it')", () =>
+  effect {
+    const clientOf = (presentation: unknown, status: unknown) => noticesClient({ name: "TestNotices", plugin: { workflowPresentationCapabilities: async () => presentation, postWorkflow: async () => ({ status }) } as never })
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf({ protocol: 2 }, "posted").presentsWorkflow())
+    assert.strictEqual(typeof ok, "boolean")
+    const fractional = try promise(() => failureOf(clientOf({ protocol: 2.5 }, "posted").presentsWorkflow()))
+    const blank = try promise(() => failureOf(clientOf({ protocol: 2 }, " ").postWorkflow({} as never)))
+    const invented = try promise(() => failureOf(clientOf({ protocol: 2 }, "delivered").postWorkflow({} as never)))
+    assert.deepStrictEqual([fractional, blank, invented], ["MalformedReply", "MalformedReply", "MalformedReply"])
+  })
