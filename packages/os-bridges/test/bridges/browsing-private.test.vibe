@@ -1,0 +1,10 @@
+// spec/os/browser/tabHost/storage.md, "A saved session keeps the first valid row of each tab and address"
+import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing, restoreNativeBrowsing } from "../../src/bridges/browsing-session.vibe"
+
+it("a tab marked private with padding is not restored, and a future visit time is not kept (spec/os/browser/tabHost/storage.md, 'A saved session keeps the first valid row of each tab and address')", () => {
+    const saved = { history: ["https://example.com/"], tabs: [{ id: "tab1", url: "https://example.com/", title: "Example", private: " true " }], cur: "tab1", visitTimes: { "https://example.com/": 9999999999999 } }
+    const restored = restoreNativeBrowsing({ ...saved, normalTabsV1: { members: [1], chosen: 1, issued: 1 } }, { visits: [] }, true)
+    assert.isTrue(restored === undefined || restored.restored.length === 0)
+    assert.strictEqual(normalizeBrowsing(saved).visitTimes, undefined)
+})
