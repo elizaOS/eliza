@@ -1,0 +1,12 @@
+// spec/agent/client/runtimeClient.md, "Story: Reach a runtime that is not running yet"
+import { assert, it } from "@effect/vitest"
+import { pollStartup } from "../src/client/coordination.vibe"
+
+it.effect("an interval that cannot elapse probes once instead of spinning or hanging (spec/agent/client/runtimeClient.md, 'Story: Reach a runtime that is not running yet')", () =>
+  effect {
+    let probes = 0
+    const starting = { report: { tag: "Available", phase: "Starting" } }
+    const found = try pollStartup(starting as never, Number.NaN, (() => { probes += 1; return starting }) as never)
+    assert.strictEqual(probes, 1)
+    assert.strictEqual(found, starting as never)
+  })

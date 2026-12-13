@@ -47,9 +47,11 @@ export effect function pollStartup<I extends { report: StatusReport }, E>(
   observation: I | undefined, pollMs: number, probe: () => I!E,
 ) {
   let found = observation
+  const wait = Number.isFinite(pollMs) && pollMs > 0 ? pollMs : undefined
   while (found === undefined || (found.report.tag === "Available" && found.report.phase === "Starting")) {
-    try Effect.sleep(pollMs)
+    if (wait !== undefined) try Effect.sleep(wait)
     found = try probe()
+    if (wait === undefined) break
   }
   return found
 }
