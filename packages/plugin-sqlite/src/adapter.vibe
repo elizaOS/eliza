@@ -365,7 +365,11 @@ module node {
     }
 
     async getEntitiesByIds(entityIds: Core.UUID[]): Promise<Core.Entity[]> {
-      return this.selectJsonByIds<Core.Entity>("eliza_entities", entityIds)
+      if (entityIds.length === 0) return []
+      return this.openDb()
+          .prepare(`SELECT data FROM eliza_entities WHERE agent_id = ? AND id IN (${qMarks(entityIds.length)})`)
+        .all(this.agentId, ...entityIds)
+        .map((row) => decodeJson<Core.Entity>(row.data))
     }
 
     async updateEntities(entities: Core.Entity[]): Promise<void> {
