@@ -6,6 +6,7 @@ const negation = /\b(?:not|never|no|nothing|yet|until|once|after|when|if)\b|n['�
 const workClaim = new RegExp([
   String.raw`\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\s+(?:(?:just|now|also|already)\s+)?(?:opened|started|created|composed|drafted|launched|set\s+up|pulled\s+up|brought\s+up)\b`,
   String.raw`^(?:opened|started|created)\b`,
+  String.raw`^(?:the\s+)?(?:draft|note|reminder|event|form|editor|composer|e-?mail|message)\s+(?:is\s+|was\s+)?(?:created|opened|started|drafted|composed)\b`,
 ].join("|"), "i")
 const readyClaim = /\b(?:composer|draft|form|editor|e-?mail|message|note|reminder|event)\s+is\s+(?:now\s+)?(?:open|ready)\b/i
 const ownersMove = /\b(?:tap|press)\b/i
@@ -16,6 +17,7 @@ const sentClaim = new RegExp([
   String.raw`${theText}\s*(?:(?:['’]s|is|has)\s+)?(?:now\s+)?(?:on\s+its\s+way|went\s+through|went\s+out|gone\s+out)\b`,
   String.raw`\b(?:I(?:['’]ve| have)?|it(?:['’]s| is| was| has been)?|(?:text|message|sms)\s+(?:is|was|has\s+been))\s+(?:(?:just|now|already)\s+)?(?:sent|texted)\b`,
   String.raw`\bsent\s+(?:it|that|your\s+(?:text|message))\b`,
+  String.raw`^(?:the\s+)?(?:text|message|sms|e-?mail)\s+(?:is\s+|was\s+)?(?:sent|texted)\b`,
 ].join("|"), "i")
 const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
 

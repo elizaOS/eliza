@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it.effect("a noun-stated completion is a claim (spec/agent/conversation/planning.md, 'A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort')", () =>
+  effect {
+    assert.strictEqual(claimsWork("Draft created."), true)
+    assert.strictEqual(claimsWork("The reminder was created."), true)
+    assert.strictEqual(sendClaimOf("Message sent."), "ClaimsSent")
+    assert.strictEqual(sendClaimOf("The text was sent."), "ClaimsSent")
+    assert.strictEqual(sendClaimOf("Message not sent."), "ClaimsNoSend")
+  })
