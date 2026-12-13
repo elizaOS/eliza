@@ -157,6 +157,24 @@ export function getGoogleWorkspaceService(runtime: IAgentRuntime): GoogleWorkspa
   return activeWorkspaceServices.get(runtime)
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no client id: trim() alone let a
+// GOOGLE_CLIENT_ID made only of them through as the OAuth client_id
+// instead of reading as unset like an empty one. Only an all-blank value
+// reads as unset; a visible value is returned unmutated apart from
+// trimming the ends.
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
+export function googleClientIdOf(raw: unknown): string {
+  return typeof raw === "string" ? visibleText(raw) : ""
+}
+
 export class GoogleWorkspaceService extends Service {
   static override serviceType = googleWorkspaceService.instance.key
   static override allowsMultiple = false as const
@@ -186,8 +204,7 @@ export class GoogleWorkspaceService extends Service {
   }
 
   private clientId(): string {
-    const raw = this.runtime.getSetting("GOOGLE_CLIENT_ID")
-    return typeof raw === "string" ? raw.trim() : ""
+    return googleClientIdOf(this.runtime.getSetting("GOOGLE_CLIENT_ID"))
   }
 
   private clientSecret(): Redacted.Redacted<SecretGoogleClientSecret> | undefined {

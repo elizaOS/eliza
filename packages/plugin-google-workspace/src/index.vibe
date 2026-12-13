@@ -319,12 +319,27 @@ function filterScopes(raw: readonly string[] | undefined): GoogleScope[] {
   return out.length === 0 ? ["GmailRead"] : out
 }
 
-function parseChatBinding(runtime: IAgentRuntime): ChatBinding {
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no chat installation or space: trim()
+// alone let a GOOGLE_CHAT_APP_ID / allowed-space made only of them count
+// as a configured binding instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export function parseChatBinding(runtime: IAgentRuntime): ChatBinding {
   const installationRaw = runtime.getSetting("GOOGLE_CHAT_APP_ID")
   const spacesRaw = runtime.getSetting("GOOGLE_CHAT_ALLOWED_SPACES")
-  const installation = typeof installationRaw === "string" ? installationRaw.trim() : ""
+  const installation = typeof installationRaw === "string" ? visibleText(installationRaw) ?? "" : ""
   const allowedSpaces = typeof spacesRaw === "string"
-    ? spacesRaw.split(",").map((part) => part.trim()).filter((part) => part !== "")
+    ? spacesRaw.split(",").map((part) => visibleText(part)).filter((part): part is string => part !== undefined)
     : []
   return { installation, allowedSpaces }
 }
