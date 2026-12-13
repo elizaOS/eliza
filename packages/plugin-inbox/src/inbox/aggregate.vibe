@@ -221,12 +221,20 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
   const fragments: string[] = []
   let cursor = 0
   while (cursor < value.length) {
-    const opener = lower.indexOf("<think>", cursor)
-    if (opener < 0) break
-    const closer = lower.indexOf("</think>", opener + 7)
-    if (closer < 0) break
+    const openMatch = /<(think|thinking|reasoning|analysis)>/.exec(lower.slice(cursor))
+    if (!openMatch) break
+    const opener = cursor + openMatch.index
+    const tag = (openMatch[1] ?? "think").toLowerCase()
+    const closer = lower.indexOf(`</${tag}>`, opener + openMatch[0].length)
+    if (closer < 0) {
+      // Unclosed reasoning block: everything from the opener on is reasoning,
+      // not draft body. Keep the body before it, drop the rest.
+      fragments.push(value.slice(cursor, opener))
+      cursor = value.length
+      break
+    }
     fragments.push(value.slice(cursor, opener), " ")
-    cursor = closer + 8
+    cursor = closer + tag.length + 3
   }
   fragments.push(value.slice(cursor))
   const withoutThink = fragments.join("").trim()
