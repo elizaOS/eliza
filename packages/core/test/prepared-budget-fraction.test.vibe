@@ -6,4 +6,5 @@ it.effect("a sub-token budget is refused instead of flooring to zero (spec/core/
   effect {
     assert.throws(() => createPreparedModelRequestGuardOrThrow({ provider: "p", model: "m", contextWindowTokens: 0.5, projectRequest: () => ({}) } as never))
     assert.throws(() => createPreparedModelRequestGuardOrThrow({ provider: "p", model: "m", outputReserveTokens: 0.25, projectRequest: () => ({}) } as never))
+    assert.throws(() => createPreparedModelRequestGuardOrThrow({ provider: "p", model: "m", contextWindowTokens: 1.9, projectRequest: () => ({}) } as never))
   })
