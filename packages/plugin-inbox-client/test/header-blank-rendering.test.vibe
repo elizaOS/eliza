@@ -8,5 +8,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(sanitizeHeaderValue("  Weekly   report "), "Weekly report")
     assert.strictEqual(sanitizeHeaderValue("Report\u202e"), "Report")
     assert.strictEqual(sanitizeHeaderValue("\u00ad"), null)
+    assert.strictEqual(sanitizeHeaderValue("\u3164"), null)
+    assert.strictEqual(sanitizeHeaderValue("\u2800"), null)
   })
 })
