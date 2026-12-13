@@ -1,0 +1,9 @@
+// spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { packageParts, wakeWords } from "../src/image/listener-admission.vibe"
+
+it("a wake word written cased is read once, and a repeated one is malformed (spec/os/image/listener.md, 'Story: Put the wake listener in an image only as reviewed')", () => {
+    assert.deepStrictEqual(wakeWords([" Hey ", "hey", "eliza2"]), [{ tag: "WakeWord", word: "hey" }, { tag: "MalformedWakeName" }, { tag: "WakeWord", word: "eliza2" }])
+    assert.deepStrictEqual(packageParts(" com.example.listener. "), { parent: "com.example", leaf: "listener" })
+    assert.deepStrictEqual(packageParts("listener"), { parent: "", leaf: "listener" })
+})

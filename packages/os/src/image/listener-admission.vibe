@@ -54,12 +54,19 @@ export interface EnrolledListenerQualification {
 }
 
 export function packageParts(name: string): PackageName {
-  const boundary = name.lastIndexOf(".")
-  return { parent: boundary === -1 ? "" : name.slice(0, boundary), leaf: name.slice(boundary + 1) }
+  const named = name.trim().replace(/\.+$/, "")
+  const boundary = named.lastIndexOf(".")
+  return { parent: boundary === -1 ? "" : named.slice(0, boundary), leaf: named.slice(boundary + 1) }
 }
 
 export function wakeWords(words: readonly string[]): WakeName[] {
-  return words.map((word) => /^[a-z][a-z0-9]{0,31}$/.test(word) ? { tag: "WakeWord", word } : { tag: "MalformedWakeName" })
+  const seen = new Set<string>()
+  return words.map((raw) => {
+    const word = raw.trim().toLowerCase()
+    if (!/^[a-z][a-z0-9]{0,31}$/.test(word) || seen.has(word)) return { tag: "MalformedWakeName" } as WakeName
+    seen.add(word)
+    return { tag: "WakeWord", word } as WakeName
+  })
 }
 
 export effect function readListenerPermissions(dump: string, expectedPackage: string) {
