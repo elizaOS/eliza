@@ -559,6 +559,12 @@ about. Until that result arrives the model says only that it is reading,
 never what the texts say; a question about more than the one newest sender
 is this read, never the latest-sender read.
 
+The answer counts messages separately from conversations. A summary of
+received messages covers distinct incoming topics even when the newest
+text in a thread changed the subject. Outgoing replies are context only.
+A message without text still counts, but establishes no subject. When
+the read is limited, the answer describes the shared portion only.
+
 ```quint
 type ReadPerson = NoPersonNamed | PersonWritten | PersonNotWritten
 type RecentRead = ReadAsAsked | ReadForReview | PersonHandedBack
