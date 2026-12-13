@@ -314,6 +314,8 @@ type BootPartition = typeof bootPartitions[number]
 export type BootAuthority = ReadonlyMap<BootPartition, VerifiedBootImage>
 
 export function stallionSigningMetadata(metadata: Readonly<Record<string, string>>, rootIndex: string, vendorDirectory: string): boolean {
+  if (!/^(0|[1-9][0-9]{0,19})$/.test(rootIndex) || (rootIndex.length === 20 && rootIndex > "18446744073709551615")) return false
+  if (!/^[A-Za-z0-9_@.+-]+$/.test(vendorDirectory) || vendorDirectory === "." || vendorDirectory === "..") return false
   const tokens = (metadata.avb_vbmeta_args ?? "").trim().split(/\s+/)
   const permitted: Readonly<Record<string, string>> = {
     "--padding_size": "4096",
