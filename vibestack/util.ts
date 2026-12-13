@@ -988,23 +988,74 @@ export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string
   return persistSlice(result);
 }
 
+const turboConfigs = new Map<string, Record<string, unknown>>();
+
+function turboTestConfig(owner: string, workspace?: string) {
+  const configs = ["turbo.json", "turbo.jsonc"].map((name) => path.join(owner, name))
+    .filter((file) => fs.lstatSync(file, { throwIfNoEntry: false }));
+  const config = configs[0];
+  const relative = workspace && config && path.relative(workspace, config);
+  let data: Record<string, unknown> = {};
+  if (config) {
+    if (configs.length !== 1 || !fs.lstatSync(config).isFile()) return undefined;
+    if (relative && (relative.startsWith("..") || path.isAbsolute(relative))) return undefined;
+    if (workspace && relative && fs.realpathSync(config) !== path.join(fs.realpathSync(workspace), relative)) return undefined;
+    const key = fileDigest(config);
+    const cached = turboConfigs.get(key);
+    if (cached) data = cached;
+    else {
+      const source = readFileWithDigest(config);
+      const parsed = tsApi().parseConfigFileTextToJson(config, source.text);
+      if (parsed.error || !isRecord(parsed.config)) return undefined;
+      data = parsed.config;
+      putBounded(turboConfigs, 256, source.sha, data);
+    }
+  }
+  const tasks = data.tasks === undefined ? {} : data.tasks;
+  if (!isRecord(tasks)) return undefined;
+  return { tasks, globalEnv: data.globalEnv, relative };
+}
+
+export function testEnvDigest(owner: string, workspace = owner): string | undefined {
+  try {
+    const root = turboTestConfig(workspace, workspace);
+    const local = path.resolve(workspace) === path.resolve(owner) ? root : turboTestConfig(owner, workspace);
+    if (!root || !local) return undefined;
+    const name: unknown = manifest(owner).name;
+    const names = new Set<string>();
+    const declarations = [root.globalEnv];
+    const tasks = [root.tasks.test];
+    if (local === root) tasks.push(root.tasks["//#test"]);
+    else {
+      tasks.push(local.tasks.test);
+      if (typeof name === "string") tasks.push(root.tasks[name + "#test"]);
+    }
+    for (const task of tasks) {
+      if (task === undefined) continue;
+      if (!isRecord(task)) return undefined;
+      declarations.push(task.env);
+    }
+    for (const declaration of declarations) {
+      if (declaration === undefined) continue;
+      if (!Array.isArray(declaration)) return undefined;
+      for (const key of declaration) {
+        if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return undefined;
+        names.add(key);
+      }
+    }
+    return names.size ? digest(JSON.stringify([...names].sort().map((key) => [key, process.env[key] ?? null]))) : "";
+  } catch {
+    return undefined;
+  }
+}
+
 export function workspaceTestFiles(owner: string, workspace?: string): string[] | undefined {
   if (workspace && path.resolve(owner) === path.resolve(workspace)) return [];
   try {
-    const configs = ["turbo.json", "turbo.jsonc"].map((name) => path.join(owner, name))
-      .filter((file) => fs.lstatSync(file, { throwIfNoEntry: false }));
-    if (!configs.length) return [];
-    const config = configs[0];
-    if (configs.length !== 1 || !fs.lstatSync(config).isFile()) return undefined;
-    const relative = workspace && path.relative(workspace, config);
-    if (relative && (relative.startsWith("..") || path.isAbsolute(relative))) return undefined;
-    if (workspace && relative && fs.realpathSync(config) !== path.join(fs.realpathSync(workspace), relative)) return undefined;
-    const parsed = tsApi().parseConfigFileTextToJson(config, fs.readFileSync(config, "utf8"));
-    const data: unknown = parsed.config;
-    if (parsed.error || !isRecord(data)) return undefined;
-    if (data.tasks === undefined) return [];
-    if (!isRecord(data.tasks)) return undefined;
-    const task = data.tasks.test;
+    const config = turboTestConfig(owner, workspace);
+    if (!config) return undefined;
+    const { tasks, relative } = config;
+    const task = tasks.test;
     if (task === undefined) return [];
     if (!isRecord(task)) return undefined;
     if (task.inputs === undefined) return [];
@@ -1117,6 +1168,12 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
 }
 
 function packageInputs(root: string, mode: TestProfile, read: Inputs, environment: string, fresh?: boolean): string | undefined {
+  if (read === "tests") {
+    const { lock } = packageManager(root);
+    const declared = testEnvDigest(root, lock && path.dirname(lock));
+    if (declared === undefined) return undefined;
+    if (declared) environment += "\0" + declared;
+  }
   const memo = currentCheckMemo();
   const memoKey = memo && !fresh ? `${path.resolve(root)}\0${mode}\0${read}\0${environment}` : undefined;
   if (memoKey && memo!.testInputs.has(memoKey)) return memo!.testInputs.get(memoKey);

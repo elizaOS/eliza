@@ -718,6 +718,59 @@ describe("qa CLI commands", () => {
     expect(planQa(root, { story: story.id, branch }).selectedStories).toHaveLength(1);
   });
 
+  it("invalidates only QA receipts affected by the declared Turbo test environment without exposing values", async () => {
+    const root = makeProject({
+      "package.json": '{"private":true}',
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+      "turbo.json": JSON.stringify({ tasks: { test: {}, "@sample/widget#test": { env: ["DEVICE_TARGET"] } } }),
+    });
+    for (const name of ["widget", "sibling"]) {
+      const spec = "spec/" + name + "/index.md";
+      const citation = cite(spec, "Story: Select device");
+      writeFile(root, spec, [
+        "# Devices", "", "## Story: Select device", "", "Pick a test device.", "",
+        "### The default device is a phone", "", "Use a phone when no device was selected.", "",
+        "```quint", 'pure val defaultDevice = "phone"', "```", "",
+      ].join("\n"));
+      writeFile(root, `apps/${name}/package.json`, JSON.stringify({ name: "@sample/" + name, scripts: { test: "vitest run" } }));
+      const target = name === "widget" ? 'process.env.DEVICE_TARGET ?? "phone"' : '"phone"';
+      writeFile(root, `apps/${name}/src/device.ts`, `// ${citation}\nexport const device = () => ${target};`);
+      writeFile(root, `apps/${name}/test/device.test.ts`, [
+        'import { expect, it } from "vitest";',
+        'import { device } from "../src/device.ts";',
+        `it('selects a device (${citation})', () => expect(device()).toBe("phone"));`,
+      ].join("\n"));
+    }
+    const branch = "main";
+    const plan = () => planQa(root, { branch, changed: true });
+    try {
+      vi.stubEnv("DEVICE_TARGET", undefined);
+      const entries = plan().stories;
+      expect(entries).toHaveLength(2);
+      for (const { story, fingerprint } of entries) recordQaReceipt(root, { storyId: story.id, fingerprint, status: "pass", branch });
+      vi.stubEnv("UNRELATED_TARGET", "untracked");
+      expect(plan().selectedStories).toEqual([]);
+      const widget = entries.find(({ story }) => story.owner === "apps/widget")!;
+      const keys = new Set([widget.fingerprint]);
+      for (const target of ["", "private-device-alpha", "private-device-beta"]) {
+        vi.stubEnv("DEVICE_TARGET", target);
+        const current = plan();
+        expect(current.selectedStories.map(({ story, status }) => [story.id, status])).toEqual([[widget.story.id, "stale"]]);
+        keys.add(current.selectedStories[0].fingerprint);
+      }
+      expect(keys.size).toBe(4);
+      const report = await invoke(["trace", "--branch", branch, "--story", widget.story.id, "--json"], root);
+      expect(report.code, report.stderr || report.stdout).toBe(0);
+      expect(JSON.parse(report.stdout).stories[0].qa.status).toBe("stale");
+      expect(report.stdout + report.stderr).not.toContain("private-device-");
+      vi.stubEnv("DEVICE_TARGET", undefined);
+      expect(plan().selectedStories).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects damaged or misfiled receipts without losing other results or silently falling back", () => {
     const root = makeTwoStoryProject();
     const branch = "feature";

@@ -3,7 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostedCiWorkspace, hostedVerify } from "../../chromium.ts";
 import { assignProofShard, syncSpecCacheRemote } from "../../commands.ts";
 import { isFreshDist, pageInputs, resolveViteServeCommand } from "../../explore.ts";
@@ -173,6 +173,59 @@ describe("U1: sharded test receipts, typecheck receipts, and remote spec-cache s
       }
     }
     expect(inputs()).toEqual(before);
+  });
+
+  it("checks package receipts against the declared Turbo test environment for each owner", () => {
+    const root = makeTempDir();
+    fs.writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
+    fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    fs.writeFileSync(path.join(root, "package.json"), '{"private":true}');
+    fs.writeFileSync(path.join(root, "turbo.json"), JSON.stringify({
+      globalEnv: ["SAMPLE_REGION"],
+      tasks: { test: {}, "@sample/widget#test": { env: ["DEVICE_TARGET"] } },
+    }));
+    const owners = ["widget", "sibling"].map((name) => {
+      const dir = path.join(root, "apps", name);
+      fs.mkdirSync(path.join(dir, ".cache"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "test"));
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@sample/" + name, scripts: { test: "vitest run" } }));
+      const variable = name === "widget" ? "DEVICE_TARGET" : "SIBLING_MODE";
+      fs.writeFileSync(path.join(dir, "test/defaults.test.ts"), [
+        'import { expect, it } from "vitest";',
+        `it("uses defaults", () => expect([process.env.${variable}, process.env.SAMPLE_REGION]).toEqual([undefined, undefined]));`,
+      ].join("\n"));
+      return dir;
+    });
+    fs.writeFileSync(path.join(owners[1], "turbo.json"), JSON.stringify({
+      extends: ["//"], tasks: { test: { env: ["SIBLING_MODE"] } },
+    }));
+    const cached = () => owners.map((dir) => hasCompleteTestReceipt(dir, "normal", testInputs(dir)!));
+    try {
+      for (const name of ["DEVICE_TARGET", "SAMPLE_REGION", "SIBLING_MODE"]) vi.stubEnv(name, undefined);
+      for (const dir of owners) {
+        const fingerprint = testInputs(dir);
+        expect(fingerprint).toBeTruthy();
+        fs.writeFileSync(testReceipt(dir), JSON.stringify({ fingerprint }));
+      }
+      vi.stubEnv("UNRELATED_TARGET", "untracked");
+      expect(cached()).toEqual([true, true]);
+      const keys = new Set([testInputs(owners[0])]);
+      for (const target of ["", "device-a", "device-b"]) {
+        vi.stubEnv("DEVICE_TARGET", target);
+        expect(cached()).toEqual([false, true]);
+        keys.add(testInputs(owners[0]));
+      }
+      expect(keys.size).toBe(4);
+      vi.stubEnv("DEVICE_TARGET", undefined);
+      expect(cached()).toEqual([true, true]);
+      vi.stubEnv("SIBLING_MODE", "debug");
+      expect(cached()).toEqual([true, false]);
+      vi.stubEnv("SIBLING_MODE", undefined);
+      vi.stubEnv("SAMPLE_REGION", "west");
+      expect(cached()).toEqual([false, false]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("writes and validates typecheck receipts and invalidates on source edits", () => {

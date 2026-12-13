@@ -30,6 +30,7 @@ import {
   parseTomlStringArray,
   tsApi,
   workspacePackages,
+  testEnvDigest,
   workspaceTestFiles,
   type Citation,
 } from "../util.ts";
@@ -1941,24 +1942,30 @@ function collectStoryConfigAndLock(
     }
   }
   const testOwners = new Set<string>();
+  const environments = new Map<string, string>();
   if (node) {
     const inputs = memo.workspaceTestFiles ??= new Map();
     for (const file of story.testFiles) {
-      const owner = findEnclosingManifestDir(root, path.join(root, file), "package.json");
-      if (!owner || owner === root) continue;
+      if (!/\.(?:[cm]?[jt]sx?|vibex?)$/.test(file)) continue;
+      const owner = findEnclosingManifestDir(root, path.join(root, file), "package.json") ?? root;
       if (!inputs.has(owner)) inputs.set(owner, workspaceTestFiles(owner, root));
       const files = inputs.get(owner);
-      if (!files) (memo.unresolvedInput ??= new Map()).set(file, "cannot safely track Turbo test inputs for " + file);
-      else if (files.length) testOwners.add(owner);
+      const env = testEnvDigest(owner, root);
+      if (!files || env === undefined) (memo.unresolvedInput ??= new Map()).set(file, "cannot safely track Turbo test inputs for " + file);
+      else {
+        if (files.length) testOwners.add(owner);
+        if (env) environments.set(toPosix(path.relative(root, owner)), env);
+      }
     }
   }
-  const dirsKey = JSON.stringify([rust, python, node, jvm, [...gradleTests], [...dirs].sort(), [...testOwners].sort()]);
+  const testEnv = environments.size ? JSON.stringify([...environments].sort(([a], [b]) => a.localeCompare(b))) : "";
+  const dirsKey = JSON.stringify([rust, python, node, jvm, [...gradleTests], [...dirs].sort(), [...testOwners].sort(), testEnv]);
   let configInfo = memo.configChunks.get(dirsKey);
   if (!configInfo) {
     const configSet = new Set<string>();
     for (const owner of testOwners) for (const file of memo.workspaceTestFiles?.get(owner) ?? []) configSet.add(file);
     const parts: string[] = [];
-    if (node) parts.push("\0NODE\0" + nodeTestEnvironment());
+    if (node) parts.push("\0NODE\0" + nodeTestEnvironment() + testEnv);
     if (jvm) parts.push("\0GRADLE-v2\0");
     const gradleProjects = new Set<string>();
     let configIssue: string | undefined;
