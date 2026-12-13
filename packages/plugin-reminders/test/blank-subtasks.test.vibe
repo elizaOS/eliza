@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, updateItem } from "../src/document.vibe"
+
+it.effect("blank subtasks are not stored, named ones are kept trimmed", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, {
+    id: "rem-trip", title: "Trip",
+    subtasks: [
+      { id: "sub-1", title: "   ", done: false },
+      { id: "sub-2", title: " Pack bag ", done: false },
+    ],
+  })
+  const patched = updateItem(made.next!, now, "rem-trip", {
+    subtasks: [
+      { id: "sub-3", title: "", done: true },
+      { id: "sub-4", title: " Book taxi ", done: false },
+    ],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(made.value.subtasks.map((sub) => sub.title), ["Pack bag"])
+    assert.deepStrictEqual(patched.value?.subtasks.map((sub) => sub.title), ["Book taxi"])
+  })
+})
