@@ -603,3 +603,46 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('A Safari action whose enqueue fails leaves the slot empty for the next proposal (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
+  const { port } = createFakeSafariPort()
+  let enqueueAttempts = 0
+  port.enqueueAction = async (payload) => {
+    enqueueAttempts += 1
+    if (enqueueAttempts === 1) throw new Error("extension unavailable")
+    return { ok: true, id: payload.id ?? "queued-1" }
+  }
+  provide safariExtensionMachine() {
+    const failedOutcome = proposeManagedSafariAction({
+      id: "act-enqueue-fails",
+      kind: "click",
+      targetDomain: "amazon.com",
+      selector: "#compare",
+      reason: "Open price history comparison panel",
+    }, port) catch () => "enqueue-failed"
+    const afterFailure = try currentSafariActionState()
+    const retried = try proposeManagedSafariAction({
+      id: "act-enqueue-retried",
+      kind: "click",
+      targetDomain: "amazon.com",
+      selector: "#compare",
+      reason: "Open price history comparison panel",
+    }, port)
+    const pending = try currentSafariActionState()
+    try equal({
+      failedOutcome,
+      phaseAfterFailure: afterFailure.phase,
+      retriedId: retried.id,
+      pendingPhase: pending.phase,
+      pendingId: pending.actionId,
+      enqueueAttempts,
+    }, {
+      failedOutcome: "enqueue-failed",
+      phaseAfterFailure: "ActionEmpty",
+      retriedId: "act-enqueue-retried",
+      pendingPhase: "ActionPending",
+      pendingId: "act-enqueue-retried",
+      enqueueAttempts: 2,
+    })
+  }
+})
