@@ -1,0 +1,12 @@
+// spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
+import { assert, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+it.effect("a speech confidence stays inside its bounds", effect () => {
+  const event = { resultIndex: 0, results: { length: 2,
+    0: { isFinal: true, 0: { transcript: "hello", confidence: 1.7 } },
+    1: { isFinal: false, 0: { transcript: "wor", confidence: -0.2 } },
+  } }
+  const segments = changedSpeechResults(event as never)
+  try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.confidenceMillionths), [1000000, 0]))
+})
