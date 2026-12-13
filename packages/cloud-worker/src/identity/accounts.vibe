@@ -182,9 +182,14 @@ export effect function unlinkIdentity(tx: Tx, userId: string, given: Identity, n
   }
 }
 
+export function referralCodeProblem(given: string): string | undefined {
+  const code = given.trim().toUpperCase()
+  return /^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(code) ? undefined : "the referral code is not written as a code"
+}
+
 effect function applyReferralCode(tx: Tx, userId: string, given: string, now: number): void!AccountFailure {
   const code = given.trim().toUpperCase()
-  if (code === "") throw refused("InvalidRequest")
+  if (referralCodeProblem(given) !== undefined) throw refused("InvalidRequest")
   const holder = toText((try tx.query("SELECT user_id FROM referral_codes WHERE code = $1", [code]))[0]?.user_id)
   const codeOwner: CodeOwner = holder === undefined ? { tag: "UnknownCode" } : { tag: "CodeOf", ownerUserId: holder }
   try tx.query("SELECT key FROM accounts WHERE key = ANY($1) ORDER BY key FOR UPDATE", [holder === undefined ? [userId] : [userId, holder]])
