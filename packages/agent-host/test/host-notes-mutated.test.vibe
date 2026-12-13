@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"
+import { assert, it } from "@effect/vitest"
+import { holdsHostText } from "../src/conversation/reply-text.vibe"
+
+it("host text is read from the notes as they now stand after the array changes (spec/agent/conversation/planning.md, 'Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank')", () => {
+    const notes = ["Alpha host instruction for this turn"]
+    assert.isTrue(holdsHostText("Alpha host instruction for this turn", notes))
+    notes[0] = "Beta host instruction for this turn"
+    assert.isTrue(holdsHostText("Beta host instruction for this turn", notes))
+    assert.isFalse(holdsHostText("Alpha host instruction for this turn", notes))
+})

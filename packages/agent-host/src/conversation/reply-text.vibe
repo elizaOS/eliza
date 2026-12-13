@@ -170,31 +170,35 @@ function folded(text: string): Folded {
   return { text: out, at }
 }
 
-const hostTextsOf = new WeakMap<readonly string[], readonly string[]>()
+const hostTextsOf = new WeakMap<readonly string[], { readonly snapshot: readonly string[]; readonly built: readonly string[] }>()
+
+function sameNotes(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((note, index) => note === right[index])
+}
 
 function hostTexts(notes: readonly string[]): readonly string[] {
   const known = hostTextsOf.get(notes)
-  if (known !== undefined) return known
+  if (known !== undefined && sameNotes(known.snapshot, notes)) return known.built
   const built = [hostNoteMark, harnessMark, ...notes.map((note) => (note.trim().split("\n", 1)[0] ?? "").replace(/[\s.:]+$/u, ""))]
     .map((host) => folded(host).text.trim()).filter((host) => host !== "")
-  hostTextsOf.set(notes, built)
+  hostTextsOf.set(notes, { snapshot: [...notes], built })
   return built
 }
 
 const compact = (text: string) => text.replace(/\s+/gu, "").toLowerCase()
 
-const openingsOf = new WeakMap<readonly string[], readonly string[]>()
+const openingsOf = new WeakMap<readonly string[], { readonly snapshot: readonly string[]; readonly built: readonly string[] }>()
 
 function dataOpenings(notes: readonly string[]): readonly string[] {
   const known = openingsOf.get(notes)
-  if (known !== undefined) return known
+  if (known !== undefined && sameNotes(known.snapshot, notes)) return known.built
   const openings = notes.flatMap((note) => {
     const lines = note.split("\n").slice(1)
     const outside = lines.findIndex((line) => /external_untrusted_content|security notice/iu.test(line))
     return (outside < 0 ? lines : lines.slice(0, outside)).map((line) => line.trim())
       .filter((line) => line.length >= 32 && line.startsWith("{") && isJsonObject(line)).map((line) => compact(line).slice(0, 32))
   })
-  openingsOf.set(notes, openings)
+  openingsOf.set(notes, { snapshot: [...notes], built: openings })
   return openings
 }
 
