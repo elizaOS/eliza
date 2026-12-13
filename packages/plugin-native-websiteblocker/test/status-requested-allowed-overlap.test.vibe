@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("a requested website also allowed reads inactive", effect () => {
+  const base = {
+    status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
+    websites: ["social.example"], requestedWebsites: ["social.example"], blockedWebsites: ["social.example"], allowedWebsites: ["Social.Example."],
+    matchMode: "subdomain", canUnblockEarly: true, requiresElevation: false,
+    engine: "vpn-dns", platform: "android", supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent",
+  }
+  let reply: Record<string, unknown> = { ...base }
+  const port = { getStatus: async () => reply }
+  const overlapping = try getStatus(port as never)
+  reply = { ...base, allowedWebsites: ["other.example"] }
+  const agreeing = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(overlapping.active, false)
+    assert.strictEqual(overlapping.status, "inactive")
+    assert.strictEqual(agreeing.active, true)
+  })
+})
