@@ -1,0 +1,12 @@
+// spec/x/threads.md, "A thread reserves the quote URL budget on its first post and tracks exact remaining weighted text"
+import { assert, it } from "@effect/vitest"
+import { splitTweetContent } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  const unreadable = splitTweetContent("hello world", Number.NaN)
+  const pieces = splitTweetContent("e\u0301e\u0301e\u0301", 2, 2)
+  try Effect.try(() => {
+    assert.deepStrictEqual(unreadable, [])
+    assert.deepStrictEqual(pieces, ["e\u0301e\u0301", "e\u0301"])
+  })
+})

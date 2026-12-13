@@ -95,7 +95,7 @@ function splitTokenToBudget(token: string, limit: number): string[] {
   const parts: string[] = []
   let current = ""
   let weight = 0
-  for (const ch of token) {
+  for (const ch of token.match(/\P{M}\p{M}*|\p{M}+/gu) ?? []) {
     const cp = ch.codePointAt(0)
     const chWeight = cp === undefined ? 1 : codePointWeight(cp)
     if (weight + chWeight > limit && current.length > 0) {
@@ -117,6 +117,7 @@ export function splitTweetContent(
 ): string[] {
   const normalized = text.trim()
   if (normalized.length === 0) return []
+  if (!Number.isSafeInteger(maxLength) || maxLength < 1 || !Number.isSafeInteger(firstChunkMaxLength) || firstChunkMaxLength < 1) return []
   const firstBudget = Math.max(1, Math.min(firstChunkMaxLength, maxLength))
   if (countTwitterWeightedLength(normalized) <= firstBudget) return [normalized]
 
