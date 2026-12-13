@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { namedAutomations, type AutomationRow } from "../src/automations.vibe"
+
+it.effect("a repeated automation row is named once", effect () => {
+  const row: AutomationRow = {
+    kind: "prompt", label: "scheduled prompt", id: "auto-1", name: "Morning brief", on: true,
+    schedule: { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" }, timeZone: "UTC",
+    revision: 1, lastRan: "never",
+  }
+  const named = namedAutomations([row, { ...row, id: " auto-1 " }, { ...row, id: "auto-2" }], "morning brief")
+  try Effect.try(() => assert.deepStrictEqual(named.map((one) => one.id), ["auto-1", "auto-2"]))
+})

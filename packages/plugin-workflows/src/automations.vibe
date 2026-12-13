@@ -99,9 +99,17 @@ function withoutFiller(spoken: string): string {
   return bare || spoken
 }
 
-export function namedAutomations(rows: readonly AutomationRow[], reference: string, whole = false): AutomationRow[] {
+export function namedAutomations(rawRows: readonly AutomationRow[], reference: string, whole = false): AutomationRow[] {
   const given = spokenName(reference)
   if (given === "") return []
+  const seenRows = new Set<string>()
+  const rows = rawRows.flatMap((row) => {
+    const id = row.id.trim()
+    const key = `${row.kind}\u0000${id}`
+    if (id === "" || seenRows.has(key)) return []
+    seenRows.add(key)
+    return [{ ...row, id }]
+  })
   const exact = rows.filter((row) => spokenName(row.name) === given)
   if (exact.length > 0) return exact
   const bare = withoutFiller(given)
