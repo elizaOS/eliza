@@ -15,6 +15,7 @@ import { untrustedReturnGuidance, type DeviceProposalFamily, type DeviceTurn, ty
 import { withDialNumber, writesDialNumber } from "../telephony/dial-number.vibe"
 import { groundTelephonyTarget, swappedPhoneReferences, telephonyTargetRefusalReply } from "../telephony/grounding.vibe"
 import { writesContactName } from "../telephony/names.vibe"
+import { asksOnlyElsewhere } from "../reads-first.vibe"
 import { emergencyServicesRequest } from "../telephony/request.vibe"
 
 type Keypad = Extract<DeviceOperation, { type: "phone_keypad" }>
@@ -536,6 +537,10 @@ export const telephonyFamily: DeviceProposalFamily = {
     const read = typeof filled === "object" && filled !== null ? readAsked(filled) : Option.some<Asked>({})
     if (Option.isNone(read)) return coached(askedInvalid)
     const asked = read.value
+    if ((operation.type === "messages_read_recent" || operation.type === "sms_latest_sender" || operation.type === "messages_read_selected") &&
+        asksOnlyElsewhere(turn.ownerText)) {
+      return coached("The owner named another message source. Use that source or explain why you cannot read it. Do not request phone texts as a fallback.")
+    }
     if (operation.type === "sms_latest_sender") return senderRead(turn, asked)
     if (operation.type === "messages_read_recent") return recentTexts(operation, turn, asked)
     if (deletesConversation(operation, turn.ownerText)) return refused(threadDeleteRefused)

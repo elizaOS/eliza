@@ -15,7 +15,12 @@ interface PhoneRecord {
 
 const asking = /^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:(?:(?:can|could|would|will)\s+you|please)\s+(?:please\s+)?)?(?:summari[sz]e|recap|read|check|list|show|tell\s+me|go\s+through|catch\s+me\s+up|who|what(?:['’]s)?|when|which|did|do|does|have|has|had|how\s+many|any|were|are|is|was)\b/i
 const owners = /\b(?:my|me|i|received|unread|new|missed|recent|latest|last|today|yesterday|tonight|this\s+(?:morning|week)|from)\b/i
-const elsewhere = /\b(?:slack|telegram|e-?mails?|mail|gmail|inbox|discord|whatsapp|signal|dms?|channels?|voicemails?|notes?)\b/i
+const otherInbox = /\b(?:slack(?:bot)?|telegram|e-?mails?|mail|gmail|inbox|discord|whatsapp|signal|dms?|channels?)\b/i
+const elsewhere = /\b(?:voicemails?|notes?)\b/i
+
+export function asksOnlyElsewhere(request: string): boolean {
+  return otherInbox.test(request) && !/\b(?:sms|mms)\b/i.test(request)
+}
 const sendStatus = /(?:^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:did|was|were|has|have|is|are)\b|\b(?:whether|if)\b).*\b(?:sent|send|deliver(?:ed|y)?|went\s+through|go(?:ne)?\s+through)\b/i
 const toTheAgent = /\b(?:did|have|has|had)\s+you\b/i
 
@@ -25,7 +30,7 @@ const records: readonly PhoneRecord[] = [
 ]
 
 function asksAbout(request: string, { verbs, nouns, unless }: PhoneRecord): boolean {
-  return asking.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
+  return asking.test(request) && !otherInbox.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
 }
 
 function operationType(params: Record<string, unknown>): string {
