@@ -3,7 +3,7 @@ import { ModelType, parseJsonModelRecord, type ActionParameterSchema, type IAgen
 import {
   readResult, type DeviceOperation,
 } from "@elizaos/agent"
-import type { DeviceProposalFamily, DeviceTurn, EarlierRequest, Grounding, NegotiatedDevice, ProposalForm, ProposalText, ReadContinuation } from "@elizaos/agent-host"
+import type { DeviceProposalFamily, DeviceTurn, EarlierRequest, Grounding, NegotiatedDevice, PendingRequest, ProposalForm, ProposalText, ReadContinuation } from "@elizaos/agent-host"
 import { createEndMs, createLength, longestLengthMinutes } from "../../gen/calendar__actions.effect.vibe"
 import { availabilityWindowed } from "../../gen/calendar__availability.effect.vibe"
 import { statedClockCheck } from "../../gen/calendar__readClock.effect.vibe"
@@ -602,7 +602,11 @@ effect function continueCalendar(runtime: IAgentRuntime, read: EarlierRequest, o
   }
 }
 
-function proposedCalendarText(operation: DeviceOperation): ProposalText | undefined {
+function proposedCalendarText(operation: DeviceOperation, pending: PendingRequest): ProposalText | undefined {
+  if (operation.type === "calendar_create_local") {
+    const title = operation.fields.title === undefined ? "" : ` “${operation.fields.title}”`
+    return { forOwner: pending.direct ? `Opening a new event${title} in Calendar.` : `Open a new event draft${title} in Calendar?` }
+  }
   const review = reviewSentence(operation)
   return review === undefined ? undefined : { forOwner: review }
 }
@@ -612,7 +616,6 @@ function reviewSentence(operation: DeviceOperation): string | undefined {
     case "calendar_read_next": return "Checking your phone's calendar."
     case "calendar_read_day": return "Checking your phone's calendar."
     case "calendar_edit_local": return "Finding that event in Calendar on your phone."
-    case "calendar_create_local": return operation.fields.title === undefined ? "Opening a new event in Calendar." : `Opening a new event “${operation.fields.title}” in Calendar.`
     case "calendar_create": return `Review the new event “${operation.fields.title}” on your phone before it is saved.`
     case "calendar_read_selected": return "Share the selected event on your phone to continue. Nothing has changed yet."
     case "calendar_update": return `Review the change to “${operation.fields.title}” on your phone. Nothing has changed yet.`
