@@ -1,0 +1,10 @@
+// spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"
+import { assert, it } from "@effect/vitest"
+import { guestAddresses } from "../src/plugin/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = { attendees: [{ self: false, email: "  " }, { self: false, email: " A@x " }, { self: true, email: "me@x" }] }
+    assert.deepStrictEqual(guestAddresses(event as never), ["a@x"])
+  })
+})
