@@ -5,10 +5,11 @@ import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, fetchRemoteMedia } from "./fetc
 
 export { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES }
 
+const mimeShape = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u
+
 export function contentTypeForMime(mime?: string | null): ContentType {
   const m = (mime ?? "").split(";")[0].trim().toLowerCase()
-  const subtype = m.split("/")[1]?.trim()
-  if (!subtype) return "document"
+  if (!mimeShape.test(m)) return "document"
   if (m.startsWith("image/")) return "image"
   if (m.startsWith("video/")) return "video"
   if (m.startsWith("audio/")) return "audio"
@@ -58,13 +59,13 @@ export function toMedia(
   }
   if (raw.title?.trim()) media.title = raw.title.trim()
   if (raw.description?.trim()) media.description = raw.description.trim()
-  if (raw.text?.trim()) media.text = raw.text.trim()
+  if (raw.text?.trim()) media.text = raw.text
   if (raw.fileName?.trim()) media.filename = raw.fileName.trim()
   if (typeof raw.size === "number" && Number.isSafeInteger(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
   const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
-  if (normalizedMime && normalizedMime.split("/")[1]?.trim()) media.mimeType = normalizedMime
+  if (normalizedMime && mimeShape.test(normalizedMime)) media.mimeType = normalizedMime
   return media
 }
 
