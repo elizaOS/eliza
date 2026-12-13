@@ -574,8 +574,12 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
   }, { taskId: task.taskId, ...(change.trigger.kind === "once" ? { dueAt: change.trigger.atIso } : {}) })
 }
 
+export function reminderTargetName(target: unknown): string {
+  return typeof target === "string" ? visibleText(target) ?? "" : ""
+}
+
 export effect function renameReminder(target: unknown, title: unknown, messageId: string) {
-  const named = typeof target === "string" ? target.trim() : ""
+  const named = reminderTargetName(target)
   const renamed = typeof title === "string" ? visibleText(title) ?? "" : ""
   const matches = named === "" ? [] : try namedReminders(named)
   const at = try (try Facts).now()
@@ -630,7 +634,7 @@ export effect function setReminderIntensity(intensity: unknown, target: unknown,
   if (chosen === undefined) {
     return { success: false, text: "I need to know whether you want reminders minimal, normal, persistent, or high priority only.", data: { outcome: "REMINDER_INTENSITY_MISSING" } } satisfies ActionResult
   }
-  const named = typeof target === "string" && target.trim() !== "" ? target : undefined
+  const named = reminderTargetName(target) || undefined
   if (named === undefined) return try changeIntensity(chosen, { kind: "owner" }, request.messageId)
   const matches = try namedReminders(named)
   if (matches.length === 1) return try changeIntensity(chosen, { kind: "reminder", task: matches[0] }, request.messageId)
