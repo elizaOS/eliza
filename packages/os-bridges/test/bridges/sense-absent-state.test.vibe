@@ -6,4 +6,5 @@ it.effect("a not-installed listener reporting OFF is still absent (spec/os/voice
   effect {
     assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", state: "OFF", listening: false, microphoneOpen: false }), { available: false, reason: "not-installed" })
     assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", state: "LISTENING", listening: false, microphoneOpen: false }), { available: false })
+    assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", state: " off ", listening: false, microphoneOpen: false }), { available: false, reason: "not-installed" })
   })

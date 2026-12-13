@@ -65,7 +65,7 @@ function listenerState(value: unknown): ListenerState | undefined {
 }
 
 function absentListener(value: Readonly<Record<string, unknown>>): boolean {
-  return value.available === false && value.reason === "not-installed" && (value.state === undefined || value.state === "OFF")
+  return value.available === false && value.reason === "not-installed" && (value.state === undefined || (typeof value.state === "string" && value.state.trim().toUpperCase() === "OFF"))
     && (value.listening === undefined || value.listening === false) && (value.microphoneOpen === undefined || value.microphoneOpen === false)
 }
 
