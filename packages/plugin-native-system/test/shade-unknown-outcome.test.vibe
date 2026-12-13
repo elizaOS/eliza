@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { SystemSurfaceRefused, showNativeNotificationShade, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("a shade reply naming no outcome is refused", effect () => {
+  const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+  let reply = { status: "banana" }
+  const device = { openNotificationShade: async () => reply }
+  const refused = showNativeNotificationShade(authority, device as never) catch (error) => error instanceof SystemSurfaceRefused ? "refused" : "unexpected"
+  reply = { status: "opened" }
+  const shown = try showNativeNotificationShade(authority, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(shown.result.status, "opened")
+  })
+})

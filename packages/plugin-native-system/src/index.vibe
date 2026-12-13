@@ -113,6 +113,10 @@ export effect function showNativeNotificationShade(
 ) {
   try requireSystemSurface(authority, "ShowNotificationShade")
   const result = try tryPromise(() => device.openNotificationShade())
+  const outcomes: readonly string[] = ["opened", "standalone", "permission-missing", "unsupported", "not-in-front"]
+  if (!outcomes.includes(result.status)) {
+    throw new SystemSurfaceRefused({ operation: "ShowNotificationShade", authority })
+  }
   return { result, handoff: isSystemHandoff("ShowNotificationShade") }
 }
 
