@@ -32,12 +32,16 @@ export const BundleManifest = Schema.Struct({
   actions: Schema.Array(Action),
   profiles: Schema.optionalKey(ProfileGroups),
 }).check(Schema.makeFilter((manifest) =>
-  new Set(manifest.packages.map(({name,version,sha256}) => JSON.stringify([name,version,sha256]))).size === manifest.packages.length
+  bundlePackageProblem(manifest.packages) === undefined
   && new Set(manifest.plugins).size === manifest.plugins.length
   && !manifest.plugins.includes(manifest.productPlugin ?? "")
   && new Set(manifest.actions.map(({ name }) => name)).size === manifest.actions.length
   && manifest.actions.every(({ umbrella }) => umbrella === undefined || manifest.actions.some((entry) => entry.name === umbrella && entry.umbrella === undefined))
   && (manifest.profiles === undefined || profilesWellFormed(groupLists(manifest.profiles), [...manifest.plugins]))))
+
+export function bundlePackageProblem(packages: ReadonlyArray<{ readonly name: string }>): string | undefined {
+  return new Set(packages.map((entry) => entry.name)).size === packages.length ? undefined : "the bundle names one package twice"
+}
 
 export function groupLists(groups: ProfileGroups) {
   return { core: [...groups.core], views: [...groups.views], aospOnly: [...groups.aospOnly], optional: [...groups.optional] }

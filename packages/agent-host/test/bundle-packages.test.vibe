@@ -1,0 +1,8 @@
+// spec/agent/plugins/bundle.md, "A manifest is read only for its own bundle bytes and only when it is one a build could write"
+import { assert, it } from "@effect/vitest"
+import { bundlePackageProblem } from "../src/bundle/manifest.schema.vibe"
+
+it("a manifest naming one package at two versions is refused and distinct packages are read (spec/agent/plugins/bundle.md, 'A manifest is read only for its own bundle bytes and only when it is one a build could write')", () => {
+    assert.strictEqual(bundlePackageProblem([{ name: "a" }, { name: "b" }]), undefined)
+    assert.isTrue(bundlePackageProblem([{ name: "a" }, { name: "a" }]) !== undefined)
+})
