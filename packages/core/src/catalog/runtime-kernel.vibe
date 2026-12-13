@@ -3,13 +3,14 @@ import { z } from "zod"
 import { Foreign, thrown } from "../edge.vibe"
 import { type RegistryKind, registryEntrySchema } from "./schema.vibe"
 
-const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+const PACKAGE_NAME_RE = /^(?:@[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?\/)?[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/
 
 export function isValidRegistryPackageName(value: unknown): value is string {
   return (
     typeof value === "string"
     && value.length <= 214
     && PACKAGE_NAME_RE.test(value)
+    && !value.includes("..")
   )
 }
 

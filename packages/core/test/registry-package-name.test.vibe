@@ -1,0 +1,12 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { isValidRegistryPackageName } from "../src/catalog/runtime-kernel.vibe"
+
+it.effect("a package name ending in punctuation or doubling a dot is not a name (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () =>
+  effect {
+    assert.isTrue(isValidRegistryPackageName("@elizaos/plugin-chat"))
+    assert.isTrue(isValidRegistryPackageName("chat"))
+    assert.isFalse(isValidRegistryPackageName("a..b"))
+    assert.isFalse(isValidRegistryPackageName("a."))
+    assert.isFalse(isValidRegistryPackageName("@scope/a-"))
+  })
