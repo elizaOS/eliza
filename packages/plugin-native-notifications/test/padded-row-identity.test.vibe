@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+it.effect("a mirrored row named past padding is listed and counted once", effect () => {
+  const row = { id: " n1 ", revision: " r1 ", source: "external", appLabel: "ChatApp", title: "One", text: "hi", at: 1, clearable: true, canOpen: true }
+  const device = {
+    mirrorStatus: async () => ({ revision: "m1", enabled: true, accessGranted: true, connected: true, paused: false, history: true, historyUnavailable: false, apps: [{ packageName: "com.chat", label: "ChatApp", preview: true, available: true }] }),
+    list: async () => ({ items: [row, { ...row, id: "n1", revision: "r1" }, { ...row, id: "  ", revision: "r2" }, { ...row, id: "n2", revision: "r2", title: "Two" }], scope: "owner" }),
+  }
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(listed.items.map((item) => item.id), ["n1", "n2"])
+    assert.strictEqual(listed.totalRows, 2)
+  })
+})
