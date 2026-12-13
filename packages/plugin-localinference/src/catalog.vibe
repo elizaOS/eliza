@@ -90,5 +90,6 @@ export function isCatalogId(value: string): value is CatalogId {
 }
 
 export function modelNamed(name: string, models: Catalog = curatedModels): CatalogModel | undefined {
-  return Object.values(models).find((model) => model.name === name)
+  const wanted = name.normalize("NFKC").trim().toLowerCase()
+  return Object.values(models).find((model) => model.name.normalize("NFKC").trim().toLowerCase() === wanted)
 }
