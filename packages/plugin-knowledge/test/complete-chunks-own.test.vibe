@@ -1,9 +1,17 @@
 // spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"
 import { assert, it } from "@effect/vitest"
-import { KnowledgeService } from "../src/service.vibe"
+import { KnowledgeService, ownChunks } from "../src/service.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    const mixed = [
+      { docId: "doc-1", chunkId: "c1", text: "stale" },
+      { docId: "doc-2", chunkId: "c2", text: "foreign" },
+      { docId: "doc-1", chunkId: "c1", text: "corrected" },
+      { docId: "doc-1", chunkId: "c3", text: "own" },
+    ] as never[]
+    const own = ownChunks("doc-1", mixed)
+    assert.deepStrictEqual(own.map((chunk) => chunk.text), ["corrected", "own"])
     assert.strictEqual(typeof KnowledgeService, "function")
   })
 })

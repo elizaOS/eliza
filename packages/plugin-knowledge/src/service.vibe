@@ -160,6 +160,12 @@ function normalizeAudience(scope: DocumentScope, audience: readonly string[] | u
   return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
 }
 
+export function ownChunks(docId: string, chunks: readonly KnowledgeChunk[]): KnowledgeChunk[] {
+  const byId = new Map<string, KnowledgeChunk>()
+  for (const chunk of chunks) if (chunk.docId === docId) byId.set(chunk.chunkId, chunk)
+  return [...byId.values()]
+}
+
 export class KnowledgeService extends Service {
   static override readonly serviceType = knowledgeDocumentService.instance.key
   static override readonly allowsMultiple = knowledgeDocumentService.instance.allowsMultiple
@@ -333,12 +339,7 @@ export class KnowledgeService extends Service {
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
       const current = try machine.get()
-      const seen = new Set<string>()
-      const own = chunks.filter((chunk) => {
-        if (chunk.docId !== docId || seen.has(chunk.chunkId)) return false
-        seen.add(chunk.chunkId)
-        return true
-      })
+      const own = ownChunks(docId, chunks)
       if (current.doc.documentState === "IndexingDocument") {
         try this.writePayload(docId, payload.content, own)
       }
