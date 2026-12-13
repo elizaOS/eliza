@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "The assistant is given the open event only while it shows, and the day shown only on a plain, current day"
+import { assert, it } from "@effect/vitest"
+import { sameSubject } from "../src/screen/subject.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const a = { day: 1, event: { kind: "canonical-calendar-event", id: "e1", revision: "r1" } } as const
+    const b = { day: 1, event: { revision: "r1", id: "e1", kind: "canonical-calendar-event" } } as const
+    assert.strictEqual(sameSubject(a as never, b as never), true)
+  })
+})

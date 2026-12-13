@@ -27,7 +27,10 @@ export function subjectDay(day: number): string {
 }
 
 export function sameSubject(a: CalendarSubject, b: CalendarSubject): boolean {
-  return a.day === b.day && JSON.stringify(a.event) === JSON.stringify(b.event)
+  if (a.day !== b.day) return false
+  if (a.event === undefined || b.event === undefined) return a.event === b.event
+  if (a.event.kind !== b.event.kind || a.event.id !== b.event.id || a.event.revision !== b.event.revision) return false
+  return a.event.kind === "canonical-calendar-event" || (b.event.kind !== "canonical-calendar-event" && a.event.accountId === b.event.accountId && a.event.sourceRevision === b.event.sourceRevision)
 }
 
 export interface Inspections {
