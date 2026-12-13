@@ -1,0 +1,13 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { nextOccurrence, occurrencesOn } from "../src/when.vibe"
+
+it.effect("a one-off occurrence needs a whole finite instant", effect () => {
+  const now = Date.UTC(2026, 0, 1, 12, 0, 0)
+  try Effect.try(() => {
+    assert.strictEqual(nextOccurrence({ kind: "once", at: Number.POSITIVE_INFINITY }, now, () => undefined), undefined)
+    assert.strictEqual(nextOccurrence({ kind: "once", at: now + 0.5 }, now, () => undefined), undefined)
+    assert.strictEqual(nextOccurrence({ kind: "once", at: now + 1000 }, now, () => undefined), now + 1000)
+    assert.deepStrictEqual(occurrencesOn({ kind: "once", at: now + 0.5 }, "2026-01-01", "UTC", () => undefined).times, [])
+  })
+})

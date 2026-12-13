@@ -66,7 +66,7 @@ function following(nextCron: NextCron, expression: string, after: number, timeZo
 export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCron): number | undefined {
   switch (schedule.kind) {
     case "cron": return following(nextCron, schedule.expression, now, schedule.timeZone)
-    case "once": return schedule.at > now ? schedule.at : undefined
+    case "once": return Number.isSafeInteger(schedule.at) && schedule.at > now ? schedule.at : undefined
     case "event":
     case "manual": return undefined
   }
@@ -84,7 +84,7 @@ function civilDayBounds(day: string, timeZone: string): { readonly start: number
 }
 
 export function occurrencesOn(schedule: Schedule, day: string, ownerZone: string, nextCron: NextCron): DayOccurrences {
-  if (schedule.kind === "once") return { times: localDay(schedule.at, ownerZone) === day ? [schedule.at] : [], more: false }
+  if (schedule.kind === "once") return { times: Number.isSafeInteger(schedule.at) && localDay(schedule.at, ownerZone) === day ? [schedule.at] : [], more: false }
   if (schedule.kind !== "cron") return { times: [], more: false }
   const bounds = civilDayBounds(day, ownerZone)
   if (bounds === undefined) return { times: [], more: false }
