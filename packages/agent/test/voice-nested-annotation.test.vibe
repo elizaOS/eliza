@@ -8,4 +8,6 @@ it.effect("a nested annotation is still only an annotation (spec/agent/voice/ses
     assert.isTrue(isNonSpeechVoiceTranscript("(whisper (quietly))"))
     assert.deepStrictEqual(spokenWordsOf("[laugh [softly]] hello"), ["hello"])
     assert.isFalse(isNonSpeechVoiceTranscript("[laugh] hello"))
+    assert.isTrue(isNonSpeechVoiceTranscript("[sound [inner] continues]"))
+    assert.deepStrictEqual(spokenWordsOf("[sound [inner] continues] hello"), ["hello"])
   })

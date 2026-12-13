@@ -29,13 +29,24 @@ export function wordsOf(text: string): string[] {
 }
 
 function withoutAnnotations(text: string): string {
-  let rest = text
-  for (let pass = 0; pass < 8; pass += 1) {
-    const next = rest.replace(annotation, " ")
-    if (next === rest) break
-    rest = next
+  const rest = text.replace(/\*[^*]*\*|[♪♫][^♪♫]*[♪♫]?/g, " ")
+  const stack: string[] = []
+  let out = ""
+  for (const char of rest) {
+    const top = stack.at(-1)
+    if (top !== undefined) {
+      if (char === "[" || char === "(") stack.push(char)
+      else if ((top === "[" && char === "]") || (top === "(" && char === ")")) stack.pop()
+      continue
+    }
+    if (char === "[" || char === "(") {
+      stack.push(char)
+      out += " "
+      continue
+    }
+    out += char
   }
-  return rest.replace(/[\])}]/g, " ")
+  return out.replace(/[\])}]/g, " ")
 }
 
 export function spokenWordsOf(text: string): string[] {
