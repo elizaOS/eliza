@@ -5,5 +5,8 @@ import { evaluateTrigger } from "../src/index.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(evaluateTrigger({ kind: "once", atMs: Number.POSITIVE_INFINITY }, 0).nextFireAtMs, null)
+    assert.strictEqual(evaluateTrigger({ kind: "relative_to_anchor", anchorTimeMs: 1000, offsetMs: Number.POSITIVE_INFINITY } as never, 0).nextFireAtMs, null)
+    assert.strictEqual(evaluateTrigger({ kind: "during_window", windowStartMs: Number.POSITIVE_INFINITY } as never, 0).nextFireAtMs, null)
+    assert.strictEqual(evaluateTrigger({ kind: "once", atMs: 5000 }, 0).nextFireAtMs, 5000)
   })
 })
