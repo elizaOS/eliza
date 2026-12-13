@@ -107,14 +107,19 @@ export effect function insertPlanCommand(tx: Tx, row: PlanCommandRecord, now: nu
   )
 }
 
+export function savedCommandRow(rows: ReadonlyArray<unknown>, commandId: string): void {
+  if (rows.length !== 1) throw new RowCorrupt({ table: "subscription_commands", key: commandId, cause: "plan command save named no single row" })
+}
+
 export effect function savePlanCommand(tx: Tx, row: PlanCommandRecord, now: number) {
   const view = planCommandView(row, now)
-  try tx.query(
-    "UPDATE subscription_commands SET state=$2, revision=revision+1, status=$3, result_revision=$4, updated_at=$5, stripe_invoice_id=$6, stripe_request_id=$7, stripe_schedule_binding=$8, stripe_schedule_attach_origin=$9, stripe_schedule_configure_origin=$10 WHERE key=$1",
+  const written = try tx.query(
+    "UPDATE subscription_commands SET state=$2, revision=revision+1, status=$3, result_revision=$4, updated_at=$5, stripe_invoice_id=$6, stripe_request_id=$7, stripe_schedule_binding=$8, stripe_schedule_attach_origin=$9, stripe_schedule_configure_origin=$10 WHERE key=$1 RETURNING key",
     [view.commandId, JSON.stringify(row.command), view.status, view.resultRevision, now, row.origin?.invoiceId ?? null, row.origin?.requestId ?? null,
       row.schedule === undefined ? null : JSON.stringify(row.schedule), row.attachOrigin === undefined ? null : JSON.stringify(row.attachOrigin),
       row.configureOrigin === undefined ? null : JSON.stringify(row.configureOrigin)]
   )
+  savedCommandRow(written, view.commandId)
 }
 
 export function newPlanReview(now: number) {

@@ -1,0 +1,12 @@
+// spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"
+import { assert, it } from "@effect/vitest"
+import { savedCommandRow } from "../src/billing/plan-command-state.vibe"
+
+it("a save landing on no row or two rows is corrupt, and one row stands (spec/cloud/billing/subscriptionCommands.md, 'Story: Change or cancel my plan without paying twice')", () => {
+    savedCommandRow([{ key: "cmd-1" }], "cmd-1")
+    let failed = 0
+    for (const rows of [[], [{ key: "a" }, { key: "b" }]]) {
+      try { savedCommandRow(rows, "cmd-1") } catch { failed += 1 }
+    }
+    assert.strictEqual(failed, 2)
+})
