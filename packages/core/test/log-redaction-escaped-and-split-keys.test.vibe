@@ -38,6 +38,9 @@ describe('Log and tool text redaction for underscore/split/spaced keys and neste
       { input: '{"sessionToken": "camel session token 987654"}', secretFragment: "camel se" },
       { input: '{"csrfToken": "camel csrf token 987654"}', secretFragment: "camel cs" },
       { input: '{"cookie": "sid=secret_cookie_987654; HttpOnly"}', secretFragment: "secret_c" },
+      { input: `posted ${["whsec", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("")} today`, secretFragment: "KlMnOpQrSt" },
+      { input: `posted ${["xai", "-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("")} today`, secretFragment: "KlMnOpQrSt" },
+      { input: `posted ${["fw", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("")} today`, secretFragment: "KlMnOpQrSt" },
       { input: "my_app_prod_eu_west_1_db_primary_admin_password=SECRET9SEG1_987654", secretFragment: "SECRET9S" },
       { input: "a_b_c_d_e_f_g_h_i_j_api_key=SECRET10SEG_987654", secretFragment: "SECRET10" },
       { input: "My_App_Prod_Eu_West_1_Db_Primary_Admin_Password=SECRETMIX9_987654", secretFragment: "SECRETMI" },
@@ -55,6 +58,9 @@ describe('Log and tool text redaction for underscore/split/spaced keys and neste
         redactedLog.includes(secretFragment),
         `redactSensitiveLogText leaked ${secretFragment} in ${input} -> ${redactedLog}`,
       )
+    }
+    for (const short of ["posted whsec_short today", "posted xai-short today", "posted fw_1234567890 today"]) {
+      assert.strictEqual(redactSensitiveLogText(short), short)
     }
   })
 
