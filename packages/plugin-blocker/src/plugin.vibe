@@ -38,14 +38,15 @@ function resolveOwnerId(runtime: IAgentRuntime, message: Memory): { readonly own
 }
 
 function describeBlock(label: string, block: FocusBlock): string {
+  const targets = block.targets.map((target) => target.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()).join(", ")
   if (block.phase === "Blocking") {
-    return `- ${label}: active (${block.targets.join(", ")}, generation ${block.generation})`
+    return `- ${label}: active (${targets}, generation ${block.generation})`
   }
   if (block.phase === "BlockFailed") {
-    return `- ${label}: failed (${block.targets.join(", ")}, generation ${block.generation})`
+    return `- ${label}: failed (${targets}, generation ${block.generation})`
   }
   if (block.phase === "ApplyingBlock" || block.phase === "ClearingBlock") {
-    return `- ${label}: ${block.phase} (${block.targets.join(", ")}, generation ${block.generation})`
+    return `- ${label}: ${block.phase} (${targets}, generation ${block.generation})`
   }
   return `- ${label}: idle`
 }
