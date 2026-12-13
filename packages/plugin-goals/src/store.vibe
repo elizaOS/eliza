@@ -108,7 +108,13 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       const existing = try readRows(row.ownerId)
       const known = [...new Set(existing.map((goal) => goal.goalId))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
-      try writeRows(row.ownerId, [...existing, row])
+      const seen = new Set<string>()
+      const unique = existing.filter((goal) => {
+        if (seen.has(goal.goalId)) return false
+        seen.add(goal.goalId)
+        return true
+      })
+      try writeRows(row.ownerId, [...unique, row])
       return true
     }),
     upsertGoal: (row) => serialize(effect {
