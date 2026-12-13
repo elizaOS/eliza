@@ -4,7 +4,7 @@ import { scrubToolRecord, toolRecordHolds } from "../src/conversation/tool-recor
 
 it.effect("a scrubbed tool record keeps no copy of the text in its names (spec/agent/conversation/conversations.md, 'Story: Fork a conversation at a message without changing the original')", effect () => {
   const stored = {
-    steps: [{ action: "LOOKUP", args: [["secret-token-123", "ok"], ["nested", { "secret-token-123": 1 }]], outcome: "ok" }],
+    steps: [{ action: "LOOKUP", args: [["secret-token-123", "ok"], ["nested", { "secret-token-123": 1 }]], outcome: "RecordedDone" }],
     more: 0,
     transcript: [{
       content: null,
