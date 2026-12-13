@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { requestedTargets } from "../src/focus.vibe"
+
+it.effect("each requested app is named once however its case is written", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      requestedTargets("ApplicationBlock", ["Com.Slack", "com.slack", " com.whatsapp "]),
+      ["Com.Slack", "com.whatsapp"],
+    )
+    assert.deepStrictEqual(requestedTargets("WebsiteBlock", ["Social.Example", "social.example"]), ["social.example"])
+  })
+})

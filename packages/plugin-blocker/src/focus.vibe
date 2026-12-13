@@ -60,8 +60,15 @@ function canonicalWebsiteDomain(target: string): string {
   return host.replace(/:\d+$/u, "").replace(/\.$/u, "")
 }
 
-function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
-  return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()).filter((target) => target !== ""))]
+export function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
+  const seen = new Set<string>()
+  return targets.flatMap((target) => {
+    const cleaned = blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()
+    const key = cleaned.toLowerCase()
+    if (cleaned === "" || seen.has(key)) return []
+    seen.add(key)
+    return [cleaned]
+  })
 }
 
 function asInstalled(requested: readonly string[], installedIds: readonly string[]): readonly string[] {
