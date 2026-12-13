@@ -768,10 +768,17 @@ function collectLlmCalls(
   steps: readonly TrajectoryStepRecord[],
 ): TrajectoryLlmCallRecord[] {
   const direct = Array.isArray(input.llmCalls) ? input.llmCalls : []
+  const seen = new Set<string>()
   return [
     ...(direct as TrajectoryLlmCallRecord[]),
     ...steps.flatMap((step) => step.llmCalls ?? []),
-  ]
+  ].filter((call) => {
+    const id = readString(call.callId)
+    if (id === undefined) return true
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
 }
 
 function collectProviderAccesses(

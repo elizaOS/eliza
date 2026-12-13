@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { trajectoryToPlaintext } from "../src/activity-plaintext.vibe"
+
+it.effect("a call listed directly and on its step is one call (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const call = { callId: "a", purpose: "plan" }
+    const text = trajectoryToPlaintext({ id: "t1", status: "done", llmCalls: [call], steps: [{ llmCalls: [call] }] } as never)
+    assert.strictEqual(text.includes("llm calls: 1"), true)
+  })
