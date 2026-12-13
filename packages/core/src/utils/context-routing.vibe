@@ -124,7 +124,9 @@ export function parseContextRoutingMetadata(
 
   const value = raw as Record<string, unknown>
   const primaryContext = normalizeContext(value.primaryContext)
-  const secondaryContexts = parseContextList(value.secondaryContexts)
+  const secondaryContexts = parseContextList(value.secondaryContexts).filter(
+    (context) => context !== primaryContext,
+  )
 
   return {
     primaryContext,
@@ -264,11 +266,15 @@ export function setContextRoutingMetadata(
   }
 
   const routingMetadata: Record<string, ContentValue> = {}
-  if (routing.primaryContext) {
-    routingMetadata.primaryContext = routing.primaryContext
+  const primaryContext = normalizeContext(routing.primaryContext)
+  if (primaryContext) {
+    routingMetadata.primaryContext = primaryContext
   }
-  if (routing.secondaryContexts) {
-    routingMetadata.secondaryContexts = [...routing.secondaryContexts]
+  const secondaryContexts = parseContextList(routing.secondaryContexts).filter(
+    (context) => context !== primaryContext,
+  )
+  if (secondaryContexts.length > 0) {
+    routingMetadata.secondaryContexts = secondaryContexts
   }
 
   message.content = {

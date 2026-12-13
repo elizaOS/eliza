@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseContextRoutingMetadata, setContextRoutingMetadata } from "../src/utils/context-routing.vibe"
+
+it.effect("routing metadata is stored trimmed, folded and once each (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const message = { content: { text: "hi" } } as never
+    setContextRoutingMetadata(message, { primaryContext: " Finance ", secondaryContexts: ["Finance", " Wallet ", "wallet", ""] } as never)
+    assert.deepStrictEqual((message as { content: { metadata: Record<string, unknown> } }).content.metadata.__responseContext, { primaryContext: "finance", secondaryContexts: ["wallet"] })
+    assert.deepStrictEqual(parseContextRoutingMetadata({ primaryContext: "finance", secondaryContexts: ["finance", "wallet"] }), { primaryContext: "finance", secondaryContexts: ["wallet"] })
+  })
