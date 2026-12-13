@@ -1,0 +1,24 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, it } from "@effect/vitest"
+import { resolveGuestRpcUrl } from "../src/sandbox.vibe"
+
+module node {
+  export function withRpcEnv<T>(value: string | undefined, run: () => T): T {
+    const prior = process.env.COMPUTERUSE_SANDBOX_RPC_URL
+    if (value === undefined) delete process.env.COMPUTERUSE_SANDBOX_RPC_URL
+    else process.env.COMPUTERUSE_SANDBOX_RPC_URL = value
+    try {
+      return run()
+    } finally {
+      if (prior === undefined) delete process.env.COMPUTERUSE_SANDBOX_RPC_URL
+      else process.env.COMPUTERUSE_SANDBOX_RPC_URL = prior
+    }
+  }
+}
+import { withRpcEnv } from node
+
+it('a blank-rendering sandbox rpc url reads as unset (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
+  assert.strictEqual(withRpcEnv("https://guest.example/rpc", () => resolveGuestRpcUrl("\u200b\u1160")), "https://guest.example/rpc")
+  assert.strictEqual(withRpcEnv("\u2800\uFFA0", () => resolveGuestRpcUrl()), "http://127.0.0.1:8765/rpc")
+  assert.strictEqual(withRpcEnv(undefined, () => resolveGuestRpcUrl(" https://guest.example/rpc ")), "https://guest.example/rpc")
+})
