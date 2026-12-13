@@ -1,0 +1,9 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { portalConfigurationProblem } from "../src/billing/invoices.vibe"
+
+it("a traversal configuration id is refused and a plain id is named (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(portalConfigurationProblem("bpc_123"), undefined)
+    assert.isTrue(portalConfigurationProblem("../sessions") !== undefined)
+    assert.isTrue(portalConfigurationProblem("") !== undefined)
+})

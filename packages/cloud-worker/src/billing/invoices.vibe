@@ -276,15 +276,20 @@ effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(Pro
   return undefined
 }
 
+export function portalConfigurationProblem(id: string): string | undefined {
+  return /^[A-Za-z0-9_]{1,128}$/.test(id) ? undefined : "the portal configuration names no configuration"
+}
+
 effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   const deployment = try Deployment
   const livemode = deployment.environment === "production"
   const found = try ownedConfiguration()
+  if (found !== undefined && portalConfigurationProblem(found.id) !== undefined) throw new ProviderFailed({ path: "/v1/billing_portal/configurations", status: 200 })
   const configuration = found === undefined
     ? try provider({ method: "POST", path: "/v1/billing_portal/configurations", params: lockedPortal, idempotencyKey: `portal-configuration-${portalConfigurationVersion}-${deployment.environment}` }, PortalConfiguration)
     : portalLocked(found, livemode) ? found
     : try provider({ method: "POST", path: `/v1/billing_portal/configurations/${found.id}`, params: lockedPortal }, PortalConfiguration)
-  if (!portalLocked(configuration, livemode)) throw new ProviderFailed({ path: "/v1/billing_portal/configurations", status: 200 })
+  if (!portalLocked(configuration, livemode) || portalConfigurationProblem(configuration.id) !== undefined) throw new ProviderFailed({ path: "/v1/billing_portal/configurations", status: 200 })
   return configuration.id
 }
 
