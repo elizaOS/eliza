@@ -1,0 +1,10 @@
+// spec/agent/plugins/bundle.md, "A manifest is read only for its own bundle bytes and only when it is one a build could write"
+import { assert, it } from "@effect/vitest"
+import { readManifest } from "../src/bundle/manifest.schema.vibe"
+
+it("a manifest carrying one package at two versions is refused (spec/agent/plugins/bundle.md, 'A manifest is read only for its own bundle bytes and only when it is one a build could write')", () => {
+    const hex = "a".repeat(64)
+    const manifest = (packages: unknown) => JSON.stringify({ schema: 1, bundleSha256: hex, sourceCommit: "b".repeat(40), node: "26", schemaVersion: 1, packages, plugins: [], localInference: false, actions: [] })
+    assert.strictEqual(readManifest(manifest([{ name: "core", version: "1", sha256: hex }])).packages.length, 1)
+    assert.throws(() => readManifest(manifest([{ name: "core", version: "1", sha256: hex }, { name: "core", version: "2", sha256: "c".repeat(64) }])))
+})
