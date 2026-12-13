@@ -1,0 +1,10 @@
+// spec/meetings/index.md, "Capture begins only after disclosure and admission for the same session"
+import { assert, it } from "@effect/vitest"
+import { isZoomDomainUrl } from "../src/platforms.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isZoomDomainUrl("https://zoom.us.evil.example/j/1"), false)
+    assert.strictEqual(isZoomDomainUrl("https://us02web.zoom.us/j/1"), true)
+  })
+})
