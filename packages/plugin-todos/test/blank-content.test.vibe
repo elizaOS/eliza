@@ -1,0 +1,11 @@
+// spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/index.vibe"
+
+it.effect('a blank-rendering to-do text reads as unset (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
