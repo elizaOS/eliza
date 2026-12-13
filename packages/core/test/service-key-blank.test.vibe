@@ -1,0 +1,14 @@
+// spec/kinds/service.md, "A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs"
+import { assert, it } from "@effect/vitest"
+import { serviceContractKey, serviceOf, servicesOf } from "../src/kinds/service.vibe"
+
+it.effect("a blank service key looks nothing up and a padded key reads plainly (spec/kinds/service.md, 'A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs')", () =>
+  effect {
+    const holds = (found: unknown): found is object => typeof found === "object" && found !== null
+    let calls = 0
+    const runtime = { getService: () => { calls += 1; return {} }, getServicesByType: () => { calls += 1; return [{}] } }
+    assert.isNull(serviceOf(runtime, serviceContractKey("  ", holds)))
+    assert.deepStrictEqual(servicesOf(runtime, serviceContractKey("", holds)), [])
+    assert.strictEqual(calls, 0)
+    assert.strictEqual(serviceContractKey(" notes ", holds).key, "notes")
+  })
