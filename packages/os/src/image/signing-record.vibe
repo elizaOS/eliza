@@ -255,8 +255,10 @@ export function createdAtProblem(value: string | undefined): string | undefined 
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
   const date = new Date(Date.UTC(year!, month! - 1, day!, hour!, minute!, second!))
   const real = date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day && date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second
-  const offset = match[7] === "Z" ? 0 : Number(match[7]!.slice(1, 3)) * 60 + Number(match[7]!.slice(4, 6))
-  return real && offset <= 14 * 60 ? undefined : "The release record names no creation time"
+  const offsetHour = match[7] === "Z" ? 0 : Number(match[7]!.slice(1, 3))
+  const offsetMinute = match[7] === "Z" ? 0 : Number(match[7]!.slice(4, 6))
+  const offsetReal = offsetMinute <= 59 && offsetHour <= 14 && !(offsetHour === 14 && offsetMinute > 0)
+  return real && offsetReal ? undefined : "The release record names no creation time"
 }
 
 function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "history" | "release"): string[] {

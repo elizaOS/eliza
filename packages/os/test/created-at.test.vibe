@@ -8,4 +8,8 @@ it("an impossible creation date or offset is refused and a real instant is bound
     assert.isTrue(createdAtProblem("2026-02-30T00:00:00Z") !== undefined)
     assert.isTrue(createdAtProblem("2026-12-14T99:00:00Z") !== undefined)
     assert.isTrue(createdAtProblem("2026-12-14T00:00:00+99:00") !== undefined)
+    assert.isTrue(createdAtProblem("2026-12-14T00:00:00+05:99") !== undefined)
+    assert.isTrue(createdAtProblem("2026-12-14T00:00:00+13:60") !== undefined)
+    assert.strictEqual(createdAtProblem("2026-12-14T00:00:00+14:00"), undefined)
+    assert.isTrue(createdAtProblem("2026-12-14T00:00:00+14:01") !== undefined)
 })
