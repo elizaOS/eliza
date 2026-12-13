@@ -261,8 +261,8 @@ export class BrowserTabSession {
     if (navigation === undefined || navigation !== this.info(findTab)?.navigation) return undefined
     if (ticket === undefined || !Number.isSafeInteger(ticket) || ticket <= 0) return undefined
     if (reported === undefined || index === undefined || !Number.isSafeInteger(reported) || !Number.isSafeInteger(index)) return undefined
-    const count = Math.max(0, reported)
-    return { cleared: false, ticket, count, index: Math.max(0, Math.min(index, count)), done: event.done === true }
+    if (reported < 0 || index < 0 || (reported === 0 && index !== 0) || (reported > 0 && index >= reported)) return undefined
+    return { cleared: false, ticket, count: reported, index, done: event.done === true }
   }
 
   forget(ids: Iterable<string>): void {

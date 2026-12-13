@@ -1,0 +1,15 @@
+// spec/browser/screen/address.md, "Next and previous move between the matches there are"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.effect("a find index past the last match is refused (spec/browser/screen/address.md, 'Next and previous move between the matches there are')", () =>
+  effect {
+    const tabs = new BrowserTabSession({ session: "s1" })
+    try promise(() => tabs.ensure("t1", false, async () => undefined))
+    tabs.applyState({ session: "s1", id: "t1", sequence: 1, url: "https://example.test/a", navigation: "2", committed: true, loading: false, error: "" })
+    const find = (index: number, count: number) => tabs.findResult({ session: "s1", id: "t1", navigation: "2", ticket: 1, index, count, done: true }, "t1")
+    assert.deepStrictEqual(find(2, 3), { cleared: false, ticket: 1, count: 3, index: 2, done: true })
+    assert.strictEqual(find(3, 3), undefined)
+    assert.strictEqual(find(0, -1), undefined)
+    assert.deepStrictEqual(find(0, 0), { cleared: false, ticket: 1, count: 0, index: 0, done: true })
+  })
