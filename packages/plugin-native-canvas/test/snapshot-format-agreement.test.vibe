@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("a snapshot reply in another format than asked is refused", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  let reply = { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "jpeg" }
+  const port = { snapshot: async () => reply }
+  const refused = snapshotCanvas({ frame, canvasId: "drawing", options: { format: "png" } }, port as never) catch (error) => error instanceof CanvasOperationRefused ? "refused" : "unexpected"
+  reply = { ...reply, format: "png" }
+  const snap = try snapshotCanvas({ frame, canvasId: "drawing", options: { format: "png" } }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(snap.format, "png")
+  })
+})
