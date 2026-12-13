@@ -130,8 +130,19 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function distinctGateways(result: typeof DiscoveryResultSchema.Type) {
+  const seen = new Set<string>()
+  const gateways = result.gateways.flatMap((gateway) => {
+    const stableId = gateway.stableId.trim()
+    if (stableId === "" || gateway.host.trim() === "" || seen.has(stableId)) return []
+    seen.add(stableId)
+    return [{ ...gateway, stableId }]
+  })
+  return { ...result, gateways }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return distinctGateways(try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options)))
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +150,7 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return distinctGateways(try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways()))
 }
 
 export effect function observeGatewayEvents(

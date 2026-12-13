@@ -1,0 +1,12 @@
+// spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+import { assert, it } from "@effect/vitest"
+import { discoverGateways } from "../src/index.vibe"
+
+it.effect("each discovered gateway is listed once under its stable id", effect () => {
+  const gateway = { stableId: "gw-1", name: "Local", host: "127.0.0.1", port: 3000, tlsEnabled: false, isLocal: true }
+  const port = {
+    startDiscovery: async () => ({ status: "done", gateways: [gateway, { ...gateway, stableId: " gw-1 " }, { ...gateway, stableId: "gw-2", host: "  " }] }),
+  }
+  const found = try discoverGateways(undefined, port as never)
+  try Effect.try(() => assert.deepStrictEqual(found.gateways.map((entry) => entry.stableId), ["gw-1"]))
+})
