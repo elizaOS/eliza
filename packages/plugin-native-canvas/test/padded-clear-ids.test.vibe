@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { clearCanvas, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("clearing past padding clears the named layer", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const sent: string[] = []
+  const port = {
+    getLayers: async ({ canvasId }: { canvasId: string }) => {
+      sent.push(`layers:${canvasId}`)
+      return { layers: [{ id: " fg ", visible: true, opacity: 1, zIndex: 0 }] }
+    },
+    clear: async ({ canvasId, layerId }: { canvasId: string; layerId?: string }) => {
+      sent.push(`clear:${canvasId}:${layerId ?? "all"}`)
+    },
+  }
+  try clearCanvas({ frame, canvasId: " drawing ", layerId: " fg " }, port as never)
+  try Effect.try(() => assert.deepStrictEqual(sent, ["layers:drawing", "clear:drawing:fg"]))
+})
