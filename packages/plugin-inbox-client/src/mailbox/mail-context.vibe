@@ -57,12 +57,18 @@ export error MailContextRefused { reason: "unselected" | "too-large" | "changed"
 export const MAIL_CONTEXT_MAX_BYTES: number = handoffMaxBytes
 export const MAIL_CONTEXT_REVIEW_TTL_MS: number = handoffTtlMs
 
-export effect function reviewMailContext(source: MailContextSource, destination: MailContextDestination): ReviewedMailContext!MailContextRefused {
-  const copy = structuredClone({ source, destination })
-  const named = (value: string) => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== ""
-  const admitted = handoffReviewable({
+export function mailContextNamed(source: MailContextSource, destination: MailContextDestination): { sourceNamed: boolean; destinationNamed: boolean } {
+  const named = (value: string) => value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u0600\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu, "").trim() !== ""
+  return {
     sourceNamed: named(source.accountId) && named(source.messageId) && named(source.revision),
     destinationNamed: named(destination.ownerId) && named(destination.agentId) && named(destination.sessionId) && named(destination.origin),
+  }
+}
+
+export effect function reviewMailContext(source: MailContextSource, destination: MailContextDestination): ReviewedMailContext!MailContextRefused {
+  const copy = structuredClone({ source, destination })
+  const admitted = handoffReviewable({
+    ...mailContextNamed(source, destination),
     sourceBytes: utf8Length(JSON.stringify(copy.source)),
   })
   if (!admitted) throw new MailContextRefused({ reason: utf8Length(JSON.stringify(copy.source)) > handoffMaxBytes ? "too-large" : "unselected" })
