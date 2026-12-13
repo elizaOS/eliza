@@ -1,0 +1,13 @@
+// spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, it } from "@effect/vitest"
+import { noteShareText } from "../src/format.vibe"
+
+it.effect("a shared note is headed by its title on one readable line", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      noteShareText({ title: "  Trip\nnotes\u200b  ", body: "Pack." } as never),
+      { title: "Trip notes", text: "Trip notes\n\nPack." },
+    )
+    assert.strictEqual(noteShareText({ title: "\u200b", body: "Pack." } as never).title, "Note")
+  })
+})
