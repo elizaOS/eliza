@@ -33,13 +33,3 @@ it.effect("a WebP with no image chunk is refused", () => effect {
     assert.isTrue(validMediaPayloadBytes("image/webp", new Uint8Array(webp)))
   }
 })
-
-
-
-
-
-
-
-
-
-
