@@ -6,6 +6,8 @@ it.effect("a reading excerpt is bound by a whole readable limit", effect () => {
   try Effect.try(() => {
     assert.strictEqual(truncateCodePoints("abcdef", -1), "")
     assert.strictEqual(truncateCodePoints("abcdef", Number.NaN), "")
+    assert.strictEqual(truncateCodePoints("abcdef", Number.POSITIVE_INFINITY), "abcdef")
+    assert.strictEqual(truncateCodePoints("abcdef", Number.NEGATIVE_INFINITY), "")
     assert.strictEqual(truncateCodePoints("abcdef", 2.9), "ab")
     assert.strictEqual(truncateCodePoints("a\u{1f600}b", 2), "a\u{1f600}")
   })
