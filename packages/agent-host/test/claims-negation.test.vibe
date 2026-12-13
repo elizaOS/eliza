@@ -7,4 +7,6 @@ it.effect("once and no-problem do not negate the claim they sit in (spec/agent/c
     assert.isTrue(claimsWork("I opened it once."))
     assert.strictEqual(sendClaimOf("No problem, I sent it."), "ClaimsSent")
     assert.isFalse(claimsWork("I have not opened it."))
+    assert.isFalse(claimsWork("Once I've opened it, I'll tell you."))
+    assert.strictEqual(sendClaimOf("No, I sent it."), "ClaimsNoSend")
   })
