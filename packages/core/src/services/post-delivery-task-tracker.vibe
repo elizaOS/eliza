@@ -1,5 +1,5 @@
 // spec/core/postDelivery.md, "Room-state work captures a live lease and belongs to both indexes"; spec/core/postDelivery.md, "A canceled drain quarantines the runtime and retains unsettled entries"; spec/core/postDelivery.md, "Each runtime room has one live delivery boundary"; spec/core/postDelivery.md, "Each drain waits for its captured batch and observes newly spawned work"; spec/core/postDelivery.md, "Delivery permission is captured before room-state effects run"; spec/core/postDelivery.md, "Quarantine preserves pending ownership and successful drains return empty"
-import { Foreign, foreign, promised, runDetached, thrown } from "../edge.vibe"
+import { Foreign, foreign, foreignSync, promised, runDetached, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { RoomHandlerLease } from "../runtime/room-handler-queue.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
@@ -59,7 +59,7 @@ export effect function roomDeliverySettlement(
 ) {
   const boundary = deliveryByRuntimeRoom.get(runtime)?.get(roomId)
   if (!boundary) return succeed(true)
-  const owner = lease ?? runtime.roomHandlerQueue?.currentLease(roomId)
+  const owner = lease === undefined ? runtime.roomHandlerQueue?.currentLease(roomId) : lease
   if (boundary.lease !== owner || !runtime.roomHandlerQueue?.ownsLease(roomId, owner)) throw leaseMismatch()
   return Deferred.await(boundary.delivered)
 }
@@ -75,22 +75,39 @@ effect function withRoomDeliverySettlement<T>(
   lease: RoomHandlerLease,
   deliver: () => Promise<T>,
 ) {
-  if (!runtime.roomHandlerQueue?.ownsLease(roomId, lease)) throw leaseMismatch()
-  const rooms = indexed(deliveryByRuntimeRoom, runtime, () => new Map())
-  if (rooms.has(roomId)) {
+  if (typeof roomId !== "string" || roomId.length === 0 || !runtime.roomHandlerQueue?.ownsLease(roomId, lease)) {
+    throw leaseMismatch()
+  }
+  if (deliveryByRuntimeRoom.get(runtime)?.has(roomId)) {
     throw new ElizaError("A delivery boundary already owns this room", {
       code: "POST_DELIVERY_SETTLEMENT_ALREADY_ACTIVE",
     })
   }
   const boundary: RoomDeliverySettlement = { lease, delivered: try Deferred.make<boolean>() }
-  rooms.set(roomId, boundary)
-  const outcome = try exit(foreign(() => deliver()))
-  try Deferred.succeed(boundary.delivered, Exit.isSuccess(outcome))
-  try ensuring(drainRoomPostDeliveryTasks(runtime, roomId), sync(() => {
-    rooms.delete(roomId)
-    if (rooms.size === 0) deliveryByRuntimeRoom.delete(runtime)
-  }))
-  return try outcome
+  return try uninterruptibleMask((restore) => effect {
+    const rooms = indexed(deliveryByRuntimeRoom, runtime, () => new Map())
+    if (rooms.has(roomId)) {
+      throw new ElizaError("A delivery boundary already owns this room", {
+        code: "POST_DELIVERY_SETTLEMENT_ALREADY_ACTIVE",
+      })
+    }
+    rooms.set(roomId, boundary)
+    return try ensuring(
+      effect {
+        const outcome = try exit(restore(foreign(() => deliver())))
+        Deferred.doneUnsafe(boundary.delivered, succeed(Exit.isSuccess(outcome)))
+        try restore(drainRoomPostDeliveryTasks(runtime, roomId))
+        return try outcome
+      },
+      sync(() => {
+        Deferred.doneUnsafe(boundary.delivered, succeed(false))
+        if (rooms.get(roomId) === boundary) {
+          rooms.delete(roomId)
+          if (rooms.size === 0) deliveryByRuntimeRoom.delete(runtime)
+        }
+      }),
+    )
+  })
 }
 
 export const withRoomDeliverySettlementPromise = promised(withRoomDeliverySettlement)
@@ -123,11 +140,14 @@ effect function runTracked(
     if (signal.aborted) throw new Foreign({ cause: signal.reason })
     try foreign(() => task(signal))
   }
-  attempt catch ({ cause }) =>
-    runtime.reportError("PostDeliveryTask", cause, {
-      agentId: runtime.agentId,
-      label: tracked.label,
-    })
+  attempt catch effect ({ cause }) => {
+    foreignSync(() =>
+      runtime.reportError("PostDeliveryTask", cause, {
+        agentId: runtime.agentId,
+        label: tracked.label,
+      }),
+    ) catch () => undefined
+  }
 }
 
 export effect function trackPostDeliveryTask(
@@ -143,23 +163,30 @@ export effect function trackPostDeliveryTask(
       context: { label, quarantineReason: quarantine.reason },
     })
   }
-  const pending = indexed(pendingByRuntime, runtime, () => new Set<TrackedPostDeliveryTask>())
   const explicitRoomId = options.kind === "room-state" ? options.roomId : undefined
   const explicitLease = options.kind === "room-state" ? options.roomHandlerLease : undefined
-  if ((explicitRoomId === undefined) !== (explicitLease === undefined)) {
+  const hasExplicitRoom = explicitRoomId !== undefined
+  const hasExplicitLease = explicitLease !== undefined
+  if (
+    hasExplicitRoom !== hasExplicitLease
+    || (hasExplicitRoom && (typeof explicitRoomId !== "string" || explicitRoomId.length === 0))
+  ) {
     throw new ElizaError("Room-state post-delivery ownership requires both room and lease", {
       code: "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
       context: { label, explicitRoomId },
     })
   }
-  if (explicitRoomId && explicitLease && !runtime.roomHandlerQueue?.ownsLease(explicitRoomId, explicitLease)) {
+  if (hasExplicitRoom && !runtime.roomHandlerQueue?.ownsLease(explicitRoomId, explicitLease)) {
     throw new ElizaError("Room-state post-delivery ownership capability is not live", {
       code: "POST_DELIVERY_ROOM_LEASE_MISMATCH",
       context: { label, roomId: explicitRoomId },
     })
   }
+  const ambientRoomId = options.kind === "room-state"
+    ? runtime.roomHandlerQueue?.currentOwnership()?.roomId
+    : undefined
   const roomId = options.kind === "room-state"
-    ? (explicitRoomId ?? runtime.roomHandlerQueue?.currentOwnership()?.roomId)
+    ? (explicitRoomId ?? (typeof ambientRoomId === "string" && ambientRoomId.length > 0 ? ambientRoomId : undefined))
     : undefined
   if (options.kind === "room-state" && !roomId && runtime.roomHandlerQueue?.requiresExplicitOwnership()) {
     throw new ElizaError("Room-state post-delivery work requires explicit ownership in this runtime", {
@@ -167,6 +194,7 @@ export effect function trackPostDeliveryTask(
       context: { label },
     })
   }
+  const pending = indexed(pendingByRuntime, runtime, () => new Set<TrackedPostDeliveryTask>())
   let roomPending: Set<TrackedPostDeliveryTask> | undefined
   if (roomId) {
     const rooms = indexed(pendingByRuntimeRoom, runtime, () => new Map())
@@ -240,7 +268,7 @@ export function quarantinePostDeliveryTasks(
 ): ElizaError {
   const quarantine = quarantineByRuntime.get(runtime) ?? { reason: POST_DELIVERY_QUARANTINE_REASON }
   quarantineByRuntime.set(runtime, quarantine)
-  for (const entry of pendingByRuntime.get(runtime) ?? []) {
+  for (const entry of [...(pendingByRuntime.get(runtime) ?? [])]) {
     if (!entry.controller.signal.aborted) entry.controller.abort(new Error(quarantine.reason))
   }
   return quarantinedDrainError(runtime, quarantine.reason)

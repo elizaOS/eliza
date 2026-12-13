@@ -1,0 +1,321 @@
+// spec/core/postDelivery.md, "Room-state work captures a live lease and belongs to both indexes"; spec/core/postDelivery.md, "Each runtime room has one live delivery boundary"; spec/core/postDelivery.md, "A canceled drain quarantines the runtime and retains unsettled entries"; spec/core/diagnostics.md, "Observe a failure without failing the reporting path"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  drainPostDeliveryTasks,
+  drainRoomPostDeliveryTasks,
+  ElizaError,
+  pendingPostDeliveryTaskCount,
+  pendingRoomPostDeliveryTaskCount,
+  postDeliveryTaskQuarantineReason,
+  quarantinePostDeliveryTasks,
+  roomDeliverySettlement,
+  type RoomHandlerLease,
+  trackPostDeliveryTask,
+  withRoomDeliverySettlement,
+} from "../src/index.vibe"
+
+module edge {
+  import { RoomHandlerQueue, type UUID } from "../src/index.vibe"
+
+  const AGENT_ID = "00000000-0000-0000-0000-000000000077" as UUID
+
+  /** @throws {RangeError} */
+  export function makeRuntime(options: {
+    asyncContext?: "auto" | "explicit"
+    reportErrorMessage?: string
+  } = {}) {
+    const reported: Array<{ scope: string; error: unknown; context?: Record<string, unknown> }> = []
+    const roomHandlerQueue = new RoomHandlerQueue({
+      asyncContext: options.asyncContext ?? "auto",
+    })
+    const runtime = {
+      agentId: AGENT_ID,
+      roomHandlerQueue,
+      reportError(scope: string, error: unknown, context?: Record<string, unknown>) {
+        reported.push({ scope, error, context })
+        if (options.reportErrorMessage) {
+          throw new Error(options.reportErrorMessage)
+        }
+      },
+    }
+    return { runtime, roomHandlerQueue, reported }
+  }
+}
+
+import { makeRuntime } from edge
+
+async function makeRuntimeAsync(options: {
+  asyncContext?: "auto" | "explicit"
+  reportErrorMessage?: string
+} = {}) {
+  return makeRuntime(options)
+}
+
+async function expectSyncElizaErrorCode(fn: () => unknown, expectedCode: string): Promise<ElizaError> {
+  try {
+    fn()
+  } catch (error) {
+    assert.strictEqual(error instanceof ElizaError, true)
+    assert.strictEqual((error as ElizaError).code, expectedCode)
+    return error as ElizaError
+  }
+  assert.fail(`Expected ElizaError(${expectedCode})`)
+}
+
+async function expectAsyncElizaErrorCode(
+  fn: () => Promise<unknown>,
+  expectedCode: string,
+): Promise<ElizaError> {
+  try {
+    await fn()
+  } catch (error) {
+    assert.strictEqual(error instanceof ElizaError, true)
+    assert.strictEqual((error as ElizaError).code, expectedCode)
+    return error as ElizaError
+  }
+  assert.fail(`Expected ElizaError(${expectedCode})`)
+}
+
+describe('post-delivery-task-tracker ownership, boundary, and error-reporting invariants (spec/core/postDelivery.md, "Room-state work captures a live lease and belongs to both indexes"; spec/core/postDelivery.md, "Each runtime room has one live delivery boundary")', () => {
+  it("rejects empty explicit roomId and null explicit roomHandlerLease without running unvalidated or unindexed room-state work", async () => {
+    const { runtime, roomHandlerQueue } = await makeRuntimeAsync({ asyncContext: "auto" })
+    const liveLease = await roomHandlerQueue.acquire("room-a")
+    const fakeLease: RoomHandlerLease = { release: async () => {} }
+    let executed = 0
+
+    try {
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "empty-room-fake-lease",
+            async () => {
+              executed += 1
+            },
+            { kind: "room-state", roomId: "", roomHandlerLease: fakeLease },
+          ),
+        "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
+      )
+
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "empty-room-live-lease",
+            async () => {
+              executed += 1
+            },
+            { kind: "room-state", roomId: "", roomHandlerLease: liveLease },
+          ),
+        "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
+      )
+
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "null-lease-room-a",
+            async () => {
+              executed += 1
+            },
+            {
+              kind: "room-state",
+              roomId: "room-a",
+              roomHandlerLease: null as unknown as RoomHandlerLease,
+            },
+          ),
+        "POST_DELIVERY_ROOM_LEASE_MISMATCH",
+      )
+
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "missing-lease",
+            async () => {
+              executed += 1
+            },
+            { kind: "room-state", roomId: "room-a" },
+          ),
+        "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
+      )
+
+      await expectSyncElizaErrorCode(
+        () =>
+          trackPostDeliveryTask(
+            runtime,
+            "wrong-room-lease",
+            async () => {
+              executed += 1
+            },
+            { kind: "room-state", roomId: "room-b", roomHandlerLease: liveLease },
+          ),
+        "POST_DELIVERY_ROOM_LEASE_MISMATCH",
+      )
+
+      assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 0)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, "room-a"), 0)
+      assert.strictEqual(executed, 0)
+
+      const gate = Promise.withResolvers<void>()
+      const validTask = trackPostDeliveryTask(
+        runtime,
+        "valid-room-a",
+        async () => {
+          executed += 1
+          await gate.promise
+        },
+        { kind: "room-state", roomId: "room-a", roomHandlerLease: liveLease },
+      )
+      assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 1)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, "room-a"), 1)
+      gate.resolve()
+      await validTask
+      assert.strictEqual(executed, 1)
+      assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 0)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, "room-a"), 0)
+    } finally {
+      await liveLease.release()
+    }
+  })
+
+  it("rejects explicit null lease in roomDeliverySettlement instead of silently inheriting the ambient room lease", async () => {
+    const { runtime, roomHandlerQueue } = await makeRuntimeAsync({ asyncContext: "auto" })
+    const wrongLease = await roomHandlerQueue.acquire("room-b")
+
+    try {
+      const result = await roomHandlerQueue.withLease("room-a", async (lease) =>
+        withRoomDeliverySettlement(runtime, "room-a", lease, async () => {
+          await expectSyncElizaErrorCode(
+            () => roomDeliverySettlement(runtime, "room-a", null as unknown as RoomHandlerLease),
+            "POST_DELIVERY_SETTLEMENT_LEASE_MISMATCH",
+          )
+
+          await expectSyncElizaErrorCode(
+            () => roomDeliverySettlement(runtime, "room-a", wrongLease),
+            "POST_DELIVERY_SETTLEMENT_LEASE_MISMATCH",
+          )
+
+          const ambientPromise = roomDeliverySettlement(runtime, "room-a")
+          const explicitPromise = roomDeliverySettlement(runtime, "room-a", lease)
+          const observed: boolean[] = []
+          void trackPostDeliveryTask(
+            runtime,
+            "check-delivery",
+            async () => {
+              observed.push(await ambientPromise, await explicitPromise)
+            },
+            { kind: "room-state", roomId: "room-a", roomHandlerLease: lease },
+          )
+          return observed
+        }),
+      )
+
+      assert.deepStrictEqual(result, [true, true])
+      assert.strictEqual(await roomDeliverySettlement(runtime, "room-a"), true)
+    } finally {
+      await wrongLease.release()
+    }
+  })
+
+  it("rejects empty roomId in withRoomDeliverySettlement and cleans up failed delivery boundaries", async () => {
+    const { runtime, roomHandlerQueue } = await makeRuntimeAsync({ asyncContext: "auto" })
+    const emptyLease = await roomHandlerQueue.acquire("")
+    let emptyDeliverCalled = false
+
+    try {
+      await expectAsyncElizaErrorCode(
+        () =>
+          withRoomDeliverySettlement(runtime, "", emptyLease, async () => {
+            emptyDeliverCalled = true
+            return "bad"
+          }),
+        "POST_DELIVERY_SETTLEMENT_LEASE_MISMATCH",
+      )
+      assert.strictEqual(emptyDeliverCalled, false)
+    } finally {
+      await emptyLease.release()
+    }
+
+    const lease = await roomHandlerQueue.acquire("room-a")
+    let capturedPermission: boolean | undefined
+    try {
+      let caughtError: unknown
+      try {
+        await withRoomDeliverySettlement(runtime, "room-a", lease, async () => {
+          const delivered = roomDeliverySettlement(runtime, "room-a", lease)
+          void trackPostDeliveryTask(
+            runtime,
+            "after-failed-delivery",
+            async () => {
+              capturedPermission = await delivered
+            },
+            { kind: "room-state", roomId: "room-a", roomHandlerLease: lease },
+          )
+          throw new Error("transport failed")
+        })
+      } catch (error) {
+        caughtError = error
+      }
+      assert.strictEqual(caughtError instanceof Error, true)
+      assert.strictEqual((caughtError as Error).message, "transport failed")
+      assert.strictEqual(capturedPermission, false)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, "room-a"), 0)
+
+      const secondOutcome = await withRoomDeliverySettlement(runtime, "room-a", lease, async () => "ok")
+      assert.strictEqual(secondOutcome, "ok")
+    } finally {
+      await lease.release()
+    }
+  })
+
+  it("isolates throwing runtime.reportError callbacks so failed or aborted post-delivery tasks still settle and release cleanly", async () => {
+    const { runtime, roomHandlerQueue, reported } = await makeRuntimeAsync({
+      asyncContext: "auto",
+      reportErrorMessage: "diagnostics sink unavailable",
+    })
+    const lease = await roomHandlerQueue.acquire("room-a")
+
+    try {
+      await trackPostDeliveryTask(
+        runtime,
+        "failing-room-task",
+        async () => {
+          throw new Error("background failure")
+        },
+        { kind: "room-state", roomId: "room-a", roomHandlerLease: lease },
+      )
+
+      assert.strictEqual(reported.length, 1)
+      assert.strictEqual(reported[0]?.scope, "PostDeliveryTask")
+      assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 0)
+      assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime, "room-a"), 0)
+      assert.strictEqual(await drainRoomPostDeliveryTasks(runtime, "room-a"), 0)
+
+      const blocked = Promise.withResolvers<void>()
+      const pendingTask = trackPostDeliveryTask(
+        runtime,
+        "quarantined-before-start",
+        async () => {
+          await blocked.promise
+        },
+        { kind: "diagnostic" },
+      )
+      const quarantineError = quarantinePostDeliveryTasks(runtime, new Error("shutdown"))
+      assert.strictEqual(quarantineError.code, "POST_DELIVERY_DRAIN_CANCELLED")
+      assert.strictEqual(
+        postDeliveryTaskQuarantineReason(runtime),
+        "post-delivery drain was cancelled",
+      )
+      await pendingTask
+      assert.strictEqual(reported.length, 2)
+      assert.strictEqual(pendingPostDeliveryTaskCount(runtime), 0)
+      await expectAsyncElizaErrorCode(
+        () => drainPostDeliveryTasks(runtime),
+        "POST_DELIVERY_DRAIN_CANCELLED",
+      )
+    } finally {
+      await lease.release()
+    }
+  })
+})
