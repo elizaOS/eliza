@@ -122,8 +122,9 @@ export effect function watchDeviceLocation(
   const started = try acquireRelease(
     effect {
       const registered = try tryPromise(() => client.watchPosition(options))
-      const state = registerLocationWatch(registered.watchId, grant) catch effect (error) => {
-        tryPromise(() => client.clearWatch({ watchId: registered.watchId })) catch () => undefined
+      const registeredId = registered.watchId.trim()
+      const state = registerLocationWatch(registeredId, grant) catch effect (error) => {
+        tryPromise(() => client.clearWatch({ watchId: registeredId })) catch () => undefined
         throw error
       }
       return state

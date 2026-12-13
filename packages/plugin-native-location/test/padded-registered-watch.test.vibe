@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { locationWatchMachine, watchDeviceLocation } from "../src/index.vibe"
+
+it.effect("a watch registered past padding is held and cleared trimmed", effect () => {
+  const cleared: string[] = []
+  const client = {
+    checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+    watchPosition: async () => ({ watchId: " watch-1 " }),
+    onLocation: async () => ({ remove: async () => {} }),
+    clearWatch: async ({ watchId }: { watchId: string }) => { cleared.push(watchId) },
+  }
+  provide locationWatchMachine() {
+    let activeWatchId = ""
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(client as never, () => undefined)
+      activeWatchId = handle.watchId
+    })
+    try Effect.try(() => {
+      assert.strictEqual(activeWatchId, "watch-1")
+      assert.deepStrictEqual(cleared, ["watch-1"])
+    })
+  }
+})
