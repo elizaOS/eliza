@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { observeTalkPlaybackFrames, type TalkModePlaybackFrameEvent, type TalkSession } from "../src/index.vibe"
+
+it.effect("playback frames named past padding are observed", effect () => {
+  const session: TalkSession = {
+    conversationId: " talk-1 ", ownerSession: true, active: true,
+    captureLease: true, outputFocus: true, onCall: false,
+  }
+  const frames: TalkModePlaybackFrameEvent[] = []
+  let handler: ((event: TalkModePlaybackFrameEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: TalkModePlaybackFrameEvent) => void) => {
+      handler = listener
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeTalkPlaybackFrames(() => session, (event) => { frames.push(event) }, port as never)
+    handler?.({ provider: "local-inference", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
+  })
+  try Effect.try(() => assert.strictEqual(frames.length, 1))
+})

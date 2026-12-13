@@ -227,14 +227,16 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
 }
 
 export effect function observeTalkPlaybackFrames(session: () => TalkSession, forward: EventCallback<TalkModePlaybackFrameEvent>, port: TalkModePlugin = TalkMode) {
-  const id = session().conversationId
-  if (!mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) {
+  const initial = session()
+  const id = initial.conversationId.trim()
+  if (!mayPublishTalkEvent({ ...initial, conversationId: id }, id, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkPlaybackFrame" })
   }
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("playbackFrame", (raw) => {
-      if (retired || !mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) return
+      const current = session()
+      if (retired || !mayPublishTalkEvent({ ...current, conversationId: current.conversationId.trim() }, id, "TalkPlaybackFrame")) return
       const parsed = Schema.decodeUnknownOption(PlaybackFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
