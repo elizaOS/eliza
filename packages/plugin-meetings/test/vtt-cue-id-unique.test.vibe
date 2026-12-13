@@ -1,0 +1,11 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const cues = parseWebVtt("WEBVTT\n\ncue-1\n00:00.000 --> 00:01.000\nHello\n\ncue-1\n00:01.000 --> 00:02.000\nAgain")
+    assert.strictEqual(cues.length, 2)
+    assert.notStrictEqual(cues[0]?.id, cues[1]?.id)
+  })
+})
