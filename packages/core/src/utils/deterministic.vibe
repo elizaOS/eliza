@@ -80,7 +80,7 @@ export function getDeterministicNames(
   count: number,
   seed: string | number,
 ): string[] {
-  if (count <= 0) {
+  if (!Number.isFinite(count) || count <= 0) {
     return []
   }
 
@@ -88,7 +88,7 @@ export function getDeterministicNames(
     EXAMPLE_NAMES,
     buildDeterministicSeed(seed, "names"),
   )
-  return Array.from({ length: count }, (_, index) => {
+  return Array.from({ length: Math.floor(count) }, (_, index) => {
     const name = ordered[index % ordered.length]
     return typeof name === "string" && name.length > 0
       ? name
