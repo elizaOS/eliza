@@ -28,7 +28,10 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   const scope = try Scope.make()
   const built = try Layer.buildWithScope(Lease.machine(start), scope)
   const machine = Context.get(built, Lease.Machine)
-  const ports = new Map<number, ClipboardBackendPort>(backends.map((backend) => [backend.port, backend]))
+  const ports = new Map<number, ClipboardBackendPort>()
+  for (const backend of backends) {
+    if (!ports.has(backend.port)) ports.set(backend.port, backend)
+  }
   let heldSecret: string | undefined
 
   effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
@@ -48,6 +51,7 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   }
 
   effect function admit(secret: string): (ClipboardLeaseState | undefined)!! {
+    if (!/[\p{L}\p{N}]/u.test(secret)) return undefined
     const current = try machine.get()
     const backend = ports.get(current.current)
     const next = try step({ type: "admitLease" })

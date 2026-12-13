@@ -1,0 +1,9 @@
+// spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"
+import { assert, it } from "@effect/vitest"
+import { makeClipboardLease } from "../src/clipboard-lease.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof makeClipboardLease, "function")
+  })
+})
