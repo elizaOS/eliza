@@ -1,0 +1,12 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, it } from "@effect/vitest"
+import { ptyRoutes } from "../src/routes.vibe"
+
+it.effect("regression", effect () => {
+  const spawn = ptyRoutes.find((route) => route.name === "pty-spawn-session")
+  const runtime = { getSetting: () => null, getSecret: () => undefined } as never
+  const result = try tryPromise(() => spawn!.routeHandler({ body: { kind: " Claude " }, params: {}, query: {}, headers: {}, runtime, inProcess: true, isTrustedLocal: true } as never))
+  try Effect.try(() => {
+    assert.strictEqual(result.status, 403)
+  })
+})

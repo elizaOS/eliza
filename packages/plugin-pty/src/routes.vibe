@@ -35,7 +35,7 @@ module node {
   }
 
   function str(v: unknown): string | undefined {
-    return typeof v === "string" && v.trim().length > 0 ? v : undefined
+    return typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined
   }
 
   function num(v: unknown): number | undefined {
@@ -183,7 +183,7 @@ module node {
       cwd,
       apiKey: cloud.apiKey,
       binPath: resolveElizaCodeBin(),
-      tier: str(body.tier) === "smart" ? "smart" : "fast",
+      tier: str(body.tier)?.toLowerCase() === "smart" ? "smart" : "fast",
       baseUrl: cloud.baseUrl,
       fastModel: str(body.fastModel) ?? getStr(runtime, "PTY_ELIZA_CLOUD_FAST_MODEL"),
       smartModel: str(body.smartModel) ?? getStr(runtime, "PTY_ELIZA_CLOUD_SMART_MODEL"),
@@ -210,7 +210,7 @@ module node {
     const body = (ctx.body ?? {}) as Record<string, unknown>
     const rejection = ptyAccessRejection(ctx, body)
     if (rejection) return rejection
-    const kind = str(body.kind) ?? "eliza-code"
+    const kind = str(body.kind)?.toLowerCase() ?? "eliza-code"
     const gate = evaluateSpawnGate(
       isStoreBuild(),
       readFlagState(runtime, "PTY_INTERACTIVE_ENABLED"),
