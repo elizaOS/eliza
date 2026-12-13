@@ -1,9 +1,12 @@
 // spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity"
 import { assert, it } from "@effect/vitest"
-import { verifyWorkerArtifact } from "../src/artifact.vibe"
+import { reservedArtifactPath } from "../src/artifact.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof verifyWorkerArtifact, "function")
+    assert.isTrue(reservedArtifactPath("manifest.json"))
+    assert.isTrue(reservedArtifactPath("Manifest.json"))
+    assert.isTrue(reservedArtifactPath("FILES.SHA256"))
+    assert.isFalse(reservedArtifactPath("worker.js"))
   })
 })

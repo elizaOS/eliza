@@ -276,11 +276,13 @@ module node {
     return { ok: true, value: { entries: unique, dependencies } }
   }
 
+  export function reservedArtifactPath(path: string): boolean { return ["manifest.json", "files.sha256"].includes(path.toLowerCase()) }
+
   export async function build(input: { outputDir: string; identity: WorkerIdentity; entries: readonly { readonly path: string; readonly from: string }[]; generated: Readonly<Record<string, string>>; compiler: CompilerDescriptor }): Promise<Checked<string>> {
     const output = resolve(input.outputDir)
     if (!isAbsolute(input.outputDir) || await exists(output)) return refuse("The worker artifact output must be fresh")
     if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
-    if ([...input.entries.map((entry) => entry.path), ...Object.keys(input.generated)].some((path) => path === "manifest.json" || path === "files.sha256")) return refuse("The worker artifact cannot replace its manifest or index")
+    if ([...input.entries.map((entry) => entry.path), ...Object.keys(input.generated)].some((path) => reservedArtifactPath(path))) return refuse("The worker artifact cannot replace its manifest or index")
     if (!await noSymlinks(dirname(output))) return refuse("The worker artifact path contains a symlink")
     try {
       const listed: Record<string, string> = {}
@@ -420,7 +422,8 @@ module node {
     }
   }
 }
-import { build, closure, compilerFiles, installed, sha256Of, stage, verify, type VerifiedWorkerArtifact, type WorkerClosure, type WorkerIdentity } from node
+import { build, closure, compilerFiles, installed, reservedArtifactPath, sha256Of, stage, verify, type VerifiedWorkerArtifact, type WorkerClosure, type WorkerIdentity } from node
+export { reservedArtifactPath } from node
 export type { VerifiedWorkerArtifact, WorkerClosure, WorkerIdentity, WorkerManifest } from node
 
 export effect function workerArtifactClosure(packageDir: string): WorkerClosure!WorkerArtifactRefused {
