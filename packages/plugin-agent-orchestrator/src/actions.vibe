@@ -251,9 +251,10 @@ function resolveSessionTarget(acp: AcpService, bag: Bag, roomId: string): Sessio
   return live.length === 1 ? live[0] : undefined
 }
 
-function parseApprovalPreset(raw: string | undefined): ApprovalPreset {
-  if (raw === "readonly" || raw === "standard" || raw === "permissive" || raw === "autonomous" || raw === "verifier") {
-    return raw
+export function parseApprovalPreset(raw: string | undefined): ApprovalPreset {
+  const normalized = raw?.trim().toLowerCase()
+  if (normalized === "readonly" || normalized === "standard" || normalized === "permissive" || normalized === "autonomous" || normalized === "verifier") {
+    return normalized
   }
   return "standard"
 }

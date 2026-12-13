@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+import { assert, it } from "@effect/vitest"
+import { parseApprovalPreset } from "../src/actions.vibe"
+
+it('Read a cased approval preset as the named preset (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', () => {
+  assert.strictEqual(parseApprovalPreset("readonly"), "readonly")
+  assert.strictEqual(parseApprovalPreset("ReadOnly"), "readonly")
+  assert.strictEqual(parseApprovalPreset(" PERMISSIVE "), "permissive")
+  assert.strictEqual(parseApprovalPreset("Autonomous"), "autonomous")
+  assert.strictEqual(parseApprovalPreset("bogus"), "standard")
+  assert.strictEqual(parseApprovalPreset(""), "standard")
+  assert.strictEqual(parseApprovalPreset(undefined), "standard")
+})
