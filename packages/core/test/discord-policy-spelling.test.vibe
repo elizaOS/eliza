@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isDiscordDmSenderAllowed } from "../src/discord-dm-policy.vibe"
+
+it.effect("a cased allowlist policy still allowlists, and a cased open policy still opens (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: "Allowlist", dmAllowFrom: ["42"] } as never, "42"))
+    assert.isFalse(isDiscordDmSenderAllowed({ dmPolicy: "Allowlist", dmAllowFrom: ["42"] } as never, "43"))
+    assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: " OPEN " } as never, "43"))
+  })
