@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { MediaSelectionRefused, permanentlyDeleteReviewedMedia } from "../src/index.vibe"
+
+it.effect("a delete report naming another item is refused, the reviewed report returns", effect () => {
+  const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  let report = { status: "complete", outcomes: [{ id: "photo99", status: "unchanged" }] }
+  const device = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    deletePermittedTrash: async () => report,
+  }
+  const input = { reviewed: fence, observed: { ...fence }, item: { id: "photo42", revision: "rev-3" }, ownerReviewed: true }
+  const refused = permanentlyDeleteReviewedMedia(input as never, device as never) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+  report = { status: "complete", outcomes: [{ id: "photo42", status: "deleted" }] }
+  const deleted = try permanentlyDeleteReviewedMedia(input as never, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(deleted.status, "complete")
+    assert.deepStrictEqual(deleted.outcomes.map((outcome) => outcome.id), ["photo42"])
+  })
+})
