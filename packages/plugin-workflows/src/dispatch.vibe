@@ -74,6 +74,20 @@ function dispatchFailure(error: unknown): WorkflowDispatchResult {
   return { ok: false, error: error instanceof Error ? error.message : String(error) }
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function createWorkflowDispatchService(resolveService: () => WorkflowService | undefined): WorkflowDispatchService {
   async function runDispatch(
     service: WorkflowService,
@@ -86,8 +100,9 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
     const outcome = await runPromise(Effect.result(effect {
       const current = try service.definitionOf(workflowId)
       const version = current.row.admission.version
-      const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
-        ? dispatchSubmissionId(idempotencyKey.trim())
+      const dispatchKey = visibleText(idempotencyKey)
+      const submissionId = dispatchKey !== undefined
+        ? dispatchSubmissionId(dispatchKey)
         : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
       const input: Record<string, unknown> = {
         ...triggerData,
@@ -116,17 +131,17 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
 
   return {
     async execute(workflowId, payload = {}, options = {}) {
-      const id = workflowId.trim()
+      const id = visibleText(workflowId) ?? ""
       if (id === "") return { ok: false, error: "workflow id required" }
       const service = resolveService()
       if (service === undefined) return { ok: false, error: "workflow service not registered" }
       const triggerData = options.triggerData ?? payload
-      const key = options.idempotencyKey?.trim()
+      const key = visibleText(options.idempotencyKey)
       return runDispatch(
         service,
         id,
         triggerData,
-        key !== undefined && key !== "" ? key : undefined,
+        key,
         options.triggerChainDepth,
         options.scheduledAtMs,
       )

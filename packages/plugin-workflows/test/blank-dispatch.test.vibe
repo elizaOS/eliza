@@ -1,0 +1,11 @@
+// spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/dispatch.vibe"
+
+it.effect('a blank-rendering workflow id or dispatch key reads as unset (spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
