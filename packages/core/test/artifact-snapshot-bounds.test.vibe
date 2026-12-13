@@ -1,0 +1,11 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { parseArtifactShareMetadata } from "../src/access-control/artifact-disclosure.vibe"
+
+it.effect("a snapshot at an impossible time is dropped and its members are named once (spec/core/authorization.md, 'Story: Read only the authorized records')", () =>
+  effect {
+    const roomId = "123e4567-e89b-12d3-a456-426614174000"
+    const member = "123e4567-e89b-12d3-a456-426614174001"
+    assert.strictEqual(parseArtifactShareMetadata({ share: { grants: [], roomSnapshot: { roomId, entityIds: [member], atMs: Number.NaN } } }).roomSnapshot, undefined)
+    assert.deepStrictEqual(parseArtifactShareMetadata({ share: { grants: [], roomSnapshot: { roomId, entityIds: [member, member], atMs: 10 } } }).roomSnapshot?.entityIds, [member])
+  })
