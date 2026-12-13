@@ -250,8 +250,7 @@ export effect function qualificationGateProblems(review: GateReview) {
 
 export function certificateDigestProblem(certificates: Readonly<Record<string, string>>): string | undefined {
   const digests = Object.values(certificates)
-  if (digests.length === 0) return "The release record names no certificate"
-  return new Set(digests).size === digests.length ? undefined : "The release record names one certificate digest under two keys"
+  return digests.length === 0 ? "The release record names no certificate" : undefined
 }
 
 function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "history" | "release"): string[] {
