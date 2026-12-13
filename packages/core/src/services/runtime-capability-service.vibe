@@ -33,6 +33,45 @@ export interface RuntimeCapabilityServiceOptions {
   fallback?: ElizaCapabilityRouter
 }
 
+type CapabilityKey = "fs" | "pty" | "git" | "model" | "plugin"
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+function readNonObjectPrototypeProperty(target: object, key: string): unknown {
+  let current: object | null = target
+  while (current !== null && current !== Object.prototype) {
+    if (Object.hasOwn(current, key)) return Reflect.get(target, key)
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return undefined
+}
+
+function snapshotStrategies(strategies: unknown): CapabilityStrategy[] | undefined {
+  if (!Array.isArray(strategies)) return undefined
+  const out: CapabilityStrategy[] = []
+  for (let index = 0; index < strategies.length; index += 1) {
+    if (!Object.hasOwn(strategies, index)) continue
+    const entry = strategies[index]
+    if (isObjectRecord(entry)) out.push(entry as unknown as CapabilityStrategy)
+  }
+  return out
+}
+
+function isFallbackRouter(value: unknown): value is ElizaCapabilityRouter {
+  if (!isObjectRecord(value)) return false
+  const env = readNonObjectPrototypeProperty(value, "environment")
+  return typeof env === "string"
+    && env.trim().length > 0
+    && typeof readNonObjectPrototypeProperty(value, "availability") === "function"
+    && isObjectRecord(readNonObjectPrototypeProperty(value, "fs"))
+    && isObjectRecord(readNonObjectPrototypeProperty(value, "pty"))
+    && isObjectRecord(readNonObjectPrototypeProperty(value, "git"))
+    && isObjectRecord(readNonObjectPrototypeProperty(value, "model"))
+    && isObjectRecord(readNonObjectPrototypeProperty(value, "plugin"))
+}
+
 export class RuntimeCapabilityService extends Service implements ElizaCapabilityRouter {
   static override serviceType = CAPABILITY_ROUTER_SERVICE_TYPE
 
@@ -48,12 +87,19 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
     options: RuntimeCapabilityServiceOptions = {},
   ) {
     super(runtime)
-    this.strategies = options.strategies ?? []
-    this.fallback = options.fallback
-      ?? new UnavailableCapabilityRouter(
-        "unknown",
-        "no-capability-strategy-configured",
-      )
+    const safeOptions = isObjectRecord(options) ? options : undefined
+    this.strategies = snapshotStrategies(
+      safeOptions ? readNonObjectPrototypeProperty(safeOptions, "strategies") : undefined,
+    ) ?? []
+    const configuredFallback = safeOptions
+      ? readNonObjectPrototypeProperty(safeOptions, "fallback")
+      : undefined
+    this.fallback = isFallbackRouter(configuredFallback)
+      ? configuredFallback
+      : new UnavailableCapabilityRouter(
+          "unknown",
+          "no-capability-strategy-configured",
+        )
   }
 
   static override async start(
@@ -65,46 +111,56 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
   override async stop(): Promise<void> {}
 
   get environment(): CapabilityEnvironment {
-    return this.strategies[0]?.environment ?? this.fallback.environment
+    const first = this.strategies[0]
+    if (first !== undefined) {
+      const env = readNonObjectPrototypeProperty(first, "environment")
+      if (typeof env === "string" && env.trim().length > 0) {
+        return env as CapabilityEnvironment
+      }
+    }
+    return this.fallback.environment
   }
 
   availability(): Promise<CapabilityAvailability> {
-    return runDetached(foreign(() => this.fallback.availability()))
+    const fallback = this.fallback
+    return runDetached(foreign(() => fallback.availability()))
   }
 
   get fs(): FileCapability {
-    return this.pickStrategy("fs")?.fs ?? this.fallback.fs
+    return this.pickCapability("fs") ?? this.fallback.fs
   }
 
   get pty(): TerminalCapability {
-    return this.pickStrategy("pty")?.pty ?? this.fallback.pty
+    return this.pickCapability("pty") ?? this.fallback.pty
   }
 
   get git(): GitCapability {
-    return this.pickStrategy("git")?.git ?? this.fallback.git
+    return this.pickCapability("git") ?? this.fallback.git
   }
 
   get model(): LocalModelCapability {
-    return this.pickStrategy("model")?.model ?? this.fallback.model
+    return this.pickCapability("model") ?? this.fallback.model
   }
 
   get plugin(): RemotePluginCapability {
-    return this.pickStrategy("plugin")?.plugin ?? this.fallback.plugin
+    return this.pickCapability("plugin") ?? this.fallback.plugin
   }
 
   setStrategies(strategies: CapabilityStrategy[]): void {
-    this.strategies = strategies
+    const next = snapshotStrategies(strategies)
+    if (next !== undefined) this.strategies = next
   }
 
   setFallback(fallback: ElizaCapabilityRouter): void {
-    this.fallback = fallback
+    if (isFallbackRouter(fallback)) this.fallback = fallback
   }
 
-  private pickStrategy(
-    capability: "fs" | "pty" | "git" | "model" | "plugin",
-  ): CapabilityStrategy | undefined {
+  private pickCapability<K extends CapabilityKey>(
+    capability: K,
+  ): NonNullable<CapabilityStrategy[K]> | undefined {
     for (const strategy of this.strategies) {
-      if (strategy[capability]) return strategy
+      const value = readNonObjectPrototypeProperty(strategy, capability)
+      if (isObjectRecord(value)) return value as unknown as NonNullable<CapabilityStrategy[K]>
     }
     return undefined
   }

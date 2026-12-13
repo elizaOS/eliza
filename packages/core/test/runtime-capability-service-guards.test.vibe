@@ -1,0 +1,170 @@
+// spec/core/capabilityStrategies.md, "Story: Select the first available implementation of each capability"; spec/core/capabilityStrategies.md, "Strategy order selects each capability while fallback owns availability"
+import { assert, it } from "@effect/vitest"
+import type {
+  CapabilityAvailability,
+  CapabilityEnvironment,
+  ElizaCapabilityRouter,
+  FileCapability,
+  GitCapability,
+  LocalModelCapability,
+  RemotePluginCapability,
+  TerminalCapability,
+} from "../src/capabilities/protocol.vibe"
+import {
+  type CapabilityStrategy,
+  RuntimeCapabilityService,
+  type RuntimeCapabilityServiceOptions,
+} from "../src/services/runtime-capability-service.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+module strategyBoundary {
+  /** @throws {never} */
+  export function makeSparseStrategies<T>(second: T): T[] {
+    const sparse = new Array<T>(2)
+    sparse[1] = second
+    return sparse
+  }
+
+  /** @throws {never} */
+  export function withPollutedObjectPrototype<T>(
+    key: string,
+    value: unknown,
+    run: () => T,
+  ): T {
+    Object.defineProperty(Object.prototype, key, {
+      value,
+      configurable: true,
+      writable: true,
+    })
+    try {
+      return run()
+    } finally {
+      Reflect.deleteProperty(Object.prototype, key)
+    }
+  }
+}
+import { makeSparseStrategies, withPollutedObjectPrototype } from strategyBoundary
+
+const dummyRuntime = {} as IAgentRuntime
+
+function makeAvailability(env: CapabilityEnvironment, reason: string): () => Promise<CapabilityAvailability> {
+  return () => Promise.resolve({
+    environment: env,
+    available: true,
+    capabilities: { fs: true, pty: true, git: true, model: true, plugin: true },
+    reason,
+  })
+}
+
+function makeFallback(env: CapabilityEnvironment, label: string): ElizaCapabilityRouter {
+  return {
+    environment: env,
+    availability: makeAvailability(env, label),
+    fs: ({ label: `${label}:fs` } as unknown) as FileCapability,
+    pty: ({ label: `${label}:pty` } as unknown) as TerminalCapability,
+    git: ({ label: `${label}:git` } as unknown) as GitCapability,
+    model: ({ label: `${label}:model` } as unknown) as LocalModelCapability,
+    plugin: ({ label: `${label}:plugin` } as unknown) as RemotePluginCapability,
+  }
+}
+
+function makeStrategy(
+  id: string,
+  environment: CapabilityEnvironment,
+  caps: Partial<Pick<CapabilityStrategy, "fs" | "pty" | "git" | "model" | "plugin">>,
+): CapabilityStrategy {
+  return {
+    id,
+    environment,
+    availability: makeAvailability(environment, id),
+    ...caps,
+  }
+}
+
+it('RuntimeCapabilityService snapshots strategies in constructor and setStrategies so external array mutations do not alter live routing (spec/core/capabilityStrategies.md, "Story: Select the first available implementation of each capability")', () => {
+  const fallback = makeFallback("server", "fb")
+  const firstFs = ({ label: "s1:fs" } as unknown) as FileCapability
+  const secondFs = ({ label: "s2:fs" } as unknown) as FileCapability
+  const first = makeStrategy("s1", "node", { fs: firstFs })
+  const second = makeStrategy("s2", "desktop", { fs: secondFs })
+
+  const initialList = [first]
+  const service = new RuntimeCapabilityService(dummyRuntime, {
+    strategies: initialList,
+    fallback,
+  })
+  initialList.unshift(second)
+  assert.strictEqual(service.environment, "node")
+  assert.strictEqual(service.fs, firstFs)
+
+  const replacementList = [second]
+  service.setStrategies(replacementList)
+  replacementList.length = 0
+  assert.strictEqual(service.environment, "desktop")
+  assert.strictEqual(service.fs, secondFs)
+})
+
+it('RuntimeCapabilityService guards null options, sparse or null strategy entries, and invalid setStrategies or setFallback calls without clobbering active routing (spec/core/capabilityStrategies.md, "Strategy order selects each capability while fallback owns availability")', () => {
+  const fromNullOptions = new RuntimeCapabilityService(
+    dummyRuntime,
+    null as unknown as RuntimeCapabilityServiceOptions,
+  )
+  assert.strictEqual(fromNullOptions.environment, "unknown")
+
+  const fallback = makeFallback("server", "fb")
+  const localFs = ({ label: "node:fs" } as unknown) as FileCapability
+  const localStrategy = makeStrategy("node", "node", { fs: localFs })
+  const service = new RuntimeCapabilityService(dummyRuntime, {
+    strategies: [null as unknown as CapabilityStrategy, localStrategy],
+    fallback,
+  })
+  assert.strictEqual(service.environment, "node")
+  assert.strictEqual(service.fs, localFs)
+  assert.strictEqual(service.pty, fallback.pty)
+
+  service.setStrategies(makeSparseStrategies(localStrategy))
+  assert.strictEqual(service.environment, "node")
+  assert.strictEqual(service.fs, localFs)
+
+  service.setStrategies(null as unknown as CapabilityStrategy[])
+  assert.strictEqual(service.environment, "node")
+  assert.strictEqual(service.fs, localFs)
+
+  service.setFallback(null as unknown as ElizaCapabilityRouter)
+  service.setFallback({ environment: "broken" } as unknown as ElizaCapabilityRouter)
+  assert.strictEqual(service.pty, fallback.pty)
+})
+
+it('RuntimeCapabilityService skips non-object capability fields and Object.prototype pollution while supporting class-based strategies (spec/core/capabilityStrategies.md, "Story: Select the first available implementation of each capability"; spec/core/capabilityStrategies.md, "Strategy order selects each capability while fallback owns availability")', () => {
+  const fallback = makeFallback("server", "fb")
+  const classGit = ({ label: "class:git" } as unknown) as GitCapability
+  class ClassStrategy implements CapabilityStrategy {
+    readonly id = "class-strategy"
+    readonly environment: CapabilityEnvironment = "desktop"
+    availability(): Promise<CapabilityAvailability> {
+      return makeAvailability("desktop", "class")()
+    }
+    get git(): GitCapability {
+      return classGit
+    }
+  }
+
+  const malformedStrategy = makeStrategy("bad", "   " as CapabilityEnvironment, {
+    fs: true as unknown as FileCapability,
+  })
+  const validFs = ({ label: "valid:fs" } as unknown) as FileCapability
+  const validStrategy = makeStrategy("valid", "node", { fs: validFs })
+
+  const service = new RuntimeCapabilityService(dummyRuntime, {
+    strategies: [malformedStrategy, validStrategy, new ClassStrategy()],
+    fallback,
+  })
+
+  assert.strictEqual(service.environment, "server")
+  assert.strictEqual(service.fs, validFs)
+  assert.strictEqual(service.git, classGit)
+
+  const pollutedPty = ({ label: "polluted:pty" } as unknown) as TerminalCapability
+  const chosenPty = withPollutedObjectPrototype("pty", pollutedPty, () => service.pty)
+  assert.strictEqual(chosenPty, fallback.pty)
+})
