@@ -300,7 +300,7 @@ export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: stri
   const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
   if (!raw) return false
   const target = modelName.trim().toLowerCase()
-  return target !== "" && raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+  return target !== "" && raw.split(/[,;\n]+/u).some((entry) => entry.trim().toLowerCase() === target)
 }
 
 const modelsWith128kOutput = new Set([
