@@ -1,9 +1,21 @@
 // spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged"
 import { assert, it } from "@effect/vitest"
-import { writeFeedCache } from "../src/feed/cache.vibe"
+import { writeFeedCache, type ManagedCacheStore } from "../src/feed/cache.vibe"
+import type { CalendarEvent } from "../src/model.vibe"
 
 it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof writeFeedCache, "function")
-  })
+  const saved: CalendarEvent[][] = []
+  const store: ManagedCacheStore = {
+    find: effect () => undefined,
+    save: effect (events) => { saved.push([...events]) },
+    eventsFor: effect () => [],
+    removeReminderPlans: effect () => {},
+    removeProjection: effect () => 0,
+  }
+  const event = (id: string, title: string) => ({ id, title } as unknown as CalendarEvent)
+  const result = try writeFeedCache(store, [event("1", "first"), event("1", "second"), event("2", "third")])
+  assert.deepStrictEqual(result.written.map((one) => (one as unknown as { title: string }).title), ["first", "third"])
+  assert.deepStrictEqual(result.conflicts, ["1"])
+  assert.strictEqual(saved.length, 1)
+  assert.deepStrictEqual(saved[0]?.map((one) => one.id), ["1", "2"])
 })
