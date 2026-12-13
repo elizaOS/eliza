@@ -2,7 +2,8 @@
 export const unitsOf = (text: string): number[] => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at))
 
 export function textOf(units: readonly number[]): string {
+  const bounded = units.map((unit) => Number.isSafeInteger(unit) && unit >= 0 && unit <= 0xffff ? unit : 0xfffd)
   let text = ""
-  for (let at = 0; at < units.length; at += 8192) text += String.fromCharCode(...units.slice(at, at + 8192))
+  for (let at = 0; at < bounded.length; at += 8192) text += String.fromCharCode(...bounded.slice(at, at + 8192))
   return text
 }

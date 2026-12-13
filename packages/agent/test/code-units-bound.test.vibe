@@ -1,0 +1,8 @@
+// spec/agent/conversation/replyStream.md, "The frames written rebuild exactly the text the client holds"
+import { assert, it } from "@effect/vitest"
+import { textOf, unitsOf } from "../src/conversation/code-units.vibe"
+
+it("a code unit that cannot exist rebuilds as a replacement, not another character (spec/agent/conversation/replyStream.md, 'The frames written rebuild exactly the text the client holds')", () => {
+    assert.strictEqual(textOf([72, 105, 70000, -1, 1.5]), "Hi\uFFFD\uFFFD\uFFFD")
+    assert.strictEqual(textOf(unitsOf("Hi")), "Hi")
+})
