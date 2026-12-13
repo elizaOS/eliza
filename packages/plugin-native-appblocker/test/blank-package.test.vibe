@@ -1,0 +1,11 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/index.vibe"
+
+it.effect('a blank-rendering app package or token reads as unselected (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
