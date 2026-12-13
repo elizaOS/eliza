@@ -188,7 +188,7 @@ export function parseBoundedSheetRange(range: string): { readonly rows: number; 
   const startRow = Number(match[2])
   const endCol = match[3] ? columnLettersToIndex(match[3]) : startCol
   const endRow = match[4] ? Number(match[4]) : startRow
-  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol) {
+  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol || endCol > 16384 || endRow > 1048576) {
     return null
   }
   const rows = endRow - startRow + 1
@@ -279,11 +279,17 @@ export function isPermissionTargetValid(input: {
   readonly emailAddress?: string
   readonly domain?: string
 }): boolean {
+  const email = input.emailAddress?.trim() ?? ""
+  const domain = input.domain?.trim() ?? ""
+  const emailWellFormed = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)
+  const domainWellFormed = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(domain)
+  if ((input.type === "user" || input.type === "group") && email !== "" && !emailWellFormed) return false
+  if (input.type === "domain" && domain !== "" && !domainWellFormed) return false
   return permissionShapeValid({
     permType: permTypeMap[input.type],
     permRole: permRoleMap[input.role],
-    hasEmail: (input.emailAddress?.trim() ?? "") !== "",
-    hasDomain: (input.domain?.trim() ?? "") !== "",
+    hasEmail: email !== "",
+    hasDomain: domain !== "",
     externalRecipient: false,
     ownerConfirmed: true,
   })
