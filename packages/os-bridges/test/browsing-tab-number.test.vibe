@@ -1,0 +1,12 @@
+// spec/os/browser/tabHost/storage.md, "A saved session keeps the first valid row of each tab and address"
+import { assert, it } from "@effect/vitest"
+import { browserTabId, browserTabNumber } from "../src/bridges/browsing-session.vibe"
+
+it.effect("a leading-zero or zero tab id numbers no tab (spec/os/browser/tabHost/storage.md, 'A saved session keeps the first valid row of each tab and address')", () =>
+  effect {
+    assert.strictEqual(browserTabNumber("tab1"), 1)
+    assert.strictEqual(browserTabNumber(browserTabId(12)), 12)
+    assert.strictEqual(browserTabNumber("tab001"), 0)
+    assert.strictEqual(browserTabNumber("tab0"), 0)
+    assert.strictEqual(browserTabNumber("tab99999999999999999999"), 0)
+  })
