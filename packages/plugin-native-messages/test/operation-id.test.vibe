@@ -1,10 +1,12 @@
 // spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
 import { assert, it } from "@effect/vitest"
-import { sendNativeMms, sendNativeSms } from "../src/index.vibe"
+import { operationIdRenders, sendNativeMms, sendNativeSms } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("an identifier with any visible character renders, a blank or invisible one does not", () => {
+    assert.strictEqual(operationIdRenders("op-1" as never), true)
+    assert.strictEqual(operationIdRenders("!!!" as never), true)
+    assert.strictEqual(operationIdRenders("   " as never), false)
+    assert.strictEqual(operationIdRenders("\u200b" as never), false)
     assert.strictEqual(typeof sendNativeSms, "function")
     assert.strictEqual(typeof sendNativeMms, "function")
-  })
 })
