@@ -44,6 +44,8 @@ export type IncomingMessageSecurityMetadata = {
 
 const AUTONOMY_INTERNAL_SOURCE = "autonomy-service"
 
+const PROTO_POLLUTION_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
 const FORGED_SECURITY_STAMP_KEYS = new Set([
   "userPayloadText",
   "externalContentWrapped",
@@ -59,6 +61,47 @@ function readOwnMetadataField(
   return Object.hasOwn(metadata, key) ? metadata[key] : undefined
 }
 
+function sanitizeMetadataValue(
+  value: unknown,
+  allowAutonomous: boolean,
+  seen: WeakMap<object, unknown>,
+): unknown {
+  if (typeof value !== "object" || value === null) {
+    return value
+  }
+  const existing = seen.get(value)
+  if (existing !== undefined) {
+    return existing
+  }
+  if (value instanceof Date) {
+    const copy = new Date(value.getTime())
+    seen.set(value, copy)
+    return copy
+  }
+  if (Array.isArray(value)) {
+    const copy: unknown[] = []
+    seen.set(value, copy)
+    for (let index = 0; index < value.length; index += 1) {
+      copy.push(sanitizeMetadataValue(value[index], allowAutonomous, seen))
+    }
+    return copy
+  }
+  const record = value as Record<string, unknown>
+  const copy: Record<string, unknown> = {}
+  seen.set(value, copy)
+  for (const key of Object.keys(record)) {
+    if (PROTO_POLLUTION_KEYS.has(key)) continue
+    if (FORGED_SECURITY_STAMP_KEYS.has(key)) continue
+    if (key === "isAutonomous" && !allowAutonomous) continue
+    defineOwnValue(
+      copy,
+      key,
+      sanitizeMetadataValue(record[key], allowAutonomous, seen),
+    )
+  }
+  return copy
+}
+
 function sanitizeIncomingMetadata(
   rawMetadata: unknown,
   source: string | undefined,
@@ -66,19 +109,15 @@ function sanitizeIncomingMetadata(
   if (typeof rawMetadata !== "object" || rawMetadata === null) {
     return undefined
   }
-  const sanitized: Record<string, unknown> = {}
-  if (Array.isArray(rawMetadata)) {
-    return sanitized
+  if (Array.isArray(rawMetadata) || rawMetadata instanceof Date) {
+    return {}
   }
-  const record = rawMetadata as Record<string, unknown>
   const allowAutonomous = source === AUTONOMY_INTERNAL_SOURCE
-  for (const key of Object.keys(record)) {
-    if (key === "__proto__") continue
-    if (FORGED_SECURITY_STAMP_KEYS.has(key)) continue
-    if (key === "isAutonomous" && !allowAutonomous) continue
-    defineOwnValue(sanitized, key, record[key])
-  }
-  return sanitized
+  return sanitizeMetadataValue(
+    rawMetadata,
+    allowAutonomous,
+    new WeakMap<object, unknown>(),
+  ) as Record<string, unknown>
 }
 
 function resolveExternalSource(
