@@ -216,6 +216,12 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     reason,
     approvedByOwner: false,
   }))
+  if (!queued.ok || queued.id !== actionId) {
+    throw new SafariActionRefused({
+      reason: `Safari action proposal was not queued for "${access.domain}".`,
+      domain: access.domain,
+    })
+  }
   return {
     ok: queued.ok,
     id: queued.id,
