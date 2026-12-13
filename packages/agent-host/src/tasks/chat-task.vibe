@@ -55,10 +55,15 @@ module node {
 
   const refusal = (error: TaskError): ChatTaskRefusal => ({ kind: "Refused", status: httpStatus(error), error: taskCodes[error] })
 
+  export function choiceExpiryProblem(expiresAt: string, now: number): string | undefined {
+    const at = Date.parse(expiresAt)
+    return Number.isFinite(at) && at > now ? undefined : "the choice expiry cannot be read or has passed"
+  }
+
   function choiceOf(widget: unknown): { widget: TaskChoiceWidget; digest: string; offered: OfferedChoice } | undefined {
     try {
       validateTaskChoiceWidget(widget)
-      if (widget.state !== "pending" || Date.parse(widget.expiresAt) <= Date.now()) return undefined
+      if (widget.state !== "pending" || choiceExpiryProblem(widget.expiresAt, Date.now()) !== undefined) return undefined
       return {
         widget, digest: hashStableJson(widget), offered: { tag: "Offered", taskId: widget.taskId, epoch: widget.epoch, widgetValid: true },
       }
@@ -109,7 +114,7 @@ module node {
 }
 
 export {
-  beginChatTask, bindTaskPresentation, replayTaskChoices,
+  beginChatTask, bindTaskPresentation, choiceExpiryProblem, replayTaskChoices,
   type ChatTaskEnding, type ChatTaskRefusal, type ChatTaskTurn, type TaskPresentationPorts,
 } from node
 export type { TaskPresentation } from "@elizaos/agent"
