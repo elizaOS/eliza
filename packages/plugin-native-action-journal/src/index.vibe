@@ -84,13 +84,21 @@ export effect function finishJournalEntry(
     })
   }
   if (client !== undefined) {
-    try tryPromise(() => client.finish({
+    const reply = try tryPromise(() => client.finish({
       scope: receipt.reserved.ownerScope,
       proposalId: receipt.reserved.proposalId,
       status: terminalToBridgeStatus[receipt.terminal],
       summary: receipt.summaryDigest,
       ...(result === undefined ? {} : { result }),
     }))
+    if (reply.phase !== "terminal" || reply.scope !== receipt.reserved.ownerScope ||
+        reply.proposalId !== receipt.reserved.proposalId ||
+        reply.status !== terminalToBridgeStatus[receipt.terminal] ||
+        reply.summary !== receipt.summaryDigest) {
+      throw new ActionJournalRefused({
+        reason: `Durable finish reply names a different entry than proposal "${receipt.reserved.proposalId}" in scope "${receipt.reserved.ownerScope}".`,
+      })
+    }
   }
   return next
 }
