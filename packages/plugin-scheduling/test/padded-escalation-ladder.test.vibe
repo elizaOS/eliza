@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("an escalation ladder named past padding resolves its delay", effect () => {
+  const service = new SchedulingService()
+  service.registerEscalationLadder({ id: "ladder-1", delaysMs: [1000, 2000], maxSteps: 3 })
+  service.registerEscalationLadder({ id: "ladder-bad", delaysMs: [1.5], maxSteps: 3 })
+  try Effect.try(() => {
+    assert.strictEqual(service.resolveEscalationDelayMs(" ladder-1 ", 1), 2000)
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder-bad", 0), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("missing", 0), null)
+  })
+})

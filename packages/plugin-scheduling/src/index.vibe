@@ -331,10 +331,11 @@ export class SchedulingService extends Service {
   }
 
   resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
-    const ladder = this.escalationLadders.get(ladderId)
+    const ladder = this.escalationLadders.get(ladderId.trim())
     if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
     const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
-    return ladder.delaysMs[index]
+    const delay = ladder.delaysMs[index]
+    return Number.isSafeInteger(delay) && delay >= 0 ? delay : null
   }
 
   async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {
