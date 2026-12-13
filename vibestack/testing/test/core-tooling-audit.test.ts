@@ -21,6 +21,7 @@ import { appDirAt, APP_DIR_PATH } from "../../device.ts";
 import { installQuintEvaluator } from "../../doctor.ts";
 import { machineRules, vibestackConfig, withWorkspaceBarrels } from "../../eslint.ts";
 import { explored, isFreshDist } from "../../explore.ts";
+import { decide, shellDeletes, shellWrites } from "../../guard.ts";
 import { prove } from "../../machine.ts";
 import { findSecrets, redactPayload, redactStringSecrets, redactUrl } from "../../redact.ts";
 import remoteCache, { resolvePrefix } from "../../remote-cache.ts";
@@ -618,5 +619,24 @@ describe("vite.ts, conformance.ts, conform.ts, machine.ts, util.ts, remote-cache
       "dist/index.html": "<html></html>\n",
     });
     expect(isFreshDist(root)).toBe(false);
+  });
+});
+
+describe("guard command spellings", () => {
+  it("sees through assignments, wrappers and a path on the verb", () => {
+    const root = makeTempDir("vibestack-guard-");
+    writeTree(root, { "pnpm-workspace.yaml": "packages: []\n" });
+    const verdict = (command: string) => decide({ tool: "Bash", command, cwd: root }).kind;
+    for (const spelling of ["rm", "FOO=1 rm", "command rm", "env FOO=1 rm", "exec rm", "time rm", "/bin/rm"]) {
+      expect(verdict(`${spelling} packages/x/test/y.test.ts`)).toBe("ask");
+    }
+    expect(verdict("FOO=1 tee spec/lock.json")).toBe("deny");
+    expect(verdict("FOO=1 pnpm exec vibestack accept unproved")).toBe("ask");
+    expect(shellDeletes("FOO=1 git rm packages/x/test/y.test.ts", root)).toEqual([
+      path.join(root, "packages/x/test/y.test.ts"),
+    ]);
+    expect(shellWrites("env tee spec/lock.json", root)).toEqual([path.join(root, "spec/lock.json")]);
+    expect(verdict("command -v rm")).toBe("allow");
+    expect(verdict("echo rm packages/x/test/y.test.ts")).toBe("allow");
   });
 });

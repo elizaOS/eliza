@@ -59,6 +59,52 @@ export function isNewDocument(file: string): boolean {
 /** One simple command of a shell line: its words with quotes taken off, where it runs, and the files its redirections write. */
 export interface Segment { words: string[]; dir: string; writes: string[] }
 
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** Where `cd` sits in a segment that runs it in this shell (`FOO=1 cd …`, `command cd …`), if it does. */
+function cdIndex(words: string[]): number | undefined {
+  let at = 0;
+  while (ASSIGNMENT.test(words[at] ?? "")) at++;
+  if (words[at] === "command" || words[at] === "builtin") {
+    at++;
+    while (words[at]?.startsWith("-")) at++;
+  }
+  return words[at] === "cd" ? at : undefined;
+}
+
+/**
+ * A segment's words with the spellings that run the same command taken off: leading `NAME=value` assignments,
+ * `command`/`builtin`/`exec`/`time`/`env` and their options, and a path on the verb (`/bin/rm` is `rm`).
+ * `command -v rm` only prints where `rm` is, so it is left as it stands.
+ */
+function effectiveWords(words: string[]): string[] {
+  let at = 0;
+  for (;;) {
+    while (ASSIGNMENT.test(words[at] ?? "")) at++;
+    const verb = words[at]?.split("/").pop() ?? "";
+    if (verb === "command" || verb === "builtin") {
+      if (words[at + 1] === "-v" || words[at + 1] === "-V") break;
+      at++;
+      while (words[at]?.startsWith("-")) at++;
+    } else if (verb === "exec" || verb === "time") {
+      at++;
+      while (words[at]?.startsWith("-")) {
+        if (words[at] === "-a") at++;
+        at++;
+      }
+    } else if (verb === "env") {
+      at++;
+      while (words[at]?.startsWith("-") || ASSIGNMENT.test(words[at] ?? "")) {
+        if (/^(?:-u|-C|--unset|--chdir)$/.test(words[at]!)) at++;
+        at++;
+      }
+    } else break;
+  }
+  const rest = words.slice(at);
+  if (rest[0]) rest[0] = rest[0].split("/").pop()!;
+  return rest;
+}
+
 /**
  * The simple commands of a shell line, split only on operators outside quotes, with heredoc bodies left out, `$(…)`
  * and backticks kept inside their word, and each command's directory after the `cd`s before it.
@@ -76,8 +122,10 @@ export function segments(command: string, cwd: string): Segment[] {
     endWord();
     if (words[0]?.startsWith("(")) words[0] = words[0].slice(1);
     if (words.length || writes.length) out.push({ words, dir, writes });
-    if (words[0] === "cd") {
-      const target = words[1] === undefined ? os.homedir() : words[1].replace(/^~(?=$|\/)/, os.homedir());
+    const cdAt = cdIndex(words);
+    if (cdAt !== undefined) {
+      const arg = words[cdAt + 1];
+      const target = arg === undefined ? os.homedir() : arg.replace(/^~(?=$|\/)/, os.homedir());
       if (!/[$`]/.test(target) && target !== "-") dir = path.resolve(dir, target);
     }
     words = []; writes = [];
@@ -155,7 +203,8 @@ const inPlace = (word: string) => /^--in-place(?:=|$)/.test(word) || /^-(?![MIe]
 
 /** The files a shell command line writes: redirect targets, and the operands of `tee`, `sed -i` and `perl -i`, each resolved where it runs. */
 export function shellWrites(line: string, cwd: string): string[] {
-  return segments(line, cwd).flatMap(({ words: [verb, ...rest], dir, writes }) => {
+  return segments(line, cwd).flatMap(({ words, dir, writes }) => {
+    const [verb, ...rest] = effectiveWords(words);
     const edits = verb === "tee" || ((verb === "sed" || verb === "perl") && rest.some(inPlace));
     return [...writes, ...(edits ? rest.filter((word) => !word.startsWith("-")) : [])].filter(Boolean).map((target) => path.resolve(dir, target));
   });
@@ -163,7 +212,8 @@ export function shellWrites(line: string, cwd: string): string[] {
 
 /** The files a shell command line deletes: the operands of `rm`, `git rm` and `unlink`, each resolved where it runs. */
 export function shellDeletes(line: string, cwd: string): string[] {
-  return segments(line, cwd).flatMap(({ words: [verb, ...rest], dir }) => {
+  return segments(line, cwd).flatMap(({ words, dir }) => {
+    const [verb, ...rest] = effectiveWords(words);
     let base = dir, args = rest;
     if (verb === "git") {
       for (; args[0]?.startsWith("-"); args = args.slice(args[0] === "-C" || args[0] === "-c" ? 2 : 1)) if (args[0] === "-C" && args[1]) base = path.resolve(base, args[1]);
@@ -206,11 +256,11 @@ function worktreeTarget(words: string[], dir: string): { target: string; base: s
 /** The guard's decision on one shell command line. */
 function decideCommand(line: string, cwd: string): Verdict {
   for (const { words, dir } of segments(line, cwd)) {
-    const [tool, ...args] = command(words);
+    const [tool, ...args] = command(effectiveWords(words));
     if ((tool === "vibestack" || tool === "spec") && args[0] === "accept" && args.includes("unproved")) return { kind: "ask", reason: UNPROVED_REASON };
     if ((tool === "vibestack-remote" && (/^(?:destroy|setup|add|enable|disable)$/.test(args[0] ?? "") || (args[0] === "gc" && args.includes("--yes"))))
       || (tool === "vibestack" && args[0] === "remote" && args[1] === "setup")) return { kind: "ask", reason: REMOTE_REASON };
-    const worktree = worktreeTarget(words, dir);
+    const worktree = worktreeTarget(effectiveWords(words), dir);
     if (worktree) {
       const target = path.resolve(worktree.base, worktree.target);
       const repository = projectOf(path.join(worktree.base, "-"));
