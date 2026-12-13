@@ -187,4 +187,14 @@ describe("WP0 Foundation: dispatch once (spec/cloud/shared/dispatchOnce.md, \"St
       }))
     }
   }))
+
+  it("digests values JSON cannot spell apart from the plain values they collapsed onto", () => {
+    assert.notStrictEqual(requestDigest({ amount: Number.NaN }), requestDigest({ amount: null }))
+    assert.notStrictEqual(requestDigest({ amount: Number.POSITIVE_INFINITY }), requestDigest({ amount: null }))
+    assert.notStrictEqual(requestDigest({ amount: -0 }), requestDigest({ amount: 0 }))
+    assert.notStrictEqual(requestDigest([undefined]), requestDigest([null]))
+    assert.notStrictEqual(requestDigest({ when: new Date(0) }), requestDigest({ when: {} }))
+    assert.notStrictEqual(requestDigest({ held: new Map([["a", 1]]) }), requestDigest({ held: {} }))
+    assert.strictEqual(requestDigest({ plan: "plus_monthly", seats: 2 }), requestDigest({ seats: 2, plan: "plus_monthly" }))
+  })
 })

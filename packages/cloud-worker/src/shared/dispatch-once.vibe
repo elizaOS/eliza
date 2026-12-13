@@ -21,11 +21,27 @@ export function renderProviderKey(key: ProviderKey): string {
   return `${wireName(key.providerKind)}_${key.providerId}`
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
+function canonical(value: unknown, seen: ReadonlySet<object> = new Set()): string {
+  if (typeof value === "number" && !Number.isFinite(value)) return `#${String(value)}`
+  if (typeof value === "number" && Object.is(value, -0)) return "#-0"
+  if (value === undefined) return "#undefined"
+  if (typeof value === "bigint") return `#bigint:${String(value)}`
+  if (typeof value === "function" || typeof value === "symbol") return `#${typeof value}`
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return "#cycle"
+    const next = new Set(seen).add(value)
+    return `[${value.map((item) => canonical(item, next)).join(",")}]`
+  }
   if (value !== null && typeof value === "object") {
+    if (seen.has(value)) return "#cycle"
+    const next = new Set(seen).add(value)
+    if (value instanceof Date) return `#Date:${Number.isNaN(value.getTime()) ? "invalid" : value.toISOString()}`
+    if (value instanceof Map) return `#Map:[${[...value].map(([name, item]) => `[${canonical(name, next)},${canonical(item, next)}]`).join(",")}]`
+    if (value instanceof Set) return `#Set:[${[...value].map((item) => canonical(item, next)).join(",")}]`
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-    return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`).join(",")}}`
+    const plain = Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null
+    const spelled = `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item, next)}`).join(",")}}`
+    return plain ? spelled : `#${value.constructor?.name ?? "object"}:${spelled}`
   }
   return JSON.stringify(value) ?? "null"
 }
