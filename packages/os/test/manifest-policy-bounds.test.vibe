@@ -1,0 +1,16 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkReleaseManifest, validateOsOtaManifest } from "../src/release/manifest.vibe"
+
+it("a NaN policy bound does not admit a release and whole bounds still compare (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const digest = "a".repeat(64)
+    const apk = { schema: "eliza-update/v1", variant: "phone", versionCode: 2, versionName: "2", apkUrl: "https://example.com/app.apk", sha256: digest, sizeBytes: 10, signerSha256: digest }
+    const apkPolicy = { allowedHosts: ["example.com"], pinnedSignerSha256: digest }
+    assert.isTrue(validateApkReleaseManifest(apk, { ...apkPolicy, currentVersionCode: 1 }).ok)
+    assert.isFalse(validateApkReleaseManifest(apk, { ...apkPolicy, currentVersionCode: Number.NaN }).ok)
+    const ota = { schema: 1, product: "phone", device: "phone", url: "https://example.com/ota.zip", sha256: digest, sizeBytes: 10, buildFingerprint: "brand/phone/phone:user/release-keys", buildTimestamp: 200 }
+    const otaPolicy = { allowedHosts: ["example.com"], product: "phone", device: "phone" }
+    assert.isTrue(validateOsOtaManifest(ota, { ...otaPolicy, minBuildTimestamp: 100 }).ok)
+    assert.isFalse(validateOsOtaManifest(ota, { ...otaPolicy, minBuildTimestamp: Number.NaN }).ok)
+    assert.isFalse(validateOsOtaManifest({ ...ota, buildTimestamp: 9007199254740993 }, otaPolicy).ok)
+})

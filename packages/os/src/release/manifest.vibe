@@ -156,6 +156,9 @@ export function validateApkReleaseManifest(
   const versionCode = typeof raw.versionCode === "number" ? raw.versionCode : -1
   if (!Number.isInteger(versionCode) || versionCode <= 0 || versionCode > 2_100_000_000) {
     problems.push("versionCode must be a positive 32-bit integer")
+  } else if (policy.currentVersionCode !== undefined &&
+      (!Number.isSafeInteger(policy.currentVersionCode) || policy.currentVersionCode < 0 || policy.currentVersionCode > 2_100_000_000)) {
+    problems.push("policy currentVersionCode must be a whole 32-bit version code")
   } else if (policy.currentVersionCode !== undefined && versionCode <= policy.currentVersionCode) {
     problems.push(`versionCode ${versionCode} must be greater than currentVersionCode ${policy.currentVersionCode}`)
   }
@@ -287,8 +290,11 @@ export function validateOsOtaManifest(
     problems.push("buildFingerprint equals currentBuildFingerprint")
   }
   const buildTimestamp = typeof raw.buildTimestamp === "number" ? raw.buildTimestamp : -1
-  if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) {
+  if (!Number.isSafeInteger(buildTimestamp) || buildTimestamp <= 0) {
     problems.push("buildTimestamp must be a positive integer epoch timestamp")
+  } else if (policy.minBuildTimestamp !== undefined &&
+      (!Number.isSafeInteger(policy.minBuildTimestamp) || policy.minBuildTimestamp < 0)) {
+    problems.push("policy minBuildTimestamp must be a whole epoch timestamp")
   } else if (policy.minBuildTimestamp !== undefined && buildTimestamp <= policy.minBuildTimestamp) {
     problems.push(`buildTimestamp ${buildTimestamp} must be greater than minBuildTimestamp ${policy.minBuildTimestamp}`)
   }
