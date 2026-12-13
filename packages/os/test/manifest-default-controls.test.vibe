@@ -1,0 +1,17 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkIndexManifest, validateOsOtaManifest, validateOtaUrl } from "../src/release/manifest.vibe"
+
+it("a padded default variant is read and a credentialed or control-carrying manifest is refused (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const hex = "a".repeat(64)
+    const entry = { schema: "eliza-update/v1", variant: "stable", versionCode: 2, versionName: "1.0", apkUrl: "https://example.com/app.apk", sha256: hex, sizeBytes: 10, signerSha256: hex }
+    const policy = { allowedHosts: ["example.com"], pinnedSignerSha256: hex }
+    assert.isTrue(validateApkIndexManifest({ schema: "eliza-update/index-v1", defaultVariant: " stable ", variants: { " stable ": entry } }, policy).ok)
+    assert.isTrue(validateOtaUrl("https://user:pass@example.com/app.apk", ["example.com"]).length > 0)
+    assert.isTrue(validateOtaUrl("https://example.com/app.apk#frag", ["example.com"]).length > 0)
+    const ota = { schema: 1, product: "eliza", device: "pixel", url: "https://example.com/ota.zip", sha256: hex, sizeBytes: 10, buildFingerprint: "brand/product/device:14/abc/1:user/release-keys", buildTimestamp: 1730000000 }
+    const otaPolicy = { allowedHosts: ["example.com"], product: "eliza", device: "pixel" }
+    assert.isTrue(validateOsOtaManifest(ota, otaPolicy).ok)
+    assert.isFalse(validateOsOtaManifest({ ...ota, buildFingerprint: "abc\u0000def" }, otaPolicy).ok)
+    assert.isFalse(validateOsOtaManifest({ ...ota, buildTimestamp: 1730000000000 }, otaPolicy).ok)
+})

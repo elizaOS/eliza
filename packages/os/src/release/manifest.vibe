@@ -19,10 +19,10 @@ module node {
   }
 
   /** @throws {never} */
-  export function parseUrlParts(raw: string): { readonly protocol: string; readonly host: string } | undefined {
+  export function parseUrlParts(raw: string): { readonly protocol: string; readonly host: string; readonly credentials: boolean; readonly fragment: boolean } | undefined {
     try {
       const parsed = new URL(raw)
-      return { protocol: parsed.protocol.replace(/:$/, "").toLowerCase(), host: parsed.hostname.toLowerCase() }
+      return { protocol: parsed.protocol.replace(/:$/, "").toLowerCase(), host: parsed.hostname.toLowerCase(), credentials: parsed.username !== "" || parsed.password !== "", fragment: parsed.hash !== "" }
     } catch {
       return undefined
     }
@@ -125,6 +125,8 @@ export function validateOtaUrl(
     problems.push("URL is malformed")
     return problems
   }
+  if (parsed.credentials) problems.push("URL must not carry credentials")
+  if (parsed.fragment) problems.push("URL must not carry a fragment")
   const loopback = isLoopbackHost(parsed.host)
   const schemeAllowed = parsed.protocol === "https" || (parsed.protocol === "http" && allowLoopbackHttp && loopback)
   if (!schemeAllowed) {
@@ -160,7 +162,7 @@ export function validateApkReleaseManifest(
     problems.push(`versionCode ${versionCode} must be greater than currentVersionCode ${policy.currentVersionCode}`)
   }
   const versionName = typeof raw.versionName === "string" ? raw.versionName.trim() : ""
-  if (versionName.length === 0 || versionName.length > 128) problems.push("versionName must be non-empty")
+  if (versionName.length === 0 || versionName.length > 128 || /[\p{Cc}\p{Cf}]/u.test(versionName)) problems.push("versionName must be non-empty and printable")
   const apkUrl = typeof raw.apkUrl === "string" ? raw.apkUrl.trim() : ""
   problems.push(...validateOtaUrl(apkUrl, policy.allowedHosts, policy.allowLoopbackHttp === true))
   const sha256 = typeof raw.sha256 === "string" ? normalizeSha256(raw.sha256) : ""
@@ -185,8 +187,8 @@ export function validateApkReleaseManifest(
     problems.push("publishedAt must be a non-empty string when provided")
   }
   const releaseNotes = raw.releaseNotes === undefined ? undefined : typeof raw.releaseNotes === "string" ? raw.releaseNotes : ""
-  if (raw.releaseNotes !== undefined && typeof raw.releaseNotes !== "string") {
-    problems.push("releaseNotes must be a string when provided")
+  if (raw.releaseNotes !== undefined && (typeof raw.releaseNotes !== "string" || /[\p{Cc}\p{Cf}]/u.test(releaseNotes ?? ""))) {
+    problems.push("releaseNotes must be printable text when provided")
   }
   if (problems.length > 0) return { ok: false, problems }
   const manifest: ApkReleaseManifest = {
@@ -236,7 +238,9 @@ export function validateApkIndexManifest(
     return { ok: false, problems }
   }
   const variants: Record<string, ApkReleaseManifest> = {}
-  for (const [key, entry] of Object.entries(raw.variants)) {
+  for (const [rawKey, entry] of Object.entries(raw.variants)) {
+    const key = rawKey.trim()
+    if (key === "" || Object.hasOwn(variants, key)) problems.push(`variants.${rawKey}: variant name is blank or repeated`)
     const verdict = validateApkReleaseManifest(entry, { ...policy, expectedVariant: key })
     if (!verdict.ok) {
       problems.push(...verdict.problems.map((problem) => `variants.${key}: ${problem}`))
@@ -244,7 +248,7 @@ export function validateApkIndexManifest(
       variants[key] = verdict.value
     }
   }
-  const defaultVariant = raw.defaultVariant === undefined ? undefined : typeof raw.defaultVariant === "string" ? raw.defaultVariant : ""
+  const defaultVariant = raw.defaultVariant === undefined ? undefined : typeof raw.defaultVariant === "string" ? raw.defaultVariant.trim() : ""
   if (defaultVariant !== undefined && !Object.hasOwn(variants, defaultVariant)) {
     problems.push(`defaultVariant ${defaultVariant} is not present in variants`)
   }
@@ -281,14 +285,14 @@ export function validateOsOtaManifest(
     problems.push(`sizeBytes must be between 1 and ${MAX_OS_OTA_BYTES}`)
   }
   const buildFingerprint = typeof raw.buildFingerprint === "string" ? raw.buildFingerprint.trim() : ""
-  if (buildFingerprint.length === 0 || buildFingerprint.length > 4096) {
-    problems.push("buildFingerprint must be non-empty and at most 4096 characters")
+  if (buildFingerprint.length === 0 || buildFingerprint.length > 4096 || /[\p{Cc}\p{Cf}]/u.test(buildFingerprint)) {
+    problems.push("buildFingerprint must be printable and at most 4096 characters")
   } else if (policy.currentBuildFingerprint !== undefined && buildFingerprint === policy.currentBuildFingerprint) {
     problems.push("buildFingerprint equals currentBuildFingerprint")
   }
   const buildTimestamp = typeof raw.buildTimestamp === "number" ? raw.buildTimestamp : -1
-  if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) {
-    problems.push("buildTimestamp must be a positive integer epoch timestamp")
+  if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0 || buildTimestamp > 4_102_444_800) {
+    problems.push("buildTimestamp must be a positive epoch-seconds timestamp before 2100")
   } else if (policy.minBuildTimestamp !== undefined && buildTimestamp <= policy.minBuildTimestamp) {
     problems.push(`buildTimestamp ${buildTimestamp} must be greater than minBuildTimestamp ${policy.minBuildTimestamp}`)
   }
