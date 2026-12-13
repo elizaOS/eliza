@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.strictEqual(noteFolderId({ kind: "text", data: { folderId: "\u200b" } } as never), undefined)
     assert.strictEqual(noteFolderId({ kind: "text", data: { folderId: " folder-1 " } } as never), "folder-1")
     assert.strictEqual(noteFolderId({ kind: "text", data: { folderId: "folder/1" } } as never), undefined)
+    assert.strictEqual(noteFolderId({ kind: "text", data: { folderId: "a..b" } } as never), undefined)
   })
 })
