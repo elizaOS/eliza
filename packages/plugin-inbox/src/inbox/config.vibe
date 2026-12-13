@@ -28,20 +28,51 @@ export const DEFAULT_INBOX_TRIAGE_CONFIG: InboxTriageConfig = {
   retentionDays: 30,
 }
 
+function cleanStringList(value: unknown, fallback: readonly string[]): string[] {
+  if (!Array.isArray(value)) return [...fallback]
+  const seen = new Set<string>()
+  return value.flatMap((entry) => {
+    if (typeof entry !== "string") return []
+    const trimmed = entry.trim()
+    const key = trimmed.toLowerCase()
+    if (trimmed === "" || seen.has(key)) return []
+    seen.add(key)
+    return [trimmed]
+  })
+}
+
+function boundedNumber(value: unknown, fallback: number, minimum: number, maximum: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : fallback
+}
+
 function deepMergeConfig(
   defaults: InboxTriageConfig,
   overrides: Partial<InboxTriageConfig>,
 ): InboxTriageConfig {
+  const autoReply = overrides.autoReply ?? {}
+  const triageRules = overrides.triageRules ?? {}
   return {
     ...defaults,
-    ...overrides,
+    enabled: typeof overrides.enabled === "boolean" ? overrides.enabled : defaults.enabled,
+    triageCron: typeof overrides.triageCron === "string" && overrides.triageCron.trim() !== "" ? overrides.triageCron.trim() : defaults.triageCron,
+    digestCron: typeof overrides.digestCron === "string" && overrides.digestCron.trim() !== "" ? overrides.digestCron.trim() : defaults.digestCron,
+    digestTimezone: typeof overrides.digestTimezone === "string" && overrides.digestTimezone.trim() !== "" ? overrides.digestTimezone.trim() : defaults.digestTimezone,
+    channels: cleanStringList(overrides.channels, defaults.channels),
+    prioritySenders: cleanStringList(overrides.prioritySenders, defaults.prioritySenders),
+    priorityChannels: cleanStringList(overrides.priorityChannels, defaults.priorityChannels),
+    digestDeliveryChannel: typeof overrides.digestDeliveryChannel === "string" && overrides.digestDeliveryChannel.trim() !== "" ? overrides.digestDeliveryChannel.trim() : defaults.digestDeliveryChannel,
+    retentionDays: Math.floor(boundedNumber(overrides.retentionDays, defaults.retentionDays, 1, 3650)),
     autoReply: {
-      ...defaults.autoReply,
-      ...(overrides.autoReply ?? {}),
+      enabled: typeof autoReply.enabled === "boolean" ? autoReply.enabled : defaults.autoReply.enabled,
+      confidenceThreshold: boundedNumber(autoReply.confidenceThreshold, defaults.autoReply.confidenceThreshold, 0, 1),
+      senderWhitelist: cleanStringList(autoReply.senderWhitelist, defaults.autoReply.senderWhitelist),
+      channelWhitelist: cleanStringList(autoReply.channelWhitelist, defaults.autoReply.channelWhitelist),
+      maxAutoRepliesPerHour: Math.floor(boundedNumber(autoReply.maxAutoRepliesPerHour, defaults.autoReply.maxAutoRepliesPerHour, 0, 1000)),
     },
     triageRules: {
-      ...defaults.triageRules,
-      ...(overrides.triageRules ?? {}),
+      alwaysUrgent: cleanStringList(triageRules.alwaysUrgent, defaults.triageRules.alwaysUrgent),
+      alwaysIgnore: cleanStringList(triageRules.alwaysIgnore, defaults.triageRules.alwaysIgnore),
+      alwaysNotify: cleanStringList(triageRules.alwaysNotify, defaults.triageRules.alwaysNotify),
     },
   }
 }
