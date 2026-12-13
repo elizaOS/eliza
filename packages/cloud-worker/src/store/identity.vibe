@@ -16,9 +16,9 @@ export effect function readIdentity(tx: Tx): DatabaseIdentity!StoreFailure {
     return objects.length ? { kind: "unreadable", problem: "the database holds objects but no cloud identity" } : { kind: "fresh" }
   }
   const rows = try tx.query("SELECT digest, environment FROM cloud_identity")
-  const digest = toText(rows[0]?.digest)
-  const environment = toText(rows[0]?.environment)
-  if (rows.length !== 1 || digest === undefined || environment === undefined) return { kind: "unreadable", problem: "the cloud identity row is missing or malformed" }
+  const digest = toText(rows[0]?.digest)?.trim()
+  const environment = toText(rows[0]?.environment)?.trim().toLowerCase()
+  if (rows.length !== 1 || digest === undefined || digest === "" || /[\p{Cc}\p{Cf}]/u.test(digest) || (environment !== "production" && environment !== "staging")) return { kind: "unreadable", problem: "the cloud identity row is missing or malformed" }
   return { kind: "identified", digest, environment }
 }
 

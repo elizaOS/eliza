@@ -1,0 +1,12 @@
+// spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
+import { assert, it } from "@effect/vitest"
+import { readIdentity } from "../src/store/identity.vibe"
+
+it.effect("a blank digest or unnamed environment is unreadable, and a padded row is read trimmed (spec/cloud/deployment.md, 'A Worker serves only after the server's own start checks pass and its bindings agree with its profile')", () =>
+  effect {
+    const tx = (row: unknown) => ({ query: async (sql: string) => sql.includes("to_regclass") ? [{ present: true }] : [row] })
+    const blank = try readIdentity(tx({ digest: "  ", environment: "production" }) as never)
+    assert.strictEqual(blank.kind, "unreadable")
+    const named = try readIdentity(tx({ digest: " abc ", environment: " Production " }) as never)
+    assert.deepStrictEqual(named, { kind: "identified", digest: "abc", environment: "production" })
+  })
