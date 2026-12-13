@@ -100,6 +100,10 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+export function manifestExcessProblem(raw: Readonly<Record<string, unknown>>, allowed: readonly string[]): string | undefined {
+  return Object.keys(raw).some((key) => !allowed.includes(key)) ? "manifest carries a field it does not name" : undefined
+}
+
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase()
 }
@@ -142,6 +146,8 @@ export function validateApkReleaseManifest(
 ): ValidationResult<ApkReleaseManifest> {
   if (!isRecord(raw)) return { ok: false, problems: ["manifest must be a JSON object"] }
   const problems: string[] = []
+  const excess = manifestExcessProblem(raw, ["schema", "variant", "versionCode", "versionName", "apkUrl", "sha256", "sizeBytes", "signerSha256", "minSdk", "publishedAt", "releaseNotes"])
+  if (excess !== undefined) problems.push(excess)
   const schema = typeof raw.schema === "string" ? raw.schema.trim() : ""
   if (policy.expectedSchema !== undefined) {
     if (schema !== policy.expectedSchema) problems.push(`schema must be ${policy.expectedSchema}`)
@@ -225,6 +231,8 @@ export function validateApkIndexManifest(
 ): ValidationResult<ApkIndexManifest> {
   if (!isRecord(raw)) return { ok: false, problems: ["index manifest must be a JSON object"] }
   const problems: string[] = []
+  const excess = manifestExcessProblem(raw, ["schema", "defaultVariant", "variants"])
+  if (excess !== undefined) problems.push(excess)
   const schema = typeof raw.schema === "string" ? raw.schema.trim() : ""
   if (policy.expectedIndexSchema !== undefined) {
     if (schema !== policy.expectedIndexSchema) problems.push(`index schema must be ${policy.expectedIndexSchema}`)
@@ -265,6 +273,8 @@ export function validateOsOtaManifest(
 ): ValidationResult<OsOtaManifest> {
   if (!isRecord(raw)) return { ok: false, problems: ["OS OTA manifest must be a JSON object"] }
   const problems: string[] = []
+  const excess = manifestExcessProblem(raw, ["schema", "product", "device", "url", "sha256", "sizeBytes", "buildFingerprint", "buildTimestamp"])
+  if (excess !== undefined) problems.push(excess)
   if (raw.schema !== 1) problems.push("schema must be 1")
   const product = typeof raw.product === "string" ? raw.product.trim() : ""
   if (!TOKEN.test(product)) problems.push("product must be a lowercase snake_case token")

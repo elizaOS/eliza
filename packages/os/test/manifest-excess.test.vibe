@@ -1,0 +1,12 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { manifestExcessProblem, validateApkReleaseManifest } from "../src/release/manifest.vibe"
+
+it("a manifest carrying an unnamed field is refused and a named one is read (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const hex = "a".repeat(64)
+    const manifest = { schema: "eliza-update/v1", variant: "stable", versionCode: 2, versionName: "2", apkUrl: "https://example.com/app.apk", sha256: hex, sizeBytes: 10, signerSha256: hex }
+    const policy = { allowedHosts: ["example.com"], pinnedSignerSha256: hex }
+    assert.isTrue(validateApkReleaseManifest(manifest, policy).ok)
+    assert.isFalse(validateApkReleaseManifest({ ...manifest, downgradeAllowed: true }, policy).ok)
+    assert.strictEqual(manifestExcessProblem({ schema: 1 }, ["schema"]), undefined)
+})
