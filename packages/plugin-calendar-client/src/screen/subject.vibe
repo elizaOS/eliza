@@ -23,7 +23,9 @@ export function subjectAdmitted(event: CalendarObject): boolean {
 }
 
 export function subjectDay(day: number): string {
-  return new Date(day * 86_400_000).toISOString().slice(0, 10)
+  if (!Number.isSafeInteger(day)) return ""
+  const at = new Date(day * 86_400_000)
+  return Number.isNaN(at.getTime()) ? "" : at.toISOString().slice(0, 10)
 }
 
 export function sameSubject(a: CalendarSubject, b: CalendarSubject): boolean {

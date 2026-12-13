@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "The assistant is given the open event only while it shows, and the day shown only on a plain, current day"
+import { assert, it } from "@effect/vitest"
+import { subjectDay } from "../src/screen/subject.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(subjectDay(Number.NaN), "")
+    assert.strictEqual(subjectDay(0.5), "")
+    assert.strictEqual(subjectDay(0), "1970-01-01")
+  })
+})
