@@ -102,15 +102,54 @@ function audienceMembers(
   return [...members]
 }
 
-export function resolveAudienceAdmission(
+type AttestationFreshnessFailure =
+  | "invalid_attestation"
+  | "future_attestation"
+  | "expired_attestation"
+
+function attestationFreshnessFailure(
+  audience: TrustedDeliveryAudience,
+  nowMs: number,
+): AttestationFreshnessFailure | undefined {
+  if (
+    !audience
+    || typeof audience !== "object"
+    || !Number.isFinite(nowMs)
+    || typeof audience.issuedAtMs !== "number"
+    || !Number.isFinite(audience.issuedAtMs)
+    || typeof audience.expiresAtMs !== "number"
+    || !Number.isFinite(audience.expiresAtMs)
+    || audience.expiresAtMs <= audience.issuedAtMs
+  ) {
+    return "invalid_attestation"
+  }
+  if (audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
+    return "future_attestation"
+  }
+  if (audience.expiresAtMs <= nowMs) {
+    return "expired_attestation"
+  }
+  return undefined
+}
+
+function resolveAudienceAdmissionAt(
   subject: DisclosureSubject,
   audience: TrustedDeliveryAudience,
   resolveViewer: (entityId: UUID) => DisclosureLevel,
+  nowMs: number,
 ): AudienceAdmission {
   const required: DisclosureLevel = "full"
   const subjectUsable = !!subject && typeof subject === "object" && isMemoryScope(subject.scope)
-  const members = audienceMembers(audience)
   const perEntity = new Map<UUID, DisclosureLevel>()
+  if (attestationFreshnessFailure(audience, nowMs) !== undefined) {
+    return Object.freeze({
+      level: "none" as const,
+      perEntity,
+      blockingEntityIds: EMPTY_UUIDS,
+      resolverFailureEntityIds: EMPTY_UUIDS,
+    })
+  }
+  const members = audienceMembers(audience)
   if (members === null || members.length === 0) {
     return Object.freeze({
       level: "none" as const,
@@ -147,6 +186,14 @@ export function resolveAudienceAdmission(
   })
 }
 
+export function resolveAudienceAdmission(
+  subject: DisclosureSubject,
+  audience: TrustedDeliveryAudience,
+  resolveViewer: (entityId: UUID) => DisclosureLevel,
+): AudienceAdmission {
+  return resolveAudienceAdmissionAt(subject, audience, resolveViewer, Date.now())
+}
+
 export function attestedAudienceViewerResolver(
   subject: DisclosureSubject,
   audience: TrustedDeliveryAudience,
@@ -171,22 +218,9 @@ export function audienceAdmissionGateFailure(
     return "Audience-admission disclosure denied: missing_attestation"
   }
   const nowMs = Date.now()
-  if (
-    typeof audience !== "object"
-    || !Number.isFinite(nowMs)
-    || typeof audience.issuedAtMs !== "number"
-    || !Number.isFinite(audience.issuedAtMs)
-    || typeof audience.expiresAtMs !== "number"
-    || !Number.isFinite(audience.expiresAtMs)
-    || audience.expiresAtMs <= audience.issuedAtMs
-  ) {
-    return "Audience-admission disclosure denied: invalid_attestation"
-  }
-  if (audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
-    return "Audience-admission disclosure denied: future_attestation"
-  }
-  if (audience.expiresAtMs <= nowMs) {
-    return "Audience-admission disclosure denied: expired_attestation"
+  const freshnessFailure = attestationFreshnessFailure(audience, nowMs)
+  if (freshnessFailure !== undefined) {
+    return `Audience-admission disclosure denied: ${freshnessFailure}`
   }
   if (!hasClosedAudienceProvenance(audience)) {
     return "Audience-admission disclosure denied: destination_not_private"
@@ -194,10 +228,11 @@ export function audienceAdmissionGateFailure(
   if (audienceMembers(audience) === null) {
     return "Audience-admission disclosure denied: participant_mismatch"
   }
-  const admission = resolveAudienceAdmission(
+  const admission = resolveAudienceAdmissionAt(
     subject,
     audience,
     attestedAudienceViewerResolver(subject, audience),
+    nowMs,
   )
   if (admission.level === "full") return undefined
 

@@ -187,32 +187,75 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       ttlMs: 10_000,
     })
 
-    // Fresh attestation within TTL is admitted.
+    // Fresh attestation within TTL is admitted on both action-gate and egress/direct admission paths.
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg }))
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, dmAudience).level,
+      "full",
+    )
     vi.setSystemTime(dmAudience.expiresAtMs - 1)
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg }))
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, dmAudience).level,
+      "full",
+    )
 
-    // At and past expiresAtMs, gate must fail closed.
+    // At and past expiresAtMs, gate, egress, and direct admission must all fail closed.
     vi.setSystemTime(dmAudience.expiresAtMs)
     const expiredAtBoundary = actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg })
     assert.isDefined(expiredAtBoundary)
     assert.include(expiredAtBoundary as string, "expired_attestation")
+    const expiredEgressBoundary = resolveEgressAudienceAdmission(
+      { scope: "owner-private" },
+      dmAudience,
+    )
+    assert.strictEqual(expiredEgressBoundary.level, "none")
+    assert.strictEqual(expiredEgressBoundary.perEntity.size, 0)
+    let viewerCalls = 0
+    assert.strictEqual(
+      resolveAudienceAdmission({ scope: "owner-private" }, dmAudience, () => {
+        viewerCalls += 1
+        return "full"
+      }).level,
+      "none",
+    )
+    assert.strictEqual(viewerCalls, 0)
 
     vi.setSystemTime(dmAudience.expiresAtMs + 60_000)
     const expiredLater = actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg })
     assert.isDefined(expiredLater)
     assert.include(expiredLater as string, "expired_attestation")
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, dmAudience).level,
+      "none",
+    )
 
-    // Within 5s clock skew is admitted; beyond 5s skew is denied as future_attestation.
+    // Within 5s clock skew is admitted; beyond 5s skew is denied as future_attestation on all paths.
     vi.setSystemTime(dmAudience.issuedAtMs - 5_000)
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg }))
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, dmAudience).level,
+      "full",
+    )
 
     vi.setSystemTime(dmAudience.issuedAtMs - 5_001)
     const futureFailure = actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg })
     assert.isDefined(futureFailure)
     assert.include(futureFailure as string, "future_attestation")
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, dmAudience).level,
+      "none",
+    )
+    assert.strictEqual(
+      resolveAudienceAdmission({ scope: "owner-private" }, dmAudience, () => {
+        viewerCalls += 1
+        return "full"
+      }).level,
+      "none",
+    )
+    assert.strictEqual(viewerCalls, 0)
 
-    // Corrupted / non-finite / backwards-TTL timestamps must fail closed.
+    // Corrupted / non-finite / backwards-TTL timestamps must fail closed on all paths.
     vi.setSystemTime(baseNow)
     const backwardsTtl: TrustedDeliveryAudience = {
       ...dmAudience,
@@ -227,10 +270,26 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       audienceAdmissionGateFailure({ scope: "owner-private" }, backwardsTtl) ?? "",
       "invalid_attestation",
     )
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, backwardsTtl).level,
+      "none",
+    )
     assert.include(
       audienceAdmissionGateFailure({ scope: "owner-private" }, nanExpiry) ?? "",
       "invalid_attestation",
     )
+    assert.strictEqual(
+      resolveEgressAudienceAdmission({ scope: "owner-private" }, nanExpiry).level,
+      "none",
+    )
+    assert.strictEqual(
+      resolveAudienceAdmission({ scope: "owner-private" }, backwardsTtl, () => {
+        viewerCalls += 1
+        return "full"
+      }).level,
+      "none",
+    )
+    assert.strictEqual(viewerCalls, 0)
   } finally {
     vi.useRealTimers()
   }
