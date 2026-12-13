@@ -49,7 +49,7 @@ export class MeetingEventEmitter {
       }
       return
     }
-    const delay = Math.max(TRANSCRIPT_EVENT_MIN_INTERVAL_MS - elapsed, 0)
+    const delay = Math.min(Math.max(TRANSCRIPT_EVENT_MIN_INTERVAL_MS - elapsed, 0), TRANSCRIPT_EVENT_MIN_INTERVAL_MS)
     const handle = scheduleOnce(delay, () => {
       const entry = this.pendingTranscript.get(key)
       this.pendingTranscript.delete(key)
