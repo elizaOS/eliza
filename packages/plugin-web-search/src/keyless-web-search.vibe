@@ -344,7 +344,10 @@ module node {
       transport,
     )
     if (text === undefined || isEmptyParallelResult(text)) return undefined
-    void options.maxResultChars
+    const cap = options.maxResultChars
+    if (cap !== undefined && Number.isSafeInteger(cap) && cap > 0 && text.length > cap) {
+      return { provider: "parallel", text: text.slice(0, cap), truncated: true }
+    }
     return {
       provider: "parallel",
       text,
