@@ -7,6 +7,21 @@ import { Facts, Model, Presenter, issueReminderPresentation, onAgent, readRecord
 import { localMinutes, longDate, civilDate } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const dossierKey = "dossier"
 const activityKinds = { foreground: "ForegroundActivity", unlock: "UnlockActivity" } as const satisfies Record<string, ActivityKind>
 const strict = { onExcessProperty: "error" } as const
@@ -97,7 +112,7 @@ export effect function presentDossier() {
   const date = civilDate(at, zone)
   const { facts } = try collectFacts(at, zone)
   const said = (try Model).complete(`Prepare the owner's day for ${longDate(date)} in their zone ${zone}. Use only the facts given, in five to eight short lines.`, facts) catch () => ""
-  const body = said.trim() || facts
+  const body = visibleText(said) ?? facts
   const presentation = try issueReminderPresentation(body, body, "Your day")
   if (presentation === undefined) return false
   return Effect.as((try Presenter).present({ taskId: `dossier:${date}`, kind: "personal-assistant.dossier", roomId: undefined, presentation }), true) catch () => false
