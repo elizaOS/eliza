@@ -1,0 +1,13 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import { declareViews } from "../src/views/declarations.vibe"
+
+it.effect("a trailing slash does not declare a second path (spec/agent/views.md, 'Views are declared once at boot with distinct ids, paths and names, and never change after')", () =>
+  effect {
+    const declared = try declareViews([], [{ id: "home", label: "Home", path: "/home/" }] as never)
+    assert.strictEqual(declared.views[0]?.path, "/home")
+    const root = try declareViews([], [{ id: "home", label: "Home", path: "/" }] as never)
+    assert.strictEqual(root.views[0]?.path, "/")
+    const clash = try Effect.flip(declareViews([], [{ id: "home", label: "Home", path: "/home" }, { id: "house", label: "House", path: "/home/" }] as never))
+    assert.isDefined(clash)
+  })

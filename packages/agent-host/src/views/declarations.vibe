@@ -23,7 +23,8 @@ export function foldName(name: string): string {
 }
 
 function folded(view: DeclaredView): DeclaredView {
-  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), aliases: view.aliases.map(foldName) }
+  const path = view.path.trim().replace(/\/+$/, "")
+  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), path: path === "" && view.path.trim() !== "" ? "/" : path, aliases: view.aliases.map(foldName) }
 }
 
 function replaces(launched: ViewDeclaration, builtin: PluginView): boolean {
