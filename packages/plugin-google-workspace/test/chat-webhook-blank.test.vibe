@@ -1,9 +1,12 @@
 // spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"
 import { assert, it } from "@effect/vitest"
-import { verifyGoogleChatWebhook } from "../src/api.vibe"
+import { chatWebhookProblem } from "../src/api.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof verifyGoogleChatWebhook, "function")
+    assert.strictEqual(chatWebhookProblem({ appId: "a1", spaceId: "s1", eventId: "e1", text: "👍", sender: "🎉" }), false)
+    assert.strictEqual(chatWebhookProblem({ appId: "a1", spaceId: "s1", eventId: "e1", text: "!!!" }), false)
+    assert.strictEqual(chatWebhookProblem({ appId: "a1", spaceId: "s1", eventId: "e1", text: "\u200b" }), true)
+    assert.strictEqual(chatWebhookProblem({ appId: "---", spaceId: "s1", eventId: "e1" }), true)
   })
 })

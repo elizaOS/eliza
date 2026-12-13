@@ -294,6 +294,12 @@ export interface VerifiedChatEvent {
   readonly sender: string
 }
 
+export function chatWebhookProblem(body: { readonly appId: string; readonly spaceId: string; readonly eventId: string; readonly text?: string; readonly sender?: string }): boolean {
+  const named = (value: string) => /[\p{L}\p{N}]/u.test(value)
+  const renders = (value: string | undefined) => value === undefined || value.replace(/[\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") !== ""
+  return !named(body.appId) || !named(body.spaceId) || !named(body.eventId) || !renders(body.text) || !renders(body.sender)
+}
+
 export effect function verifyGoogleChatWebhook(
   binding: ChatBinding,
   rawBody: string,
@@ -314,8 +320,7 @@ export effect function verifyGoogleChatWebhook(
     spaceId: body.spaceId,
     eventId: body.eventId,
   }
-  const renders = (value: string | undefined) => value === undefined || /[\p{L}\p{N}]/u.test(value)
-  if (!renders(body.appId) || !renders(body.spaceId) || !renders(body.eventId) || !renders(body.text) || !renders(body.sender)) {
+  if (chatWebhookProblem(body)) {
     throw new ChatDeliveryRefused({ reason: "Google Chat webhook payload names nothing readable." })
   }
   if (!chatDeliveryAllowed(binding, delivery, verified)) {
