@@ -1,0 +1,14 @@
+// spec/os/android/files/handoff.md, "A chooser reply reports dispatch only, and a start that comes after the timeout never changes it"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a share opened for more files than asked is refused (spec/os/android/files/handoff.md, 'A chooser reply reports dispatch only, and a start that comes after the timeout never changes it')", () =>
+  effect {
+    const clientOf = (count: number) => filesClient({ storageShare: async () => ({ status: "opened", count }), storageOpen: async () => ({ status: "opened", count }) } as never)
+    const ok = try promise(() => clientOf(2).storageShare({ paths: ["a.txt", "b.txt"] } as never))
+    assert.strictEqual(ok.status, "opened")
+    const over = try flip(tryPromise(() => clientOf(5).storageShare({ paths: ["a.txt", "b.txt"] } as never)))
+    const none = try flip(tryPromise(() => clientOf(0).storageOpen({ path: "a.txt" } as never)))
+    assert.deepStrictEqual([over.cause instanceof MalformedReply, none.cause instanceof MalformedReply], [true, true])
+  })
