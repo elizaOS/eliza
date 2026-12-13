@@ -19,7 +19,7 @@ export class ChatPreHandlerRegistry {
   }
 
   list(): ChatPreHandler[] {
-    const rank = (handler: ChatPreHandler) => typeof handler.priority === "number" && Number.isFinite(handler.priority) ? handler.priority : 0
+    const rank = (handler: ChatPreHandler) => typeof handler.priority === "number" && !Number.isNaN(handler.priority) ? Math.max(-Number.MAX_SAFE_INTEGER, Math.min(Number.MAX_SAFE_INTEGER, handler.priority)) : 0
     return [...this.byId.values()].sort((a, b) => rank(b) - rank(a))
   }
 
