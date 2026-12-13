@@ -221,8 +221,8 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           method = isBlankPageText(visionText) ? "blank" : visibleText(nativeText) === undefined ? "vision" : "native+vision"
         }
         const result: PdfReadPage = {
-          pageNumber, width: viewport.width, height: viewport.height, nativeText, visionText, ocrText, hasVisualContent, method,
-          text: [nativeText, ocrText ?? "", isBlankPageText(visionText) ? "" : visionText].filter((part) => visibleText(part) !== undefined).join("\n\n"),
+          pageNumber, width: viewport.width, height: viewport.height, nativeText: visibleText(nativeText) ?? "", visionText, ocrText, hasVisualContent, method,
+          text: [visibleText(nativeText) ?? "", ocrText ?? "", isBlankPageText(visionText) ? "" : visionText].filter((part) => visibleText(part) !== undefined).join("\n\n"),
         }
         try read.send({ type: "recordPdfPage", document: documentRef, pageNumber, visualSucceeded: !complete || visionText !== "", authorized: true })
         pages.push(result)
