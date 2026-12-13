@@ -7,4 +7,6 @@ it.effect("a not-installed reply carrying consent or a label is not read as abse
     assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed" }), { available: false, reason: "not-installed" })
     assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", consented: true }), { available: false })
     assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", label: "Listening" }), { available: false })
+    assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", label: "  " }), { available: false, reason: "not-installed" })
+    assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", consented: "true" }), { available: false })
   })
