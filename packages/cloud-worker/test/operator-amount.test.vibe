@@ -1,0 +1,11 @@
+// spec/cloud/operator.md, "Credits go only to an active account"
+import { assert, it } from "@effect/vitest"
+import { operatorAccountId, operatorAmount } from "../src/operator/accounts.vibe"
+
+it("a leading-zero amount reads as its value and an unsafe amount is refused (spec/cloud/operator.md, 'Credits go only to an active account')", () => {
+    assert.strictEqual(operatorAmount("00010"), 10)
+    assert.strictEqual(operatorAmount(" 10 "), 10)
+    assert.isTrue(Number.isNaN(operatorAmount("9999999999999999")))
+    assert.isTrue(Number.isNaN(operatorAmount("0")))
+    assert.strictEqual(operatorAccountId(" org "), "org")
+})
