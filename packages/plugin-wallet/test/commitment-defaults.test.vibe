@@ -4,6 +4,9 @@ import { walletOperationCommitment } from "../src/operations.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof walletOperationCommitment, "function")
+    const base = { recipient: "r", asset: "a", atomicUnits: "1" }
+    assert.notStrictEqual(walletOperationCommitment(base as never), walletOperationCommitment({ ...base, service: "default" } as never))
+    assert.notStrictEqual(walletOperationCommitment(base as never), walletOperationCommitment({ ...base, slippageBps: 0 } as never))
+    assert.strictEqual(walletOperationCommitment(base as never), walletOperationCommitment({ ...base } as never))
   })
 })
