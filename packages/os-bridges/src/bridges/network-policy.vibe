@@ -20,6 +20,10 @@ const ANSWERED: HostFacts = { foreground: true, unlocked: true, focused: true, g
 
 const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
 
+export function pluginPresenceOf(code: string | undefined): PluginPresence {
+  return code !== undefined && NOT_REGISTERED.has(code.trim().toUpperCase()) ? "PluginNotRegistered" : "PluginRegistered"
+}
+
 schema Metered { metered: boolean | null; source: "android-os" }
 
 effect function hint(name: string, plugin: NetworkPolicyPlugin) {
@@ -29,7 +33,7 @@ effect function hint(name: string, plugin: NetworkPolicyPlugin) {
     when { _tag: "NativeRejection", let code }: code;
     default: undefined;
   }
-  const presence: PluginPresence = code !== undefined && NOT_REGISTERED.has(code) ? "PluginNotRegistered" : "PluginRegistered"
+  const presence: PluginPresence = pluginPresenceOf(code)
   const metered = Result.isSuccess(read) ? read.success.metered : null
   const androidCost: CostRead = { answered: Result.isSuccess(read), activeNetwork: metered !== null, capabilitiesRead: metered !== null, notMetered: metered === false }
   const cost = meteredHint(presence, ANSWERED, androidCost)

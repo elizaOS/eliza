@@ -1,0 +1,11 @@
+// spec/os/android/networkPolicy.md, "A metered hint is Android's own flag for the active network, and anything Android did not answer is unknown"
+import { assert, it } from "@effect/vitest"
+import { pluginPresenceOf } from "../src/bridges/network-policy.vibe"
+
+it("a lower-case or padded unimplemented code is still an unregistered plugin (spec/os/android/networkPolicy.md, 'A metered hint is Android's own flag for the active network, and anything Android did not answer is unknown')", () => {
+    assert.strictEqual(pluginPresenceOf("UNIMPLEMENTED"), "PluginNotRegistered")
+    assert.strictEqual(pluginPresenceOf("unimplemented"), "PluginNotRegistered")
+    assert.strictEqual(pluginPresenceOf(" Disabled "), "PluginNotRegistered")
+    assert.strictEqual(pluginPresenceOf("OTHER"), "PluginRegistered")
+    assert.strictEqual(pluginPresenceOf(undefined), "PluginRegistered")
+})
