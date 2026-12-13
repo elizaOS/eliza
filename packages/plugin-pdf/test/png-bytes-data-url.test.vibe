@@ -1,9 +1,10 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"
 import { assert, it } from "@effect/vitest"
-import { PdfService } from "../src/index.vibe"
+import { pngBytes } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof PdfService, "function")
+    assert.strictEqual(pngBytes("data:image/png;base64").length, 0)
+    assert.deepStrictEqual([...pngBytes("data:image/png;base64,aGk=")], [104, 105])
   })
 })

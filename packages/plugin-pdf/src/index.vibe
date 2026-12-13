@@ -17,6 +17,7 @@ module node {
   }
 }
 import { openPdf, pngBytes, renderPdfPage } from node
+export { pngBytes }
 
 export error PdfExtractionFailed { reason: string; cancelled?: boolean; cause?: unknown }
 
