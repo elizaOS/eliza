@@ -1,0 +1,11 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { isDiscordAvatarUrl } from "../src/attachments.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isDiscordAvatarUrl("https://cdn.discordapp.com/avatars/1/a.png"), true)
+    assert.strictEqual(isDiscordAvatarUrl("https://user:pass@cdn.discordapp.com/avatars/1/a.png"), false)
+    assert.strictEqual(isDiscordAvatarUrl("https://cdn.discordapp.com:8443/avatars/1/a.png"), false)
+  })
+})
