@@ -9,7 +9,7 @@ import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
   const panel = try tryPromise(() => device.openInternetPanel())
   const awaitingApproval = panel === "Opened"
-  return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
+  return { panel, report: wifiJoinReport(requestedNetworkId.trim(), awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
@@ -32,7 +32,7 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
-    read.ssid === null ? { tag: "WifiDisconnected" } :
-    { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
-  return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
+    read.ssid === null || read.ssid.trim() === "" ? { tag: "WifiDisconnected" } :
+    { tag: "WifiLink", networkId: read.ssid.trim(), validated: read.validated, portal: read.captivePortal }
+  return { receipt, report: wifiJoinReport(network.ssid.trim(), false, observed) }
 }
