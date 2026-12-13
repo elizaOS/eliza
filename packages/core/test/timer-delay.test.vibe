@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { timerDelay } from "../src/utils/retry.vibe"
+
+it.effect("a delay written as text or a list is not coerced into a timer (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(timerDelay(250), 250)
+    assert.deepStrictEqual([timerDelay("100"), timerDelay(true), timerDelay([50]), timerDelay(Number.NaN)], [1, 1, 1, 1])
+    assert.strictEqual(timerDelay(2147483648), 2147483647)
+  })

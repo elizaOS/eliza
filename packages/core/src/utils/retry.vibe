@@ -6,9 +6,9 @@ export function unrefSleep(ms: number) {
 }
 
 export function timerDelay(ms: unknown): number {
-  const delay = Number(ms)
-  if (delay > 2147483647) return 2147483647
-  return delay >= 1 ? delay : 1
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return 1
+  if (ms > 2147483647) return 2147483647
+  return ms >= 1 ? ms : 1
 }
 
 export function whenAborted(signal: AbortSignal) {
