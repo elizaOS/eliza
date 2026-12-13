@@ -1,9 +1,11 @@
 // spec/maps/relay.md, "A lapsed lease redelivers the same command a bounded number of times, and the phone runs it at most once"
 import { assert, it } from "@effect/vitest"
-import { mapsNavigationRelay } from "../src/relay.vibe"
+import { relayLimitsOf } from "../src/relay.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof mapsNavigationRelay, "function")
+    const bad = relayLimitsOf({ leaseMs: Number.NaN, commandMs: 0, liveMs: -1, idleMs: Number.POSITIVE_INFINITY, pollMs: 0.1 })
+    assert.deepStrictEqual(bad, { leaseMs: 2500, commandMs: 30000, liveMs: 2000, idleMs: 30000, pollMs: 50 })
+    assert.strictEqual(relayLimitsOf({ leaseMs: 1e308, commandMs: 30000, liveMs: 2000, idleMs: 30000, pollMs: 1000 }).leaseMs, 60000)
   })
 })

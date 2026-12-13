@@ -104,15 +104,20 @@ const statesFor: Record<DeviceNavigationOperation["kind"], readonly MapsDeviceNa
 const unreached = () => new DeviceNavigationFailure({ code: "MAPS_DEVICE_UNAVAILABLE", message: "The phone navigation request did not complete. Check the phone before trying again." })
 const idle: RelayReply = { protocol: 1, request: null }
 
-export effect function mapsNavigationRelay(givenLimits: RelayLimits = defaultLimits) {
-  const bounded = (value: number, fallback: number) => Number.isFinite(value) && value > 0 ? value : fallback
-  const limits: RelayLimits = {
-    leaseMs: bounded(givenLimits.leaseMs, defaultLimits.leaseMs),
-    commandMs: bounded(givenLimits.commandMs, defaultLimits.commandMs),
-    liveMs: bounded(givenLimits.liveMs, defaultLimits.liveMs),
-    idleMs: bounded(givenLimits.idleMs, defaultLimits.idleMs),
-    pollMs: bounded(givenLimits.pollMs, defaultLimits.pollMs),
+export function relayLimitsOf(given: RelayLimits): RelayLimits {
+  const bounded = (value: number, fallback: number, min: number, max: number) =>
+    Number.isFinite(value) && value > 0 ? Math.min(max, Math.max(min, Math.floor(value))) : fallback
+  return {
+    leaseMs: bounded(given.leaseMs, defaultLimits.leaseMs, 100, 60_000),
+    commandMs: bounded(given.commandMs, defaultLimits.commandMs, 100, 300_000),
+    liveMs: bounded(given.liveMs, defaultLimits.liveMs, 100, 60_000),
+    idleMs: bounded(given.idleMs, defaultLimits.idleMs, 100, 300_000),
+    pollMs: bounded(given.pollMs, defaultLimits.pollMs, 50, 60_000),
   }
+}
+
+export effect function mapsNavigationRelay(givenLimits: RelayLimits = defaultLimits) {
+  const limits = relayLimitsOf(givenLimits)
   const scopes = new Map<string, Scope>()
   const serialize = (try Semaphore.make(1)).withPermits(1)
 
