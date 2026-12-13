@@ -1,0 +1,28 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("XML values unwrap CDATA sections verbatim (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought><![CDATA[a < b & c]]></thought></response>"),
+    { thought: "a < b & c" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><code><![CDATA[if (x</code> y) { go(); }]]></code><name>Alice</name></response>",
+    ),
+    { code: "if (x</code> y) { go(); }", name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>Tom &amp; <![CDATA[Jerry & Spike]]></name></response>"),
+    { name: "Tom & Jerry & Spike" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name><![CDATA[&amp; stays]]></name></response>"),
+    { name: "&amp; stays" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>plain &lt;tag&gt;</name></response>"),
+    { name: "plain <tag>" },
+  )
+})
