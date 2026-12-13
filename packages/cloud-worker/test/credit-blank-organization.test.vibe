@@ -7,4 +7,9 @@ it.effect("a credit naming no organization is refused before the store is touche
     const tx = { query: () => { throw new Error("store touched") } }
     const refused = addCreditsIn(tx as never, { organizationId: "  ", amount: 10, requestKey: "k" }, 1) catch (failure) => failure._tag
     assert.strictEqual(refused, "InvalidCreditRequest")
+    const seen: string[] = []
+    const store = { query: (_sql: string, params: unknown[]) => { seen.push(String(params[0])); return [] } }
+    const unknown = addCreditsIn(store as never, { organizationId: " org-1 ", amount: 10, requestKey: "k" }, 1) catch (failure) => failure._tag
+    assert.strictEqual(unknown, "OrganizationUnknown")
+    assert.deepStrictEqual(seen, ["org-1"])
   })
