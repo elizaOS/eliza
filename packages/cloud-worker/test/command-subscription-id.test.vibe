@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"
+import { assert, it } from "@effect/vitest"
+import { subscriptionIdFromProviderKey } from "../src/billing/commands.vibe"
+
+it("a provider key without its command suffix names no subscription (spec/cloud/billing/subscriptionCommands.md, 'Story: See my commands')", () => {
+    assert.strictEqual(subscriptionIdFromProviderKey("sub_123:cmd_abc"), "sub_123")
+    assert.strictEqual(subscriptionIdFromProviderKey("sub_123"), "")
+    assert.strictEqual(subscriptionIdFromProviderKey("sub_123:"), "")
+    assert.strictEqual(subscriptionIdFromProviderKey(":cmd_abc"), "")
+})

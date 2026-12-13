@@ -109,8 +109,15 @@ function wireStatus(status: ReceiptStatus): WireCommandStatus {
   }
 }
 
+export function subscriptionIdFromProviderKey(providerId: string): string {
+  const split = providerId.lastIndexOf(":")
+  if (split <= 0 || split === providerId.length - 1) return ""
+  const subscriptionId = providerId.slice(0, split)
+  return /[\s\u0000-\u001f\u007f]/.test(subscriptionId) ? "" : subscriptionId
+}
+
 function subscriptionIdOf(receipt: Receipt): string {
-  return receipt.providerKey.providerId.slice(0, receipt.providerKey.providerId.lastIndexOf(":"))
+  return subscriptionIdFromProviderKey(receipt.providerKey.providerId)
 }
 
 effect function refuseRetainedCommandConflict(tx: Tx, organizationId: string, commandId: string) {
