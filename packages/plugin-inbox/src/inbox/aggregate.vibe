@@ -105,7 +105,9 @@ export function stripSubjectReplyPrefixes(value: string): string {
   while (cursor < value.length) {
     let prefixStart = cursor
     while (prefixStart < value.length && value[prefixStart]?.trim() === "") prefixStart += 1
-    const colon = value.indexOf(":", prefixStart)
+    const asciiColon = value.indexOf(":", prefixStart)
+    const fullwidthColon = value.indexOf("：", prefixStart)
+    const colon = asciiColon < 0 ? fullwidthColon : fullwidthColon < 0 ? asciiColon : Math.min(asciiColon, fullwidthColon)
     if (colon < 0) break
     const marker = value.slice(prefixStart, colon).trim().toLowerCase()
     if (marker !== "re" && marker !== "fw" && marker !== "fwd") break
