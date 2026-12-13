@@ -225,7 +225,7 @@ function summarizeAssistantStream(params: {
     })
   }
 
-  const assistantType = readString(payload?.type)
+  const assistantType = readString(payload?.type)?.toLowerCase()
   if (!assistantType || !text) return null
   const label = assistantType === "message"
     ? "Assistant message"
