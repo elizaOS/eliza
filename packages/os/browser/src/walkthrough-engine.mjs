@@ -1318,11 +1318,11 @@ export function parsePlannerAction(raw) {
         reason,
       });
     case "dismiss_blocker":
+      if (obj.blockerIndex !== undefined && !(Number.isInteger(obj.blockerIndex) && obj.blockerIndex >= 0))
+        return { ok: false, error: `dismiss_blocker blockerIndex must name a listed blocker, got ${String(obj.blockerIndex)}` };
       return ok({
         kind,
-        ...(Number.isInteger(obj.blockerIndex) && obj.blockerIndex >= 0
-          ? { blockerIndex: obj.blockerIndex }
-          : {}),
+        ...(obj.blockerIndex !== undefined ? { blockerIndex: obj.blockerIndex } : {}),
         reason,
       });
     case "go_back":
