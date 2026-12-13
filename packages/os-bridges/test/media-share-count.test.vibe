@@ -1,0 +1,14 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { photosClient } from "../src/bridges/media.vibe"
+
+it.effect("a share counting other items than asked is refused (spec/os/android/media/catalog.md, 'Story: Page my photos without repeats')", () =>
+  effect {
+    const clientOf = (count: number) => photosClient({ shareMany: async () => ({ status: "opened", count }) } as never)
+    const items = [{ id: "m1", revision: "r1" }, { id: "m2", revision: "r1" }] as never
+    const ok = try promise(() => clientOf(2).shareMany(items))
+    assert.strictEqual(ok.count, 2)
+    const wrong = try flip(tryPromise(() => clientOf(5).shareMany(items)))
+    assert.strictEqual(wrong.cause instanceof MalformedReply, true)
+  })
