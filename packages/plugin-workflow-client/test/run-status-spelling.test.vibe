@@ -1,0 +1,12 @@
+// spec/workflow/screen/runs.md, "Story: See how a workflow ran"
+import { assert, it } from "@effect/vitest"
+import { statusOf } from "../src/screen/runs.vibe"
+
+it.effect("a run status reads past case and padding", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(statusOf({ status: " Cancelled ", finished: false } as never), "Stopped")
+    assert.strictEqual(statusOf({ status: "done", finished: true, occurrence: { status: " Missed " } } as never), "Missed")
+    assert.strictEqual(statusOf({ status: " FAILED ", finished: true } as never), "Failed")
+    assert.strictEqual(statusOf({ status: "running", finished: false } as never), "Running")
+  })
+})
