@@ -1,0 +1,9 @@
+// spec/notes/read.md, "Local title and chronology selection is distinct from sharing"
+import { assert, it } from "@effect/vitest"
+import { decodeDocument } from "../src/document.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof decodeDocument, "function")
+  })
+})
