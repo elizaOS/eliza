@@ -11,9 +11,12 @@ function inline(runtime: AgentRuntime, evaluator: RegisteredEvaluator): boolean 
   return incremental !== true
 }
 
-function byPriority<T extends { readonly name?: string; readonly priority?: number }>(entries: readonly T[]): T[] {
+const priorityOf = (priority: number | undefined): number =>
+  priority === undefined || Number.isNaN(priority) ? defaultPriority : priority
+
+export function byPriority<T extends { readonly name?: string; readonly priority?: number }>(entries: readonly T[]): T[] {
   return entries.map((entry, position) => ({ entry, position }))
-    .sort((a, b) => (a.entry.priority ?? defaultPriority) - (b.entry.priority ?? defaultPriority)
+    .sort((a, b) => priorityOf(a.entry.priority) - priorityOf(b.entry.priority)
       || (a.entry.name ?? "").localeCompare(b.entry.name ?? "") || a.position - b.position)
     .map(({ entry }) => entry)
 }

@@ -1,0 +1,10 @@
+// spec/agent/conversation/planning.md, "After the reply is stored, each evaluator that opts in runs in priority order, and one evaluator's failure stops neither its peers nor the turn"
+import { assert, it } from "@effect/vitest"
+import { byPriority } from "../src/conversation/turn-evaluators.vibe"
+
+it("a turn evaluator is ordered by a priority that can rank (spec/agent/conversation/planning.md, 'each evaluator that opts in runs in priority order')", () => {
+    const names = (rows: readonly { name: string; priority?: number }[]) => byPriority(rows).map((row) => row.name)
+    assert.deepEqual(names([{ name: "a", priority: Number.NaN }, { name: "z", priority: 1 }]), ["z", "a"])
+    assert.deepEqual(names([{ name: "b" }, { name: "a", priority: 1 }]), ["a", "b"])
+    assert.deepEqual(names([{ name: "b", priority: 2 }, { name: "a", priority: 2 }]), ["a", "b"])
+})
