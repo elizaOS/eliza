@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { checkNativeSystemRole, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("a role reported past padding is found under its trimmed name", effect () => {
+  const authority: SystemAuthority = {
+    registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: false,
+  }
+  const device = {
+    getStatus: async () => ({
+      packageName: "ai.eliza.app",
+      roles: [{ role: " dialer ", androidRole: "android.app.role.DIALER", held: true, available: true, holders: ["ai.eliza.app"] }],
+    }),
+  }
+  const check = try checkNativeSystemRole("dialer", authority, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(check.role?.role, "dialer")
+    assert.strictEqual(check.role?.held, true)
+  })
+})

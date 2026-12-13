@@ -64,7 +64,8 @@ export effect function checkNativeSystemRole(
 ) {
   try requireSystemSurface(authority, "CheckSystemRole")
   const status = try tryPromise(() => device.getStatus())
-  const entry = status.roles.find((candidate) => candidate.role === role)
+  const found = status.roles.find((candidate) => candidate.role.trim() === role)
+  const entry = found === undefined ? undefined : { ...found, role: found.role.trim() as AndroidRoleName }
   return { status, role: entry, handoff: isSystemHandoff("CheckSystemRole") }
 }
 
