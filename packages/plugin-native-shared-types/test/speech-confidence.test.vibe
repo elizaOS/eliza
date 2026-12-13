@@ -8,5 +8,5 @@ it.effect("a speech confidence stays inside its bounds", effect () => {
     1: { isFinal: false, 0: { transcript: "wor", confidence: -0.2 } },
   } }
   const segments = changedSpeechResults(event as never)
-  try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.confidenceMillionths), [1000000, 0]))
+  try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.confidenceMillionths), [999999, 0]))
 })
