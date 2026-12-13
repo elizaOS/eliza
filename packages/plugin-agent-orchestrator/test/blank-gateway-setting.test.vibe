@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"; spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"
+import { assert, it } from "@effect/vitest"
+import { resolveModelGatewayConfig, resolveServerAllowedWorkdirRoots, verifySessionBridgeToken } from "../src/security.vibe"
+
+it.effect('a blank-rendering gateway, token or workdir root reads as unset (spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveModelGatewayConfig({ ELIZA_MODEL_GATEWAY_URL: "\u200b", ELIZA_MODEL_GATEWAY_TOKEN: "tok" }), undefined)
+    assert.strictEqual(resolveModelGatewayConfig({ ELIZA_MODEL_GATEWAY_URL: "https://gw.example", ELIZA_MODEL_GATEWAY_TOKEN: "\u1160" }), undefined)
+    assert.deepStrictEqual(
+      resolveModelGatewayConfig({ ELIZA_MODEL_GATEWAY_URL: " https://gw.example/ ", ELIZA_MODEL_GATEWAY_TOKEN: " tok " }),
+      { url: "https://gw.example", token: "tok" },
+    )
+    const roots = resolveServerAllowedWorkdirRoots({ ELIZA_ALLOWED_WORKDIR_ROOTS: "\u2800:/srv/work:\uFFA0" })
+    assert.include(roots, "/srv/work")
+    assert.isFalse(roots.some((root) => root === "\u2800" || root === "\uFFA0"))
+    assert.isFalse(verifySessionBridgeToken("\u200b", { credentialBridgeTokenHash: "0".repeat(64) }))
+  })
+})
