@@ -303,10 +303,13 @@ export class KnowledgeService extends Service {
         } satisfies IngestDocumentResult
       }
       const embeddedChunks: KnowledgeChunk[] = []
+      let vectorLength: number | undefined
       for (const chunk of rawChunks) {
         if (params.embed !== undefined) {
           const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
-          embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: vector } : chunk)
+          const usable = vector !== undefined && vector.length > 0 && vector.every((value) => Number.isFinite(value)) && (vectorLength === undefined || vector.length === vectorLength)
+          if (usable && vectorLength === undefined) vectorLength = vector.length
+          embeddedChunks.push(usable ? { ...chunk, embedding: vector } : chunk)
         } else {
           embeddedChunks.push(chunk)
         }
