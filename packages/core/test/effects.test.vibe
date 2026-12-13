@@ -1,0 +1,147 @@
+import { assert, it } from "@effect/vitest"
+import { isElizaError } from "../src/errors.vibe"
+import {
+  type EffectReceipt,
+  mergeEffectReceiptsOrThrow,
+  normalizeEffectReceiptOrThrow,
+  normalizeUserFacingEffectReceiptIdsOrThrow,
+  parseIsoInstant,
+  tagsMayProduceEffects,
+  tagsPermitAutomaticRetry,
+  tagsRequireEffectReceipts,
+} from "../src/types/effects.vibe"
+
+function validAppliedReceipt(receiptId = "r-1"): Record<string, unknown> {
+  return {
+    receiptId,
+    operation: "notes.create",
+    resource: { kind: "note", id: "n-1" },
+    artifacts: [],
+    idempotency: { key: `idem-${receiptId}`, replayed: false },
+    observedAt: "2026-12-13T17:00:00.000Z",
+    outcome: "applied",
+    commit: {
+      kind: "durable",
+      id: `commit-${receiptId}`,
+      committedAt: "2026-12-13T17:00:00.000Z",
+    },
+  }
+}
+
+function assertInvalidEffectReceipt(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(isElizaError(caught))
+  if (isElizaError(caught)) {
+    assert.strictEqual(caught.code, "INVALID_EFFECT_RECEIPT")
+  }
+}
+
+it("mapChecked rejects sparse arrays in userFacingEffectReceiptIds, artifacts, and rollback.revertedReceiptIds", () => {
+  const sparseIds = new Array<string>(3)
+  sparseIds[0] = "r-1"
+  sparseIds[2] = "r-2"
+  assertInvalidEffectReceipt(() => normalizeUserFacingEffectReceiptIdsOrThrow(sparseIds))
+
+  const sparseArtifacts = new Array<unknown>(1)
+  assertInvalidEffectReceipt(() =>
+    normalizeEffectReceiptOrThrow({
+      ...validAppliedReceipt("r-sparse-art"),
+      artifacts: sparseArtifacts,
+    }),
+  )
+
+  const sparseReverted = new Array<string>(1)
+  assertInvalidEffectReceipt(() =>
+    normalizeEffectReceiptOrThrow({
+      receiptId: "r-sparse-rb",
+      operation: "notes.delete",
+      resource: { kind: "note", id: "n-1" },
+      artifacts: [],
+      idempotency: { key: null, replayed: false },
+      observedAt: "2026-12-13T17:00:00.000Z",
+      outcome: "rolled_back",
+      rollback: {
+        receiptId: "rb-1",
+        revertedReceiptIds: sparseReverted,
+        rolledBackAt: "2026-12-13T17:00:00.000Z",
+      },
+    }),
+  )
+
+  assert.deepStrictEqual(
+    normalizeUserFacingEffectReceiptIdsOrThrow([" r-1 ", "r-2"]),
+    ["r-1", "r-2"],
+  )
+})
+
+it("parseIsoInstant rejects timezone offsets that shift UTC year outside four-digit ISO bounds", () => {
+  assert.strictEqual(parseIsoInstant("9999-12-31T23:59:59.999-23:59"), "out-of-range")
+  assert.strictEqual(parseIsoInstant("0000-01-01T00:00:00.000+01:00"), "out-of-range")
+  assertInvalidEffectReceipt(() =>
+    normalizeEffectReceiptOrThrow({
+      ...validAppliedReceipt("r-year-overflow"),
+      observedAt: "9999-12-31T23:59:59.999-23:59",
+    }),
+  )
+
+  const parsed = parseIsoInstant("2026-12-13T19:00:00.123+02:00")
+  assert.deepStrictEqual(parsed, { instant: "2026-12-13T17:00:00.123Z" })
+  if (typeof parsed === "object") {
+    assert.deepStrictEqual(parseIsoInstant(parsed.instant), parsed)
+  }
+  assert.deepStrictEqual(
+    parseIsoInstant("0000-01-01T00:00:00.000Z"),
+    { instant: "0000-01-01T00:00:00.000Z" },
+  )
+  assert.deepStrictEqual(
+    parseIsoInstant("9999-12-31T23:59:59.999Z"),
+    { instant: "9999-12-31T23:59:59.999Z" },
+  )
+})
+
+it("tag helpers ignore non-string entries and non-array inputs without throwing TypeError", () => {
+  const mixedMutating = [null, undefined, 42, " CAPABILITY:WRITE "] as unknown as readonly string[]
+  assert.isTrue(tagsMayProduceEffects(mixedMutating))
+  assert.isFalse(tagsPermitAutomaticRetry(mixedMutating))
+  assert.isTrue(
+    tagsPermitAutomaticRetry([null, "capability:write", " EFFECT:IDEMPOTENT "] as unknown as readonly string[]),
+  )
+  assert.isTrue(
+    tagsRequireEffectReceipts([undefined, 123, " effect:receipt-required "] as unknown as readonly string[]),
+  )
+
+  const nonArray = "capability:write" as unknown as readonly string[]
+  assert.isFalse(tagsMayProduceEffects(nonArray))
+  assert.isTrue(tagsPermitAutomaticRetry(nonArray))
+  assert.isFalse(tagsRequireEffectReceipts(nonArray))
+})
+
+it("mergeEffectReceipts rejects non-array list arguments instead of wrapping objects or coalescing null", () => {
+  const single = normalizeEffectReceiptOrThrow(validAppliedReceipt("r-single"))
+  assertInvalidEffectReceipt(() =>
+    mergeEffectReceiptsOrThrow(single as unknown as readonly EffectReceipt[]),
+  )
+  assertInvalidEffectReceipt(() =>
+    mergeEffectReceiptsOrThrow(null as unknown as readonly EffectReceipt[]),
+  )
+  assertInvalidEffectReceipt(() =>
+    mergeEffectReceiptsOrThrow([single], "not-an-array" as unknown as readonly EffectReceipt[]),
+  )
+
+  assert.deepStrictEqual(
+    mergeEffectReceiptsOrThrow(undefined, [single], [single]),
+    [single],
+  )
+})
+
+it("mergeEffectReceipts rejects sparse receipt arrays consistently with normalizeEffectReceipts", () => {
+  const single = normalizeEffectReceiptOrThrow(validAppliedReceipt("r-sparse-merge"))
+  const sparse = new Array<EffectReceipt>(2)
+  sparse[0] = single
+  assertInvalidEffectReceipt(() => mergeEffectReceiptsOrThrow(sparse))
+})
