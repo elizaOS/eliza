@@ -294,6 +294,30 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
+  it.effect("Renders CHOICE blocks that allow a custom answer (spec/discord/index.md)", () => {
+    for (const header of [
+      "[CHOICE:approval allow_custom]",
+      "[CHOICE:approval id=req-1 allow_custom]",
+      "[CHOICE:approval allow_custom id=req-1]",
+    ]) {
+      const rendered = try Effect.try(() =>
+        renderDiscordInteractions(`Pick one
+${header}
+approve=Approve
+reject=Reject
+[/CHOICE]`),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(rendered.text, "Pick one")
+        assert.strictEqual(rendered.blocks.length, 1)
+        assert.strictEqual(rendered.components.length, 1)
+        assert.deepStrictEqual(
+          rendered.blocks[0]?.choices.map((choice) => choice.label),
+          ["Approve", "Reject"],
+        )
+      })
+    }
+  })
   it.effect("Clips CHOICE values and labels without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const rendered = try Effect.try(() => renderDiscordInteractions(`Pick one\n[CHOICE:pick]\n${"x".repeat(99)}😀=${"x".repeat(79)}😀${"y".repeat(10)}\n[/CHOICE]`))
     try Effect.try(() => {
