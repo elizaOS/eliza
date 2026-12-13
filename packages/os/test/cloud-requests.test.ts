@@ -97,7 +97,7 @@ describe("Reach my account's cloud services without holding my key", () => {
     });
   });
 
-  it("uses only the named credential’s billing session and ignores an old rejection", async () => {
+  it('uses only the named credential’s billing session and ignores obsolete refresh replies (spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change")', async () => {
     const main = "ai.eliza.plugins.signin.DeviceKeyJourney";
     const seen = JSON.parse(execFileSync(javaTool("java"), ["-cp", await orgJsonAdapterClasspath(main), main, "billing"], { encoding: "utf8", timeout: 120_000 })) as unknown;
     expect(seen).toEqual({
@@ -108,6 +108,11 @@ describe("Reach my account's cloud services without holding my key", () => {
       oldSessionRefusal: "401",
       newSessionSurvives: true,
       billingWithExactSession: "200",
+      acceptedAfterReauth: "REAUTH_REQUIRED",
+      acceptedKeepsReplacement: true,
+      refusedAfterReauth: "REAUTH_REQUIRED",
+      refusedKeepsReplacement: true,
+      refreshes: 2,
       replyAfterSignOut: "SIGN_IN_REQUIRED",
       onlySessionsSent: true,
     });
