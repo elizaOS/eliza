@@ -54,7 +54,7 @@ const weekdays: Readonly<Record<string, string>> = { MO: "Mon", TU: "Tue", WE: "
 const units: Readonly<Record<string, readonly [string, string]>> = { DAILY: ["daily", "days"], WEEKLY: ["weekly", "weeks"], MONTHLY: ["monthly", "months"], YEARLY: ["yearly", "years"] }
 
 export function repeatText(recurrence: ReadonlyArray<string>, recurring: boolean): string {
-  const rules = recurrence.filter((rule) => rule.startsWith("RRULE:"))
+  const rules = recurrence.filter((rule) => /^rrule:/i.test(rule))
   if (rules.length !== 1) return recurring || recurrence.length > 0 ? "Repeats" : ""
   const parts = new Map((rules[0] ?? "").slice(6).split(";").map((part) => {
     const [key, ...rest] = part.split("=")

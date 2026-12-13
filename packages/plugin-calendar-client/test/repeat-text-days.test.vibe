@@ -6,6 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(repeatText(["RRULE:FREQ=WEEKLY;BYDAY=MO,MO"], true), "Repeats weekly on Mon")
     assert.strictEqual(repeatText(["RRULE:freq=weekly;byday=mo,tu"], true), "Repeats weekly on Mon, Tue")
+    assert.strictEqual(repeatText(["rrule:freq=weekly;byday=mo"], true), "Repeats weekly on Mon")
     assert.strictEqual(repeatText(["RRULE:FREQ=DAILY"], true), "Repeats daily")
   })
 })
