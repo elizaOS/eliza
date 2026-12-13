@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(normalizedView({ north: -10, south: 20, east: 30, west: 10, zoom: Number.NaN }), { north: 20, south: -10, east: 30, west: 10, zoom: 0 })
     assert.deepStrictEqual(normalizedView({ north: 20, south: -10, east: 30, west: 10, zoom: 5 }), { north: 20, south: -10, east: 30, west: 10, zoom: 5 })
+    assert.deepStrictEqual(normalizedView({ north: 20, south: -10, east: 30, west: 10, zoom: 999 }), { north: 20, south: -10, east: 30, west: 10, zoom: 22 })
   })
 })
