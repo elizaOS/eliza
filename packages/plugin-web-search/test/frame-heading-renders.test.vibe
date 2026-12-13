@@ -1,9 +1,14 @@
 // spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
 import { assert, it } from "@effect/vitest"
-import { canSearchInBrowser } from "../src/browser-search.vibe"
+import { canSearchInBrowser, extractResultLinks, parseFrames } from "../src/browser-search.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof canSearchInBrowser, "function")
+    const frame = { complete: true, frameId: 1, url: "https://example.com/search", title: "Results", text: "Results", readyState: "complete", elements: [{ href: "https://example.com/a", heading: "!!!" }, { href: "https://example.org/b", heading: "Real heading" }] }
+    assert.strictEqual(parseFrames([{ ...frame, frameId: 1.5 }]), "incomplete")
+    const parsed = parseFrames([frame])
+    assert.isTrue(Array.isArray(parsed))
+    if (Array.isArray(parsed)) assert.deepStrictEqual(extractResultLinks(parsed[0]), [{ title: "Real heading", url: "https://example.org/b" }])
   })
 })
