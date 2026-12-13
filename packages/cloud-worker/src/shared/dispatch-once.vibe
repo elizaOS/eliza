@@ -26,7 +26,8 @@ function canonical(value: unknown, seen: ReadonlySet<object> = new Set()): strin
   if (typeof value === "number" && Object.is(value, -0)) return "#-0"
   if (value === undefined) return "#undefined"
   if (typeof value === "bigint") return `#bigint:${String(value)}`
-  if (typeof value === "function" || typeof value === "symbol") return `#${typeof value}`
+  if (typeof value === "function") return `#function:${value.name}`
+  if (typeof value === "symbol") return `#symbol:${String(value)}`
   if (Array.isArray(value)) {
     if (seen.has(value)) return "#cycle"
     const next = new Set(seen).add(value)
@@ -36,8 +37,8 @@ function canonical(value: unknown, seen: ReadonlySet<object> = new Set()): strin
     if (seen.has(value)) return "#cycle"
     const next = new Set(seen).add(value)
     if (value instanceof Date) return `#Date:${Number.isNaN(value.getTime()) ? "invalid" : value.toISOString()}`
-    if (value instanceof Map) return `#Map:[${[...value].map(([name, item]) => `[${canonical(name, next)},${canonical(item, next)}]`).join(",")}]`
-    if (value instanceof Set) return `#Set:[${[...value].map((item) => canonical(item, next)).join(",")}]`
+    if (value instanceof Map) return `#Map:[${[...value].map(([name, item]) => `[${canonical(name, next)},${canonical(item, next)}]`).sort().join(",")}]`
+    if (value instanceof Set) return `#Set:[${[...value].map((item) => canonical(item, next)).sort().join(",")}]`
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     const plain = Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null
     const spelled = `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item, next)}`).join(",")}}`
