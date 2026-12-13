@@ -173,8 +173,9 @@ function serialized(node: unknown): string | undefined {
   }
 }
 
-function parameterDescription(node: unknown): string {
-  const stated = isSchemaNode(node) && typeof node.description === "string" ? node.description : ""
+function parameterDescription(node: unknown, name: string): string {
+  const written = isSchemaNode(node) && typeof node.description === "string" ? node.description : ""
+  const stated = written.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" ? `The ${name} parameter.` : written
   const projection = projectMcpSchema(node)
   if (projection.instructionConstraints.length === 0) return stated
   const original = serialized(node)
@@ -186,7 +187,7 @@ export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
   return Object.entries(properties).map(([name, node]) => ({
     name,
-    description: parameterDescription(node),
+    description: parameterDescription(node, name),
     required: required.includes(name),
     schema: parameterShape(node, 0),
   }))

@@ -1,0 +1,9 @@
+// spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(mcpToolParameters({ type: "object", properties: { query: { type: "string", description: "\u200b" } }, required: [] } as never)[0]?.description, "The query parameter.")
+  })
+})
