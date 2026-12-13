@@ -1,0 +1,11 @@
+// spec/agent/voice/session.md, "A turn is sent once, and a half-duplex turn only after the capture confirmed its close"
+import { assert, it } from "@effect/vitest"
+import { voiceAnswerStatusProblem } from "../src/voice/agent-ports.vibe"
+
+it("a NaN or fractional voice answer status is refused and a real success status stands (spec/agent/voice/session.md, 'A turn is sent once, and a half-duplex turn only after the capture confirmed its close')", () => {
+    assert.strictEqual(voiceAnswerStatusProblem(200), undefined)
+    assert.strictEqual(voiceAnswerStatusProblem(299), undefined)
+    assert.isTrue(voiceAnswerStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(voiceAnswerStatusProblem(200.5) !== undefined)
+    assert.isTrue(voiceAnswerStatusProblem(300) !== undefined)
+})
