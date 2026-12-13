@@ -7,4 +7,7 @@ it("an encoded separator or NUL is refused and a plain component decodes (spec/c
     assert.isFalse(decodeUrlPathComponent("%2e%2e%2fsecret").ok)
     assert.isFalse(decodeUrlPathComponent("a%5cb").ok)
     assert.isFalse(decodeUrlPathComponent("a%00b").ok)
+    assert.isFalse(decodeUrlPathComponent("%2e%2e").ok)
+    assert.isFalse(decodeUrlPathComponent("..").ok)
+    assert.isFalse(decodeUrlPathComponent(".").ok)
 })
