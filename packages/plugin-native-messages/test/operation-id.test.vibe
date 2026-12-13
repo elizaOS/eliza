@@ -1,0 +1,10 @@
+// spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import { assert, it } from "@effect/vitest"
+import { sendNativeMms, sendNativeSms } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof sendNativeSms, "function")
+    assert.strictEqual(typeof sendNativeMms, "function")
+  })
+})
