@@ -38,6 +38,7 @@ export function createManualActivity(
         if (
           !binding ||
           binding.revoked ||
+          !Number.isFinite(binding.expiresAt) ||
           binding.expiresAt <= receivedAt ||
           sender.id !== api.runtime.id ||
           sender.frameId !== 0 ||
@@ -55,7 +56,7 @@ export function createManualActivity(
           (message.credential !== undefined && message.credential !== true) ||
           message.type !== "task-manual-activity" ||
           message.kind !== "form-submit" ||
-          !/^[a-f0-9-]{36}$/.test(message.eventId) ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(message.eventId) ||
           message.bindingRevision !== binding.bindingRevision ||
           // A task the host extended (a sign-in hand-off) binds each of its
           // origins; the event records the origin the form was submitted on.
