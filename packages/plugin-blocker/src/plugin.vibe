@@ -73,7 +73,7 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
       Enable: (input, { runtime, message }) => {
         const owner = resolveOwnerId(runtime, message)
         if ("error" in owner) return Promise.resolve(refused(owner.error))
-        if (input.durationMinutes <= 0 || input.targets.length === 0) {
+        if (!Number.isFinite(input.durationMinutes) || !Number.isInteger(input.durationMinutes) || input.durationMinutes <= 0 || input.targets.length === 0) {
           return Promise.resolve(refused("Specify at least one target and a positive duration in minutes."))
         }
         return runPromise(effect {
