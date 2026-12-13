@@ -170,7 +170,8 @@ function summaryOf(invoice: ProviderInvoiceRead, status: InvoiceStatus): Invoice
 export function invoicePageProblem(ids: ReadonlyArray<string>, hasMore: boolean, cursor?: string): string | undefined {
   if (ids.some((id) => !invoiceIdPattern.test(id))) return "the provider page names no invoice"
   if (new Set(ids).size !== ids.length) return "the provider page names one invoice twice"
-  if (hasMore && (ids.length === 0 || ids.at(-1) === cursor)) return "the provider page cannot advance"
+  if (cursor !== undefined && ids.includes(cursor)) return "the provider page cannot advance"
+  if (hasMore && ids.length === 0) return "the provider page cannot advance"
   return undefined
 }
 

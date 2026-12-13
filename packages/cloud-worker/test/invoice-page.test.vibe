@@ -8,5 +8,6 @@ it("a duplicated, unnamed or unadvancing invoice page is refused and a plain pag
     assert.isTrue(invoicePageProblem([""], false) !== undefined)
     assert.isTrue(invoicePageProblem([], true) !== undefined)
     assert.isTrue(invoicePageProblem(["in_2"], true, "in_2") !== undefined)
+    assert.isTrue(invoicePageProblem(["in_2", "in_3"], true, "in_2") !== undefined)
     assert.strictEqual(invoicePageProblem(["in_3"], true, "in_2"), undefined)
 })
