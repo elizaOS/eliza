@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { splitObservationByLocalDay } from "../src/timezone.vibe"
+
+it.effect("an observation naming nobody splits into no days", effect () => {
+  const span = { fromMs: Date.UTC(2026, 11, 13, 12), untilMs: Date.UTC(2026, 11, 13, 13) }
+  const blank = splitObservationByLocalDay({ subjectId: "  ", sourceId: "", kind: "ScreenInterval", span } as never, "UTC")
+  const real = splitObservationByLocalDay({ subjectId: " owner-1 ", sourceId: " phone ", kind: "ScreenInterval", span } as never, "UTC")
+  try Effect.try(() => {
+    assert.deepStrictEqual(blank, [])
+    assert.strictEqual(real.length, 1)
+    assert.strictEqual(real[0]?.observation.subjectId, "owner-1")
+  })
+})

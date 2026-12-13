@@ -135,7 +135,8 @@ export function localDayWindow(day: string, timeZone: string): HealthWindow | un
 }
 
 export function splitObservationByLocalDay(observation: HealthObservation, timeZone: string): readonly LocalDaySlice[] {
-  if (!validHealthWindow(observation.span) || !validZone(timeZone)) return []
+  if (!validHealthWindow(observation.span) || !validZone(timeZone) ||
+      observation.subjectId.trim() === "" || observation.sourceId.trim() === "") return []
   const slices: LocalDaySlice[] = []
   let cursor = observation.span.fromMs
   while (cursor < observation.span.untilMs) {
@@ -151,7 +152,7 @@ export function splitObservationByLocalDay(observation: HealthObservation, timeZ
         day,
         timeZone,
         window: dayWindow,
-        observation: { ...observation, span: clamped },
+        observation: { ...observation, subjectId: observation.subjectId.trim(), sourceId: observation.sourceId.trim(), span: clamped },
       })
     }
     if (dayWindow.untilMs <= cursor) break
