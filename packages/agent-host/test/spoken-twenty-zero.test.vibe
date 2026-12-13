@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
+
+it.effect("twenty zero five is 205, not 2005 (spec/agent/deviceActions/telephony.md, 'A proposed number is the owner's own, written or spoken in this message and not only inside the text to send')", () =>
+  effect {
+    assert.strictEqual(spokenPhoneNumbers("call twenty zero five").includes("205"), true)
+    assert.strictEqual(spokenPhoneNumbers("call twenty zero five").includes("2005"), false)
+    assert.strictEqual(spokenPhoneNumbers("call twenty five").includes("25"), true)
+  })
