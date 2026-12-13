@@ -1,0 +1,9 @@
+// spec/calendar/managedFeed.md, "The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link"
+import { assert, it } from "@effect/vitest"
+import { calendarBrokerLink } from "../src/plugin/broker.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof calendarBrokerLink, "function")
+  })
+})
