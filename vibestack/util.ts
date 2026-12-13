@@ -1310,7 +1310,7 @@ export function readValidTypecheckReceipt(
 const specDirContext = new AsyncLocalStorage<string>();
 export const withSpecDir = <T>(specDir: string, run: () => T): T => specDirContext.run(specDir, run);
 
-const QUOTED_HEADING = '(?:[^"]|"(?=[^\\s"\';),`])[^"]*")+';
+const QUOTED_HEADING = '(?:[^"\\\\]|\\\\(?:["\\\\]|(?!["\\\\]))|"(?=[^\\s"\';),`])[^"]*")+';
 const citationMatchers = new Map<string, { global: RegExp; test: RegExp }>();
 function citationMatcher(specDir: string) {
   let entry = citationMatchers.get(specDir);
@@ -1410,7 +1410,7 @@ function citationMatches(file: string, text: string, specDir: string, includeDoc
         const start = from + (decoded?.offset(index, "start") ?? index);
         const end = from + (decoded?.offset(limit, "end") ?? limit);
         while (pos < start) if (text[pos++] === "\n") line++;
-        found.push({ start, end, citation: { at: file + ":" + line, spec: match[1], heading: match[2] } });
+        found.push({ start, end, citation: { at: file + ":" + line, spec: match[1], heading: match[2].replace(/\\(["\\])/g, "$1") } });
       }
     }
   }

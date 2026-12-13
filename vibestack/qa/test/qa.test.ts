@@ -1839,6 +1839,21 @@ describe("qa audit hardening regressions", () => {
     }
   });
 
+  it("decodes quoted headings once per citation and preserves the exact source span", () => {
+    const heading = 'Story: "Use my location" in C:\\Docs and "Go"';
+    const citation = 'spec/index.md, ' + JSON.stringify(heading);
+    const next = cite("spec/index.md", "Story: Continue");
+    for (const file of ["src/app.ts", "src/app.vibe", "src/app.rs", "src/app.py", "src/App.java", "src/App.kt", "test/app.test.ts"]) {
+      const title = file.startsWith("test/");
+      const prefix = file.endsWith(".py") ? "#" : "//";
+      const source = title ? "it(" + JSON.stringify(citation + "; " + next) + ", () => {});" : prefix + " " + citation + "; " + next;
+      const spans = fileCitationSpans(file, source, "spec");
+      expect(spans.map(({ citation }) => citation.heading), file).toEqual([heading, "Story: Continue"]);
+      expect(spans.map(({ start, end }) => source.slice(start, end)), file)
+        .toEqual([citation, next].map((text) => title ? JSON.stringify(text).slice(1, -1) : text));
+    }
+  });
+
   it("runs the exact sibling for a qualified rule in a single-line aliased suite", async () => {
     const root = makeTwoStoryProject();
     const rule = "Title must be non-empty";

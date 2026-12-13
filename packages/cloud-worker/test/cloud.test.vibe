@@ -450,8 +450,6 @@ describe("WP0 Foundation", () => {
   }))
 })
 
-describe.todo("WP2 Native clients and pages (spec/cloud/nativeClients/deviceKeys.md, \"Story: Sign a device in and keep its key\")")
-
 effect function clockAt(at: number) {
   const clock = try sync(() => manualClock())
   try sync(() => clock.set(at))
@@ -565,6 +563,22 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     return { connected, code, minted, credential, acked }
   }
 
+  it.live(`Refuse plain challenges and short state without issuing a code, then connect with S256 (spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "A signed-in session connects a registered client with S256 and a state, and gets a code that lives five minutes")`, () => scoped(effect {
+    const cloud = try seededCloud()
+    const signed = try signedIn(cloud, "connect@example.com")
+    const headers = bearer(signed.accessToken)
+    const json = { ...binding, state, codeChallenge: s256(verifier), codeChallengeMethod: "S256" }
+    const plain = try cloud.call("/api/v1/app-auth/connect", { headers, json: { ...json, codeChallengeMethod: "plain" } })
+    const short = try cloud.call("/api/v1/app-auth/connect", { headers, json: { ...json, state: state.slice(1) } })
+    const connected = try cloud.call("/api/v1/app-auth/connect", { headers, json })
+    const grants = try sql(cloud, "SELECT code_digest, code_expires_at - issued_at AS lifetime FROM device_grants WHERE user_id = $1", [signed.user.id])
+    const opened = connected.body as { readonly code: string }
+    try check(() => assert.deepStrictEqual(
+      [plain.status, refusal(plain.body)[0], short.status, refusal(short.body)[0], connected.status, grants.map((row) => [row.code_digest, Number(row.lifetime)])],
+      [400, "invalid_request", 400, "invalid_request", 200, [[tokenDigest(opened.code), 300_000]]]
+    ))
+  }))
+
   it.live("Sign a device in: connect, token twice, a wrong then the right proof, then use the key (spec/cloud/nativeClients/deviceKeys.md, \"Story: Sign a device in and keep its key\")", () => scoped(effect {
     const clock = try clockAt(1_000_000)
     provide Clock.Clock = clock.clock {
@@ -652,7 +666,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     }
   }))
 
-  it.live("Refuse an expired key, end this key on self-revoke, end every key on revokeAll, and sweep only stale grants (spec/cloud/nativeClients/deviceKeys.md, \"Story: Sign a device in and keep its key\"; spec/cloud/identity/sessions.md, \"Story: Admit a request only for a live credential of an active account\")", () => scoped(effect {
+  it.live(`Refuse an expired key, end this key on self-revoke, end every key on revokeAll, and sweep only stale grants (spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/nativeClients/deviceKeys.md, "Story: Keep no grant longer than it can be used"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account")`, () => scoped(effect {
     const clock = try clockAt(1_000_000)
     provide Clock.Clock = clock.clock {
     const cloud = try seededCloud()
