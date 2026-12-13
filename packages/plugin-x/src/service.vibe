@@ -1307,7 +1307,8 @@ export class XDmAdapter {
       })
     }
     const encodedBody = encodeURIComponent(body)
-    const accountSegment = draft.worldId ? `:${encodeURIComponent(draft.worldId)}` : ""
+    const accountId = draft.worldId?.trim()
+    const accountSegment = accountId ? `:${encodeURIComponent(accountId)}` : ""
     return {
       draftId: `twitter:${encodeURIComponent(recipient)}:${Date.now()}:${encodedBody}${accountSegment}`,
       preview: toWellFormedUnicode(body),
@@ -1319,13 +1320,24 @@ export class XDmAdapter {
     if (!service) {
       throw new ElizaError("X runtime service is unavailable", { code: "X_SERVICE_UNAVAILABLE" })
     }
+    const invalidDraft = () => new ElizaError(`Invalid XDmAdapter draftId: ${draftId}`, { code: "X_DM_DRAFT_INVALID" })
     const parts = draftId.split(":")
-    if (parts[0] !== "twitter" || parts.length < 4) {
-      throw new ElizaError(`Invalid XDmAdapter draftId: ${draftId}`, { code: "X_DM_DRAFT_INVALID" })
+    if (parts[0] !== "twitter" || (parts.length !== 4 && parts.length !== 5) || !/^\d+$/u.test(parts[2] ?? "") || !Number.isSafeInteger(Number(parts[2]))) {
+      throw invalidDraft()
     }
-    const recipient = decodeURIComponent(parts[1] ?? "")
-    const text = decodeURIComponent(parts[3] ?? "")
-    const accountId = parts[4] ? decodeURIComponent(parts[4]) : undefined
+    let recipient: string
+    let text: string
+    let accountId: string | undefined
+    try {
+      recipient = decodeURIComponent(parts[1] ?? "").trim()
+      text = decodeURIComponent(parts[3] ?? "")
+      accountId = parts.length === 5 ? decodeURIComponent(parts[4] ?? "").trim() : undefined
+    } catch {
+      throw invalidDraft()
+    }
+    if (!recipient || !text.trim() || (parts.length === 5 && !accountId)) {
+      throw invalidDraft()
+    }
     const sent = await service.sendDirectMessageForAccount(accountId, {
       ...(recipient.includes("-") ? { conversationId: recipient } : { participantId: recipient }),
       text,
