@@ -170,4 +170,107 @@ describe("x402-audit-api plugin", () => {
       expect(tool).toBeUndefined();
     });
   });
+
+  describe("Confirmation Blocking", () => {
+    it("validateAndEnforcePayment should reject when confirmationRequired=true and no confirmation provided", async () => {
+      const { validateAndEnforcePayment } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
+      
+      const result = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value" } },
+        queryInputSchema,
+        {} as any,
+        {},
+        undefined
+      );
+      
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("Payment confirmation required");
+      expect(result.error).toContain("query");
+    });
+
+    it("validateAndEnforcePayment should accept when confirmationRequired=true and options.confirmation=true", async () => {
+      const { validateAndEnforcePayment } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
+      
+      const result = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value" } },
+        queryInputSchema,
+        {} as any,
+        { confirmation: true },
+        undefined
+      );
+      
+      expect(result.valid).toBe(true);
+      expect(result.parsedInput).toEqual({ json: { test: "value" } });
+    });
+
+    it("validateAndEnforcePayment should accept when confirmationRequired=true and state.data.confirmation=true", async () => {
+      const { validateAndEnforcePayment } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
+      
+      const mockState = { data: { confirmation: true } };
+      
+      const result = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value" } },
+        queryInputSchema,
+        {} as any,
+        {},
+        mockState as any
+      );
+      
+      expect(result.valid).toBe(true);
+      expect(result.parsedInput).toEqual({ json: { test: "value" } });
+    });
+
+    it("validateAndEnforcePayment should accept when confirmationRequired=true and options.confirmed=true", async () => {
+      const { validateAndEnforcePayment } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
+      
+      const result = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value" } },
+        queryInputSchema,
+        {} as any,
+        { confirmed: true },
+        undefined
+      );
+      
+      expect(result.valid).toBe(true);
+    });
+
+    it("validateAndEnforcePayment should reject for all tools without confirmation", async () => {
+      const { validateAndEnforcePayment } = await import("./actions");
+      const { 
+        marketPulseInputSchema,
+        addressRiskInputSchema,
+        solanaTokenAuditInputSchema,
+        securityScanInputSchema
+      } = await import("./types");
+      
+      const tools = [
+        { name: "market-pulse", input: { symbols: ["BTCUSDC"] }, schema: marketPulseInputSchema },
+        { name: "address-risk", input: { address: "0xA0b86a33E6441b8C450505c1b9E3A4C5F1d0F0D9" }, schema: addressRiskInputSchema },
+        { name: "solana-token-audit", input: { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }, schema: solanaTokenAuditInputSchema },
+        { name: "security-scan", input: { repo: "owner/repo" }, schema: securityScanInputSchema },
+      ];
+      
+      for (const tool of tools) {
+        const result = await validateAndEnforcePayment(
+          tool.name,
+          tool.input,
+          tool.schema,
+          {} as any,
+          {},
+          undefined
+        );
+        expect(result.valid).toBe(false);
+        expect(result.error).toContain("Payment confirmation required");
+        expect(result.error).toContain(tool.name);
+      }
+    });
+  });
 });
