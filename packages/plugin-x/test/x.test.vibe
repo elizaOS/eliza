@@ -648,6 +648,19 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from LifeOps" }),
             )
             const sentDraft = try promise(() => adapter.sendDraft(runtime, draft.draftId))
+            const malformedDraftIds = [
+              "twitter:%:1700000000000:hello",
+              "twitter::1700000000000:hello",
+              "twitter:888:1700000000000:",
+              "twitter:888:not-a-time:hello",
+              "twitter:888:1700000000000:hello:acct:extra",
+            ]
+            const malformedDraftErrs = try promise(() =>
+              Promise.all(malformedDraftIds.map((id) => adapter.sendDraft(runtime, id).catch((e: unknown) => e))),
+            )
+            const dmPostCount = receivedQueries.filter(
+              (r) => r.method === "POST" && r.path.includes("/2/dm_conversations/"),
+            ).length
 
             const promoted = buildPromotedXActions()
             const metrics = measureXActionSchemaOptimization()
@@ -684,6 +697,11 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(like2.alreadyEngaged, true)
               assert.strictEqual(inbox.length, 1)
               assert.strictEqual(sentDraft.externalId, "dm-sent-1")
+              assert.deepStrictEqual(
+                malformedDraftErrs.map((err) => (err as { code?: string }).code),
+                malformedDraftIds.map(() => "X_DM_DRAFT_INVALID"),
+              )
+              assert.strictEqual(dmPostCount, 1)
               assert.strictEqual(metrics.umbrellaPrivate, true)
               assert.strictEqual(metrics.publicActionCount, 7)
               assert.strictEqual(metrics.textSmallCount, 3)
