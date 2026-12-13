@@ -1,5 +1,5 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
-import { thrown } from "./edge.vibe"
+import { foreignSync, thrown } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import type { TranscriptWord } from "./transcripts.vibe"
 
@@ -28,44 +28,97 @@ export class RedactionSpanError extends ElizaError {
 }
 
 export function normalizeSpokenText(raw: string): string {
-  return raw.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+  return raw.normalize("NFC").toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "")
+}
+
+interface TimedWordSnapshot {
+  readonly startMs: number
+  readonly endMs: number
+  readonly normalized: string
 }
 
 interface NormalizedWordStream {
-  words: TranscriptWord[]
+  words: TimedWordSnapshot[]
 
   concat: string
 
   charToWord: number[]
 }
 
+effect function readArraySnapshot<T>(
+  value: unknown,
+  name: string,
+): T[]!RedactionSpanError {
+  const copy = foreignSync(() => {
+    if (!Array.isArray(value)) return undefined
+    return Array.from(value) as T[]
+  }) catch () => undefined
+  if (!copy) {
+    throw new RedactionSpanError(`${name} must be an array`)
+  }
+  return copy
+}
+
 effect function buildWordStream(
   words: readonly TranscriptWord[],
 ): NormalizedWordStream!RedactionSpanError {
-  const ordered = [...words].sort(
-    (a, b) => a.startMs - b.startMs || a.endMs - b.endMs,
-  )
-  const kept: TranscriptWord[] = []
+  const rawWords = try readArraySnapshot<TranscriptWord>(words, "words")
+  const validated: TimedWordSnapshot[] = []
+
+  for (let position = 0; position < rawWords.length; position += 1) {
+    const word = rawWords[position]
+    const snapshot = foreignSync(() => {
+      if (word === null || typeof word !== "object") return undefined
+      return {
+        startMs: word.startMs,
+        endMs: word.endMs,
+        text: word.text,
+      }
+    }) catch () => undefined
+    if (!snapshot) {
+      throw new RedactionSpanError(`word ${position} is not readable`)
+    }
+    const { startMs, endMs, text } = snapshot
+    if (typeof startMs !== "number" || typeof endMs !== "number") {
+      throw new RedactionSpanError(`word ${position} has non-numeric timing`)
+    }
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      throw new RedactionSpanError(
+        `word ${position} has non-finite timing (${startMs}..${endMs})`,
+      )
+    }
+    if (startMs < 0) {
+      throw new RedactionSpanError(
+        `word ${position} has negative startMs (${startMs})`,
+      )
+    }
+    if (endMs <= startMs) {
+      throw new RedactionSpanError(
+        `word ${position} ends (${endMs}) before it starts (${startMs})`,
+      )
+    }
+    if (typeof text !== "string") {
+      throw new RedactionSpanError(`word ${position} has non-string text`)
+    }
+    validated.push({
+      startMs,
+      endMs,
+      normalized: normalizeSpokenText(text),
+    })
+  }
+
+  validated.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
+
+  const kept: TimedWordSnapshot[] = []
   const charToWord: number[] = []
   let concat = ""
 
-  for (const [position, word] of ordered.entries()) {
-    if (!Number.isFinite(word.startMs) || !Number.isFinite(word.endMs)) {
-      throw new RedactionSpanError(
-        `word ${position} has non-finite timing (${word.startMs}..${word.endMs})`,
-      )
-    }
-    if (word.endMs <= word.startMs) {
-      throw new RedactionSpanError(
-        `word ${position} ends (${word.endMs}) before it starts (${word.startMs})`,
-      )
-    }
-    const normalized = normalizeSpokenText(word.text)
-    if (normalized.length === 0) continue
+  for (const word of validated) {
+    if (word.normalized.length === 0) continue
     const wordIndex = kept.length
     kept.push(word)
-    for (let i = 0; i < normalized.length; i += 1) charToWord.push(wordIndex)
-    concat += normalized
+    for (let i = 0; i < word.normalized.length; i += 1) charToWord.push(wordIndex)
+    concat += word.normalized
   }
   return { words: kept, concat, charToWord }
 }
@@ -81,10 +134,25 @@ effect function matchPiiSpansToWords(
   piiSpans: readonly PiiTextSpan[],
 ): PiiSpanMatchResult!RedactionSpanError {
   const stream = try buildWordStream(words)
+  const rawPiiSpans = try readArraySnapshot<PiiTextSpan>(piiSpans, "piiSpans")
   const matches: AudioRedactionSpan[] = []
   const unmatched: PiiTextSpan[] = []
-  for (const pii of piiSpans) {
-    const needle = normalizeSpokenText(pii.text)
+  for (let index = 0; index < rawPiiSpans.length; index += 1) {
+    const pii = rawPiiSpans[index]
+    const snapshot = foreignSync(() => {
+      if (pii === null || typeof pii !== "object") return undefined
+      return {
+        text: pii.text,
+        label: pii.label,
+      }
+    }) catch () => undefined
+    if (!snapshot || typeof snapshot.text !== "string") {
+      throw new RedactionSpanError(`PII span ${index} has invalid text`)
+    }
+    if (snapshot.label !== undefined && typeof snapshot.label !== "string") {
+      throw new RedactionSpanError(`PII span ${index} has invalid label`)
+    }
+    const needle = normalizeSpokenText(snapshot.text)
     if (needle.length === 0) {
       unmatched.push(pii)
       continue
@@ -95,12 +163,19 @@ effect function matchPiiSpansToWords(
       const at = stream.concat.indexOf(needle, from)
       if (at === -1) break
       found = true
-      const firstWord = stream.words[stream.charToWord[at]]
-      const lastWord = stream.words[stream.charToWord[at + needle.length - 1]]
+      const firstWordIndex = stream.charToWord[at]
+      const lastWordIndex = stream.charToWord[at + needle.length - 1]
+      let startMs = stream.words[firstWordIndex].startMs
+      let endMs = stream.words[firstWordIndex].endMs
+      for (let wordIndex = firstWordIndex + 1; wordIndex <= lastWordIndex; wordIndex += 1) {
+        const word = stream.words[wordIndex]
+        if (word.startMs < startMs) startMs = word.startMs
+        if (word.endMs > endMs) endMs = word.endMs
+      }
       matches.push({
-        startMs: firstWord.startMs,
-        endMs: lastWord.endMs,
-        ...(pii.label !== undefined ? { labels: [pii.label] } : {}),
+        startMs,
+        endMs,
+        ...(snapshot.label !== undefined ? { labels: [snapshot.label] } : {}),
       })
       from = at + 1
     }
@@ -123,52 +198,102 @@ effect function mergeRedactionSpans(
   spans: readonly AudioRedactionSpan[],
   options: MergeRedactionSpanOptions,
 ): AudioRedactionSpan[]!RedactionSpanError {
-  const padMs = options.padMs ?? DEFAULT_REDACTION_PAD_MS
-  const mergeGapMs = options.mergeGapMs ?? 0
-  const durationMs = options.durationMs
-  if (!Number.isFinite(durationMs) || durationMs < 0) {
-    throw new RedactionSpanError(`durationMs ${durationMs} is not valid`)
+  const rawOptions = foreignSync(() => {
+    if (options === null || typeof options !== "object") return undefined
+    return {
+      durationMs: options.durationMs,
+      padMs: options.padMs ?? DEFAULT_REDACTION_PAD_MS,
+      mergeGapMs: options.mergeGapMs ?? 0,
+    }
+  }) catch () => undefined
+  if (!rawOptions) {
+    throw new RedactionSpanError("options is not readable")
   }
-  if (!Number.isFinite(padMs) || padMs < 0) {
-    throw new RedactionSpanError(`padMs ${padMs} is not valid`)
+  const { durationMs, padMs, mergeGapMs } = rawOptions
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
+    throw new RedactionSpanError(
+      typeof durationMs === "number"
+        ? `durationMs ${durationMs} is not valid`
+        : "durationMs is not valid",
+    )
   }
-  if (!Number.isFinite(mergeGapMs) || mergeGapMs < 0) {
-    throw new RedactionSpanError(`mergeGapMs ${mergeGapMs} is not valid`)
+  if (typeof padMs !== "number" || !Number.isFinite(padMs) || padMs < 0) {
+    throw new RedactionSpanError(
+      typeof padMs === "number"
+        ? `padMs ${padMs} is not valid`
+        : "padMs is not valid",
+    )
+  }
+  if (typeof mergeGapMs !== "number" || !Number.isFinite(mergeGapMs) || mergeGapMs < 0) {
+    throw new RedactionSpanError(
+      typeof mergeGapMs === "number"
+        ? `mergeGapMs ${mergeGapMs} is not valid`
+        : "mergeGapMs is not valid",
+    )
   }
 
+  const rawSpans = try readArraySnapshot<AudioRedactionSpan>(spans, "spans")
   const padded: AudioRedactionSpan[] = []
-  for (const span of spans) {
-    if (!Number.isFinite(span.startMs) || !Number.isFinite(span.endMs)) {
+  for (let index = 0; index < rawSpans.length; index += 1) {
+    const span = rawSpans[index]
+    const snapshot = foreignSync(() => {
+      if (span === null || typeof span !== "object") return undefined
+      const rawLabels = span.labels
+      let labels: string[] | undefined
+      if (rawLabels !== undefined) {
+        if (!Array.isArray(rawLabels)) return undefined
+        labels = Array.from(rawLabels)
+      }
+      return {
+        startMs: span.startMs,
+        endMs: span.endMs,
+        labels,
+      }
+    }) catch () => undefined
+    if (!snapshot) {
+      throw new RedactionSpanError(`span ${index} is not readable`)
+    }
+    const { startMs, endMs, labels } = snapshot
+    if (typeof startMs !== "number" || typeof endMs !== "number") {
+      throw new RedactionSpanError(`span ${index} has non-numeric bounds`)
+    }
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
       throw new RedactionSpanError(
-        `span has non-finite bounds (${span.startMs}..${span.endMs})`,
+        `span has non-finite bounds (${startMs}..${endMs})`,
       )
     }
-    if (span.endMs <= span.startMs) {
+    if (endMs <= startMs) {
       throw new RedactionSpanError(
-        `span ends (${span.endMs}) before it starts (${span.startMs})`,
+        `span ends (${endMs}) before it starts (${startMs})`,
       )
     }
-    let start = Math.floor(span.startMs - padMs)
-    let end = Math.ceil(span.endMs + padMs)
+    if (labels !== undefined && labels.some((label) => typeof label !== "string")) {
+      throw new RedactionSpanError(`span ${index} has non-string label`)
+    }
+    if (endMs <= 0 || (durationMs > 0 && startMs >= durationMs)) {
+      throw new RedactionSpanError(
+        `span ${startMs}..${endMs} does not overlap audio duration ${durationMs}`,
+      )
+    }
+    let start = Math.floor(startMs - padMs)
+    let end = Math.ceil(endMs + padMs)
 
     if (start < 0) start = 0
     if (durationMs > 0 && end > durationMs) end = Math.ceil(durationMs)
-    if (durationMs > 0 && (span.startMs >= durationMs || span.endMs <= 0)) {
+    if (!Number.isFinite(start) || !Number.isFinite(end)) {
       throw new RedactionSpanError(
-        `span ${span.startMs}..${span.endMs} does not overlap audio duration ${durationMs}`,
+        `span ${startMs}..${endMs} overflowed after padding`,
       )
     }
     if (end <= start) {
       throw new RedactionSpanError(
-        `span ${span.startMs}..${span.endMs} became empty after clamping`,
+        `span ${startMs}..${endMs} became empty after clamping`,
       )
     }
     padded.push({
       startMs: start,
       endMs: end,
-      ...(span.labels && span.labels.length > 0
-        ? { labels: [...span.labels] }
-        : {}),
+      ...(labels && labels.length > 0 ? { labels } : {}),
     })
   }
 
@@ -221,16 +346,35 @@ export const buildAudioRedactionSpansOrThrow = thrown(buildAudioRedactionSpans)
 effect function assertCompleteAudioRedactionPlan(
   plan: AudioRedactionSpanPlan,
 ): void!RedactionSpanError {
-  if (plan.unmatched.length > 0) {
+  const snapshot = foreignSync(() => {
+    if (plan === null || typeof plan !== "object") return undefined
+    const rawUnmatched = plan.unmatched
+    const rawSpans = plan.spans
+    if (!Array.isArray(rawUnmatched) || !Array.isArray(rawSpans)) return undefined
+    return {
+      unmatched: Array.from(rawUnmatched),
+      spansLength: rawSpans.length,
+    }
+  }) catch () => undefined
+  if (!snapshot) {
+    throw new RedactionSpanError("plan is not readable")
+  }
+  if (snapshot.unmatched.length > 0) {
+    const lengths: number[] = []
+    for (const span of snapshot.unmatched) {
+      const length = foreignSync(() => {
+        if (span === null || typeof span !== "object") return -1
+        return typeof span.text === "string" ? span.text.length : -1
+      }) catch () => -1
+      lengths.push(length)
+    }
     throw new RedactionSpanError(
-      `${plan.unmatched.length} PII span(s) could not be located in timed words (text lengths: ${
-        plan.unmatched
-          .map((span) => span.text.length)
-          .join(", ")
+      `${snapshot.unmatched.length} PII span(s) could not be located in timed words (text lengths: ${
+        lengths.join(", ")
       })`,
     )
   }
-  if (plan.spans.length === 0) {
+  if (snapshot.spansLength === 0) {
     throw new RedactionSpanError("complete plan has no executable spans")
   }
 }

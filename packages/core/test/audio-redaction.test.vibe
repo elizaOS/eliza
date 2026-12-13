@@ -1,0 +1,293 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  assertCompleteAudioRedactionPlan,
+  buildAudioRedactionSpans,
+  findResidualPii,
+  judgeRedactedTranscript,
+  matchPiiSpansToWords,
+  mergeRedactionSpans,
+  normalizeSpokenText,
+  RedactionSpanError,
+  type TranscriptWord,
+} from "../src/protocol.vibe"
+
+module edge {
+  import type {
+    AudioRedactionSpan,
+    AudioRedactionSpanPlan,
+    MergeRedactionSpanOptions,
+    PiiTextSpan,
+    TranscriptWord,
+  } from "../src/protocol.vibe"
+
+  /** @throws {never} */
+  export function makeNonStringWord(): TranscriptWord {
+    return {
+      text: 42 as unknown as string,
+      startMs: 100,
+      endMs: 200,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeToctouWord(): TranscriptWord {
+    let endReads = 0
+    return {
+      text: "secret",
+      startMs: 100,
+      get endMs(): number {
+        endReads += 1
+        return endReads === 1 ? 200 : 50
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeToctouSpan(): AudioRedactionSpan {
+    let startReads = 0
+    let endReads = 0
+    return {
+      get startMs(): number {
+        startReads += 1
+        return startReads === 1 ? 100 : -999
+      },
+      get endMs(): number {
+        endReads += 1
+        return endReads === 1 ? 200 : Number.NaN
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy<T extends object>(): T {
+    const { proxy, revoke } = Proxy.revocable({} as T, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeThrowingLabelSpan(): AudioRedactionSpan {
+    return {
+      startMs: 100,
+      endMs: 200,
+      get labels(): readonly string[] {
+        throw new Error("labels getter exploded")
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeNonStringLabelSpan(): AudioRedactionSpan {
+    return {
+      startMs: 100,
+      endMs: 200,
+      labels: [123 as unknown as string],
+    }
+  }
+
+  /** @throws {never} */
+  export function makeThrowingUnmatchedPlan(): AudioRedactionSpanPlan {
+    const hostilePii: PiiTextSpan = {
+      get text(): string {
+        throw new Error("pii text getter exploded")
+      },
+    }
+    return {
+      spans: [{ startMs: 0, endMs: 100 }],
+      matches: [],
+      unmatched: [hostilePii],
+    }
+  }
+
+  /** @throws {never} */
+  export function captureError(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** @throws {never} */
+  export function asWords(value: unknown): readonly TranscriptWord[] {
+    return value as readonly TranscriptWord[]
+  }
+
+  /** @throws {never} */
+  export function asPiiSpans(value: unknown): readonly PiiTextSpan[] {
+    return value as readonly PiiTextSpan[]
+  }
+
+  /** @throws {never} */
+  export function asSpans(value: unknown): readonly AudioRedactionSpan[] {
+    return value as readonly AudioRedactionSpan[]
+  }
+
+  /** @throws {never} */
+  export function asMergeOptions(value: unknown): MergeRedactionSpanOptions {
+    return value as MergeRedactionSpanOptions
+  }
+
+  /** @throws {never} */
+  export function asPlan(value: unknown): AudioRedactionSpanPlan {
+    return value as AudioRedactionSpanPlan
+  }
+}
+
+import {
+  asMergeOptions,
+  asPiiSpans,
+  asPlan,
+  asSpans,
+  asWords,
+  captureError,
+  makeNonStringLabelSpan,
+  makeNonStringWord,
+  makeRevokedProxy,
+  makeThrowingLabelSpan,
+  makeThrowingUnmatchedPlan,
+  makeToctouSpan,
+  makeToctouWord,
+} from edge
+
+describe("audio-redaction", () => {
+  it("matchPiiSpansToWords covers the full max endMs across overlapping and contained ASR words", () => {
+    const containedWords: TranscriptWord[] = [
+      { text: "John", startMs: 1000, endMs: 2200 },
+      { text: "Smith", startMs: 1200, endMs: 1500 },
+    ]
+    const contained = matchPiiSpansToWords(containedWords, [{ text: "John Smith", label: "name" }])
+    assert.strictEqual(contained.unmatched.length, 0)
+    assert.deepStrictEqual(contained.matches, [{ startMs: 1000, endMs: 2200, labels: ["name"] }])
+
+    const middleOverhangWords: TranscriptWord[] = [
+      { text: "555", startMs: 1000, endMs: 1300 },
+      { text: "01", startMs: 1100, endMs: 2400 },
+      { text: "23", startMs: 1400, endMs: 1700 },
+    ]
+    const overhang = buildAudioRedactionSpans(
+      middleOverhangWords,
+      [{ text: "555-0123", label: "phone" }],
+      { durationMs: 3000, padMs: 100 },
+    )
+    assertCompleteAudioRedactionPlan(overhang)
+    assert.deepStrictEqual(overhang.matches, [{ startMs: 1000, endMs: 2400, labels: ["phone"] }])
+    assert.deepStrictEqual(overhang.spans, [{ startMs: 900, endMs: 2500, labels: ["phone"] }])
+  })
+
+  it("normalizeSpokenText canonicalizes NFD and NFC forms across span matching and residual verification", () => {
+    assert.strictEqual(normalizeSpokenText("Jose\u0301"), normalizeSpokenText("José"))
+    assert.strictEqual(normalizeSpokenText("JOSE\u0301"), normalizeSpokenText("José"))
+    assert.strictEqual(normalizeSpokenText("Mu\u0308ller"), normalizeSpokenText("Müller"))
+    assert.strictEqual(normalizeSpokenText("Acme™"), "acme")
+
+    const nfcWords: TranscriptWord[] = [
+      { text: "Call", startMs: 100, endMs: 300 },
+      { text: "José", startMs: 300, endMs: 700 },
+    ]
+    const matchedNfd = matchPiiSpansToWords(nfcWords, [{ text: "Jose\u0301", label: "person" }])
+    assert.strictEqual(matchedNfd.unmatched.length, 0)
+    assert.deepStrictEqual(matchedNfd.matches, [{ startMs: 300, endMs: 700, labels: ["person"] }])
+
+    const nfdWords: TranscriptWord[] = [
+      { text: "Call", startMs: 100, endMs: 300 },
+      { text: "Jose\u0301", startMs: 300, endMs: 700 },
+    ]
+    const matchedNfc = matchPiiSpansToWords(nfdWords, [{ text: "José", label: "person" }])
+    assert.strictEqual(matchedNfc.unmatched.length, 0)
+    assert.deepStrictEqual(matchedNfc.matches, [{ startMs: 300, endMs: 700, labels: ["person"] }])
+
+    assert.deepStrictEqual(findResidualPii("Call José tomorrow", ["Jose\u0301"]), ["Jose\u0301"])
+    const verdict = judgeRedactedTranscript("asr-check", "Call José tomorrow", {
+      piiTexts: ["Jose\u0301"],
+      sentinelTexts: ["tomorrow"],
+    })
+    assert.strictEqual(verdict.ok, false)
+    assert.deepStrictEqual(verdict.piiFound, ["Jose\u0301"])
+  })
+
+  it("mergeRedactionSpans rejects non-overlapping negative spans when durationMs is 0 and rejects padded overflow", () => {
+    const errNeg = captureError(() =>
+      mergeRedactionSpans([{ startMs: -500, endMs: -100 }], { durationMs: 0 }),
+    )
+    assert.ok(errNeg instanceof RedactionSpanError)
+    assert.strictEqual(errNeg.code, "AUDIO_REDACTION_SPAN_INVALID")
+
+    const errZeroEnd = captureError(() =>
+      mergeRedactionSpans([{ startMs: -200, endMs: 0 }], { durationMs: 0 }),
+    )
+    assert.ok(errZeroEnd instanceof RedactionSpanError)
+
+    const errOverflow = captureError(() =>
+      mergeRedactionSpans(
+        [{ startMs: Number.MAX_VALUE - 10, endMs: Number.MAX_VALUE }],
+        { durationMs: 0, padMs: Number.MAX_VALUE },
+      ),
+    )
+    assert.ok(errOverflow instanceof RedactionSpanError)
+
+    assert.deepStrictEqual(
+      mergeRedactionSpans([{ startMs: 100, endMs: 200 }], { durationMs: 0 }),
+      [{ startMs: 0, endMs: 450 }],
+    )
+    assert.deepStrictEqual(
+      mergeRedactionSpans([{ startMs: -10, endMs: 100 }], { durationMs: 1000 }),
+      [{ startMs: 0, endMs: 350 }],
+    )
+  })
+
+  it("buildWordStream validates timings before sorting and rejects negative startMs and non-string text", () => {
+    const errNegStart = captureError(() =>
+      matchPiiSpansToWords(
+        [{ text: "secret", startMs: -50, endMs: 100 }],
+        [{ text: "secret" }],
+      ),
+    )
+    assert.ok(errNegStart instanceof RedactionSpanError)
+
+    const errNanOrder = captureError(() =>
+      matchPiiSpansToWords(
+        [
+          { text: "late", startMs: 500, endMs: 600 },
+          { text: "broken", startMs: Number.NaN, endMs: 100 },
+          { text: "early", startMs: 100, endMs: 200 },
+        ],
+        [{ text: "early" }],
+      ),
+    )
+    assert.ok(errNanOrder instanceof RedactionSpanError)
+    assert.ok(errNanOrder.message.includes("word 1"))
+
+    const errNonStringText = captureError(() =>
+      matchPiiSpansToWords([makeNonStringWord()], [{ text: "42" }]),
+    )
+    assert.ok(errNonStringText instanceof RedactionSpanError)
+  })
+
+  it("audio redaction APIs snapshot getter inputs once and fail closed with RedactionSpanError under hostile proxies", () => {
+    const wordResult = matchPiiSpansToWords([makeToctouWord()], [{ text: "secret" }])
+    assert.strictEqual(wordResult.unmatched.length, 0)
+    assert.deepStrictEqual(wordResult.matches, [{ startMs: 100, endMs: 200 }])
+
+    const mergedToctou = mergeRedactionSpans([makeToctouSpan()], { durationMs: 1000 })
+    assert.deepStrictEqual(mergedToctou, [{ startMs: 0, endMs: 450 }])
+
+    const hostileCalls: Array<() => unknown> = [
+      () => matchPiiSpansToWords(asWords(makeRevokedProxy()), [{ text: "secret" }]),
+      () => matchPiiSpansToWords([{ text: "secret", startMs: 0, endMs: 100 }], asPiiSpans(makeRevokedProxy())),
+      () => mergeRedactionSpans(asSpans(makeRevokedProxy()), { durationMs: 1000 }),
+      () => mergeRedactionSpans([{ startMs: 100, endMs: 200 }], asMergeOptions(makeRevokedProxy())),
+      () => mergeRedactionSpans([makeThrowingLabelSpan()], { durationMs: 1000 }),
+      () => mergeRedactionSpans([makeNonStringLabelSpan()], { durationMs: 1000 }),
+      () => assertCompleteAudioRedactionPlan(asPlan(makeRevokedProxy())),
+      () => assertCompleteAudioRedactionPlan(makeThrowingUnmatchedPlan()),
+    ]
+    for (const call of hostileCalls) {
+      const error = captureError(call)
+      assert.ok(error instanceof RedactionSpanError)
+      assert.strictEqual(error.code, "AUDIO_REDACTION_SPAN_INVALID")
+    }
+  })
+})
