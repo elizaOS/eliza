@@ -528,15 +528,23 @@ interface NativeAcpSession {
   chunks: string[]
 }
 
-function textOfUpdate(params: Readonly<Record<string, unknown>>): string | undefined {
-  const update = params.update as { readonly sessionUpdate?: unknown; readonly content?: { readonly type?: unknown; readonly text?: unknown } } | undefined
-  if (update?.sessionUpdate !== "agent_message_chunk") return undefined
-  return update.content?.type === "text" && typeof update.content.text === "string" ? update.content.text : undefined
+function sessionProgress(update: unknown) {
+  if (!update || typeof update !== "object" || !("sessionUpdate" in update)) return undefined
+  const kind = update.sessionUpdate
+  if (kind === "tool_call" || kind === "tool_call_update") {
+    return "toolCallId" in update && typeof update.toolCallId === "string" && update.toolCallId ? { kind } : undefined
+  }
+  if (kind !== "agent_message_chunk" && kind !== "agent_thought_chunk") return undefined
+  const content = "content" in update ? update.content : undefined
+  if (!content || typeof content !== "object" || !("type" in content) || content.type !== "text"
+    || !("text" in content) || typeof content.text !== "string" || !content.text) return undefined
+  return { kind, text: kind === "agent_message_chunk" ? content.text : undefined }
 }
 
 export class NativeStdioAcpTransport implements AcpTransportAdapter {
   readonly id = "native-stdio-acp"
   readonly sessions = new Map<string, NativeAcpSession>()
+  progressListener?: (sessionId: string, kind: string) => void
   exitListener: ((sessionId: string, reason: string) => void) | undefined
 
   setExitListener(listener: (sessionId: string, reason: string) => void): void {
@@ -548,8 +556,10 @@ export class NativeStdioAcpTransport implements AcpTransportAdapter {
     const client = new AcpStdioClient(command, session.workdir, env, {
       onUpdate: (params) => {
         if (!entry.sessionId || entry.sessionId !== params.sessionId) return
-        const text = textOfUpdate(params)
-        if (text !== undefined) entry.chunks.push(text)
+        const progress = sessionProgress(params.update)
+        if (!progress) return
+        if ("text" in progress && progress.text) entry.chunks.push(progress.text)
+        this.progressListener?.(session.id, progress.kind)
       },
       onPermission: (params) => entry.sessionId && entry.sessionId === params.sessionId ? answerAcpPermission(session.approvalPreset, params) : { outcome: { outcome: "cancelled" } },
       onExit: (reason) => {
@@ -603,6 +613,19 @@ export class AcpService extends Service {
     this.store = opts?.store ?? new InMemorySessionStore()
     this.transport = opts?.transport ?? new NativeStdioAcpTransport()
     this.transport.setExitListener?.((sessionId, reason) => { void this.handleAgentExit(sessionId, reason) })
+    if (this.transport instanceof NativeStdioAcpTransport) {
+      this.transport.progressListener = (sessionId, sessionUpdate) => {
+        const current = this.store.get(sessionId)
+        if (current?.status !== "busy") return
+        const lastActivityAt = Date.now()
+        if (lastActivityAt > current.lastActivityAt) this.store.update(sessionId, { lastActivityAt })
+        for (const listener of this.acpListeners) {
+          runSync(Effect.ignore(Effect.try(() => listener(sessionId, {
+            jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate } },
+          }))))
+        }
+      }
+    }
   }
 
   static override start(runtime: IAgentRuntime): Promise<Service> {

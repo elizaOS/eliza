@@ -137,6 +137,7 @@ module node {
     '      if (text === "hang") return',
     '      if (text === "resist") {',
     '        process.on("SIGTERM", () => {})',
+    '        send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "build", status: "in_progress", rawInput: { token: "private" } } } })',
     '        if (process.platform !== "win32") spawn("/bin/sh", ["-c", "trap \\"\\" TERM; exec sleep 5"], { stdio: "inherit" })',
     '      }',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "did: " } } } })',
@@ -1628,7 +1629,17 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       assert.ok(child)
       try Effect.ensuring(
         effect {
+          const watchdog = new TaskWatchdogService()
+          const progress: unknown[] = []
+          const unsubscribe = acp.onAcpEvent((id, frame) => {
+            progress.push([id, frame.method, frame.params, watchdog.inspect(acp.listSessions()).stalled])
+            if (progress.length === 1) acp.store.update(id, { lastActivityAt: 0 })
+          })
           try acp.sendPromptEffect("sess-resist", "resist")
+          unsubscribe()
+          assert.deepStrictEqual(progress, ["tool_call_update", "agent_message_chunk", "agent_message_chunk"].map((sessionUpdate) => [
+            "sess-resist", "session/update", { sessionId: "sess-resist", update: { sessionUpdate } }, [],
+          ]))
           const pending = try Effect.try(() => transport.prompt(makeReadySessionInfo("sess-resist", "sess-resist", dir), "hang").then(() => false, () => true))
           let closed = false
           try Effect.try(() => child.once("close", () => { closed = true }))
