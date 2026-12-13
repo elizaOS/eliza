@@ -60,7 +60,12 @@ export effect function plansAnswer(): PlansAnswer!Refused!Deployment {
   }
 }
 
+export function catalogPriceProblem(priceId: string, bindingPriceId: string): string | undefined {
+  return priceId === bindingPriceId ? undefined : "the provider returned another price"
+}
+
 const ProviderPrice = Schema.Struct({
+  id: Schema.String,
   active: Schema.Boolean,
   currency: Schema.String,
   currency_options: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -107,7 +112,7 @@ effect function observePrice(wire: PaidPlanKey, binding: PlanBinding): ObservedP
     interval: price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1 ? "OneMonth" : "OtherInterval",
     usage: price.recurring?.usage_type === "licensed" ? "Licensed" : "Metered",
     trial: (price.recurring?.trial_period_days ?? null) !== null,
-    sameProduct: price.product === binding.productId && product.id === binding.productId && product.livemode === price.livemode,
+    sameProduct: catalogPriceProblem(price.id, binding.priceId) === undefined && price.product === binding.productId && product.id === binding.productId && product.livemode === price.livemode,
     productActive: product.active && product.deleted !== true,
     mode: price.livemode ? "LivePrice" : "TestPrice"
   }

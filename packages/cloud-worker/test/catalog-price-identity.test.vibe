@@ -1,0 +1,8 @@
+// spec/cloud/billing/plans.md, "Story: Offer the paid plans as the provider sells them"
+import { assert, it } from "@effect/vitest"
+import { catalogPriceProblem } from "../src/billing/plans.vibe"
+
+it("a returned price under another id is refused and the bound price is offered (spec/cloud/billing/plans.md, 'Story: Offer the paid plans as the provider sells them')", () => {
+    assert.strictEqual(catalogPriceProblem("price_1", "price_1"), undefined)
+    assert.isTrue(catalogPriceProblem("price_2", "price_1") !== undefined)
+})
