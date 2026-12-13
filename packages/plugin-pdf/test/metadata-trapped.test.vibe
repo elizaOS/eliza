@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("metadata trapped state is read as the document states it", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMetadata({ info: { Trapped: "/True" } }).trapped, "True")
+    assert.strictEqual(normalizeMetadata({ info: { Trapped: "false" } }).trapped, "False")
+    assert.isUndefined(normalizeMetadata({ info: { Trapped: "/Maybe" } }).trapped)
+  })
+})
