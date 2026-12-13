@@ -1,0 +1,14 @@
+// spec/agent/voice/clientAudio.md, "Cloud speech goes in pieces, a short first one and none larger than one request"
+import { assert, it } from "@effect/vitest"
+import { CLOUD_SPEECH_REQUEST_CHARS, speakCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect("no spoken piece is larger than one request (spec/agent/voice/clientAudio.md, 'Cloud speech goes in pieces, a short first one and none larger than one request')", () =>
+  effect {
+    const sentence = "The forecast says rain in the morning, so bring a coat and leave early. "
+    const whole = sentence.repeat(90).trim()
+    const spoken: string[] = []
+    try speakCloudSpeechChunks([whole], async (piece) => { spoken.push(piece) })
+    assert.isAbove(spoken.length, 1)
+    assert.isTrue(spoken.every((piece) => piece.length <= CLOUD_SPEECH_REQUEST_CHARS))
+    assert.strictEqual(spoken.join(" "), whole)
+  })

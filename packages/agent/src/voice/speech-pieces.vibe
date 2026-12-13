@@ -74,7 +74,12 @@ export effect function speakCloudSpeechChunks(
   const outer = options.signal
   const stopped = () => outer?.aborted === true
   let heard = false
-  for (const [index, piece] of pieces.entries()) {
+  const queue: string[] = []
+  for (const piece of pieces) {
+    if (piece.length > cloudPieceUnits) queue.push(...(try planCloudSpeechChunks(piece)))
+    else queue.push(piece)
+  }
+  for (const [index, piece] of queue.entries()) {
     if (stopped()) throw new CloudSpeechStopped()
     let active = true
     const started = () => {
