@@ -38,6 +38,7 @@ export function advanceStep(
   fix: { readonly coordinate: Coordinate; readonly accuracyMeters: number },
   onRoute: boolean,
 ): StepHold {
+  if (!Number.isFinite(fix.accuracyMeters) || fix.accuracyMeters < 0) return hold
   const last = route.steps.length - 1
   let index = hold.index
   let current = evidence(hold)

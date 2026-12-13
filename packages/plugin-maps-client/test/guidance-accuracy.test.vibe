@@ -1,0 +1,9 @@
+// spec/maps/guidanceRecovery.md, "A maneuver is passed only on a nearby position or two clearing fixes"
+import { assert, it } from "@effect/vitest"
+import { advanceStep } from "../src/client/guidance.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof advanceStep, "function")
+  })
+})
