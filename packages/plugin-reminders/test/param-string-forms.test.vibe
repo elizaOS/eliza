@@ -1,0 +1,12 @@
+// spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"
+import { assert, it } from "@effect/vitest"
+import { count, flag } from "../src/manage.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(count({ n: "5" }, "n"), 5)
+    assert.strictEqual(count({ n: "1e3" }, "n"), undefined)
+    assert.strictEqual(flag({ f: "true" }, "f"), true)
+    assert.strictEqual(flag({ f: "off" }, "f"), false)
+  })
+})

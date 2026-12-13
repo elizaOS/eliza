@@ -30,12 +30,20 @@ export function rawText(params: Params, key: string): string | undefined {
 
 export function count(params: Params, key: string): number | undefined {
   const value = params[key]
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(value.trim())) return Number(value.trim())
+  return undefined
 }
 
 export function flag(params: Params, key: string): boolean | undefined {
   const value = params[key]
-  return typeof value === "boolean" ? value : undefined
+  if (typeof value === "boolean") return value
+  if (typeof value === "string") {
+    const written = value.trim().toLowerCase()
+    if (["true", "yes", "on", "1"].includes(written)) return true
+    if (["false", "no", "off", "0"].includes(written)) return false
+  }
+  return undefined
 }
 
 function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
