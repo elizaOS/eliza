@@ -234,11 +234,11 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
   const withoutFences = withoutThink.replace(/^```[a-z0-9_-]*\s*/i, "").replace(/\s*```$/i, "").trim()
   const withoutSubject = withoutFences.replace(/^subject:\s*.+\n+/i, "")
   const normalized = withoutSubject.replace(/\r\n/g, "\n").replace(/^["'`]+|["'`]+$/g, "").replace(/\n{3,}/g, "\n\n").trim()
-  return normalized.length > 0 ? normalized : null
+  return /[\p{L}\p{N}]/u.test(normalized) ? normalized : null
 }
 
 export function buildGmailReplyPreviewLines(bodyText: string): string[] {
-  const lines = bodyText.split("\n").map((line) => line.trim()).filter((line) => line.length > 0).slice(0, 3)
+  const lines = bodyText.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{N}]/u.test(line)).slice(0, 3)
   return lines.length > 0 ? lines : [bodyText.trim()].filter(Boolean)
 }
 
