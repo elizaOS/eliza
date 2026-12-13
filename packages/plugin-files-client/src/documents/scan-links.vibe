@@ -36,7 +36,7 @@ export function scannedLinks(text: unknown): string[] {
   const units = isText ? text.length : 0
   let urls: string[] = []
   if (!isText || units > 100_000) return urls
-  for (const match of text.matchAll(token)) {
+  for (const match of text.normalize("NFKC").matchAll(token)) {
     const raw = trimmed(match[1] ?? "")
     const url = parsedUrl(/^www\./i.test(raw) ? "https://" + raw : raw)
     urls = addScanLink(urls, url?.href ?? "", {

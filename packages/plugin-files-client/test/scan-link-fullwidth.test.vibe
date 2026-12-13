@@ -1,0 +1,9 @@
+// spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list"
+import { assert, it } from "@effect/vitest"
+import { scannedLinks } from "../src/documents/scan-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(scannedLinks("see ｈｔｔｐｓ：／／example.com/x"), ["https://example.com/x"])
+  })
+})
