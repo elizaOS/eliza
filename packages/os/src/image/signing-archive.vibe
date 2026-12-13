@@ -208,7 +208,13 @@ function unzipMember(archive: string, name: string) {
   return ChildProcess.make("unzip", ["-p", "-UU", archive, name], { stdin: "ignore" })
 }
 
+export function archiveSizeProblem(sizeBytes: number): string | undefined {
+  return Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 ? undefined : "ZIP entry size cannot bound the entry"
+}
+
 effect function archiveBytes(zip: string, name: string, maxBytes: number) {
+  const problem = archiveSizeProblem(maxBytes)
+  if (problem !== undefined) throw new SigningRefused({ reason: problem })
   const files = try FileSystem.FileSystem
   const spawner = try ChildProcessSpawner
   const archive = try files.realPath(zip)
@@ -244,11 +250,17 @@ export effect function archiveEntries(zip: string) {
 
 export effect function archiveEntry(zip: string, name: string, maxBytes: number = metadataLimit) {
   if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
+  const problem = archiveSizeProblem(maxBytes)
+  if (problem !== undefined) throw new SigningRefused({ reason: problem })
   return try archiveBytes(zip, name, maxBytes)
 }
 
 export effect function archiveDigest(zip: string, name: string, copy?: { readonly file: string; readonly sizeBytes: number }) {
   if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
+  if (copy !== undefined) {
+    const problem = archiveSizeProblem(copy.sizeBytes)
+    if (problem !== undefined) throw new SigningRefused({ reason: problem })
+  }
   const files = try FileSystem.FileSystem
   const spawner = try ChildProcessSpawner
   const archive = try files.realPath(zip)
@@ -266,6 +278,7 @@ export effect function archiveDigest(zip: string, name: string, copy?: { readonl
     const consume = copy === undefined ? Stream.runDrain(checked) : Stream.run(checked, files.sink(copy.file, { flag: "wx", mode: 0o600 }))
     const [, stderr] = try.all [consume, Stream.mkString(Stream.decodeText(child.stderr))]
     if ((try child.exitCode) !== 0) throw toolRefused("unzip", stderr)
+    if (remaining !== undefined && remaining !== 0) throw new SigningRefused({ reason: `Signing changed presigned package size ${name}` })
     return try Effect.try({ try: () => hash.finish(), catch: (cause) => toolRefused("sha256", String(cause)) })
   })
 }

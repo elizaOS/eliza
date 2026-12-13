@@ -1,0 +1,11 @@
+// spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
+import { assert, it } from "@effect/vitest"
+import { archiveSizeProblem } from "../src/image/signing-archive.vibe"
+
+it("a NaN, negative or fractional archive size is refused and a whole size is admitted (spec/os/image/signing.md, 'The update package is built only after every re-signed APK and APEX verifies with a release certificate')", () => {
+    assert.strictEqual(archiveSizeProblem(0), undefined)
+    assert.strictEqual(archiveSizeProblem(1024), undefined)
+    assert.isTrue(archiveSizeProblem(Number.NaN) !== undefined)
+    assert.isTrue(archiveSizeProblem(-1) !== undefined)
+    assert.isTrue(archiveSizeProblem(1.5) !== undefined)
+})
