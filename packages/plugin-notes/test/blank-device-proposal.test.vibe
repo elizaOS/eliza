@@ -1,0 +1,12 @@
+// spec/notes/read.md, "A phone note proposal names only words the owner said and only the note the owner has open"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/device-proposals.vibe"
+
+it.effect('blank-rendering owner text reads as not spoken (spec/notes/read.md, "A phone note proposal names only words the owner said and only the note the owner has open")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

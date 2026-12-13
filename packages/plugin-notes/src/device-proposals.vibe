@@ -227,6 +227,20 @@ effect function deletedHere(turn: DeviceTurn, noteId: string) {
   })
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const lookupUnkept = refused("NOTES_LOOKUP_UNAVAILABLE", "The lookup's intent could not be kept. Nothing was read or changed.", "I can't look that note up on your phone right now.")
 const deletionUnavailable = refused("NOTES_DELETE_UNAVAILABLE", "This phone cannot return the looked-up note to this conversation, so its deletion cannot be offered. Nothing was read or deleted.",
   "I can't prepare that deletion on your phone right now.")
@@ -242,7 +256,7 @@ effect function groundNotes(runtime: IAgentRuntime, operation: DeviceOperation, 
   const deleted = operation.type === "notes_restore" && (try deletedHere(turn, operation.noteId))
   const intent = operation.type === "notes_query" ? askedIntent(asked) : "ReadIntent"
   const changeAsked = intent !== "ReadIntent"
-  const ownerSpoke = turn.ownerText.trim() !== ""
+  const ownerSpoke = visibleText(turn.ownerText) !== undefined
   const outcome = groundPhoneNotes(proposal, (said === undefined || titleAppearsAsNamedPhrase(turn.ownerText, said)) && (!changeAsked || ownerSpoke),
     sameTarget(targetOf(operation), selectedTarget(turn)), turn.admit(lookup) !== undefined, deleted, turn.completesReads, changeAsked)
   switch (outcome) {
@@ -365,7 +379,7 @@ effect function readEdit(runtime: IAgentRuntime, request: string, fields: Fields
   const extracted = parseJsonModelRecord(answer)
   const keys = ["requiresInput", "clarification", "changes", "textEdit"]
   if (extracted === null || Object.keys(extracted).length !== keys.length || !keys.every((key) => Object.hasOwn(extracted, key))) throw unread("The edit was not a Notes patch")
-  const clarification = typeof extracted.clarification === "string" && extracted.clarification.trim() !== "" ? extracted.clarification.trim() : undefined
+  const clarification = typeof extracted.clarification === "string" ? visibleText(extracted.clarification) : undefined
   if (extracted.requiresInput === true) return { reading: "NeedsMoreInput", ...(clarification === undefined ? {} : { clarification }) }
   const changes = extracted.changes
   if (extracted.requiresInput !== false || !Array.isArray(changes)) throw unread("The edit did not settle its intent")
