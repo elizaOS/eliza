@@ -10,4 +10,7 @@ it("a hex or exponent count and a loose or past expiry are refused (spec/cloud/o
     assert.isTrue(expiryValue("2027-01-31T00:00:00Z", 0) !== undefined)
     assert.strictEqual(expiryValue("Jan 31 2027", 0), undefined)
     assert.strictEqual(expiryValue("2020-01-01T00:00:00Z", 1730000000000), undefined)
+    assert.strictEqual(expiryValue("2027-02-31T00:00:00Z", 0), undefined)
+    assert.strictEqual(expiryValue("2027-01-31T24:00:00Z", 0), undefined)
+    assert.isTrue(expiryValue("2028-02-29T00:00:00+07:00", 0) !== undefined)
 })
