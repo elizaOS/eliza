@@ -1,0 +1,11 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { rangeProbeProblem } from "../src/release/channel.vibe"
+
+it("a probe answering another byte or total is refused and the first byte is honoured (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    assert.strictEqual(rangeProbeProblem(206, 1, "bytes 0-0/100", 100), undefined)
+    assert.strictEqual(rangeProbeProblem(206, 1, "bytes 0-0/*", 100), undefined)
+    assert.isTrue(rangeProbeProblem(206, 1, "bytes 5-5/100", 100) !== undefined)
+    assert.isTrue(rangeProbeProblem(206, 1, "bytes 0-0/99", 100) !== undefined)
+    assert.isTrue(rangeProbeProblem(200, 1, undefined, 100) !== undefined)
+})

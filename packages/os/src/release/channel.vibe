@@ -136,6 +136,12 @@ export interface OtaDoctorReport {
   readonly checks: readonly DoctorCheck[]
 }
 
+export function rangeProbeProblem(status: number, sizeBytes: number, contentRange: string | undefined, expectedSizeBytes: number): string | undefined {
+  if (status !== 206 || sizeBytes !== 1) return "the range probe did not answer one byte"
+  const match = /^bytes 0-0\/(\d+|\*)$/.exec(contentRange ?? "")
+  return match !== null && (match[1] === "*" || Number(match[1]) === expectedSizeBytes) ? undefined : "the range probe answered another range"
+}
+
 async function verifyArtifactDownload(
   artifactUrl: string,
   expectedSha256: string,
@@ -170,7 +176,7 @@ async function verifyArtifactDownload(
         range: "bytes=0-0",
         timeoutMs,
       })
-      const rangeSupported = probe.status === 206 && probe.sizeBytes === 1
+      const rangeSupported = rangeProbeProblem(probe.status, probe.sizeBytes, probe.contentRange, expectedSizeBytes) === undefined
       if (!rangeSupported) problems.push(`artifact endpoint did not honor Range bytes=0-0 (HTTP ${probe.status})`)
       return { problems, rangeSupported }
     }
