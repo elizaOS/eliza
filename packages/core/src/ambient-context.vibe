@@ -16,21 +16,34 @@ module node {
     Reflect.deleteProperty(globalThis, key)
   }
 }
-import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from node
-export { deleteAmbientSlot, getAmbientSlot, setAmbientSlot }
+import { deleteAmbientSlot as deleteSlot, getAmbientSlot, setAmbientSlot } from node
+export { getAmbientSlot, setAmbientSlot }
 
-const ambientMade = new Set<symbol>()
+const madeKey = Symbol.for("elizaos.ambientSingletonMade")
+
+function ambientMade(): Set<symbol> {
+  const existing = getAmbientSlot(madeKey)
+  if (existing instanceof Set) return existing as Set<symbol>
+  const made = new Set<symbol>()
+  setAmbientSlot(madeKey, made)
+  return made
+}
+
+export function deleteAmbientSlot(key: symbol): void {
+  deleteSlot(key)
+  ambientMade().delete(key)
+}
 
 export function getAmbientSingleton<T>(key: symbol, factory: () => T): T {
   const existing = getAmbientSlot(key)
-  if (existing !== undefined || ambientMade.has(key)) return existing as T
+  if (existing !== undefined || ambientMade().has(key)) return existing as T
   const created = factory()
   setAmbientSlot(key, created)
-  ambientMade.add(key)
+  ambientMade().add(key)
   return created
 }
 
 export function setAmbientSingleton<T>(key: symbol, value: T): void {
   setAmbientSlot(key, value)
-  ambientMade.add(key)
+  ambientMade().add(key)
 }

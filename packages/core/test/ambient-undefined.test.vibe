@@ -1,6 +1,6 @@
 // spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
 import { assert, it } from "@effect/vitest"
-import { getAmbientSingleton } from "../src/ambient-context.vibe"
+import { deleteAmbientSlot, getAmbientSingleton } from "../src/ambient-context.vibe"
 
 it.effect("an undefined singleton is made once, not on every read (spec/core/ambientManagers.md, 'A symbol slot is the single source of manager identity')", () =>
   effect {
@@ -9,4 +9,8 @@ it.effect("an undefined singleton is made once, not on every read (spec/core/amb
     assert.isUndefined(getAmbientSingleton(key, () => { calls += 1; return undefined }))
     assert.isUndefined(getAmbientSingleton(key, () => { calls += 1; return undefined }))
     assert.strictEqual(calls, 1)
+    deleteAmbientSlot(key)
+    assert.isUndefined(getAmbientSingleton(key, () => { calls += 1; return undefined }))
+    assert.strictEqual(calls, 2)
+    deleteAmbientSlot(key)
   })
