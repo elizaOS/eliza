@@ -1,0 +1,11 @@
+// spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
+import { assert, it } from "@effect/vitest"
+import { runExtractorPipelinePromise } from "../src/actions/extractor-pipeline.vibe"
+
+it.effect("a parser returning undefined parses nothing (spec/core/models.md, 'An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more')", () =>
+  effect {
+    const runtime = { useModel: async () => "raw", logger: { warn: () => undefined }, reportError: () => undefined } as never
+    const result = await runExtractorPipelinePromise({ runtime, prompt: "p", parser: () => undefined as never })
+    assert.strictEqual(result.parsed, null)
+    assert.strictEqual(result.repaired, false)
+  })

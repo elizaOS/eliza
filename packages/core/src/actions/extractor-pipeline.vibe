@@ -98,7 +98,7 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
   }
 
   const firstRaw = try generate(runtime, modelType, "lifeops-extractor-first-pass", () => ({ prompt, ...callOptions }))
-  const firstParsed = try foreignSync(() => parser(firstRaw))
+  const firstParsed = (try foreignSync(() => parser(firstRaw))) ?? null
   if (firstParsed !== null) {
     return { parsed: firstParsed, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
   }
@@ -111,7 +111,7 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
     prompt: buildRepairPrompt(firstRaw),
     ...callOptions,
   }))
-  const repairParsed = try foreignSync(() => parser(repairRaw))
+  const repairParsed = (try foreignSync(() => parser(repairRaw))) ?? null
   return { parsed: repairParsed, raw: repairRaw, repaired: true } satisfies ExtractorPipelineResult<TParsed>
 }
 
