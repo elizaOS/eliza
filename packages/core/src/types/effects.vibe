@@ -405,32 +405,33 @@ export const normalizeEffectReceiptsOrThrow = thrown(normalizeEffectReceipts)
 export function tagsMayProduceEffects(
   tags: readonly string[] | undefined,
 ): boolean {
-  return (
-    Array.isArray(tags)
-    && tags.some((tag) => typeof tag === "string" && MUTATING_EFFECT_CAPABILITY_TAGS.has(tag.trim().toLowerCase()))
+  if (tags === undefined) return false
+  if (!Array.isArray(tags)) return true
+  return tags.some(
+    (tag) => typeof tag === "string" && MUTATING_EFFECT_CAPABILITY_TAGS.has(tag.trim().toLowerCase()),
   )
 }
 
 export function tagsPermitAutomaticRetry(
   tags: readonly string[] | undefined,
 ): boolean {
+  if (tags === undefined) return true
+  if (!Array.isArray(tags)) return false
   return (
     !tagsMayProduceEffects(tags)
-    || (Array.isArray(tags)
-      && tags.some(
-        (tag) => typeof tag === "string" && tag.trim().toLowerCase() === IDEMPOTENT_EFFECT_ACTION_TAG,
-      ))
+    || tags.some(
+      (tag) => typeof tag === "string" && tag.trim().toLowerCase() === IDEMPOTENT_EFFECT_ACTION_TAG,
+    )
   )
 }
 
 export function tagsRequireEffectReceipts(
   tags: readonly string[] | undefined,
 ): boolean {
-  return (
-    Array.isArray(tags)
-    && tags.some(
-      (tag) => typeof tag === "string" && tag.trim().toLowerCase() === EFFECT_RECEIPT_REQUIRED_ACTION_TAG,
-    )
+  if (tags === undefined) return false
+  if (!Array.isArray(tags)) return true
+  return tags.some(
+    (tag) => typeof tag === "string" && tag.trim().toLowerCase() === EFFECT_RECEIPT_REQUIRED_ACTION_TAG,
   )
 }
 

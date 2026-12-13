@@ -105,7 +105,7 @@ it('parseIsoInstant rejects timezone offsets that shift UTC year outside four-di
   )
 })
 
-it('tag helpers ignore non-string entries and non-array inputs without throwing TypeError (spec/core/receipts.md, "Automatic retries require an idempotency contract for mutating actions")', () => {
+it('tag helpers ignore non-string entries and fail closed on non-array non-undefined inputs without throwing TypeError (spec/core/receipts.md, "Automatic retries require an idempotency contract for mutating actions")', () => {
   const mixedMutating = [null, undefined, 42, " CAPABILITY:WRITE "] as unknown as readonly string[]
   assert.isTrue(tagsMayProduceEffects(mixedMutating))
   assert.isFalse(tagsPermitAutomaticRetry(mixedMutating))
@@ -116,10 +116,16 @@ it('tag helpers ignore non-string entries and non-array inputs without throwing 
     tagsRequireEffectReceipts([undefined, 123, " effect:receipt-required "] as unknown as readonly string[]),
   )
 
-  const nonArray = "capability:write" as unknown as readonly string[]
-  assert.isFalse(tagsMayProduceEffects(nonArray))
-  assert.isTrue(tagsPermitAutomaticRetry(nonArray))
-  assert.isFalse(tagsRequireEffectReceipts(nonArray))
+  assert.isFalse(tagsMayProduceEffects(undefined))
+  assert.isTrue(tagsPermitAutomaticRetry(undefined))
+  assert.isFalse(tagsRequireEffectReceipts(undefined))
+
+  for (const malformed of ["capability:write", null, 42, {}]) {
+    const nonArray = malformed as unknown as readonly string[]
+    assert.isTrue(tagsMayProduceEffects(nonArray))
+    assert.isFalse(tagsPermitAutomaticRetry(nonArray))
+    assert.isTrue(tagsRequireEffectReceipts(nonArray))
+  }
 })
 
 it('mergeEffectReceipts rejects non-array list arguments instead of wrapping objects or coalescing null (spec/core/receipts.md, "ReceiptOutcome evidence determines which receipts prove a committed result")', () => {
