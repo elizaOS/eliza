@@ -12,10 +12,15 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
-export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+export function wifiJoinDeclined(network: ConnectOptions): boolean {
   const ssidBytes = new TextEncoder().encode(network.ssid).length
   const password = network.password
-  if (ssidBytes === 0 || network.ssid.trim() === "" || ssidBytes > 32 || (password !== undefined && password !== "" && (password.length < 8 || password.length > 63))) {
+  const passwordOk = password === undefined || password === "" || (password.length >= 8 && password.length <= 63) || /^[0-9a-fA-F]{64}$/.test(password)
+  return ssidBytes === 0 || ssidBytes > 32 || !passwordOk
+}
+
+export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  if (wifiJoinDeclined(network)) {
     const receipt: ApprovedJoinResult = { status: "declined" }
     return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
   }

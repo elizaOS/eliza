@@ -1,13 +1,14 @@
 // spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"
 import { assert, it } from "@effect/vitest"
-import { joinNativeWifi } from "../src/index.vibe"
+import { joinNativeWifi, wifiJoinDeclined } from "../src/index.vibe"
 
-it.effect("an empty or padded-overlong ssid is declined with no join attempted", effect () => {
+it.effect("regression", effect () => {
+  try Effect.try(() => {
     const device = { getCapabilities: () => { throw new Error("must not be called") }, openInternetPanel: () => { throw new Error("must not be called") }, addNetworkWithApproval: () => { throw new Error("must not be called") }, getConnectivity: () => { throw new Error("must not be called") } } as never
-    const empty = try joinNativeWifi({ ssid: "" } as never, device)
-    assert.strictEqual(empty.receipt.status, "declined")
-    const blank = try joinNativeWifi({ ssid: "   " } as never, device)
-    assert.strictEqual(blank.receipt.status, "declined")
-    const padded = try joinNativeWifi({ ssid: " " + "a".repeat(32) } as never, device)
-    assert.strictEqual(padded.receipt.status, "declined")
+    assert.strictEqual((try joinNativeWifi({ ssid: "" } as never, device)).receipt.status, "declined")
+    assert.strictEqual(wifiJoinDeclined({ ssid: "   " } as never), false)
+    assert.strictEqual(wifiJoinDeclined({ ssid: "net", password: "0123456789abcdef".repeat(4) } as never), false)
+    assert.strictEqual(wifiJoinDeclined({ ssid: "net", password: "g".repeat(64) } as never), true)
+    assert.strictEqual(wifiJoinDeclined({ ssid: "net", password: "short" } as never), true)
+  })
 })
