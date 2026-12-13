@@ -1,0 +1,13 @@
+// spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"
+import { assert, it } from "@effect/vitest"
+import { confirmationAnswer } from "../src/request.vibe"
+
+it.effect("no problem is heard as the confirmation it is", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(confirmationAnswer("no problem, go ahead"), "yes")
+    assert.strictEqual(confirmationAnswer("no worries"), "yes")
+    assert.strictEqual(confirmationAnswer("no"), "declined")
+    assert.strictEqual(confirmationAnswer("no problem, but wait"), "declined")
+    assert.strictEqual(confirmationAnswer("yes please"), "yes")
+  })
+})
