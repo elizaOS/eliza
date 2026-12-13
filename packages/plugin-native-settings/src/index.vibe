@@ -25,7 +25,8 @@ effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: S
   }
 }
 
-export effect function openProtectedSettings(target: ProtectedSettingsTarget, device: SystemClient = System) {
+export effect function openProtectedSettings(rawTarget: ProtectedSettingsTarget, device: SystemClient = System) {
+  const target = rawTarget.trim().toLowerCase() as ProtectedSettingsTarget
   const handoff = try handoffSettingsTarget(target, device)
   const openedNativeSettings = handoff.outcome === "Opened"
   return {

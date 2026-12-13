@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { openProtectedSettings } from "../src/index.vibe"
+
+it.effect("opening a protected page named past padding opens the named page", effect () => {
+  const opened: string[] = []
+  const device = {
+    openDisplaySettings: async () => { opened.push("display"); return { outcome: "Opened" } },
+    openWriteSettings: async () => { opened.push("write-settings"); return { outcome: "Opened" } },
+    openSettingsPage: async ({ page }: { page: string }) => { opened.push(`page:${page}`); return { outcome: "Opened" } },
+  }
+  try openProtectedSettings(" Display " as never, device as never)
+  try openProtectedSettings(" WRITE-SETTINGS " as never, device as never)
+  try openProtectedSettings(" WiFi " as never, device as never)
+  try Effect.try(() => assert.deepStrictEqual(opened, ["display", "write-settings", "page:wifi"]))
+})
