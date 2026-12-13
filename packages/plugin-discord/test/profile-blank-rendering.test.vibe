@@ -1,0 +1,10 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordMessageAuthorProfile, resolveDiscordRoomProfile } from "../src/attachments.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveDiscordRoomProfile({ id: "123", name: "\u200b", topic: "\u200b" })?.name, "123")
+    assert.strictEqual(resolveDiscordMessageAuthorProfile({ id: "1", username: "ana", displayName: "\u200b" }).displayName, "ana")
+  })
+})
