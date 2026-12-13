@@ -1,0 +1,276 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Verified cross-world membership is intersected with the agent membership"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, it } from "@effect/vitest"
+import {
+  buildAccessContext,
+  buildCrossWorldConversationAccessContext,
+} from "../src/access-context.vibe"
+import { isElizaError } from "../src/errors.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const REQUESTER_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const ROOM_SHARED = "33333333-3333-4333-8333-333333333333" as UUID
+const ROOM_REQUESTER_ONLY = "44444444-4444-4444-8444-444444444444" as UUID
+const ROOM_AGENT_ONLY = "55555555-5555-4555-8555-555555555555" as UUID
+const WORLD_ID = "66666666-6666-4666-8666-666666666666" as UUID
+
+module accessMocks {
+  import type { Memory } from "../src/types/memory.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  export interface MockRuntimeConfig {
+    agentId: string
+    worldId?: unknown
+    worldMetadata?: Record<string, unknown>
+    requesterRooms?: unknown
+    agentRooms?: unknown
+    onGetRoom?: () => void
+    onGetRoomsForParticipants?: (ids: UUID[]) => void
+  }
+
+  /** @throws {never} */
+  export function makeMockRuntime(config: MockRuntimeConfig): IAgentRuntime {
+    const hasWorld = config.worldId !== undefined
+    return ({
+      agentId: config.agentId as UUID,
+      getSetting: () => undefined,
+      getService: () => null,
+      getRoom: async (roomId: UUID) => {
+        config.onGetRoom?.()
+        if (!hasWorld) return null
+        return {
+          id: roomId,
+          worldId: config.worldId,
+        }
+      },
+      getWorld: async (worldId: UUID) => {
+        if (!hasWorld) return null
+        return {
+          id: worldId,
+          name: "test-world",
+          agentId: config.agentId as UUID,
+          metadata: config.worldMetadata ?? {},
+        }
+      },
+      getRoomsForParticipants: async (ids: UUID[]) => {
+        config.onGetRoomsForParticipants?.(ids)
+        return config.requesterRooms
+      },
+      getRoomsForParticipant: async () => config.agentRooms,
+    } as unknown) as IAgentRuntime
+  }
+
+  /** @throws {never} */
+  export function makeSparseMixedRooms(validIds: string[]): unknown[] {
+    const arr = new Array<unknown>(validIds.length + 5)
+    arr[0] = ""
+    arr[1] = "   "
+    arr[2] = null
+    arr[3] = 42
+    for (let i = 0; i < validIds.length; i += 1) {
+      arr[i + 5] = validIds[i]
+    }
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeInheritedSourceMessage(entityId: UUID, roomId: UUID): Memory {
+    const content = Object.create({ source: "inherited-connector" }) as Record<string, unknown>
+    content.text = "hello"
+    return ({
+      entityId,
+      roomId,
+      content,
+    } as unknown) as Memory
+  }
+}
+import {
+  makeInheritedSourceMessage,
+  makeMockRuntime,
+  makeSparseMixedRooms,
+} from accessMocks
+
+it.effect(
+  'buildCrossWorldConversationAccessContext rejects non-array room lists and filters blank or non-string room IDs (spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Verified cross-world membership is intersected with the agent membership")',
+  () => effect {
+    const message = {
+      entityId: REQUESTER_ID,
+      roomId: ROOM_SHARED,
+      content: { text: "hello", source: "discord" },
+    } as unknown as Memory
+
+    const stringRoomsRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+      requesterRooms: "room-alpha",
+      agentRooms: "room-beta",
+    })
+    const stringExit = try Effect.exit(
+      buildCrossWorldConversationAccessContext(stringRoomsRuntime, message),
+    )
+    assert.strictEqual(Exit.isFailure(stringExit), true)
+    if (Exit.isFailure(stringExit)) {
+      const err = Cause.squash(stringExit.cause)
+      assert.strictEqual(isElizaError(err), true)
+      if (isElizaError(err)) {
+        assert.strictEqual(err.code, "ACCESS_CONTEXT_INVALID_ROOMS")
+      }
+    }
+
+    const nullRoomsRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+      requesterRooms: [ROOM_SHARED],
+      agentRooms: null,
+    })
+    const nullExit = try Effect.exit(
+      buildCrossWorldConversationAccessContext(nullRoomsRuntime, message),
+    )
+    assert.strictEqual(Exit.isFailure(nullExit), true)
+    if (Exit.isFailure(nullExit)) {
+      const err = Cause.squash(nullExit.cause)
+      assert.strictEqual(isElizaError(err), true)
+      if (isElizaError(err)) {
+        assert.strictEqual(err.code, "ACCESS_CONTEXT_INVALID_ROOMS")
+      }
+    }
+
+    const mixedRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+      requesterRooms: makeSparseMixedRooms([ROOM_SHARED, ROOM_REQUESTER_ONLY, ROOM_SHARED]),
+      agentRooms: makeSparseMixedRooms([ROOM_SHARED, ROOM_AGENT_ONLY]),
+    })
+    const mixedCtx = try buildCrossWorldConversationAccessContext(mixedRuntime, message)
+    assert.deepStrictEqual(mixedCtx.authorizedRoomIds, [ROOM_SHARED])
+    assert.strictEqual(mixedCtx.worldId, undefined)
+
+    const onlyBlankOverlapRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+      requesterRooms: ["", "   ", 42],
+      agentRooms: ["", "   ", 42],
+    })
+    const emptyCtx = try buildCrossWorldConversationAccessContext(onlyBlankOverlapRuntime, message)
+    assert.deepStrictEqual(emptyCtx.authorizedRoomIds, [])
+  },
+)
+
+it.effect(
+  'buildAccessContext fails closed on null inputs or blank requester and agent identifiers before storage lookups (spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")',
+  () => effect {
+    let getRoomCalls = 0
+    const runtime = makeMockRuntime({
+      agentId: AGENT_ID,
+      worldId: WORLD_ID,
+      onGetRoom: () => {
+        getRoomCalls += 1
+      },
+    })
+
+    const nullMsgExit = try Effect.exit(
+      buildAccessContext(runtime, null as unknown as Memory),
+    )
+    assert.strictEqual(Exit.isFailure(nullMsgExit), true)
+    if (Exit.isFailure(nullMsgExit)) {
+      const err = Cause.squash(nullMsgExit.cause)
+      assert.strictEqual(isElizaError(err), true)
+      if (isElizaError(err)) {
+        assert.strictEqual(err.code, "ACCESS_CONTEXT_INVALID_INPUT")
+      }
+    }
+
+    const blankEntityExit = try Effect.exit(
+      buildAccessContext(runtime, {
+        entityId: "   " as UUID,
+        roomId: ROOM_SHARED,
+        content: { text: "hi" },
+      } as unknown as Memory),
+    )
+    assert.strictEqual(Exit.isFailure(blankEntityExit), true)
+    if (Exit.isFailure(blankEntityExit)) {
+      const err = Cause.squash(blankEntityExit.cause)
+      assert.strictEqual(isElizaError(err), true)
+      if (isElizaError(err)) {
+        assert.strictEqual(err.code, "ACCESS_CONTEXT_INVALID_INPUT")
+      }
+    }
+
+    const blankAgentRuntime = makeMockRuntime({
+      agentId: "   ",
+      worldId: WORLD_ID,
+      onGetRoom: () => {
+        getRoomCalls += 1
+      },
+    })
+    const blankAgentExit = try Effect.exit(
+      buildAccessContext(blankAgentRuntime, {
+        entityId: REQUESTER_ID,
+        roomId: ROOM_SHARED,
+        content: { text: "hi" },
+      } as unknown as Memory),
+    )
+    assert.strictEqual(Exit.isFailure(blankAgentExit), true)
+    if (Exit.isFailure(blankAgentExit)) {
+      const err = Cause.squash(blankAgentExit.cause)
+      assert.strictEqual(isElizaError(err), true)
+      if (isElizaError(err)) {
+        assert.strictEqual(err.code, "ACCESS_CONTEXT_INVALID_INPUT")
+      }
+    }
+
+    assert.strictEqual(getRoomCalls, 0)
+  },
+)
+
+it.effect(
+  'buildAccessContext ignores prototype-inherited or blank content.source and blank world.id while preserving valid owner context (spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")',
+  () => effect {
+    const noWorldRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+    })
+    const inheritedCtx = try buildAccessContext(
+      noWorldRuntime,
+      makeInheritedSourceMessage(REQUESTER_ID, ROOM_SHARED),
+    )
+    assert.strictEqual(inheritedCtx.source, undefined)
+
+    const blankSourceCtx = try buildAccessContext(noWorldRuntime, {
+      entityId: REQUESTER_ID,
+      roomId: ROOM_SHARED,
+      content: { text: "hi", source: "   " },
+    } as unknown as Memory)
+    assert.strictEqual(blankSourceCtx.source, undefined)
+
+    const blankWorldIdRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+      worldId: "   ",
+      worldMetadata: { ownership: { ownerId: REQUESTER_ID } },
+    })
+    const blankWorldCtx = try buildAccessContext(blankWorldIdRuntime, {
+      entityId: REQUESTER_ID,
+      roomId: ROOM_SHARED,
+      content: { text: "hi", source: "telegram" },
+    } as unknown as Memory)
+    assert.strictEqual(blankWorldCtx.worldId, undefined)
+    assert.strictEqual(blankWorldCtx.source, "telegram")
+    assert.strictEqual(blankWorldCtx.role, "OWNER")
+    assert.strictEqual(blankWorldCtx.isOwner, true)
+
+    const validWorldRuntime = makeMockRuntime({
+      agentId: AGENT_ID,
+      worldId: WORLD_ID,
+      worldMetadata: { ownership: { ownerId: REQUESTER_ID } },
+    })
+    const validCtx = try buildAccessContext(validWorldRuntime, {
+      entityId: REQUESTER_ID,
+      roomId: ROOM_SHARED,
+      content: { text: "hi", source: "discord" },
+    } as unknown as Memory)
+    assert.deepStrictEqual(validCtx, {
+      requesterEntityId: REQUESTER_ID,
+      worldId: WORLD_ID,
+      role: "OWNER",
+      isOwner: true,
+      source: "discord",
+    })
+  },
+)

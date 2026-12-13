@@ -1,4 +1,4 @@
-// spec/core/authorization.md, "Verified cross-world membership is intersected with the agent membership"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Verified cross-world membership is intersected with the agent membership"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
 import { authorizedRooms } from "../gen/core__authorization.effect.vibe"
 import { failingAs, type Foreign, foreign, promised } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
@@ -6,16 +6,64 @@ import { getVerifiedRelatedEntityIds } from "./identity-clusters.vibe"
 import { getLiveEntityMetadataFromMessage, resolveEntityRole, resolveWorldForMessage } from "./roles.vibe"
 import type { AccessContext } from "./types/access-context.vibe"
 import type { Memory } from "./types/memory.vibe"
+import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { InvalidUuidSource } from "./utils/uuid.vibe"
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
+function readOwnNonBlankString(target: unknown, key: string): string | undefined {
+  if (!isObjectRecord(target) || !Object.hasOwn(target, key)) return undefined
+  const value = target[key]
+  return isNonBlankString(value) ? value : undefined
+}
+
+effect function normalizeRoomIdList(
+  rooms: unknown,
+  field: "requesterRoomIds" | "agentRoomIds",
+): string[]!ElizaError {
+  if (!Array.isArray(rooms)) {
+    throw new ElizaError(`Expected ${field} to be an array of room IDs`, {
+      code: "ACCESS_CONTEXT_INVALID_ROOMS",
+      context: { field },
+    })
+  }
+  const seen = new Set<string>()
+  for (let index = 0; index < rooms.length; index += 1) {
+    if (!Object.hasOwn(rooms, index)) continue
+    const candidate = rooms[index]
+    if (isNonBlankString(candidate)) {
+      seen.add(candidate)
+    }
+  }
+  return Array.from(seen)
+}
 
 export effect function buildAccessContext(
   runtime: IAgentRuntime,
   message: Memory,
 ): AccessContext!(Foreign | InvalidUuidSource | ElizaError) {
+  if (!isObjectRecord(runtime) || !isNonBlankString(runtime.agentId)) {
+    throw new ElizaError("Access context requires a runtime with a non-empty agentId", {
+      code: "ACCESS_CONTEXT_INVALID_INPUT",
+      context: { field: "runtime.agentId" },
+    })
+  }
+  if (!isObjectRecord(message) || !isNonBlankString(message.entityId)) {
+    throw new ElizaError("Access context requires a message with a non-empty entityId", {
+      code: "ACCESS_CONTEXT_INVALID_INPUT",
+      context: { field: "message.entityId" },
+    })
+  }
+
   const requesterEntityId = message.entityId
-  const source = message.content?.source
-  const sourceField = typeof source === "string" ? source : undefined
+  const sourceField = readOwnNonBlankString(message.content, "source")
 
   const resolved = try resolveWorldForMessage(runtime, message)
   if (!resolved) {
@@ -27,10 +75,11 @@ export effect function buildAccessContext(
     liveEntityMetadata: getLiveEntityMetadataFromMessage(message),
     liveEntityId: requesterEntityId,
   })
+  const worldId = isNonBlankString(world?.id) ? world.id : undefined
 
   return {
     requesterEntityId,
-    worldId: world?.id,
+    worldId,
     role,
     isOwner: role === "OWNER",
     source: sourceField,
@@ -44,13 +93,28 @@ export effect function buildCrossWorldConversationAccessContext(
   message: Memory,
 ): AccessContext!(Foreign | InvalidUuidSource | ElizaError) {
   const base = try buildAccessContext(runtime, message)
-  const relatedEntityIds = try getVerifiedRelatedEntityIds(runtime, message.entityId)
-  const [requesterRoomIds, agentRoomIds] = try.all [
-    foreign(() => runtime.getRoomsForParticipants(relatedEntityIds)),
+  const relatedEntityIds = try getVerifiedRelatedEntityIds(runtime, base.requesterEntityId)
+  const validRelatedEntityIds = Array.isArray(relatedEntityIds)
+    ? Array.from(
+        new Set(relatedEntityIds.filter((id): id is UUID => isNonBlankString(id))),
+      )
+    : []
+  if (
+    validRelatedEntityIds.length === 0
+    || !validRelatedEntityIds.includes(base.requesterEntityId)
+  ) {
+    throw new ElizaError("Verified related entity cluster is invalid", {
+      code: "ACCESS_CONTEXT_INVALID_CLUSTER",
+      context: { requesterEntityId: base.requesterEntityId },
+    })
+  }
+  const [rawRequesterRoomIds, rawAgentRoomIds] = try.all [
+    foreign(() => runtime.getRoomsForParticipants(validRelatedEntityIds)),
     foreign(() => runtime.getRoomsForParticipant(runtime.agentId)),
   ]
-  const agentRooms = Array.from(new Set(agentRoomIds))
-  const authorizedRoomIds = authorizedRooms(Array.from(new Set(requesterRoomIds)), agentRooms)
+  const requesterRooms = try normalizeRoomIdList(rawRequesterRoomIds, "requesterRoomIds")
+  const agentRooms = try normalizeRoomIdList(rawAgentRoomIds, "agentRoomIds")
+  const authorizedRoomIds = authorizedRooms(requesterRooms, agentRooms)
 
   return { ...base, worldId: undefined, authorizedRoomIds }
 }
