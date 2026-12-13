@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSafeExecutableValue } from "../src/utils/exec-safety.vibe"
+
+it.effect("an executable named with accented letters is a bare name, a shell string is not (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.isTrue(isSafeExecutableValue("café"))
+    assert.isFalse(isSafeExecutableValue("café;rm"))
+    assert.isFalse(isSafeExecutableValue("café --flag"))
+  })
