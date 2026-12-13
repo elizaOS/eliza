@@ -129,7 +129,7 @@ export function sanitizeLaneBranchName(raw: string): string {
 }
 
 export function validateLaneDependencyGraph(lanes: readonly LaneSpec[]): { readonly valid: boolean; readonly error?: string } {
-  const ids = new Set(lanes.map((l) => l.id))
+  const ids = new Set(lanes.map((l) => l.id.trim()))
   if (ids.size !== lanes.length || lanes.some((l) => l.id.trim() === "")) {
     return { valid: false, error: "Lane ids must be present and unique" }
   }

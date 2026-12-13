@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     const lane = (id: string) => ({ id, task: "t", dependencies: [], scopePaths: [], branchName: "b", estimatedCostCents: 1 })
     assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("a")] as never).valid, false)
     assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("b")] as never).valid, true)
+    assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane(" a")] as never).valid, false)
   })
 })
