@@ -1,0 +1,464 @@
+// spec/core/terminal.md, "Story: Finalize one run after all admitted child work"; spec/core/terminal.md, "Every child and effect retains identity until the terminal snapshot is captured"; spec/core/terminal.md, "The first request freezes complete outcome evidence and owns one scheduled task"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ElizaError,
+  RunTerminalOwner,
+  withRoomDeliverySettlement,
+} from "../src/index.vibe"
+import {
+  requestRunTerminal,
+  runOwnedWork,
+  type RunTerminalState,
+} from "../src/runtime/run-terminal-owner.vibe"
+import { quarantinePostDeliveryTasks } from "../src/services/post-delivery-task-tracker.vibe"
+
+module edge {
+  import {
+    EventType,
+    RoomHandlerQueue,
+    stringToUuid,
+    type EffectReceipt,
+    type IAgentRuntime,
+    type Memory,
+    type RunEventPayload,
+    type TurnOutcome,
+    type UUID,
+  } from "../src/index.vibe"
+
+  export interface ReportedEntry {
+    source: string
+    error: unknown
+    context: Record<string, unknown> | undefined
+  }
+
+  export interface RuntimeHarness {
+    runtime: IAgentRuntime
+    reported: ReportedEntry[]
+    emitted: RunEventPayload[]
+    queue: RoomHandlerQueue
+  }
+
+  export interface Gate {
+    promise: Promise<void>
+    resolve: () => void
+  }
+
+  /** @throws {never} */
+  export function makeMessage(tag: string, options: { throwingId?: boolean } = {}): Memory {
+    const id = stringToUuid(`msg-${tag}`)
+    const base: Memory = {
+      id,
+      entityId: stringToUuid(`entity-${tag}`),
+      agentId: stringToUuid(`agent-${tag}`),
+      roomId: stringToUuid(`room-${tag}`),
+      content: { text: tag },
+      createdAt: 1_700_000_000_000,
+    }
+    if (!options.throwingId) return base
+    Object.defineProperty(base, "id", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error("message.id getter exploded")
+      },
+    })
+    return base
+  }
+
+  /** @throws {never} */
+  export function makeRuntime(options: {
+    tag: string
+    throwOnReportError?: boolean
+    throwOnReportErrorGetter?: boolean
+    throwOnAgentIdGetter?: boolean
+    queue?: RoomHandlerQueue
+  }): RuntimeHarness {
+    const reported: ReportedEntry[] = []
+    const emitted: RunEventPayload[] = []
+    const queue = options.queue ?? new RoomHandlerQueue()
+    const agentId = stringToUuid(`agent-${options.tag}`)
+    const runtime: Record<string, unknown> = {
+      roomHandlerQueue: queue,
+      emitEvent: async (event: string, payload: unknown) => {
+        if (event === EventType.RUN_ENDED) {
+          emitted.push(payload as RunEventPayload)
+        }
+      },
+    }
+    if (options.throwOnAgentIdGetter) {
+      Object.defineProperty(runtime, "agentId", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("agentId getter exploded")
+        },
+      })
+    } else {
+      runtime.agentId = agentId
+    }
+    if (options.throwOnReportErrorGetter) {
+      Object.defineProperty(runtime, "reportError", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("reportError getter exploded")
+        },
+      })
+    } else {
+      runtime.reportError = (source: string, error: unknown, context?: Record<string, unknown>) => {
+        reported.push({ source, error, context })
+        if (options.throwOnReportError) {
+          throw new Error("reportError threw")
+        }
+      }
+    }
+    return { runtime: runtime as unknown as IAgentRuntime, reported, emitted, queue }
+  }
+
+  /** @throws {never} */
+  export function makeReceipt(id: string, operation: string): EffectReceipt {
+    return {
+      receiptId: id,
+      operation,
+      outcome: "applied",
+      resource: { kind: "note", id },
+      artifacts: [],
+      idempotency: { key: id, replayed: false },
+      observedAt: "2026-12-13T00:00:00.000Z",
+      commit: {
+        kind: "durable",
+        id: `commit-${id}`,
+        committedAt: "2026-12-13T00:00:00.000Z",
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeFailedOutcome(message: string, effects: readonly EffectReceipt[] = []): TurnOutcome {
+    return {
+      status: "failed",
+      error: { kind: "runtime", transient: false, message },
+      effects,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeHostileErrors(): {
+    nullProto: unknown
+    throwingToString: unknown
+    revokedProxy: unknown
+    throwingProtoAndTag: unknown
+    realError: Error
+  } {
+    const nullProto = Object.create(null)
+    const throwingToString = {
+      toString() {
+        throw new Error("toString exploded")
+      },
+    }
+    const { proxy: revokedProxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    const throwingProtoAndTag = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error("getPrototypeOf trap exploded")
+        },
+        get(_target, prop) {
+          if (prop === Symbol.toPrimitive || prop === Symbol.toStringTag || prop === "toString" || prop === "valueOf") {
+            throw new Error(`trap ${String(prop)} exploded`)
+          }
+          return undefined
+        },
+      },
+    )
+    return {
+      nullProto,
+      throwingToString,
+      revokedProxy,
+      throwingProtoAndTag,
+      realError: new Error("real terminal failure"),
+    }
+  }
+
+  /** @throws {never} */
+  export function makeRejectedTask(message: string): () => Promise<unknown> {
+    return async () => {
+      throw new Error(message)
+    }
+  }
+
+  /** @throws {never} */
+  export function makeResolvedPromise(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  /** @throws {never} */
+  export function makeGate(): Gate {
+    const deferred = Promise.withResolvers<void>()
+    return { promise: deferred.promise, resolve: () => deferred.resolve() }
+  }
+
+  /** @throws {never} */
+  export function resolveGate(gate: Gate): void {
+    gate.resolve()
+  }
+
+  /** @throws {never} */
+  export function makeRunId(tag: string): UUID {
+    return stringToUuid(`run-${tag}`)
+  }
+}
+
+import {
+  makeFailedOutcome,
+  makeGate,
+  makeHostileErrors,
+  makeMessage,
+  makeReceipt,
+  makeRejectedTask,
+  makeResolvedPromise,
+  makeRunId,
+  makeRuntime,
+  resolveGate,
+} from edge
+
+describe("run-terminal-owner", () => {
+  it.live("isolates throwing reportError and throwing runtime/message getters in runOwnedWork", () => effect {
+    const h1 = makeRuntime({ tag: "iso-1", throwOnReportError: true })
+    const m1 = makeMessage("iso-1")
+    const owner1 = new RunTerminalOwner(h1.runtime, makeRunId("iso-1"), m1, 1000)
+
+    try Effect.tryPromise(() => owner1.track("failing-child", makeRejectedTask("child boom")))
+    assert.strictEqual(h1.reported.length, 1)
+    assert.strictEqual(h1.reported[0]?.source, "PostDeliveryTask")
+
+    const req1 = try Effect.try(() => owner1.request({ status: "completed", reason: "ok", effects: [] }))
+    let lateRan = false
+    try Effect.tryPromise(() =>
+      owner1.track("late-after-req", async () => {
+        lateRan = true
+      }),
+    )
+    try Effect.tryPromise(() => req1)
+    assert.strictEqual(lateRan, false)
+    assert.strictEqual(h1.emitted.length, 1)
+
+    const h2 = makeRuntime({ tag: "iso-2", throwOnAgentIdGetter: true })
+    const m2 = makeMessage("iso-2", { throwingId: true })
+    const owner2 = new RunTerminalOwner(h2.runtime, makeRunId("iso-2"), m2, 1000)
+    try Effect.tryPromise(() => owner2.track("failing-agent-getter", makeRejectedTask("child boom 2")))
+    assert.strictEqual(h2.reported.length, 1)
+    assert.strictEqual(h2.reported[0]?.source, "PostDeliveryTask")
+    assert.strictEqual(h2.reported[0]?.context?.agentId, undefined)
+    assert.strictEqual(h2.reported[0]?.context?.label, "failing-agent-getter")
+
+    const stateLateMsg: RunTerminalState = {
+      runtime: h2.runtime,
+      runId: makeRunId("iso-2-late"),
+      message: m2,
+      startTime: 1000,
+      pending: new Set(),
+      settledEffects: [],
+      terminalRequest: { outcome: { status: "completed", reason: "already", effects: [] } },
+    }
+    const lateEffect = try runOwnedWork(stateLateMsg, "late-throwing-msgid", Effect.void)
+    try lateEffect
+    assert.strictEqual(h2.reported.length, 2)
+    assert.strictEqual(h2.reported[1]?.source, "RunTerminalOwner.track")
+    assert.strictEqual(h2.reported[1]?.context?.messageId, undefined)
+
+    const h3 = makeRuntime({ tag: "iso-3", throwOnReportErrorGetter: true })
+    const m3 = makeMessage("iso-3")
+    const owner3 = new RunTerminalOwner(h3.runtime, makeRunId("iso-3"), m3, 1000)
+    try Effect.tryPromise(() => owner3.track("failing-getter", makeRejectedTask("child boom 3")))
+    const req3 = try Effect.try(() => owner3.request({ status: "completed", reason: "ok", effects: [] }))
+    try Effect.tryPromise(() => owner3.adopt("late-adopt", makeResolvedPromise()))
+    try Effect.tryPromise(() => req3)
+    assert.strictEqual(h3.emitted.length, 1)
+  })
+
+  it.live("releases state.pending and resolves Deferred when runOwnedWork is interrupted during its initial yield", () => effect {
+    const h = makeRuntime({ tag: "interrupt" })
+    const m = makeMessage("interrupt")
+    const state: RunTerminalState = {
+      runtime: h.runtime,
+      runId: makeRunId("interrupt"),
+      message: m,
+      startTime: 1000,
+      pending: new Set(),
+      settledEffects: [],
+    }
+
+    const workEffect = try runOwnedWork(state, "early-interrupt", Effect.never)
+    assert.strictEqual(state.pending.size, 1)
+
+    const fiber = try Effect.forkChild(workEffect)
+    try yieldNow
+    try Fiber.interrupt(fiber)
+
+    assert.strictEqual(state.pending.size, 0)
+
+    const scheduled = try requestRunTerminal(state, { status: "completed", reason: "done", effects: [] })
+    const outcome = try Effect.race(
+      Effect.as(scheduled, "emitted"),
+      Effect.as(Effect.sleep("500 millis"), "timed_out"),
+    )
+    assert.strictEqual(outcome, "emitted")
+    assert.strictEqual(h.emitted.length, 1)
+  })
+
+  it.live("trackRunWorkAfterDelivery refuses late work after terminalization even when another lease owns the room delivery boundary", () => effect {
+    const h = makeRuntime({ tag: "late-delivery" })
+    const m = makeMessage("late-delivery")
+    const runId = makeRunId("late-delivery")
+
+    let owner: RunTerminalOwner | undefined
+    try Effect.tryPromise(() =>
+      h.queue.withLease(m.roomId, async (lease1) => {
+        owner = new RunTerminalOwner(h.runtime, runId, m, 1000, lease1)
+        await owner.request({ status: "completed", reason: "done", effects: [] })
+      }),
+    )
+
+    assert.ok(owner !== undefined)
+    const activeOwner = owner
+    let lateRan = false
+    const gate = makeGate()
+    const boundaryActive = makeGate()
+    const secondTurn = try Effect.try(() =>
+      h.queue.withLease(m.roomId, async (lease2) => {
+        await withRoomDeliverySettlement(h.runtime, m.roomId, lease2, async () => {
+          boundaryActive.resolve()
+          await gate.promise
+        })
+      }),
+    )
+
+    try Effect.tryPromise(() => boundaryActive.promise)
+    try Effect.tryPromise(() =>
+      activeOwner.trackAfterDelivery("late-after-delivery", async () => {
+        lateRan = true
+      }),
+    )
+    resolveGate(gate)
+    try Effect.tryPromise(() => secondTurn)
+
+    assert.strictEqual(lateRan, false)
+    assert.strictEqual(h.reported.length, 1)
+    assert.strictEqual(h.reported[0]?.source, "RunTerminalOwner.track")
+    assert.ok(h.reported[0]?.error instanceof ElizaError)
+    assert.strictEqual((h.reported[0]?.error as ElizaError).code, "RUN_TASK_AFTER_TERMINAL")
+  })
+
+  it.live("requestRunTerminal preserves the first committed request across duplicate calls without double emission or rollback", () => effect {
+    const h = makeRuntime({ tag: "idempotent" })
+    const m = makeMessage("idempotent")
+    const receiptA = makeReceipt("rcpt-a", "save_note")
+    const conflictingA = makeReceipt("rcpt-a", "delete_note")
+    const state: RunTerminalState = {
+      runtime: h.runtime,
+      runId: makeRunId("idempotent"),
+      message: m,
+      startTime: 1000,
+      pending: new Set(),
+      settledEffects: [receiptA],
+    }
+
+    const first = try requestRunTerminal(state, { status: "completed", reason: "first", effects: [] })
+    const firstSnapshot = state.terminalRequest
+    assert.ok(firstSnapshot !== undefined)
+
+    const second = try requestRunTerminal(
+      state,
+      makeFailedOutcome("second", [conflictingA]),
+      new Error("second error"),
+    )
+
+    assert.strictEqual(second === first, true)
+    assert.strictEqual(state.terminalRequest, firstSnapshot)
+    assert.strictEqual(state.terminalRequest?.outcome.status, "completed")
+    assert.strictEqual(state.terminalRequest?.error, undefined)
+
+    try first
+    assert.strictEqual(h.emitted.length, 1)
+    assert.strictEqual(h.emitted[0]?.status, "completed")
+    assert.strictEqual(h.emitted[0]?.outcome?.effects?.length, 1)
+
+    quarantinePostDeliveryTasks(h.runtime, new Error("late quarantine"))
+    const third = try requestRunTerminal(
+      state,
+      makeFailedOutcome("third"),
+      new Error("third error"),
+    )
+    assert.strictEqual(third === first, true)
+    assert.strictEqual(state.terminalRequest, firstSnapshot)
+    assert.strictEqual(h.emitted.length, 1)
+
+    const hRetry = makeRuntime({ tag: "retry" })
+    const mRetry = makeMessage("retry")
+    const retryState: RunTerminalState = {
+      runtime: hRetry.runtime,
+      runId: makeRunId("retry"),
+      message: mRetry,
+      startTime: 1000,
+      pending: new Set(),
+      settledEffects: [],
+    }
+    quarantinePostDeliveryTasks(hRetry.runtime, new Error("pre-quarantine"))
+    const failedExit = try Effect.exit(
+      requestRunTerminal(retryState, { status: "completed", reason: "first-attempt", effects: [] }),
+    )
+    assert.strictEqual(Exit.isFailure(failedExit), true)
+    assert.strictEqual(retryState.terminalRequest, undefined)
+  })
+
+  it.live("emitRunEnded formats hostile terminal errors without dropping RUN_ENDED and drains pending work added during drain", () => effect {
+    const errors = makeHostileErrors()
+    const cases: Array<{ tag: string; error: unknown; expected: unknown }> = [
+      { tag: "err-null", error: errors.nullProto, expected: "[object Object]" },
+      { tag: "err-tostr", error: errors.throwingToString, expected: "[object Object]" },
+      { tag: "err-revoked", error: errors.revokedProxy, expected: "[unstringifiable error]" },
+      { tag: "err-traps", error: errors.throwingProtoAndTag, expected: "[unstringifiable error]" },
+      { tag: "err-real", error: errors.realError, expected: errors.realError },
+    ]
+
+    for (const entry of cases) {
+      const h = makeRuntime({ tag: entry.tag })
+      const m = makeMessage(entry.tag)
+      const owner = new RunTerminalOwner(h.runtime, makeRunId(entry.tag), m, 1000)
+      try Effect.tryPromise(() => owner.request(makeFailedOutcome(entry.tag), entry.error))
+      assert.strictEqual(h.emitted.length, 1)
+      assert.strictEqual(h.emitted[0]?.error, entry.expected)
+    }
+
+    const hDrain = makeRuntime({ tag: "drain-loop" })
+    const mDrain = makeMessage("drain-loop")
+    const firstDone = try Deferred.make<void>()
+    const secondDone = try Deferred.make<void>()
+    const state: RunTerminalState = {
+      runtime: hDrain.runtime,
+      runId: makeRunId("drain-loop"),
+      message: mDrain,
+      startTime: 1000,
+      pending: new Set([firstDone]),
+      settledEffects: [],
+    }
+
+    const scheduled = try requestRunTerminal(state, { status: "completed", reason: "drain", effects: [] })
+    const runner = try Effect.forkChild(scheduled)
+    try Effect.sleep("20 millis")
+    assert.strictEqual(hDrain.emitted.length, 0)
+
+    state.pending.add(secondDone)
+    state.pending.delete(firstDone)
+    try Deferred.succeed(firstDone, undefined)
+    try Effect.sleep("20 millis")
+    assert.strictEqual(hDrain.emitted.length, 0)
+
+    state.pending.delete(secondDone)
+    try Deferred.succeed(secondDone, undefined)
+    try Fiber.join(runner)
+    assert.strictEqual(hDrain.emitted.length, 1)
+  })
+})

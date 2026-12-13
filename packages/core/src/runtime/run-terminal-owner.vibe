@@ -27,6 +27,51 @@ export interface RunTerminalState {
   terminalRequest?: TerminalRequest
 }
 
+const terminalEffectByState = new WeakMap<RunTerminalState, void!!>()
+
+effect function readAgentId(runtime: IAgentRuntime) {
+  return foreignSync(() => runtime.agentId) catch () => undefined
+}
+
+effect function readMessageId(message: Memory) {
+  return foreignSync(() => message.id) catch () => undefined
+}
+
+effect function reportTerminalError(
+  runtime: IAgentRuntime,
+  source: string,
+  error: unknown,
+  context: Record<string, unknown>,
+) {
+  foreignSync(() => {
+    const reportError = runtime.reportError
+    if (typeof reportError === "function") {
+      reportError.call(runtime, source, error, context)
+    }
+  }) catch () => undefined
+}
+
+function formatFallbackTerminalError(error: unknown): string {
+  try {
+    return String(error)
+  } catch {
+    try {
+      return Object.prototype.toString.call(error)
+    } catch {
+      return "[unstringifiable error]"
+    }
+  }
+}
+
+function safeTerminalError(error: unknown): Error | string {
+  try {
+    if (error instanceof Error) return error
+  } catch {
+    return formatFallbackTerminalError(error)
+  }
+  return formatFallbackTerminalError(error)
+}
+
 export effect function recordRunActionResult(state: RunTerminalState, result: ActionResult) {
   state.settledEffects = try mergeEffectReceipts(state.settledEffects, result.effectReceipts)
 }
@@ -34,23 +79,25 @@ export effect function recordRunActionResult(state: RunTerminalState, result: Ac
 export effect function runOwnedWork(state: RunTerminalState, label: string, work: unknown!(Foreign | ElizaError)) {
   const { runtime, runId } = state
   if (state.terminalRequest) {
-    const context = { label, runId, messageId: state.message.id }
+    const messageId = try readMessageId(state.message)
+    const context = { label, runId, messageId }
     const error = new ElizaError("Run-owned work cannot start after terminalization was requested", {
       code: "RUN_TASK_AFTER_TERMINAL",
       context: { ...context },
     })
-    try foreignSync(() => runtime.reportError("RunTerminalOwner.track", error, context))
+    try reportTerminalError(runtime, "RunTerminalOwner.track", error, context)
     return Effect.void
   }
   const done = try Deferred.make<void>()
   state.pending.add(done)
   return effect {
-    try foreign(() => undefined)
     try ensuring(
       effect {
+        try foreign(() => undefined)
         work catch effect (failure) => {
           const cause = thrownValue(failure)
-          try foreignSync(() => runtime.reportError("PostDeliveryTask", cause, { agentId: runtime.agentId, label, runId }))
+          const agentId = try readAgentId(runtime)
+          try reportTerminalError(runtime, "PostDeliveryTask", cause, { agentId, label, runId })
         }
       },
       effect {
@@ -62,6 +109,9 @@ export effect function runOwnedWork(state: RunTerminalState, label: string, work
 }
 
 export effect function trackRunWorkAfterDelivery(state: RunTerminalState, label: string, task: () => Promise<unknown>) {
+  if (state.terminalRequest) {
+    return try runOwnedWork(state, label, Effect.void)
+  }
   const delivered = try roomDeliverySettlement(state.runtime, state.message.roomId, state.roomHandlerLease)
   return try runOwnedWork(state, label, effect {
     if (!(try delivered)) {
@@ -74,7 +124,18 @@ export effect function trackRunWorkAfterDelivery(state: RunTerminalState, label:
 }
 
 effect function emitRunEnded(state: RunTerminalState, terminal: TerminalRequest) {
-  for (const work of [...state.pending]) try Deferred.await(work)
+  const awaited = new Set<Deferred.Deferred<void>>()
+  for (;;) {
+    const batch: Array<Deferred.Deferred<void>> = []
+    for (const work of state.pending) {
+      if (!awaited.has(work)) {
+        awaited.add(work)
+        batch.push(work)
+      }
+    }
+    if (batch.length === 0) break
+    for (const work of batch) try Deferred.await(work)
+  }
   const endTime = Date.now()
   const payload = {
     runtime: state.runtime,
@@ -90,7 +151,7 @@ effect function emitRunEnded(state: RunTerminalState, terminal: TerminalRequest)
     duration: endTime - state.startTime,
     ...(terminal.error === undefined
       ? {}
-      : { error: terminal.error instanceof Error ? terminal.error : String(terminal.error) }),
+      : { error: safeTerminalError(terminal.error) }),
   } as RunEventPayload
   try foreign(() => state.runtime.emitEvent(EventType.RUN_ENDED, payload))
 }
@@ -100,12 +161,15 @@ function runEndedTask(state: RunTerminalState, terminal: TerminalRequest): () =>
 }
 
 export effect function requestRunTerminal(state: RunTerminalState, outcome: TurnOutcome, error?: unknown) {
+  if (state.terminalRequest) {
+    return terminalEffectByState.get(state) ?? Effect.void
+  }
   const terminal: TerminalRequest = {
     outcome: { ...outcome, effects: try mergeEffectReceipts(state.settledEffects, outcome.effects) },
     error,
   }
   state.terminalRequest = terminal
-  return trackPostDeliveryTask(
+  const scheduled = try (trackPostDeliveryTask(
     state.runtime,
     "RUN_ENDED",
     runEndedTask(state, terminal),
@@ -116,9 +180,14 @@ export effect function requestRunTerminal(state: RunTerminalState, outcome: Turn
         : {}),
     },
   ) catch effect (failure) => {
-    state.terminalRequest = undefined
+    if (state.terminalRequest === terminal) {
+      state.terminalRequest = undefined
+      terminalEffectByState.delete(state)
+    }
     throw failure
-  }
+  })
+  terminalEffectByState.set(state, scheduled)
+  return scheduled
 }
 
 module edge {
