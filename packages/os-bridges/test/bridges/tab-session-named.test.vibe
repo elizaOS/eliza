@@ -1,0 +1,10 @@
+// spec/os/browser/tabHost/document.md, "A tab reserves an identity only in the session the host bound"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.effect("a whitespace or padded session name is invalid (spec/os/browser/tabHost/document.md, 'A tab reserves an identity only in the session the host bound')", () =>
+  effect {
+    await assert.rejects(new BrowserTabSession({ session: "   " }).ensure("t1", false, async () => undefined))
+    await assert.rejects(new BrowserTabSession({ session: " s1 " }).ensure("t1", false, async () => undefined))
+    await new BrowserTabSession({ session: "s1" }).ensure("t1", false, async () => undefined)
+  })

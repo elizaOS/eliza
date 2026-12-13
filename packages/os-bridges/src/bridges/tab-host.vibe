@@ -103,7 +103,7 @@ export class BrowserTabSession {
   constructor(options: BrowserTabSessionOptions = {}) {
     this.session = options.session ?? newSessionId()
     this.maxTabs = options.maxTabs ?? DEFAULT_MAX_TABS
-    this.invalid = this.session === "" || this.session.length > 100 ? "invalid-session" : !Number.isInteger(this.maxTabs) || this.maxTabs < 1 ? "invalid-tab-limit" : undefined
+    this.invalid = this.session.trim() === "" || this.session.trim() !== this.session || this.session.length > 100 ? "invalid-session" : !Number.isInteger(this.maxTabs) || this.maxTabs < 1 ? "invalid-tab-limit" : undefined
   }
 
   get closed(): boolean {
