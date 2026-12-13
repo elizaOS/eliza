@@ -1,6 +1,10 @@
-// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
 import { failingAs, thrown } from "../edge.vibe"
-import { asObjectRecord } from "../utils/type-guards.vibe"
+import { asObjectRecord, asRecord } from "../utils/type-guards.vibe"
+
+function own(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
 
 export type ActionFailureProvenance =
   | {
@@ -29,21 +33,25 @@ export error InvalidActionFailureProvenance { message: string }
 export effect function normalizeActionFailureProvenance(
   value: unknown,
 ): ActionFailureProvenance!InvalidActionFailureProvenance {
-  const record = asObjectRecord(value)
+  const record = asRecord(value)
   if (!record) {
     throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance must be an object." })
   }
-  const code = typeof record.code === "string" ? record.code.trim() : ""
+  const rawCode = own(record, "code")
+  const code = typeof rawCode === "string" ? rawCode.trim() : ""
   if (!code) {
     throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.code must be a non-empty string." })
   }
-  if (typeof record.retryable !== "boolean") {
+  const retryable = own(record, "retryable")
+  if (typeof retryable !== "boolean") {
     throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.retryable must be a boolean." })
   }
+  const kind = own(record, "kind")
+  const boundary = own(record, "boundary")
 
-  switch (record.kind) {
+  switch (kind) {
     case "missing_capability":
-      if (record.boundary !== "capability" || record.retryable !== false) {
+      if (boundary !== "capability" || retryable !== false) {
         throw new InvalidActionFailureProvenance({ message: "missing_capability provenance must use the capability boundary and retryable:false." })
       }
       return {
@@ -53,24 +61,24 @@ export effect function normalizeActionFailureProvenance(
         retryable: false,
       }
     case "handler_error":
-      if (record.boundary !== "handler") {
+      if (boundary !== "handler") {
         throw new InvalidActionFailureProvenance({ message: "handler_error provenance must use the handler boundary." })
       }
       return {
         kind: "handler_error",
         boundary: "handler",
         code,
-        retryable: record.retryable,
+        retryable,
       }
     case "persistence_error":
-      if (record.boundary !== "persistence") {
+      if (boundary !== "persistence") {
         throw new InvalidActionFailureProvenance({ message: "persistence_error provenance must use the persistence boundary." })
       }
       return {
         kind: "persistence_error",
         boundary: "persistence",
         code,
-        retryable: record.retryable,
+        retryable,
       }
     default:
       throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.kind is not supported." })
@@ -84,8 +92,12 @@ export function readActionFailureProvenance(
 ): ActionFailureProvenance | null {
   const record = asObjectRecord(error)
   if (!record) return null
-  const candidate = record.failureProvenance
-    ?? asObjectRecord(record.context)?.failureProvenance
+  const direct = own(record, "failureProvenance")
+  let candidate: unknown = direct
+  if (direct === undefined) {
+    const contextRecord = asObjectRecord(own(record, "context"))
+    candidate = contextRecord ? own(contextRecord, "failureProvenance") : undefined
+  }
   if (candidate === undefined) return null
   return match (runSyncExit(normalizeActionFailureProvenance(candidate))) {
     when Exit.Success(let value): value;

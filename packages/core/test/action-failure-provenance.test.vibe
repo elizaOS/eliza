@@ -1,0 +1,130 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+import { assert, it } from "@effect/vitest"
+import { Cause, Exit } from "effect"
+import { ElizaError } from "../src/errors.vibe"
+import { TrajectoryLimitExceeded } from "../src/runtime/limits.vibe"
+import {
+  InvalidActionFailureProvenance,
+  normalizeActionFailureProvenance,
+  normalizeActionFailureProvenanceOrThrow,
+  readActionFailureProvenance,
+  type ActionFailureProvenance,
+} from "../src/types/action-failure.vibe"
+
+function validCapabilityFailure(): ActionFailureProvenance {
+  return {
+    kind: "missing_capability",
+    boundary: "capability",
+    code: "TOOL_UNAVAILABLE",
+    retryable: false,
+  }
+}
+
+function assertInvalidProvenanceExit(exit: Exit.Exit<unknown, unknown>): void {
+  assert.isTrue(Exit.isFailure(exit))
+  if (Exit.isFailure(exit)) {
+    const failure = Cause.findErrorOption(exit.cause)
+    assert.strictEqual(failure._tag, "Some")
+    if (failure._tag === "Some") {
+      assert.isTrue(failure.value instanceof InvalidActionFailureProvenance)
+    }
+  }
+}
+
+function assertTypeError(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(caught instanceof TypeError)
+}
+
+it('normalizeActionFailureProvenance rejects prototype-inherited and non-plain objects while accepting null-prototype records (spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => {
+  const base = validCapabilityFailure()
+  const inherited = Object.create(base) as unknown
+  const dateWithFields = Object.assign(new Date("2026-12-13T19:00:00.000Z"), base)
+
+  assertInvalidProvenanceExit(runSyncExit(normalizeActionFailureProvenance(inherited)))
+  assertInvalidProvenanceExit(runSyncExit(normalizeActionFailureProvenance(dateWithFields)))
+  assertTypeError(() => normalizeActionFailureProvenanceOrThrow(inherited))
+  assertTypeError(() => normalizeActionFailureProvenanceOrThrow(dateWithFields))
+
+  const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, {
+    kind: "persistence_error",
+    boundary: "persistence",
+    code: "  DB_CONFLICT  ",
+    retryable: true,
+  })
+  assert.deepStrictEqual(normalizeActionFailureProvenanceOrThrow(nullProto), {
+    kind: "persistence_error",
+    boundary: "persistence",
+    code: "DB_CONFLICT",
+    retryable: true,
+  })
+})
+
+it('readActionFailureProvenance fails closed on explicit null direct failureProvenance instead of falling through to context (spec/core/execution.md, "Callbacks wait for a valid admitted result")', () => {
+  const contextProvenance = validCapabilityFailure()
+  const errorWithExplicitNull = {
+    failureProvenance: null,
+    context: { failureProvenance: contextProvenance },
+  }
+
+  assert.isNull(readActionFailureProvenance(errorWithExplicitNull))
+
+  const errorWithUndefinedDirect = {
+    failureProvenance: undefined,
+    context: { failureProvenance: contextProvenance },
+  }
+  assert.deepStrictEqual(readActionFailureProvenance(errorWithUndefinedDirect), contextProvenance)
+
+  const elizaError = new ElizaError("missing capability", {
+    code: "TOOL_UNAVAILABLE",
+    context: { failureProvenance: contextProvenance },
+  })
+  assert.deepStrictEqual(readActionFailureProvenance(elizaError), contextProvenance)
+
+  const limitError = new TrajectoryLimitExceeded({
+    kind: "repeated_failures",
+    max: 2,
+    observed: 3,
+    failureProvenance: contextProvenance,
+  })
+  assert.deepStrictEqual(readActionFailureProvenance(limitError), contextProvenance)
+})
+
+it('readActionFailureProvenance ignores prototype-inherited failureProvenance and context fields on error objects (spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code")', () => {
+  const base = validCapabilityFailure()
+  const inheritedDirect = Object.create({ failureProvenance: base }) as unknown
+  const inheritedContext = Object.create({
+    context: { failureProvenance: base },
+  }) as unknown
+  const inheritedInsideContext = {
+    context: Object.create({ failureProvenance: base }) as Record<string, unknown>,
+  }
+  const inheritedProvenancePayload = {
+    failureProvenance: Object.create(base) as unknown,
+  }
+
+  assert.isNull(readActionFailureProvenance(inheritedDirect))
+  assert.isNull(readActionFailureProvenance(inheritedContext))
+  assert.isNull(readActionFailureProvenance(inheritedInsideContext))
+  assert.isNull(readActionFailureProvenance(inheritedProvenancePayload))
+
+  const ownError = Object.assign(new Error("handler failed"), {
+    failureProvenance: {
+      kind: "handler_error",
+      boundary: "handler",
+      code: "  HANDLER_TIMEOUT  ",
+      retryable: true,
+    },
+  })
+  assert.deepStrictEqual(readActionFailureProvenance(ownError), {
+    kind: "handler_error",
+    boundary: "handler",
+    code: "HANDLER_TIMEOUT",
+    retryable: true,
+  })
+})
