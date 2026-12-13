@@ -4,6 +4,7 @@ import type { Memory } from "../types/memory.vibe"
 import type { PipelineHookSpec } from "../types/pipeline-hooks.vibe"
 import type { ContentValue } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
+import { defineOwnValue } from "../utils/type-guards.vibe"
 import {
   containsExternalEnvelopeMaterial,
   detectSuspiciousPatterns,
@@ -43,18 +44,41 @@ export type IncomingMessageSecurityMetadata = {
 
 const AUTONOMY_INTERNAL_SOURCE = "autonomy-service"
 
-function stripUntrustedAutonomyMarker(message: Memory): void {
-  const metadata = message.content.metadata
-  if (typeof metadata !== "object" || metadata === null) {
-    return
+const FORGED_SECURITY_STAMP_KEYS = new Set([
+  "userPayloadText",
+  "externalContentWrapped",
+  "injectionRiskAdjudication",
+])
+
+const PLATFORM_REPLY_REFERENCE_TAG = /\[\/?platform_reply_reference\]/iu
+
+function readOwnMetadataField(
+  metadata: Record<string, unknown>,
+  key: string,
+): unknown {
+  return Object.hasOwn(metadata, key) ? metadata[key] : undefined
+}
+
+function sanitizeIncomingMetadata(
+  rawMetadata: unknown,
+  source: string | undefined,
+): Record<string, unknown> | undefined {
+  if (typeof rawMetadata !== "object" || rawMetadata === null) {
+    return undefined
   }
-  const source = typeof message.content.source === "string" ? message.content.source : ""
-  if (source === AUTONOMY_INTERNAL_SOURCE) {
-    return
+  const sanitized: Record<string, unknown> = {}
+  if (Array.isArray(rawMetadata)) {
+    return sanitized
   }
-  if ("isAutonomous" in metadata) {
-    delete (metadata as Record<string, unknown>).isAutonomous
+  const record = rawMetadata as Record<string, unknown>
+  const allowAutonomous = source === AUTONOMY_INTERNAL_SOURCE
+  for (const key of Object.keys(record)) {
+    if (key === "__proto__") continue
+    if (FORGED_SECURITY_STAMP_KEYS.has(key)) continue
+    if (key === "isAutonomous" && !allowAutonomous) continue
+    defineOwnValue(sanitized, key, record[key])
   }
+  return sanitized
 }
 
 function resolveExternalSource(
@@ -71,8 +95,8 @@ function resolveExternalSource(
 }
 
 function shouldTreatSourceAsUntrusted(source: string | undefined): boolean {
-  if (!source) return true
-  const normalized = source.trim().toLowerCase()
+  const normalized = (source ?? "").trim().toLowerCase()
+  if (!normalized) return true
   if (normalized === "autonomy" || normalized === "internal") return false
   if (normalized === "messageservice" || normalized === "test") return false
   return (
@@ -80,6 +104,7 @@ function shouldTreatSourceAsUntrusted(source: string | undefined): boolean {
     || normalized.includes("discord")
     || normalized.includes("telegram")
     || normalized.includes("twitter")
+    || normalized.includes("webhook")
   )
 }
 
@@ -87,10 +112,10 @@ function hasFinancialCommandLanguage(text: string): boolean {
   return FINANCIAL_COMMAND_PATTERNS.some((pattern) => pattern.test(text))
 }
 
-function readMessageMetadata(message: Memory): IncomingMessageSecurityMetadata {
+function readMessageMetadata(message: Memory): Record<string, unknown> {
   const existing = message.content?.metadata
-  if (typeof existing === "object" && existing !== null) {
-    return existing as IncomingMessageSecurityMetadata
+  if (typeof existing === "object" && existing !== null && !Array.isArray(existing)) {
+    return existing as Record<string, unknown>
   }
   return {}
 }
@@ -113,45 +138,34 @@ function isBoundConnectorPayload(
       )?.[0]
   if (!header || !rendered.startsWith(payload, header.length)) return false
   const suffix = rendered.slice(header.length + payload.length)
-  return (
-    suffix.length === 0
-    || /^\r?\n\[platform_reply_reference\]\r?\n[\s\S]*\r?\n\[\/platform_reply_reference\]\r?\n\(in reply to @[^\r\n]*\)$/u
-      .test(
+  if (suffix.length === 0) return true
+  const replyMatch =
+    /^\r?\n\[platform_reply_reference\]\r?\n([\s\S]*)\r?\n\[\/platform_reply_reference\]\r?\n\(in reply to @[^\r\n]*\)$/u
+      .exec(
         suffix,
       )
-  )
-}
-
-function stripForgedSecurityStamps(message: Memory): void {
-  const metadata = message.content.metadata
-  if (typeof metadata !== "object" || metadata === null) {
-    return
-  }
-  const record = metadata as Record<string, unknown>
-  if ("userPayloadText" in record) {
-    delete record.userPayloadText
-  }
-  if ("externalContentWrapped" in record) {
-    delete record.externalContentWrapped
-  }
-  if ("injectionRiskAdjudication" in record) {
-    delete record.injectionRiskAdjudication
-  }
+  if (!replyMatch) return false
+  return !PLATFORM_REPLY_REFERENCE_TAG.test(replyMatch[1] ?? "")
 }
 
 export function hardenIncomingUserMessage(message: Memory): void {
-  stripUntrustedAutonomyMarker(message)
-  stripForgedSecurityStamps(message)
+  const rawSource: unknown = message.content.source
+  const source = typeof rawSource === "string" ? rawSource : undefined
+  const sanitizedMetadata = sanitizeIncomingMetadata(
+    message.content.metadata,
+    source,
+  )
+  if (sanitizedMetadata !== undefined) {
+    message.content.metadata = sanitizedMetadata as { [key: string]: ContentValue }
+  }
 
-  const text = typeof message.content.text === "string" ? message.content.text : ""
+  const rawText: unknown = message.content.text
+  const text = typeof rawText === "string" ? rawText : ""
   if (!text.trim()) {
     return
   }
 
-  const source = typeof message.content.source === "string"
-    ? message.content.source
-    : undefined
-  const metadata = readMessageMetadata(message)
+  const metadata = (sanitizedMetadata ?? {}) as IncomingMessageSecurityMetadata
   const matches = detectSuspiciousPatterns(text)
   const financialLanguage = hasFinancialCommandLanguage(text)
 
@@ -188,17 +202,17 @@ effect function scrubIncomingMessageTextForStorage(text: string) {
 export const scrubIncomingMessageTextForStorageOrThrow = thrown(scrubIncomingMessageTextForStorage)
 
 function resolveRetainedCandidate(message: Memory): string {
-  const text = typeof message.content?.text === "string" ? message.content.text : ""
+  const rawText: unknown = message.content?.text
+  const text = typeof rawText === "string" ? rawText : ""
   const metadata = readMessageMetadata(message)
-  const retained = metadata.userPayloadText
+  const retained = readOwnMetadataField(metadata, "userPayloadText")
   if (typeof retained === "string" && retained.trim().length > 0) {
     return retained.trim()
   }
 
   const connectorText = message.content?.currentMessageText
-  const source = typeof message.content?.source === "string"
-    ? message.content.source
-    : undefined
+  const rawSource: unknown = message.content?.source
+  const source = typeof rawSource === "string" ? rawSource : undefined
   if (
     typeof connectorText === "string"
     && connectorText.trim().length > 0
@@ -206,7 +220,7 @@ function resolveRetainedCandidate(message: Memory): string {
   ) {
     return connectorText.trim()
   }
-  if (metadata.externalContentWrapped === true) {
+  if (readOwnMetadataField(metadata, "externalContentWrapped") === true) {
     return (extractWrappedExternalContent(text) ?? text).trim()
   }
   return text.trim()
@@ -223,14 +237,13 @@ export function unwrapUserMessageTextForDetection(message: Memory): string {
 
 export function messageHasPromptInjectionFlag(message: Memory): boolean {
   const metadata = readMessageMetadata(message)
-  return metadata.promptInjectionSuspected === true
+  return readOwnMetadataField(metadata, "promptInjectionSuspected") === true
 }
 
 effect function secureIncomingMessage(message: Memory) {
   hardenIncomingUserMessage(message)
-  const text = typeof message.content.text === "string"
-    ? message.content.text
-    : ""
+  const rawText: unknown = message.content.text
+  const text = typeof rawText === "string" ? rawText : ""
   if (text) {
     message.content.text = try scrubIncomingMessageTextForStorage(text)
   }
@@ -240,14 +253,12 @@ effect function secureIncomingMessage(message: Memory) {
     message.content.currentMessageText = try scrubIncomingMessageTextForStorage(connectorText)
   }
   const metadata = message.content.metadata
-  if (typeof metadata === "object" && metadata !== null) {
+  if (typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)) {
     const record = metadata as Record<string, unknown>
-    if (
-      typeof record.userPayloadText === "string"
-      && record.userPayloadText
-    ) {
+    const userPayloadText = readOwnMetadataField(record, "userPayloadText")
+    if (typeof userPayloadText === "string" && userPayloadText) {
       record.userPayloadText = try scrubIncomingMessageTextForStorage(
-        record.userPayloadText,
+        userPayloadText,
       )
     }
   }
