@@ -1,0 +1,13 @@
+// spec/files/shownTargets.md, "A card for shown positions exists only when every position resolved to one path, and it executes those paths"
+import { assert, it } from "@effect/vitest"
+import { resolveShown } from "../src/storage/view.vibe"
+
+it.effect("each shown file position resolves once", effect () => {
+  const shown = { filter: "all", label: "Files", paths: ["a.txt", "b.txt"], complete: true, empty: false }
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolveShown(shown as never, [2, 1]), ["b.txt", "a.txt"])
+    assert.strictEqual(resolveShown(shown as never, [1, 1]), undefined)
+    assert.strictEqual(resolveShown(shown as never, [1.5]), undefined)
+    assert.strictEqual(resolveShown(shown as never, [0]), undefined)
+  })
+})
