@@ -79,6 +79,12 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   const views = try call("GET", "/links", ask(undefined, { view: "events" }))
   const [view] = "links" in views.body && Array.isArray(views.body.links) ? views.body.links : []
   assert.deepEqual([view?.localEventId, view?.state, view?.event?.title], [standup.id, "dirty", "Standup"])
+  const cased = try call("GET", "/links", ask(undefined, { view: " Events " }))
+  const [casedView] = "links" in cased.body && Array.isArray(cased.body.links) ? cased.body.links : []
+  assert.deepEqual([casedView?.localEventId, casedView?.event?.title], [standup.id, "Standup"])
+  const plain = try call("GET", "/links", ask(undefined, { view: "bogus" }))
+  const [plainView] = "links" in plain.body && Array.isArray(plain.body.links) ? plain.body.links : []
+  assert.equal(plainView?.event, undefined)
 
   const resumed = try call("POST", "/sync-control", ask({ operation: "resume", expectedRevision: 1, idempotencyKey: "resume-1" }))
   assert.deepEqual([resumed.status, "paused" in resumed.body && resumed.body.paused], [200, false])

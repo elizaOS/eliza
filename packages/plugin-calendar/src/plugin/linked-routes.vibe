@@ -173,7 +173,7 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
     { method: "GET", path: `${base}/links`, query: [{ key: "view", accepts: { kind: "any" } }], handler: (input) => withControl(async (held, control) => {
       const known = await runPromise(Effect.result(control.mappings()))
       if (Result.isFailure(known)) return failed(known.failure)
-      if (input.query.get("view") !== "events") return { status: 200, body: { links: known.success } }
+      if ((input.query.get("view") ?? "").trim().toLowerCase() !== "events") return { status: 200, body: { links: known.success } }
       const links: object[] = []
       for (const link of known.success) {
         const found = await runPromise(held.host.find(link.localEventId))
