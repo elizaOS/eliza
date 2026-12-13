@@ -13,6 +13,12 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  const ssidBytes = new TextEncoder().encode(network.ssid.trim()).length
+  const password = network.password
+  if (ssidBytes > 32 || (password !== undefined && password !== "" && (password.length < 8 || password.length > 63))) {
+    const receipt: ApprovedJoinResult = { status: "declined" }
+    return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
+  }
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())

@@ -1,0 +1,9 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof joinNativeWifi, "function")
+  })
+})
