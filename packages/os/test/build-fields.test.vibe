@@ -1,0 +1,12 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { buildFieldProblem } from "../src/image/signing-record.vibe"
+
+it("a non-numeric sdk, unreadable release or placeholder build id is refused and written fields are bound (spec/os/image/signing.md, 'The release record binds the target files, the signed outputs and the certificates by digest and carries no key material')", () => {
+    const build = { fingerprint: "brand/phone/phone:14/id/1:user/release-keys", vendorFingerprint: null, id: "AP1A.240405", incremental: "123", androidRelease: "14", sdk: "34", securityPatch: "2026-01-05", dateUtc: "1730000000" }
+    assert.strictEqual(buildFieldProblem(build), undefined)
+    assert.isTrue(buildFieldProblem({ ...build, sdk: "abc" }) !== undefined)
+    assert.isTrue(buildFieldProblem({ ...build, androidRelease: "banana" }) !== undefined)
+    assert.isTrue(buildFieldProblem({ ...build, id: "<unset>" }) !== undefined)
+    assert.isTrue(buildFieldProblem({ ...build, vendorFingerprint: "two words" }) !== undefined)
+})
