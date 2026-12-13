@@ -26,12 +26,18 @@ export function readCloudTextSetting(runtime: IAgentRuntime, key: string): strin
   return typeof value === "string" ? value.trim() : ""
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function normalizeCloudModelIdentifier(raw: string): string {
-  const trimmed = raw.trim()
+  const trimmed = visibleText(raw)
   if (trimmed === "") return ""
   const colonAt = trimmed.indexOf("::")
   const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
-  return withoutProviderColon.toLowerCase()
+  return withoutProviderColon.toLowerCase().replace(/\s+/gu, "-")
 }
 
 export function expandCatalogAliases(identifiers: readonly string[]): string[] {
