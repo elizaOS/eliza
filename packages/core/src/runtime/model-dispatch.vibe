@@ -465,11 +465,11 @@ export effect function noteResolvedModelProvider(
   modelTypeKey: string,
   provider: string | undefined,
 ) {
-  if (typeof provider !== "string" || provider.trim().length === 0) return
+  if (typeof provider !== "string" || visibleText(provider).length === 0) return
   try orDie(core.resolvedProviders.send({
     type: "noteResolvedProvider",
     modelType: modelTypeKey,
-    providerName: provider,
+    providerName: visibleText(provider),
     nonblank: true,
   }))
 }
@@ -479,9 +479,23 @@ export effect function getLastResolvedModelProvider(core: DispatchCore, modelTyp
   return (try core.resolvedProviders.get()).providers.find((entry) => entry.modelType === modelKey)?.name
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no provider or model: trim() alone let
+// a blank ELIZA_BRAIN_PROVIDER override, display model or display-model
+// setting through as the named provider/model instead of falling through.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function resolveTextProviderOverride(core: DispatchCore): string | undefined {
   const raw = core.runtime.getSetting("ELIZA_BRAIN_PROVIDER")
-  return (typeof raw === "string" ? raw.trim() : "") || undefined
+  return (typeof raw === "string" ? visibleText(raw) : "") || undefined
 }
 
 export effect function assertCanonicalModelCapabilityEnabled(core: DispatchCore, modelType: string) {
@@ -674,11 +688,8 @@ export function resolveRegistrationModelName(
   metadata: ModelRegistrationMetadata | undefined,
 ): string | undefined {
   if (!metadata) return undefined
-  if (
-    typeof metadata.displayModel === "string"
-    && metadata.displayModel.trim()
-  ) {
-    return metadata.displayModel.trim()
+  if (typeof metadata.displayModel === "string" && visibleText(metadata.displayModel)) {
+    return visibleText(metadata.displayModel)
   }
   for (
     const setting of [
@@ -691,13 +702,10 @@ export function resolveRegistrationModelName(
       { getSetting: (key: string) => core.runtime.getSetting(key) },
       setting,
     )
-    if (value?.trim()) return value.trim()
+    if (value && visibleText(value)) return visibleText(value)
   }
-  if (
-    typeof metadata.displayModelDefault === "string"
-    && metadata.displayModelDefault.trim()
-  ) {
-    return metadata.displayModelDefault.trim()
+  if (typeof metadata.displayModelDefault === "string" && visibleText(metadata.displayModelDefault)) {
+    return visibleText(metadata.displayModelDefault)
   }
   return undefined
 }

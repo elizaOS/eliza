@@ -1,0 +1,14 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"
+import { assert, it } from "@effect/vitest"
+import { resolveRegistrationModelName, resolveTextProviderOverride } from "../src/runtime/model-dispatch.vibe"
+
+it('a blank-rendering brain provider or display model reads as unset (spec/core/models.md, "Story: Dispatch a complete admitted request")', () => {
+  const coreFor = (settings: Record<string, string>) => ({ runtime: { getSetting: (key: string) => settings[key] } }) as never
+  assert.strictEqual(resolveTextProviderOverride(coreFor({ ELIZA_BRAIN_PROVIDER: "\u1160\uFFA0" })), undefined)
+  assert.strictEqual(resolveTextProviderOverride(coreFor({ ELIZA_BRAIN_PROVIDER: " openai " })), "openai")
+  const name = resolveRegistrationModelName(
+    coreFor({ ELIZA_BLANK_DISPLAY_MODEL: "\u2800" }),
+    { displayModel: "\u200b", displayModelSetting: "ELIZA_BLANK_DISPLAY_MODEL", displayModelDefault: " fallback-model " } as never,
+  )
+  assert.strictEqual(name, "fallback-model")
+})
