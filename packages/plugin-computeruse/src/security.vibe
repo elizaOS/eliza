@@ -270,7 +270,7 @@ export function validateWindowId(windowId: unknown): string | undefined {
 export function validateText(text: unknown, maxLength = 16_384): string | undefined {
   if (typeof text !== "string") return undefined
   const limit = Number.isFinite(maxLength) && maxLength >= 1 ? Math.floor(maxLength) : 16_384
-  if (text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" || text.length > limit || text.includes("\0")) return undefined
+  if (text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff\u1160\u2800\u3164\uffa0]/gu, "").trim() === "" || text.length > limit || text.includes("\0")) return undefined
   return text
 }
 

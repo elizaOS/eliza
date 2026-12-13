@@ -5,5 +5,10 @@ import { validateText } from "../src/security.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(validateText("\u200b"), undefined)
+    assert.strictEqual(validateText("\u3164"), undefined)
+    assert.strictEqual(validateText("\u2800"), undefined)
+    assert.strictEqual(validateText("hello", Number.NaN), "hello")
+    assert.strictEqual(validateText("hello", 3), undefined)
+    assert.strictEqual(validateText("hi", 3), "hi")
   })
 })
