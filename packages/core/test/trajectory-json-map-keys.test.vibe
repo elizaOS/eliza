@@ -1,0 +1,9 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it.effect("object map keys do not collapse into one entry (spec/core/services.md, 'Story: Acquire a declared service')", () =>
+  effect {
+    const found = sanitizeTrajectoryJsonValue(new Map([[{ a: 1 }, "first"], [{ b: 2 }, "second"]])) as Record<string, unknown>
+    assert.deepStrictEqual(Object.values(found).sort(), ["first", "second"])
+  })
