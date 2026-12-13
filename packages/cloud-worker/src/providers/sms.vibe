@@ -9,7 +9,14 @@ export interface Sms {
   readonly text: string
 }
 
+export function smsProblem(sms: Sms): string | undefined {
+  if (!/^\+?[0-9][0-9 ()-]*$/.test(sms.to.trim())) return "sms names no phone number"
+  if (!/\S/.test(sms.text)) return "sms carries no text"
+  return undefined
+}
+
 export effect function deliverSms(sms: Sms): void!Refused!DeliveryContext {
+  if (smsProblem(sms) !== undefined) throw refused("InvalidRequest")
   const deployment = try Deployment
   const adapter = deployment.settings.sms
   switch (adapter.kind) {
