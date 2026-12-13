@@ -701,6 +701,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(X_PARITY_MATRIX.length, 12)
               assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: true } } } } as never), true)
               assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: false } } } } as never), false)
+              assert.strictEqual(shouldEnableX({ config: { connectors: { x: [] } } } as never), false)
+              assert.strictEqual(shouldEnableX({ config: { connectors: { x: [], twitter: { enabled: true } } } } as never), true)
               assert.strictEqual(XPlugin.name, "@elizaos/plugin-x")
               assert.strictEqual(quoteTweetText("hi", "123"), "hi https://twitter.com/i/status/123")
               const validated = validateToolArgs(xAction, { action: "status" })
