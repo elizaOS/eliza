@@ -1,0 +1,10 @@
+// spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../src/bridges/sense.vibe"
+
+it.effect("a not-installed reply carrying consent or a label is not read as absent (spec/os/voice/listener.md, 'The status chip and host can pause listening, and the host can turn it off, but neither can start it')", () =>
+  effect {
+    assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed" }), { available: false, reason: "not-installed" })
+    assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", consented: true }), { available: false })
+    assert.deepStrictEqual(parseListenerStatus({ available: false, reason: "not-installed", label: "Listening" }), { available: false })
+  })
