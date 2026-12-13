@@ -180,7 +180,11 @@ export function duplicateJsonKeyProblem(text: string): string | undefined {
     let value = ""
     index += 1
     while (index < text.length && text[index] !== '"') {
-      if (text[index] === "\\") { value += text[index + 1] ?? ""; index += 2 } else { value += text[index]; index += 1 }
+      if (text[index] === "\\") {
+        const escape = text[index + 1] ?? ""
+        if (escape === "u" && /^[0-9a-fA-F]{4}$/.test(text.slice(index + 2, index + 6))) { value += String.fromCharCode(Number.parseInt(text.slice(index + 2, index + 6), 16)); index += 6 }
+        else { value += ({ n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" } as Record<string, string>)[escape] ?? escape; index += 2 }
+      } else { value += text[index]; index += 1 }
     }
     index += 1
     return value

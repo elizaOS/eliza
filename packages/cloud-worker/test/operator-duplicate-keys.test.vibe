@@ -7,4 +7,6 @@ it("a document naming one key twice is refused and distinct keys stand (spec/clo
     assert.isTrue(duplicateJsonKeyProblem("{\"clients\":[1],\"clients\":[2]}") !== undefined)
     assert.isTrue(duplicateJsonKeyProblem("{\"a\":{\"b\":1,\"b\":2}}") !== undefined)
     assert.strictEqual(duplicateJsonKeyProblem("{\"a\":\"b:c\",\"b\":1}"), undefined)
+    assert.isTrue(duplicateJsonKeyProblem("{\"clients\":[1],\"\\u0063lients\":[2]}") !== undefined)
+    assert.isTrue(duplicateJsonKeyProblem("{\"\\uD83D\\uDE00\":1,\"😀\":2}") !== undefined)
 })
