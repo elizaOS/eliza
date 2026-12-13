@@ -154,7 +154,7 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
   }
   switch (spec.kind) {
     case "cron": {
-      const scheduledAt = spec.scheduledAt ?? computeNextCronRunAtMs(spec.expression, nowMs - 60_000, spec.timeZone ?? "UTC") ?? 0
+      const scheduledAt = spec.scheduledAt !== undefined && Number.isSafeInteger(spec.scheduledAt) ? spec.scheduledAt : computeNextCronRunAtMs(spec.expression, nowMs - 60_000, spec.timeZone ?? "UTC") ?? 0
       return { ...base, kind: "CronTrigger", scheduledAt }
     }
     case "interval":
