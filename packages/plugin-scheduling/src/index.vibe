@@ -172,26 +172,30 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
   }
 }
 
+function readableFireAt(atMs: number | null): number | null {
+  return atMs !== null && Number.isSafeInteger(atMs) && atMs > 0 ? atMs : null
+}
+
 export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
     const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
-    return { due, nextFireAtMs: next ?? null }
+    return { due, nextFireAtMs: readableFireAt(next ?? null) }
   }
   if (spec.kind === "interval") {
     const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
-    return { due, nextFireAtMs: next > 0 ? next : null }
+    return { due, nextFireAtMs: readableFireAt(next) }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? readableFireAt(spec.atMs) : null }
   }
   if (spec.kind === "relative_to_anchor") {
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
-    return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
+    return { due, nextFireAtMs: target !== null && target > nowMs ? readableFireAt(target) : null }
   }
   if (spec.kind === "during_window") {
-    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? readableFireAt(spec.windowStartMs) : null }
   }
   return { due, nextFireAtMs: null }
 }

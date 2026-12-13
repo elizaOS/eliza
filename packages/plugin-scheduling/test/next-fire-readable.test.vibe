@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect("an unreadable fire instant reports no next fire", effect () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  try Effect.try(() => {
+    assert.isNull(evaluateTrigger({ kind: "once", atMs: Number.POSITIVE_INFINITY }, now).nextFireAtMs)
+    assert.isNull(evaluateTrigger({ kind: "during_window", windowStartMs: Number.POSITIVE_INFINITY, windowEndMs: Number.POSITIVE_INFINITY }, now).nextFireAtMs)
+    assert.isNull(evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: Number.MAX_SAFE_INTEGER, offsetMs: 1000 }, now).nextFireAtMs)
+    assert.strictEqual(evaluateTrigger({ kind: "once", atMs: now + 1000 }, now).nextFireAtMs, now + 1000)
+  })
+})
