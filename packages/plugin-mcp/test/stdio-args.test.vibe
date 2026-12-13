@@ -1,0 +1,12 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isUndefined(validateStdioArgs("node", ["server.js", "--", "-e", "print"]))
+    assert.isUndefined(validateStdioArgs("deno", ["run", "--", "eval"]))
+    assert.isString(validateStdioArgs("node", ["--Eval", "code"]))
+    assert.isString(validateStdioArgs("node", ["-e", "code"]))
+  })
+})
