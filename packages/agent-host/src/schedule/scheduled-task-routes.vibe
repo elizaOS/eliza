@@ -90,7 +90,20 @@ const refusal = {
 } as const satisfies Record<RefusalReason, { status: number; error: string }>
 
 const Text = Schema.String.check(Schema.isMinLength(1))
-const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
+
+export function instantProblem(iso: string): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.exec(iso)
+  if (match === null) return "the instant is not written as an ISO instant"
+  const [, year, month, day, hour, minute, second = "0"] = match
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return "the instant cannot exist"
+  const written = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)))
+  const same = written.getUTCFullYear() === Number(year) && written.getUTCMonth() === Number(month) - 1 &&
+    written.getUTCDate() === Number(day) && written.getUTCHours() === Number(hour) &&
+    written.getUTCMinutes() === Number(minute) && written.getUTCSeconds() === Number(second)
+  return same ? undefined : "the instant cannot exist"
+}
+const Instant = Schema.String.check(Schema.makeFilter((iso) => instantProblem(iso) === undefined))
 const Trigger = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("once"), atIso: Instant }),
   Schema.Struct({ kind: Schema.Literal("cron"), expression: Text, tz: Text }),
