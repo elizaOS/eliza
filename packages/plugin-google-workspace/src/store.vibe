@@ -92,7 +92,8 @@ export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   for (const part of scopeText.split(/\s+/u)) {
     const trimmed = part.trim()
     if (trimmed === "") continue
-    const mapped = URI_TO_SCOPES[trimmed]
+    const canonical = trimmed.replace(/^https?:\/\/www\.googleapis\.com/i, "https://www.googleapis.com").replace(/\/+$/, "")
+    const mapped = URI_TO_SCOPES[canonical]
     if (mapped !== undefined) {
       for (const scope of mapped) result.add(scope)
     }

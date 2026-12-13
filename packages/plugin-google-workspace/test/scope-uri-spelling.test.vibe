@@ -1,0 +1,11 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
+import { assert, it } from "@effect/vitest"
+import { parseGoogleScopes } from "../src/store.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.readonly/"), ["GmailRead"])
+    assert.deepStrictEqual(parseGoogleScopes("HTTPS://WWW.GOOGLEAPIS.COM/auth/calendar.events"), ["CalendarRead", "CalendarWrite"])
+    assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/drive.file https://example.com/auth/gmail.readonly"), ["DriveRead", "DriveWrite"])
+  })
+})
