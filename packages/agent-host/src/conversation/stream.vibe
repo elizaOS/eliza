@@ -71,8 +71,16 @@ module node {
 
   const mark = (provisional: boolean): Mark => provisional ? { provisional: true } : {}
 
+  function clonedValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(clonedValue)
+    if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clonedValue(entry)]))
+    }
+    return value
+  }
+
   export function announcedResults(results: readonly ActionResultFrame[]): readonly ActionResultFrame[] {
-    return results.map((result) => ({ ...result }))
+    return results.map((result) => clonedValue(result) as ActionResultFrame)
   }
 
   export class ReplyWire {

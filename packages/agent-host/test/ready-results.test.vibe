@@ -3,9 +3,11 @@ import { assert, it } from "@effect/vitest"
 import { announcedResults } from "../src/conversation/stream.vibe"
 
 it("announced results stand as copied when the caller later mutates its array (spec/agent/conversation/replyStream.md, 'Story: See a reply as it is written')", () => {
-    const results = [{ action: "send", data: 1 }]
+    const results = [{ action: "send", data: { count: 1, tags: ["a"] } }]
     const announced = announcedResults(results)
-    results.push({ action: "delete", data: 2 })
+    results.push({ action: "delete", data: { count: 2, tags: [] } })
     results[0]!.action = "mutated"
-    assert.deepStrictEqual(announced, [{ action: "send", data: 1 }])
+    results[0]!.data.count = 9
+    results[0]!.data.tags.push("b")
+    assert.deepStrictEqual(announced, [{ action: "send", data: { count: 1, tags: ["a"] } }])
 })
