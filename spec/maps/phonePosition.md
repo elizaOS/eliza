@@ -81,6 +81,9 @@ read for that search, decide: a Cloud whose capabilities do not report
 does not know. Looking a place up by its name, such as a route's start or
 destination or the place a search is around, asks for the most relevant.
 Either way the places found are listed nearest the point first.
+Directions to the nearest branch use that same order before resolving
+same-name results. A branch the owner selects by its place ID remains
+the destination even when another branch is closer.
 
 ```quint
 pure def asksForClosest(aroundPoint: bool, cloudRanksByDistance: bool): bool = aroundPoint and cloudRanksByDistance
