@@ -1,0 +1,13 @@
+// spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/image/listener-admission.vibe"
+
+it.effect('blank-rendering text reads as unset (spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText("\u2800"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

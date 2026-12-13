@@ -16,6 +16,21 @@ import type { SourceVerdict } from "../../gen/os__image__sourceLock.effect.vibe"
 import { parseDigest } from "./apk.vibe"
 import { artifactJson, readArtifact } from "./artifact.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export error ListenerAdmissionRefused { reason: string }
 
 const Package = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
@@ -93,11 +108,11 @@ export function listenerOverlay(xml: string): ListenerOverlay {
   if (content === undefined) return invalid
   const resource = /<(string|bool|integer)\s+name="([A-Za-z0-9_]+)"(?:\s+translatable="(?:true|false)")?\s*>([^<]*)<\/\1>/g
   const values = [...content.matchAll(resource)]
-  if (content.replace(resource, "").trim() !== "" || new Set(values.map((entry) => entry[2])).size !== values.length) return invalid
+  if (visibleText(content.replace(resource, "")) !== undefined || new Set(values.map((entry) => entry[2])).size !== values.length) return invalid
   const cleared = values.flatMap((entry) => {
     const role = entry[2]
     if (entry[1] !== "string" || role === undefined || !indicatorExemptRoles.includes(role)) return []
-    return [{ role, value: (entry[3] ?? "").trim() === "" ? "RoleCleared" as const : "RoleHeld" as const }]
+    return [{ role, value: visibleText(entry[3] ?? "") === undefined ? "RoleCleared" as const : "RoleHeld" as const }]
   })
   const set = (kind: string, name: string, value: string) => values.some((entry) => entry[1] === kind && entry[2] === name && entry[3]?.trim() === value)
   return {
