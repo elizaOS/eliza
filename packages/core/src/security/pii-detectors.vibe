@@ -229,31 +229,88 @@ function countChar(text: string, end: number, target: number): number {
   return count
 }
 
-function trimUrlCredentialSpan(raw: string): string {
-  const atIndex = raw.indexOf("@")
-  if (atIndex < 0) return ""
+const URL_CREDENTIAL_CANDIDATE =
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#\\@"'<>`]*@[^\s"'<>`]+/gi
+
+function findUrlAuthorityEnd(raw: string, authorityStart: number): number {
+  for (let i = authorityStart; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (ch === "/" || ch === "?" || ch === "#" || ch === "\\") {
+      return i
+    }
+  }
+  return raw.length
+}
+
+function trimUrlCredentialSpan(raw: string, authorityStart: number, authorityEnd: number): string {
+  const atIndex = raw.lastIndexOf("@", authorityEnd - 1)
+  if (atIndex < authorityStart) return ""
+  const userinfo = raw.slice(authorityStart, atIndex)
+  const colonIndex = userinfo.indexOf(":")
+  if (colonIndex < 0 || colonIndex === userinfo.length - 1) return ""
+
   let end = raw.length
-  while (end > atIndex) {
+  let parens: [number, number] | null = null
+  let brackets: [number, number] | null = null
+  let braces: [number, number] | null = null
+  while (end > atIndex + 1) {
     const ch = raw[end - 1]
     if (ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "!" || ch === "?") {
       end -= 1
       continue
     }
-    if (ch === ")" && countChar(raw, end, 41) > countChar(raw, end, 40)) {
-      end -= 1
-      continue
+    if (ch === ")") {
+      parens ??= [countChar(raw, end, 40), countChar(raw, end, 41)]
+      if (parens[1] > parens[0]) {
+        parens[1] -= 1
+        end -= 1
+        continue
+      }
     }
-    if (ch === "]" && countChar(raw, end, 93) > countChar(raw, end, 91)) {
-      end -= 1
-      continue
+    if (ch === "]") {
+      brackets ??= [countChar(raw, end, 91), countChar(raw, end, 93)]
+      if (brackets[1] > brackets[0]) {
+        brackets[1] -= 1
+        end -= 1
+        continue
+      }
     }
-    if (ch === "}" && countChar(raw, end, 125) > countChar(raw, end, 123)) {
-      end -= 1
-      continue
+    if (ch === "}") {
+      braces ??= [countChar(raw, end, 123), countChar(raw, end, 125)]
+      if (braces[1] > braces[0]) {
+        braces[1] -= 1
+        end -= 1
+        continue
+      }
     }
     break
   }
-  return end > atIndex + 1 ? raw.slice(0, end) : ""
+  const hostEnd = Math.min(end, authorityEnd)
+  return hostEnd > atIndex + 1 ? raw.slice(0, end) : ""
+}
+
+function findUrlCredentialSpans(
+  text: string,
+): Array<{ value: string; start: number; end: number }> {
+  const spans: Array<{ value: string; start: number; end: number }> = []
+  URL_CREDENTIAL_CANDIDATE.lastIndex = 0
+  for (
+    let match = URL_CREDENTIAL_CANDIDATE.exec(text);
+    match;
+    match = URL_CREDENTIAL_CANDIDATE.exec(text)
+  ) {
+    const raw = match[0]
+    const authorityStart = raw.indexOf("://") + 3
+    const authorityEnd = findUrlAuthorityEnd(raw, authorityStart)
+    const value = trimUrlCredentialSpan(raw, authorityStart, authorityEnd)
+    if (!value) {
+      URL_CREDENTIAL_CANDIDATE.lastIndex = match.index + authorityEnd
+      continue
+    }
+    spans.push({ value, start: match.index, end: match.index + value.length })
+    URL_CREDENTIAL_CANDIDATE.lastIndex = match.index + value.length
+  }
+  return spans
 }
 
 function basicAuthValid(b64: string): boolean {
@@ -316,8 +373,8 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "url-credentials",
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#\\@"'<>`]*:[^\s/?#\\@"'<>`]+@[^\s"'<>`]+/gi,
-    extract: (match) => trimUrlCredentialSpan(match[0]),
+    pattern: URL_CREDENTIAL_CANDIDATE,
+    findSpans: (text) => findUrlCredentialSpans(text),
   },
 
   {
