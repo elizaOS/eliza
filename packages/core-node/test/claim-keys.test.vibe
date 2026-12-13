@@ -1,0 +1,9 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { collectChannelPluginMapOrThrow } from "../src/catalog/generate.vibe"
+
+it.effect("padded and blank channel claims read as the channel they name (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () =>
+  effect {
+    const entries = [{ npmName: "@a/p", channels: [" discord ", "", "discord"] }, { npmName: "  ", channels: ["slack"] }] as never
+    assert.deepStrictEqual(collectChannelPluginMapOrThrow(entries), { discord: "@a/p" })
+  })

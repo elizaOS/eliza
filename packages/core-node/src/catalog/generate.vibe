@@ -80,13 +80,16 @@ const SHORTID_MAP_PATH = joinPath(HERE, "short-id-plugin-map.json")
 effect function collectClaimMap(entries: RegistryEntry[], label: string, claimedKeys: (entry: RegistryEntry) => Iterable<string>) {
   const map = new Map<string, string>()
   for (const e of entries) {
-    if (!e.npmName) continue
-    for (const key of claimedKeys(e)) {
+    const owner = e.npmName?.trim()
+    if (!owner) continue
+    for (const claimed of claimedKeys(e)) {
+      const key = claimed.trim()
+      if (key === "") continue
       const existing = map.get(key)
-      if (existing && existing !== e.npmName) {
-        throw new RegistryClaimConflict({ message: `[registry/generate] ${label} "${key}" claimed by both ${existing} and ${e.npmName}` })
+      if (existing && existing !== owner) {
+        throw new RegistryClaimConflict({ message: `[registry/generate] ${label} "${key}" claimed by both ${existing} and ${owner}` })
       }
-      map.set(key, e.npmName)
+      map.set(key, owner)
     }
   }
   return Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : 1))) as Record<string, string>
