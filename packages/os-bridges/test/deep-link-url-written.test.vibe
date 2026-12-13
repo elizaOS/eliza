@@ -1,0 +1,13 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+it.effect("a link address with a space in it is malformed (spec/os/android/deepLinks.md, 'Story: Open the link I followed exactly once, even across a cold start')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const opened: string[] = []
+    const plugin = { pending: async () => ({ link: { receipt: 1, url: "https://example.test/a b" } }), acknowledge: async () => ({ cleared: true }), addListener: async () => ({ remove: async () => {} }) }
+    const client = deepLinksClient(async (url: string) => { opened.push(url); return "LinkOpened" as never }, plugin as never)
+    assert.strictEqual(try promise(() => failureOf(client.poll())), "MalformedReply")
+    assert.deepStrictEqual(opened, [])
+  })
