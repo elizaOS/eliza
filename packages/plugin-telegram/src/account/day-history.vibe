@@ -87,7 +87,7 @@ export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (
       }
       const at = message.date * 1000
       reachedOlder ||= at < window.first
-      if (inDayRead(at, window.first, window.until)) messages.set(`${message.chat}/${message.id}`, { title: chat.title, message })
+      if (inDayRead(at, window.first, window.until)) messages.set(JSON.stringify([message.chat, message.id]), { title: chat.title, message })
     }
     if (page.cursor === "" || reachedOlder) continue
     if (seen.has(page.cursor)) {
