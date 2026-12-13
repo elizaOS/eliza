@@ -31,7 +31,9 @@ export interface RetrievalScoringOptions {
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 
 export function tokenizeText(text: string): string[] {
-  const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
+  const folded = text.normalize("NFC").toLowerCase()
+    .replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/œ/gu, "oe").replace(/ø/gu, "o").replace(/đ/gu, "d").replace(/ł/gu, "l").replace(/þ/gu, "th")
+  const matches = folded.match(tokenPattern)
   return matches === null ? [] : [...matches]
 }
 

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { tokenizeText } from "../src/retrieval.vibe"
+
+it.effect("a word tokenizes past sharp s spellings", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(tokenizeText("Straße Æsop"), tokenizeText("strasse aesop"))
+    assert.deepStrictEqual(tokenizeText("Œuvre"), ["oeuvre"])
+  })
+})
