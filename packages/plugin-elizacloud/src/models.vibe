@@ -150,10 +150,10 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
-    ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
-    ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
-    ...(params.topP === undefined ? {} : { top_p: params.topP }),
-    ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
+    ...(params.maxTokens === undefined || !Number.isSafeInteger(params.maxTokens) || params.maxTokens <= 0 ? {} : { max_tokens: params.maxTokens }),
+    ...(params.temperature === undefined || !Number.isFinite(params.temperature) || params.temperature < 0 || params.temperature > 2 ? {} : { temperature: params.temperature }),
+    ...(params.topP === undefined || !Number.isFinite(params.topP) || params.topP <= 0 || params.topP > 1 ? {} : { top_p: params.topP }),
+    ...(firstStop === undefined ? {} : { stop: [...new Set([firstStop, ...restStop].map((stop) => stop.trim()).filter((stop) => /[\p{L}\p{N}]/u.test(stop)))] }),
     ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
   }
   const stream = try tryPromise({
