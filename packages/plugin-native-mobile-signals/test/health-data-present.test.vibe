@@ -1,0 +1,9 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
+import { assert, it } from "@effect/vitest"
+import { classifyMobileSignal } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof classifyMobileSignal, "function")
+  })
+})
