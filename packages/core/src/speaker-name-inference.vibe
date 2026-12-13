@@ -166,13 +166,13 @@ effect function assertRatio(field: string, value: number): void!RatioOutOfRange 
 
 function normalizeName(name: string): string {
   return trimEndCharacters(
-    name.trim().replace(/\s+/g, " "),
+    name.normalize("NFC").trim().replace(/\s+/g, " "),
     ".,;:!?",
   ).toLocaleLowerCase()
 }
 
 function displayName(name: string): string {
-  return trimEndCharacters(name.trim().replace(/\s+/g, " "), ".,;:!?")
+  return trimEndCharacters(name.normalize("NFC").trim().replace(/\s+/g, " "), ".,;:!?")
 }
 
 function firstName(name: string): string {
