@@ -1,0 +1,494 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import { deriveCompactionContentManifestsOrThrow } from "../src/runtime/content-access-manifest.vibe"
+import type { PlannerStep } from "../src/runtime/planner-types.vibe"
+import type { ContentReference, ReadView } from "../src/types/content.vibe"
+
+const SLICE_SHA = "a".repeat(64)
+const LAST_USED_AT = "2026-12-13T12:00:00.000Z"
+
+module edge {
+  import type { ContentReference, ReadRangeUnit, ReadView } from "../src/types/content.vibe"
+  import type { PlannerStep, PlannerTrajectory } from "../src/runtime/planner-types.vibe"
+
+  /** @throws {never} */
+  export function catchSyncError(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy(): unknown {
+    const { proxy, revoke } = Proxy.revocable({ ok: true }, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeThrowingGetterHost(goodRef: ContentReference): Record<string, unknown> {
+    const host: Record<string, unknown> = {}
+    Object.defineProperty(host, "boom", {
+      enumerable: true,
+      get() {
+        throw new Error("boom getter must not crash manifest derivation")
+      },
+    })
+    host.good = goodRef
+    return host
+  }
+
+  /** @throws {never} */
+  export function makeSingleReadFlippingReadView(
+    sliceSha: string,
+  ): { view: unknown; counts: Record<string, number> } {
+    const counts: Record<string, number> = {
+      reference: 0,
+      slice: 0,
+      kind: 0,
+      ref: 0,
+      resumability: 0,
+      revision: 0,
+      range: 0,
+      unit: 0,
+      start: 0,
+      end: 0,
+    }
+    const refObj: Record<string, unknown> = {}
+    Object.defineProperty(refObj, "kind", {
+      enumerable: true,
+      get() {
+        counts.kind += 1
+        return counts.kind === 1 ? "file" : "invalid-kind"
+      },
+    })
+    Object.defineProperty(refObj, "ref", {
+      enumerable: true,
+      get() {
+        counts.ref += 1
+        return counts.ref === 1 ? "getter-doc" : "bad ref with spaces"
+      },
+    })
+    Object.defineProperty(refObj, "resumability", {
+      enumerable: true,
+      get() {
+        counts.resumability += 1
+        return counts.resumability === 1 ? "restart-safe" : "non-resumable"
+      },
+    })
+    const rangeObj: Record<string, unknown> = {}
+    Object.defineProperty(rangeObj, "unit", {
+      enumerable: true,
+      get() {
+        counts.unit += 1
+        return counts.unit === 1 ? "line" : "invalid-unit"
+      },
+    })
+    Object.defineProperty(rangeObj, "start", {
+      enumerable: true,
+      get() {
+        counts.start += 1
+        return counts.start === 1 ? 5 : 999
+      },
+    })
+    Object.defineProperty(rangeObj, "end", {
+      enumerable: true,
+      get() {
+        counts.end += 1
+        return counts.end === 1 ? 15 : 1
+      },
+    })
+    const sliceObj: Record<string, unknown> = {
+      hasPrevious: true,
+      hasMore: true,
+      nextOffset: 15,
+      completeness: "partial-recoverable",
+      sliceSha256: sliceSha,
+    }
+    Object.defineProperty(sliceObj, "range", {
+      enumerable: true,
+      get() {
+        counts.range += 1
+        return counts.range === 1 ? rangeObj : null
+      },
+    })
+    Object.defineProperty(sliceObj, "revision", {
+      enumerable: true,
+      get() {
+        counts.revision += 1
+        return counts.revision === 1 ? "rev-once" : "rev-tampered"
+      },
+    })
+    const view: Record<string, unknown> = {}
+    Object.defineProperty(view, "reference", {
+      enumerable: true,
+      get() {
+        counts.reference += 1
+        return counts.reference === 1 ? refObj : null
+      },
+    })
+    Object.defineProperty(view, "slice", {
+      enumerable: true,
+      get() {
+        counts.slice += 1
+        return counts.slice === 1 ? sliceObj : null
+      },
+    })
+    return { view, counts }
+  }
+
+  /** @throws {never} */
+  export function makeCyclicCarrier(view: ReadView): Record<string, unknown> {
+    const carrier: Record<string, unknown> = { view }
+    carrier.self = carrier
+    return carrier
+  }
+
+  /** @throws {never} */
+  export function makeThrowingToString(): string {
+    return {
+      toString() {
+        throw new Error("toString must not run on non-string timestamp")
+      },
+    } as unknown as string
+  }
+
+  /** @throws {never} */
+  export function makeSparseAndNullSteps(validStep: PlannerStep): Pick<PlannerTrajectory, "steps" | "archivedSteps"> {
+    const steps: PlannerStep[] = new Array<PlannerStep>(3)
+    steps[0] = null as unknown as PlannerStep
+    steps[2] = validStep
+    return {
+      archivedSteps: [undefined as unknown as PlannerStep],
+      steps,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeReadView(
+    ref: string,
+    opts: {
+      unit?: ReadRangeUnit
+      start?: number
+      end?: number
+      refRevision?: string
+      sliceRevision?: string
+      expiresAt?: string
+      sliceSha: string
+    },
+  ): ReadView {
+    const unit = opts.unit ?? "line"
+    const start = opts.start ?? 0
+    const end = opts.end ?? 10
+    const reference: ContentReference = {
+      kind: "file",
+      ref,
+      resumability: "restart-safe",
+      ...(opts.refRevision !== undefined ? { revision: opts.refRevision } : {}),
+      ...(opts.expiresAt !== undefined ? { expiresAt: opts.expiresAt } : {}),
+    }
+    return {
+      reference,
+      slice: {
+        range: { unit, start, end },
+        hasPrevious: start > 0,
+        hasMore: true,
+        nextOffset: end,
+        completeness: "partial-recoverable",
+        sliceSha256: opts.sliceSha,
+        ...(opts.sliceRevision !== undefined ? { revision: opts.sliceRevision } : {}),
+      },
+    }
+  }
+}
+
+import {
+  catchSyncError,
+  makeCyclicCarrier,
+  makeReadView,
+  makeRevokedProxy,
+  makeSingleReadFlippingReadView,
+  makeSparseAndNullSteps,
+  makeThrowingGetterHost,
+  makeThrowingToString,
+} from edge
+
+function makeRef(
+  ref: string,
+  opts?: { revision?: string; expiresAt?: string },
+): ContentReference {
+  return {
+    kind: "file",
+    ref,
+    resumability: "restart-safe",
+    ...(opts?.revision !== undefined ? { revision: opts.revision } : {}),
+    ...(opts?.expiresAt !== undefined ? { expiresAt: opts.expiresAt } : {}),
+  }
+}
+
+function makeStep(
+  iteration: number,
+  toolName: string,
+  data?: Record<string, unknown>,
+  promptData?: Record<string, unknown>,
+): PlannerStep {
+  return {
+    iteration,
+    toolCall: { name: toolName },
+    result: {
+      success: true,
+      ...(data !== undefined ? { data } : {}),
+      ...(promptData !== undefined ? { promptData } : {}),
+    },
+  }
+}
+
+describe("content-access-manifest hardening (spec/core/execution.md)", () => {
+  it("propagates ReadView slice.revision and rejects conflicting slice revisions", () => {
+    const viewV1 = makeReadView("spec-doc", {
+      start: 0,
+      end: 20,
+      sliceRevision: "rev-1",
+      sliceSha: SLICE_SHA,
+    })
+    const sameRevRef = makeRef("spec-doc", { revision: "rev-1" })
+    const single = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [],
+        steps: [makeStep(1, "read_file", { view: viewV1 })],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(single.length, 1)
+    assert.strictEqual(single[0].contentRefs.length, 1)
+    assert.strictEqual(single[0].contentRefs[0].revision, "rev-1")
+    assert.deepStrictEqual(single[0].contentRefs[0].rangesUsed, [
+      { unit: "line", start: 0, end: 20 },
+    ])
+
+    const merged = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [makeStep(1, "read_file", { view: viewV1 })],
+        steps: [makeStep(2, "inspect_ref", { ref: sameRevRef })],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(merged.length, 1)
+    assert.strictEqual(merged[0].contentRefs[0].revision, "rev-1")
+    assert.strictEqual(merged[0].contentRefs[0].reference.revision, "rev-1")
+
+    const viewV2 = makeReadView("spec-doc", {
+      start: 20,
+      end: 40,
+      sliceRevision: "rev-2",
+      sliceSha: SLICE_SHA,
+    })
+    const conflictErr = catchSyncError(() =>
+      deriveCompactionContentManifestsOrThrow(
+        {
+          archivedSteps: [makeStep(1, "read_file", { view: viewV1 })],
+          steps: [makeStep(2, "read_file", { view: viewV2 })],
+        },
+        { lastUsedAt: LAST_USED_AT },
+      ),
+    )
+    assert.strictEqual(
+      conflictErr instanceof ElizaError && conflictErr.code === "CONTENT_MANIFEST_REVISION_CONFLICT",
+      true,
+    )
+  })
+
+  it("preserves and tightens expiresAt across merged references without expiry-mismatch crashes", () => {
+    const later = "2026-12-31T00:00:00.000Z"
+    const earlier = "2026-12-20T00:00:00.000Z"
+
+    const upgradedWithEarlierExpiry = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [
+          makeStep(1, "step_one", { ref: makeRef("doc-upgrade", { expiresAt: later }) }),
+        ],
+        steps: [
+          makeStep(2, "step_two", {
+            ref: makeRef("doc-upgrade", { revision: "rev-1", expiresAt: earlier }),
+          }),
+        ],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(upgradedWithEarlierExpiry[0].contentRefs[0].revision, "rev-1")
+    assert.strictEqual(upgradedWithEarlierExpiry[0].contentRefs[0].expiresAt, earlier)
+    assert.strictEqual(upgradedWithEarlierExpiry[0].contentRefs[0].reference.expiresAt, earlier)
+
+    const upgradedWithoutExpiry = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [
+          makeStep(1, "step_one", { ref: makeRef("doc-keep-exp", { expiresAt: earlier }) }),
+        ],
+        steps: [
+          makeStep(2, "step_two", { ref: makeRef("doc-keep-exp", { revision: "rev-1" }) }),
+        ],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(upgradedWithoutExpiry[0].contentRefs[0].revision, "rev-1")
+    assert.strictEqual(upgradedWithoutExpiry[0].contentRefs[0].expiresAt, earlier)
+    assert.strictEqual(upgradedWithoutExpiry[0].contentRefs[0].reference.expiresAt, earlier)
+
+    const addedLaterExpiry = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [
+          makeStep(1, "step_one", { ref: makeRef("doc-add-exp", { revision: "rev-1" }) }),
+        ],
+        steps: [
+          makeStep(2, "step_two", {
+            ref: makeRef("doc-add-exp", { revision: "rev-1", expiresAt: earlier }),
+          }),
+        ],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(addedLaterExpiry[0].contentRefs[0].expiresAt, earlier)
+    assert.strictEqual(addedLaterExpiry[0].contentRefs[0].reference.expiresAt, earlier)
+
+    const tightenedExpiry = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [
+          makeStep(1, "step_one", {
+            ref: makeRef("doc-tighten", { revision: "rev-1", expiresAt: later }),
+          }),
+        ],
+        steps: [
+          makeStep(2, "step_two", {
+            ref: makeRef("doc-tighten", { revision: "rev-1", expiresAt: earlier }),
+          }),
+        ],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(tightenedExpiry[0].contentRefs[0].expiresAt, earlier)
+    assert.strictEqual(tightenedExpiry[0].contentRefs[0].reference.expiresAt, earlier)
+  })
+
+  it("preserves left-to-right document order during DFS traversal and splits >64 ranges cleanly", () => {
+    const ordered = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [],
+        steps: [
+          makeStep(1, "batch_read", {
+            first: [makeRef("doc-a"), makeRef("doc-b"), makeRef("doc-c")],
+            nested: [[makeRef("doc-d"), makeRef("doc-e")], makeRef("doc-f")],
+          }),
+        ],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(ordered.length, 1)
+    assert.deepStrictEqual(
+      ordered[0].contentRefs.map((entry) => entry.reference.ref),
+      ["doc-a", "doc-b", "doc-c", "doc-d", "doc-e", "doc-f"],
+    )
+
+    const manyViews: ReadView[] = []
+    for (let i = 0; i < 66; i += 1) {
+      manyViews.push(
+        makeReadView("big-doc", {
+          unit: i % 2 === 0 ? "line" : "byte",
+          start: i * 10,
+          end: i * 10 + 10,
+          refRevision: "rev-big",
+          sliceRevision: "rev-big",
+          sliceSha: SLICE_SHA,
+        }),
+      )
+    }
+    const split = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [],
+        steps: [makeStep(1, "read_many", { views: manyViews })],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(split.length, 2)
+    assert.strictEqual(split[0].contentRefs[0].rangesUsed.length, 64)
+    assert.strictEqual(split[1].contentRefs[0].rangesUsed.length, 2)
+    assert.strictEqual(split[0].contentRefs[0].rangesUsed[0].unit, "byte")
+  })
+
+  it("reads candidate getters at most once and tolerates revoked proxies, throwing getters, typed arrays, and cycles", () => {
+    const flipping = makeSingleReadFlippingReadView(SLICE_SHA)
+    const siblingRef = makeRef("sibling-ok", { revision: "rev-sib" })
+    const cycleView = makeReadView("cycle-doc", {
+      start: 10,
+      end: 25,
+      refRevision: "rev-cyc",
+      sliceRevision: "rev-cyc",
+      sliceSha: SLICE_SHA,
+    })
+    const manifests = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: [],
+        steps: [
+          makeStep(1, "mixed_tool", {
+            revoked: makeRevokedProxy(),
+            throwingHost: makeThrowingGetterHost(siblingRef),
+            bytes: new Uint8Array(64),
+            flipping: flipping.view,
+            cyclic: makeCyclicCarrier(cycleView),
+          }),
+        ],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(manifests.length, 1)
+    assert.deepStrictEqual(
+      manifests[0].contentRefs.map((entry) => entry.reference.ref),
+      ["sibling-ok", "getter-doc", "cycle-doc"],
+    )
+    const getterEntry = manifests[0].contentRefs[1]
+    assert.strictEqual(getterEntry.revision, "rev-once")
+    assert.deepStrictEqual(getterEntry.rangesUsed, [{ unit: "line", start: 5, end: 15 }])
+    const cycleEntry = manifests[0].contentRefs[2]
+    assert.strictEqual(cycleEntry.revision, "rev-cyc")
+    assert.deepStrictEqual(cycleEntry.rangesUsed, [{ unit: "line", start: 10, end: 25 }])
+    for (const [key, count] of Object.entries(flipping.counts)) {
+      assert.strictEqual(count, 1, `expected single read for getter ${key}, got ${count}`)
+    }
+  })
+
+  it("normalizes blank tool names, rejects non-string timestamps without coercion, and skips null/sparse steps", () => {
+    const validStep = makeStep(2, "   ", { ref: makeRef("blank-tool-doc") })
+    const emptyNameStep = makeStep(3, "", { ref: makeRef("empty-tool-doc") })
+    const sparse = makeSparseAndNullSteps(validStep)
+    const manifests = deriveCompactionContentManifestsOrThrow(
+      {
+        archivedSteps: sparse.archivedSteps,
+        steps: [...sparse.steps, emptyNameStep],
+      },
+      { lastUsedAt: LAST_USED_AT },
+    )
+    assert.strictEqual(manifests.length, 1)
+    assert.strictEqual(manifests[0].contentRefs.length, 2)
+    assert.strictEqual(manifests[0].contentRefs[0].reason, "tool:unknown")
+    assert.strictEqual(manifests[0].contentRefs[1].reason, "tool:unknown")
+
+    const badTsErr = catchSyncError(() =>
+      deriveCompactionContentManifestsOrThrow(
+        { archivedSteps: [], steps: [] },
+        { lastUsedAt: makeThrowingToString() },
+      ),
+    )
+    assert.strictEqual(badTsErr instanceof TypeError, true)
+
+    const nullOptsErr = catchSyncError(() =>
+      deriveCompactionContentManifestsOrThrow(
+        { archivedSteps: [], steps: [] },
+        null as unknown as { lastUsedAt: string },
+      ),
+    )
+    assert.strictEqual(nullOptsErr instanceof TypeError, true)
+  })
+})

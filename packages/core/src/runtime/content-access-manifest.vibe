@@ -1,7 +1,13 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
 import { failingAs, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
-import { type ContentReference, type InvalidContentContract, isContentReference, isReadView } from "../types/content.vibe"
+import {
+  type ContentReference,
+  type InvalidContentContract,
+  type ReadView,
+  validateContentReferenceOrThrow,
+  validateReadViewOrThrow,
+} from "../types/content.vibe"
 import {
   COMPACTION_CONTENT_MANIFEST_MAX_RANGES_PER_REFERENCE,
   COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
@@ -19,7 +25,244 @@ export interface DeriveCompactionContentManifestsOptions {
 
 error InvalidTimestamp { message: string }
 
-effect function canonicalTimestamp(value: string, label: string): string!InvalidTimestamp {
+interface ObjectSnapshot {
+  readonly keys: readonly string[]
+  readonly entries: ReadonlyArray<readonly [string, unknown]>
+  readonly incomplete: boolean
+}
+
+const CONTENT_REFERENCE_KEY_SET = new Set([
+  "kind",
+  "ref",
+  "revision",
+  "resumability",
+  "expiresAt",
+])
+
+function readProp(
+  target: object,
+  key: string | number,
+): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: (target as Record<string | number, unknown>)[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function safeIsArray(value: object): boolean | undefined {
+  try {
+    return Array.isArray(value)
+  } catch {
+    return undefined
+  }
+}
+
+function isBinaryView(value: object): boolean {
+  try {
+    return ArrayBuffer.isView(value)
+  } catch {
+    return true
+  }
+}
+
+function isArrayIndexKey(key: string): boolean {
+  if (key.length === 0 || (key.length > 1 && key.charCodeAt(0) === 48)) return false
+  const index = Number(key)
+  return Number.isInteger(index) && index >= 0 && index < 4294967295 && String(index) === key
+}
+
+function readArrayElementsOnce(arr: unknown[]): unknown[] {
+  let keys: string[]
+  try {
+    keys = Object.keys(arr)
+  } catch {
+    return []
+  }
+  const items: unknown[] = []
+  for (const key of keys) {
+    if (!isArrayIndexKey(key)) continue
+    const prop = readProp(arr, key)
+    if (prop.ok) items.push(prop.value)
+  }
+  return items
+}
+
+function readObjectOnce(
+  value: object,
+  cache: WeakMap<object, ObjectSnapshot | null>,
+): ObjectSnapshot | null {
+  if (cache.has(value)) return cache.get(value) ?? null
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    cache.set(value, null)
+    return null
+  }
+  const entries: Array<readonly [string, unknown]> = []
+  let incomplete = false
+  for (const key of keys) {
+    const prop = readProp(value, key)
+    if (prop.ok) {
+      entries.push([key, prop.value])
+    } else {
+      incomplete = true
+    }
+  }
+  const snapshot: ObjectSnapshot = { keys, entries, incomplete }
+  cache.set(value, snapshot)
+  return snapshot
+}
+
+function snapshotToPlainRecord(snapshot: ObjectSnapshot): Record<string, unknown> {
+  const record: Record<string, unknown> = {}
+  for (const [key, value] of snapshot.entries) {
+    Object.defineProperty(record, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return record
+}
+
+function snapshotEntryValue(snapshot: ObjectSnapshot, key: string): unknown {
+  for (const [entryKey, value] of snapshot.entries) {
+    if (entryKey === key) return value
+  }
+  return undefined
+}
+
+function isPlainCandidateObject(value: unknown): value is object {
+  if (value === null || typeof value !== "object") return false
+  if (isBinaryView(value)) return false
+  return safeIsArray(value) === false
+}
+
+function tryExtractReadView(
+  snapshot: ObjectSnapshot,
+  cache: WeakMap<object, ObjectSnapshot | null>,
+): ReadView | null {
+  if (snapshot.incomplete || snapshot.keys.length !== 2) return null
+  const [firstKey, secondKey] = snapshot.keys
+  if (
+    !((firstKey === "reference" && secondKey === "slice")
+      || (firstKey === "slice" && secondKey === "reference"))
+  ) {
+    return null
+  }
+  const rawReference = snapshotEntryValue(snapshot, "reference")
+  const rawSlice = snapshotEntryValue(snapshot, "slice")
+  if (!isPlainCandidateObject(rawReference) || !isPlainCandidateObject(rawSlice)) {
+    return null
+  }
+  const referenceSnapshot = readObjectOnce(rawReference, cache)
+  const sliceSnapshot = readObjectOnce(rawSlice, cache)
+  if (
+    !referenceSnapshot
+    || referenceSnapshot.incomplete
+    || !sliceSnapshot
+    || sliceSnapshot.incomplete
+  ) {
+    return null
+  }
+  const rawRange = snapshotEntryValue(sliceSnapshot, "range")
+  if (!isPlainCandidateObject(rawRange)) return null
+  const rangeSnapshot = readObjectOnce(rawRange, cache)
+  if (!rangeSnapshot || rangeSnapshot.incomplete) return null
+  const plainSlice = snapshotToPlainRecord(sliceSnapshot)
+  Object.defineProperty(plainSlice, "range", {
+    value: snapshotToPlainRecord(rangeSnapshot),
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+  try {
+    return validateReadViewOrThrow({
+      reference: snapshotToPlainRecord(referenceSnapshot),
+      slice: plainSlice,
+    })
+  } catch {
+    return null
+  }
+}
+
+function tryExtractContentReference(snapshot: ObjectSnapshot): ContentReference | null {
+  if (snapshot.incomplete || snapshot.keys.length < 2 || snapshot.keys.length > 5) {
+    return null
+  }
+  let hasKind = false
+  let hasRef = false
+  for (const key of snapshot.keys) {
+    if (!CONTENT_REFERENCE_KEY_SET.has(key)) return null
+    if (key === "kind") hasKind = true
+    if (key === "ref") hasRef = true
+  }
+  if (!hasKind || !hasRef) return null
+  try {
+    return validateContentReferenceOrThrow(snapshotToPlainRecord(snapshot))
+  } catch {
+    return null
+  }
+}
+
+function readOptionLastUsedAt(options: unknown): unknown {
+  if (options === null || typeof options !== "object") return undefined
+  const prop = readProp(options, "lastUsedAt")
+  return prop.ok ? prop.value : undefined
+}
+
+function collectSteps(trajectory: unknown): unknown[] {
+  if (trajectory === null || typeof trajectory !== "object") return []
+  const collected: unknown[] = []
+  for (const field of ["archivedSteps", "steps"] as const) {
+    const prop = readProp(trajectory, field)
+    if (!prop.ok || prop.value === null || typeof prop.value !== "object") continue
+    if (safeIsArray(prop.value) !== true) continue
+    for (const step of readArrayElementsOnce(prop.value as unknown[])) {
+      collected.push(step)
+    }
+  }
+  return collected
+}
+
+function stepReason(rawStep: object): string {
+  const toolCallProp = readProp(rawStep, "toolCall")
+  if (
+    !toolCallProp.ok
+    || toolCallProp.value === null
+    || typeof toolCallProp.value !== "object"
+  ) {
+    return "tool:unknown"
+  }
+  const nameProp = readProp(toolCallProp.value, "name")
+  if (!nameProp.ok || typeof nameProp.value !== "string") {
+    return "tool:unknown"
+  }
+  const trimmed = nameProp.value.trim()
+  return trimmed.length > 0 ? `tool:${trimmed}` : "tool:unknown"
+}
+
+function earlierTimestamp(
+  existing: string | undefined,
+  incoming: string | undefined,
+): string | undefined {
+  if (existing === undefined) return incoming
+  if (incoming === undefined) return existing
+  return Date.parse(incoming) < Date.parse(existing) ? incoming : existing
+}
+
+function compareRanges(a: CompactionContentRange, b: CompactionContentRange): number {
+  if (a.unit !== b.unit) return a.unit < b.unit ? -1 : 1
+  return a.start - b.start || a.end - b.end
+}
+
+effect function canonicalTimestamp(value: unknown, label: string): string!InvalidTimestamp {
+  if (typeof value !== "string") {
+    throw new InvalidTimestamp({ message: `${label} must be an ISO-8601 UTC timestamp` })
+  }
   const epoch = Date.parse(value)
   if (!Number.isFinite(epoch) || new Date(epoch).toISOString() !== value) {
     throw new InvalidTimestamp({ message: `${label} must be an ISO-8601 UTC timestamp` })
@@ -48,25 +291,35 @@ effect function collectRestartSafeContentEntries(
     reference: ContentReference,
     reason: string,
     range?: CompactionContentRange,
+    sliceRevision?: string,
   ): void!ElizaError => {
     if (reference.resumability !== "restart-safe") return
     const key = referenceKey(reference)
+    const incomingRevision = reference.revision ?? sliceRevision
+    const incomingRefRevision = reference.revision
+    const incomingExpiresAt = reference.expiresAt
     let entry = entries.get(key)
     if (!entry) {
+      const normalizedReference: ContentReference = {
+        kind: reference.kind,
+        ref: reference.ref,
+        resumability: "restart-safe",
+        ...(incomingRefRevision !== undefined ? { revision: incomingRefRevision } : {}),
+        ...(incomingExpiresAt !== undefined ? { expiresAt: incomingExpiresAt } : {}),
+      }
       entry = {
-        reference,
-        ...(reference.revision ? { revision: reference.revision } : {}),
+        reference: normalizedReference,
+        ...(incomingRevision !== undefined ? { revision: incomingRevision } : {}),
         reason,
         rangesUsed: [],
         lastUsedAt,
         retained: true,
-        ...(reference.expiresAt ? { expiresAt: reference.expiresAt } : {}),
+        ...(incomingExpiresAt !== undefined ? { expiresAt: incomingExpiresAt } : {}),
         rangeKeys: new Set(),
       }
       entries.set(key, entry)
     } else {
       const existingRevision = entry.revision ?? entry.reference.revision
-      const incomingRevision = reference.revision
       if (
         existingRevision !== undefined
         && incomingRevision !== undefined
@@ -80,9 +333,24 @@ effect function collectRestartSafeContentEntries(
           },
         )
       }
-      if (existingRevision === undefined && incomingRevision !== undefined) {
-        entry.reference = reference
-        entry.revision = incomingRevision
+      const resolvedRevision = existingRevision ?? incomingRevision
+      const resolvedRefRevision = entry.reference.revision ?? incomingRefRevision
+      const resolvedExpiresAt = earlierTimestamp(
+        entry.expiresAt ?? entry.reference.expiresAt,
+        incomingExpiresAt,
+      )
+      entry.reference = {
+        kind: reference.kind,
+        ref: reference.ref,
+        resumability: "restart-safe",
+        ...(resolvedRefRevision !== undefined ? { revision: resolvedRefRevision } : {}),
+        ...(resolvedExpiresAt !== undefined ? { expiresAt: resolvedExpiresAt } : {}),
+      }
+      if (resolvedRevision !== undefined) {
+        entry.revision = resolvedRevision
+      }
+      if (resolvedExpiresAt !== undefined) {
+        entry.expiresAt = resolvedExpiresAt
       }
     }
     if (!range) return
@@ -95,48 +363,72 @@ effect function collectRestartSafeContentEntries(
   const visit = effect (root: unknown, reason: string): void!ElizaError => {
     const pending: unknown[] = [root]
     const visited = new WeakSet<object>()
+    const snapshots = new WeakMap<object, ObjectSnapshot | null>()
     while (pending.length > 0) {
       const current = pending.pop()
-      if (!current) continue
-      if (isReadView(current)) {
-        try addReference(current.reference, reason, {
-          unit: current.slice.range.unit,
-          start: current.slice.range.start,
-          end: current.slice.range.end,
-        })
-        continue
-      }
-      if (isContentReference(current)) {
-        try addReference(current, reason)
-        continue
-      }
       if (current === null || typeof current !== "object") {
         continue
       }
       if (visited.has(current)) continue
       visited.add(current)
-      for (
-        const child of Array.isArray(current)
-          ? current
-          : Object.values(current as Record<string, unknown>)
-      ) {
-        pending.push(child)
+      if (isBinaryView(current)) continue
+      const isArr = safeIsArray(current)
+      if (isArr === undefined) continue
+      if (isArr) {
+        const items = readArrayElementsOnce(current as unknown[])
+        for (let index = items.length - 1; index >= 0; index -= 1) {
+          pending.push(items[index])
+        }
+        continue
+      }
+      const snapshot = readObjectOnce(current, snapshots)
+      if (!snapshot) continue
+      const readView = tryExtractReadView(snapshot, snapshots)
+      if (readView) {
+        try addReference(
+          readView.reference,
+          reason,
+          {
+            unit: readView.slice.range.unit,
+            start: readView.slice.range.start,
+            end: readView.slice.range.end,
+          },
+          readView.slice.revision,
+        )
+        continue
+      }
+      const contentReference = tryExtractContentReference(snapshot)
+      if (contentReference) {
+        try addReference(contentReference, reason)
+        continue
+      }
+      for (let index = snapshot.entries.length - 1; index >= 0; index -= 1) {
+        pending.push(snapshot.entries[index][1])
       }
     }
   }
 
-  for (const step of [...trajectory.archivedSteps, ...trajectory.steps]) {
-    if (!step.result) continue
-    const reason = `tool:${step.toolCall?.name ?? "unknown"}`
-    if (step.result.data !== undefined) try visit(step.result.data, reason)
-    if (step.result.promptData !== undefined) {
-      try visit(step.result.promptData, reason)
+  for (const rawStep of collectSteps(trajectory)) {
+    if (rawStep === null || typeof rawStep !== "object") continue
+    const resultProp = readProp(rawStep, "result")
+    if (
+      !resultProp.ok
+      || resultProp.value === null
+      || typeof resultProp.value !== "object"
+    ) {
+      continue
+    }
+    const result = resultProp.value
+    const reason = stepReason(rawStep)
+    const dataProp = readProp(result, "data")
+    if (dataProp.ok && dataProp.value !== undefined) try visit(dataProp.value, reason)
+    const promptDataProp = readProp(result, "promptData")
+    if (promptDataProp.ok && promptDataProp.value !== undefined) {
+      try visit(promptDataProp.value, reason)
     }
   }
   return Array.from(entries.values(), ({ rangeKeys: _rangeKeys, ...entry }) => {
-    entry.rangesUsed.sort(
-      (a, b) => a.unit.localeCompare(b.unit) || a.start - b.start || a.end - b.end,
-    )
+    entry.rangesUsed.sort(compareRanges)
     return entry
   })
 }
@@ -154,7 +446,7 @@ effect function deriveCompactionContentManifests(
   trajectory: Pick<PlannerTrajectory, "steps" | "archivedSteps">,
   options: DeriveCompactionContentManifestsOptions,
 ): CompactionContentManifest[]!(ElizaError | InvalidTimestamp | InvalidContentManifest | InvalidContentContract) {
-  const lastUsedAt = try canonicalTimestamp(options.lastUsedAt, "lastUsedAt")
+  const lastUsedAt = try canonicalTimestamp(readOptionLastUsedAt(options), "lastUsedAt")
   const entries = (try collectRestartSafeContentEntries(trajectory, lastUsedAt)).flatMap((entry) => {
     if (entry.rangesUsed.length === 0) return [entry]
     const chunks: CompactionContentEntry[] = []
