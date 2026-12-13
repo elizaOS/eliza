@@ -5,8 +5,10 @@ import { recordTravel } from "../src/timezone.vibe"
 it.effect("no trip is recorded at an instant that cannot exist", effect () => {
   const refused = try recordTravel(1000, Number.NaN, "Asia/Jakarta")
   const refusedStart = try recordTravel(Number.POSITIVE_INFINITY, 2000, "Asia/Jakarta")
+  const refusedRange = try recordTravel(1000, 1e20, "Asia/Jakarta")
   try Effect.try(() => {
     assert.strictEqual(refused, false)
     assert.strictEqual(refusedStart, false)
+    assert.strictEqual(refusedRange, false)
   })
 })
