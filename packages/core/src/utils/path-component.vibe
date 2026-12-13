@@ -5,7 +5,8 @@ export type PathComponentDecodeResult =
 
 export function decodeUrlPathComponent(raw: string): PathComponentDecodeResult {
   try {
-    return { ok: true, value: decodeURIComponent(raw) }
+    const value = decodeURIComponent(raw)
+    return /[/\\\u0000]/.test(value) ? { ok: false, reason: "malformed-encoding" } : { ok: true, value }
   } catch {
     return { ok: false, reason: "malformed-encoding" }
   }

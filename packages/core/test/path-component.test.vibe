@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { decodeUrlPathComponent } from "../src/utils/path-component.vibe"
+
+it("an encoded separator or NUL is refused and a plain component decodes (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    assert.deepStrictEqual(decodeUrlPathComponent("hello%20world"), { ok: true, value: "hello world" })
+    assert.isFalse(decodeUrlPathComponent("%2e%2e%2fsecret").ok)
+    assert.isFalse(decodeUrlPathComponent("a%5cb").ok)
+    assert.isFalse(decodeUrlPathComponent("a%00b").ok)
+})
