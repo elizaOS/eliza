@@ -1,0 +1,14 @@
+// spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"
+import { assert, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+
+it.effect("a NaN cache ttl uses the default instead of never caching (spec/core/awareness.md, 'Story: Cache each runtime independently and invalidate selected contributors')", () =>
+  effect {
+    let calls = 0
+    const registry = new AwarenessRegistry()
+    registry.register({ id: "x", position: 1, cacheTtl: Number.NaN, summary: async () => { calls += 1; return "ready" } } as never)
+    const runtime = { reportError: () => undefined }
+    try promise(() => registry.composeSummary(runtime as never))
+    try promise(() => registry.composeSummary(runtime as never))
+    assert.strictEqual(calls, 1)
+  })
