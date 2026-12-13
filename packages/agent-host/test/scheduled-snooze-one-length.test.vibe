@@ -1,0 +1,9 @@
+// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"
+import { assert, it } from "@effect/vitest"
+import { requestedScheduledVerb } from "../src/schedule/scheduled-task-routes.vibe"
+
+it.effect("a snooze naming both minutes and an instant is malformed (spec/agent/schedule/scheduledTasks.md, 'Story: Answer a scheduled task from my list')", () =>
+  effect {
+    assert.strictEqual(requestedScheduledVerb("snooze", { minutes: 30, untilIso: "2999-01-01T00:00:00.000Z" }), undefined)
+    assert.strictEqual(requestedScheduledVerb("snooze", { minutes: 30 })?.request.kind, "verb")
+  })

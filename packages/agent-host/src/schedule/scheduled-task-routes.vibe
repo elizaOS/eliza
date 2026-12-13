@@ -124,11 +124,11 @@ function wireTask(row: ScheduledTaskRow) {
   }
 }
 
-function requested(name: VerbName, body: unknown): { readonly request: VerbRequest; readonly key: RequestKey } | undefined {
+export function requestedScheduledVerb(name: VerbName, body: unknown): { readonly request: VerbRequest; readonly key: RequestKey } | undefined {
   const sent = body ?? {}
   if (name === "snooze") {
     const snooze = Option.getOrUndefined(snoozeBody(sent))
-    const verb: Verb | undefined = snooze?.untilIso !== undefined ? { tag: "SnoozeUntil", until: Date.parse(snooze.untilIso) }
+    const verb: Verb | undefined = snooze?.untilIso !== undefined && snooze?.minutes === undefined ? { tag: "SnoozeUntil", until: Date.parse(snooze.untilIso) }
       : snooze?.minutes !== undefined ? { tag: "SnoozeFor", minutes: snooze.minutes }
       : undefined
     return snooze === undefined || verb === undefined || !wellFormedVerb(verb) ? undefined
@@ -194,7 +194,7 @@ function scheduledTaskRoutes(tasks: ScheduledTaskPort): LocalRoute[] {
     ...verbNames.map((name): LocalRoute => ({
       method: "POST", path: `/api/scheduled-tasks/{id}/${name}`,
       handler: ({ parameters, body }) => {
-        const sent = requested(name, body)
+        const sent = requestedScheduledVerb(name, body)
         return sent === undefined ? failure(400, refusal.Malformed.error)
           : runPromise(verbAnswer(tasks, parameters.get("id") ?? "", sent.request, sent.key))
       },
@@ -203,7 +203,7 @@ function scheduledTaskRoutes(tasks: ScheduledTaskPort): LocalRoute[] {
       method: "POST", path: "/api/scheduled-tasks/{id}/{verb}/receipt",
       handler: ({ parameters, body }) => {
         const verb = verbNames.find((name) => name === parameters.get("verb"))
-        const sent = verb === undefined ? undefined : requested(verb, body)
+        const sent = verb === undefined ? undefined : requestedScheduledVerb(verb, body)
         if (sent === undefined || sent.key.tag !== "Keyed") return failure(400, refusal.Malformed.error)
         const { request, key } = sent
         return runPromise(effect {
