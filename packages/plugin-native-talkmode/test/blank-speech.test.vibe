@@ -1,0 +1,12 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/index.vibe"
+
+it.effect('blank-rendering talk speech reads as unset (spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
