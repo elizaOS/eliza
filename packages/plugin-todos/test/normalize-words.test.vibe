@@ -1,0 +1,13 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"
+import { assert, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const titled = normalizeTodoText("Don't forget milk")
+  const typed = normalizeTodoText("dont forget milk")
+  const emoji = normalizeTodoText("buy milk \u2764\uFE0F")
+  try Effect.try(() => {
+    assert.strictEqual(titled, typed)
+    assert.strictEqual(emoji, "buy milk \u2764")
+  })
+})
