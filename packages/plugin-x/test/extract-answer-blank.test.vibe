@@ -1,0 +1,12 @@
+// spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"
+import { assert, it } from "@effect/vitest"
+import { extractAnswer } from "../src/limits-and-text.vibe"
+
+it.effect("a JSON answer naming a blank post yields no post", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractAnswer('{"post":"  "}'), "")
+    assert.strictEqual(extractAnswer('{"post":42}'), "")
+    assert.strictEqual(extractAnswer('{"post":" hello "}'), "hello")
+    assert.strictEqual(extractAnswer("plain answer"), "plain answer")
+  })
+})
