@@ -367,7 +367,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       const bytesVisionText = try tryPromise(() => handleCloudTextLarge(runtime, {
         messages: [{ role: "user", content: [
           { type: "text", text: "what is this" },
-          { type: "image", image: new Uint8Array([137, 80, 78, 71]), mediaType: "image/png" },
+          { type: "image", image: new Uint8Array([137, 80, 78, 71, 13]), mediaType: "image/png" },
         ] }],
       }))
       const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
@@ -385,7 +385,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(largeText, "[gpt-4.1] be concise | hello large")
         assert.strictEqual(visionText, "[gpt-4.1] what is this [image_url] [image_url] [image_url]")
         assert.strictEqual(bytesVisionText, "[gpt-4.1] what is this [image_url]")
-        assert.isTrue(server.state.chatBodies.some((body) => body.includes('"image_url":{"url":"data:image/png;base64,iVBORw=="}')))
+        assert.isTrue(server.state.chatBodies.some((body) => body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0="}')))
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"https://cdn.example.com/cat.png"}') &&
           body.includes('"image_url":{"url":"data:image/jpeg;base64,+/8="}') &&
