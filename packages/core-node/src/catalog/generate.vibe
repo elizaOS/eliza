@@ -77,11 +77,18 @@ const CHANNEL_MAP_PATH = joinPath(HERE, "channel-plugin-map.json")
 const PROVIDER_MAP_PATH = joinPath(HERE, "provider-plugin-map.json")
 const SHORTID_MAP_PATH = joinPath(HERE, "short-id-plugin-map.json")
 
+export function claimKeyOf(label: string, key: string): string {
+  const trimmed = key.trim()
+  return label === "provider env key" ? trimmed : trimmed.toLowerCase()
+}
+
 effect function collectClaimMap(entries: RegistryEntry[], label: string, claimedKeys: (entry: RegistryEntry) => Iterable<string>) {
   const map = new Map<string, string>()
   for (const e of entries) {
     if (!e.npmName) continue
-    for (const key of claimedKeys(e)) {
+    for (const claimed of claimedKeys(e)) {
+      const key = claimKeyOf(label, claimed)
+      if (key === "") continue
       const existing = map.get(key)
       if (existing && existing !== e.npmName) {
         throw new RegistryClaimConflict({ message: `[registry/generate] ${label} "${key}" claimed by both ${existing} and ${e.npmName}` })

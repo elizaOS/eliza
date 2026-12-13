@@ -1,0 +1,10 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { claimKeyOf } from "../src/catalog/generate.vibe"
+
+it("channel and short id claims fold case and padding while env keys keep their case (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () => {
+    assert.strictEqual(claimKeyOf("channel", " Discord "), "discord")
+    assert.strictEqual(claimKeyOf("short id", "TG"), "tg")
+    assert.strictEqual(claimKeyOf("provider env key", " OPENAI_API_KEY "), "OPENAI_API_KEY")
+    assert.strictEqual(claimKeyOf("channel", "  "), "")
+})
