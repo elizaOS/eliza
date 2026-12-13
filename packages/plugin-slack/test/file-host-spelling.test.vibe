@@ -1,0 +1,12 @@
+// spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages"
+import { assert, it } from "@effect/vitest"
+import { isTrustedSlackFileUrl } from "../src/inbound-files.vibe"
+
+it.effect("regression", effect () => {
+  const host = "files" + ".slack.com"
+  try Effect.try(() => {
+    assert.strictEqual(isTrustedSlackFileUrl(`https://${host}./files-pri/T1-F1/report.pdf`), true)
+    assert.strictEqual(isTrustedSlackFileUrl(`https://${host}:8443/files-pri/T1-F1/report.pdf`), false)
+    assert.strictEqual(isTrustedSlackFileUrl(`https://${host}/files-pri/T1-F1/report.pdf`), true)
+  })
+})
