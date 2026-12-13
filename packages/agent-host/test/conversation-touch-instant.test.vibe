@@ -1,0 +1,17 @@
+// spec/agent/conversation/conversations.md, "Story: Create and find my conversations"
+import { assert, it } from "@effect/vitest"
+import { conversationStore } from "../src/conversation/conversations.vibe"
+
+it.effect("a fractional or non-finite touch writes nothing (spec/agent/conversation/conversations.md, 'Story: Create and find my conversations')", () =>
+  effect {
+    const room = { id: "room-1", name: "Chat", worldId: "world-1", metadata: { deviceConversation: { id: "conv-1", createdAt: 1000, updatedAt: 1000, seq: 1, publication: "Published" } } }
+    const updates: unknown[] = []
+    const runtime = { getRooms: async () => [room], adapter: { getRoomsByIds: async () => [room] }, updateRooms: async (rooms: unknown[]) => { updates.push(...rooms) } }
+    const store = conversationStore(runtime as never, { user: "user-1", world: "world-1" } as never)
+    try promise(() => store.touch("room-1" as never, Number.NaN))
+    try promise(() => store.touch("room-1" as never, Number.POSITIVE_INFINITY))
+    try promise(() => store.touch("room-1" as never, 1000.5))
+    assert.deepStrictEqual(updates, [])
+    try promise(() => store.touch("room-1" as never, 2000))
+    assert.strictEqual(updates.length, 1)
+  })

@@ -121,7 +121,7 @@ module node {
       touch: (roomId, at) => exclusive(async () => {
         const room = await roomOf(roomId)
         const record = room === undefined ? undefined : recordOf(room)
-        if (room === undefined || record?.publication !== "Published" || at <= record.updatedAt) return
+        if (room === undefined || record?.publication !== "Published" || !Number.isSafeInteger(at) || at <= record.updatedAt) return
         await keep(room, { ...record, updatedAt: at })
       }),
     }
