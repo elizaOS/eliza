@@ -1,0 +1,9 @@
+// spec/agent/notificationSummaries.md, "Each change to notification summaries has a route of its own that sends its step, and status and digest are read over two more"
+import { assert, it } from "@effect/vitest"
+import { optedOutPackages } from "../src/notifications/summary-routes.vibe"
+
+it("a padded opted-out package is stored trimmed once, and an invalid name is refused (spec/agent/notificationSummaries.md, 'Each change to notification summaries has a route of its own that sends its step, and status and digest are read over two more')", () => {
+    assert.deepStrictEqual(optedOutPackages([" com.example.app ", "com.example.app", "com.other.app"]), ["com.example.app", "com.other.app"])
+    assert.strictEqual(optedOutPackages(["not a package"]), undefined)
+    assert.strictEqual(optedOutPackages(undefined), undefined)
+})

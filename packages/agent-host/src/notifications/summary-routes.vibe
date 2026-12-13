@@ -49,6 +49,12 @@ const refusalOf = (failure: { readonly _tag: string }) => match (failure._tag) {
 
 const refusing = <A, E extends { readonly _tag: string }>(work: A!E) => Effect.mapError(work, refusalOf)
 
+export function optedOutPackages(packages: readonly string[] | undefined): string[] | undefined {
+  if (packages === undefined) return undefined
+  const named = packages.map((entry) => entry.trim())
+  return named.some((entry) => !isValidPackageName(entry)) ? undefined : [...new Set(named)]
+}
+
 export function notificationSummaryRoutes(summaries: NotificationSummaryCoordinator): readonly LocalRoute[] {
   return [
     localRead(instances.Endpoint, statusRoute, {
@@ -64,11 +70,11 @@ export function notificationSummaryRoutes(summaries: NotificationSummaryCoordina
         if (parsed._tag !== "Some") {
           throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_policy" })
         }
-        const packages = parsed.value.optedOutPackages
-        if (packages !== undefined && packages.some((entry) => !isValidPackageName(entry.trim()))) {
+        const packages = optedOutPackages(parsed.value.optedOutPackages)
+        if (parsed.value.optedOutPackages !== undefined && packages === undefined) {
           throw new EndpointRefused({ status: 400, code: "invalid_opted_out_package" })
         }
-        const updated = try refusing(summaries.updatePolicy(parsed.value))
+        const updated = try refusing(summaries.updatePolicy({ ...parsed.value, ...(packages === undefined ? {} : { optedOutPackages: packages }) }))
         return {
           done: updated.status,
           filed: try orDie(Effect.try(() => policyRoute.receipt("answered", updated.proof))),
@@ -79,10 +85,10 @@ export function notificationSummaryRoutes(summaries: NotificationSummaryCoordina
       maxBodyBytes: 32768,
       handle: effect (input) => {
         const parsed = decodeSummarizeBody(input.body)
-        if (parsed._tag !== "Some") {
+        if (parsed._tag !== "Some" || !isValidPackageName(parsed.value.packageName.trim())) {
           throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_request" })
         }
-        const summarized = try refusing(summaries.summarize(parsed.value, input.signal))
+        const summarized = try refusing(summaries.summarize({ ...parsed.value, id: parsed.value.id.trim(), packageName: parsed.value.packageName.trim() }, input.signal))
         return {
           done: summarized.result,
           filed: try orDie(Effect.try(() => summarizeRoute.receipt("answered", summarized.proof))),
