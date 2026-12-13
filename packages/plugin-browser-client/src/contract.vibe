@@ -72,7 +72,8 @@ export const BROWSER_NO_TABS_TO_CLOSE_NOTICE = "No tabs are open to close. Nothi
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
 
 function negotiatedOf(capabilities: readonly string[] | undefined): Negotiated {
-  const has = (capability: string) => capabilities?.includes(capability) === true
+  const offered = new Set((capabilities ?? []).map((capability) => capability.trim().toLowerCase()))
+  const has = (capability: string) => offered.has(capability)
   return {
     searchCapability: has(BROWSER_SEARCH_CAPABILITY),
     tabsCapability: has(BROWSER_TABS_CAPABILITY),
@@ -85,7 +86,7 @@ function negotiatedOf(capabilities: readonly string[] | undefined): Negotiated {
 }
 
 export function isBrowserControlType(type: unknown): type is BrowserControlType {
-  return typeof type === "string" && Object.hasOwn(CONTROLS, type)
+  return typeof type === "string" && Object.hasOwn(CONTROLS, type.trim().toLowerCase())
 }
 
 export function isBrowserControl(value: unknown): value is BrowserControlOperation {
