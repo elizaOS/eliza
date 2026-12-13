@@ -17,7 +17,8 @@ import { newClientMessageId, type ClientMessageId } from "./stopped-turn.vibe"
 
 export type TaskPresentation = Omit<Extract<Presentation, { tag: "Presented" }>, "tag">
 
-export schema ConversationRecord { readonly id: Schema.NonEmptyString; readonly roomId: Schema.NonEmptyString }
+const NamedId = Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== "" && value.trim() === value))
+export schema ConversationRecord { readonly id: NamedId; readonly roomId: NamedId }
 schema Created { readonly conversation: ConversationRecord }
 schema BufferedReply {
   readonly text: string

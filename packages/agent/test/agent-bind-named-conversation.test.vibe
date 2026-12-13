@@ -1,0 +1,11 @@
+// spec/agent/client/turns.md, "A message is posted only to the bound room, one turn at a time, and never while a Stop is waiting or uncertain"
+import { assert, it } from "@effect/vitest"
+import { TurnController } from "../src/client/turn-controller.vibe"
+
+it.effect("a whitespace conversation or room id cannot bind (spec/agent/client/turns.md, 'A message is posted only to the bound room, one turn at a time, and never while a Stop is waiting or uncertain')", () =>
+  effect {
+    const controller = new TurnController({ request: async () => ({}), stream: async () => { throw new Error("unused") } } as never)
+    await assert.rejects(controller.bind({ id: "   ", roomId: "room-1" }))
+    await assert.rejects(controller.bind({ id: "conv-1", roomId: " room-1 " }))
+    assert.strictEqual((await controller.bind({ id: "conv-1", roomId: "room-1" })).kind, "Idle")
+  })
