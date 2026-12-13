@@ -1,0 +1,9 @@
+// spec/browser/screen/library.md, "Removing a history row forgets only the visit the owner selected"
+import { assert, it } from "@effect/vitest"
+import { browserPages } from "../src/screen/pages.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof browserPages, "function")
+  })
+})

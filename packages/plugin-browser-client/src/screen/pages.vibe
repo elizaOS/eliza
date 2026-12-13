@@ -144,7 +144,7 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
         history = kept
         notifyListeners()
       }
-      Queue.offerUnsafe(historyQueue, { kind: "edited", ticket: edit.ticket, ok, count, remaining: count - kept.length })
+      Queue.offerUnsafe(historyQueue, { kind: "edited", ticket: edit.ticket, ok, count, remaining: ok ? kept.length : count })
     }),
     wipeHistory: () => sync(() => {
       history = []
