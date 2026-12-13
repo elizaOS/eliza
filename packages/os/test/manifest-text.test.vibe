@@ -9,4 +9,7 @@ it("a control-bearing version name or unbounded notes are refused and readable t
     assert.isTrue(validateApkReleaseManifest({ ...manifest, releaseNotes: "Fixed a bug.\nThanks." }, policy).ok)
     assert.isFalse(validateApkReleaseManifest({ ...manifest, versionName: "2.0\nInjected" }, policy).ok)
     assert.isFalse(validateApkReleaseManifest({ ...manifest, releaseNotes: "x".repeat(8193) }, policy).ok)
+    assert.isFalse(validateApkReleaseManifest({ ...manifest, versionName: "\u200b\u200b" }, policy).ok)
+    assert.isFalse(validateApkReleaseManifest({ ...manifest, releaseNotes: "\u200b\ufeff" }, policy).ok)
+    assert.isTrue(validateApkReleaseManifest({ ...manifest, versionName: "🎉" }, policy).ok)
 })

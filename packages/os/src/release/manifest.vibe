@@ -160,7 +160,7 @@ export function validateApkReleaseManifest(
     problems.push(`versionCode ${versionCode} must be greater than currentVersionCode ${policy.currentVersionCode}`)
   }
   const versionName = typeof raw.versionName === "string" ? raw.versionName.trim() : ""
-  if (versionName.length === 0 || versionName.length > 128 || /[\u0000-\u001f\u007f]/.test(versionName)) problems.push("versionName must be non-empty readable text")
+  if (versionName.length === 0 || versionName.length > 128 || /[\u0000-\u001f\u007f]/.test(versionName) || versionName.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() === "") problems.push("versionName must be non-empty readable text")
   const apkUrl = typeof raw.apkUrl === "string" ? raw.apkUrl.trim() : ""
   problems.push(...validateOtaUrl(apkUrl, policy.allowedHosts, policy.allowLoopbackHttp === true))
   const sha256 = typeof raw.sha256 === "string" ? normalizeSha256(raw.sha256) : ""
@@ -187,7 +187,7 @@ export function validateApkReleaseManifest(
   const releaseNotes = raw.releaseNotes === undefined ? undefined : typeof raw.releaseNotes === "string" ? raw.releaseNotes : ""
   if (raw.releaseNotes !== undefined && typeof raw.releaseNotes !== "string") {
     problems.push("releaseNotes must be a string when provided")
-  } else if (releaseNotes !== undefined && (releaseNotes.length > 8192 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(releaseNotes))) {
+  } else if (releaseNotes !== undefined && (releaseNotes.length > 8192 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(releaseNotes) || (releaseNotes !== "" && releaseNotes.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() === ""))) {
     problems.push("releaseNotes must be bounded readable text")
   }
   if (problems.length > 0) return { ok: false, problems }
