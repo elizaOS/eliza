@@ -1,0 +1,10 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { recentErrorsProvider } from "../src/runtime/recent-errors-provider.vibe"
+
+it.effect("a future-dated error is not a recent error (spec/core/diagnostics.md, 'Story: Observe a failure without failing the reporting path')", () =>
+  effect {
+    const runtime = { getRecentReportedErrors: () => [{ scope: "x", code: "FUTURE", message: "later", at: Date.now() + 600000 }], redactSecrets: (s: string) => s }
+    const found = try promise(() => recentErrorsProvider.get(runtime as never, {} as never))
+    assert.strictEqual(found.text, "")
+  })
