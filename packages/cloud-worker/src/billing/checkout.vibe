@@ -276,7 +276,7 @@ export function checkoutSessionProblem(
   embedded: boolean,
   publishableKey?: string,
 ): string | undefined {
-  if (session.currency !== null && session.currency !== "usd") return "the checkout session is not in USD"
+  if (embedded ? session.currency !== "usd" : session.currency !== null && session.currency !== "usd") return "the checkout session is not in USD"
   if (!embedded) {
     if (session.url === null || /[\s\\\u0000-\u001f\u007f]/.test(session.url)) return "the checkout session names no hosted page"
     try {
@@ -292,7 +292,7 @@ export function checkoutSessionProblem(
   if (publishableKey === undefined || publishableKey.trim() === "" || /[\s\u0000-\u001f\u007f]/.test(publishableKey)) {
     return "the checkout session names no publishable key"
   }
-  return session.amount_total !== null && Number.isSafeInteger(session.amount_total) && session.amount_total > 0
+  return session.amount_total !== null && Number.isSafeInteger(session.amount_total) && session.amount_total >= 0
     ? undefined : "the checkout session names no amount due"
 }
 

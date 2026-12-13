@@ -8,4 +8,7 @@ it("a non-HTTPS hosted page, blank secret or non-positive embedded amount is ref
     assert.isTrue(checkoutSessionProblem({ url: "https://user:pass@checkout.example.com/pay", amount_total: 1000, currency: "usd" }, false) !== undefined)
     assert.strictEqual(checkoutSessionProblem({ url: null, client_secret: "cs_secret", amount_total: 1000, currency: "usd" }, true, "pk_live"), undefined)
     assert.isTrue(checkoutSessionProblem({ url: null, client_secret: " ", amount_total: -5, currency: "usd" }, true, "") !== undefined)
+    assert.strictEqual(checkoutSessionProblem({ url: null, client_secret: "cs_secret", amount_total: 0, currency: "usd" }, true, "pk_live"), undefined)
+    assert.isTrue(checkoutSessionProblem({ url: null, client_secret: "cs_secret", amount_total: 1000, currency: null }, true, "pk_live") !== undefined)
+    assert.isTrue(checkoutSessionProblem({ url: null, client_secret: "cs_secret", amount_total: 1000, currency: "eur" }, true, "pk_live") !== undefined)
 })
